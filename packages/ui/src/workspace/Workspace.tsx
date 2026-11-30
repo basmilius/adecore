@@ -95,8 +95,14 @@ export function Workspace({
         </aside>
     );
 
-    const sheet = (rounded?: { left: boolean; right: boolean }) => (
-        <div className="ade-workspace-sheet" data-round-left={rounded?.left || undefined} data-round-right={rounded?.right || undefined}>
+    const sheet = (rounded?: Omit<SplitCorners, 'radius'>) => (
+        <div
+            className="ade-workspace-sheet"
+            data-round-top-left={rounded?.topLeft || undefined}
+            data-round-top-right={rounded?.topRight || undefined}
+            data-round-bottom-right={rounded?.bottomRight || undefined}
+            data-round-bottom-left={rounded?.bottomLeft || undefined}
+        >
             {!outside && sidebarElement}
             <div className="ade-workspace-center">
                 {hasToolbar && <div className="ade-workspace-toolbar">{toolbar}</div>}
@@ -117,9 +123,17 @@ export function Workspace({
     let body: ReactNode;
 
     if (framed) {
-        const roundLeft = hasLeft || (outside && leftOpen);
-        const roundRight = hasRight || rightOpen;
+        const besideLeft = hasLeft || (outside && leftOpen);
+        const besideRight = hasRight || rightOpen;
         const left = outside || !leftOpen;
+
+        // A corner rounds only where neither of its edges meets the window's edge.
+        const rounded = {
+            topLeft: besideLeft && hasTop,
+            topRight: besideRight && hasTop,
+            bottomRight: besideRight && hasBottom,
+            bottomLeft: besideLeft && hasBottom
+        };
 
         // Beside a left rail, the traffic lights stand past it; under a title bar, they are out of reach.
         const controlsOffset = hasTop ? Number.POSITIVE_INFINITY : hasLeft ? RAIL_WIDTH : 0;
@@ -128,10 +142,10 @@ export function Workspace({
         edges = { top: !hasToolbar, right: true, bottom: true, left };
         corners = {
             radius: SHEET_RADIUS,
-            topLeft: roundLeft && !hasToolbar && left,
-            topRight: roundRight && !hasToolbar,
-            bottomRight: roundRight,
-            bottomLeft: roundLeft && left
+            topLeft: rounded.topLeft && !hasToolbar && left,
+            topRight: rounded.topRight && !hasToolbar,
+            bottomRight: rounded.bottomRight,
+            bottomLeft: rounded.bottomLeft && left
         };
 
         body = (
@@ -140,7 +154,7 @@ export function Workspace({
                 {hasLeft && edge('left', rails.left)}
                 <WindowControlsOffsetContext value={controlsOffset}>
                     {outside && sidebarElement}
-                    {sheet({ left: roundLeft, right: roundRight })}
+                    {sheet(rounded)}
                 </WindowControlsOffsetContext>
                 {panelElement}
                 {hasRight && edge('right', rails.right)}

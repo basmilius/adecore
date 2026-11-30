@@ -121,7 +121,7 @@ A panel that has a toggle in the rail closes from there and needs no close butto
 
 A `WorkspaceRail` turns with its edge: a column at the left or the right, a row 48 pixels high at the top or the bottom, with its separators and spacer turned along. At the left it is labeled "Navigation", elsewhere "Tools".
 
-The title bar, the rails and the status bar share the well, with no line between them. The sheet keeps its hairline and rounds its corners by 12 on each side where a rail or a docked region stands beside it, and squares them where it meets the window's edge. A `SplitView` inside, and the bounds it reports for native views, follow the same corners. In the roomy layout the gaps lie inside the sheet, and the sheet stands in the well as in the standard one.
+The title bar, the rails and the status bar share the well, with no line between them. The sheet keeps its hairline. It rounds a corner by 12 where a rail or a docked region stands beside it and a rail stands above or below it, and squares every corner that meets the window's edge: without a bottom rail, both bottom corners are square. A side rail draws a line toward an open side panel or an open sidebar outside the sheet. A `SplitView` inside, and the bounds it reports for native views, follow the same corners. In the roomy layout the gaps lie inside the sheet, and the sheet stands in the well as in the standard one.
 
 `sidebarPlacement` is `'inside'` by default: the sidebar lies on the sheet, with a line beside it. `'outside'` puts it in the well between the left rail and the sheet, under the title bar, down to the bottom. `sidebarWidth: 'auto'`, `sidebarOpen` and `sidePanelOpen` work in both.
 

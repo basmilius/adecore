@@ -106,22 +106,32 @@ describe('Workspace', () => {
         });
     });
 
-    test('rounds the corners of the sheet beside a rail or a docked region, and squares the rest', () => {
+    test('rounds a corner of the sheet only where neither of its edges meets the window', () => {
         expect(frameOf({ rails: { top: 'Title', right: 'Tools' } }).corners).toEqual({
             radius: 12,
             topLeft: false,
             topRight: true,
-            bottomRight: true,
+            bottomRight: false,
             bottomLeft: false
         });
-        expect(frameOf({ rails: { left: 'Navigation' }, sidebar: 'Sidebar' })).toMatchObject({
+        expect(frameOf({ rails: { left: 'Navigation', bottom: 'Status' }, sidebar: 'Sidebar' })).toMatchObject({
             edges: { top: true, right: true, bottom: true, left: false },
             corners: { topLeft: false, topRight: false, bottomRight: false, bottomLeft: false }
         });
-        expect(frameOf({ rails: {}, sidebar: 'Sidebar', sidebarPlacement: 'outside', sidePanel: 'Panel', sidePanelOpen: false })).toMatchObject({
+        expect(
+            frameOf({ rails: { top: 'Title', bottom: 'Status' }, sidebar: 'Sidebar', sidebarPlacement: 'outside', sidePanel: 'Panel', sidePanelOpen: false })
+        ).toMatchObject({
             edges: { left: true },
             corners: { topLeft: true, topRight: false, bottomRight: false, bottomLeft: true }
         });
+
+        const markup = renderToStaticMarkup(
+            <Workspace rails={{ top: 'Title', left: 'Navigation', right: 'Tools' }} sidebar="Sidebar" sidebarPlacement="outside">
+                Content
+            </Workspace>
+        );
+
+        expect(markup).toContain('<div class="ade-workspace-sheet" data-round-top-left="true" data-round-top-right="true">');
     });
 
     test('keeps the window controls clear once past a left rail, and not at all under a title bar', () => {
