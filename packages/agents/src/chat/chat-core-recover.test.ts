@@ -212,7 +212,8 @@ test.each([
         expect(items.filter((item) => item.kind === 'turn').map((item) => item.kind === 'turn' && item.state)).toEqual(['done', 'done']);
         expect(sent).toHaveLength(1);
         expect(path).toBeString();
-        expect(heard.at(-1)!.filter((line) => line.includes('fix it'))).toEqual([expect.stringContaining(path!)]);
+        // The CLI hears a JSON line, which doubles every backslash of a Windows path.
+        expect(heard.at(-1)!.filter((line) => line.includes('fix it'))).toEqual([expect.stringContaining(JSON.stringify(path!).slice(1, -1))]);
         expect(reply?.kind === 'assistant' ? reply.text : '').toContain('the lexer reads tabs wrong');
         expect(reply?.kind === 'assistant' ? reply.text : '').toContain('fix it');
         expect(items.some((item) => item.kind === 'note' && item.text.includes('Your message went on in a new session'))).toBe(true);
