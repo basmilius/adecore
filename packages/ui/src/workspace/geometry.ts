@@ -197,13 +197,35 @@ export function resizeSplit(divider: SplitDivider, delta: number, symmetric = fa
     return lengths.map((size) => Math.max(Number.EPSILON, size / total));
 }
 
-export function paneRadius(rect: SplitRect, width: number, height: number, edges: SplitEdges, radius: number): string {
-    const left = rect.x === 0 && edges.left;
-    const top = rect.y === 0 && edges.top;
-    const right = rect.x + rect.width >= width && edges.right;
-    const bottom = rect.y + rect.height >= height && edges.bottom;
+/* The corners of a split's area that lie on a rounded corner of what holds it, such as a workspace's sheet, and that radius. */
+export interface SplitCorners {
+    radius: number;
+    topLeft?: boolean;
+    topRight?: boolean;
+    bottomRight?: boolean;
+    bottomLeft?: boolean;
+}
 
-    return [top || left, top || right, bottom || right, bottom || left].map((flush) => `${flush ? 0 : radius}px`).join(' ');
+export function paneRadius(rect: SplitRect, width: number, height: number, edges: SplitEdges, radius: number, corners?: SplitCorners): string {
+    const atLeft = rect.x === 0;
+    const atTop = rect.y === 0;
+    const atRight = rect.x + rect.width >= width;
+    const atBottom = rect.y + rect.height >= height;
+    const left = atLeft && edges.left;
+    const top = atTop && edges.top;
+    const right = atRight && edges.right;
+    const bottom = atBottom && edges.bottom;
+
+    const outer = [
+        atTop && atLeft && corners?.topLeft,
+        atTop && atRight && corners?.topRight,
+        atBottom && atRight && corners?.bottomRight,
+        atBottom && atLeft && corners?.bottomLeft
+    ];
+
+    return [top || left, top || right, bottom || right, bottom || left]
+        .map((flush, index) => `${outer[index] ? (corners?.radius ?? 0) : flush ? 0 : radius}px`)
+        .join(' ');
 }
 
 export function splitSideAt(rect: SplitRect, x: number, y: number): SplitSide | undefined {

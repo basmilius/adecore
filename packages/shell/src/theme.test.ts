@@ -182,11 +182,14 @@ describe('the room for the window controls', () => {
         const listeners = new Map<string, () => void>();
         let fullscreen = false;
 
+        const positions: { x: number; y: number }[] = [];
+
         const window = {
             isFullScreen: () => fullscreen,
             isDestroyed: () => false,
             on: (event: string, listener: () => void) => void listeners.set(event, listener),
-            off: (event: string) => void listeners.delete(event)
+            off: (event: string) => void listeners.delete(event),
+            setWindowButtonPosition: (position: { x: number; y: number }) => void positions.push(position)
         } as unknown as ControlsWindow;
 
         const go = (next: boolean) => {
@@ -194,7 +197,7 @@ describe('the room for the window controls', () => {
             listeners.get(next ? 'enter-full-screen' : 'leave-full-screen')?.();
         };
 
-        return { window, go, listeners };
+        return { window, go, listeners, positions };
     };
 
     const themeOn = (platform: NodeJS.Platform, trafficLights?: { x: number; y: number }) =>
@@ -218,5 +221,45 @@ describe('the room for the window controls', () => {
 
         stop();
         expect(listeners.size).toBe(0);
+    });
+
+    test('opens the traffic lights beside a rail and keeps the room past them, without counting the rail twice', () => {
+        const { window } = controlsWindow();
+
+        const theme = createTheme({
+            nativeTheme: { themeSource: 'system' },
+            windows: () => [],
+            background: '#131316',
+            platform: 'darwin',
+            windowControlsOffset: 48
+        });
+
+        expect(theme.windowOptions()).toMatchObject({ trafficLightPosition: { x: 65, y: 17 } });
+        expect(theme.windowControls(window)).toEqual({ inset: 134 });
+    });
+
+    test('moves the traffic lights of an open window and tells its followers the new room', () => {
+        const { window, positions } = controlsWindow();
+        const theme = themeOn('darwin', { x: 20, y: 18 });
+        const sent: unknown[] = [];
+        theme.followWindowControls(window, (state) => sent.push(state));
+
+        theme.placeWindowControls(window, 48);
+        theme.placeWindowControls(window, 48);
+        theme.placeWindowControls(window, 0);
+        expect(positions).toEqual([
+            { x: 68, y: 18 },
+            { x: 20, y: 18 }
+        ]);
+        expect(sent).toEqual([{ inset: 140 }, { inset: 92 }]);
+    });
+
+    test('leaves the controls alone off macOS', () => {
+        const { window, positions } = controlsWindow();
+        const theme = themeOn('win32');
+
+        theme.placeWindowControls(window, 48);
+        expect(positions).toEqual([]);
+        expect(theme.windowControls(window)).toEqual({ inset: null });
     });
 });

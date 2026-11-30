@@ -191,8 +191,9 @@ export type {
     TreeCheckboxProps
 } from './tree/parts.tsx';
 
-export { Workspace, type WorkspaceProps } from './workspace/Workspace.tsx';
+export { Workspace, type WorkspaceProps, type WorkspaceRails } from './workspace/Workspace.tsx';
 export { WorkspaceRail, WorkspaceRailSeparator, WorkspaceRailSpacer, type WorkspaceRailProps } from './workspace/WorkspaceRail.tsx';
+export { WorkspaceStatusBar, type WorkspaceStatusBarProps } from './workspace/WorkspaceStatusBar.tsx';
 export { WorkspaceTopRow, type WorkspaceTopRowProps } from './workspace/WorkspaceTopRow.tsx';
 export { useTopRowSlot } from './workspace/top-row-slot.ts';
 export { PaneBar, type PaneBarProps } from './workspace/PaneBar.tsx';

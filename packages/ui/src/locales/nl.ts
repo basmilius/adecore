@@ -103,6 +103,8 @@ export default {
         restore: 'Panelen herstellen',
         moreActions: 'Meer acties',
         closePane: 'Paneel sluiten',
-        tools: 'Gereedschappen'
+        tools: 'Gereedschappen',
+        navigation: 'Navigatie',
+        status: 'Status'
     }
 };

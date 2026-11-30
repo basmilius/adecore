@@ -43,12 +43,25 @@ A page that reaches the top of a macOS window keeps the start of its first colum
 
 `followWindowControls(window, send)` calls `send` with a new state each time the window goes in or out of fullscreen, and returns what stops it. The shell registers no channel, so the app sends the state on one of its own and answers a page that asks for it. On the page, [`WindowControlsSpacer`](/ui/layout/window-controls-spacer) draws the room.
 
-`windowControlsOf(platform, options)` (`@adecore/shell/bridge`) computes the same state without a window: `options` takes `fullscreen` and `trafficLights`, a `WindowControlsOptions`. A page starts from it with the platform its preload reports, so the first frame clears the traffic lights before the shell answers.
+`windowControlsOf(platform, options)` (`@adecore/shell/bridge`) computes the same state without a window: `options` takes `fullscreen`, `trafficLights` and `offset`, a `WindowControlsOptions`. A page starts from it with the platform its preload reports, so the first frame clears the traffic lights before the shell answers.
 
 ```ts
 // `ipc` is the app's createAppIpc, which checks the sender first.
 ipc.handle('window:controls', (event) => theme.windowControls(ipc.senderWindow(event)!));
 theme.followWindowControls(window, (state) => window.webContents.send('window:controls', state));
+```
+
+### Beside a left rail
+
+A page with a rail at its left edge and no title bar over it, such as a [`Workspace`](/ui/layout/workspace#rails-on-every-edge) with `rails={{ left }}` and no `top`, wants the traffic lights beside the rail. The offset is the rail's width, 48 pixels. The lights then stand at `trafficLights` plus the offset, 65 by 17 by default, and the inset grows by the offset alone, to 134 pixels from the window's edge. With a title bar, or without a left rail, the offset is 0.
+
+`windowControlsOffset` sets the offset of every new window, which `windowOptions()` passes to Electron as `trafficLightPosition`. When the page drops or adds its title bar while the window is open, it tells the main process on a channel of the app's own, and `placeWindowControls(window, offset)` moves the lights with `setWindowButtonPosition` and sends the new state to whoever follows the window. Fullscreen still hides the room, and a custom `trafficLights` keeps its place relative to the rail. Off macOS both do nothing. `trafficLightsAt(offset, lights?)` (`@adecore/shell/bridge`) returns where the lights go.
+
+```ts
+const theme = createTheme({ nativeTheme, windows: () => windows.all(), background: '#131316', windowControlsOffset: 48 });
+
+// `ipc` is the app's createAppIpc, which checks the sender first.
+ipc.on('window:controls-offset', (event, offset: number) => theme.placeWindowControls(ipc.senderWindow(event)!, offset === 48 ? 48 : 0));
 ```
 
 `current()` returns the last `ThemeState` applied, or `null` before the first. `createTheme` takes `ThemeOptions`, whose `overlay` is a `TitleBarOverlay`, and returns a `Theme`. The [reference](/shell/reference#themeoptions) lists the options.

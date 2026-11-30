@@ -14,7 +14,9 @@ Put the spacer first in the header of whatever stands at the left edge: a sideba
 <WorkspaceTopRow leading={!sidebarOpen && <WindowControlsSpacer />}>...</WorkspaceTopRow>
 ```
 
-`useWindowControlsInset()` returns the same width, or `undefined` where there are no controls to clear, for a layout that pads instead of placing a box.
+Inside a [`Workspace` with rails](/ui/layout/workspace#rails-on-every-edge), a spacer beside the left rail keeps only what the controls need past the rail: 86 of the 134 pixels the shell reports once the [lights stand beside the rail](/shell/theme#beside-a-left-rail). Under a title bar it draws nothing, since the controls stand in that bar.
+
+`useWindowControlsInset()` returns the width from the window's left edge, or `undefined` where there are no controls to clear, for a layout that pads instead of placing a box.
 
 ## The source
 

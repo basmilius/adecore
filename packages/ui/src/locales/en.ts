@@ -103,6 +103,8 @@ export default {
         restore: 'Restore panels',
         moreActions: 'More actions',
         closePane: 'Close panel',
-        tools: 'Tools'
+        tools: 'Tools',
+        navigation: 'Navigation',
+        status: 'Status'
     }
 };

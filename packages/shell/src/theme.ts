@@ -1,9 +1,9 @@
 import type { BrowserWindow, BrowserWindowConstructorOptions, NativeTheme } from 'electron';
 import type { ThemeState } from './bridge/theme.ts';
-import { TRAFFIC_LIGHTS, type WindowControlsState, windowControlsOf } from './bridge/window-controls.ts';
+import { TRAFFIC_LIGHTS, trafficLightsAt, type WindowControlsState, windowControlsOf } from './bridge/window-controls.ts';
 
-/* A window as far as the room for its controls goes: whether it is fullscreen, and when that changes. */
-export type ControlsWindow = Pick<BrowserWindow, 'isFullScreen' | 'isDestroyed' | 'on' | 'off'>;
+/* A window as far as its controls go: whether it is fullscreen, when that changes, and where its traffic lights stand. */
+export type ControlsWindow = Pick<BrowserWindow, 'isFullScreen' | 'isDestroyed' | 'on' | 'off' | 'setWindowButtonPosition'>;
 
 /* The native window controls a page leaves room for off macOS, with their colors per theme. */
 export interface TitleBarOverlay {
@@ -22,6 +22,8 @@ export interface ThemeOptions {
     nativeFrame?: boolean;
     /* Where macOS puts the traffic lights, inset into the page. */
     trafficLights?: { x: number; y: number };
+    /* How far a column at the left edge pushes the traffic lights in a new window, until `placeWindowControls` moves them. */
+    windowControlsOffset?: number;
     platform?: NodeJS.Platform;
 }
 
@@ -32,10 +34,24 @@ export interface ThemeOptions {
 export const createTheme = (options: ThemeOptions) => {
     const platform = options.platform ?? process.platform;
     const lights = options.trafficLights ?? TRAFFIC_LIGHTS;
+    const initialOffset = options.windowControlsOffset ?? 0;
+    const offsets = new WeakMap<ControlsWindow, number>();
+    const followers = new Map<ControlsWindow, Set<(state: WindowControlsState) => void>>();
     let current: ThemeState | null = null;
 
+    // The position of the lights and the room around them come from the same offset, so they never disagree.
     const controlsOf = (window: ControlsWindow): WindowControlsState =>
-        windowControlsOf(platform, { fullscreen: window.isFullScreen(), trafficLights: lights });
+        windowControlsOf(platform, { fullscreen: window.isFullScreen(), trafficLights: lights, offset: offsets.get(window) ?? initialOffset });
+
+    const notify = (window: ControlsWindow) => {
+        if (window.isDestroyed()) {
+            return;
+        }
+
+        const state = controlsOf(window);
+
+        followers.get(window)?.forEach((send) => send(state));
+    };
 
     // The colors a page reports win over the ones per theme. Only the two colors are taken from what crossed IPC.
     const overlayOf = (theme: Pick<ThemeState, 'resolved' | 'overlay'>) => {
@@ -76,7 +92,8 @@ export const createTheme = (options: ThemeOptions) => {
             const hidden: BrowserWindowConstructorOptions = options.nativeFrame
                 ? {}
                 : { titleBarStyle: 'hidden', ...(overlay ? { titleBarOverlay: overlay } : {}) };
-            const chrome: BrowserWindowConstructorOptions = platform === 'darwin' ? { titleBarStyle: 'hiddenInset', trafficLightPosition: lights } : hidden;
+            const chrome: BrowserWindowConstructorOptions =
+                platform === 'darwin' ? { titleBarStyle: 'hiddenInset', trafficLightPosition: trafficLightsAt(initialOffset, lights) } : hidden;
 
             return { ...chrome, backgroundColor: current?.background ?? options.background };
         },
@@ -92,13 +109,36 @@ export const createTheme = (options: ThemeOptions) => {
                 }
             };
 
+            const sends = followers.get(window) ?? new Set();
+
+            sends.add(send);
+            followers.set(window, sends);
             window.on('enter-full-screen', changed);
             window.on('leave-full-screen', changed);
 
             return () => {
                 window.off('enter-full-screen', changed);
                 window.off('leave-full-screen', changed);
+                sends.delete(send);
+
+                if (sends.size === 0) {
+                    followers.delete(window);
+                }
             };
+        },
+
+        /*
+         * Moves the traffic lights of an open window as a column at its left edge comes or goes, such as a rail
+         * once the page drops its top row, and sends the new room to whoever follows the window. macOS only.
+         */
+        placeWindowControls: (window: ControlsWindow, offset: number): void => {
+            if (platform !== 'darwin' || window.isDestroyed() || (offsets.get(window) ?? initialOffset) === offset) {
+                return;
+            }
+
+            offsets.set(window, offset);
+            window.setWindowButtonPosition(trafficLightsAt(offset, lights));
+            notify(window);
         }
     };
 };

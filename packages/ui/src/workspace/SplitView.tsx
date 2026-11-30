@@ -275,6 +275,7 @@ export function SplitView({
     const inherited = useContext(WorkspaceContext);
     const layout = ownLayout ?? inherited.layout;
     const edges = flushEdges ?? inherited.edges;
+    const sheetCorners = flushEdges ? undefined : inherited.corners;
     const root = useRef<HTMLDivElement>(null);
     const prefix = useId();
     const serial = useRef(0);
@@ -419,7 +420,7 @@ export function SplitView({
 
     const visible = new Map(geometry.panes.map((pane) => [pane.pane.id, pane]));
 
-    const radius = (rect: SplitRect): string => paneRadius(rect, measurement.width, measurement.height, edges, layout === 'roomy' ? 8 : 0);
+    const radius = (rect: SplitRect): string => paneRadius(rect, measurement.width, measurement.height, edges, layout === 'roomy' ? 8 : 0, sheetCorners);
 
     // A header squares off the top corners of the body under it.
     const bodyRadius = (rect: SplitRect, header: number): string => {

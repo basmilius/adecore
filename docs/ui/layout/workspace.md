@@ -12,7 +12,7 @@ Type in a document, then move its tab. The text goes with it.
 
 ## Layout and appearance
 
-`WorkspaceProps` takes `layout`, `toolbar`, `sidebar`, `sidePanel`, `rail`, `sidebarWidth`, `sidePanelWidth` and `children`, plus `className`, `ref`, `render` and the props of a `<div>`. A region left out, `false` or `null` is closed. The sidebar is 248 pixels wide and the side panel 320. For a resizable region, bring your own handle. Width `'auto'` is for contents that size and animate themselves, such as `SlidingColumn`s. Those stay mounted when closed, so pass `sidebarOpen` or `sidePanelOpen` for the corners and flush edges to follow.
+`WorkspaceProps` takes `layout`, `toolbar`, `sidebar`, `sidePanel`, `rails`, `rail`, `sidebarPlacement`, `sidebarWidth`, `sidePanelWidth` and `children`, plus `className`, `ref`, `render` and the props of a `<div>`. A region left out, `false` or `null` is closed. The sidebar is 248 pixels wide and the side panel 320. For a resizable region, bring your own handle. Width `'auto'` is for contents that size and animate themselves, such as `SlidingColumn`s. Those stay mounted when closed, so pass `sidebarOpen` or `sidePanelOpen` for the corners and flush edges to follow.
 
 `WorkspaceLayout` is `'standard' | 'roomy'`. Standard, the default, draws a 1 pixel `--separator` line between regions. Roomy puts 8 pixel gaps between them and rounds their corners by 8, except a corner on a flush outer edge.
 
@@ -87,6 +87,53 @@ function Shell() {
 ```
 
 A panel that has a toggle in the rail closes from there and needs no close button in its header. Give one to a panel that opens from a menu or a command instead.
+
+## Rails on every edge
+
+<Demo src="layout/workspace-rails" />
+
+`rails` takes a `WorkspaceRails`: an optional `top`, `left`, `right` and `bottom`. Once you pass it, it decides every edge and `rail` is left out; without it, `rail` stays the column at the right as above. Each rail is optional on its own.
+
+```tsx
+<Workspace
+    rails={{
+        top: (
+            <WorkspaceTopRow leading={<WindowControlsSpacer />}>
+                <ProjectSwitcher current={project} groups={groups} onSelect={open} />
+            </WorkspaceTopRow>
+        ),
+        left: <WorkspaceRail>{navigation}</WorkspaceRail>,
+        right: <WorkspaceRail>{tools}</WorkspaceRail>,
+        bottom: <WorkspaceStatusBar>{status}</WorkspaceStatusBar>
+    }}
+    sidebar={<Files />}
+    sidePanel={panel && <SidePanel kind={panel} />}
+>
+    <ViewBar name="Admin" alone onClose={close} />
+    <ViewBody />
+</Workspace>
+```
+
+- The right rail runs the window's full height, and an open side panel stands between it and the sheet, just as high. The title bar and the bottom rail stop at a docked side panel. The rail and the panel open independently.
+- The left rail starts under the title bar, or at the window's top without one, and runs to the bottom.
+- The top rail is the window's title bar. Pass a `WorkspaceTopRow`: the window drags by every part of it that is not a control. A `toolbar` still sits inside the sheet, over the content.
+- The bottom rail sits under the sheet, after a docked outside sidebar. `WorkspaceStatusBar` is a 32 pixel `<footer>` labeled "Status" unless you pass an `aria-label`; `WorkspaceStatusBarProps` are the props of a `<footer>`.
+
+A `WorkspaceRail` turns with its edge: a column at the left or the right, a row 48 pixels high at the top or the bottom, with its separators and spacer turned along. At the left it is labeled "Navigation", elsewhere "Tools".
+
+The title bar, the rails and the status bar share the well, with no line between them. The sheet keeps its hairline and rounds its corners by 12 on each side where a rail or a docked region stands beside it, and squares them where it meets the window's edge. A `SplitView` inside, and the bounds it reports for native views, follow the same corners. In the roomy layout the gaps lie inside the sheet, and the sheet stands in the well as in the standard one.
+
+`sidebarPlacement` is `'inside'` by default: the sidebar lies on the sheet, with a line beside it. `'outside'` puts it in the well between the left rail and the sheet, under the title bar, down to the bottom. `sidebarWidth: 'auto'`, `sidebarOpen` and `sidePanelOpen` work in both.
+
+`useTopRowSlot()` returns the slot of the row in the title bar whenever there is one, whatever mounts first, so a `WorkspaceTopRow` left in `toolbar` keeps its slot empty. Without a top rail the toolbar's row has it, as before.
+
+### The window's controls
+
+On macOS, with a left rail and no top rail, the traffic lights stand beside the rail: tell the shell an offset of 48 pixels ([beside a left rail](/shell/theme#beside-a-left-rail)). A `WindowControlsSpacer` in the header beside the rail then keeps 86 pixels free, past the rail. With a top rail the lights and the spacer stay in it, at their usual place.
+
+Where the platform draws its controls over the top right (`titleBarOverlay`), the right rail runs on under them and its first action starts below them, as does the header of an open side panel, whose strip above the header drags the window. While no side panel is open, the title bar keeps clear of the part of the controls that reaches past the right rail. The workspace reads the controls' size from the Window Controls Overlay variables, so it needs nothing from the app.
+
+Narrow windows are the app's call: open a region as an overlay, or close one, by its open state.
 
 ## Controlled state
 

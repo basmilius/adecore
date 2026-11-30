@@ -64,6 +64,7 @@ exports[`the public API ./bridge exports these names 1`] = `
   "compareVersions",
   "ipcSubscriber",
   "isVersion",
+  "trafficLightsAt",
   "type IpcListeners",
   "type MenuBarRole",
   "type MenuNode",

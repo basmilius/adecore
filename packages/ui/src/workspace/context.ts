@@ -1,9 +1,12 @@
 import { createContext } from 'react';
-import type { SplitEdges } from './geometry.ts';
+import type { SplitCorners, SplitEdges } from './geometry.ts';
 
 export type WorkspaceLayout = 'standard' | 'roomy';
 
-export const WorkspaceContext = createContext<{ layout: WorkspaceLayout; edges: SplitEdges }>({
+/** The edge of a `Workspace` a rail stands along. */
+export type WorkspaceRailPlacement = 'top' | 'left' | 'right' | 'bottom';
+
+export const WorkspaceContext = createContext<{ layout: WorkspaceLayout; edges: SplitEdges; corners?: SplitCorners }>({
     layout: 'standard',
     edges: { top: true, right: true, bottom: true, left: true }
 });
@@ -13,3 +16,9 @@ export const TopRowSlotContext = createContext<{ slot: HTMLElement | null; regis
     slot: null,
     register: () => undefined
 });
+
+/* Where the rail that reads it stands; a rail outside a `rails` edge stands at the right, as the `rail` prop puts it. */
+export const RailPlacementContext = createContext<WorkspaceRailPlacement>('right');
+
+/* The width of a `WorkspaceRail` across its edge. */
+export const RAIL_WIDTH = 48;

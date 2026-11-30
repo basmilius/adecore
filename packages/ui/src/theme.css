@@ -900,29 +900,27 @@
         min-width: 0;
         min-height: 0;
         /* No rounded clip: Chromium leaves tiles of a scaled canvas inside one unpainted while it zooms. The
-           corners are drawn over the content instead. */
-        border-radius: 0 12px 12px 0;
+           corners are drawn over the content instead. Without rails only the right edge is rounded. */
+        --sheet-left: 0px;
+        --sheet-right: 12px;
+        border-radius: var(--sheet-left) var(--sheet-right) var(--sheet-right) var(--sheet-left);
         /* The surface its regions draw, so no lighter ground shows where the rounded edge cuts them. Roomy shows its gaps in it. */
         background: var(--surface);
         box-shadow: 0 0 0 1px var(--border), var(--sheet-shadow);
     }
-    .ade-workspace-sheet::before, .ade-workspace-sheet::after {
+    /* Each arc, its hairline just outside it, and the ground beyond, as the box shadow draws them along the straight edges.
+       A corner of size 0 is square. */
+    .ade-workspace-sheet::before {
         content: "";
         position: absolute;
-        right: 0;
+        inset: 0;
         z-index: 1;
-        width: 12px;
-        height: 12px;
         pointer-events: none;
-    }
-    /* The arc, its hairline just outside it, and the ground beyond, as the box shadow draws them along the straight edges. */
-    .ade-workspace-sheet::before {
-        top: 0;
-        background: radial-gradient(circle at 0 100%, transparent 11px, var(--border) 12px, var(--workspace-ground) 13px);
-    }
-    .ade-workspace-sheet::after {
-        bottom: 0;
-        background: radial-gradient(circle at 0 0, transparent 11px, var(--border) 12px, var(--workspace-ground) 13px);
+        background:
+            radial-gradient(circle at 100% 100%, transparent 11px, var(--border) 12px, var(--workspace-ground) 13px) left top / var(--sheet-left) var(--sheet-left) no-repeat,
+            radial-gradient(circle at 0 100%, transparent 11px, var(--border) 12px, var(--workspace-ground) 13px) right top / var(--sheet-right) var(--sheet-right) no-repeat,
+            radial-gradient(circle at 0 0, transparent 11px, var(--border) 12px, var(--workspace-ground) 13px) right bottom / var(--sheet-right) var(--sheet-right) no-repeat,
+            radial-gradient(circle at 100% 0, transparent 11px, var(--border) 12px, var(--workspace-ground) 13px) left bottom / var(--sheet-left) var(--sheet-left) no-repeat;
     }
     .ade-workspace-center {
         display: flex;
@@ -1004,6 +1002,106 @@
     /* The window drags by the top row, except where a control or a pane's title answers the pointer. */
     .ade-workspace-top-row { -webkit-app-region: drag; }
     .ade-workspace-top-row :is(button, input, a, [role="tab"], .ade-pane-title) { -webkit-app-region: no-drag; }
+    .ade-workspace-rail:is([data-placement="top"], [data-placement="bottom"]) {
+        flex-direction: row;
+        width: auto;
+        height: 48px;
+        padding: 0 8px;
+    }
+    .ade-workspace-rail:is([data-placement="top"], [data-placement="bottom"]) > .ade-workspace-rail-separator {
+        width: 1px;
+        height: 20px;
+        margin: 0 4px;
+    }
+    .ade-workspace-status-bar {
+        display: flex;
+        flex: none;
+        align-items: center;
+        gap: 12px;
+        height: 32px;
+        min-width: 0;
+        padding: 0 10px;
+        overflow: hidden;
+        white-space: nowrap;
+        font-size: var(--text-xs);
+        color: var(--text-muted);
+        background: var(--workspace-well, var(--surface));
+    }
+
+    /* With rails the workspace is a grid: the left rail, an outside sidebar, the sheet, the side panel and the right
+       rail side by side. The title bar spans the first three columns and the bottom rail the sheet's; the side panel
+       and the right rail run the full height, and the left rail from under the title bar. */
+    .ade-workspace[data-rails] {
+        display: grid;
+        grid-template-columns: auto auto minmax(0, 1fr) auto auto;
+        grid-template-rows: auto minmax(0, 1fr) auto;
+        /* The native controls some platforms draw over the top right, as Window Controls Overlay reports them; none elsewhere. */
+        --overlay-height: env(titlebar-area-height, 0px);
+        --overlay-end: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw));
+        --overlay-beside: 0px;
+    }
+    .ade-workspace[data-rails]:has(> [data-edge="right"]) { --overlay-beside: 48px; }
+    /* The title bar, the rails and the status bar share the well, with no line between them. */
+    .ade-workspace-edge {
+        display: flex;
+        min-width: 0;
+        min-height: 0;
+        --surface: var(--workspace-well);
+        background: var(--workspace-well);
+    }
+    .ade-workspace-edge:is([data-edge="top"], [data-edge="bottom"]) { flex-direction: column; }
+    /* Past the right rail, the title bar keeps clear of the controls drawn over the top right while no panel stands there. */
+    .ade-workspace-edge[data-edge="top"] {
+        grid-area: 1 / 1 / 2 / 4;
+        padding-right: max(0px, var(--overlay-end) - var(--overlay-beside));
+    }
+    .ade-workspace[data-side-panel] > .ade-workspace-edge[data-edge="top"] { padding-right: 0; }
+    .ade-workspace-edge[data-edge="left"] { grid-area: 2 / 1 / 4 / 2; }
+    .ade-workspace-edge[data-edge="right"] {
+        grid-area: 1 / 5 / 4 / 6;
+        transition: box-shadow 200ms cubic-bezier(0, 0, 0.2, 1);
+    }
+    .ade-workspace[data-side-panel] > .ade-workspace-edge[data-edge="right"] { box-shadow: inset 1px 0 var(--separator); }
+    /* The rail runs on under the controls drawn over the top right, and its first action starts below them. */
+    .ade-workspace-edge[data-edge="right"] .ade-workspace-rail { padding-top: calc(7px + var(--overlay-height)); }
+    .ade-workspace-edge[data-edge="bottom"] { grid-area: 3 / 3 / 4 / 4; }
+    .ade-workspace[data-rails] > .ade-workspace-sheet {
+        grid-area: 2 / 3 / 3 / 4;
+        --sheet-left: 0px;
+        --sheet-right: 0px;
+    }
+    .ade-workspace[data-rails] > .ade-workspace-sheet[data-round-left] { --sheet-left: 12px; }
+    .ade-workspace[data-rails] > .ade-workspace-sheet[data-round-right] { --sheet-right: 12px; }
+    /* Outside the sheet, the sidebar stands in the well; the sheet's edge is its line. */
+    .ade-workspace[data-rails] > .ade-workspace-sidebar {
+        grid-area: 2 / 2 / 4 / 3;
+        border-right: 0;
+        --surface: var(--workspace-well);
+    }
+    .ade-workspace[data-rails] > .ade-workspace-side-panel {
+        position: relative;
+        grid-area: 1 / 4 / 4 / 5;
+        padding-top: var(--overlay-height);
+    }
+    .ade-workspace[data-rails] > .ade-workspace-side-panel::before {
+        content: "";
+        position: absolute;
+        inset: 0 0 auto;
+        height: var(--overlay-height);
+        -webkit-app-region: drag;
+    }
+    /* A grid places one box per region, so an auto-sized region wraps what it holds instead of handing it over. */
+    .ade-workspace[data-rails] > :is(.ade-workspace-sidebar, .ade-workspace-side-panel)[data-auto] { display: flex; }
+    /* Roomy keeps its gaps inside the sheet, which stands in the well and rounds as the standard one does. */
+    .ade-workspace[data-rails][data-layout="roomy"] {
+        --workspace-ground: var(--workspace-well);
+        background: var(--workspace-well);
+    }
+    .ade-workspace[data-rails][data-layout="roomy"] > .ade-workspace-sheet {
+        border-radius: var(--sheet-left) var(--sheet-right) var(--sheet-right) var(--sheet-left);
+    }
+    .ade-workspace[data-rails][data-layout="roomy"] > .ade-workspace-sheet::before { display: block; }
+    .ade-workspace[data-rails][data-layout="roomy"] > .ade-workspace-side-panel:not([data-auto]) { margin-left: 0; }
     .ade-split-view {
         position: relative;
         isolation: isolate;

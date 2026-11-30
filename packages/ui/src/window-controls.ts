@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react';
+import { createContext, useSyncExternalStore } from 'react';
 
 /* The app hands it over once, before the first render, from what its shell reports for the window. */
 export interface WindowControlsSource {
@@ -21,6 +21,9 @@ export const setWindowControlsSource = (next: WindowControlsSource): WindowContr
 const subscribe = (onChange: () => void): (() => void) => source.subscribe(onChange);
 
 const inset = (): number | null => source.inset();
+
+/* How far from the window's left edge what reads it begins, such as a header beside a rail, so the rail is not kept free twice. */
+export const WindowControlsOffsetContext = createContext(0);
 
 /* The width to keep free for the window's own controls, or `undefined` where there are none or they are hidden, as in fullscreen. */
 export const useWindowControlsInset = (): number | undefined => useSyncExternalStore(subscribe, inset, inset) ?? undefined;

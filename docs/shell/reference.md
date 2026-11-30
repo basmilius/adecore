@@ -61,9 +61,10 @@ The `WindowState` it returns has `bounds(key, fallback?)`, `track(key, window)`,
 | `overlay` | `TitleBarOverlay`, optional | Off macOS, the height of the controls drawn over the page and their colors per theme. |
 | `nativeFrame` | `boolean`, optional | Off macOS, the system's own title bar instead. |
 | `trafficLights` | `{ x, y }`, optional | Where macOS puts the traffic lights. `{ x: 17, y: 17 }` by default. |
+| `windowControlsOffset` | `number`, optional | How far a column at the left edge pushes the traffic lights in a new window. `0` by default. |
 | `platform` | `NodeJS.Platform`, optional | `process.platform` by default. |
 
-The `Theme` it returns has `apply(state)`, `current()`, `windowOptions()`, `windowControls(window)` and `followWindowControls(window, send)`, which take a `ControlsWindow`.
+The `Theme` it returns has `apply(state)`, `current()`, `windowOptions()`, `windowControls(window)`, `followWindowControls(window, send)` and `placeWindowControls(window, offset)`, which take a `ControlsWindow`.
 
 ### Menu options
 

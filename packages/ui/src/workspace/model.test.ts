@@ -532,6 +532,14 @@ describe('layout geometry and resizing', () => {
         expect(paneRadius({ x: 408, y: 208, width: 392, height: 192 }, 800, 400, { bottom: true, right: true }, 8)).toBe('8px 0px 0px 0px');
     });
 
+    test('follows a rounded corner of the sheet where a pane meets it, also on flush edges', () => {
+        const edges = { top: true, right: true, bottom: true, left: true };
+        const corners = { radius: 12, topRight: true, bottomRight: true };
+        expect(paneRadius({ x: 0, y: 0, width: 800, height: 400 }, 800, 400, edges, 0, corners)).toBe('0px 12px 12px 0px');
+        expect(paneRadius({ x: 0, y: 0, width: 400, height: 400 }, 800, 400, edges, 8, corners)).toBe('0px 0px 0px 0px');
+        expect(paneRadius({ x: 408, y: 0, width: 392, height: 196 }, 800, 400, edges, 8, corners)).toBe('0px 12px 0px 8px');
+    });
+
     test('tab gaps use midpoints, including a scrolled strip', () => {
         const rects = [
             { left: -50, right: 50 },
