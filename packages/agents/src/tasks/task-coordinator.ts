@@ -27,6 +27,8 @@ export interface TaskCoordinatorDeps {
      * it (`reports`), nothing (`silent`), or nothing ever again, since its process went (`gone`).
      */
     afterBackgroundWork(chatId: string): 'reports' | 'silent' | 'gone';
+    /* Whether a chat's CLI still owes the turn in which it reports on background work that ended. */
+    reportOwed?(chatId: string): boolean;
     /*
      * The goal a chat's CLI works toward, while one is active: `running` while its process is there to open the
      * next turn toward it; null once the goal is met, paused or cleared, or when there never was one.
@@ -83,6 +85,12 @@ function restartedNote(commands: readonly string[]): string {
     return `The machine restarted while this still ran in the background: ${commandList(commands)}.`;
 }
 
+function unreportedNote(cause: 'limit' | 'restart'): string {
+    return cause === 'restart'
+        ? 'The machine restarted before the agent reported on its finished background work.'
+        : `The task settled after ${BACKGROUND_COMMAND_LIMIT_MS / 60_000} minutes without the agent's report on its finished background work.`;
+}
+
 function goalLostNote(objective: string): string {
     return `The agent stopped before its goal was met: ${objective}`;
 }
@@ -106,9 +114,9 @@ export function resultOfTurn(turn: ChatTurnItem, items: readonly ChatItem[], at:
 /*
  * Settles tasks from what children do and does nothing else: it writes the task store and owes wakes
  * in the outbox, never starts a turn, since it runs inside the broadcast of the child it heard. A chat
- * child settles when a turn ends with no task of its own open or waiting to wake it, no active goal and
- * no background work running, or once its background commands outlast their limit. An agent that is
- * not a chat settles only on `done`, or fails when it ends without one.
+ * child settles when a turn ends with no task of its own open or waiting to wake it, no active goal, no
+ * background work running and no report on such work owed, or once its commands or that report outlast
+ * their limit. An agent that is not a chat settles only on `done`, or fails when it ends without one.
  */
 export class TaskCoordinator {
     private readonly deps: TaskCoordinatorDeps;
@@ -221,7 +229,8 @@ export class TaskCoordinator {
     /*
      * The limit on the commands a child ran in the background passed, or a restart took them down with
      * its CLI: its task settles on its last turn, saying what still ran, and fails after a restart as it
-     * does when the CLI goes within one run.
+     * does when the CLI goes within one run. With no commands, what passed is the wait for the report
+     * on work that ended.
      */
     async outlasted(childId: string, commands: readonly string[], cause: 'limit' | 'restart' = 'limit'): Promise<Task | null> {
         const task = this.localTask(childId);
@@ -238,6 +247,11 @@ export class TaskCoordinator {
         }
 
         const { status, result } = resultOfTurn(last, items, this.deps.now());
+
+        // Only the report on work that ended was owed, so nothing was lost but that report.
+        if (commands.length === 0) {
+            return this.settleNow(task, status, { ...result, text: `${result.text}\n\n${unreportedNote(cause)}` });
+        }
 
         if (cause === 'restart') {
             return this.settleNow(task, 'failed', { ...result, text: `${result.text}\n\n${restartedNote(commands)}`, source: 'exit' });
@@ -336,6 +350,13 @@ export class TaskCoordinator {
             return;
         }
 
+        // The turn the CLI owes about work that ended has the answer; the limit of a command bounds the wait for it.
+        if (turn.state === 'done' && this.deps.reportOwed?.(chatId) === true) {
+            this.oweLimit(task, []);
+
+            return;
+        }
+
         if (task.background?.turnId === turn.id) {
             const after = this.deps.afterBackgroundWork(chatId);
 
@@ -422,15 +443,16 @@ export class TaskCoordinator {
             return false;
         }
 
-        // Tracked, so a host that stops lands the limit before it goes. A restart reads it to say the machine restarted.
-        if (!this.deps.limit.owed(task.id)) {
-            this.track(
-                this.deps.limit.owe(task, commands.map(commandLabel), this.deps.now() + BACKGROUND_COMMAND_LIMIT_MS),
-                `Owing the limit of task ${task.id} failed`
-            );
-        }
+        this.oweLimit(task, commands.map(commandLabel));
 
         return true;
+    }
+
+    /* Tracked, so a host that stops lands the limit before it goes. A restart reads it to say the machine restarted. */
+    private oweLimit(task: Task, commands: readonly string[]): void {
+        if (!this.deps.limit.owed(task.id)) {
+            this.track(this.deps.limit.owe(task, commands, this.deps.now() + BACKGROUND_COMMAND_LIMIT_MS), `Owing the limit of task ${task.id} failed`);
+        }
     }
 
     /*

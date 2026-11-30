@@ -112,6 +112,7 @@ export function wireTasks(deps: TaskWiringDeps): TaskWiring {
 
             return chat.reportsOnBackgroundWork ? 'reports' : 'silent';
         },
+        reportOwed: (chatId) => chats.get(chatId)?.owesBackgroundReport === true,
         commandsOf: (chatId) => chats.get(chatId)?.info.background ?? [],
         activeGoal: (chatId) => {
             const chat = chats.get(chatId);

@@ -1,9 +1,10 @@
-import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { access, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ChatTurnItem, Task } from '@adecore/agent-contracts';
 import { z } from 'zod';
+import { BACKGROUND_COMMAND_LIMIT_MS } from '../chat/background-work.ts';
 import { AgentHost } from '../host/agent-host.ts';
 import { OutboxWorker } from '../outbox/outbox-worker.ts';
 import { OutboxStore } from '../outbox/outbox.ts';
@@ -130,6 +131,44 @@ test('a chat child settles its task on the end of its turn, and the parent is wo
     ]);
     expect(await wiring.verbs.chatState('child')).toBe('idle');
     expect(wiring.verbs.involving('lead').map((listed) => listed.id)).toEqual([task.id]);
+});
+
+describe('a background command of the child', () => {
+    const openBuild = async (prompt: string): Promise<Task> => {
+        const task = await wiring.verbs.open({ projectId: 'project', parentId: 'lead', childId: 'child', title: 'Build', prompt });
+        await host.chats.send('child', prompt);
+        await until(() => turnsOf('child').some((turn) => turn.state === 'done'));
+        await wiring.coordinator.settled();
+
+        return task;
+    };
+
+    for (const when of ['early', 'late']) {
+        test(`that ends ${when === 'early' ? 'during the last answer' : 'after the turn'} settles the task only on the answer of the turn the CLI opens about it`, async () => {
+            const task = await openBuild(`background bash: ${when}`);
+            expect(tasks.get(task.id)?.status).toBe('open');
+
+            claude.started.at(-1)!.runLater();
+            await until(() => tasks.get(task.id)?.wake === 'sent');
+            await worker.settled();
+            expect(tasks.get(task.id)).toMatchObject({ status: 'done', result: { text: 'the build passed', source: 'turn' } });
+            expect(turnsOf('child').map((turn) => turn.state)).toEqual(['done', 'done']);
+        });
+    }
+
+    test('that ended during the last answer settles the task on that answer once a report that never comes outlasted the limit', async () => {
+        const task = await openBuild('background bash: early');
+
+        clock.advance(BACKGROUND_COMMAND_LIMIT_MS - 1);
+        await worker.settled();
+        expect(tasks.get(task.id)?.status).toBe('open');
+
+        clock.advance(1);
+        await until(() => tasks.get(task.id)?.status === 'done');
+        expect(tasks.get(task.id)?.result?.text).toBe(
+            "the build runs\n\nThe task settled after 30 minutes without the agent's report on its finished background work."
+        );
+    });
 });
 
 test('a task given to a running chat opens a turn of its own that names it, with the note of who asked', async () => {

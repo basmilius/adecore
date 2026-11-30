@@ -258,8 +258,11 @@ export class ChatSession {
     private readonly workflowWarnings = new Map<string, unknown>();
     // New per backend, so thread items of a resumed CLI never overwrite older ones.
     private generation = nextGeneration();
-    // Claude's task notification precedes the turn that reports its result.
-    private awaitingBackgroundReport = false;
+    /*
+     * Claude's task notification precedes the turn that reports its result. One that came during a turn
+     * opens that report only after the turn ended, so the turn ending does not pay it (`after-turn`).
+     */
+    private backgroundReport: 'owed' | 'after-turn' | null = null;
     // The selection the running CLI was started on; a window it reports is that one's, not a newer pick's.
     private launchedSelection: ModelSelection | null = null;
     // The account the running CLI was started under, which what it reports about a plan belongs to.
@@ -377,6 +380,11 @@ export class ChatSession {
 
     get reportsOnBackgroundWork(): boolean {
         return reportsOnBackgroundWork(this.options.provider);
+    }
+
+    /* Whether the CLI still owes the turn in which it reports on background work that ended. */
+    get owesBackgroundReport(): boolean {
+        return this.backgroundReport !== null;
     }
 
     /* What still waits for the next real prompt, for the record. */
@@ -1213,7 +1221,7 @@ export class ChatSession {
         this.staleResults = 0;
         this.sendAfterStop = false;
         this.sendAfterReplacement = false;
-        this.awaitingBackgroundReport = false;
+        this.backgroundReport = null;
         this.launchedSelection = null;
         this.turnReady = Promise.resolve();
         this.lapseResume();
@@ -1817,7 +1825,7 @@ export class ChatSession {
         const backend = this.backend;
         this.backend = null;
         this.starting = null;
-        this.awaitingBackgroundReport = false;
+        this.backgroundReport = null;
         void backend?.dispose();
         const now = Date.now();
         const turnId = this.thread.info.activeTurnId;
@@ -2651,7 +2659,7 @@ export class ChatSession {
             runningInBackground(this.thread.list()).length > 0 ||
             (this.info.background ?? []).some((task) => scheduledWakeupAt(task) === null) ||
             this.thread.pending().length > 0 ||
-            this.awaitingBackgroundReport ||
+            this.backgroundReport !== null ||
             this.goalWorks()
         );
     }
@@ -2686,7 +2694,7 @@ export class ChatSession {
             return { until: 'the open request is answered' };
         }
 
-        if (this.awaitingBackgroundReport) {
+        if (this.backgroundReport !== null) {
             return { until: 'the agent has reported on its background work' };
         }
 
@@ -3055,7 +3063,7 @@ export class ChatSession {
         if (event.type === 'exit') {
             this.backend = null;
             this.starting = null;
-            this.awaitingBackgroundReport = false;
+            this.backgroundReport = null;
             this.exitedStart = this.pendingStart;
         }
 
@@ -3109,10 +3117,14 @@ export class ChatSession {
         const hadNativeWork = (event.type === 'task.done' || event.type === 'tool.done' || event.type === 'background.ended') && this.hasNativeWork();
         const projected = this.projector.project(generation, event);
 
-        if (event.type === 'turn.done' || (event.type === 'failed' && event.processAlive !== true)) {
-            this.awaitingBackgroundReport = false;
+        if (event.type === 'turn.done') {
+            this.backgroundReport = this.backgroundReport === 'after-turn' ? 'owed' : null;
+        } else if (event.type === 'failed' && event.processAlive !== true) {
+            this.backgroundReport = null;
         } else if (event.type !== 'exit' && event.type !== 'failed' && hadNativeWork && !this.hasNativeWork() && this.reportsOnBackgroundWork) {
-            this.awaitingBackgroundReport = true;
+            // A wakeup that ends inside a turn is that turn's, which is the one it woke.
+            const wakeup = event.type === 'background.ended' && scheduledWakeupAt({ id: event.taskId }) !== null;
+            this.backgroundReport = openTurnId !== null && !wakeup ? 'after-turn' : 'owed';
         }
 
         this.emit(projected);

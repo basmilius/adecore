@@ -24,7 +24,8 @@ export function runningInBackground(items: readonly ChatItem[]): BackgroundWork[
 
 /*
  * How long a command or a monitor still running in the background holds a child's task once nothing
- * else does, since a dev server never ends. Subagents and workflows have no such limit.
+ * else does, since a dev server never ends, and how long the report the CLI owes on ended work holds
+ * it. Subagents and workflows have no such limit.
  */
 export const BACKGROUND_COMMAND_LIMIT_MS = 30 * 60_000;
 

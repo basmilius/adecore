@@ -125,7 +125,8 @@ export function fakeClaude(io: FakeIo): FakeProgram {
         out({ type: 'stream_event', event: { type: 'message_stop' }, session_id: sessionId });
     };
 
-    const result = (): void => {
+    // `origin` says why a turn the CLI opened by itself ran, as in `{ kind: 'task-notification' }`.
+    const result = (origin?: { kind: string }): void => {
         out({
             type: 'result',
             subtype: 'success',
@@ -135,6 +136,7 @@ export function fakeClaude(io: FakeIo): FakeProgram {
             usage,
             // The real CLI reports the model's maximum here whatever `[1m]` said, so the fake does too.
             modelUsage: { [model]: { contextWindow: 1000000 } },
+            ...(origin === undefined ? {} : { origin }),
             session_id: sessionId
         });
     };
@@ -1204,6 +1206,92 @@ export function fakeClaude(io: FakeIo): FakeProgram {
                     assistantText('the subagent reports: DONE');
                     result();
                 });
+            });
+
+            return;
+        }
+
+        /*
+         * A command the main agent sends to the background, framed the way Claude Code 2.1.322 runs one. It ends
+         * before the turn's last answer with `background bash: early`, after the turn otherwise. Either way its
+         * notification opens a turn of the CLI's own once the turn that started it ended, which says what it came to.
+         */
+        if (text.startsWith('background bash:')) {
+            const early = text.slice(16).trim() === 'early';
+            const toolUseId = 'toolu_bg_bash';
+
+            const ended = (): void => {
+                out({ type: 'system', subtype: 'task_updated', task_id: 'b-bash', patch: { status: 'completed', end_time: 30000 }, session_id: sessionId });
+
+                out({
+                    type: 'system',
+                    subtype: 'task_notification',
+                    task_id: 'b-bash',
+                    tool_use_id: toolUseId,
+                    status: 'completed',
+                    output_file: '',
+                    summary: 'Background command "make build" completed (exit code 0)',
+                    session_id: sessionId
+                });
+            };
+
+            out({
+                type: 'assistant',
+                message: {
+                    id: `msg_${nonce}_${++messageCounter}`,
+                    model,
+                    role: 'assistant',
+                    content: [{ type: 'tool_use', id: toolUseId, name: 'Bash', input: { command: 'make build', run_in_background: true } }],
+                    usage
+                },
+                session_id: sessionId
+            });
+
+            out({
+                type: 'system',
+                subtype: 'task_started',
+                task_id: 'b-bash',
+                tool_use_id: toolUseId,
+                description: 'make build',
+                task_type: 'local_bash',
+                is_backgrounded: true,
+                session_id: sessionId
+            });
+
+            out({
+                type: 'user',
+                message: {
+                    role: 'user',
+                    content: [{ type: 'tool_result', tool_use_id: toolUseId, content: 'Command running in background with ID: b-bash.', is_error: false }]
+                },
+                session_id: sessionId
+            });
+
+            if (early) {
+                ended();
+            }
+
+            assistantText('the build runs');
+            result();
+
+            io.later(() => {
+                if (!early) {
+                    ended();
+                }
+
+                out({
+                    type: 'system',
+                    subtype: 'init',
+                    session_id: sessionId,
+                    model,
+                    claude_code_version: FAKE_CLAUDE_VERSION,
+                    cwd: io.cwd,
+                    tools: ['Bash'],
+                    slash_commands: [],
+                    argv: args
+                });
+                assistantText('the build passed');
+                result({ kind: 'task-notification' });
             });
 
             return;
