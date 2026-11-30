@@ -441,6 +441,19 @@ describe('the Claude backend', () => {
         await chosen.dispose();
     });
 
+    test('starts the CLI on no folder trust it stored, except in full access', async () => {
+        const cli = recording();
+        const supervised = new ClaudeBackend({ ...launch, spawn: cli.spawn }, { onEvent: () => undefined });
+        const fullAccess = new ClaudeBackend({ ...launch, runtimeMode: 'full-access', spawn: cli.spawn }, { onEvent: () => undefined });
+
+        await supervised.start();
+        await fullAccess.start();
+        expect(cli.spawned[0]!.env.CLAUDE_CODE_IGNORE_PERSISTED_TRUST).toBe('1');
+        expect(cli.spawned[1]!.env).not.toHaveProperty('CLAUDE_CODE_IGNORE_PERSISTED_TRUST');
+        await supervised.dispose();
+        await fullAccess.dispose();
+    });
+
     test('keeps reading after an event consumer throws, and reports the failure without ending the CLI', async () => {
         const script = scripted();
         const fake = inProcess(script.cli);

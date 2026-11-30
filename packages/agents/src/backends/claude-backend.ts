@@ -60,6 +60,13 @@ const NO_NONESSENTIAL_TRAFFIC = { DISABLE_AUTOUPDATER: '1', DISABLE_BUG_COMMAND:
 const BLOCKING_MCP_STARTUP = { MCP_CONNECTION_NONBLOCKING: 'false' };
 
 /*
+ * A chat outside Full access asks before it acts, so a folder the person once trusted in their own CLI must not widen what
+ * it may do. With this the CLI counts no stored trust record and reads hooks, permission rules and env only from user,
+ * managed and flag settings (Claude Code 2.1.322).
+ */
+const IGNORE_PERSISTED_TRUST = { CLAUDE_CODE_IGNORE_PERSISTED_TRUST: '1' };
+
+/*
  * A chat on an API key takes nothing from the host's environment that moves where the CLI sends the key and the prompts,
  * or signs it in another way: every `ANTHROPIC_*` variable (the base URLs of the API, Bedrock, Vertex and Foundry, an auth
  * token, custom headers, a Foundry key), the switches to another cloud and their auth skips, and the other sign-ins.
@@ -505,8 +512,9 @@ export class ClaudeBackend implements ChatBackend {
     // An `env` in the person's own Claude settings wins over this in the CLI; `claudeSettings` carries what must hold over it.
     private env(key: string | null): Record<string, string> {
         const entrypoint: Record<string, string> = this.options.entrypoint === undefined ? {} : { CLAUDE_CODE_ENTRYPOINT: this.options.entrypoint };
+        const trust = claudePermissionMode(this.launch.runtimeMode) === 'bypassPermissions' ? {} : IGNORE_PERSISTED_TRUST;
         // First, so a host that sets the variable itself keeps its choice.
-        const env = { ...BLOCKING_MCP_STARTUP, ...this.launch.env, ...claudeEnv(this.launch.selection), ...entrypoint };
+        const env = { ...BLOCKING_MCP_STARTUP, ...this.launch.env, ...trust, ...claudeEnv(this.launch.selection), ...entrypoint };
 
         if (key === null || !this.options.apiKey) {
             return env;
