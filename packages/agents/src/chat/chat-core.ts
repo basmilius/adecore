@@ -69,6 +69,7 @@ import {
 import { bookmarkSidecar, visualSidecar, type ChatSidecar, type ForkKept } from './chat-sidecar.ts';
 import type { ChatRecord, ChatRecordExtras, ChatStore } from './chat-store.ts';
 import { namedByOneShot, type ChatTitleInput } from './chat-title.ts';
+import { findClaudeSession } from './claude-transcript.ts';
 import { ComposerPreferences } from './composer-preferences.ts';
 import { DeltaCoalescer } from './delta-coalescer.ts';
 import { toldLost, type LostWork } from './lost-work.ts';
@@ -759,6 +760,9 @@ export class ChatCore {
                   }
                 : {}),
             ...(titlePolicy ? { titlePolicy: () => titlePolicy(payload.chatId, kind) } : {}),
+            ...(runsClaudeCode(provider)
+                ? { findTranscript: (agentSessionId: string) => findClaudeSession(this.claudeProjectsDirOf(session.info), agentSessionId, session.info.cwd) }
+                : {}),
             ...(runsClaudeCode(provider) ? { subagentSettlement: (toolUseId: string) => this.subagents.claudeSettlement(payload.chatId, toolUseId) } : {}),
             ...(this.limitResume ? { limitResume: limitHooks(this.limitResume, payload.chatId) } : {}),
             ...(this.hooks.fallbackFolder ? { fallbackFolder: () => this.fallbackFolderOf(session) } : {})

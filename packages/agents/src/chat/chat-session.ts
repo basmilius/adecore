@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { basename } from 'node:path';
 import type {
     ChatAttachment,
     ChatBackgroundTask,
@@ -37,6 +38,7 @@ import { readableAssistantText } from '../readable-text.ts';
 import { cleanTitle } from '../title-file.ts';
 import { isBackgroundWork, reportsOnBackgroundWork, runningInBackground, type BackgroundWork } from './background-work.ts';
 import type { ChatTitleInput } from './chat-title.ts';
+import { lastReplySince, type TranscriptMark } from './claude-transcript.ts';
 import { limitedTurn, limitResumeAt, limitResumeWake } from './limit-resume.ts';
 import { LOST_CONVERSATION_WAIT, lostConversationHandoff, lostConversationNote, namesLostConversation, sentToNewSessionNote } from './lost-conversation.ts';
 import { lostWorkNote, lostWorkNoteId, toldLost, type LostWork } from './lost-work.ts';
@@ -138,6 +140,8 @@ export interface ChatSessionOptions {
     persistSoon(): void;
     // The name the CLI gave its session, where it writes one down; absent for a CLI that does not.
     readTitle?(agentSessionId: string): Promise<string | null>;
+    // The file Claude Code keeps the session in, which a person may go on with in a terminal; absent for another CLI.
+    findTranscript?(agentSessionId: string): Promise<string | null>;
     // A title of the CLI's own, pushed or read, as the host wants it stored.
     cliTitle?(title: string): string;
     // A generated name; null leaves the native or derived name available.
@@ -282,6 +286,9 @@ export class ChatSession {
     private launchedResume: string | null = null;
     // Set once the CLI's conversation is lost, until the new session launches.
     private conversationLost = false;
+    // The last main-chain reply the running process streamed, and how far a turn start read its transcript.
+    private streamedReply: string | null = null;
+    private transcriptMark: TranscriptMark | null = null;
     // The checkpoint of the turn in flight; everything queued for that turn waits for it.
     private turnReady: Promise<void> = Promise.resolve();
     // Turns we settled ourselves whose `result` is still on its way; it may not close the turn after them.
@@ -2465,8 +2472,74 @@ export class ChatSession {
         this.options.persist();
     }
 
-    /* Runs one turn against the backend; a backend that will not start ends the turn with the reason. */
+    /* Runs one turn, on a new process that resumes the transcript when the session went on without the one there is. */
     private run(work: (backend: ChatBackend) => void): void {
+        const turnId = this.info.activeTurnId;
+
+        if (turnId === null) {
+            return;
+        }
+
+        const look = this.sessionWentOn();
+
+        if (look === null) {
+            this.runOn(work);
+
+            return;
+        }
+
+        // Watched from here, so a stop during the look ends the turn the way a stop during a start does.
+        const pending = this.watchStart(turnId);
+
+        void look.then((wentOn) => {
+            if (this.pendingStart !== pending || this.info.activeTurnId !== turnId || this.frozen) {
+                return;
+            }
+
+            if (wentOn && !this.processInUse()) {
+                this.replaceProcess = true;
+            }
+
+            this.runOn(work);
+        });
+    }
+
+    /*
+     * Whether the transcript gained a reply the running process did not stream, as when a person took the session up
+     * with `claude --resume` in a terminal; that process would answer without it. Null where there is nothing to look
+     * at, and for a process with work of its own running, which is never replaced for this.
+     */
+    private sessionWentOn(): Promise<boolean> | null {
+        const find = this.options.findTranscript;
+        const sessionId = this.info.agentSessionId;
+        const streamed = this.streamedReply;
+        const backend = this.backend;
+
+        if (find === undefined || sessionId === null || streamed === null || backend === null || !backend.running || this.processInUse()) {
+            return null;
+        }
+
+        // A `/clear` in the CLI moves it to a session of its own, in another file.
+        const mark = this.transcriptMark !== null && basename(this.transcriptMark.path) === `${sessionId}.jsonl` ? this.transcriptMark : null;
+
+        const look = async (): Promise<boolean> => {
+            const path = mark?.path ?? (await find(sessionId));
+            const read = path === null ? null : await lastReplySince(path, mark);
+
+            if (this.backend !== backend) {
+                return false;
+            }
+
+            this.transcriptMark = read?.mark ?? null;
+
+            return read !== null && read.uuid !== null && read.uuid !== streamed;
+        };
+
+        return look().catch(() => false);
+    }
+
+    /* Runs one turn against the backend; a backend that will not start ends the turn with the reason. */
+    private runOn(work: (backend: ChatBackend) => void): void {
         const turnId = this.info.activeTurnId;
 
         if (turnId === null) {
@@ -2866,6 +2939,8 @@ export class ChatSession {
         this.launchedProjectConfig = projectConfig;
         this.launchedResume = info.agentSessionId;
         this.conversationLost = false;
+        this.streamedReply = null;
+        this.transcriptMark = null;
 
         const plain: BackendLaunch = {
             command: this.options.provider.command,
@@ -3138,6 +3213,10 @@ export class ChatSession {
         }
 
         if (event.type === 'turn.done') {
+            if (event.native?.lastUuid !== undefined) {
+                this.streamedReply = event.native.lastUuid;
+            }
+
             if (event.promptId !== undefined && this.submission !== null && this.submission.input.promptId !== event.promptId) {
                 return;
             }

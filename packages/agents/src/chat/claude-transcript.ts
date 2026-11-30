@@ -93,6 +93,63 @@ export async function findClaudeSession(projectsDir: string, sessionId: string, 
     return found;
 }
 
+/* How far a look at a transcript read, and the size and time it found, so a look that finds both the same reads nothing. */
+export interface TranscriptMark {
+    readonly path: string;
+    readonly offset: number;
+    readonly size: number;
+    readonly mtimeMs: number;
+}
+
+// What a first look at a transcript reads of its end for the last reply.
+const TAIL_BYTES = 256 * 1024;
+
+/*
+ * The uuid of the last main-chain assistant line written after `mark`, null when none was, with the mark for the next
+ * look. Without a mark only the tail of the file is read. Null when the file is not there.
+ */
+export async function lastReplySince(path: string, mark: TranscriptMark | null): Promise<{ uuid: string | null; mark: TranscriptMark } | null> {
+    let info: { size: number; mtimeMs: number };
+
+    try {
+        info = await stat(path);
+    } catch {
+        return null;
+    }
+
+    const known = mark !== null && mark.path === path && mark.offset <= info.size ? mark : null;
+
+    if (known !== null && known.size === info.size && known.mtimeMs === info.mtimeMs) {
+        return { uuid: null, mark: known };
+    }
+
+    // A look that starts halfway into a line finds a piece that does not parse, and skips it.
+    const from = known?.offset ?? Math.max(0, info.size - TAIL_BYTES);
+    const last: { uuid: string | null } = { uuid: null };
+
+    const offset = await readLines(path, from, info.size, CHUNK_BYTES, (line) => {
+        last.uuid = replyUuid(line) ?? last.uuid;
+    });
+
+    return { uuid: last.uuid, mark: { path, offset, size: info.size, mtimeMs: info.mtimeMs } };
+}
+
+function replyUuid(line: string): string | null {
+    let entry: unknown;
+
+    try {
+        entry = JSON.parse(line);
+    } catch {
+        return null;
+    }
+
+    if (!isRecord(entry) || entry.type !== 'assistant' || entry.isSidechain === true) {
+        return null;
+    }
+
+    return str(entry.uuid);
+}
+
 /* Where the subagents of a session keep their transcripts: the folder beside its own transcript, once the CLI made it. */
 export async function findSubagentsDir(projectsDir: string, cwd: string, sessionId: string): Promise<string | null> {
     const transcript = await findClaudeSession(projectsDir, sessionId, cwd);
