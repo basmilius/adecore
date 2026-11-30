@@ -12,6 +12,7 @@ import compact319 from './fixtures/claude-2.1.319-resume-direct-compact.json';
 import autoBackgroundCapture from './fixtures/claude-2.1.322-auto-background.json';
 import foregroundBashCapture from './fixtures/claude-2.1.322-foreground-bash.json';
 import informationalCapture from './fixtures/claude-2.1.322-informational.json';
+import resumeCostCapture from './fixtures/claude-2.1.322-resume-cost.json';
 import textBeforeToolCapture from './fixtures/claude-2.1.322-text-before-tool.json';
 import wakeupCapture from './fixtures/claude-2.1.322-wakeup-cron.json';
 import { ThreadProjector } from './projector.ts';
@@ -141,6 +142,35 @@ describe('ClaudeProtocol', () => {
                 .filter((item) => item.kind !== 'turn')
                 .map((item) => (item.kind === 'assistant' ? item.text : item.kind))
         ).toEqual(['Ik toon eerst de huidige werkmap.', 'tool', 'Nu draai ik het tweede commando.', 'tool', 'ok']);
+    });
+
+    test("a resumed process reports the chat's cost so far, so the total grows and the resumed turn keeps only its own cost", () => {
+        const thread = fixtureThread('resume-cost-fixture');
+        const projector = new ThreadProjector(thread, { providerName: 'Claude' });
+
+        const run = (generation: number, frames: readonly unknown[]): void => {
+            const protocol = new ClaudeProtocol();
+
+            for (const frame of frames) {
+                for (const event of protocol.handle(frame)) {
+                    projector.project(generation, event);
+                }
+            }
+        };
+
+        run(1, resumeCostCapture.first);
+        const before = thread.info.usage.costUsd;
+        projector.project(1, { type: 'exit', exitCode: 0 });
+        run(2, resumeCostCapture.resumed);
+        const turns = thread.list().filter((item) => item.kind === 'turn');
+
+        expect(before).toBe(0.00495971);
+        expect(thread.info.usage.costUsd).toBe(0.00880126);
+        expect(thread.info.usage.turns).toBe(2);
+        expect(turns.map((turn) => turn.state)).toEqual(['done', 'done']);
+        expect(turns[0]?.costUsd).toBe(0.00495971);
+        // The resumed result's model_usage_since_last_result holds this turn alone.
+        expect(turns[1]?.costUsd).toBeCloseTo(0.00384155, 10);
     });
 
     test('live native children retain nine identities through nesting and SendMessage reuse', () => {
