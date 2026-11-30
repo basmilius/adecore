@@ -274,7 +274,7 @@ test('Codex gives up on an app-server that never answers its handshake, and ends
     expect(await fake.started[0]!.exited).toBeNull();
 });
 
-test('a Codex chat whose app-server never answers fails its turn within a minute', async () => {
+test('a Codex chat whose app-server never answers starts it once more, then fails its turn', async () => {
     jest.useFakeTimers();
     const fake = inProcess(() => ({ onLine: () => undefined }));
 
@@ -292,10 +292,48 @@ test('a Codex chat whose app-server never answers fails its turn within a minute
     await flush();
     jest.advanceTimersByTime(60_000);
     await flush();
+    expect(fake.started).toHaveLength(2);
+    expect(session.thread.get(turnId)).toMatchObject({ kind: 'turn', state: 'running' });
+    expect(session.thread.list().at(-1)).toMatchObject({
+        kind: 'note',
+        level: 'warning',
+        text: 'Codex did not finish starting in time, so it starts once more.'
+    });
+
+    jest.advanceTimersByTime(60_000);
+    await flush();
+    expect(fake.started).toHaveLength(2);
     expect(session.thread.get(turnId)).toMatchObject({ kind: 'turn', state: 'error' });
     expect(session.thread.list().at(-1)).toMatchObject({ kind: 'note', level: 'error', text: 'initialize failed: Codex did not answer in 60 seconds' });
     expect(session.running).toBe(false);
-    expect(await fake.started[0]!.exited).toBeNull();
+    expect(await fake.started[1]!.exited).toBeNull();
+    await session.dispose();
+});
+
+test('a Codex chat whose app-server answers on its second start runs the send there', async () => {
+    jest.useFakeTimers();
+    const answering = fakeCodexWith({});
+    let launches = 0;
+    const fake = inProcess((io) => (++launches === 1 ? { onLine: () => undefined } : answering(io)));
+
+    const session = new ChatSession({
+        info: { ...info(), provider: 'codex', selection: codexProvider.catalog.normalize(undefined) },
+        provider: codexProvider,
+        env: () => ({}),
+        spawn: fake.spawn,
+        emit: () => undefined,
+        persist: () => undefined,
+        persistSoon: () => undefined
+    });
+
+    const { turnId } = session.send('hello');
+    await flush();
+    jest.advanceTimersByTime(60_000);
+    await flush();
+    expect(fake.started).toHaveLength(2);
+    expect(session.thread.get(turnId)).toMatchObject({ kind: 'turn', state: 'done' });
+    expect(session.thread.list().filter((item) => item.kind === 'user')).toHaveLength(1);
+    expect(session.thread.list().findLast((item) => item.kind === 'assistant')).toMatchObject({ text: expect.stringContaining('hello') });
     await session.dispose();
 });
 
@@ -315,6 +353,7 @@ test('a Codex app-server that exits before it starts shows what it said on stder
     const { turnId } = session.send('hello');
     await fake.started[0]!.exited;
     await flush();
+    expect(fake.started).toHaveLength(1);
     expect(session.thread.get(turnId)).toMatchObject({ kind: 'turn', state: 'error' });
     expect(session.thread.list().filter((item) => item.kind === 'note')).toEqual([
         expect.objectContaining({ level: 'error', text: 'Codex exited with code 1\n\n```\nerror: unknown flag --listen\n```' })

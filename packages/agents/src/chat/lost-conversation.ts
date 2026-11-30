@@ -19,6 +19,9 @@ const HANDOFF_BYTES = 24 * 1024;
 const LOST_CONVERSATION_NOTE =
     'Claude Code could not resume this conversation: its transcript is gone. Send your message again to go on in a new session, which reads this thread as text first.';
 
+const SENT_TO_NEW_SESSION_NOTE =
+    'Claude Code could not resume this conversation: its transcript is gone. Your message went on in a new session, which read this thread as text first.';
+
 const REJECTED_HISTORY_NOTE =
     "Codex could not verify this conversation's encrypted history. Send your message again to go on in a new session, which reads this thread as text first.";
 
@@ -34,6 +37,11 @@ const encoder = new TextEncoder();
  */
 export function lostConversationNote(cause: LostConversation, said: string): string {
     return cause === 'history-rejected' ? REJECTED_HISTORY_NOTE : `${LOST_CONVERSATION_NOTE}\n\n${fenced(said.trim())}`;
+}
+
+/* The note under a send that found the transcript gone and went on in a new session; Claude Code's own words fold open below it. */
+export function sentToNewSessionNote(said: string): string {
+    return `${SENT_TO_NEW_SESSION_NOTE}\n\n${fenced(said.trim())}`;
 }
 
 /*

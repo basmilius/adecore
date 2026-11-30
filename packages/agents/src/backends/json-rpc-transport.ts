@@ -1,5 +1,6 @@
 import { ChatChild, MAX_LINE_LENGTH, readStreamLines, type SpawnChatProcess } from '../chat-process.ts';
 import { errorText } from '../error-text.ts';
+import { AgentTimeoutError } from './backend.ts';
 
 export type JsonRpcFrame = Record<string, unknown>;
 
@@ -97,7 +98,7 @@ export class JsonRpcTransport {
             if (timeoutMs !== null) {
                 timer = setTimeout(() => {
                     this.pending.delete(id);
-                    reject(new Error(`${method} failed: ${label} did not answer in ${timeoutMs / 1000} seconds`));
+                    reject(new AgentTimeoutError(`${method} failed: ${label} did not answer in ${timeoutMs / 1000} seconds`));
                 }, timeoutMs);
 
                 timer.unref?.();

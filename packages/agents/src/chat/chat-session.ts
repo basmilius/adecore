@@ -26,7 +26,7 @@ import type {
 import { ENDED_NOTE_PREFIX, HOST_TASK_ORIGIN, notResumedNote, scheduledWakeupAt } from '@adecore/agent-contracts';
 import { resolveUiChoice, UI_FENCE_LANGUAGE, UiFailure } from '@adecore/intelligent-ui';
 import { asError } from '@adecore/utils/errors';
-import type { BackendEvent, BackendLaunch, ChatBackend, TurnInput } from '../backends/backend.ts';
+import { AgentTimeoutError, type BackendEvent, type BackendLaunch, type ChatBackend, type TurnInput } from '../backends/backend.ts';
 import type { LimitsUpdate } from '../backends/limits.ts';
 import { ChatError } from '../chat-error.ts';
 import type { SpawnChatProcess } from '../chat-process.ts';
@@ -38,7 +38,7 @@ import { cleanTitle } from '../title-file.ts';
 import { isBackgroundWork, reportsOnBackgroundWork, runningInBackground, type BackgroundWork } from './background-work.ts';
 import type { ChatTitleInput } from './chat-title.ts';
 import { limitedTurn, limitResumeAt, limitResumeWake } from './limit-resume.ts';
-import { LOST_CONVERSATION_WAIT, lostConversationHandoff, lostConversationNote, namesLostConversation } from './lost-conversation.ts';
+import { LOST_CONVERSATION_WAIT, lostConversationHandoff, lostConversationNote, namesLostConversation, sentToNewSessionNote } from './lost-conversation.ts';
 import { lostWorkNote, lostWorkNoteId, toldLost, type LostWork } from './lost-work.ts';
 import { messageWaitNote, shortLabel } from './message-wait.ts';
 import { isMainAgentOutput, ThreadProjector } from './projector.ts';
@@ -249,6 +249,8 @@ export class ChatSession {
     private pendingStart: { turnId: string; warning: unknown } | null = null;
     // The start whose process exited before it was up; the exit's note already says why it failed.
     private exitedStart: { turnId: string; warning: unknown } | null = null;
+    // The last turn whose CLI started once more after a timeout, so no send starts it a third time.
+    private startedAgain: string | null = null;
     // The timer of a turn whose CLI may go quiet, and the turn that already said it did.
     private quietWatch: unknown = null;
     private quietTurnId: string | null = null;
@@ -2511,9 +2513,33 @@ export class ChatSession {
                         return;
                     }
 
+                    // A start can outlast the CLI's time on a cold disk or a slow MCP server and still go through a second time.
+                    if (error instanceof AgentTimeoutError && this.startedAgain !== turnId && !this.frozen) {
+                        this.startedAgain = turnId;
+                        this.startAgain(turnId, work);
+
+                        return;
+                    }
+
                     this.receive(generation, { type: 'failed', message: errorText(error), processAlive: this.running });
                 }
             });
+    }
+
+    private startAgain(turnId: string, work: (backend: ChatBackend) => void): void {
+        this.emit([
+            this.thread.upsert({
+                id: newId('note'),
+                kind: 'note',
+                createdAt: this.clock.now(),
+                turnId,
+                level: 'warning',
+                text: `${this.options.provider.name} did not finish starting in time, so it starts once more.`
+            })
+        ]);
+
+        this.options.persist();
+        this.run(work);
     }
 
     private watchStart(turnId: string): { turnId: string; warning: unknown } {
@@ -2873,8 +2899,10 @@ export class ChatSession {
 
             made.backend = this.options.provider.createBackend(launch, {
                 onEvent: (event) => {
-                    if (made.backend === this.backend) {
-                        this.receive(generation, this.forgetLostConversation(event));
+                    const kept = made.backend === this.backend ? this.forgetLostConversation(event) : null;
+
+                    if (kept !== null) {
+                        this.receive(generation, kept);
                     }
                 }
             });
@@ -2925,11 +2953,12 @@ export class ChatSession {
 
     /*
      * Claude Code answers a `--resume` whose transcript is gone the same way every time, and the API refuses a
-     * Codex thread's encrypted history on every turn, so the chat forgets that session: this send fails with a
-     * note saying why, and the next one starts a new session that hears the thread as text. The failed send is
-     * never resent on its own; the person decides whether it still holds.
+     * Codex thread's encrypted history on every turn, so the chat forgets that session and the next one hears the
+     * thread as text. Claude Code refuses before it reads the send, so that send goes on in the new session once;
+     * a Codex send fails with a note saying why, since a new thread may have to wait for work the old one runs.
+     * Null when the event is spent on the send going on.
      */
-    private forgetLostConversation(event: BackendEvent): BackendEvent {
+    private forgetLostConversation(event: BackendEvent): BackendEvent | null {
         const cause = this.frozen ? null : namesLostConversation(event);
 
         if (cause === null) {
@@ -2944,7 +2973,18 @@ export class ChatSession {
             return event;
         }
 
-        const handoff = lostConversationHandoff(this.thread.list(), this.thread.info.activeTurnId);
+        const turnId = this.thread.info.activeTurnId;
+        const submission = this.submission;
+        const handoff = lostConversationHandoff(this.thread.list(), turnId);
+
+        // The new session resumes nothing, so it cannot be lost the same way and the send goes on at most once.
+        if (cause === 'transcript-gone' && turnId !== null && submission?.turnId === turnId) {
+            const said = event.type === 'exit' ? event.stderr : event.type === 'turn.done' ? event.error : undefined;
+            this.sendInNewSession(turnId, submission.input, handoff, said ?? '');
+
+            return null;
+        }
+
         this.launchedResume = null;
         this.conversationLost = true;
         // Claude Code exits after its refusal, which may reach the chat after the next send did; Codex keeps the thread loaded.
@@ -2968,8 +3008,6 @@ export class ChatSession {
         }
 
         // An exit without a result frame says only "exited with code 1" itself, so the reason goes in a note of its own first.
-        const turnId = this.thread.info.activeTurnId;
-
         this.emit([
             this.thread.patchInfo({ agentSessionId: null }),
             this.thread.upsert({
@@ -2984,6 +3022,27 @@ export class ChatSession {
         this.options.persist();
 
         return { type: 'exit', exitCode: event.exitCode };
+    }
+
+    /* The turn stays open and its send goes to a new session behind the handoff, so the thread shows the message once. */
+    private sendInNewSession(turnId: string, input: TurnInput, handoff: string | null, said: string): void {
+        // The refusing process read nothing and exits on its own; its exit must not end the turn that goes on.
+        this.backend?.stop();
+        this.backend = null;
+        this.starting = null;
+        this.backgroundReport = null;
+        this.submission = null;
+        this.options.promptNotes?.reset();
+        const now = this.clock.now();
+
+        this.emit([
+            this.thread.patchInfo({ agentSessionId: null }),
+            this.thread.upsert({ id: newId('note'), kind: 'note', createdAt: now, turnId, level: 'warning', text: sentToNewSessionNote(said) }),
+            ...(handoff === null ? [] : [this.thread.upsert(saidNote(turnId, now, handoff))])
+        ]);
+
+        const preamble = [handoff, input.preamble].filter((part): part is string => part !== null).join('\n\n');
+        this.submit(turnId, { ...input, preamble: preamble === '' ? null : preamble });
     }
 
     private receive(generation: number, event: BackendEvent): void {

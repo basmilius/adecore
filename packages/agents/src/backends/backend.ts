@@ -16,6 +16,11 @@ import type { SpawnChatProcess } from '../chat-process.ts';
 import type { Clock } from '../clock.ts';
 import type { LimitsUpdate } from './limits.ts';
 
+/* A request the CLI left unanswered in its time, which says nothing about whether it would answer a second time. */
+export class AgentTimeoutError extends Error {
+    override readonly name = 'AgentTimeoutError';
+}
+
 /*
  * The seam between one chat and one CLI. A backend owns a process and the protocol it speaks; it
  * reports what happened as `BackendEvent`s and never touches the thread, its item ids or its turns.
@@ -251,7 +256,7 @@ export interface ChatBackend {
     readonly running: boolean;
     // The CLI's process while it runs, so the process panel can put its tree under the node.
     readonly pid: number | null;
-    // Starts the process if it has not started; resolves once the CLI can take a turn.
+    // Starts the process if it has not started; resolves once the CLI can take a turn. Rejects with an `AgentTimeoutError` where the CLI stayed silent.
     start(): Promise<void>;
     sendTurn(input: TurnInput): void;
     // Resolves after native acceptance; false means the turn ended before the input could join it.

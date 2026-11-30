@@ -6,7 +6,7 @@ import type { ChatInfo, ChatItem } from '@adecore/agent-contracts';
 import { AgentHost } from '../host/agent-host.ts';
 import { ProviderRegistry } from '../providers/registry.ts';
 import { claudeStoppingOnResume, fakeClaude } from '../testing/fake-claude.ts';
-import { inProcess, type FakeCli } from '../testing/fake-cli.ts';
+import { inProcess, type FakeCli, type InProcessCli } from '../testing/fake-cli.ts';
 import { fakeCodexWith } from '../testing/fake-codex.ts';
 import { claudeProvider } from '../testing/providers.ts';
 import { AttachmentStore } from './attachment-store.ts';
@@ -166,89 +166,135 @@ function stderrOnResume(sessionIds: ReadonlySet<string>): FakeCli {
     };
 }
 
+/* A CLI wrapper that keeps every line each launch read on stdin, one list per launch. */
+function hearing(cli: FakeCli, heard: string[][]): FakeCli {
+    return (io) => {
+        const lines: string[] = [];
+        heard.push(lines);
+        const program = cli(io);
+
+        return {
+            onLine: (line) => {
+                lines.push(line);
+                program.onLine(line);
+            }
+        };
+    };
+}
+
 test.each([
     ['an error result and stderr', (gone: ReadonlySet<string>) => claudeStoppingOnResume(gone, 'missing')],
     ['stderr alone', stderrOnResume]
-])(
-    'a Claude conversation gone on resume (%s) fails that send with a note, and the next send starts a new session that hears the thread',
-    async (_shape, cli) => {
-        const home = await mkdtemp(join(tmpdir(), 'adecore-recover-'));
-        const gone = new Set<string>();
-        const claude = inProcess(cli(gone));
-        const host = await AgentHost.open({
-            dataDir: home,
-            env: { HOME: home, PATH: process.env.PATH },
-            background: false,
-            command: ['claude'],
-            spawn: claude.spawn
-        });
-        const chats = host.chats;
-        const waiting: Array<() => void> = [];
-        chats.observe(() => queueMicrotask(() => waiting.splice(0).forEach((look) => look())));
-        const settled = (): boolean => chats.get('chat')?.info.activeTurnId === null && (chats.get('chat')?.info.queue ?? []).length === 0;
-        // Looked at after every chat event; no clock is involved.
-        const untilSettled = (): Promise<void> =>
-            new Promise((resolve) => {
-                const look = (): void => {
-                    if (settled()) {
-                        resolve();
-                    } else {
-                        waiting.push(look);
-                    }
-                };
-                look();
-            });
-        const turn = async (text: string): Promise<void> => {
-            await chats.send('chat', text);
-            await untilSettled();
-        };
+])('a Claude conversation gone on resume (%s) delivers that send in a new session that hears the thread', async (_shape, cli) => {
+    const gone = new Set<string>();
+    const heard: string[][] = [];
+    const claude = inProcess(hearing(cli(gone), heard));
+    const { home, chats, untilSettled, close } = await claudeHost(claude);
 
-        try {
-            await chats.create({ chatId: 'chat', provider: 'claude', cwd: home });
-            await turn('the lexer reads tabs wrong');
-            const sessionId = chats.get('chat')!.info.agentSessionId!;
-            // The CLI's store loses the conversation, as an ephemeral home does on a new machine.
-            gone.add(sessionId);
-            await chats.restart('chat');
+    try {
+        await chats.create({ chatId: 'chat', provider: 'claude', cwd: home });
+        await chats.send('chat', 'the lexer reads tabs wrong');
+        await untilSettled();
+        const sessionId = chats.get('chat')!.info.agentSessionId!;
+        // The CLI's store loses the conversation, as an ephemeral home does on a new machine.
+        gone.add(sessionId);
+        await chats.restart('chat');
+        const launches = claude.started.length;
 
-            await turn('fix it');
-            const failed = chats.get('chat')!;
-            expect(claude.started.at(-1)!.argv).toContain(`--resume=${sessionId}`);
-            expect(
-                failed.thread
-                    .list()
-                    .filter((item) => item.kind === 'turn')
-                    .map((item) => item.kind === 'turn' && item.state)
-            ).toEqual(['done', 'error']);
-            expect(failed.thread.list().some((item) => item.kind === 'note' && item.text.includes('could not resume this conversation'))).toBe(true);
-            expect(failed.info.agentSessionId).toBeNull();
-            const launches = claude.started.length;
-
-            await turn('fix it, please');
-            const fresh = claude.started.at(-1)!;
-            expect(claude.started).toHaveLength(launches + 1);
-            expect(fresh.argv.some((arg) => arg.startsWith('--resume'))).toBe(false);
-            const reply = chats
-                .get('chat')!
-                .thread.list()
-                .findLast((item) => item.kind === 'assistant');
-            expect(reply?.kind === 'assistant' ? reply.text : '').toContain('the lexer reads tabs wrong');
-            expect(reply?.kind === 'assistant' ? reply.text : '').toEndWith('fix it, please');
-            // The failed send went out once and was never resent by itself.
-            expect(
-                chats
-                    .get('chat')!
-                    .thread.list()
-                    .filter((item) => item.kind === 'user' && item.text === 'fix it')
-            ).toHaveLength(1);
-            expect(claude.started.filter((cli) => cli.argv.includes(`--resume=${sessionId}`))).toHaveLength(1);
-            expect(chats.get('chat')!.info.agentSessionId).not.toBe(sessionId);
-        } finally {
-            await host.close();
-            await rm(home, { recursive: true, force: true });
-        }
+        await chats.send('chat', 'fix it', {}, [{ name: 'shot.png', mime: 'image/png', data: Buffer.from('png bytes').toString('base64') }]);
+        await untilSettled();
+        const items = chats.get('chat')!.thread.list();
+        const sent = items.filter((item) => item.kind === 'user' && item.text === 'fix it');
+        const path = sent[0]?.kind === 'user' ? sent[0].attachments?.[0]?.path : undefined;
+        const reply = items.findLast((item) => item.kind === 'assistant');
+        expect(claude.started.slice(launches).map((started) => started.argv.some((arg) => arg.startsWith('--resume')))).toEqual([true, false]);
+        expect(claude.started[launches]!.argv).toContain(`--resume=${sessionId}`);
+        expect(items.filter((item) => item.kind === 'turn').map((item) => item.kind === 'turn' && item.state)).toEqual(['done', 'done']);
+        expect(sent).toHaveLength(1);
+        expect(path).toBeString();
+        expect(heard.at(-1)!.filter((line) => line.includes('fix it'))).toEqual([expect.stringContaining(path!)]);
+        expect(reply?.kind === 'assistant' ? reply.text : '').toContain('the lexer reads tabs wrong');
+        expect(reply?.kind === 'assistant' ? reply.text : '').toContain('fix it');
+        expect(items.some((item) => item.kind === 'note' && item.text.includes('Your message went on in a new session'))).toBe(true);
+        expect(chats.get('chat')!.info.agentSessionId).not.toBeNull();
+        expect(chats.get('chat')!.info.agentSessionId).not.toBe(sessionId);
+    } finally {
+        await close();
     }
-);
+});
+
+test('a new session that refuses as well fails the send without a third start', async () => {
+    let refusing = false;
+
+    const claude = inProcess((io) => {
+        if (!refusing) {
+            return fakeClaude(io);
+        }
+
+        io.err('No conversation found with session ID: any\n');
+        io.exit(1);
+
+        return { onLine: () => undefined };
+    });
+
+    const { home, chats, untilSettled, close } = await claudeHost(claude);
+
+    try {
+        await chats.create({ chatId: 'chat', provider: 'claude', cwd: home });
+        await chats.send('chat', 'the lexer reads tabs wrong');
+        await untilSettled();
+        refusing = true;
+        await chats.restart('chat');
+        const launches = claude.started.length;
+
+        await chats.send('chat', 'fix it');
+        await untilSettled();
+        const items = chats.get('chat')!.thread.list();
+        expect(claude.started.slice(launches).map((started) => started.argv.some((arg) => arg.startsWith('--resume')))).toEqual([true, false]);
+        expect(items.filter((item) => item.kind === 'turn').map((item) => item.kind === 'turn' && item.state)).toEqual(['done', 'error']);
+        expect(items.filter((item) => item.kind === 'user' && item.text === 'fix it')).toHaveLength(1);
+    } finally {
+        await close();
+    }
+});
+
+/* A host over the fake Claude Code, and a wait for the chat to settle, looked at after every chat event without a clock. */
+async function claudeHost(claude: InProcessCli) {
+    const home = await mkdtemp(join(tmpdir(), 'adecore-recover-'));
+
+    const host = await AgentHost.open({
+        dataDir: home,
+        env: { HOME: home, PATH: process.env.PATH },
+        background: false,
+        command: ['claude'],
+        spawn: claude.spawn
+    });
+
+    const chats = host.chats;
+    const waiting: Array<() => void> = [];
+    chats.observe(() => queueMicrotask(() => waiting.splice(0).forEach((look) => look())));
+    const settled = (): boolean => chats.get('chat')?.info.activeTurnId === null && (chats.get('chat')?.info.queue ?? []).length === 0;
+
+    const untilSettled = (): Promise<void> =>
+        new Promise((resolve) => {
+            const look = (): void => {
+                if (settled()) {
+                    resolve();
+                } else {
+                    waiting.push(look);
+                }
+            };
+
+            look();
+        });
+
+    const close = async (): Promise<void> => {
+        await host.close();
+        await rm(home, { recursive: true, force: true });
+    };
+
+    return { home, chats, untilSettled, close };
+}
 
 test.each([
     ['at once', false],
