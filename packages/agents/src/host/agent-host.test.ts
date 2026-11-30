@@ -276,7 +276,8 @@ describe('AgentHost over a port', () => {
     test('moves a running Claude chat onto another model and mode without a new process', async () => {
         const answered = (text: string): boolean => [...client.items.values()].some((item) => item.kind === 'assistant' && item.text === `echo: ${text}`);
 
-        ok(await client.request('chat.create', { chatId: 'chat-m', provider: 'claude', cwd: dataDir }));
+        // Out of full access would need a new process, which reads the stored folder trust only at its start.
+        ok(await client.request('chat.create', { chatId: 'chat-m', provider: 'claude', cwd: dataDir, runtimeMode: 'supervised' }));
         ok(await client.request('chat.attach', { chatId: 'chat-m' }));
         ok(await client.request('chat.send', { chatId: 'chat-m', text: 'first' }));
         await client.until(() => answered('first') && client.info?.activeTurnId === null);
