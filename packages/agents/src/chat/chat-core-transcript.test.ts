@@ -16,7 +16,7 @@ let waiting: Array<() => void>;
 beforeEach(async () => {
     home = await mkdtemp(join(tmpdir(), 'adecore-transcript-'));
     claude = inProcess(fakeClaude);
-    host = await AgentHost.open({ dataDir: home, env: { HOME: home, PATH: process.env.PATH }, background: false, command: ['claude'], spawn: claude.spawn });
+    host = await AgentHost.open({ dataDir: home, env: { HOME: home, USERPROFILE: home, PATH: process.env.PATH }, background: false, command: ['claude'], spawn: claude.spawn });
     waiting = [];
     host.chats.observe(() => queueMicrotask(() => waiting.splice(0).forEach((look) => look())));
     await host.chats.create({ chatId: 'chat', provider: 'claude', cwd: home });
