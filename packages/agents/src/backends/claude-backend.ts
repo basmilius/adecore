@@ -23,6 +23,7 @@ import type {
     SpawnOptions
 } from '@anthropic-ai/claude-agent-sdk';
 import { ChatChild } from '../chat-process.ts';
+import { systemClock } from '../clock.ts';
 import { errorText } from '../error-text.ts';
 import { olderThan } from './acp-backend.ts';
 import type { ApprovalDecision, BackendChange, BackendEvent, BackendHost, BackendLaunch, ChatBackend, ChatMcpServer, TurnInput } from './backend.ts';
@@ -44,6 +45,13 @@ function settleAfter(ms: number): Promise<void> {
 // Claude may echo a steer only once a slow tool returns, so a running turn sets no deadline; after the turn ended, a message
 // it still holds opens the next turn at once or never arrives.
 const STEER_GRACE_MS = 30_000;
+
+/*
+ * How long a turn may go without a frame from the CLI while none of its calls runs and no request waits on a person,
+ * after which it fails. The model streams while it answers, so such a silence is a CLI that stopped answering; twice the
+ * ten minutes after which a host may warn about a silent process, so that warning comes first.
+ */
+export const SILENT_TURN_MS = 20 * 60_000;
 
 /*
  * What `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` turns off, one by one: that variable also stops the CLI from naming
@@ -232,6 +240,10 @@ export class ClaudeBackend implements ChatBackend {
     private readonly steers = new Map<string, { resolve(accepted: boolean): void; reject(reason: Error): void }>();
     private steerTimer: ReturnType<typeof setTimeout> | null = null;
     private active = false;
+    // The prompt of the open turn, its main-chain calls still running, and the timer that fails it once the CLI goes silent.
+    private turnPromptId: string | null = null;
+    private readonly runningCalls = new Set<string>();
+    private silence: unknown = null;
     // Permission and elicitation requests the CLI waits on, by its own request id; settling one with the frame the
     // protocol built hands the SDK its answer, and with null lets the request go.
     private readonly waiting = new Map<string, (frame: unknown | null) => void>();
@@ -298,8 +310,10 @@ export class ClaudeBackend implements ChatBackend {
     sendTurn(input: TurnInput): void {
         const promptId = input.promptId ?? randomUUID();
         this.active = true;
+        this.turnPromptId = promptId;
         this.protocol.beginPrompt(promptId);
         this.push(this.userMessage(input, promptId));
+        this.watchSilence();
     }
 
     steerTurn(input: TurnInput): Promise<boolean> {
@@ -443,12 +457,13 @@ export class ClaudeBackend implements ChatBackend {
     stop(): void {
         this.generation += 1;
         this.input?.close();
+        this.clearSilence();
         this.child?.endAfterGrace();
     }
 
     dispose(): Promise<void> {
         this.generation += 1;
-        this.rejectSteers('Claude stopped before acknowledging your message');
+        this.releaseTurn('Claude stopped before acknowledging your message');
         const child = this.child;
         const running = this.query;
         this.child = null;
@@ -590,7 +605,7 @@ export class ClaudeBackend implements ChatBackend {
 
         return {
             stdin,
-            stdout: Readable.fromWeb(child.process.stdout as unknown as NodeReadableStream<Uint8Array>),
+            stdout: Readable.fromWeb(this.heard(child.process.stdout) as unknown as NodeReadableStream<Uint8Array>),
             get killed() {
                 return killed;
             },
@@ -616,6 +631,18 @@ export class ClaudeBackend implements ChatBackend {
                 events.off(event, listener as (...args: unknown[]) => void);
             }
         };
+    }
+
+    /* Every chunk the CLI writes is word from it, also a keep-alive the SDK drops before `read` sees it. */
+    private heard(stdout: ReadableStream<Uint8Array>): ReadableStream<Uint8Array> {
+        return stdout.pipeThrough(
+            new TransformStream<Uint8Array, Uint8Array>({
+                transform: (chunk, controller) => {
+                    this.watchSilence();
+                    controller.enqueue(chunk);
+                }
+            })
+        );
     }
 
     private async pump(running: Query): Promise<void> {
@@ -650,10 +677,20 @@ export class ClaudeBackend implements ChatBackend {
 
     private dispatch(events: BackendEvent[]): void {
         for (const event of events) {
+            if (event.type === 'tool.started' && event.parentRef === null) {
+                this.runningCalls.add(event.ref);
+            } else if (event.type === 'tool.done') {
+                this.runningCalls.delete(event.ref);
+            }
+
             if (event.type === 'turn.done') {
                 this.active = false;
+                this.turnPromptId = null;
+                this.runningCalls.clear();
                 this.awaitSteers();
             }
+
+            this.watchSilence();
 
             if (event.type === 'turn.done' && this.interrupted) {
                 this.interrupted = false;
@@ -773,6 +810,7 @@ export class ClaudeBackend implements ChatBackend {
             // A form with fields or a link has no card yet; cancel says nobody saw it, where a decline would say the person refused.
             if (!this.protocol.elicitationRaised(requestId) && this.waiting.delete(requestId)) {
                 resolve(cancel);
+                this.watchSilence();
             }
         });
     }
@@ -790,6 +828,8 @@ export class ClaudeBackend implements ChatBackend {
         }
 
         settle(frame);
+        // The watch was off while the request waited on the person.
+        this.watchSilence();
 
         return true;
     }
@@ -851,8 +891,12 @@ export class ClaudeBackend implements ChatBackend {
         }
     }
 
-    private rejectSteers(reason: string): void {
+    /* Lets go of everything the open turn holds; a steer still waiting is rejected with `reason`. */
+    private releaseTurn(reason: string): void {
         this.active = false;
+        this.turnPromptId = null;
+        this.runningCalls.clear();
+        this.clearSilence();
         this.clearSteerTimer();
 
         for (const pending of this.steers.values()) {
@@ -860,6 +904,40 @@ export class ClaudeBackend implements ChatBackend {
         }
 
         this.steers.clear();
+    }
+
+    /* Starts the wait for the next frame over, while a turn is open that nothing but the CLI itself holds up. */
+    private watchSilence(): void {
+        this.clearSilence();
+
+        if (!this.active || this.input?.open !== true || this.runningCalls.size > 0 || this.waiting.size > 0) {
+            return;
+        }
+
+        this.silence = (this.launch.clock ?? systemClock).setTimeout(() => this.endSilentTurn(), SILENT_TURN_MS);
+    }
+
+    private clearSilence(): void {
+        if (this.silence !== null) {
+            (this.launch.clock ?? systemClock).clearTimeout(this.silence);
+            this.silence = null;
+        }
+    }
+
+    /* Fails the turn and leaves the process alone: a silent process gets a warning, never a signal nobody pressed. */
+    private endSilentTurn(): void {
+        this.silence = null;
+        const promptId = this.turnPromptId;
+        this.interrupted = false;
+        this.releaseTurn('Claude went silent before acknowledging your message');
+
+        this.host.onEvent({
+            type: 'turn.done',
+            ...(promptId === null ? {} : { promptId }),
+            state: 'error',
+            costUsd: 0,
+            error: `No word from Claude for ${SILENT_TURN_MS / 60_000} minutes, so this turn ended.`
+        });
     }
 
     private broken(error: unknown): void {
@@ -872,7 +950,7 @@ export class ClaudeBackend implements ChatBackend {
     }
 
     private failed(error: unknown): void {
-        this.rejectSteers(`Lost the connection to Claude: ${errorText(error)}`);
+        this.releaseTurn(`Lost the connection to Claude: ${errorText(error)}`);
         this.protocol.forgetPending();
 
         try {
@@ -893,7 +971,7 @@ export class ClaudeBackend implements ChatBackend {
         this.input?.close();
         this.input = null;
         this.denyPermissions();
-        this.rejectSteers('Claude stopped before it got your message');
+        this.releaseTurn('Claude stopped before it got your message');
         this.protocol.forgetPending();
         // Ends a stream a process the CLI started may still hold open; the CLI is gone, so this signals nothing.
         running?.close();

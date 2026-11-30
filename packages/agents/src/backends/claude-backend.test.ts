@@ -13,9 +13,10 @@ import interimCapture from '../chat/fixtures/claude-2.1.318-interim-subagent.jso
 import compact319Capture from '../chat/fixtures/claude-2.1.319-resume-direct-compact.json';
 import { FAKE_CLAUDE_VERSION, fakeClaude } from '../testing/fake-claude.ts';
 import { inProcess, type FakeCli, type FakeIo, type InProcessCli } from '../testing/fake-cli.ts';
+import { ManualClock } from '../testing/manual-clock.ts';
 import { claudeProvider } from '../testing/providers.ts';
 import type { BackendEvent, BackendLaunch, TurnInput } from './backend.ts';
-import { ClaudeBackend, type ClaudeBackendOptions } from './claude-backend.ts';
+import { ClaudeBackend, SILENT_TURN_MS, type ClaudeBackendOptions } from './claude-backend.ts';
 import { ClaudeProtocol } from './claude-protocol.ts';
 
 const launch: BackendLaunch = {
@@ -1177,6 +1178,100 @@ describe("a goal's check while a delegated task owes the chat a wake", () => {
         expect(await endTurn(run, script, 'p1')).toEqual({});
         await run.backend.dispose();
     });
+});
+
+describe('a turn the CLI goes silent in', () => {
+    const silentTurn: BackendEvent = {
+        type: 'turn.done',
+        promptId: 'p1',
+        state: 'error',
+        costUsd: 0,
+        error: 'No word from Claude for 20 minutes, so this turn ended.'
+    };
+
+    test('fails once the CLI sent nothing for the whole wait, and the process takes the next turn', async () => {
+        const clock = new ManualClock();
+        const run = open(fakeClaude, { clock });
+        await run.backend.start();
+        run.backend.sendTurn(turn('slow', 'p1'));
+        await until(() => run.events.some((event) => event.type === 'turn.accepted'));
+        await quiet(run.events);
+        clock.advance(SILENT_TURN_MS - 1);
+        expect(doneTurns(run.events)).toBe(0);
+
+        clock.advance(1);
+        expect(run.events.at(-1)).toEqual(silentTurn);
+        expect(run.backend.running).toBe(true);
+        expect(await run.backend.steerTurn(turn('also'))).toBe(false);
+
+        clock.advance(SILENT_TURN_MS * 2);
+        expect(doneTurns(run.events)).toBe(1);
+
+        run.backend.sendTurn(turn('hello', 'p2'));
+        await until(() => doneTurns(run.events) === 2);
+        expect(run.events.findLast((event) => event.type === 'turn.done')).toMatchObject({ state: 'done' });
+        await run.backend.dispose();
+    });
+
+    test('waits again from every frame, also a keep-alive, and rejects a steer it still held', async () => {
+        const clock = new ManualClock();
+        const script = scripted();
+        const run = open(script.cli, { clock });
+        await run.backend.start();
+        run.backend.sendTurn(turn('start', 'p1'));
+        let reason = '';
+
+        void run.backend.steerTurn(turn('also')).catch((error: Error) => {
+            reason = error.message;
+        });
+
+        await until(() => script.users().length === 2);
+        clock.advance(SILENT_TURN_MS - 1_000);
+        script.out({ type: 'keep_alive' });
+        await quiet(run.events);
+        clock.advance(SILENT_TURN_MS - 1_000);
+        expect(doneTurns(run.events)).toBe(0);
+
+        clock.advance(1_000);
+        await flush();
+        expect(run.events.at(-1)).toEqual(silentTurn);
+        expect(reason).toBe('Claude went silent before acknowledging your message');
+        await run.backend.dispose();
+    });
+
+    const legitimate: Record<string, (run: Run) => Promise<void>> = {
+        'an approval waits on the person': async ({ backend, events }) => {
+            backend.sendTurn(turn('tool: ls', 'p1'));
+            await until(() => events.some((event) => event.type === 'approval.requested'));
+        },
+        'a question waits on the person': async ({ backend, events }) => {
+            backend.sendTurn(turn('ask: Which color?', 'p1'));
+            await until(() => events.some((event) => event.type === 'question.requested'));
+        },
+        'a call runs': async ({ backend, events }) => {
+            backend.sendTurn(turn('slow tools', 'p1'));
+            await until(() => events.filter((event) => event.type === 'tool.started').length === 2);
+        },
+        'background work runs past the turn': async ({ backend, events }) => {
+            backend.sendTurn(turn('background: done', 'p1'));
+            await until(() => doneTurns(events) === 1);
+        }
+    };
+
+    for (const [name, scenario] of Object.entries(legitimate)) {
+        test(`never ends a turn while ${name}`, async () => {
+            const clock = new ManualClock();
+            const run = open(fakeClaude, { clock });
+            await run.backend.start();
+            await scenario(run);
+            await quiet(run.events);
+            const before = doneTurns(run.events);
+            clock.advance(SILENT_TURN_MS * 3);
+            expect(doneTurns(run.events)).toBe(before);
+            expect(run.events.some((event) => event.type === 'turn.done' && event.error?.startsWith('No word from Claude') === true)).toBe(false);
+            await run.backend.dispose();
+        });
+    }
 });
 
 describe('the Claude backend letting go', () => {
