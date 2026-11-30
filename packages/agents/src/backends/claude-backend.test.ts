@@ -889,7 +889,12 @@ describe('a change to a running Claude process', () => {
             { selection: { ...sonnet, options: { ...sonnet.options, contextWindow: '200k' } }, runtimeMode: 'supervised' },
             'supervised'
         ],
-        ['bypassing permissions in a process started without it', { selection: sonnet, runtimeMode: 'full-access' }, 'auto']
+        ['bypassing permissions in a process started without it', { selection: sonnet, runtimeMode: 'full-access' }, 'auto'],
+        [
+            'a narrower mode than the full access it started in, which ignores the stored folder trust',
+            { selection: sonnet, runtimeMode: 'supervised' },
+            'full-access'
+        ]
     ] as const) {
         test(`needs a new process for ${name}`, async () => {
             const script = scripted();
@@ -902,9 +907,9 @@ describe('a change to a running Claude process', () => {
         });
     }
 
-    test('leaves full access for a narrower mode in place', async () => {
+    test('moves between narrower modes in place', async () => {
         const script = scripted();
-        const run = open(script.cli, { selection: sonnet, runtimeMode: 'full-access' });
+        const run = open(script.cli, { selection: sonnet, runtimeMode: 'auto' });
         await run.backend.start();
         expect(await run.backend.reconfigure({ selection: sonnet, runtimeMode: 'supervised' })).toBe(true);
         expect(script.sent('set_permission_mode').map((line) => line.request)).toEqual([{ subtype: 'set_permission_mode', mode: 'default' }]);

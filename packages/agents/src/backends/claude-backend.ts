@@ -395,8 +395,8 @@ export class ClaudeBackend implements ChatBackend {
 
     /*
      * Model, effort, fast mode and permission mode change in the running CLI. What it only reads at its start needs a
-     * new process: a context window that moves `CLAUDE_CODE_AUTO_COMPACT_WINDOW` or auto-compact, and bypassing
-     * permissions in a process started without `--allow-dangerously-skip-permissions`.
+     * new process: a context window that moves `CLAUDE_CODE_AUTO_COMPACT_WINDOW` or auto-compact, and moving into or
+     * out of full access, since `--allow-dangerously-skip-permissions` and the stored folder trust are read at the start.
      */
     async reconfigure(change: BackendChange): Promise<boolean> {
         const running = this.query;
@@ -411,7 +411,7 @@ export class ClaudeBackend implements ChatBackend {
             JSON.stringify(claudeEnv(from)) !== JSON.stringify(claudeEnv(to)) ||
             claudeSettings(from)?.autoCompactEnabled !== claudeSettings(to)?.autoCompactEnabled;
         const bypass =
-            claudePermissionMode(change.runtimeMode) === 'bypassPermissions' && claudePermissionMode(this.launch.runtimeMode) !== 'bypassPermissions';
+            (claudePermissionMode(change.runtimeMode) === 'bypassPermissions') !== (claudePermissionMode(this.launch.runtimeMode) === 'bypassPermissions');
         // A process keeps the binary it started on after an update, and only the newer one may know the model picked now.
         const outdated = claudeModel(from) !== claudeModel(to) && this.runsOlderThanInstalled();
 
