@@ -237,7 +237,7 @@ describe('deriveTimelineRows', () => {
         expect(rows[2]).toMatchObject({ tools: [{ id: 'e1' }] });
     });
 
-    test('a turn that ends on a refused call keeps the answer before it in sight, with the call and its denial', () => {
+    test('a turn that ends on a refused call keeps the answer before it in sight with the call and its denial, and folds an allowed one', () => {
         const refusal = (decision: 'deny' | 'allow'): ChatThreadItem[] => [
             { id: 't5', kind: 'turn', createdAt: 1000, turnId: 't5', state: 'done', endedAt: 9000, costUsd: 0 },
             { id: 'u5', kind: 'user', createdAt: 1000, turnId: 't5', text: 'create probe.txt' },
@@ -260,7 +260,7 @@ describe('deriveTimelineRows', () => {
         ];
 
         expect(deriveTimelineRows(refusal('deny'), options).map((row) => row.id)).toEqual(['u5', 'fold-t5', 'a5', 'group-c5', 'p5']);
-        expect(deriveTimelineRows(refusal('allow'), options).map((row) => row.kind)).toEqual(['user', 'turn-fold']);
+        expect(deriveTimelineRows(refusal('allow'), options).map((row) => row.id)).toEqual(['u5', 'fold-t5', 'a5']);
     });
 
     test('a line leads to the forks under a settled turn a fork went on after', () => {
@@ -1000,5 +1000,85 @@ describe('the record of a request for a secret', () => {
         expect(rows.map((row) => row.kind)).toEqual(['user', 'turn-fold', 'secret', 'assistant']);
         expect(rows[2]).toEqual({ kind: 'secret', id: 's1', item: secret });
         expect(isBlock(rows[2]!)).toBe(false);
+    });
+});
+
+describe('the closing answer of a settled turn', () => {
+    const LONG_ANSWER = `The review found three problems. ${'The parser drops a trailing comment and the lexer reads a stray brace. '.repeat(4)}`;
+    const settled: ChatThreadItem = { id: 't1', kind: 'turn', createdAt: 1000, turnId: 't1', state: 'done', endedAt: 13_000, costUsd: 0 };
+    const asked: ChatThreadItem = { id: 'u1', kind: 'user', createdAt: 1000, turnId: 't1', text: 'review it' };
+
+    const reply = (id: string, text: string, phase?: string): ChatThreadItem => ({
+        id,
+        kind: 'assistant',
+        createdAt: 2000,
+        turnId: 't1',
+        text,
+        streaming: false,
+        ...(phase === undefined ? {} : { phase })
+    });
+
+    const visible = (items: ChatThreadItem[]): string[] => deriveTimelineRows([settled, asked, ...items], options).map((row) => row.id);
+
+    test('stays in sight when a housekeeping call follows it', () => {
+        expect(visible([tool('r1', 'Read', {}), reply('a1', 'All three tests pass.'), tool('w1', 'Bash', { command: 'gh run watch' })])).toEqual([
+            'u1',
+            'fold-t1',
+            'a1'
+        ]);
+    });
+
+    test('stays in sight beside a short follow-up a wake added to the same turn', () => {
+        const items = [tool('r1', 'Read', {}), reply('a1', LONG_ANSWER), tool('l1', 'Bash', { command: 'link' }), reply('a2', 'Watching #12.')];
+        expect(visible(items)).toEqual(['u1', 'fold-t1', 'a1', 'a2']);
+        expect(visible([tool('r1', 'Read', {}), reply('a1', 'Short note.'), tool('l1', 'Bash', {}), reply('a2', 'Watching #12.')])).toEqual([
+            'u1',
+            'fold-t1',
+            'a2'
+        ]);
+    });
+
+    test('stays in sight before a question the person answered', () => {
+        const question: ChatThreadItem = {
+            id: 'q1',
+            kind: 'question',
+            createdAt: 3000,
+            turnId: 't1',
+            requestId: 'r',
+            questions: [{ id: '0', header: 'Next', question: 'Ship it?', choices: [], multiSelect: false }],
+            answers: { '0': 'Yes' },
+            state: 'answered'
+        };
+
+        expect(visible([tool('r1', 'Read', {}), reply('a1', 'The fix is ready.'), question])).toEqual(['u1', 'fold-t1', 'a1']);
+    });
+
+    test('stays in sight above a steer that came after it', () => {
+        const steer: ChatThreadItem = { id: 'u2', kind: 'user', createdAt: 3000, turnId: 't1', text: 'also check the docs' };
+        expect(visible([tool('r1', 'Read', {}), reply('a1', 'The fix is ready.'), steer, tool('r2', 'Read', {}), reply('a2', 'The docs are fine.')])).toEqual([
+            'u1',
+            'group-r1',
+            'a1',
+            'u2',
+            'fold-t1',
+            'a2'
+        ]);
+    });
+
+    test('is never a trailing empty reply, which shows nowhere', () => {
+        expect(visible([tool('r1', 'Read', {}), reply('a1', 'The fix is ready.'), tool('r2', 'Read', {}), reply('a2', '  \n')])).toEqual([
+            'u1',
+            'fold-t1',
+            'a1'
+        ]);
+    });
+
+    test('is the reply marked as the final answer, and commentary stays folded', () => {
+        const items = [reply('c1', 'Reading the parser first.', 'commentary'), tool('r1', 'Read', {}), reply('a1', 'The parser is fixed.', 'final_answer')];
+        expect(visible([...items, reply('c2', 'Cleaning up.', 'commentary'), tool('r2', 'Bash', {})])).toEqual(['u1', 'fold-t1', 'a1']);
+        expect(visible([reply('c1', LONG_ANSWER, 'commentary'), tool('r1', 'Read', {})])).toEqual(['u1', 'fold-t1']);
+        expect(visible([reply('n1', 'I will read it.'), tool('r1', 'Read', {}), reply('a1', 'Done.', 'final_answer'), reply('n2', 'One more thing.')])).toEqual(
+            ['u1', 'fold-t1', 'a1']
+        );
     });
 });

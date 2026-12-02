@@ -31,8 +31,12 @@ interface TimelineOptions {
 const TOOL_KINDS = new Set<TimelineRow['kind']>(['work', 'work-group', 'work-live']);
 
 // A generated image is drawn as a tool call but reads as the turn's result, so it stays.
+function isToolLine(row: TimelineRow): boolean {
+    return TOOL_KINDS.has(row.kind) && !isImageRow(row);
+}
+
 function shownRows(rows: TimelineRow[], options: TimelineOptions): TimelineRow[] {
-    return options.hideTools === true ? rows.filter((row) => !TOOL_KINDS.has(row.kind) || isImageRow(row)) : rows;
+    return options.hideTools === true ? rows.filter((row) => !isToolLine(row)) : rows;
 }
 
 /*
@@ -398,7 +402,7 @@ function rowsForItems(items: ChatThreadItem[], options: TimelineOptions, childre
 
                 break;
             case 'assistant':
-                if (item.text !== '' || item.streaming) {
+                if (item.text.trim() !== '' || item.streaming) {
                     rows.push({ kind: 'assistant', id: item.id, item });
                 }
 
@@ -490,39 +494,58 @@ function changedFilesRow(turn: ChatThreadTurn, items: ChatThreadItem[]): Timelin
     };
 }
 
+type AssistantRow = Extract<TimelineRow, { kind: 'assistant' }>;
+
+// Under this many characters a closing reply reads as a wrap-up, as "Watching #3." or "The review above is complete." do.
+const WRAP_UP_LENGTH = 200;
+
+function isReply(row: TimelineRow): row is AssistantRow {
+    return row.kind === 'assistant' && row.item.text.trim() !== '' && row.item.phase !== 'commentary';
+}
+
+function isWrapUp(row: AssistantRow): boolean {
+    return row.item.text.trim().length < WRAP_UP_LENGTH;
+}
+
 /*
- * The closing answer of a settled turn. A turn may end on a call the person turned down, as an agent that stops
- * there does: the answer before it closes the turn, and the refused call and its denial stay in sight with it.
+ * The replies a settled turn keeps in sight. The closing answer is the last reply the CLI marked as the turn's final
+ * answer, else the last reply, also when housekeeping calls came after it. A short closing reply wraps up what came
+ * before, so the last longer reply before it stays in sight as well.
  */
-function lastAssistantRow(rows: TimelineRow[]): TimelineRow | null {
-    const refused = new Set<string>();
+function closingReplies(rows: readonly TimelineRow[]): AssistantRow[] {
+    const replies = rows.filter(isReply);
+    const finals = replies.filter((row) => row.item.phase === 'final_answer');
+    const candidates = finals.length > 0 ? finals : replies;
+    const closing = candidates.at(-1);
 
-    for (let i = rows.length - 1; i >= 0; i--) {
-        const row = rows[i]!;
-
-        if (row.kind === 'assistant') {
-            return row;
-        }
-
-        if (row.kind === 'approval' && row.item.decision === 'deny' && row.item.toolUseId !== null) {
-            refused.add(row.item.toolUseId);
-
-            continue;
-        }
-
-        if (
-            (row.kind === 'work' && refused.has(row.tool.toolUseId)) ||
-            (row.kind === 'work-group' && row.tools.length === 1 && refused.has(row.tools[0]!.toolUseId))
-        ) {
-            continue;
-        }
-
-        if (row.kind !== 'note' && !isImageRow(row)) {
-            return null;
-        }
+    if (closing === undefined) {
+        return [];
     }
 
-    return null;
+    const answer = isWrapUp(closing) ? candidates.slice(0, -1).findLast((row) => !isWrapUp(row)) : undefined;
+
+    return answer === undefined ? [closing] : [answer, closing];
+}
+
+/*
+ * What stays in sight below the closing answer: notes, images, and a call the person turned down with its denial, as an
+ * agent that stops on a refusal leaves them.
+ */
+function trailingRows(rows: readonly TimelineRow[]): Set<TimelineRow> {
+    const refused = new Set(
+        rows.flatMap((row) => (row.kind === 'approval' && row.item.decision === 'deny' && row.item.toolUseId !== null ? [row.item.toolUseId] : []))
+    );
+
+    return new Set(
+        rows.filter(
+            (row) =>
+                row.kind === 'note' ||
+                isImageRow(row) ||
+                (row.kind === 'approval' && row.item.decision === 'deny') ||
+                (row.kind === 'work' && refused.has(row.tool.toolUseId)) ||
+                (row.kind === 'work-group' && row.tools.length === 1 && refused.has(row.tools[0]!.toolUseId))
+        )
+    );
 }
 
 /*
@@ -668,20 +691,30 @@ export function deriveTimelineRows(items: ChatThreadItem[], options: TimelineOpt
         // The closing answer stays visible; the work after the last input folds behind the label.
         // A turn the machine ended mid-call has no closing answer, but what it last said is still the most a person can read of it.
         const cutShort = turn.state === 'aborted' && abortedByMachine(turn, chunk.items);
-        const finalAssistant = lastAssistantRow(work) ?? (cutShort ? (work.findLast((row) => row.kind === 'assistant') ?? null) : null);
-        const closing = finalAssistant ? work.indexOf(finalAssistant) : work.length;
-        const before = work.slice(0, closing);
+        const lastSaid = cutShort ? work.findLast((row) => row.kind === 'assistant') : undefined;
+        const replies = closingReplies(work);
+        const kept: TimelineRow[] = replies.length === 0 && lastSaid !== undefined ? [lastSaid] : replies;
+        const first = kept.at(0);
+        const last = kept.at(-1);
+        const split = first === undefined ? work.length : work.indexOf(first);
+        const trailing = last === undefined ? new Set<TimelineRow>() : trailingRows(work.slice(work.indexOf(last) + 1));
 
         // Images and subagents remain a turn's visible result, and a workflow may still be running after its turn ends.
         // A compaction is never folded away, so a turn that only compacted shows its divider and no fold.
-        const standing = before.filter(
-            (row) => isImageRow(row) || row.kind === 'compaction' || row.kind === 'subagent' || (row.kind === 'workflow' && row.tool.state === 'running')
-        );
+        const visible = (row: TimelineRow): boolean =>
+            kept.includes(row) ||
+            trailing.has(row) ||
+            isImageRow(row) ||
+            row.kind === 'compaction' ||
+            row.kind === 'subagent' ||
+            (row.kind === 'workflow' && row.tool.state === 'running');
 
-        const folded = before.length - standing.length;
+        const hidden = work.filter((row) => !visible(row));
+        const folded = hidden.length;
         // With the tool lines left out, a turn that only ran tools has nothing behind its fold to open.
-        const expandable = shownRows(before, options).some((row) => !standing.includes(row));
+        const expandable = shownRows(hidden, options).length > 0;
         const expanded = expandable && options.expandedTurns.has(turnId);
+        const shows = (row: TimelineRow): boolean => visible(row) || (expanded && !(options.hideTools === true && isToolLine(row)));
 
         if (folded > 0) {
             const tools = rest.filter(
@@ -701,14 +734,14 @@ export function deriveTimelineRows(items: ChatThreadItem[], options: TimelineOpt
         }
 
         // The fold counts the tool lines it would hide, so a turn of only tools still says how long it worked.
-        rows.push(...(expanded ? shownRows(before, options) : standing));
+        rows.push(...work.slice(0, split).filter(shows));
         const changed = changedFilesRow(turn, conversation);
 
         if (changed) {
             rows.push(changed);
         }
 
-        rows.push(...work.slice(closing));
+        rows.push(...work.slice(split).filter(shows));
 
         if (options.forkedTurns?.has(turnId) === true) {
             rows.push({ kind: 'forks', id: `forks-${turnId}`, turnId });
