@@ -26,6 +26,7 @@ import {
     shellCommand,
     toolCallLines,
     toolFailed,
+    toolResultText,
     toolStartedAt,
     toolSummary,
     toolSummaryIsPath,
@@ -330,7 +331,7 @@ function useToolText(tool: ChatToolItem, chatId: string | undefined): { text: st
 
     const whole = useWhole(fetch);
 
-    return { text: whole.state.status === 'loaded' ? whole.state.value : tool.output, whole };
+    return { text: toolResultText(whole.state.status === 'loaded' ? whole.state.value : tool.output), whole };
 }
 
 /* An output clipped while it is the beginning and whole once loaded. A beginning the host keeps the rest of counts no characters it cannot see. */

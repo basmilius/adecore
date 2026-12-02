@@ -2,6 +2,7 @@ import type { ChatToolItem } from '@adecore/agent-contracts';
 import { isRecord } from '@adecore/utils/record';
 import type { ToolLook, ToolLookMatch } from '../../host/host';
 import type { CommandLookWord, LookRun } from './command-looks';
+import { toolResultText } from './tools';
 
 const FOLD_LENGTH = 40;
 // An ACP agent titles a call of an MCP tool with the server and the tool, each agent with a separator of its own.
@@ -91,27 +92,6 @@ function titledCall(name: string, input: Readonly<Record<string, unknown>>, serv
     };
 }
 
-/* A tool's answer out of the envelope Grok puts around an MCP answer, `{"type":"MCP",...,"output":{"OkayOutput":"..."}}`. */
-function unwrapped(output: string | null): string | null {
-    if (output === null || !output.trimStart().startsWith('{')) {
-        return output;
-    }
-
-    try {
-        const parsed: unknown = JSON.parse(output);
-
-        if (!isRecord(parsed) || parsed.type !== 'MCP' || !isRecord(parsed.output)) {
-            return output;
-        }
-
-        const inner = Object.values(parsed.output);
-
-        return inner.length === 1 && typeof inner[0] === 'string' ? inner[0] : output;
-    } catch {
-        return output;
-    }
-}
-
 /*
  * The call of an MCP tool on one of `servers` that `item` is: `mcp__<server>__<tool>` (Claude Code, the API and
  * an ACP agent that marks its server), `<server>/<tool>` (Codex), or an ACP call titled with the server and the
@@ -124,7 +104,7 @@ export function mcpCallOf(item: Pick<ChatToolItem, 'name' | 'input' | 'output'>,
     const named = namedCall(item.name, input, longestFirst);
     const call = named === undefined ? titledCall(item.name, input, longestFirst) : named;
 
-    return call === null || call === undefined ? null : { ...call, output: unwrapped(item.output) };
+    return call === null || call === undefined ? null : { ...call, output: toolResultText(item.output) };
 }
 
 function folded(text: string): string {

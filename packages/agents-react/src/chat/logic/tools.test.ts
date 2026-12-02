@@ -9,6 +9,7 @@ import {
     readImagePath,
     shellCommand,
     toolCallLines,
+    toolResultText,
     toolStartedAt,
     unifiedChanges
 } from './tools';
@@ -155,6 +156,36 @@ describe('exitCodeOf', () => {
         expect(exitCodeOf('Exit code 0\nfine')).toEqual({ code: null, rest: 'Exit code 0\nfine' });
         expect(exitCodeOf('error: Exit code 1')).toEqual({ code: null, rest: 'error: Exit code 1' });
         expect(exitCodeOf('Exit code 1a')).toEqual({ code: null, rest: 'Exit code 1a' });
+    });
+});
+
+describe('toolResultText', () => {
+    test('reads the text blocks of an MCP result and leaves its metadata out', () => {
+        const result = {
+            content: [
+                { type: 'text', text: 'one' },
+                { type: 'image', data: 'AA==' },
+                { type: 'text', text: 'two' }
+            ],
+            _meta: { trace: 'x' }
+        };
+
+        expect(toolResultText(JSON.stringify(result))).toBe('one\ntwo');
+    });
+
+    test('leaves JSON that is no MCP result as it is', () => {
+        const other = [
+            '{"content":[{"type":"text","text":"a"}],"path":"notes.json"}',
+            '{"content":"plain"}',
+            '{"content":[]}',
+            '{"content":[1]}',
+            '[1]',
+            '{"cut'
+        ];
+
+        for (const output of other) {
+            expect(toolResultText(output)).toBe(output);
+        }
     });
 });
 

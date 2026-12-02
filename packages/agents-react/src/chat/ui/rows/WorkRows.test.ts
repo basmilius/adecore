@@ -4,7 +4,7 @@ import { parseHTML } from 'linkedom';
 import { createElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { ChatScopeContext, type ChatScope } from '../../../scope';
-import { TurnFoldRow, WorkGroupRow, WorkingRow, WorkRow } from './WorkRows';
+import { ToolBody, TurnFoldRow, WorkGroupRow, WorkingRow, WorkRow } from './WorkRows';
 
 const scope: ChatScope = {
     id: 'work-rows-test',
@@ -118,5 +118,29 @@ describe('TurnFoldRow', () => {
         expect(document.querySelector('svg.lucide-chevron-right')).toBeNull();
         expect(document.documentElement.textContent).toContain('Worked for 2m · Read 2 files');
         expect(document.querySelector('time')).not.toBeNull();
+    });
+});
+
+describe('ToolBody', () => {
+    test('shows an MCP result that carries its data as text, as structured content and with metadata, once', () => {
+        const data = { views: [{ id: 'view-1', name: 'Notes' }] };
+
+        const result = {
+            content: [{ type: 'text', text: JSON.stringify(data) }],
+            structuredContent: data,
+            _meta: { 'example.dev/trace': 'trace-7' }
+        };
+
+        const document = render(createElement(ToolBody, { tool: tool({ project: 'p' }, JSON.stringify(result), 'mcp__notes__view_list') }));
+        const shown = document.querySelector('[data-find-field="output"]')!.textContent!;
+        expect(shown).toBe(JSON.stringify(data));
+        expect(shown).not.toContain('trace-7');
+        expect(shown).not.toContain('structuredContent');
+    });
+
+    test('shows the structured content of an MCP result without text', () => {
+        const result = { content: [], structuredContent: { count: 2 }, _meta: { trace: 'trace-7' } };
+        const document = render(createElement(ToolBody, { tool: tool({}, JSON.stringify(result), 'mcp__notes__count') }));
+        expect(document.querySelector('[data-find-field="output"]')!.textContent).toBe('{\n  "count": 2\n}');
     });
 });

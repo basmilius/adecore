@@ -124,6 +124,66 @@ export function toolFailed(tool: ChatToolItem): boolean {
     return tool.state === 'error' && tool.stopped !== true;
 }
 
+const MCP_RESULT_KEYS = new Set(['content', 'structuredContent', '_meta', 'isError']);
+
+/*
+ * The text of an MCP `CallToolResult`, which carries its data as text and often again as
+ * `structuredContent`: the text blocks, or the structured data when there is no text. `_meta` is for
+ * clients and never shown. Null for anything that is no such result.
+ */
+function mcpResultText(result: Record<string, unknown>): string | null {
+    const content: unknown = result.content;
+
+    if (!Array.isArray(content) || Object.keys(result).some((key) => !MCP_RESULT_KEYS.has(key))) {
+        return null;
+    }
+
+    const blocks = content.filter(isRecord);
+
+    if (blocks.length < content.length || blocks.some((block) => typeof block.type !== 'string')) {
+        return null;
+    }
+
+    const text = blocks.flatMap((block) => (block.type === 'text' && typeof block.text === 'string' ? [block.text] : [])).join('\n');
+
+    if (text !== '') {
+        return text;
+    }
+
+    return result.structuredContent === undefined ? null : JSON.stringify(result.structuredContent, null, 2);
+}
+
+/*
+ * What a call answered, out of the envelope around it: the one Grok puts around an MCP answer
+ * (`{"type":"MCP",...,"output":{"OkayOutput":"..."}}`), or a whole MCP result an agent hands over as
+ * JSON. Any other output stays as it is.
+ */
+export function toolResultText(output: string | null): string | null {
+    if (output === null || !output.trimStart().startsWith('{')) {
+        return output;
+    }
+
+    let parsed: unknown;
+
+    try {
+        parsed = JSON.parse(output);
+    } catch {
+        return output;
+    }
+
+    if (!isRecord(parsed)) {
+        return output;
+    }
+
+    if (parsed.type === 'MCP' && isRecord(parsed.output)) {
+        const inner = Object.values(parsed.output);
+
+        return inner.length === 1 && typeof inner[0] === 'string' ? inner[0] : output;
+    }
+
+    return mcpResultText(parsed) ?? output;
+}
+
 export function hasOutput(output: string | null): output is string {
     return output !== null && output.trim() !== '';
 }
