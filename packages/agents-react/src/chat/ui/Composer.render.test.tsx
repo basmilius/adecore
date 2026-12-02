@@ -490,6 +490,14 @@ describe('steering', () => {
         await composer.click(composer.byLabel('Stop. Shift-click stops sub-agents too')!);
         expect(composer.calls).toEqual([['stopTurn', CHAT, false]]);
     });
+
+    test('the stop button stays beside the send button while the box holds text', async () => {
+        const composer = await mount({ info: busy });
+        await composer.type('Also this');
+        await composer.click(composer.byLabel('Stop. Shift-click stops sub-agents too')!);
+        expect(composer.calls).toEqual([['stopTurn', CHAT, false]]);
+        expect(composer.text()).toBe('Also this');
+    });
 });
 
 describe('mentions', () => {
@@ -841,6 +849,50 @@ describe('skills and commands', () => {
         await composer.type('/init');
         await composer.press('Enter');
         expect(composer.sent).toEqual([{ text: '/init', extras: {} }]);
+    });
+});
+
+describe('a question card', () => {
+    const question = {
+        id: 'question-1',
+        kind: 'question',
+        createdAt: 10,
+        turnId: 'turn-1',
+        requestId: 'request-1',
+        questions: [{ id: 'q', header: 'Pick', question: 'Which one?', choices: [{ label: 'Yes', description: '' }], multiSelect: false }],
+        answers: null,
+        state: 'pending'
+    } as ChatThreadItem;
+
+    test('an undo in the composer after the card was answered leaves the draft', async () => {
+        const answered: unknown[][] = [];
+        writeDraft(CHAT, { ...EMPTY_DRAFT, text: 'Draft words' });
+
+        const composer = await mount({
+            info: infoOf({ status: 'needs-you', activeTurnId: 'turn-1', running: true } as Partial<ChatThreadInfo>),
+            items: [question],
+            actions: { answer: async (...args: unknown[]) => void answered.push(args) }
+        });
+
+        await settle();
+        const choice = [...composer.page.host.querySelectorAll('button')].find((button) => button.textContent === 'Yes')!;
+        await composer.click(choice);
+        const answer = [...composer.page.host.querySelectorAll('button')].find((button) => button.textContent === 'Answer')!;
+        await composer.click(answer);
+        expect(answered).toEqual([[CHAT, 'request-1', { q: 'Yes' }]]);
+
+        await act(async () =>
+            useChats.getState().reset(`${SCOPE_ID}/${CHAT}`, infoOf(), [{ ...question, state: 'answered', answers: { q: 'Yes' } } as ChatThreadItem])
+        );
+
+        await settle();
+
+        await act(async () => {
+            undo(composer.view());
+        });
+
+        expect(composer.text()).toBe('Draft words');
+        expect(readDraft(CHAT).text).toBe('Draft words');
     });
 });
 
@@ -1306,6 +1358,101 @@ describe('the queue', () => {
         expect(composer.calls).toEqual([['unqueue', CHAT, 'queued']]);
         expect(composer.text()).toBe('Later\n\nTyped');
         expect(readDraft(CHAT).mentions).toEqual(['src/app.ts']);
+    });
+
+    describe('and the stash', () => {
+        const emptyShelf = (): void => {
+            useStash.getState();
+            useStash.setState({ prompts: [] });
+            cleanups.push(() => useStash.setState({ prompts: [] }));
+        };
+
+        test('a queued message reaches the stash once, after it left the queue, and with what was changed in the draft', async () => {
+            emptyShelf();
+            const composer = await mount({ info: queued });
+            await composer.click(composer.byLabel('Edit')!);
+            await settle();
+            await composer.type(' today');
+            await composer.press('s', { metaKey: true, code: 'KeyS' });
+            expect(composer.calls).toEqual([['unqueue', CHAT, 'queued']]);
+            expect(useStash.getState().prompts.map((prompt) => prompt.text)).toEqual(['Later today']);
+            expect(composer.text()).toBe('');
+        });
+
+        test('a queued message that went out before it could leave the queue stays out of the draft, so the stash never doubles it', async () => {
+            emptyShelf();
+            const unqueue = async (): Promise<void> => Promise.reject(new ChatTransportError('request-not-found', 'gone'));
+            const composer = await mount({ info: queued, actions: { unqueue }, host: { notify: () => undefined } });
+            await composer.click(composer.byLabel('Edit')!);
+            await settle();
+            expect(composer.text()).toBe('');
+            await composer.press('s', { metaKey: true, code: 'KeyS' });
+            expect(useStash.getState().prompts).toEqual([]);
+        });
+    });
+
+    test('Enter on a queued message whose text was all taken away sends nothing', async () => {
+        const composer = await mount({ info: queued });
+        await composer.click(composer.byLabel('Edit')!);
+        await settle();
+
+        await act(async () => {
+            const view = composer.view();
+            view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: '' }, userEvent: 'delete' });
+        });
+
+        await composer.press('Enter');
+        expect(composer.sent).toEqual([]);
+    });
+
+    test('an image still being read when a queued message comes back stays in the draft', async () => {
+        const readers: Array<{ finish(): void }> = [];
+
+        class HeldReader {
+            result: string | null = null;
+            onload: (() => void) | null = null;
+            onerror: (() => void) | null = null;
+
+            readAsDataURL(file: File): void {
+                readers.push({
+                    finish: () => {
+                        this.result = `data:${file.type};base64,${btoa('image')}`;
+                        this.onload?.();
+                    }
+                });
+            }
+        }
+
+        const ticks = async (): Promise<void> => {
+            for (let i = 0; i < 10; i++) {
+                await Promise.resolve();
+            }
+        };
+
+        let release: () => void = () => undefined;
+        const unqueue = (): Promise<void> => new Promise((resolve) => (release = resolve));
+        const composer = await mount({ info: queued, actions: { unqueue } });
+        const ownReader = Object.getOwnPropertyDescriptor(globalThis, 'FileReader');
+        Object.defineProperty(globalThis, 'FileReader', { value: HeldReader, configurable: true });
+        cleanups.push(() => void Object.defineProperty(globalThis, 'FileReader', ownReader!));
+        const card = composer.page.host.querySelector('[data-takes-drop="all"]')!;
+
+        await composer.fire(card, 'drop', {
+            dataTransfer: { types: ['Files'], files: [new File(['image'], 'shot.png', { type: 'image/png' })], getData: () => '' }
+        });
+
+        await composer.click(composer.byLabel('Edit')!);
+
+        // Both land before the composer draws again, so the one that comes back cannot read the other from a render.
+        await act(async () => {
+            readers[0]!.finish();
+            await ticks();
+            release();
+            await ticks();
+        });
+
+        expect(composer.text()).toBe('Later');
+        expect(composer.byLabel('Remove shot.png')).not.toBeNull();
     });
 });
 

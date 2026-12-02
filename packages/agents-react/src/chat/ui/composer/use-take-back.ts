@@ -91,11 +91,13 @@ export function useTakeBack({ chatId, draft: { latest, setDraft }, setNotice, on
                 return;
             }
 
-            const merged = takeBackIntoDraft(latest.current, taken);
-            setDraft(merged.draft);
+            // An image that finished reading meanwhile may not have reached `latest` yet, so the merge reads the draft React holds.
+            setDraft((current) => takeBackIntoDraft(current, taken).draft);
 
-            if (merged.rejected[0]) {
-                setNotice(t('composer.notice.rejected', { name: merged.rejected[0].name, reason: merged.rejected[0].reason }));
+            const rejected = takeBackIntoDraft(latest.current, taken).rejected[0];
+
+            if (rejected) {
+                setNotice(t('composer.notice.rejected', { name: rejected.name, reason: rejected.reason }));
             }
 
             onTaken();
