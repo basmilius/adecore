@@ -1036,6 +1036,8 @@ export class AcpProtocol {
     private text: { ref: string; messageId: string | null; text: string; held: boolean; afterRefusal: boolean } | null = null;
     // This turn's closed messages by id. A message may go on under its id after a thought or a tool call, and `text.done` replaces an item's text, so the continuation carries all of it.
     private readonly spoken = new Map<string, string>();
+    // The message no call came after yet, which is the reply a turn that ends on `end_turn` ends on.
+    private replyRef: string | null = null;
     // Set by a refusal until the next message shows whether it is the refusal line.
     private refusalLine = false;
     // The limit message of this turn, held back from the thread: it ends the turn as a limit, or shows as text when the turn ends otherwise.
@@ -1538,6 +1540,8 @@ export class AcpProtocol {
         this.refusalLine = false;
         this.asyncCall = null;
         const events = this.counted([...this.closeText(), ...this.closeThought(), ...this.vendorUsage(isRecord(result) ? result._meta : undefined)]);
+        const replyRef = this.replyRef;
+        this.replyRef = null;
         this.spoken.clear();
         const base = { ...(promptId === undefined ? {} : { promptId }), costUsd: this.costUsd };
         const quota = this.quota;
@@ -1572,6 +1576,10 @@ export class AcpProtocol {
 
                 break;
             default:
+                if (reason === 'end_turn' && replyRef !== null) {
+                    events.push({ type: 'text.final', ref: replyRef });
+                }
+
                 events.push({ type: 'turn.done', ...base, state: 'done' });
         }
 
@@ -1584,6 +1592,7 @@ export class AcpProtocol {
         this.asyncCall = null;
         const base = { ...(promptId === undefined ? {} : { promptId }), costUsd: this.costUsd };
         const events = this.counted([...this.closeText(), ...this.closeThought()]);
+        this.replyRef = null;
         this.spoken.clear();
         events.push(...this.endCompaction(false));
         const quota = this.quota;
@@ -1681,6 +1690,11 @@ export class AcpProtocol {
             this.spoken.set(text.messageId, text.text);
         }
 
+        // What a `/compact` says is held back, and dropped once it folded.
+        if (this.compacting === null) {
+            this.replyRef = text.ref;
+        }
+
         return [{ type: 'text.done', ref: text.ref, text: text.text }];
     }
 
@@ -1694,6 +1708,10 @@ export class AcpProtocol {
     /* A tool call or an update to one; fields an update leaves out keep what the call said before, and a list it sends replaces the old one. */
     private toolCall(call: z.infer<typeof ToolCallSchema>, settle = true): BackendEvent[] {
         const known = this.tools.get(call.toolCallId);
+
+        if (known === undefined) {
+            this.replyRef = null;
+        }
 
         const tool: ToolState = known ?? {
             title: '',

@@ -60,6 +60,10 @@ exports[`what a chat tells the session a plain turn 1`] = `
     "type": "usage",
   },
   {
+    "ref": "msg_1:t0",
+    "type": "text.final",
+  },
+  {
     "costUsd": 0.01,
     "native": {
       "lastUuid": "msg_1-text",
@@ -178,6 +182,10 @@ exports[`what a chat tells the session an approval allowed 1`] = `
     "type": "usage",
   },
   {
+    "ref": "msg_2:t0",
+    "type": "text.final",
+  },
+  {
     "costUsd": 0.01,
     "native": {
       "lastUuid": "msg_2-text",
@@ -294,6 +302,10 @@ exports[`what a chat tells the session an approval allowed always 1`] = `
   {
     "contextTokens": 1110,
     "type": "usage",
+  },
+  {
+    "ref": "msg_2:t0",
+    "type": "text.final",
   },
   {
     "costUsd": 0.01,
@@ -417,6 +429,10 @@ not now"
     "type": "usage",
   },
   {
+    "ref": "msg_2:t0",
+    "type": "text.final",
+  },
+  {
     "costUsd": 0.01,
     "native": {
       "lastUuid": "msg_2-text",
@@ -507,6 +523,10 @@ exports[`what a chat tells the session a question answered 1`] = `
   {
     "contextTokens": 1110,
     "type": "usage",
+  },
+  {
+    "ref": "msg_1:t0",
+    "type": "text.final",
   },
   {
     "costUsd": 0.01,
@@ -635,6 +655,10 @@ exports[`what a chat tells the session a stop, then a background request decline
     "type": "usage",
   },
   {
+    "ref": "msg_3:t0",
+    "type": "text.final",
+  },
+  {
     "costUsd": 0.01,
     "native": {
       "lastUuid": "msg_3-text",
@@ -712,6 +736,10 @@ exports[`what a chat tells the session a stop, then a background request decline
   {
     "contextTokens": 1110,
     "type": "usage",
+  },
+  {
+    "ref": "msg_5:t0",
+    "type": "text.final",
   },
   {
     "costUsd": 0.01,
@@ -855,6 +883,10 @@ exports[`what a chat tells the session one subagent stopped beside another 1`] =
     "type": "usage",
   },
   {
+    "ref": "msg_3:t0",
+    "type": "text.final",
+  },
+  {
     "costUsd": 0.01,
     "native": {
       "lastUuid": "msg_3-text",
@@ -923,6 +955,10 @@ exports[`what a chat tells the session a compact 1`] = `
   {
     "contextTokens": 1110,
     "type": "usage",
+  },
+  {
+    "ref": "msg_1:t0",
+    "type": "text.final",
   },
   {
     "costUsd": 0.01,
@@ -1153,6 +1189,10 @@ duration_ms: 250</usage>"
     "type": "usage",
   },
   {
+    "ref": "msg_5:t0",
+    "type": "text.final",
+  },
+  {
     "costUsd": 0.01,
     "native": {
       "lastUuid": "msg_5-text",
@@ -1323,6 +1363,10 @@ duration_ms: 250</usage>"
     "type": "usage",
   },
   {
+    "ref": "msg_5:t0",
+    "type": "text.final",
+  },
+  {
     "costUsd": 0.01,
     "native": {
       "lastUuid": "msg_5-text",
@@ -1423,6 +1467,10 @@ exports[`what a chat tells the session the prompt "nested: done" 1`] = `
   {
     "contextTokens": 1110,
     "type": "usage",
+  },
+  {
+    "ref": "msg_2:t0",
+    "type": "text.final",
   },
   {
     "costUsd": 0.01,
@@ -1549,6 +1597,10 @@ duration_ms: 250</usage>"
     "type": "usage",
   },
   {
+    "ref": "msg_5:t0",
+    "type": "text.final",
+  },
+  {
     "costUsd": 0.01,
     "native": {
       "lastUuid": "msg_5-text",
@@ -1647,6 +1699,10 @@ exports[`what a chat tells the session the prompt "background: done" 1`] = `
   {
     "contextTokens": 1110,
     "type": "usage",
+  },
+  {
+    "ref": "msg_2:t0",
+    "type": "text.final",
   },
   {
     "costUsd": 0.01,
@@ -1803,6 +1859,10 @@ exports[`what a chat tells the session the prompt "background command: sleep 30"
     "type": "usage",
   },
   {
+    "ref": "msg_2:t0",
+    "type": "text.final",
+  },
+  {
     "costUsd": 0.01,
     "native": {
       "lastUuid": "msg_2-text",
@@ -1912,6 +1972,10 @@ exports[`what a chat tells the session the prompt "background command: sleep 30"
   {
     "contextTokens": 1110,
     "type": "usage",
+  },
+  {
+    "ref": "msg_5:t0",
+    "type": "text.final",
   },
   {
     "costUsd": 0.01,
@@ -2067,6 +2131,10 @@ Run ID: wf_fake"
   {
     "contextTokens": 1110,
     "type": "usage",
+  },
+  {
+    "ref": "msg_2:t0",
+    "type": "text.final",
   },
   {
     "costUsd": 0.01,
@@ -2245,6 +2313,10 @@ Run ID: wf_fake"
     "type": "usage",
   },
   {
+    "ref": "msg_3:t0",
+    "type": "text.final",
+  },
+  {
     "costUsd": 0.01,
     "native": {
       "lastUuid": "msg_3-text",
@@ -2353,6 +2425,10 @@ exports[`what a chat tells the session the prompt "run: ls" 1`] = `
   {
     "contextTokens": 1110,
     "type": "usage",
+  },
+  {
+    "ref": "msg_2:t0",
+    "type": "text.final",
   },
   {
     "costUsd": 0.01,

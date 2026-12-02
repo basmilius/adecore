@@ -128,7 +128,8 @@ test('a message that goes on under its id after a thought keeps its earlier text
         { type: 'text.delta', ref: 'message-m1', text: 'First. ' },
         { type: 'text.done', ref: 'message-m1', text: 'First. ' },
         { type: 'text.delta', ref: 'message-m1', text: 'Second.' },
-        { type: 'text.done', ref: 'message-m1', text: 'First. Second.' }
+        { type: 'text.done', ref: 'message-m1', text: 'First. Second.' },
+        { type: 'text.final', ref: 'message-m1' }
     ]);
 
     await fake.backend.dispose();

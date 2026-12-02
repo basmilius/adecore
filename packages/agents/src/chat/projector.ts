@@ -263,6 +263,15 @@ export class ThreadProjector {
 
                 break;
             }
+            case 'text.final': {
+                const item = this.thread.get(this.itemId(generation, event.ref));
+
+                if (item?.kind === 'assistant' && item.phase === undefined) {
+                    events.push(this.thread.upsert({ ...item, phase: 'final_answer' }));
+                }
+
+                break;
+            }
             case 'tool.started':
                 if (isAgentTool(event.name) && (event.parentRef === null || this.subagent(generation, event.parentRef) !== null)) {
                     if (event.parentRef === null) {

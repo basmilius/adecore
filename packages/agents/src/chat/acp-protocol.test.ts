@@ -233,6 +233,7 @@ describe('AcpProtocol', () => {
             { type: 'usage', contextTokens: 48210, contextWindow: 200000, costUsd: 0.0421 },
             { type: 'title', title: 'Fix the range off-by-one' },
             { type: 'text.done', ref: 'message-msg_2', text: 'Fixed the bound.' },
+            { type: 'text.final', ref: 'message-msg_2' },
             { type: 'turn.done', promptId: 'prompt-1', costUsd: 0.0421, state: 'done' }
         ]);
     });
@@ -263,6 +264,9 @@ describe('AcpProtocol', () => {
 
         const kinds = thread.list().map((item) => (item.kind === 'tool' ? `tool:${item.name}:${item.state}` : item.kind));
         expect(kinds).toEqual(['turn', 'thinking', 'assistant', 'tool:Bash:error', 'approval', 'tool:TodoWrite:done', 'tool:Edit:done', 'assistant']);
+        // The reply the prompt ended on is its final answer; the line before the calls is not.
+        const replies = thread.list().filter((item) => item.kind === 'assistant');
+        expect(replies.map((item) => item.phase)).toEqual([undefined, 'final_answer']);
         // The approval stays open: answering it is the session's, which this test leaves out.
         expect(thread.info).toMatchObject({
             status: 'needs-you',

@@ -228,6 +228,8 @@ export function fakeClaude(io: FakeIo): FakeProgram {
     let pendingElicitation: string | null = null;
     // What a background agent asked; its answer comes in after the turn that launched it, whenever a person gives one.
     let backgroundAsk: { requestId: string; command: string } | null = null;
+    // The rest of the answer `hold answer:` streams, which the next message the CLI reads finishes first.
+    let heldAnswer: (() => void) | null = null;
     let slow = false;
     // The calls of `slow tools`: the first is still running when a stop comes, the second failed on its own.
     let slowTools: string[] = [];
@@ -1513,6 +1515,40 @@ export function fakeClaude(io: FakeIo): FakeProgram {
             return;
         }
 
+        // A steer that comes while the model still writes is read once the answer is done, as Claude Code does.
+        if (text.startsWith('hold answer:')) {
+            const answer = text.slice('hold answer:'.length).trim();
+            const id = `msg_${nonce}_${++messageCounter}`;
+            const half = Math.ceil(answer.length / 2);
+            out({ type: 'stream_event', event: { type: 'message_start', message: { id, model } }, session_id: sessionId });
+            out({ type: 'stream_event', event: { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }, session_id: sessionId });
+
+            out({
+                type: 'stream_event',
+                event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: answer.slice(0, half) } },
+                session_id: sessionId
+            });
+
+            heldAnswer = () => {
+                out({
+                    type: 'stream_event',
+                    event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: answer.slice(half) } },
+                    session_id: sessionId
+                });
+
+                out({
+                    type: 'assistant',
+                    uuid: `${id}-text`,
+                    message: { id, model, role: 'assistant', content: [{ type: 'text', text: answer }], usage },
+                    session_id: sessionId
+                });
+
+                out({ type: 'stream_event', event: { type: 'message_stop' }, session_id: sessionId });
+            };
+
+            return;
+        }
+
         if (text === 'system?') {
             assistantText(initializedPrompt ?? 'none');
             result();
@@ -1606,6 +1642,10 @@ export function fakeClaude(io: FakeIo): FakeProgram {
             const frame = JSON.parse(line) as Record<string, unknown>;
 
             if (frame.type === 'user') {
+                const finishAnswer = heldAnswer;
+                heldAnswer = null;
+                finishAnswer?.();
+
                 if (args.includes('--replay-user-messages') && typeof frame.uuid === 'string') {
                     out(frame);
                 }

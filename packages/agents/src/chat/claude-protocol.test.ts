@@ -879,11 +879,32 @@ describe('ClaudeProtocol', () => {
         protocol.handle({ type: 'assistant', uuid: 'u-sub', parent_tool_use_id: 'toolu_9', message: { id: 'm3', content: [{ type: 'text', text: 'sub' }] } });
 
         expect(protocol.handle({ type: 'result', subtype: 'success', is_error: false, total_cost_usd: 0 })).toEqual([
+            { type: 'text.final', ref: 'm2:t0' },
             { type: 'turn.done', state: 'done', costUsd: 0, native: { lastUuid: 'u-2' } }
         ]);
         expect(protocol.handle({ type: 'result', subtype: 'success', is_error: false, total_cost_usd: 0 })).toEqual([
             { type: 'turn.done', state: 'done', costUsd: 0 }
         ]);
+    });
+
+    test('a result marks the reply the turn ended on as its final answer, never text a call came after or a failed turn', () => {
+        const finals = (frames: unknown[], result: Record<string, unknown> = { subtype: 'success', is_error: false }): unknown[] => {
+            const protocol = new ClaudeProtocol();
+
+            for (const frame of frames) {
+                protocol.handle(frame);
+            }
+
+            return protocol.handle({ type: 'result', total_cost_usd: 0, ...result }).filter((event) => event.type === 'text.final');
+        };
+
+        const narration = { type: 'assistant', message: { id: 'm1', content: [{ type: 'text', text: 'Reading it.' }] } };
+        const call = { type: 'assistant', message: { id: 'm2', content: [{ type: 'tool_use', id: 'toolu_1', name: 'Read', input: {} }] } };
+        const answer = { type: 'assistant', message: { id: 'm3', content: [{ type: 'text', text: 'Fixed.' }] } };
+
+        expect(finals([narration, call, answer])).toEqual([{ type: 'text.final', ref: 'm3:t0' }]);
+        expect(finals([narration, call])).toEqual([]);
+        expect(finals([narration, call, answer], { subtype: 'error_during_execution', is_error: true })).toEqual([]);
     });
 
     test('the model the main chain answers with is held to the pick only as a plain model id', () => {

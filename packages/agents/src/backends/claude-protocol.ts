@@ -319,6 +319,8 @@ export class ClaudeProtocol {
     private cacheTtlMs: number | null;
     // The uuid of the last main-chain assistant frame of the turn, which is the line of the transcript the turn ends on.
     private lastUuid: string | null = null;
+    // The main-chain text no call came after yet, which is the reply a `result` ends the turn on.
+    private replyRef: string | null = null;
     // The model each subagent last answered with, so a frame only reports one it had not named yet.
     private readonly subagentModels = new Map<string, string>();
     // Only main-chain errors classify the turn; each plan window can refuse it independently.
@@ -406,6 +408,7 @@ export class ClaudeProtocol {
         this.refusedWindows.clear();
         this.expireRefusedResets();
         this.lastUuid = null;
+        this.replyRef = null;
     }
 
     handle(frame: unknown): BackendEvent[] {
@@ -1071,8 +1074,13 @@ export class ClaudeProtocol {
 
             if (block.type === 'text') {
                 const ordinal = nextOrdinal(this.frameTextCount, messageId);
+                const ref = this.textRef(messageId, ordinal);
                 // A subagent's text is its own report, not the thread's answer; the parent says whose row it is.
-                events.push({ type: 'text.done', ref: this.textRef(messageId, ordinal), text: str(block.text) ?? '', ...(parentRef ? { parentRef } : {}) });
+                events.push({ type: 'text.done', ref, text: str(block.text) ?? '', ...(parentRef ? { parentRef } : {}) });
+
+                if (!parentRef) {
+                    this.replyRef = ref;
+                }
             } else if (block.type === 'thinking' && !parentRef) {
                 const ordinal = nextOrdinal(this.frameThinkingCount, messageId);
                 events.push({ type: 'thinking.done', ref: this.thinkingRef(messageId, ordinal), text: str(block.thinking) ?? '' });
@@ -1085,6 +1093,10 @@ export class ClaudeProtocol {
 
                 if (block.name === 'Agent' || block.name === 'Task') {
                     this.agentCalls.add(ref);
+                }
+
+                if (!parentRef) {
+                    this.replyRef = null;
                 }
 
                 events.push({
@@ -1314,6 +1326,14 @@ export class ClaudeProtocol {
 
     private handleResult(frame: Frame, events: BackendEvent[]): void {
         this.turnOpen = false;
+        const replyRef = this.replyRef;
+        this.replyRef = null;
+        const failed = frame.is_error === true || (typeof frame.subtype === 'string' && frame.subtype.startsWith('error'));
+
+        if (replyRef !== null && !failed) {
+            events.push({ type: 'text.final', ref: replyRef });
+        }
+
         const echoed = Array.isArray(frame.user_message_uuids) ? frame.user_message_uuids.filter((value): value is string => typeof value === 'string') : [];
         const origin = str(frame.origin) ?? (isRecord(frame.origin) ? str(frame.origin.kind) : null);
 
@@ -1348,7 +1368,6 @@ export class ClaudeProtocol {
             this.steerIds.delete(id);
         }
 
-        const failed = frame.is_error === true || (typeof frame.subtype === 'string' && frame.subtype.startsWith('error'));
         const errors = Array.isArray(frame.errors) ? frame.errors.filter((error): error is string => typeof error === 'string') : [];
         const lastUuid = this.lastUuid;
         this.lastUuid = null;

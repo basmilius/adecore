@@ -142,6 +142,8 @@ export type BackendEvent =
     | { type: 'text.delta'; ref: string; text: string; phase?: string }
     // `parentRef` is set for text a subagent wrote; it belongs to that agent's row, not to the thread.
     | { type: 'text.done'; ref: string; text: string; parentRef?: string | null; phase?: string }
+    // The reply a turn of the main conversation ended on, for a CLI that only says so once the turn ends.
+    | { type: 'text.final'; ref: string }
     // Bytes are consumed by the backend before anything reaches the thread or its log.
     | {
           type: 'image.generated';
