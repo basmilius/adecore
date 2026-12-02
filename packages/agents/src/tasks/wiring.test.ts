@@ -156,6 +156,35 @@ describe('a background command of the child', () => {
         });
     }
 
+    test('started by a follow-up task settles that task on the report after a message the child answered while it ran', async () => {
+        const first = await openBuild('fix the lexer');
+        await until(() => tasks.get(first.id)?.wake === 'sent');
+
+        const followUp = await wiring.verbs.give({ projectId: 'project', parentId: 'lead', childId: 'child', title: 'Build', prompt: 'background bash: late' });
+        await until(() => turnsOf('child').some((turn) => turn.state === 'done' && (turn.taskIds ?? []).includes(followUp.id)));
+        await host.chats.send('child', 'how far along is it?');
+        await until(() => turnsOf('child').filter((turn) => turn.state === 'done').length === 3);
+        await wiring.coordinator.settled();
+        await worker.settled();
+        expect(tasks.get(followUp.id)?.status).toBe('open');
+
+        // The lead runs a process of its own by now, woken by the first result, so the last one started is not the child's.
+        for (const started of claude.started) {
+            started.runLater();
+        }
+
+        await until(() => tasks.get(followUp.id)?.wake === 'sent');
+        await worker.settled();
+        expect(tasks.get(followUp.id)).toMatchObject({ status: 'done', result: { text: 'the build passed', source: 'turn' } });
+        expect(tasks.involving('child').map((task) => task.id)).toEqual([first.id, followUp.id]);
+        expect(turnsOf('child').map((turn) => [turn.state, turn.taskIds ?? []])).toEqual([
+            ['done', []],
+            ['done', [followUp.id]],
+            ['done', []],
+            ['done', []]
+        ]);
+    });
+
     test('that ended during the last answer settles the task on that answer once a report that never comes outlasted the limit', async () => {
         const task = await openBuild('background bash: early');
 
