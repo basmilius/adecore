@@ -15,6 +15,7 @@ import {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Icon } from '../Icon.tsx';
+import type { PartProps } from '../part-props.ts';
 import { ScrollArea } from '../ScrollArea.tsx';
 import { Skeleton } from '../Skeleton.tsx';
 
@@ -150,7 +151,7 @@ export function TableRoot({ label, columns, density = 'regular', framed = false,
     );
 }
 
-export type TableHeadProps = useRender.ComponentProps<'div'>;
+export type TableHeadProps = PartProps<'div'>;
 
 /* The row of column headers. It stays at the top while the body scrolls, on the surface color. */
 export function TableHead({ render, className, ref, children, ...props }: TableHeadProps) {
@@ -173,7 +174,7 @@ export function TableHead({ render, className, ref, children, ...props }: TableH
     });
 }
 
-export type TableColumnProps = useRender.ComponentProps<'div'> & {
+export type TableColumnProps = PartProps<'div'> & {
     /* Makes the header a button. The caller sorts the rows. */
     sort?: TableSort;
 
@@ -215,7 +216,7 @@ export function TableColumn({ sort, onSort, render, className, ref, children, ..
     });
 }
 
-export type TableRowProps = useRender.ComponentProps<'div'> & {
+export type TableRowProps = PartProps<'div'> & {
     /* Tinted in the accent, for a row a person picked. */
     selected?: boolean;
 
@@ -286,7 +287,7 @@ export function TableRow({ selected = false, muted = false, focusable = true, on
     });
 }
 
-export type TableCellProps = useRender.ComponentProps<'div'> & {
+export type TableCellProps = PartProps<'div'> & {
     /* Text that does not fit ends in an ellipsis; `false` wraps it. Only text truncates: a control or a block of the caller's keeps its own width. */
     truncate?: boolean;
 
@@ -317,7 +318,7 @@ export function TableCell({ truncate = true, mono = false, render, className, re
     });
 }
 
-export type TableGroupProps = useRender.ComponentProps<'div'> & {
+export type TableGroupProps = PartProps<'div'> & {
     /* The row above the group's rows, spanning every column. */
     label: ReactNode;
 };
@@ -349,7 +350,7 @@ export function TableGroup({ label, render, className, ref, children, ...props }
     });
 }
 
-export type TableFootProps = useRender.ComponentProps<'div'>;
+export type TableFootProps = PartProps<'div'>;
 
 /* The totals under the body, behind a stronger line. Its cells follow the columns like a row's. */
 export function TableFoot({ render, className, ref, children, ...props }: TableFootProps) {
@@ -372,7 +373,7 @@ export function TableFoot({ render, className, ref, children, ...props }: TableF
     });
 }
 
-export type TableEmptyProps = useRender.ComponentProps<'div'>;
+export type TableEmptyProps = PartProps<'div'>;
 
 /* The one row of a table without rows, its message across every column. */
 export function TableEmpty({ render, className, ref, children, ...props }: TableEmptyProps) {

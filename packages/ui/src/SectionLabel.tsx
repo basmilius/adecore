@@ -1,10 +1,11 @@
 import { useRender } from '@base-ui/react/use-render';
 import clsx from 'clsx';
+import type { PartProps } from './part-props.ts';
 
 /* A label takes the line height of the row it sits in, which is why the size carries `/[inherit]`. */
 const SECTION_LABEL = 'text-xs/[inherit] font-medium text-text-faint';
 
-export type SectionLabelProps = useRender.ComponentProps<'span'>;
+export type SectionLabelProps = PartProps<'span'>;
 
 /*
  * The small label above a group of rows outside a popup: a sidebar's groups, a palette's sections,

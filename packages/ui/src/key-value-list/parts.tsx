@@ -2,8 +2,9 @@ import { useRender } from '@base-ui/react/use-render';
 import clsx from 'clsx';
 import type { LucideIcon } from 'lucide-react';
 import { Icon } from '../Icon.tsx';
+import type { PartProps } from '../part-props.ts';
 
-export type KeyValueListRootProps = useRender.ComponentProps<'dl'> & {
+export type KeyValueListRootProps = PartProps<'dl'> & {
     /* A hairline between rows, for a long list such as the headers of a message. Without it the rows sit close, for a few facts in a card. */
     divided?: boolean;
 };
@@ -25,13 +26,13 @@ export function KeyValueListRoot({ divided = false, render, className, ref, ...p
     });
 }
 
-export type KeyValueListItemProps = useRender.ComponentProps<'div'>;
+export type KeyValueListItemProps = PartProps<'div'>;
 
 export function KeyValueListItem({ render, className, ref, ...props }: KeyValueListItemProps) {
     return useRender({ render, ref, defaultTagName: 'div', props: { ...props, className: clsx('col-span-2 grid grid-cols-subgrid', className) } });
 }
 
-export type KeyValueListNameProps = useRender.ComponentProps<'dt'> & {
+export type KeyValueListNameProps = PartProps<'dt'> & {
     /* A 12px icon before the name. */
     icon?: LucideIcon;
 };
@@ -59,7 +60,7 @@ export function KeyValueListName({ icon, render, className, ref, children, ...pr
     });
 }
 
-export type KeyValueListValueProps = useRender.ComponentProps<'dd'> & {
+export type KeyValueListValueProps = PartProps<'dd'> & {
     /* A value read back letter by letter, such as a header, an id or a path. */
     mono?: boolean;
 };

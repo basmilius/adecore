@@ -14,7 +14,7 @@ The app supplies the rows and binds the shortcut that opens the palette, and hol
 
 | Part | What it is |
 | --- | --- |
-| `CommandPalette.Root` | The dialog and the combobox in one. `open`, `defaultOpen`, `onOpenChange` and `onOpenChangeComplete` belong to the dialog; every other prop is Base UI's autocomplete (`value`/`onValueChange` for the query, `items`, `filter`, or `filter={null}` to rank yourself). The first row is always highlighted, so Enter always has a row to run. |
+| `CommandPalette.Root` | The dialog and the combobox in one. `open`, `defaultOpen`, `onOpenChange` and `onOpenChangeComplete` belong to the dialog; every other prop is the [combobox root's](/ui/inputs/combobox#parts) (`value`/`onValueChange` for the query, `items`, `filter`, or `filter={null}` to rank yourself). The first row is always highlighted, so Enter always has a row to run. |
 | `CommandPalette.Popup` | The surface, 576 pixels wide or 760 with `size="lg"`. It hangs near the top of the window, so it stays put while the list changes height, and focuses the field on open. Its accessible name is "Command palette" (`palette.label`) unless you pass `aria-label`. |
 | `CommandPalette.Input` | The field, with a magnifier in front and an Escape hint at the end. `leading` replaces the magnifier, for a mode mark or a back button. `trailing` goes after the text. `escapeHint={false}` hides the hint, `mono` uses the code font. `className` goes to the row around the field; `ref` stays on the input. |
 | `CommandPalette.List` | The rows, which scroll while field and footer stay. Accessible name "Results" (`palette.results`). |
@@ -45,11 +45,11 @@ An empty query scores `0` for everything. Sort within a group to keep the groups
 
 A focused row becomes highlighted and focus returns to `CommandPalette.Input`.
 
-For modes, such as a file search beside the commands, keep the mode in app state and swap the `leading` mark, `items` and footer. Extra keys go in `onKeyDown` on `CommandPalette.Input`, which runs before Base UI's handlers:
+For modes, such as a file search beside the commands, keep the mode in app state and swap the `leading` mark, `items` and footer. Extra keys go in `onKeyDown` on `CommandPalette.Input`, which runs before the palette's own handling:
 
 - Tab can complete the field to the highlighted row.
 - Backspace in an empty field can step back out of a mode.
-- Cmd+Enter can run the highlighted row another way. Track the row with `onItemHighlighted` on the root and call `event.preventBaseUIHandler()` for keys the app takes.
+- Cmd+Enter can run the highlighted row another way. Track the row with `onItemHighlighted` on the root and call [`skipBuiltInHandler(event)`](/ui/guide/parts#skipping-a-part-s-own-handler) for keys the app takes.
 
 For a step where Enter should use the typed text until a row is picked, pass `autoHighlight={false}`.
 

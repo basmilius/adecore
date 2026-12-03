@@ -17,6 +17,7 @@ import {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import { IconButton } from '../IconButton.tsx';
+import type { PartProps } from '../part-props.ts';
 import { WorkspaceContext, type WorkspaceLayout } from './context.ts';
 import { DropPreview } from './DropPreview.tsx';
 import {
@@ -63,7 +64,7 @@ export interface SplitDrag {
     viewId?: string;
 }
 
-export interface SplitViewProps extends Omit<useRender.ComponentProps<'div'>, 'children'> {
+export interface SplitViewProps extends Omit<PartProps<'div'>, 'children'> {
     value: SplitLayout;
     onValueChange(value: SplitLayout, command: SplitCommand): void;
     renderView(id: string, info: SplitViewInfo): ReactNode;

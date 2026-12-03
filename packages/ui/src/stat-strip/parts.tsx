@@ -2,8 +2,9 @@ import { useRender } from '@base-ui/react/use-render';
 import clsx from 'clsx';
 import type { ReactNode } from 'react';
 import type { CardGround } from '../card/parts.tsx';
+import type { PartProps } from '../part-props.ts';
 
-export type StatStripRootProps = useRender.ComponentProps<'dl'> & {
+export type StatStripRootProps = PartProps<'dl'> & {
     ground?: CardGround;
 };
 
@@ -24,7 +25,7 @@ export function StatStripRoot({ ground = 'raised', render, className, ref, ...pr
     });
 }
 
-export type StatStripItemProps = Omit<useRender.ComponentProps<'div'>, 'children'> & {
+export type StatStripItemProps = Omit<PartProps<'div'>, 'children'> & {
     label: ReactNode;
     value: ReactNode;
 

@@ -1,5 +1,6 @@
 import { useRender } from '@base-ui/react/use-render';
 import clsx from 'clsx';
+import type { PartProps } from './part-props.ts';
 
 const VARIANT = {
     /* A row of a list that reads as a table and fills the width of its panel: commits, processes,
@@ -18,7 +19,7 @@ const START = { flat: 0, inset: 8, stacked: 10 } as const;
 
 const INDENT_STEP = 24;
 
-export type ListRowProps = useRender.ComponentProps<'div'> & {
+export type ListRowProps = PartProps<'div'> & {
     variant: keyof typeof VARIANT;
 
     /* Draws the selected ground and marks the row current, or selected when its `role` is `option`. Set to `false`, the row draws a hover. */

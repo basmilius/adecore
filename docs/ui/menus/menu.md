@@ -1,6 +1,6 @@
 # Menu
 
-A dropdown menu of actions, as a compound component on Base UI's menu. Every part takes Base UI's own props; the library adds the styles, the portal and the placement.
+A dropdown menu of actions, as a compound component. Every part takes the attributes of the element it renders, `render`, and the props in the table below; see [Parts](/ui/guide/parts) for what they share.
 
 ```tsx
 import { Menu } from '@adecore/ui';
@@ -12,7 +12,7 @@ import { Menu } from '@adecore/ui';
 
 | Part | What it is |
 | --- | --- |
-| `Menu.Root` | Holds the open state. Takes `open`, `onOpenChange` and `defaultOpen`, or keeps the state itself. |
+| `Menu.Root` | Holds the open state. Takes `open`, `onOpenChange` and `defaultOpen`, or keeps the state itself. `disabled` keeps it shut, and `highlightItemOnHover={false}` leaves the highlight to the keys. |
 | `Menu.Trigger` | The button that opens the menu, usually handed to an [`IconButton`](/ui/actions/icon-button) or a [`Button`](/ui/actions/button) through `render`. |
 | `Menu.Popup` | The portal, the positioner and the popup in one part. |
 | `Menu.Item` | A row that acts. `onClick` runs it, `disabled` grays it out, and `closeOnClick={false}` keeps the menu open. `unstyled` makes it an item that is no row (below). |
@@ -28,7 +28,7 @@ import { Menu } from '@adecore/ui';
 
 ## Placement
 
-A menu opens under its trigger, start-aligned, 6 pixels away and at least 200 pixels wide. A submenu lines its first row up with the row that opened it. `Menu.Popup` takes Base UI's placement props (`side`, `align`, `sideOffset`, `alignOffset`, `collisionPadding`, `collisionBoundary`, `collisionAvoidance`, `anchor`, `sticky`, `positionMethod`). A long menu scrolls.
+A menu opens under its trigger, start-aligned, 6 pixels away and at least 200 pixels wide. A submenu lines its first row up with the row that opened it. `Menu.Popup` takes the [placement props](/ui/guide/parts#placement) (`side`, `align`, `sideOffset`, `anchor`, `collisionBoundary`, `collisionPadding`) and `finalFocus`. A long menu scrolls.
 
 The menu hides doubled separators, and separators at the top or bottom, so conditional rows never leave a stray line.
 

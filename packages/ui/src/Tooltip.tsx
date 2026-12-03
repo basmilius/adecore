@@ -1,6 +1,7 @@
 import { Tooltip as BaseTooltip } from '@base-ui/react/tooltip';
-import { type ComponentProps, type ReactElement, type ReactNode } from 'react';
+import { type ReactElement, type ReactNode } from 'react';
 import { Kbd } from './Kbd.tsx';
+import type { PopupAnchor } from './part-props.ts';
 import { registerShortcutHint } from './shortcut-hints.ts';
 import type { Shortcut } from './shortcut.ts';
 
@@ -21,7 +22,7 @@ export interface TooltipProps {
     onOpenChange?(open: boolean): void;
 
     /* A virtual anchor positions a controlled hint over canvas content without adding an input target. */
-    anchor?: ComponentProps<typeof BaseTooltip.Positioner>['anchor'];
+    anchor?: PopupAnchor;
 
     /* A shortcut, or a short phrase about a key that is not one ("Shift skips the cache"). */
     kbd?: Shortcut | string;

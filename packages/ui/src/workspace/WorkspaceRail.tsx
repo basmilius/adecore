@@ -2,9 +2,10 @@ import { useRender } from '@base-ui/react/use-render';
 import clsx from 'clsx';
 import { useContext } from 'react';
 import { useTranslation } from 'react-i18next';
+import type { PartProps } from '../part-props.ts';
 import { RailPlacementContext } from './context.ts';
 
-export type WorkspaceRailProps = useRender.ComponentProps<'nav'>;
+export type WorkspaceRailProps = PartProps<'nav'>;
 
 /**
  * The row of buttons along an edge of a `Workspace`, 48 pixels across: a column at the left or the right, a

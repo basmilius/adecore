@@ -2,14 +2,16 @@ import { Autocomplete } from '@base-ui/react/autocomplete';
 import { useRender } from '@base-ui/react/use-render';
 import clsx from 'clsx';
 import { Search } from 'lucide-react';
-import { useContext, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
+import { useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { withClass } from '../class-name.ts';
-import { DialogPopup, DialogRoot, type DialogPopupProps } from '../dialog/parts.tsx';
+import type { ComboboxListProps, SuggestionProps } from '../combobox/parts.tsx';
+import { DialogPopup, DialogRoot, type DialogPopupProps, type DialogRootProps } from '../dialog/parts.tsx';
 import { Icon } from '../Icon.tsx';
 import { Kbd } from '../Kbd.tsx';
 import { mergeRefs } from '../merge-refs.ts';
+import { changeDetails, type PartProps } from '../part-props.ts';
 import { KEY_SHORTCUTS } from '../shortcut.ts';
 import { useOverlayScrollbars } from '../useOverlayScrollbars.tsx';
 import { PaletteRefsContext } from './context.ts';
@@ -22,26 +24,19 @@ const SIZE = {
     lg: 'w-[760px]'
 } as const;
 
-type AutocompleteProps<ItemValue> = Omit<
-    Autocomplete.Root.Props<ItemValue>,
-    'open' | 'defaultOpen' | 'onOpenChange' | 'onOpenChangeComplete' | 'inline' | 'openOnInputClick' | 'modal' | 'actionsRef' | 'items'
-> & {
-    /* A flat list, or groups of `{ value, items }`. Any object with `items` is a group, as Base UI's overloads take it. */
-    items?: readonly ItemValue[] | readonly { readonly items: readonly ItemValue[] }[];
-};
+export type CommandPaletteRootProps<ItemValue> = SuggestionProps<ItemValue> &
+    Pick<DialogRootProps, 'open' | 'defaultOpen' | 'onOpenChange' | 'onOpenChangeComplete'> & {
+        /* For a `CommandPalette.VirtualList`, which draws only the rows in view. */
+        virtualized?: boolean;
+    };
 
-type DialogProps = Pick<ComponentProps<typeof DialogRoot>, 'open' | 'defaultOpen' | 'onOpenChange' | 'onOpenChangeComplete'>;
-
-export type CommandPaletteRootProps<ItemValue> = AutocompleteProps<ItemValue> & DialogProps;
-
-/* `open` and its handlers are the dialog's; the rest is Base UI's autocomplete. The first row stays highlighted while the pointer leaves the list, which is what Enter runs. */
+/* `open` and its handlers are the dialog's; the rest is the field's. The first row stays highlighted while the pointer leaves the list, which is what Enter runs. */
 export function CommandPaletteRoot<ItemValue>({
     open,
     defaultOpen,
     onOpenChange,
     onOpenChangeComplete,
     autoHighlight = 'always',
-    keepHighlight = true,
     highlightItemOnHover = true,
     value,
     onValueChange,
@@ -107,7 +102,7 @@ export function CommandPaletteRoot<ItemValue>({
                             setSettledValue(next);
                         }
 
-                        onValueChange?.(next, details);
+                        onValueChange?.(next, changeDetails(details));
                     }}
                     items={(resetting ? NO_ITEMS : items) as readonly ItemValue[] | undefined}
                     onItemHighlighted={(item, details) => {
@@ -115,12 +110,12 @@ export function CommandPaletteRoot<ItemValue>({
                             queueMicrotask(() => virtualScroll.current?.(details.index, details.reason));
                         }
 
-                        onItemHighlighted?.(item, details);
+                        onItemHighlighted?.(item);
                     }}
                     inline
                     open
                     autoHighlight={autoHighlight}
-                    keepHighlight={keepHighlight}
+                    keepHighlight
                     highlightItemOnHover={highlightItemOnHover || focusHighlight}
                 >
                     {children}
@@ -149,7 +144,7 @@ export function CommandPalettePopup({ size = 'md', initialFocus, className, ...p
     );
 }
 
-export type CommandPaletteInputProps = Omit<ComponentProps<typeof Autocomplete.Input>, 'className'> & {
+export type CommandPaletteInputProps = Omit<PartProps<'input'>, 'className'> & {
     /* In front of the text instead of the magnifier: the mark of a mode, a button back. */
     leading?: ReactNode;
 
@@ -186,7 +181,7 @@ export function CommandPaletteInput({ leading, trailing, escapeHint = true, mono
 }
 
 /* It scrolls on its own, so the field and the footer stay put. */
-export function CommandPaletteList({ className, ref, onFocus, ...props }: ComponentProps<typeof Autocomplete.List>) {
+export function CommandPaletteList({ className, ref, onFocus, ...props }: ComboboxListProps) {
     const { t } = useTranslation('ui');
     const refs = useContext(PaletteRefsContext);
     const [list, setList] = useState<HTMLDivElement | null>(null);
@@ -216,7 +211,7 @@ export function CommandPaletteList({ className, ref, onFocus, ...props }: Compon
     );
 }
 
-export type CommandPaletteFooterProps = useRender.ComponentProps<'div'>;
+export type CommandPaletteFooterProps = PartProps<'div'>;
 
 export function CommandPaletteFooter({ render, className, ref, ...props }: CommandPaletteFooterProps) {
     return useRender({

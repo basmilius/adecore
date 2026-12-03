@@ -132,6 +132,19 @@ export { LazyBoundary } from './LazyBoundary.tsx';
 export type { LazyBoundaryProps } from './LazyBoundary.tsx';
 export { UI_NAMESPACE, UI_RESOURCES } from './locales.ts';
 export { matchScore } from './match.ts';
+export {
+    skipBuiltInHandler,
+    type ChangeDetails,
+    type ChangeReason,
+    type FocusTarget,
+    type OpenProps,
+    type PartProps,
+    type PopupAnchor,
+    type PopupPlacement,
+    type RenderProp,
+    type RenderedProps,
+    type VirtualAnchor
+} from './part-props.ts';
 export { isApplePlatform, setApplePlatform, type ApplePlatformSource } from './platform.ts';
 export { prefetcher, type Loader, type WhenIdle } from './prefetch.ts';
 export { tintStyle } from './tint.ts';

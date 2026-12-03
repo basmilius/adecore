@@ -1,7 +1,7 @@
 import { Autocomplete } from '@base-ui/react/autocomplete';
 import clsx from 'clsx';
 import type { LucideIcon } from 'lucide-react';
-import { useState, type ComponentProps, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { withClass } from '../class-name.ts';
 import { fieldControlProps, useFieldControl } from '../field-context.ts';
@@ -9,7 +9,8 @@ import { Icon } from '../Icon.tsx';
 import { Kbd } from '../Kbd.tsx';
 import { MENU_LABEL } from '../menu/parts.tsx';
 import { mergeRefs } from '../merge-refs.ts';
-import { splitPlacement, type PlacementKey } from '../placement.ts';
+import { changeDetails, type ChangeDetails, type OpenProps, type PartProps, type PopupPlacement } from '../part-props.ts';
+import { splitPlacement } from '../placement.ts';
 import { renderPositioner } from '../popup-layer.ts';
 import type { Shortcut } from '../shortcut.ts';
 import { useOverlayScrollbars } from '../useOverlayScrollbars.tsx';
@@ -17,10 +18,48 @@ import { useOverlayScrollbars } from '../useOverlayScrollbars.tsx';
 /* It takes no room while it has nothing to say. */
 const LIST_NOTE = 'text-center text-xs text-text-faint not-empty:px-3 not-empty:py-4';
 
-/* The field keeps free text: Base UI's autocomplete, whose suggestions only offer text, rather than its combobox, which holds a value. */
-export const ComboboxRoot = Autocomplete.Root;
+/** What a field with suggestions holds and shows, shared by `Combobox.Root` and `CommandPalette.Root`. */
+export interface SuggestionProps<ItemValue> {
+    /* A flat list, or groups of `{ value, items }`. Any object with `items` is a group. */
+    items?: readonly ItemValue[] | readonly { readonly items: readonly ItemValue[] }[];
 
-export type ComboboxInputProps = Omit<ComponentProps<typeof Autocomplete.Input>, 'size' | 'className'> & {
+    /* Which items match the text; `null` shows every item, for a list the caller filters itself. */
+    filter?: ((item: ItemValue, query: string) => boolean) | null;
+
+    /* The text of an item, which the default filter matches and a picked item puts in the field. */
+    itemToStringValue?(item: ItemValue): string;
+
+    /* The text in the field. */
+    value?: string;
+    defaultValue?: string;
+    onValueChange?(value: string, details: ChangeDetails): void;
+
+    /* Highlights the first match while the person types; `always` also when the list opens. */
+    autoHighlight?: boolean | 'always';
+
+    /* Off for a list whose rows highlight only from the keys. */
+    highlightItemOnHover?: boolean;
+
+    onItemHighlighted?(item: ItemValue | undefined): void;
+    children?: ReactNode;
+}
+
+export type ComboboxRootProps<ItemValue> = SuggestionProps<ItemValue> & Omit<OpenProps, 'children'>;
+
+/* The field keeps free text: Base UI's autocomplete, whose suggestions only offer text, rather than its combobox, which holds a value. */
+export function ComboboxRoot<ItemValue>({ items, onValueChange, onOpenChange, ...props }: ComboboxRootProps<ItemValue>) {
+    // Its props take a flat list or groups; only its overloads split the two, which a generic caller cannot pick between.
+    return (
+        <Autocomplete.Root<ItemValue>
+            {...props}
+            items={items as readonly ItemValue[] | undefined}
+            onValueChange={(value, details) => onValueChange?.(value, changeDetails(details))}
+            onOpenChange={(open, details) => onOpenChange?.(open, changeDetails(details))}
+        />
+    );
+}
+
+export type ComboboxInputProps = Omit<PartProps<'input'>, 'size' | 'className'> & {
     className?: string;
 
     /* The heights of `Input`. */
@@ -67,9 +106,7 @@ export function ComboboxInput({ size = 'md', mono = false, variant = 'field', ic
     );
 }
 
-type Placement = Pick<ComponentProps<typeof Autocomplete.Positioner>, PlacementKey>;
-
-export type ComboboxPopupProps = ComponentProps<typeof Autocomplete.Popup> & Placement;
+export type ComboboxPopupProps = PartProps<'div'> & PopupPlacement;
 
 export function ComboboxPopup({ side = 'bottom', align = 'start', sideOffset = 6, className, ref, ...props }: ComboboxPopupProps) {
     const [placement, popupProps] = splitPlacement(props);
@@ -86,13 +123,24 @@ export function ComboboxPopup({ side = 'bottom', align = 'start', sideOffset = 6
     );
 }
 
-export function ComboboxList(props: ComponentProps<typeof Autocomplete.List>) {
+/* A list's rows, or a function that draws the row of each item (or group) the field still shows. */
+export type ComboboxListProps = Omit<PartProps<'div'>, 'children'> & {
+    children?: ReactNode | ((item: any, index: number) => ReactNode);
+};
+
+export function ComboboxList(props: ComboboxListProps) {
     const { t } = useTranslation('ui');
 
     return <Autocomplete.List aria-label={t('combobox.suggestions')} {...props} />;
 }
 
-export type ComboboxItemProps = ComponentProps<typeof Autocomplete.Item> & {
+export type ComboboxItemProps = PartProps<'div'> & {
+    value?: unknown;
+    disabled?: boolean;
+
+    /* Its place among every item, for a list that draws only the rows in view. */
+    index?: number;
+
     icon?: ReactNode;
 
     /* The first to give way when the row is narrow. */
@@ -143,20 +191,34 @@ export function ComboboxItem({ icon, hint, description, trailing, shortcut, unst
     );
 }
 
-export const ComboboxGroup = Autocomplete.Group;
+export type ComboboxGroupProps = PartProps<'div'> & {
+    /* The items of the group, which its `Combobox.Collection` draws. */
+    items?: readonly unknown[];
+};
 
-export function ComboboxGroupLabel({ className, ...props }: ComponentProps<typeof Autocomplete.GroupLabel>) {
+export function ComboboxGroup(props: ComboboxGroupProps) {
+    return <Autocomplete.Group {...props} />;
+}
+
+export function ComboboxGroupLabel({ className, ...props }: PartProps<'div'>) {
     return <Autocomplete.GroupLabel className={withClass(MENU_LABEL, className)} {...props} />;
 }
 
-export const ComboboxCollection = Autocomplete.Collection;
+export interface ComboboxCollectionProps {
+    children(item: any, index: number): ReactNode;
+}
+
+/* Draws a row for each item of the group around it that the field still shows. */
+export function ComboboxCollection(props: ComboboxCollectionProps) {
+    return <Autocomplete.Collection {...props} />;
+}
 
 /* Its children show only while the list has no rows. Needs `items` on the root. */
-export function ComboboxEmpty({ className, ...props }: ComponentProps<typeof Autocomplete.Empty>) {
+export function ComboboxEmpty({ className, ...props }: PartProps<'div'>) {
     return <Autocomplete.Empty className={withClass(LIST_NOTE, className)} {...props} />;
 }
 
 /* Read out as it changes. It stays mounted; only its children come and go. */
-export function ComboboxStatus({ className, ...props }: ComponentProps<typeof Autocomplete.Status>) {
+export function ComboboxStatus({ className, ...props }: PartProps<'div'>) {
     return <Autocomplete.Status className={withClass(LIST_NOTE, className)} {...props} />;
 }

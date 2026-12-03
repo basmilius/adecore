@@ -1,6 +1,7 @@
 import { Autocomplete } from '@base-ui/react/autocomplete';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { Fragment, useLayoutEffect, useMemo, useRef, type ComponentProps, type ReactNode } from 'react';
+import { Fragment, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
+import type { ComboboxListProps } from '../combobox/parts.tsx';
 import { MENU_LABEL } from '../menu/parts.tsx';
 import { mergeRefs } from '../merge-refs.ts';
 import { useCommandPaletteVirtualScroll } from './context.ts';
@@ -13,7 +14,7 @@ export interface CommandPaletteVirtualItemProps {
 }
 
 export type CommandPaletteVirtualListProps<ItemValue, Group extends { items: readonly ItemValue[] } = { items: readonly ItemValue[] }> = Omit<
-    ComponentProps<typeof CommandPaletteList>,
+    ComboboxListProps,
     'children'
 > & {
     children(item: ItemValue, props: CommandPaletteVirtualItemProps): ReactNode;

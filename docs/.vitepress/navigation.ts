@@ -104,6 +104,7 @@ const desktopUi: DefaultTheme.SidebarItem[] = [
         ['Overview', '/ui/'],
         ['Getting started', '/ui/guide/getting-started'],
         ['Principles', '/ui/guide/principles'],
+        ['Parts', '/ui/guide/parts'],
         ['Theme', '/ui/guide/theme']
     ]),
     group('Actions', [

@@ -8,6 +8,7 @@ import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { Icon } from '../Icon.tsx';
 import { mergeRefs } from '../merge-refs.ts';
+import type { PartProps } from '../part-props.ts';
 import { useOverlayScrollbars } from '../useOverlayScrollbars.tsx';
 import type { FileTreeEmptyLabel } from './empty-lines.ts';
 import { directoryHandle, extendsSelection, followFocus, movesFocus, menuTargetsOf, rowPathOf, visibleRows } from './helpers.ts';
@@ -16,7 +17,7 @@ import { useFileTreeShift } from './use-file-tree-shift.tsx';
 import { useFileTreeScroller } from './use-scroller.ts';
 import { useFileTreeSlots, type FileTreeDecorationOrder } from './use-slots.ts';
 
-export type FileTreeRootProps = useRender.ComponentProps<'div'> & {
+export type FileTreeRootProps = PartProps<'div'> & {
     model: FileTree;
     label?: string;
     resetKey?: string;

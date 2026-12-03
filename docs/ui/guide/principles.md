@@ -55,9 +55,9 @@ Browsers keep `:focus-visible` on for scripted focus after any keystroke, so a f
 
 Only `@adecore/ui/format` builds an `Intl` formatter. Every number, date and duration a person reads goes through it, so it follows their language and region. See [Formatting](/ui/formatting/).
 
-## Props follow Base UI
+## Props follow Base UI's names
 
-A controlled value is `value` and `onValueChange`, `checked` and `onCheckedChange`, or `open` and `onOpenChange`. Variants and sizes are props, never class strings. Every component that draws an element takes `className` and `ref`. Single-element parts also take Base UI's `render` prop, which swaps the element and merges the props of both:
+A controlled value is `value` and `onValueChange`, `checked` and `onCheckedChange`, or `open` and `onOpenChange`. Variants and sizes are props, never class strings. Every component that draws an element takes `className` and `ref`. Single-element parts also take a `render` prop, which swaps the element and merges the props of both:
 
 ```tsx
 <SectionLabel render={<h3 />}>Recent</SectionLabel>
@@ -65,3 +65,5 @@ A controlled value is `value` and `onValueChange`, `checked` and `onCheckedChang
 ```
 
 A component's utilities and yours never set the same property, because Tailwind does not resolve two utilities by their order in `class`. Where you need a different value, it is a prop.
+
+Every prop, event and state attribute is the library's own, so the engine under the parts can change without your code noticing. Import every part from `@adecore/ui`, never from Base UI. [Parts](/ui/guide/parts) lists what they share.

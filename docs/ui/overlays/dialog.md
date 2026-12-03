@@ -1,6 +1,6 @@
 # Dialog
 
-A modal dialog for a question or a short form, as a compound component on Base UI's dialog. For one question with a typed answer, use [`PromptDialog`](/ui/overlays/prompt-dialog).
+A modal dialog for a question or a short form, as a compound component. For one question with a typed answer, use [`PromptDialog`](/ui/overlays/prompt-dialog).
 
 ```tsx
 import { Dialog } from '@adecore/ui';
@@ -12,7 +12,7 @@ import { Dialog } from '@adecore/ui';
 
 | Part | What it is |
 | --- | --- |
-| `Dialog.Root` | Holds the open state: `open` and `onOpenChange`, or `defaultOpen`. |
+| `Dialog.Root` | Holds the open state: `open` and `onOpenChange`, or `defaultOpen`. `onOpenChangeComplete` runs once the dialog has finished opening or closing. `modal={false}` leaves the rest of the window usable, and `disablePointerDismissal` keeps a click outside from closing it. |
 | `Dialog.Trigger` | The button that opens it. |
 | `Dialog.Popup` | The portal, the backdrop and the popup in one part. |
 | `Dialog.Title` | The heading and accessible name. `size="lg"` for a header rather than a question. |
@@ -33,10 +33,12 @@ A dialog opened over another stacks over it and dims it. `nested` forces that la
 
 ## Popup props
 
-`Dialog.Popup` takes Base UI's popup props, plus:
+`Dialog.Popup` takes the attributes of a `<div>` and `render`, plus:
 
 | Prop | Type | Default | |
 | --- | --- | --- | --- |
+| `initialFocus` | `FocusTarget` | | Where the focus goes on open. See [Parts](/ui/guide/parts#focus). |
+| `finalFocus` | `FocusTarget` | | Where the focus goes on close. |
 | `size` | `'sm'` | | |
 | `nested` | `boolean` | `false` | Always over another dialog. |
 | `backdrop` | `boolean` | `true` | The dim behind the dialog. |

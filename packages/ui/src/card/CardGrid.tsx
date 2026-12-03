@@ -3,12 +3,13 @@ import clsx from 'clsx';
 import type { LucideIcon } from 'lucide-react';
 import { use, useId, type ReactNode } from 'react';
 import { Icon } from '../Icon.tsx';
+import type { PartProps } from '../part-props.ts';
 import { CardGridContext, HeadingLevelContext, type CardGridColumns, type CardGridFlow, type CardGridPlace } from './context.ts';
 import { LevelHeading } from './heading.tsx';
 
 export type { CardGridColumns, CardGridFlow };
 
-export type CardGridProps = Omit<useRender.ComponentProps<'div'>, 'title'> & {
+export type CardGridProps = Omit<PartProps<'div'>, 'title'> & {
     columns?: CardGridColumns;
 
     /* `grid` lines the cards up in rows of equal height; `masonry` closes each card up under the one above it. */

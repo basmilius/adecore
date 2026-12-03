@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import i18next from 'i18next';
 import { act, useState, type ComponentProps, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { Combobox, CommandPalette, UIProvider } from '../index.ts';
+import { Combobox, CommandPalette, skipBuiltInHandler, UIProvider } from '../index.ts';
 
 const i18n = i18next.createInstance();
 
@@ -69,7 +69,7 @@ function Palette({
                     }
                     onKeyDown={(event) => {
                         if (onModEnter && event.key === 'Enter' && event.metaKey && highlight !== undefined) {
-                            event.preventBaseUIHandler();
+                            skipBuiltInHandler(event);
                             onModEnter(highlight);
                         }
                     }}

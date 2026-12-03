@@ -4,6 +4,7 @@ import type { LucideIcon } from 'lucide-react';
 import type { ComponentProps, ReactElement, ReactNode } from 'react';
 import { ICON_BUTTON_CLASS, ICON_BUTTON_ICON_SIZE, type IconButtonSize } from './icon-button-size.ts';
 import { Icon } from './Icon.tsx';
+import type { RenderProp } from './part-props.ts';
 import type { Shortcut } from './shortcut.ts';
 import { Spinner } from './Spinner.tsx';
 import { Tooltip, type TooltipSide } from './Tooltip.tsx';
@@ -36,7 +37,7 @@ export interface IconButtonProps extends Omit<ComponentProps<'button'>, 'childre
     /* Drawn after the icon: a count, or a word beside it together with `w-auto`. */
     children?: ReactNode;
 
-    render?: useRender.RenderProp;
+    render?: RenderProp;
 }
 
 /* The one place the icon inside an icon button is sized. */

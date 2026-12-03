@@ -4,11 +4,12 @@ import { Separator as BaseSeparator } from '@base-ui/react/separator';
 import { useRender } from '@base-ui/react/use-render';
 import clsx from 'clsx';
 import { Check, ChevronRight, type LucideIcon } from 'lucide-react';
-import { createContext, useContext, useState, type ComponentProps, type ReactNode, type Ref } from 'react';
+import { createContext, useContext, useState, type ReactNode, type Ref } from 'react';
 import { withClass } from '../class-name.ts';
 import { Icon } from '../Icon.tsx';
 import { mergeRefs } from '../merge-refs.ts';
-import { splitPlacement, type PlacementKey } from '../placement.ts';
+import { changeDetails, type FocusTarget, type OpenProps, type PartProps, type PopupPlacement } from '../part-props.ts';
+import { splitPlacement } from '../placement.ts';
 import { renderPositioner } from '../popup-layer.ts';
 import { Tooltip } from '../Tooltip.tsx';
 import { useOverlayScrollbars } from '../useOverlayScrollbars.tsx';
@@ -18,12 +19,8 @@ type MenuKind = 'menu' | 'context' | 'submenu';
 
 const MenuKindContext = createContext<MenuKind>('menu');
 
-type PositionerProps = ComponentProps<typeof BaseMenu.Positioner>;
-
-type Placement = Pick<PositionerProps, PlacementKey>;
-
 /* A context menu opens at the pointer, which its positioner already knows. A submenu is pulled up by the popup's padding so its first row lines up with the row that opened it. */
-const PLACEMENT: Record<MenuKind, Placement> = {
+const PLACEMENT: Record<MenuKind, PopupPlacement & { alignOffset?: number }> = {
     menu: { side: 'bottom', align: 'start', sideOffset: 6 },
     context: {},
     submenu: { sideOffset: 4, alignOffset: -4 }
@@ -38,35 +35,64 @@ const MENU_HINT = 'ml-auto pl-3 text-xs/[inherit] text-text-faint';
 /* The negative margin buys back the popup's 4px of padding, so the line runs its whole width. */
 const MENU_SEPARATOR = '-mx-1 my-1 h-px bg-border-soft';
 
-export function MenuRoot(props: ComponentProps<typeof BaseMenu.Root>) {
+export interface MenuRootProps extends OpenProps {
+    disabled?: boolean;
+
+    /* Off for a menu whose rows highlight only from the keys, such as one whose rows hold controls of their own. */
+    highlightItemOnHover?: boolean;
+}
+
+export function MenuRoot({ onOpenChange, ...props }: MenuRootProps) {
     return (
         <MenuKindContext value="menu">
-            <BaseMenu.Root {...props} />
+            <BaseMenu.Root onOpenChange={(open, details) => onOpenChange?.(open, changeDetails(details))} {...props} />
         </MenuKindContext>
     );
 }
 
-export function ContextMenuRoot(props: ComponentProps<typeof BaseContextMenu.Root>) {
+export interface ContextMenuRootProps extends OpenProps {
+    disabled?: boolean;
+}
+
+export function ContextMenuRoot({ onOpenChange, ...props }: ContextMenuRootProps) {
     return (
         <MenuKindContext value="context">
-            <BaseContextMenu.Root {...props} />
+            <BaseContextMenu.Root onOpenChange={(open, details) => onOpenChange?.(open, changeDetails(details))} {...props} />
         </MenuKindContext>
     );
 }
 
-export function MenuSubmenuRoot(props: ComponentProps<typeof BaseMenu.SubmenuRoot>) {
+export interface MenuSubmenuRootProps extends OpenProps {
+    disabled?: boolean;
+}
+
+export function MenuSubmenuRoot({ onOpenChange, ...props }: MenuSubmenuRootProps) {
     return (
         <MenuKindContext value="submenu">
-            <BaseMenu.SubmenuRoot {...props} />
+            <BaseMenu.SubmenuRoot onOpenChange={(open, details) => onOpenChange?.(open, changeDetails(details))} {...props} />
         </MenuKindContext>
     );
 }
 
-export const MenuTrigger = BaseMenu.Trigger;
+export type MenuTriggerProps = PartProps<'button'> & {
+    disabled?: boolean;
+};
 
-export const ContextMenuTrigger = BaseContextMenu.Trigger;
+export function MenuTrigger(props: MenuTriggerProps) {
+    return <BaseMenu.Trigger {...props} />;
+}
 
-export type MenuPopupProps = ComponentProps<typeof BaseMenu.Popup> & Placement;
+/* The area a right click opens the menu in. */
+export type ContextMenuTriggerProps = PartProps<'div'>;
+
+export function ContextMenuTrigger(props: ContextMenuTriggerProps) {
+    return <BaseContextMenu.Trigger {...props} />;
+}
+
+export type MenuPopupProps = PartProps<'div'> &
+    PopupPlacement & {
+        finalFocus?: FocusTarget;
+    };
 
 export function MenuPopup({ className, ref, ...props }: MenuPopupProps) {
     const defaults = PLACEMENT[useContext(MenuKindContext)];
@@ -83,7 +109,7 @@ export function MenuPopup({ className, ref, ...props }: MenuPopupProps) {
                 side={placement.side ?? defaults.side}
                 align={placement.align ?? defaults.align}
                 sideOffset={placement.sideOffset ?? defaults.sideOffset}
-                alignOffset={placement.alignOffset ?? defaults.alignOffset}
+                alignOffset={defaults.alignOffset}
             >
                 <BaseMenu.Popup ref={mergeRefs(setPopup, ref)} className={withClass('menu-popup', className)} {...popupProps} />
                 {scrollbars}
@@ -127,7 +153,17 @@ function withoutLeadingSpace(children: ReactNode): ReactNode {
     });
 }
 
-type MenuItemProps = ComponentProps<typeof BaseMenu.Item> & ItemLook;
+type ItemBehavior = {
+    disabled?: boolean;
+
+    /* What typing in the open menu matches, when the row's text starts with something else. */
+    label?: string;
+
+    /* Off to keep the menu open after the row is picked. */
+    closeOnClick?: boolean;
+};
+
+type MenuItemProps = PartProps<'div'> & ItemBehavior & ItemLook;
 
 export function MenuItem({ unstyled = false, className, children, ...props }: MenuItemProps) {
     return (
@@ -173,7 +209,13 @@ type Indicator = {
     indicator?: 'start' | 'end';
 };
 
-type MenuCheckboxItemProps = ComponentProps<typeof BaseMenu.CheckboxItem> & ItemLook & Indicator & { children?: ReactNode };
+type MenuCheckboxItemProps = PartProps<'div'> &
+    ItemBehavior &
+    ItemLook &
+    Indicator & {
+        checked?: boolean;
+        onCheckedChange?(checked: boolean): void;
+    };
 
 const checkRow = (kind: MenuCheckProps['kind'], unstyled: boolean, indicator: Indicator['indicator'], children: ReactNode) =>
     unstyled ? (
@@ -194,9 +236,21 @@ export function MenuCheckboxItem({ unstyled = false, indicator = 'start', classN
     );
 }
 
-export const MenuRadioGroup = BaseMenu.RadioGroup;
+export type MenuRadioGroupProps = Omit<PartProps<'div'>, 'defaultValue'> & {
+    value?: unknown;
+    onValueChange?(value: unknown): void;
+};
 
-type MenuRadioItemProps = ComponentProps<typeof BaseMenu.RadioItem> & ItemLook & Indicator & { children?: ReactNode };
+export function MenuRadioGroup(props: MenuRadioGroupProps) {
+    return <BaseMenu.RadioGroup {...props} />;
+}
+
+type MenuRadioItemProps = PartProps<'div'> &
+    ItemBehavior &
+    ItemLook &
+    Indicator & {
+        value: unknown;
+    };
 
 export function MenuRadioItem({ unstyled = false, indicator = 'start', className, children, ...props }: MenuRadioItemProps) {
     return (
@@ -206,8 +260,8 @@ export function MenuRadioItem({ unstyled = false, indicator = 'start', className
     );
 }
 
-type SubmenuTriggerProps = ComponentProps<typeof BaseMenu.SubmenuTrigger> & {
-    children?: ReactNode;
+type SubmenuTriggerProps = PartProps<'div'> & {
+    disabled?: boolean;
 
     /* The chevron at the end of the row that says it opens more. Off for a row that carries a hint there instead. */
     chevron?: boolean;
@@ -222,7 +276,7 @@ export function MenuSubmenuTrigger({ className, children, chevron = true, ...pro
     );
 }
 
-export type MenuRowProps = useRender.ComponentProps<'div'>;
+export type MenuRowProps = PartProps<'div'>;
 
 /* Its first item is the row, every `RowAction` and `RowSubmenuTrigger` after it an item of its own, so the arrow keys reach each. */
 export function MenuRow({ render, className, ref, ...props }: MenuRowProps) {
@@ -239,7 +293,7 @@ type RowButton = {
     iconClassName?: string;
 };
 
-export type MenuRowActionProps = Omit<ComponentProps<typeof BaseMenu.Item>, 'children' | 'label'> & RowButton;
+export type MenuRowActionProps = Omit<PartProps<'div'>, 'children'> & Omit<ItemBehavior, 'label'> & RowButton;
 
 /* A button in a `Menu.Row` that acts at once, named by its tooltip. `closeOnClick={false}` keeps the menu open. */
 export function MenuRowAction({ icon, label, iconClassName, className, ...props }: MenuRowActionProps) {
@@ -252,7 +306,7 @@ export function MenuRowAction({ icon, label, iconClassName, className, ...props 
     );
 }
 
-export type MenuRowSubmenuTriggerProps = Omit<ComponentProps<typeof BaseMenu.SubmenuTrigger>, 'children' | 'label'> & RowButton;
+export type MenuRowSubmenuTriggerProps = Omit<PartProps<'div'>, 'children'> & { disabled?: boolean } & RowButton;
 
 /* No tooltip: the submenu opens on the same hover and says what the button holds. */
 export function MenuRowSubmenuTrigger({ icon, label, iconClassName, className, ...props }: MenuRowSubmenuTriggerProps) {
@@ -263,14 +317,20 @@ export function MenuRowSubmenuTrigger({ icon, label, iconClassName, className, .
     );
 }
 
+export type MenuSeparatorProps = PartProps<'div'>;
+
 /* Also right between two groups of rows in a popover that reads as a menu. */
-export function MenuSeparator({ className, ...props }: ComponentProps<typeof BaseSeparator>) {
+export function MenuSeparator({ className, ...props }: MenuSeparatorProps) {
     return <BaseSeparator className={withClass(MENU_SEPARATOR, className)} {...props} />;
 }
 
-export const MenuGroup = BaseMenu.Group;
+export type MenuGroupProps = PartProps<'div'>;
 
-type MenuGroupLabelProps = ComponentProps<typeof BaseMenu.GroupLabel> & {
+export function MenuGroup(props: MenuGroupProps) {
+    return <BaseMenu.Group {...props} />;
+}
+
+type MenuGroupLabelProps = PartProps<'div'> & {
     /* Leaves the label's type and padding out, for a group that lays out its own heading. */
     unstyled?: boolean;
 };
@@ -279,14 +339,14 @@ export function MenuGroupLabel({ unstyled = false, className, ...props }: MenuGr
     return <BaseMenu.GroupLabel className={unstyled ? className : withClass(MENU_LABEL, className)} {...props} />;
 }
 
-export type MenuLabelProps = useRender.ComponentProps<'div'>;
+export type MenuLabelProps = PartProps<'div'>;
 
 /* A label above rows that are not a `Menu.Group` of their own, such as a row of swatches. */
 export function MenuLabel({ render, className, ref, ...props }: MenuLabelProps) {
     return useRender({ render, ref, defaultTagName: 'div', props: { ...props, className: clsx(MENU_LABEL, className) } });
 }
 
-export type MenuHintProps = useRender.ComponentProps<'span'>;
+export type MenuHintProps = PartProps<'span'>;
 
 export function MenuHint({ render, className, ref, ...props }: MenuHintProps) {
     return useRender({ render, ref, defaultTagName: 'span', props: { ...props, className: clsx(MENU_HINT, className) } });

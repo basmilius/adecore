@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { Checkbox as UICheckbox, type CheckboxProps } from '../Checkbox.tsx';
 import { Icon } from '../Icon.tsx';
 import { mergeRefs } from '../merge-refs.ts';
+import type { PartProps } from '../part-props.ts';
 import { treeRowStyle } from './style.ts';
 import { TREE_ROWS, useTreeShift } from './use-tree-shift.tsx';
 
@@ -17,7 +18,7 @@ const stopped =
         handler?.(event);
     };
 
-export type TreeRootProps = useRender.ComponentProps<'div'> & {
+export type TreeRootProps = PartProps<'div'> & {
     /* What a row wider than the tree does: cut its name off at the end, or keep the row whole and let every row slide sideways together, as a file tree does. */
     overflow?: 'truncate' | 'scroll';
 };
@@ -51,7 +52,7 @@ export function TreeRoot({ overflow = 'truncate', render, className, ref, childr
     });
 }
 
-export type TreeRowProps = useRender.ComponentProps<'div'> & {
+export type TreeRowProps = PartProps<'div'> & {
     level?: number;
     selected?: boolean;
     joinedStart?: boolean;
@@ -99,7 +100,7 @@ export function TreeRow({
     });
 }
 
-export type TreeChevronSlotProps = useRender.ComponentProps<'span'>;
+export type TreeChevronSlotProps = PartProps<'span'>;
 
 export function TreeChevronSlot({ render, className, ref, ...props }: TreeChevronSlotProps) {
     return useRender({
@@ -110,7 +111,7 @@ export function TreeChevronSlot({ render, className, ref, ...props }: TreeChevro
     });
 }
 
-export type TreeChevronProps = useRender.ComponentProps<'button'> & {
+export type TreeChevronProps = PartProps<'button'> & {
     expanded: boolean;
     onExpandedChange?(expanded: boolean): void;
 };
@@ -142,19 +143,19 @@ export function TreeChevron({ expanded, onExpandedChange, render, className, ref
     });
 }
 
-export type TreeLabelProps = useRender.ComponentProps<'span'>;
+export type TreeLabelProps = PartProps<'span'>;
 
 export function TreeLabel({ render, className, ref, ...props }: TreeLabelProps) {
     return useRender({ render, ref, defaultTagName: 'span', props: { ...props, className: clsx('adecore-tree-label', className) } });
 }
 
-export type TreeDecorationProps = useRender.ComponentProps<'span'>;
+export type TreeDecorationProps = PartProps<'span'>;
 
 export function TreeDecoration({ render, className, ref, ...props }: TreeDecorationProps) {
     return useRender({ render, ref, defaultTagName: 'span', props: { ...props, className: clsx('adecore-tree-decoration', className) } });
 }
 
-export type TreeControlProps = useRender.ComponentProps<'span'>;
+export type TreeControlProps = PartProps<'span'>;
 
 export function TreeControl({ render, className, ref, onClick, onDoubleClick, onKeyDown, onPointerDown, ...props }: TreeControlProps) {
     return useRender({

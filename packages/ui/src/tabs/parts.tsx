@@ -2,36 +2,25 @@ import { Tabs as BaseTabs } from '@base-ui/react/tabs';
 import { useRender } from '@base-ui/react/use-render';
 import clsx from 'clsx';
 import { ChevronDown, X } from 'lucide-react';
-import {
-    Children,
-    createContext,
-    isValidElement,
-    useContext,
-    useEffect,
-    useLayoutEffect,
-    useRef,
-    useState,
-    type ComponentProps,
-    type ReactElement,
-    type ReactNode
-} from 'react';
+import { Children, createContext, isValidElement, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { withClass } from '../class-name.ts';
 import { formatNumber } from '../format/number.ts';
 import { Icon } from '../Icon.tsx';
 import { IconButton } from '../IconButton.tsx';
 import { MenuItem, MenuPopup, MenuRoot, MenuTrigger } from '../menu/parts.tsx';
+import type { PartProps } from '../part-props.ts';
 import { Pill } from '../Pill.tsx';
 import { shownTabs } from './overflow.ts';
 
-export type TabsValue = BaseTabs.Tab.Value;
+export type TabsValue = string | number | null;
 
 interface Selection {
     value: TabsValue;
     select(value: TabsValue): void;
 }
 
-const SelectionContext = createContext<Selection>({ value: undefined, select: () => {} });
+const SelectionContext = createContext<Selection>({ value: null, select: () => {} });
 
 /* Whether a part is drawn in the menu of tabs that do not fit, where a count goes to the end of its row. */
 const InMenuContext = createContext(false);
@@ -57,13 +46,16 @@ const STYLES = {
     pill: { strip: 'gap-1', list: 'items-center gap-1', row: 'gap-1', tab: PILL, more: PILL_MORE }
 } as const;
 
-export type TabsRootProps = Omit<ComponentProps<typeof BaseTabs.Root>, 'onValueChange'> & {
-    onValueChange?(value: TabsValue): void;
+/* `Value` is what the caller's tabs hold, so a handler typed for those values fits. */
+export type TabsRootProps<Value extends TabsValue = TabsValue> = Omit<PartProps<'div'>, 'defaultValue'> & {
+    value?: Value;
+    defaultValue?: Value;
+    onValueChange?(value: NoInfer<Value>): void;
 };
 
 /* Holds the picked tab itself, uncontrolled or not, so a tab picked from the menu of the strip changes it too. */
-export function TabsRoot({ value, defaultValue = 0, onValueChange, ...props }: TabsRootProps) {
-    const [own, setOwn] = useState<TabsValue>(defaultValue);
+export function TabsRoot<Value extends TabsValue = TabsValue>({ value, defaultValue, onValueChange, ...props }: TabsRootProps<Value>) {
+    const [own, setOwn] = useState<TabsValue>(defaultValue ?? 0);
     const controlled = value !== undefined;
     const current = controlled ? value : own;
     // The latest handler without a new context for every render of a parent that writes it inline.
@@ -78,7 +70,8 @@ export function TabsRoot({ value, defaultValue = 0, onValueChange, ...props }: T
             setOwn(next);
         }
 
-        latest.current?.(next);
+        // The tabs under this root are the caller's, so a picked value is one of theirs.
+        latest.current?.(next as Value);
     };
 
     const selection = { value: current, select };
@@ -90,9 +83,18 @@ export function TabsRoot({ value, defaultValue = 0, onValueChange, ...props }: T
     );
 }
 
-export type TabsListProps = Omit<ComponentProps<typeof BaseTabs.List>, 'className'> & {
+export type TabsListProps = PartProps<'div'> & {
     /* On the strip, which runs the width of the pane; padding here insets the tabs from its edges. */
     className?: string;
+
+    /*
+     * Only the list and its keyboard behavior, with the caller's `className` on it: no strip, no menu of tabs that do
+     * not fit, and `start`, `end`, `after`, `variant` and `overflow` do nothing. For a row of tabs that draws itself.
+     */
+    unstyled?: boolean;
+
+    /* Picks a tab as the arrow keys reach it, rather than on Enter or Space. */
+    activateOnFocus?: boolean;
 
     /* Drawn before the tabs, such as what they are the views of. It keeps its own width, like `end`. */
     start?: ReactNode;
@@ -113,11 +115,19 @@ export type TabsListProps = Omit<ComponentProps<typeof BaseTabs.List>, 'classNam
 const sameIndices = (left: readonly number[] | null, right: readonly number[]): boolean =>
     left !== null && left.length === right.length && left.every((index, at) => index === right[at]);
 
+export function TabsList({ unstyled = false, start, end, after, variant, overflow, ...props }: TabsListProps) {
+    if (unstyled) {
+        return <BaseTabs.List {...props} />;
+    }
+
+    return <TabsStrip start={start} end={end} after={after} variant={variant} overflow={overflow} {...props} />;
+}
+
 /*
  * Every tab is measured in a row nobody sees, so the strip knows what fits before it draws. The tabs
  * are the direct children, since the menu repeats what a tab holds.
  */
-export function TabsList({ className, children, start, end, after, variant = 'line', overflow = 'menu', ...props }: TabsListProps) {
+function TabsStrip({ className, children, start, end, after, variant = 'line', overflow = 'menu', ...props }: Omit<TabsListProps, 'unstyled'>) {
     const style = STYLES[variant];
     const { t } = useTranslation('ui');
     const { value, select } = useContext(SelectionContext);
@@ -132,9 +142,7 @@ export function TabsList({ className, children, start, end, after, variant = 'li
     // Null until the first measure, which runs before the first paint.
     const [shown, setShown] = useState<number[] | null>(null);
 
-    const tabs = Children.toArray(children).filter(
-        (child): child is ReactElement<ComponentProps<typeof TabsTab>> => isValidElement(child) && child.type === TabsTab
-    );
+    const tabs = Children.toArray(children).filter((child): child is ReactElement<TabsTabProps> => isValidElement(child) && child.type === TabsTab);
 
     const kept = tabs.flatMap((tab, index) => (tab.props.value === value || tab.props.pinned === true ? [index] : []));
 
@@ -310,20 +318,34 @@ export function TabsList({ className, children, start, end, after, variant = 'li
     );
 }
 
-type TabProps = ComponentProps<typeof BaseTabs.Tab>;
+type TabProps = PartProps<'button'>;
 
 export type TabsTabProps = TabProps & {
+    value: TabsValue;
+    disabled?: boolean;
+
     /* Makes the tab closable: a close button in it, a middle click, and Delete or Backspace while the tab has focus. */
     onClose?(): void;
 
     /* Keeps the tab in the strip, never in the menu, and leaves it unclosable even with `onClose`. */
     pinned?: boolean;
+
+    /* Keeps only the tab's behavior, for a tab that draws itself and its picked state (`data-active`). */
+    unstyled?: boolean;
 };
 
 /* The close button stays out of the tab order, so a closable tab is still one stop; the keys close it from the tab itself. */
-export function TabsTab({ className, onClose, pinned = false, children, ...props }: TabsTabProps) {
+export function TabsTab({ className, onClose, pinned = false, unstyled = false, children, ...props }: TabsTabProps) {
     const { t } = useTranslation('ui');
     const tab = STYLES[useContext(VariantContext)].tab;
+
+    if (unstyled) {
+        return (
+            <BaseTabs.Tab className={className} {...props}>
+                {children}
+            </BaseTabs.Tab>
+        );
+    }
 
     if (pinned || onClose === undefined) {
         return (
@@ -387,9 +409,18 @@ export function TabsTab({ className, onClose, pinned = false, children, ...props
     );
 }
 
-export const TabsPanel = BaseTabs.Panel;
+export type TabsPanelProps = PartProps<'div'> & {
+    value: TabsValue;
 
-export type TabsCountProps = Omit<useRender.ComponentProps<'span'>, 'children'> & {
+    /* Keeps the panel in the DOM while another tab is picked, hidden, so what it holds survives the switch. */
+    keepMounted?: boolean;
+};
+
+export function TabsPanel(props: TabsPanelProps) {
+    return <BaseTabs.Panel {...props} />;
+}
+
+export type TabsCountProps = Omit<PartProps<'span'>, 'children'> & {
     value: number;
 };
 

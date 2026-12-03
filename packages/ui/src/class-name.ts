@@ -1,7 +1,4 @@
 import clsx from 'clsx';
 
-type StateClassName<State> = string | ((state: State) => string | undefined) | undefined;
-
-/* Puts the library's own classes before a caller's, whichever form the caller's takes. */
-export const withClass = <State>(own: string, className: StateClassName<State>): string | ((state: State) => string) =>
-    typeof className === 'function' ? (state: State) => clsx(own, className(state)) : clsx(own, className);
+/* Puts the library's own classes before a caller's. */
+export const withClass = (own: string, className: string | undefined): string => clsx(own, className);

@@ -1,6 +1,6 @@
 # Combobox
 
-A text field that suggests as you type, as a compound component on Base UI's autocomplete. The text stays free; a suggestion only fills the field. To pick from a fixed set, use a [`Select`](/ui/inputs/select) with `searchable`.
+A text field that suggests as you type, as a compound component. The text stays free; a suggestion only fills the field. To pick from a fixed set, use a [`Select`](/ui/inputs/select) with `searchable`.
 
 ```tsx
 import { Combobox } from '@adecore/ui';
@@ -12,15 +12,15 @@ The demo completes a filter key, then its value. It holds `open` itself to keep 
 
 ## Parts
 
-Every part takes Base UI's own props; the library adds the styles, the portal and the placement.
+Every part takes the attributes of the element it renders and [`render`](/ui/guide/parts#render); the library adds the styles, the portal and the placement.
 
 | Part | What it is |
 | --- | --- |
-| `Combobox.Root` | Base UI's `Autocomplete.Root`. `value` and `onValueChange` hold the text, `items` the suggestions, `filter` how they match (`null` when you filter yourself). `open`, `onOpenChange`, `autoHighlight` and `onItemHighlighted` work as in Base UI. |
+| `Combobox.Root` | Holds the text and the list. `value`, `defaultValue` and `onValueChange(value, details)` hold the text, `items` the suggestions, `filter` how they match (`null` when you filter yourself), and `itemToStringValue` the text of an item. `open`, `defaultOpen` and `onOpenChange(open, details)` hold the list. `autoHighlight` highlights the first match, `highlightItemOnHover={false}` leaves the highlight to the keys, and `onItemHighlighted(item)` follows it. |
 | `Combobox.Input` | The field, drawn as an [`Input`](/ui/inputs/input) with `size`, `mono`, `icon` and `variant`. Inside a [`Field`](/ui/inputs/field) it takes the label and hint. |
-| `Combobox.Popup` | Portal, positioner and surface in one. It opens 6 pixels under the field, at least as wide, and takes Base UI's placement props (`side`, `align`, `sideOffset`, ...). |
+| `Combobox.Popup` | Portal, positioner and surface in one. It opens 6 pixels under the field, at least as wide, and takes the [placement props](/ui/guide/parts#placement). |
 | `Combobox.List` | The rows. Pass a function of an item to draw the filtered `items`. Accessible name "Suggestions" (`combobox.suggestions`). |
-| `Combobox.Item` | One row, drawn as a menu row. Its children are the label. |
+| `Combobox.Item` | One row, drawn as a menu row, with the `value` it stands for. Its children are the label. |
 | `Combobox.Group`, `Combobox.GroupLabel`, `Combobox.Collection` | Rows under a label. Pass `items` as `{ value, items }` groups and draw each with a `Collection`. |
 | `Combobox.Empty` | Shows its children while the list is empty. Needs `items` on the root. |
 | `Combobox.Status` | A live line, such as a running search or a result count. |
@@ -39,6 +39,8 @@ Every part takes Base UI's own props; the library adds the styles, the portal an
 | `unstyled` | `boolean` | Drops the row layout, for rows that lay out themselves. Highlight (`data-highlighted`), Enter and click still work. |
 
 `onClick` runs on click and on Enter. A modifier held with Enter does not reach `onClick`; read Cmd+Enter in the field's `onKeyDown`, with the row from `onItemHighlighted`.
+
+`details.reason` of `onValueChange` says why the text changed: `'input-change'` for typing, `'item-press'` for a picked row. See [Parts](/ui/guide/parts#why-a-value-changed).
 
 ## Suggestions from a request
 

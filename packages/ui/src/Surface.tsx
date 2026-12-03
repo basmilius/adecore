@@ -1,9 +1,10 @@
 import { useRender } from '@base-ui/react/use-render';
 import clsx from 'clsx';
+import type { PartProps } from './part-props.ts';
 
 const FLOAT = 'border border-border bg-[color-mix(in_srgb,var(--surface-raised)_88%,transparent)] shadow-float backdrop-blur-[14px]';
 
-export type SurfaceProps = useRender.ComponentProps<'div'>;
+export type SurfaceProps = PartProps<'div'>;
 
 /*
  * The glass card that floats over the content under it: a dock, a banner, a toast, a find bar, a

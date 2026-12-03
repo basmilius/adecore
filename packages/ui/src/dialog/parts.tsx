@@ -1,9 +1,10 @@
 import { Dialog as BaseDialog } from '@base-ui/react/dialog';
 import { useRender } from '@base-ui/react/use-render';
 import clsx from 'clsx';
-import { createContext, useContext, useState, type ComponentProps } from 'react';
+import { createContext, useContext, useState } from 'react';
 import { withClass } from '../class-name.ts';
 import { useDialogLayer } from '../dialog-layer.ts';
+import { changeDetails, type FocusTarget, type OpenProps, type PartProps } from '../part-props.ts';
 
 const DialogOpenContext = createContext(false);
 
@@ -12,7 +13,17 @@ const SIZE = {
     sm: 'w-[420px] p-5'
 } as const;
 
-export function DialogRoot({ open, defaultOpen, onOpenChange, ...props }: ComponentProps<typeof BaseDialog.Root>) {
+export interface DialogRootProps extends OpenProps {
+    onOpenChangeComplete?(open: boolean): void;
+
+    /* Off for a dialog that leaves the rest of the window usable while it is up. */
+    modal?: boolean;
+
+    /* Keeps a click outside the dialog from closing it, for a dialog that holds work a stray click must not lose. */
+    disablePointerDismissal?: boolean;
+}
+
+export function DialogRoot({ open, defaultOpen, onOpenChange, ...props }: DialogRootProps) {
     // Followed rather than taken over, so a dialog that keeps its own state still does.
     const [seen, setSeen] = useState(defaultOpen ?? false);
 
@@ -22,7 +33,7 @@ export function DialogRoot({ open, defaultOpen, onOpenChange, ...props }: Compon
                 open={open}
                 defaultOpen={defaultOpen}
                 onOpenChange={(next, details) => {
-                    onOpenChange?.(next, details);
+                    onOpenChange?.(next, changeDetails(details));
 
                     if (!details.isCanceled) {
                         setSeen(next);
@@ -34,11 +45,22 @@ export function DialogRoot({ open, defaultOpen, onOpenChange, ...props }: Compon
     );
 }
 
-export const DialogTrigger = BaseDialog.Trigger;
+export type DialogTriggerProps = PartProps<'button'>;
 
-export const DialogClose = BaseDialog.Close;
+export function DialogTrigger(props: DialogTriggerProps) {
+    return <BaseDialog.Trigger {...props} />;
+}
 
-export type DialogPopupProps = ComponentProps<typeof BaseDialog.Popup> & {
+export type DialogCloseProps = PartProps<'button'>;
+
+export function DialogClose(props: DialogCloseProps) {
+    return <BaseDialog.Close {...props} />;
+}
+
+export type DialogPopupProps = PartProps<'div'> & {
+    initialFocus?: FocusTarget;
+    finalFocus?: FocusTarget;
+
     /* `sm` is the dialog of a question or a few fields. Without a size the popup is as wide as its `className` says. */
     size?: keyof typeof SIZE;
 
@@ -67,7 +89,7 @@ export function DialogPopup({ size, nested = false, backdrop = true, backdropCla
     );
 }
 
-export type DialogTitleProps = ComponentProps<typeof BaseDialog.Title> & {
+export type DialogTitleProps = PartProps<'h2'> & {
     /* `lg` for a dialog with a header of its own rather than a question. */
     size?: 'base' | 'lg';
 };
@@ -78,7 +100,7 @@ export function DialogTitle({ size = 'base', className, ...props }: DialogTitleP
 
 const DESCRIPTION = { sm: 'text-sm text-text-muted', xs: 'text-xs text-text-muted' } as const;
 
-export type DialogDescriptionProps = ComponentProps<typeof BaseDialog.Description> & {
+export type DialogDescriptionProps = PartProps<'p'> & {
     size?: keyof typeof DESCRIPTION;
 };
 
@@ -87,7 +109,7 @@ export function DialogDescription({ size = 'sm', className, ...props }: DialogDe
     return <BaseDialog.Description className={withClass(DESCRIPTION[size], className)} {...props} />;
 }
 
-export type DialogTextProps = useRender.ComponentProps<'p'> & {
+export type DialogTextProps = PartProps<'p'> & {
     size?: keyof typeof DESCRIPTION;
 };
 
@@ -96,7 +118,7 @@ export function DialogText({ size = 'sm', render, className, ref, ...props }: Di
     return useRender({ render, ref, defaultTagName: 'p', props: { ...props, className: clsx(DESCRIPTION[size], className) } });
 }
 
-export type DialogFooterProps = useRender.ComponentProps<'div'>;
+export type DialogFooterProps = PartProps<'div'>;
 
 /* The main action goes last, and so on the right. */
 export function DialogFooter({ render, className, ref, ...props }: DialogFooterProps) {

@@ -18,6 +18,7 @@ import {
 import { useTranslation } from 'react-i18next';
 import { Icon } from '../Icon.tsx';
 import { IconButton, type IconButtonProps } from '../IconButton.tsx';
+import type { PartProps } from '../part-props.ts';
 import { Tooltip } from '../Tooltip.tsx';
 import { tabGapAt, tabRevealScrollLeft } from './geometry.ts';
 
@@ -51,7 +52,7 @@ export interface TabStripItem {
     panelId?: string;
 }
 
-export interface TabStripProps extends Omit<useRender.ComponentProps<'div'>, 'children' | 'onDragStart' | 'onDragEnd' | 'onDoubleClick' | 'onContextMenu'> {
+export interface TabStripProps extends Omit<PartProps<'div'>, 'children' | 'onDragStart' | 'onDragEnd' | 'onDoubleClick' | 'onContextMenu'> {
     items: readonly TabStripItem[];
     value: string | null;
     onValueChange(value: string): void;
@@ -279,7 +280,7 @@ interface TabContextValue extends Pick<
 
 const TabContext = createContext<TabContextValue | null>(null);
 
-export interface DocumentTabProps extends Omit<useRender.ComponentProps<'span'>, 'children' | 'onDoubleClick' | 'onDragStart' | 'onDragEnd'> {
+export interface DocumentTabProps extends Omit<PartProps<'span'>, 'children' | 'onDoubleClick' | 'onDragStart' | 'onDragEnd'> {
     item: TabStripItem;
     onClose?(): void;
     closeShortcut?: IconButtonProps['kbd'];

@@ -1,6 +1,6 @@
 # Tabs
 
-Several views of one thing in a narrow pane, each tab with a count: "Links 12", "Attachments 2". A compound component on Base UI's tabs. To pick a mode such as list or grid, use [`Segmented`](/ui/inputs/segmented).
+Several views of one thing in a narrow pane, each tab with a count: "Links 12", "Attachments 2". A compound component. To pick a mode such as list or grid, use [`Segmented`](/ui/inputs/segmented).
 
 ```tsx
 import { Tabs } from '@adecore/ui';
@@ -24,11 +24,28 @@ import { Tabs } from '@adecore/ui';
 
 | Part | What it is |
 | --- | --- |
-| `Tabs.Root` | Holds the picked tab: `value` and `onValueChange(value)`, or `defaultValue` (`0` when left out). |
+| `Tabs.Root` | Holds the picked tab: `value` and `onValueChange(value)`, or `defaultValue` (`0` when left out). A value is a string, a number or `null`, and `onValueChange` gets the type of `value`. |
 | `Tabs.List` | The strip, with a border along its bottom and a menu for the tabs that do not fit. Name it with `aria-label`. `start` holds what comes before the tabs, `end` actions after them, `after` actions right beside the last tab. |
 | `Tabs.Tab` | One tab, with its `value`. `disabled` keeps it out of reach. `onClose` makes it closable, `pinned` keeps it in the strip without a close button. |
 | `Tabs.Count` | The number after a label, as a [`Pill`](/ui/actions/pill), formatted for the region. Hidden at zero. |
 | `Tabs.Panel` | The view of one tab, shown while that tab is picked. |
+
+## Tabs that draw themselves
+
+`unstyled` on `Tabs.Tab` keeps the tab's behavior and drops its look: the arrow keys, the picking and the link to its panel stay. Style it on `data-active`, which the picked tab carries, and `data-disabled`. `unstyled` on `Tabs.List` drops the strip: no border, no "More" menu and no measuring, only the list with your `className`, so lay out the tabs yourself. `start`, `end`, `after`, `variant` and `overflow` do nothing there.
+
+```tsx
+<Tabs.Root value={tab} onValueChange={setTab} className="flex flex-col">
+    <Tabs.List unstyled aria-label="Board" className="flex h-12 items-center gap-0.5 border-b border-border px-2.5">
+        <Tabs.Tab unstyled value="team" className="rounded-md px-2.5 py-1 text-xs text-text-muted data-[active]:bg-surface-active data-[active]:text-text">
+            Team
+        </Tabs.Tab>
+    </Tabs.List>
+    <Tabs.Panel value="team">…</Tabs.Panel>
+</Tabs.Root>
+```
+
+An unstyled tab also fits in a list the library draws, such as the account tab of a [`SettingsDialog`](/ui/settings/settings-dialog#an-account-at-the-foot).
 
 ## The strip
 
@@ -115,4 +132,4 @@ The arrow keys move between tabs and wrap. Home and End go to the first and last
 
 ## Types
 
-`TabsRootProps`, `TabsListProps`, `TabsTabProps`, `TabsCountProps` and `TabsValue` are exported types.
+`TabsRootProps`, `TabsListProps`, `TabsTabProps`, `TabsCountProps` and `TabsValue` are exported types. `TabsRootProps<Value>` takes the type of the values.

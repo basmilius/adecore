@@ -6,12 +6,13 @@ import { use, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Icon } from '../Icon.tsx';
 import { IconButton } from '../IconButton.tsx';
+import type { PartProps } from '../part-props.ts';
 import { CardContext, CardGridContext, cardSpan, type CardContextValue, type CardSpan } from './context.ts';
 import { LevelHeading } from './heading.tsx';
 
 export type CardGround = 'raised' | 'surface';
 
-export type CardRootProps = useRender.ComponentProps<'section'> & {
+export type CardRootProps = PartProps<'section'> & {
     /* `surface` for a card on a raised ground of its own, such as a dialog. */
     ground?: CardGround;
 
@@ -87,7 +88,7 @@ export function CardRoot({
     return <Collapsible.Root open={open} onOpenChange={changeOpen} render={element} />;
 }
 
-export type CardHeaderProps = Omit<useRender.ComponentProps<'header'>, 'title'> & {
+export type CardHeaderProps = Omit<PartProps<'header'>, 'title'> & {
     title?: ReactNode;
     icon?: LucideIcon;
 
@@ -161,7 +162,7 @@ export function CardHeader({ title, icon, toggle = 'end', render, className, ref
     });
 }
 
-export type CardBodyProps = useRender.ComponentProps<'div'> & {
+export type CardBodyProps = PartProps<'div'> & {
     /* Runs to the edges, for a table or a list whose rows carry their own padding. */
     flush?: boolean;
 };
@@ -190,7 +191,7 @@ export function CardBody({ flush = false, render, className, ref, ...props }: Ca
     return <Collapsible.Panel render={element} />;
 }
 
-export type CardFooterProps = useRender.ComponentProps<'footer'>;
+export type CardFooterProps = PartProps<'footer'>;
 
 /* One line at the bottom edge, also of a card a grid stretches: a summary, a link to more, actions. Folds away with the body. */
 export function CardFooter({ render, className, ref, ...props }: CardFooterProps) {

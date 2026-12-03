@@ -3,6 +3,7 @@ import clsx from 'clsx';
 import { Check } from 'lucide-react';
 import type { ComponentProps } from 'react';
 import { Icon } from './Icon.tsx';
+import type { RenderProp } from './part-props.ts';
 
 /* `focus-ring` for the swatch that is a menu item rather than a button, which the keyboard reaches all the same. */
 const SWATCH = 'focus-ring grid h-6 w-6 place-items-center rounded-full text-accent-text';
@@ -24,7 +25,7 @@ export interface ColorSwatchProps extends ComponentProps<'button'> {
     tick?: boolean;
 
     /* Such as `<Menu.Item unstyled />`, so the row's padding and highlight stay off it. */
-    render?: useRender.RenderProp;
+    render?: RenderProp;
 }
 
 /* Its name belongs in a tooltip. Children replace the tick, such as the ellipsis of a "more colors" swatch. */

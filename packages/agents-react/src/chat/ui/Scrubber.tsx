@@ -1,4 +1,4 @@
-import { cameThroughPortal, ContextMenu, copyText, Icon, Menu, PreviewCard } from '@adecore/ui';
+import { cameThroughPortal, ContextMenu, copyText, Icon, Menu, PreviewCard, skipBuiltInHandler } from '@adecore/ui';
 import { formatMoment } from '@adecore/ui/format';
 import clsx from 'clsx';
 import { Bookmark, Copy, GitFork, type LucideIcon } from 'lucide-react';
@@ -156,7 +156,7 @@ export const Scrubber = memo(function Scrubber({
         const tick = index === null ? null : (ticks[index] ?? null);
 
         if (tick === null || (actionsFor(tick).length === 0 && markableOf(tick) === null)) {
-            e.preventBaseUIHandler();
+            skipBuiltInHandler(e);
 
             return;
         }

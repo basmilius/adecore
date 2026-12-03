@@ -46,7 +46,7 @@ Escape clears the query first and closes the dialog only from an empty field. En
 
 ## An account at the foot
 
-`account` adds one more section under the footer, with a tab you draw yourself, such as an avatar and a name. The tab is a Base UI `Tabs.Tab` (from `@base-ui/react/tabs`) with the section's id as value.
+`account` adds one more section under the footer, with a tab you draw yourself, such as an avatar and a name. The tab is a `Tabs.Tab` with `unstyled` and the section's id as value; style it on `data-active` for the picked state.
 
 ## A mark beside the title
 
