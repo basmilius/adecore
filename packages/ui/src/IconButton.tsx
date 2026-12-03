@@ -1,7 +1,7 @@
-import { useRender } from '@base-ui/react/use-render';
 import clsx from 'clsx';
 import type { LucideIcon } from 'lucide-react';
 import type { ComponentProps, ReactElement, ReactNode } from 'react';
+import { useRender } from './engine.ts';
 import { ICON_BUTTON_CLASS, ICON_BUTTON_ICON_SIZE, type IconButtonSize } from './icon-button-size.ts';
 import { Icon } from './Icon.tsx';
 import type { RenderProp } from './part-props.ts';

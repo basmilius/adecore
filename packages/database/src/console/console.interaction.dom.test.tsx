@@ -15,7 +15,6 @@ import {
     done,
     find,
     findAll,
-    focus,
     memoryStorage,
     mount,
     press,
@@ -436,10 +435,7 @@ describe('the schema of a QueryConsole on MySQL', () => {
     const pick = async (schema: string): Promise<void> => {
         await waitFor(() => expect(findAll('button[aria-label=Schema]')).toHaveLength(1));
         await click(find('button[aria-label=Schema]'));
-        // With the keys: in this DOM a click on an option right after the list opened picks nothing.
-        const option = byText('[role=option]', schema);
-        await focus(option);
-        await press(option, 'Enter');
+        await click(byText('[role=option]', schema));
     };
 
     test('keeps the schema a person picks itself without onSchemaChange', async () => {

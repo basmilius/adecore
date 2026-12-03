@@ -81,7 +81,26 @@ test('the React view mounts the real engine, forwards edits and releases its doc
 test('the view hands its language to the rows the app adds to the context menu', async () => {
     const page = createPage();
     // The menu portals into the document and opens on a mouse event, which LinkeDOM only has as a plain event.
-    const scope = { window: page.window, document: page.window.document, MouseEvent: page.window.MouseEvent ?? page.window.Event };
+    // The menu also tests an element's kind against the page's classes.
+    const scope = {
+        window: page.window,
+        document: page.window.document,
+        MouseEvent: page.window.MouseEvent ?? page.window.Event,
+        HTMLElement: page.window.HTMLElement,
+        HTMLSlotElement: page.window.HTMLSlotElement,
+        HTMLFieldSetElement: page.window.HTMLFieldSetElement,
+        HTMLButtonElement: page.window.HTMLButtonElement,
+        HTMLInputElement: page.window.HTMLInputElement,
+        HTMLAnchorElement: page.window.HTMLAnchorElement,
+        MutationObserver: page.window.MutationObserver,
+        // LinkeDOM computes no style: every property reads as unset.
+        getComputedStyle: () => new Proxy({}, { get: (_style, name) => (name === 'getPropertyValue' ? () => '' : '') }),
+        requestAnimationFrame: () => 0,
+        cancelAnimationFrame: () => {}
+    };
+    const element = page.window.Element.prototype as unknown as { getClientRects?: () => unknown[]; scrollIntoView?: () => void };
+    element.getClientRects ??= () => [];
+    element.scrollIntoView ??= () => {};
     const names = Object.keys(scope) as (keyof typeof scope)[];
     const previous = Object.fromEntries(names.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
 

@@ -4,7 +4,7 @@ import { dirname, join, sep } from 'node:path';
 
 /*
  * What `resolve.dedupe` does for Vite, for `bun test` in an app that links a checkout: a second React,
- * i18next or Base UI breaks every hook, word and compound part. Bun has no dedupe and its resolve hook
+ * i18next or engine under the parts breaks every hook, word and compound part. Bun has no dedupe and its resolve hook
  * never sees a package import, so each file of these packages in the checkout loads as a stand-in for
  * the app's copy.
  *
@@ -12,7 +12,7 @@ import { dirname, join, sep } from 'node:path';
  * copies it needs the app to share, such as the extension-making ones of CodeMirror, in the `adecore.dedupe`
  * field of its own `package.json`: a list of names, where `@scope/*` stands for every package of a scope.
  */
-const SHARED = ['react', 'react-dom', 'i18next', 'react-i18next', '@base-ui/react'];
+const SHARED = ['react', 'react-dom', 'i18next', 'react-i18next', '@ui-sdk/react', '@ui-sdk/core'];
 
 const NAME = '@adecore/ui';
 

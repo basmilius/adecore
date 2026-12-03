@@ -67,7 +67,11 @@ function renderReply(text: string, streaming: boolean): Rendered {
 function normalized(html: string): string {
     return html
         .split(/(<code[^>]*>[\s\S]*?<\/code>)/)
-        .map((part, index) => (index % 2 === 1 ? part : part.replace(/>\n+</g, '><').replace(/ id="base-ui-[^"]*"/g, ' id="base-ui"')))
+        .map((part, index) =>
+            index % 2 === 1
+                ? part
+                : part.replace(/>\n+</g, '><').replace(/ (id|aria-describedby|aria-labelledby|aria-controls)="ui-sdk-[^"]*"/g, ' $1="ui-sdk"')
+        )
         .join('');
 }
 

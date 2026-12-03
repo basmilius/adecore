@@ -1,6 +1,10 @@
 import clsx from 'clsx';
 import type { LucideIcon } from 'lucide-react';
 import type { ReactNode, Ref } from 'react';
+import { flag, renderWith } from './engine.ts';
+
+/* `data-popup-open` on the trigger of a select while its list is open. */
+export const selectTriggerRender = renderWith<{ open: boolean }>('button', undefined, (state) => ({ 'data-popup-open': flag(state.open) }));
 
 /* A button beside a row that acts on its option without picking it, so the list stays open. */
 export interface SelectItemAction {

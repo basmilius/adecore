@@ -1,10 +1,19 @@
-import { Dialog as BaseDialog } from '@base-ui/react/dialog';
-import { useRender } from '@base-ui/react/use-render';
+import {
+    Dialog as EngineDialog,
+    DialogBackdrop as EngineBackdrop,
+    DialogClose as EngineClose,
+    DialogContent as EngineContent,
+    DialogDescription as EngineDescription,
+    DialogTitle as EngineTitle,
+    DialogTrigger as EngineTrigger
+} from '@ui-sdk/react/dialog';
 import clsx from 'clsx';
 import { createContext, useContext, useState } from 'react';
 import { withClass } from '../class-name.ts';
 import { useDialogLayer } from '../dialog-layer.ts';
-import { changeDetails, type FocusTarget, type OpenProps, type PartProps } from '../part-props.ts';
+import { changeDetailsOf, flag, focusTargetOf, popupContainer, useRender, renderWith, useEngineStyles } from '../engine.ts';
+import { mergeRefs } from '../merge-refs.ts';
+import type { FocusTarget, OpenProps, PartProps } from '../part-props.ts';
 
 const DialogOpenContext = createContext(false);
 
@@ -23,19 +32,24 @@ export interface DialogRootProps extends OpenProps {
     disablePointerDismissal?: boolean;
 }
 
-export function DialogRoot({ open, defaultOpen, onOpenChange, ...props }: DialogRootProps) {
+export function DialogRoot({ open, defaultOpen, onOpenChange, modal = true, disablePointerDismissal = false, ...props }: DialogRootProps) {
     // Followed rather than taken over, so a dialog that keeps its own state still does.
     const [seen, setSeen] = useState(defaultOpen ?? false);
 
+    useEngineStyles();
+
     return (
         <DialogOpenContext value={open ?? seen}>
-            <BaseDialog.Root
+            <EngineDialog
                 open={open}
                 defaultOpen={defaultOpen}
+                container={popupContainer()}
+                modal={modal}
+                closeOnOutsidePress={!disablePointerDismissal}
                 onOpenChange={(next, details) => {
-                    onOpenChange?.(next, changeDetails(details));
+                    onOpenChange?.(next, changeDetailsOf(details));
 
-                    if (!details.isCanceled) {
+                    if (!details.canceled) {
                         setSeen(next);
                     }
                 }}
@@ -45,16 +59,21 @@ export function DialogRoot({ open, defaultOpen, onOpenChange, ...props }: Dialog
     );
 }
 
+interface OpenState {
+    readonly open: boolean;
+}
+
 export type DialogTriggerProps = PartProps<'button'>;
 
-export function DialogTrigger(props: DialogTriggerProps) {
-    return <BaseDialog.Trigger {...props} />;
+/* `data-popup-open` while its dialog is open. */
+export function DialogTrigger({ render, ...props }: DialogTriggerProps) {
+    return <EngineTrigger render={renderWith<OpenState>('button', render, (state) => ({ 'data-popup-open': flag(state.open) }))} {...props} />;
 }
 
 export type DialogCloseProps = PartProps<'button'>;
 
-export function DialogClose(props: DialogCloseProps) {
-    return <BaseDialog.Close {...props} />;
+export function DialogClose({ value, ...props }: DialogCloseProps) {
+    return <EngineClose value={value === undefined ? undefined : String(value)} {...props} />;
 }
 
 export type DialogPopupProps = PartProps<'div'> & {
@@ -72,20 +91,40 @@ export type DialogPopupProps = PartProps<'div'> & {
     keepMounted?: boolean;
 };
 
-/* The portal, the backdrop and the popup of a dialog in one part; `useDialogLayer` says whether it stacks. */
-export function DialogPopup({ size, nested = false, backdrop = true, backdropClassName, keepMounted, className, ...props }: DialogPopupProps) {
+interface ContentState {
+    readonly nestedOpen: boolean;
+}
+
+/* The backdrop and the popup of a dialog in one part; `useDialogLayer` says whether it stacks. */
+export function DialogPopup({
+    size,
+    nested = false,
+    backdrop = true,
+    backdropClassName,
+    keepMounted,
+    initialFocus,
+    finalFocus,
+    className,
+    ref,
+    render,
+    ...props
+}: DialogPopupProps) {
     const stacked = useDialogLayer(useContext(DialogOpenContext)) || nested;
+    const [popup, setPopup] = useState<HTMLElement | null>(null);
 
     return (
-        <BaseDialog.Portal keepMounted={keepMounted}>
-            {backdrop && (
-                <BaseDialog.Backdrop className={clsx('dialog-backdrop', stacked && 'dialog-backdrop-nested', backdropClassName)} forceRender={stacked} />
-            )}
-            <BaseDialog.Popup
+        <>
+            {backdrop && <EngineBackdrop className={clsx('dialog-backdrop', stacked && 'dialog-backdrop-nested', backdropClassName)} />}
+            <EngineContent
+                keepMounted={keepMounted}
+                initialFocus={focusTargetOf(initialFocus, () => popup)}
+                finalFocus={focusTargetOf(finalFocus, () => popup)}
+                ref={mergeRefs(setPopup, ref)}
                 className={withClass(clsx('dialog-popup', size !== undefined && SIZE[size], stacked && 'dialog-popup-nested'), className)}
+                render={renderWith<ContentState>('div', render, (state) => ({ 'data-nested-dialog-open': flag(state.nestedOpen) }))}
                 {...props}
             />
-        </BaseDialog.Portal>
+        </>
     );
 }
 
@@ -95,7 +134,7 @@ export type DialogTitleProps = PartProps<'h2'> & {
 };
 
 export function DialogTitle({ size = 'base', className, ...props }: DialogTitleProps) {
-    return <BaseDialog.Title className={withClass(clsx(size === 'lg' ? 'text-lg' : 'text-base', 'font-semibold text-text'), className)} {...props} />;
+    return <EngineTitle className={withClass(clsx(size === 'lg' ? 'text-lg' : 'text-base', 'font-semibold text-text'), className)} {...props} />;
 }
 
 const DESCRIPTION = { sm: 'text-sm text-text-muted', xs: 'text-xs text-text-muted' } as const;
@@ -106,7 +145,7 @@ export type DialogDescriptionProps = PartProps<'p'> & {
 
 /* What a screen reader reads as the dialog's description. It carries no margin. */
 export function DialogDescription({ size = 'sm', className, ...props }: DialogDescriptionProps) {
-    return <BaseDialog.Description className={withClass(DESCRIPTION[size], className)} {...props} />;
+    return <EngineDescription className={withClass(DESCRIPTION[size], className)} {...props} />;
 }
 
 export type DialogTextProps = PartProps<'p'> & {

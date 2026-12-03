@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 
 /*
- * Base UI and React DOM read `document` once, as they load, so a DOM has to stand before the first
+ * React DOM and the engine under the parts read `document` once, as they load, so a DOM has to stand before the first
  * import, and the rest of the suite must never see one (the boundary and import-time tests). Every
  * `*.dom.test.ts(x)` file is therefore left out of the default run (`bunfig.toml`) and runs here, in a
  * `bun test` of its own with the DOM preload (`dom.bunfig.toml`). To run one by hand: `bun --config=dom.bunfig.toml test <file>`.

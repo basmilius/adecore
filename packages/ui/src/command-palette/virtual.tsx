@@ -1,8 +1,7 @@
-import { Autocomplete } from '@base-ui/react/autocomplete';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { Fragment, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
-import type { ComboboxListProps } from '../combobox/parts.tsx';
-import { MENU_LABEL } from '../menu/parts.tsx';
+import { ComboboxGroup, ComboboxGroupLabel, type ComboboxListProps } from '../combobox/parts.tsx';
+import { useSuggestions } from '../combobox/suggestions.ts';
 import { mergeRefs } from '../merge-refs.ts';
 import { useCommandPaletteVirtualScroll } from './context.ts';
 import { CommandPaletteList } from './parts.tsx';
@@ -67,7 +66,7 @@ export function CommandPaletteVirtualList<ItemValue, Group extends { items: read
     // The virtualizer keeps a mutable handle; every render reads its current window.
     'use no memo';
     const scroll = useCommandPaletteVirtualScroll();
-    const filtered = Autocomplete.useFilteredItems<ItemValue | Group>();
+    const filtered = useSuggestions().filtered as readonly (ItemValue | Group)[];
     const scrollRef = useRef<HTMLDivElement | null>(null);
     const labelled = groupLabel !== undefined;
     const { groups, rows, itemRows, count } = useMemo(() => virtualRowsOf<ItemValue, Group>(filtered, labelled), [filtered, labelled]);
@@ -155,7 +154,7 @@ export function CommandPaletteVirtualList<ItemValue, Group extends { items: read
                     style={{ transform: `translateY(${item.start}px)` }}
                 >
                     {row.index === -1 && group !== null && group !== undefined ? (
-                        <Autocomplete.GroupLabel className={MENU_LABEL}>{groupLabel?.(group)}</Autocomplete.GroupLabel>
+                        <ComboboxGroupLabel>{groupLabel?.(group)}</ComboboxGroupLabel>
                     ) : (
                         children(row.item as ItemValue, { index: row.index, 'aria-posinset': row.index + 1, 'aria-setsize': count })
                     )}
@@ -176,12 +175,10 @@ export function CommandPaletteVirtualList<ItemValue, Group extends { items: read
                     const labelVisible = items.some((item) => rows[item.index]!.index === -1);
 
                     return (
-                        <Autocomplete.Group key={index} items={group.items}>
-                            {!labelVisible && groupLabel !== undefined && (
-                                <Autocomplete.GroupLabel className="sr-only">{groupLabel(group)}</Autocomplete.GroupLabel>
-                            )}
+                        <ComboboxGroup key={index} items={group.items}>
+                            {!labelVisible && groupLabel !== undefined && <ComboboxGroupLabel className="sr-only">{groupLabel(group)}</ComboboxGroupLabel>}
                             {renderRows(items)}
-                        </Autocomplete.Group>
+                        </ComboboxGroup>
                     );
                 })}
             </div>

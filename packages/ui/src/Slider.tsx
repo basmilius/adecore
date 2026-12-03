@@ -1,6 +1,7 @@
-import { Slider as BaseSlider } from '@base-ui/react/slider';
+import { Slider as EngineSlider, SliderControl, SliderIndicator, SliderThumb, SliderTrack } from '@ui-sdk/react/slider';
 import clsx from 'clsx';
 import { useId, type Ref } from 'react';
+import { useEngineStyles } from './engine.ts';
 import { formatFixed } from './format/number.ts';
 import { placesOf } from './step-places.ts';
 
@@ -49,22 +50,25 @@ export function Slider({
 }: SliderProps) {
     const labelId = useId();
     const reading = formatFixed(value, decimals);
-    // Base UI adds steps in floating point, so 0.2 plus 0.1 would arrive as 0.30000000000000004.
+    // Steps add up in floating point, so 0.2 plus 0.1 would arrive as 0.30000000000000004.
     const places = Math.max(placesOf(step), placesOf(min));
     const round = (next: number): number => Number(next.toFixed(places));
-    // Base UI's Page Up jumps 10 whatever the range; a tenth of the range suits 0 to 1 as well as 0 to 1000.
+    // A tenth of the range for Page Up suits 0 to 1 as well as 0 to 1000.
     const largeStep = Math.max(step, Math.round((max - min) / 10 / step) * step);
 
+    useEngineStyles();
+
     return (
-        <BaseSlider.Root
+        <EngineSlider
             ref={ref}
             value={value}
             onValueChange={(next) => onValueChange(round(next))}
-            onValueCommitted={onValueCommitted === undefined ? undefined : (next) => onValueCommitted(round(next))}
+            onValueCommit={onValueCommitted === undefined ? undefined : (next) => onValueCommitted(round(next))}
             min={min}
             max={max}
             step={step}
             largeStep={largeStep}
+            format={() => `${reading}${unit ?? ''}`}
             disabled={disabled}
             aria-labelledby={heading ? labelId : undefined}
             className={clsx('flex flex-col gap-1 data-disabled:opacity-50', className)}
@@ -81,17 +85,17 @@ export function Slider({
                     </span>
                 </div>
             )}
-            {/* The padding gives the thumb room at either end; Base UI leaves it out of the pointer's position. */}
-            <BaseSlider.Control className="flex h-5 touch-none items-center px-2 select-none">
-                <BaseSlider.Track className="relative h-1 w-full rounded-full bg-border-strong">
-                    <BaseSlider.Indicator className="rounded-full bg-accent" />
-                    <BaseSlider.Thumb
+            {/* The padding gives the thumb room at either end, outside the track the pointer's position is read along. */}
+            <SliderControl className="flex h-5 touch-none items-center px-2 select-none">
+                <SliderTrack className="relative h-1 w-full rounded-full bg-border-strong">
+                    <SliderIndicator className="rounded-full bg-accent" />
+                    <SliderThumb
                         aria-label={heading ? undefined : label}
-                        getAriaValueText={() => `${reading}${unit ?? ''}`}
+                        aria-labelledby={heading ? labelId : undefined}
                         className="block size-4 rounded-full bg-thumb shadow-thumb outline-offset-2 outline-accent-on-surface has-focus-visible:outline-2"
                     />
-                </BaseSlider.Track>
-            </BaseSlider.Control>
-        </BaseSlider.Root>
+                </SliderTrack>
+            </SliderControl>
+        </EngineSlider>
     );
 }

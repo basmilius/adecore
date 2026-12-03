@@ -358,7 +358,7 @@
     }
 }
 
-/* The rules a utility cannot write: Base UI state selectors shared by many items, pseudo-elements,
+/* The rules a utility cannot write: state selectors of the parts shared by many items, pseudo-elements,
    keyframes. Inside Tailwind's `components` layer, so a utility on the same element still wins. */
 @layer components {
     /* Every icon button in the app, with the pressed state a `data-` or `aria-` attribute puts on it. */
@@ -430,13 +430,13 @@
     :where([tabindex='-1']:not(h1, h2, h3, h4, h5, h6)):focus-visible, .ade-split-pane:focus-visible, .ade-split-content:focus-visible { outline: none; }
     /* A card that holds a field, the composer's or a prompt's, wears the field's outline on its own edge. */
     .focus-ring-within:has(:focus-visible) { outline: 2px solid var(--accent-on-surface); outline-offset: -1px; }
-    /* Base UI moves DOM focus to the item the pointer hovers, and a browser keeps `:focus-visible`
+    /* A menu moves DOM focus to the item the pointer hovers, and a browser keeps `:focus-visible`
        on for scripted focus as long as its own keyboard flag is up, so after any keystroke the ring
        would follow the mouse through every menu. The last real input event decides instead
        (`startInputModality`); hover keeps the background it already has. The role reaches an item
        that is no row, such as an icon button or a swatch inside a menu. */
     :root[data-modality='pointer'] :is(.menu-item, [role^='menuitem']):focus-visible { outline: none; }
-    /* Base UI's open and close transitions are `data-` states on the popup itself, and every menu,
+    /* The open and close transitions are `data-` states on the popup itself, and every menu,
        picker, dialog and tooltip in the app shares them, along with the surface they float on. */
     .menu-popup, .picker-popup, .dialog-popup, .tooltip-popup {
         background: var(--surface-raised);
@@ -449,7 +449,7 @@
         padding: 4px;
         border-radius: 10px;
         outline: none;
-        /* The positioner says how much room is left before the viewport edge; a long menu scrolls
+        /* The popup says how much room is left before the viewport edge; a long menu scrolls
            inside that, with some air so it never sits against the window's edge. */
         max-height: calc(var(--available-height) - 16px);
         overflow-y: auto;
@@ -457,7 +457,7 @@
         transform-origin: var(--transform-origin);
     }
     .menu-popup[data-starting-style], .menu-popup[data-ending-style] { opacity: 0; scale: 0.96; }
-    /* A menu row, with the states Base UI puts on it while it is highlighted, disabled or the
+    /* A menu row, with the states its part puts on it while it is highlighted, disabled or the
        trigger of a submenu that is open. */
     .menu-item {
         display: flex;
@@ -473,7 +473,7 @@
         cursor: default;
         outline: none;
     }
-    /* Base UI highlights a row for the pointer and for the arrow keys alike. The keyboard row is a
+    /* A menu highlights a row for the pointer and for the arrow keys alike. The keyboard row is a
        mark that has to be findable, the pointer's is the lift under the cursor. */
     .menu-item[data-highlighted] { background: var(--surface-active); }
     :root[data-modality='pointer'] .menu-item[data-highlighted] { background: var(--surface-hover); }
@@ -485,8 +485,8 @@
        on this is here rather than in every list that draws one. */
     .menu-popup > [role='separator'] + [role='separator'],
     .menu-popup > [role='separator']:first-child,
-    .menu-popup > [role='separator']:last-child { display: none; }
-    /* A list the arrow keys walk that is not a Base UI menu: the palette, the model picker, the
+    .menu-popup > [role='separator']:nth-last-child(1 of :not(.ade-popup-bars)) { display: none; }
+    /* A list the arrow keys walk that is not a menu part: the palette, the model picker, the
        composer's own menus. Its cursor carries the same two marks a menu row does. */
     .cursor-row[data-active='true'] { background: var(--surface-active); color: var(--text); }
     :root[data-modality='pointer'] .cursor-row[data-active='true'] { background: var(--surface-hover); }
@@ -542,10 +542,8 @@
         transform-origin: var(--transform-origin);
     }
     .picker-popup[data-starting-style], .picker-popup[data-ending-style] { opacity: 0; scale: 0.96; }
-    /* One stack for everything that floats: a dialog, then the menus and selects a dialog can host,
-       then the tooltips over those. A popup under its own dialog is the bug this ordering prevents;
-       a component reaches the middle step with `z-(--z-popup)`. */
-    .popup-positioner { z-index: var(--z-popup); }
+    /* The wrapper that keeps toasts and hints over the top layer: none of the browser's box of a popover. */
+    .ade-above-layers { inset: auto; width: 0; height: 0; margin: 0; padding: 0; border: 0; overflow: visible; background: transparent; }
     /* A press on a window's drag region goes to the system and never reaches the page, so a popup
        that closes on a press outside it would stay open over a custom title bar. While one is open
        nothing drags, the way a native title bar takes that first press to close a menu. */
@@ -568,10 +566,9 @@
         overflow: hidden;
     }
     .dialog-popup[data-starting-style], .dialog-popup[data-ending-style] { opacity: 0; scale: 0.97; }
-    /* A dialog opened from inside another dialog. Base UI leaves the nested backdrop out because the
-       one of the dialog underneath is still on screen, but that one lies under its own popup, so the
-       dialog you opened this from keeps taking clicks. `forceRender` on the backdrop plus these two
-       steps put the dim over it; both stay under `--z-popup`, so a menu in the nested dialog wins. */
+    /* A dialog opened over another dialog. Every dialog and popup lies in the browser's top layer,
+       which stacks them in the order they opened; these steps keep that order for a page that draws
+       one outside it. */
     .dialog-backdrop-nested { z-index: calc(var(--z-dialog) + 1); }
     .dialog-popup-nested { z-index: calc(var(--z-dialog) + 2); }
     /* A lightbox is the picture over the whole window, without the frame of a dialog. Its bar takes
@@ -605,17 +602,13 @@
     }
     /* A picture holds the eye better against a heavier dim than a dialog of controls needs. */
     .lightbox-backdrop { background: color-mix(in srgb, var(--bg) 92%, transparent); }
-    /* Tooltips. The popup fades and scales from its anchor side, and drops the motion while Base UI
-       says the tooltip is instant. The positioner does not animate its place: Base UI parks it at the
-       window's origin until it is measured, so it would slide in from the corner. */
-    /* As wide as its label up to the viewport's max width, so a short label near the edge of the
-       window does not wrap to the room left of it before the positioner moves it back in. */
-    .tooltip-positioner {
-        width: max-content;
-        z-index: var(--z-tooltip);
-        pointer-events: none;
-    }
+    /* Tooltips. The popup fades and scales from its anchor side, and drops the motion while the
+       tooltip opened without its delay. It never animates its place: it would slide in from wherever
+       it was measured. As wide as its label up to its max width, so a short label near the edge of
+       the window does not wrap to the room left of it before it moves back in. */
     .tooltip-popup {
+        width: max-content;
+        pointer-events: none;
         display: flex;
         border-radius: 7px;
         color: var(--text);
@@ -1340,8 +1333,8 @@
         transition: opacity 240ms ease;
     }
     .ade-scrollbar[data-overflow] { display: block; }
-    /* A popup's bars lie beside it in its positioner; the ends keep clear of its rounded corners. */
-    :is(.menu-popup, .picker-popup) ~ .ade-scrollbar { --scrollbar-inset: 4px; }
+    /* A popup's bars lie over its box, fixed so they stay put while it scrolls; the ends keep clear of its rounded corners. */
+    .ade-popup-bars { position: fixed; pointer-events: none; --scrollbar-inset: 4px; }
     .ade-scrollbar[data-visible] { opacity: 1; pointer-events: auto; transition-duration: 120ms; }
     /* `coveredBottom` lifts the bars of its own area only, never those of a scroller inside it. */
     .ade-scroll-viewport { --scrollbar-covered-bottom: 0px; }

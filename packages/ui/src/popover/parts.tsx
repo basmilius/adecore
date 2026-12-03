@@ -1,12 +1,19 @@
-import { Popover as BasePopover } from '@base-ui/react/popover';
-import { PreviewCard as BasePreviewCard } from '@base-ui/react/preview-card';
-import { useState } from 'react';
+import { HoverCard, HoverCardContent, HoverCardTrigger } from '@ui-sdk/react/hover-card';
+import {
+    Popover as EnginePopover,
+    PopoverClose as EngineClose,
+    PopoverContent as EngineContent,
+    PopoverDescription as EngineDescription,
+    PopoverTitle as EngineTitle,
+    PopoverTrigger as EngineTrigger
+} from '@ui-sdk/react/popover';
+import { createContext, useContext, useLayoutEffect, useState } from 'react';
 import { withClass } from '../class-name.ts';
+import { changeDetailsOf, flag, focusTargetOf, placementOf, popupContainer, renderWith, useEngineStyles } from '../engine.ts';
 import { mergeRefs } from '../merge-refs.ts';
-import { changeDetails, type FocusTarget, type OpenProps, type PartProps, type PopupPlacement } from '../part-props.ts';
+import type { FocusTarget, OpenProps, PartProps, PopupPlacement } from '../part-props.ts';
 import { splitPlacement } from '../placement.ts';
-import { renderPositioner } from '../popup-layer.ts';
-import { useOverlayScrollbars } from '../useOverlayScrollbars.tsx';
+import { PopupSurface } from '../popup-surface.tsx';
 
 /* `picker` is a card whose content runs to its edges, `plain` leaves the surface to the caller. */
 const POPUP_VARIANT = {
@@ -17,36 +24,53 @@ const POPUP_VARIANT = {
 
 export type PopupVariant = keyof typeof POPUP_VARIANT;
 
+interface OpenState {
+    readonly open: boolean;
+    readonly disabled?: boolean;
+}
+
 export type PopoverRootProps = OpenProps;
 
 export function PopoverRoot({ onOpenChange, ...props }: PopoverRootProps) {
-    return <BasePopover.Root onOpenChange={(open, details) => onOpenChange?.(open, changeDetails(details))} {...props} />;
+    useEngineStyles();
+
+    return <EnginePopover onOpenChange={(open, details) => onOpenChange?.(open, changeDetailsOf(details))} {...props} />;
 }
 
 export type PopoverTriggerProps = PartProps<'button'> & {
     disabled?: boolean;
 };
 
-export function PopoverTrigger(props: PopoverTriggerProps) {
-    return <BasePopover.Trigger {...props} />;
+/* `data-popup-open` and `data-pressed` while its popover is open. */
+export function PopoverTrigger({ render, ...props }: PopoverTriggerProps) {
+    return (
+        <EngineTrigger
+            render={renderWith<OpenState>('button', render, (state) => ({
+                'data-popup-open': flag(state.open),
+                'data-pressed': flag(state.open),
+                'data-disabled': flag(state.disabled)
+            }))}
+            {...props}
+        />
+    );
 }
 
 export type PopoverCloseProps = PartProps<'button'>;
 
 export function PopoverClose(props: PopoverCloseProps) {
-    return <BasePopover.Close {...props} />;
+    return <EngineClose {...props} />;
 }
 
 export type PopoverTitleProps = PartProps<'h2'>;
 
 export function PopoverTitle(props: PopoverTitleProps) {
-    return <BasePopover.Title {...props} />;
+    return <EngineTitle {...props} />;
 }
 
 export type PopoverDescriptionProps = PartProps<'p'>;
 
 export function PopoverDescription(props: PopoverDescriptionProps) {
-    return <BasePopover.Description {...props} />;
+    return <EngineDescription {...props} />;
 }
 
 export type PopoverPopupProps = PartProps<'div'> &
@@ -56,25 +80,60 @@ export type PopoverPopupProps = PartProps<'div'> &
         finalFocus?: FocusTarget;
     };
 
-export function PopoverPopup({ variant = 'menu', side = 'bottom', align = 'start', sideOffset = 8, className, ref, ...props }: PopoverPopupProps) {
+export function PopoverPopup({
+    variant = 'menu',
+    side = 'bottom',
+    align = 'start',
+    sideOffset = 8,
+    initialFocus,
+    finalFocus,
+    className,
+    ref,
+    render,
+    ...props
+}: PopoverPopupProps) {
     const [placement, popupProps] = splitPlacement(props);
-    const [popup, setPopup] = useState<HTMLDivElement | null>(null);
-    const scrollbars = useOverlayScrollbars(popup);
+    const [popup, setPopup] = useState<HTMLElement | null>(null);
 
     return (
-        <BasePopover.Portal>
-            <BasePopover.Positioner className="popup-positioner" render={renderPositioner} {...placement} side={side} align={align} sideOffset={sideOffset}>
-                <BasePopover.Popup ref={mergeRefs(setPopup, ref)} className={withClass(POPUP_VARIANT[variant], className)} {...popupProps} />
-                {scrollbars}
-            </BasePopover.Positioner>
-        </BasePopover.Portal>
+        <EngineContent
+            {...placementOf({ ...placement, side, align, sideOffset })}
+            container={popupContainer()}
+            initialFocus={focusTargetOf(initialFocus, () => popup)}
+            finalFocus={focusTargetOf(finalFocus, () => popup)}
+            ref={mergeRefs(setPopup, ref)}
+            className={withClass(POPUP_VARIANT[variant], className)}
+            render={(engineProps, state) => <PopupSurface {...engineProps} open={state.open} tag="div" callerRender={render} state={state} layer scrollbars />}
+            {...popupProps}
+        />
     );
 }
+
+interface HoverDelays {
+    readonly delay?: number;
+    readonly closeDelay?: number;
+}
+
+/* The trigger says how long the pointer rests; the engine reads it on the root. */
+const HoverDelaysContext = createContext<(delays: HoverDelays) => void>(() => {});
 
 export type PreviewCardRootProps = OpenProps;
 
 export function PreviewCardRoot({ onOpenChange, ...props }: PreviewCardRootProps) {
-    return <BasePreviewCard.Root onOpenChange={(open, details) => onOpenChange?.(open, changeDetails(details))} {...props} />;
+    const [delays, setDelays] = useState<HoverDelays>({});
+
+    useEngineStyles();
+
+    return (
+        <HoverDelaysContext value={setDelays}>
+            <HoverCard
+                delay={delays.delay ?? 600}
+                closeDelay={delays.closeDelay ?? 300}
+                onOpenChange={(open, details) => onOpenChange?.(open, changeDetailsOf(details))}
+                {...props}
+            />
+        </HoverDelaysContext>
+    );
 }
 
 export type PreviewCardTriggerProps = PartProps<'a'> & {
@@ -83,8 +142,15 @@ export type PreviewCardTriggerProps = PartProps<'a'> & {
     closeDelay?: number;
 };
 
-export function PreviewCardTrigger(props: PreviewCardTriggerProps) {
-    return <BasePreviewCard.Trigger {...props} />;
+/* `data-popup-open` while its card is open. */
+export function PreviewCardTrigger({ delay, closeDelay, render, ...props }: PreviewCardTriggerProps) {
+    const setDelays = useContext(HoverDelaysContext);
+
+    useLayoutEffect(() => {
+        setDelays({ delay, closeDelay });
+    }, [setDelays, delay, closeDelay]);
+
+    return <HoverCardTrigger render={renderWith<OpenState>('a', render, (state) => ({ 'data-popup-open': flag(state.open) }))} {...props} />;
 }
 
 export type PreviewCardPopupProps = PartProps<'div'> &
@@ -93,17 +159,18 @@ export type PreviewCardPopupProps = PartProps<'div'> &
     };
 
 /* A card that opens while the pointer rests on its trigger, drawn like a popover. */
-export function PreviewCardPopup({ variant = 'menu', side = 'bottom', align = 'start', sideOffset = 8, className, ref, ...props }: PreviewCardPopupProps) {
+export function PreviewCardPopup({ variant = 'menu', side = 'bottom', align = 'start', sideOffset = 8, className, render, ...props }: PreviewCardPopupProps) {
     const [placement, popupProps] = splitPlacement(props);
-    const [popup, setPopup] = useState<HTMLDivElement | null>(null);
-    const scrollbars = useOverlayScrollbars(popup);
 
     return (
-        <BasePreviewCard.Portal>
-            <BasePreviewCard.Positioner className="z-(--z-popup)" {...placement} side={side} align={align} sideOffset={sideOffset}>
-                <BasePreviewCard.Popup ref={mergeRefs(setPopup, ref)} className={withClass(POPUP_VARIANT[variant], className)} {...popupProps} />
-                {scrollbars}
-            </BasePreviewCard.Positioner>
-        </BasePreviewCard.Portal>
+        <HoverCardContent
+            {...placementOf({ ...placement, side, align, sideOffset })}
+            container={popupContainer()}
+            className={withClass(POPUP_VARIANT[variant], className)}
+            render={(engineProps, state) => (
+                <PopupSurface {...engineProps} open={state.open} tag="div" callerRender={render} state={state} layer={false} scrollbars />
+            )}
+            {...popupProps}
+        />
     );
 }

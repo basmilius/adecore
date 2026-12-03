@@ -1,7 +1,7 @@
-import { useRender } from '@base-ui/react/use-render';
 import clsx from 'clsx';
 import { useContext } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useRender } from '../engine.ts';
 import type { PartProps } from '../part-props.ts';
 import { RailPlacementContext } from './context.ts';
 

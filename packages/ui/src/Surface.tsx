@@ -1,5 +1,5 @@
-import { useRender } from '@base-ui/react/use-render';
 import clsx from 'clsx';
+import { useRender } from './engine.ts';
 import type { PartProps } from './part-props.ts';
 
 const FLOAT = 'border border-border bg-[color-mix(in_srgb,var(--surface-raised)_88%,transparent)] shadow-float backdrop-blur-[14px]';

@@ -1,7 +1,7 @@
-import { useRender } from '@base-ui/react/use-render';
 import clsx from 'clsx';
 import type { ReactNode } from 'react';
 import type { CardGround } from '../card/parts.tsx';
+import { useRender } from '../engine.ts';
 import type { PartProps } from '../part-props.ts';
 
 export type StatStripRootProps = PartProps<'dl'> & {

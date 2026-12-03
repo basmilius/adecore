@@ -1,6 +1,6 @@
-import { Dialog } from '@base-ui/react/dialog';
 import { X } from 'lucide-react';
 import type { Ref } from 'react';
+import { DialogClose } from './dialog/parts.tsx';
 import { IconButton, type IconButtonSize } from './IconButton.tsx';
 import type { Shortcut } from './shortcut.ts';
 
@@ -15,7 +15,7 @@ export type CloseButtonProps = {
 /* The close button in the header of every panel and dialog. In a dialog it is that dialog's own close part. */
 export function CloseButton({ label, kbd, size, className, ref, ...closes }: CloseButtonProps) {
     if ('dialog' in closes) {
-        return <IconButton ref={ref} icon={X} label={label} kbd={kbd} size={size} className={className} render={<Dialog.Close />} />;
+        return <IconButton ref={ref} icon={X} label={label} kbd={kbd} size={size} className={className} render={<DialogClose />} />;
     }
 
     return <IconButton ref={ref} icon={X} label={label} kbd={kbd} size={size} className={className} onClick={closes.onClick} />;

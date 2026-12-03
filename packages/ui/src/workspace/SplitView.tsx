@@ -1,4 +1,3 @@
-import { useRender } from '@base-ui/react/use-render';
 import clsx from 'clsx';
 import { GripVertical, Maximize2, Minimize2 } from 'lucide-react';
 import {
@@ -16,6 +15,7 @@ import {
     type ReactNode
 } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useRender } from '../engine.ts';
 import { IconButton } from '../IconButton.tsx';
 import type { PartProps } from '../part-props.ts';
 import { WorkspaceContext, type WorkspaceLayout } from './context.ts';

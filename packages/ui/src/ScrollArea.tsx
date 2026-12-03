@@ -1,6 +1,6 @@
-import { useRender } from '@base-ui/react/use-render';
 import clsx from 'clsx';
 import { useState, type CSSProperties, type Ref } from 'react';
+import { useRender } from './engine.ts';
 import { mergeRefs } from './merge-refs.ts';
 import type { PartProps } from './part-props.ts';
 import { useOverlayScrollbars, type ScrollAreaAxis } from './useOverlayScrollbars.tsx';
@@ -28,7 +28,7 @@ export function ScrollArea({ axis = 'y', className, viewportClassName, viewportR
     const [viewport, setViewport] = useState<HTMLElement | null>(null);
     const scrollbars = useOverlayScrollbars(viewport, { axis });
 
-    const content = useRender<Record<string, never>, HTMLElement>({
+    const content = useRender({
         render,
         ref: mergeRefs<HTMLElement>(setViewport, viewportRef),
         defaultTagName: 'div',

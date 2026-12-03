@@ -13,7 +13,7 @@ const BAR_WIDTH = 2;
 /* The height of a silent bar, so silence still reads as a line. */
 const SILENCE = 0.04;
 
-/* Page Up and Page Down move this many steps, as a Base UI slider does. */
+/* Page Up and Page Down move this many steps. */
 const PAGE_STEPS = 10;
 
 /* The loudest sample under each bar, or null for a bar past either end of the audio. */

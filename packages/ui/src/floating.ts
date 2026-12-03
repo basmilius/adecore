@@ -1,5 +1,5 @@
-// Every popup, menu, tooltip and dialog of the library is portaled; these are the layers it draws them on.
-const FLOATING_LAYERS = '[data-base-ui-portal], .tooltip-popup, .dialog-popup, .dialog-backdrop';
+// Every popup, menu, tooltip and dialog of the library lies in the browser's top layer as a `popover`; these are the layers it draws them on.
+const FLOATING_LAYERS = '[popover], .tooltip-popup, .dialog-popup, .dialog-backdrop';
 
 /* Whether an event landed in a popup rather than on the surface under it, which a canvas-like surface must not take as a click of its own. */
 export const isInFloatingLayer = (target: EventTarget | null): boolean => target instanceof Element && target.closest(FLOATING_LAYERS) !== null;

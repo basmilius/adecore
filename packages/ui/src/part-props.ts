@@ -45,11 +45,6 @@ export interface ChangeDetails {
     readonly event: Event;
 }
 
-/* The details the engine hands a change handler carry more; a caller gets only what this library promises. */
-export function changeDetails(details: ChangeDetails): ChangeDetails {
-    return { reason: details.reason, event: details.event };
-}
-
 /** A rectangle a popup lines up with instead of an element, such as a range of text or a point on a canvas. */
 export interface VirtualAnchor {
     getBoundingClientRect(): DOMRect;
@@ -87,12 +82,11 @@ export interface OpenProps {
     children?: ReactNode;
 }
 
-type SkippableEvent = SyntheticEvent & { preventBaseUIHandler?(): void };
-
 /**
  * Keeps the part from running its own handler for this event, called from the caller's handler of the same event:
  * a right click that should not open a context menu, a click on a tab that should not select it.
  */
 export function skipBuiltInHandler(event: SyntheticEvent): void {
-    (event as SkippableEvent).preventBaseUIHandler?.();
+    // A part runs its handler only while the React event does not read as handled. The DOM event keeps its default.
+    event.isDefaultPrevented = () => true;
 }

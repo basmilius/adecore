@@ -1,8 +1,8 @@
-import { Radio } from '@base-ui/react/radio';
-import { RadioGroup } from '@base-ui/react/radio-group';
+import { Radio, RadioGroup } from '@ui-sdk/react/radio';
 import clsx from 'clsx';
 import type { LucideIcon } from 'lucide-react';
 import { Fragment, useId, type ReactNode, type Ref } from 'react';
+import { useEngineStyles } from './engine.ts';
 import { Icon } from './Icon.tsx';
 
 export interface Choice<Value extends string | number> {
@@ -48,8 +48,8 @@ function ChoiceCard<Value extends string | number>({ choice, radio }: { choice: 
     );
 
     return (
-        <Radio.Root
-            value={choice.value}
+        <Radio
+            value={String(choice.value)}
             disabled={choice.disabled}
             aria-labelledby={`${id}-title`}
             aria-describedby={`${id}-description`}
@@ -70,7 +70,7 @@ function ChoiceCard<Value extends string | number>({ choice, radio }: { choice: 
                 </span>
             </span>
             {radio === 'end' && dot}
-        </Radio.Root>
+        </Radio>
     );
 }
 
@@ -89,11 +89,20 @@ export function ChoiceCards<Value extends string | number>({
 }: ChoiceCardsProps<Value>) {
     const vertical = columns === undefined && orientation === 'vertical';
 
+    useEngineStyles();
+
+    // The engine's radios hold text; a number comes back as the choice it was written from.
     return (
         <RadioGroup
             ref={ref}
-            value={value}
-            onValueChange={(next) => onValueChange(next as Value)}
+            value={String(value)}
+            onValueChange={(next) => {
+                const picked = choices.find((choice) => String(choice.value) === next);
+
+                if (picked !== undefined) {
+                    onValueChange(picked.value);
+                }
+            }}
             disabled={disabled}
             aria-label={label}
             className={clsx('grid gap-2', columns !== undefined || vertical ? 'grid-flow-row' : 'auto-cols-fr grid-flow-col', className)}

@@ -1,7 +1,8 @@
-import { Checkbox as BaseCheckbox } from '@base-ui/react/checkbox';
+import { Checkbox as EngineCheckbox, CheckboxIndicator } from '@ui-sdk/react/checkbox';
 import clsx from 'clsx';
 import { Check, Minus } from 'lucide-react';
 import type { Ref } from 'react';
+import { useEngineStyles } from './engine.ts';
 import { Icon } from './Icon.tsx';
 
 export interface CheckboxProps {
@@ -21,12 +22,14 @@ export interface CheckboxProps {
 
 /* Picked or not, as one item out of a list or an option that waits for a Save button. */
 export function Checkbox({ checked, onCheckedChange, label, indeterminate = false, disabled, className, ref }: CheckboxProps) {
+    useEngineStyles();
+
     return (
-        <BaseCheckbox.Root
+        <EngineCheckbox
             ref={ref}
-            checked={checked}
-            indeterminate={indeterminate}
-            onCheckedChange={(next) => onCheckedChange(next)}
+            checked={indeterminate ? 'indeterminate' : checked}
+            // A press on a box that shows some picked picks them all.
+            onCheckedChange={(next) => onCheckedChange(next === true)}
             aria-label={label}
             disabled={disabled}
             className={clsx(
@@ -35,13 +38,9 @@ export function Checkbox({ checked, onCheckedChange, label, indeterminate = fals
                 className
             )}
         >
-            <BaseCheckbox.Indicator
-                render={(props, state) => (
-                    <span {...props}>
-                        <Icon icon={state.indeterminate ? Minus : Check} size={12} />
-                    </span>
-                )}
-            />
-        </BaseCheckbox.Root>
+            <CheckboxIndicator>
+                <Icon icon={indeterminate ? Minus : Check} size={12} />
+            </CheckboxIndicator>
+        </EngineCheckbox>
     );
 }

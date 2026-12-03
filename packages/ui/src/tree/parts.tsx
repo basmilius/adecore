@@ -1,9 +1,9 @@
-import { useRender } from '@base-ui/react/use-render';
 import clsx from 'clsx';
 import { ChevronRight } from 'lucide-react';
 import { type MouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Checkbox as UICheckbox, type CheckboxProps } from '../Checkbox.tsx';
+import { useRender } from '../engine.ts';
 import { Icon } from '../Icon.tsx';
 import { mergeRefs } from '../merge-refs.ts';
 import type { PartProps } from '../part-props.ts';

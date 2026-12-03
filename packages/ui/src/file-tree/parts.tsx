@@ -1,4 +1,3 @@
-import { useRender } from '@base-ui/react/use-render';
 import type { FileTree, FileTreeVisibleRow } from '@pierre/trees';
 import { FileTree as PierreFileTree, type FileTreeProps as PierreProps } from '@pierre/trees/react';
 import clsx from 'clsx';
@@ -6,6 +5,7 @@ import type { LucideIcon } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
+import { useRender } from '../engine.ts';
 import { Icon } from '../Icon.tsx';
 import { mergeRefs } from '../merge-refs.ts';
 import type { PartProps } from '../part-props.ts';

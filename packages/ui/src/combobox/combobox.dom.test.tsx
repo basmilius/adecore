@@ -94,7 +94,7 @@ const key = (target: Element, name: string): void => {
 const type = (input: HTMLInputElement, text: string): void => {
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
     setter.call(input, text);
-    // A typed key carries an `inputType`; Base UI reads input without one as autofill and leaves the popup shut.
+    // A typed key carries an `inputType`; input without one reads as autofill.
     input.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
 };
 
@@ -152,7 +152,7 @@ describe('a combobox and a command palette', () => {
         expect(runs).toEqual(['Banana']);
     });
 
-    test('lets the field take a key before Base UI, such as Cmd+Enter on the highlighted row', async () => {
+    test('lets the field take a key before the palette does, such as Cmd+Enter on the highlighted row', async () => {
         const runs: string[] = [];
         const elsewhere: string[] = [];
         await mount(<Palette onRun={(fruit) => runs.push(fruit)} onOpenChange={() => {}} onModEnter={(fruit) => elsewhere.push(fruit)} />);

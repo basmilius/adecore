@@ -30,7 +30,7 @@ describe('a slider', () => {
         expect(labelId).toBeDefined();
         expect(markup).toContain('type="range"');
         expect(markup).toContain(`aria-labelledby="${labelId}"`);
-        expect(markup).toContain('aria-valuenow="0.4"');
+        expect(markup).toContain('value="0.4"');
         expect(markup).toContain('aria-valuetext="0.40%"');
         expect(markup).toContain('min="0"');
         expect(markup).toContain('max="1"');

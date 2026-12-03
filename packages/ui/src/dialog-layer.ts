@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 
-// The app-level dialogs open right now. Each one is its own root, so Base UI does not see them as nested.
+// The app-level dialogs open right now. Each one is its own root, so the engine does not see them as nested.
 const open = new Set<symbol>();
 
 /*

@@ -1,7 +1,7 @@
-import { useRender } from '@base-ui/react/use-render';
 import clsx from 'clsx';
 import type { LucideIcon } from 'lucide-react';
 import { use, useId, type ReactNode } from 'react';
+import { useRender } from '../engine.ts';
 import { Icon } from '../Icon.tsx';
 import type { PartProps } from '../part-props.ts';
 import { CardGridContext, HeadingLevelContext, type CardGridColumns, type CardGridFlow, type CardGridPlace } from './context.ts';

@@ -237,7 +237,7 @@ describe('a color swatch', () => {
 
         expect(markup).toContain('role="menuitem"');
         expect(markup).toContain('focus-ring');
-        expect(markup).not.toContain('menu-item');
+        expect(classesIn(markup).flat()).not.toContain('menu-item');
     });
 
     test('is an outlined circle without a color, and draws what it is handed instead of the tick', () => {
@@ -370,9 +370,9 @@ describe('a menu item', () => {
             </>
         );
 
-        expect(bare).not.toContain('menu-item');
+        expect(classesIn(bare).flat()).not.toContain('menu-item');
         expect(bare).not.toContain('<svg');
-        expect(bare).toMatch(/<div role="menuitem"[^>]* tabindex="-1"/);
+        expect(bare).toMatch(/<div[^>]* role="menuitem"[^>]* tabindex="-1"/);
     });
 
     test('puts its indicator at the end of the row when it asks for it there', () => {

@@ -1,6 +1,6 @@
-import { useRender } from '@base-ui/react/use-render';
 import clsx from 'clsx';
 import { useState, type ReactNode } from 'react';
+import { useRender } from '../engine.ts';
 import type { PartProps } from '../part-props.ts';
 import { WindowControlsOffsetContext } from '../window-controls.ts';
 import { RAIL_WIDTH, RailPlacementContext, TopRowSlotContext, WorkspaceContext, type WorkspaceLayout, type WorkspaceRailPlacement } from './context.ts';

@@ -1,7 +1,7 @@
-import { useRender } from '@base-ui/react/use-render';
 import clsx from 'clsx';
 import { Check } from 'lucide-react';
 import type { ComponentProps } from 'react';
+import { useRender } from './engine.ts';
 import { Icon } from './Icon.tsx';
 import type { RenderProp } from './part-props.ts';
 

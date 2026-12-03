@@ -1,5 +1,6 @@
-import { Tooltip as BaseTooltip } from '@base-ui/react/tooltip';
-import { type ReactElement, type ReactNode } from 'react';
+import { Tooltip as EngineTooltip, TooltipContent, TooltipTrigger } from '@ui-sdk/react/tooltip';
+import { useState, type ReactElement, type ReactNode } from 'react';
+import { placementOf, popupContainer, useEngineStyles } from './engine.ts';
 import { Kbd } from './Kbd.tsx';
 import type { PopupAnchor } from './part-props.ts';
 import { registerShortcutHint } from './shortcut-hints.ts';
@@ -7,13 +8,12 @@ import type { Shortcut } from './shortcut.ts';
 
 export type TooltipSide = 'top' | 'bottom' | 'left' | 'right';
 
-/* One provider per app. Tooltips share a delay, so the next one along a row of buttons opens at once. `UIProvider` mounts it. */
+/*
+ * One provider per app. Tooltips share a delay, so the next one along a row of buttons opens at once; every
+ * tooltip already does that by itself, so this only holds the place `UIProvider` mounts it in.
+ */
 export function TooltipProvider({ children }: { children: ReactNode }) {
-    return (
-        <BaseTooltip.Provider delay={150} closeDelay={0}>
-            {children}
-        </BaseTooltip.Provider>
-    );
+    return children;
 }
 
 export interface TooltipProps {
@@ -35,7 +35,7 @@ export interface TooltipProps {
 
     disabled?: boolean;
 
-    /* Its own children and handlers are kept; Base UI merges the tooltip props in. */
+    /* Its own children and handlers are kept; the tooltip's props merge in. */
     children?: ReactElement<Record<string, unknown>>;
 }
 
@@ -50,28 +50,52 @@ export function Tooltip({ label, open, onOpenChange, anchor, kbd, side = 'top', 
         return registerShortcutHint(element, kbd);
     };
 
+    // The engine keeps a closed tooltip in the page; a window of buttons would hold hundreds, so it mounts only while it shows.
+    const [mounted, setMounted] = useState(open === true);
+
+    if (open === true && !mounted) {
+        setMounted(true);
+    }
+
+    useEngineStyles();
+
+    // A description, so a trigger keeps the name it has and only `name` gives it the label.
     return (
-        <BaseTooltip.Root disabled={disabled} open={open} onOpenChange={onOpenChange} disableHoverablePopup={children === undefined}>
-            {children && <BaseTooltip.Trigger ref={hintRef} render={children} aria-label={name && typeof label === 'string' ? label : undefined} />}
-            <BaseTooltip.Portal>
-                <BaseTooltip.Positioner anchor={anchor} side={side} sideOffset={sideOffset} className="tooltip-positioner">
-                    <BaseTooltip.Popup role="tooltip" className="tooltip-popup">
-                        {/* Not Base UI's Viewport: that one morphs between the triggers of one popup and
-                            measures and clones its content to do so, while every hint here has a root of its own. */}
-                        <div className="max-w-72 px-[9px] py-[5px] text-pretty">
-                            <span className="wrap-anywhere">{label}</span>
-                            {kbd !== undefined &&
-                                (typeof kbd === 'string' ? (
-                                    <Kbd variant="inline" className="ml-2">
-                                        {kbd}
-                                    </Kbd>
-                                ) : (
-                                    <Kbd shortcut={kbd} variant="inline" className="ml-2" />
-                                ))}
-                        </div>
-                    </BaseTooltip.Popup>
-                </BaseTooltip.Positioner>
-            </BaseTooltip.Portal>
-        </BaseTooltip.Root>
+        <EngineTooltip
+            disabled={disabled}
+            open={open}
+            onOpenChange={(next) => {
+                if (next) {
+                    setMounted(true);
+                }
+
+                onOpenChange?.(next);
+            }}
+            onOpenChangeComplete={(next) => {
+                if (!next) {
+                    setMounted(false);
+                }
+            }}
+            delay={150}
+            closeDelay={0}
+            type="description"
+        >
+            {children && <TooltipTrigger ref={hintRef} render={children} aria-label={name && typeof label === 'string' ? label : undefined} />}
+            {(mounted || open === true) && (
+                <TooltipContent {...placementOf({ anchor, side, sideOffset })} container={popupContainer()} role="tooltip" className="tooltip-popup">
+                    <div className="max-w-72 px-[9px] py-[5px] text-pretty">
+                        <span className="wrap-anywhere">{label}</span>
+                        {kbd !== undefined &&
+                            (typeof kbd === 'string' ? (
+                                <Kbd variant="inline" className="ml-2">
+                                    {kbd}
+                                </Kbd>
+                            ) : (
+                                <Kbd shortcut={kbd} variant="inline" className="ml-2" />
+                            ))}
+                    </div>
+                </TooltipContent>
+            )}
+        </EngineTooltip>
     );
 }

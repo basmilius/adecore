@@ -63,9 +63,9 @@ describe('QueryConsole toolbar', () => {
         const markup = render(<QueryConsole connection={connection} defaultValue="SELECT 1" />);
         expect(markup).toMatch(/<button[^>]*>.*Run<\/button>/);
         expect(markup).toContain('Run all');
-        expect(markup).toMatch(
-            /role="switch"[^>]*aria-checked="true"[^>]*aria-label="Auto-commit"|aria-checked="true"[^>]*role="switch"[^>]*aria-label="Auto-commit"/
-        );
+        const autoCommit = /<[^>]*aria-label="Auto-commit"[^>]*>/.exec(markup)?.[0] ?? '';
+        expect(autoCommit).toContain('role="switch"');
+        expect(autoCommit).toContain('aria-checked="true"');
         expect(markup).toContain('>Auto-commit</span>');
         expect(markup).not.toContain('Transaction open');
         expect(markup).not.toContain('aria-label="Schema"');

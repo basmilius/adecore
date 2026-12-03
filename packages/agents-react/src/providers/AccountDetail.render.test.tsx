@@ -10,7 +10,25 @@ import { useProviderAccountsStore } from '../state/provider-accounts';
 import { ChatTransportError } from '../transport';
 import { AccountDetail } from './AccountDetail';
 
-const FROM_PAGE = ['window', 'document', 'Node', 'Element', 'HTMLElement', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame'] as const;
+// The switch tests an element's kind, such as a fieldset around it, against the page's classes.
+const FROM_PAGE = [
+    'window',
+    'document',
+    'Node',
+    'Element',
+    'HTMLElement',
+    'HTMLSlotElement',
+    'HTMLFieldSetElement',
+    'HTMLButtonElement',
+    'HTMLInputElement',
+    'HTMLAnchorElement',
+    'HTMLFormElement',
+    'MutationObserver',
+    'Event',
+    'getComputedStyle',
+    'requestAnimationFrame',
+    'cancelAnimationFrame'
+] as const;
 const NAMES = [...FROM_PAGE, 'ResizeObserver', 'IS_REACT_ACT_ENVIRONMENT'] as const;
 
 class StillResizeObserver {
@@ -100,13 +118,13 @@ describe("AccountDetail sharing the default account's setup", () => {
 
     const switchNamed = (): HTMLElement | null => page.host.querySelector('[role="switch"][aria-label="Use the setup of the default account"]');
 
-    // This page does not flip the hidden checkbox of a click on the switch, so the test flips it and sends the click itself.
+    // The switch is a button; a click turns it to `checked` from the other state.
     const flip = async (checked: boolean): Promise<void> => {
-        const input = switchNamed()?.nextElementSibling as HTMLInputElement;
+        const button = switchNamed()!;
+        expect(button.getAttribute('aria-checked')).toBe(String(!checked));
 
         await act(async () => {
-            input.checked = checked;
-            input.dispatchEvent(new page.window.Event('click', { bubbles: true }));
+            button.click();
         });
     };
 

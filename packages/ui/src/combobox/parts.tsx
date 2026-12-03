@@ -1,19 +1,40 @@
-import { Autocomplete } from '@base-ui/react/autocomplete';
+import {
+    Autocomplete,
+    AutocompleteContent,
+    AutocompleteInput,
+    AutocompleteItem,
+    AutocompleteList,
+    createAutocompleteController
+} from '@ui-sdk/react/autocomplete';
+import { CommandItem } from '@ui-sdk/react/command';
 import clsx from 'clsx';
 import type { LucideIcon } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useId, useRef, useState, type ComponentProps, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { withClass } from '../class-name.ts';
+import { changeDetailsOf, placementOf, popupContainer, useRender, useEngineStyles } from '../engine.ts';
 import { fieldControlProps, useFieldControl } from '../field-context.ts';
 import { Icon } from '../Icon.tsx';
 import { Kbd } from '../Kbd.tsx';
 import { MENU_LABEL } from '../menu/parts.tsx';
 import { mergeRefs } from '../merge-refs.ts';
-import { changeDetails, type ChangeDetails, type OpenProps, type PartProps, type PopupPlacement } from '../part-props.ts';
+import { skipBuiltInHandler, type ChangeDetails, type OpenProps, type PartProps, type PopupPlacement } from '../part-props.ts';
 import { splitPlacement } from '../placement.ts';
-import { renderPositioner } from '../popup-layer.ts';
+import { PopupSurface } from '../popup-surface.tsx';
 import type { Shortcut } from '../shortcut.ts';
-import { useOverlayScrollbars } from '../useOverlayScrollbars.tsx';
+import {
+    clickHighlightedOnEnter,
+    filterSuggestions,
+    flatSuggestions,
+    GroupItemsContext,
+    SUGGESTION_KEY,
+    suggestionKey,
+    SuggestionsContext,
+    textOf,
+    useSuggestions,
+    type SuggestionFilter,
+    type SuggestionItems
+} from './suggestions.ts';
 
 /* It takes no room while it has nothing to say. */
 const LIST_NOTE = 'text-center text-xs text-text-faint not-empty:px-3 not-empty:py-4';
@@ -21,10 +42,10 @@ const LIST_NOTE = 'text-center text-xs text-text-faint not-empty:px-3 not-empty:
 /** What a field with suggestions holds and shows, shared by `Combobox.Root` and `CommandPalette.Root`. */
 export interface SuggestionProps<ItemValue> {
     /* A flat list, or groups of `{ value, items }`. Any object with `items` is a group. */
-    items?: readonly ItemValue[] | readonly { readonly items: readonly ItemValue[] }[];
+    items?: SuggestionItems<ItemValue>;
 
     /* Which items match the text; `null` shows every item, for a list the caller filters itself. */
-    filter?: ((item: ItemValue, query: string) => boolean) | null;
+    filter?: SuggestionFilter<ItemValue>;
 
     /* The text of an item, which the default filter matches and a picked item puts in the field. */
     itemToStringValue?(item: ItemValue): string;
@@ -46,16 +67,78 @@ export interface SuggestionProps<ItemValue> {
 
 export type ComboboxRootProps<ItemValue> = SuggestionProps<ItemValue> & Omit<OpenProps, 'children'>;
 
-/* The field keeps free text: Base UI's autocomplete, whose suggestions only offer text, rather than its combobox, which holds a value. */
-export function ComboboxRoot<ItemValue>({ items, onValueChange, onOpenChange, ...props }: ComboboxRootProps<ItemValue>) {
-    // Its props take a flat list or groups; only its overloads split the two, which a generic caller cannot pick between.
+/* What the popup lines up with: the box around a field with an icon, or else the field. */
+const AnchorContext = createContext<{ readonly anchor: HTMLElement | null; set(anchor: HTMLElement | null): void }>({ anchor: null, set: () => {} });
+
+/* The field keeps free text: its suggestions only offer text, and a picked one puts its text in the field. */
+export function ComboboxRoot<ItemValue>({
+    items,
+    filter,
+    itemToStringValue,
+    value,
+    defaultValue,
+    onValueChange,
+    autoHighlight = false,
+    highlightItemOnHover = true,
+    onItemHighlighted,
+    open,
+    defaultOpen,
+    onOpenChange,
+    children
+}: ComboboxRootProps<ItemValue>) {
+    const [own, setOwn] = useState(defaultValue ?? '');
+    const [shown, setShown] = useState(defaultOpen ?? false);
+    const [controller] = useState(createAutocompleteController);
+    const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+    const list = useRef<HTMLDivElement | null>(null);
+    const query = value ?? own;
+    const filtered = filterSuggestions(items, query, filter, itemToStringValue);
+    const flat = flatSuggestions(filtered);
+    const byKey = new Map(flat.map((item) => [suggestionKey(item), item]));
+    const first = flat.length === 0 ? null : suggestionKey(flat[0]);
+
+    useEngineStyles();
+
+    // The engine highlights the first match only for a typed query; `always` does so as the list opens too.
+    useEffect(() => {
+        if (autoHighlight === 'always' && (open ?? shown) && first !== null) {
+            controller.highlight(first);
+        }
+    }, [autoHighlight, open, shown, first, controller]);
+
+    const suggestions = {
+        engine: 'autocomplete' as const,
+        filtered,
+        empty: items !== undefined && flat.length === 0,
+        labelOf: (item: unknown) => textOf(item as ItemValue, itemToStringValue),
+        highlightItemOnHover,
+        list
+    };
+
     return (
-        <Autocomplete.Root<ItemValue>
-            {...props}
-            items={items as readonly ItemValue[] | undefined}
-            onValueChange={(value, details) => onValueChange?.(value, changeDetails(details))}
-            onOpenChange={(open, details) => onOpenChange?.(open, changeDetails(details))}
-        />
+        <SuggestionsContext value={suggestions}>
+            <AnchorContext value={{ anchor, set: setAnchor }}>
+                <Autocomplete
+                    controller={controller}
+                    value={query}
+                    onValueChange={(next, details) => {
+                        setOwn(next);
+                        onValueChange?.(next, changeDetailsOf(details));
+                    }}
+                    open={open}
+                    defaultOpen={defaultOpen}
+                    onOpenChange={(next, details) => {
+                        setShown(next);
+                        onOpenChange?.(next, changeDetailsOf(details));
+                    }}
+                    filter={false}
+                    autoHighlight={autoHighlight !== false}
+                    onHighlight={(key) => onItemHighlighted?.(key === null ? undefined : byKey.get(key))}
+                >
+                    {children}
+                </Autocomplete>
+            </AnchorContext>
+        </SuggestionsContext>
     );
 }
 
@@ -74,27 +157,32 @@ export type ComboboxInputProps = Omit<PartProps<'input'>, 'size' | 'className'> 
     variant?: 'field' | 'bare';
 };
 
-export function ComboboxInput({ size = 'md', mono = false, variant = 'field', icon, className, id, ...props }: ComboboxInputProps) {
+export function ComboboxInput({ size = 'md', mono = false, variant = 'field', icon, className, id, onKeyDown, ...props }: ComboboxInputProps) {
     const field = useFieldControl();
+    const { list } = useSuggestions();
+    const setAnchor = useContext(AnchorContext).set;
     const small = size === 'sm';
     const bare = variant === 'bare';
-    const control = { ...fieldControlProps(field, id), ...props };
+    // The engine holds the field's text itself, from the root.
+    const control = { ...fieldControlProps(field, id), ...props, onKeyDown: clickHighlightedOnEnter(() => list.current, onKeyDown) } as ComponentProps<
+        typeof AutocompleteInput
+    >;
 
     if (icon === undefined) {
         return (
-            <Autocomplete.Input {...control} className={clsx('field', small && 'field-sm', bare && 'field-bare', mono && 'font-mono text-code', className)} />
+            <AutocompleteInput {...control} className={clsx('field', small && 'field-sm', bare && 'field-bare', mono && 'font-mono text-code', className)} />
         );
     }
 
-    // The group is what the popup lines up with, so a list under a field with an icon is as wide as the whole box.
+    // The popup lines up with the box around the icon and the field, so a list under it is as wide as the whole box.
     return (
-        <Autocomplete.InputGroup className={clsx('field relative flex p-0', small && 'field-sm', bare && 'field-bare', className)}>
+        <div ref={(element) => setAnchor(element)} className={clsx('field relative flex p-0', small && 'field-sm', bare && 'field-bare', className)}>
             <Icon
                 icon={icon}
                 size={small ? 12 : 14}
                 className={clsx('pointer-events-none absolute top-1/2 -translate-y-1/2 text-text-faint', small ? 'left-2' : 'left-2.5')}
             />
-            <Autocomplete.Input
+            <AutocompleteInput
                 {...control}
                 className={clsx(
                     'min-w-0 flex-1 bg-transparent outline-none placeholder:text-text-faint',
@@ -102,24 +190,24 @@ export function ComboboxInput({ size = 'md', mono = false, variant = 'field', ic
                     mono && 'font-mono text-code'
                 )}
             />
-        </Autocomplete.InputGroup>
+        </div>
     );
 }
 
 export type ComboboxPopupProps = PartProps<'div'> & PopupPlacement;
 
-export function ComboboxPopup({ side = 'bottom', align = 'start', sideOffset = 6, className, ref, ...props }: ComboboxPopupProps) {
+export function ComboboxPopup({ side = 'bottom', align = 'start', sideOffset = 6, className, render, ...props }: ComboboxPopupProps) {
     const [placement, popupProps] = splitPlacement(props);
-    const [popup, setPopup] = useState<HTMLDivElement | null>(null);
-    const scrollbars = useOverlayScrollbars(popup);
+    const { anchor } = useContext(AnchorContext);
 
     return (
-        <Autocomplete.Portal>
-            <Autocomplete.Positioner className="popup-positioner" render={renderPositioner} {...placement} side={side} align={align} sideOffset={sideOffset}>
-                <Autocomplete.Popup ref={mergeRefs(setPopup, ref)} className={withClass('menu-popup min-w-(--anchor-width)', className)} {...popupProps} />
-                {scrollbars}
-            </Autocomplete.Positioner>
-        </Autocomplete.Portal>
+        <AutocompleteContent
+            {...placementOf({ ...placement, anchor: placement.anchor ?? anchor, side, align, sideOffset })}
+            container={popupContainer()}
+            className={withClass('menu-popup min-w-(--anchor-width)', className)}
+            render={(engineProps, state) => <PopupSurface {...engineProps} open={state.open} tag="div" callerRender={render} state={state} layer scrollbars />}
+            {...popupProps}
+        />
     );
 }
 
@@ -128,10 +216,26 @@ export type ComboboxListProps = Omit<PartProps<'div'>, 'children'> & {
     children?: ReactNode | ((item: any, index: number) => ReactNode);
 };
 
-export function ComboboxList(props: ComboboxListProps) {
-    const { t } = useTranslation('ui');
+/* Each item, or group, the field still shows, drawn by the caller's function. */
+export function SuggestionRows({ children }: { children: ComboboxListProps['children'] }): ReactNode {
+    const { filtered } = useSuggestions();
 
-    return <Autocomplete.List aria-label={t('combobox.suggestions')} {...props} />;
+    if (typeof children !== 'function') {
+        return children;
+    }
+
+    return filtered.map((entry, index) => children(entry, index));
+}
+
+export function ComboboxList({ ref, children, ...props }: ComboboxListProps) {
+    const { t } = useTranslation('ui');
+    const { list } = useSuggestions();
+
+    return (
+        <AutocompleteList ref={mergeRefs(ref, list)} aria-label={t('combobox.suggestions')} {...props}>
+            <SuggestionRows>{children}</SuggestionRows>
+        </AutocompleteList>
+    );
 }
 
 export type ComboboxItemProps = PartProps<'div'> & {
@@ -157,20 +261,58 @@ export type ComboboxItemProps = PartProps<'div'> & {
     unstyled?: boolean;
 };
 
-/* Base UI clicks the row for Enter, so a modifier held with Enter is read in the field's `onKeyDown` instead. */
-export function ComboboxItem({ icon, hint, description, trailing, shortcut, unstyled = false, className, children, ...props }: ComboboxItemProps) {
+/* Enter clicks the row, so a modifier held with Enter is read in the field's `onKeyDown` instead. */
+export function ComboboxItem({
+    value,
+    icon,
+    hint,
+    description,
+    trailing,
+    shortcut,
+    unstyled = false,
+    className,
+    children,
+    onMouseDown,
+    onPointerMove,
+    ...props
+}: ComboboxItemProps) {
+    const { engine, labelOf, highlightItemOnHover } = useSuggestions();
+    // Both engines take the same props for a row.
+    const Item = (engine === 'command' ? CommandItem : AutocompleteItem) as typeof AutocompleteItem;
+
+    const key = suggestionKey(value);
+
+    const rowProps = {
+        value: key,
+        label: labelOf(value) || undefined,
+        [SUGGESTION_KEY]: key,
+        // A press on a row keeps the caret in the field.
+        onMouseDown: (event: MouseEvent<HTMLDivElement>) => {
+            onMouseDown?.(event);
+            event.preventDefault();
+        },
+        onPointerMove: (event: PointerEvent<HTMLDivElement>) => {
+            onPointerMove?.(event);
+
+            if (!highlightItemOnHover) {
+                skipBuiltInHandler(event);
+            }
+        },
+        ...props
+    };
+
     if (unstyled) {
         return (
-            <Autocomplete.Item className={className} {...props}>
+            <Item className={className} {...rowProps}>
                 {children}
-            </Autocomplete.Item>
+            </Item>
         );
     }
 
     const label = <span className="min-w-0 truncate">{children}</span>;
 
     return (
-        <Autocomplete.Item className={withClass(clsx('menu-item', description !== undefined && 'items-start'), className)} {...props}>
+        <Item className={withClass(clsx('menu-item', description !== undefined && 'items-start'), className)} {...rowProps}>
             {icon !== undefined && <span className="flex h-lh shrink-0 items-center text-text-faint">{icon}</span>}
             {description === undefined ? (
                 label
@@ -187,7 +329,7 @@ export function ComboboxItem({ icon, hint, description, trailing, shortcut, unst
                     {shortcut !== undefined && <Kbd shortcut={shortcut} />}
                 </span>
             )}
-        </Autocomplete.Item>
+        </Item>
     );
 }
 
@@ -196,12 +338,24 @@ export type ComboboxGroupProps = PartProps<'div'> & {
     items?: readonly unknown[];
 };
 
-export function ComboboxGroup(props: ComboboxGroupProps) {
-    return <Autocomplete.Group {...props} />;
+/* A group is named by its `Combobox.GroupLabel`. */
+const GroupLabelIdContext = createContext<string | undefined>(undefined);
+
+export function ComboboxGroup({ items = [], render, ref, children, ...props }: ComboboxGroupProps) {
+    const labelId = useId();
+    const group = useRender({ render, ref, defaultTagName: 'div', props: { role: 'group', 'aria-labelledby': labelId, ...props, children } });
+
+    return (
+        <GroupItemsContext value={items}>
+            <GroupLabelIdContext value={labelId}>{group}</GroupLabelIdContext>
+        </GroupItemsContext>
+    );
 }
 
-export function ComboboxGroupLabel({ className, ...props }: PartProps<'div'>) {
-    return <Autocomplete.GroupLabel className={withClass(MENU_LABEL, className)} {...props} />;
+export function ComboboxGroupLabel({ className, render, ref, ...props }: PartProps<'div'>) {
+    const id = useContext(GroupLabelIdContext);
+
+    return useRender({ render, ref, defaultTagName: 'div', props: { id, ...props, className: withClass(MENU_LABEL, className) } });
 }
 
 export interface ComboboxCollectionProps {
@@ -209,16 +363,30 @@ export interface ComboboxCollectionProps {
 }
 
 /* Draws a row for each item of the group around it that the field still shows. */
-export function ComboboxCollection(props: ComboboxCollectionProps) {
-    return <Autocomplete.Collection {...props} />;
+export function ComboboxCollection({ children }: ComboboxCollectionProps) {
+    const items = useContext(GroupItemsContext);
+
+    return items.map((item, index) => children(item, index));
 }
 
 /* Its children show only while the list has no rows. Needs `items` on the root. */
-export function ComboboxEmpty({ className, ...props }: PartProps<'div'>) {
-    return <Autocomplete.Empty className={withClass(LIST_NOTE, className)} {...props} />;
+export function ComboboxEmpty({ className, render, ref, children, ...props }: PartProps<'div'>) {
+    const { empty } = useSuggestions();
+
+    return useRender({
+        render,
+        ref,
+        defaultTagName: 'div',
+        props: { role: 'status', 'aria-live': 'polite', ...props, className: withClass(LIST_NOTE, className), children: empty ? children : null }
+    });
 }
 
 /* Read out as it changes. It stays mounted; only its children come and go. */
-export function ComboboxStatus({ className, ...props }: PartProps<'div'>) {
-    return <Autocomplete.Status className={withClass(LIST_NOTE, className)} {...props} />;
+export function ComboboxStatus({ className, render, ref, ...props }: PartProps<'div'>) {
+    return useRender({
+        render,
+        ref,
+        defaultTagName: 'div',
+        props: { role: 'status', 'aria-live': 'polite', ...props, className: withClass(LIST_NOTE, className) }
+    });
 }

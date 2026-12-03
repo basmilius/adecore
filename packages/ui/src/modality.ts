@@ -13,7 +13,7 @@ const set = (modality: Modality): void => {
 };
 
 /* Which device the app was last driven with, as `data-modality` on the root. `:focus-visible` alone
-   cannot tell: focus a script moves (Base UI's hovered menu item) keeps matching it once a single
+   cannot tell: focus a script moves (a menu's hovered item) keeps matching it once a single
    keystroke anywhere, a terminal included, raised the browser's keyboard flag. `UIProvider` starts
    it; a second call does nothing. */
 export function startInputModality(): void {

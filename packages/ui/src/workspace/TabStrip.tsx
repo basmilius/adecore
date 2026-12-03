@@ -1,4 +1,3 @@
-import { useRender } from '@base-ui/react/use-render';
 import clsx from 'clsx';
 import { Pin, X } from 'lucide-react';
 import {
@@ -16,6 +15,7 @@ import {
     type WheelEvent
 } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useRender } from '../engine.ts';
 import { Icon } from '../Icon.tsx';
 import { IconButton, type IconButtonProps } from '../IconButton.tsx';
 import type { PartProps } from '../part-props.ts';

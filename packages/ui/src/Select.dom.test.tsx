@@ -94,6 +94,13 @@ describe('a select whose rows carry an action', () => {
         expect(tried).toEqual([]);
     });
 
+    test('a list of a few options has no search field', async () => {
+        await open(false);
+
+        expect(document.querySelector('[role="option"]')).not.toBeNull();
+        expect(document.querySelector('label input')).toBeNull();
+    });
+
     test('a row that stands apart has a line under it, and only that row', async () => {
         await open(false);
 
@@ -101,5 +108,35 @@ describe('a select whose rows carry an action', () => {
 
         expect(separators).toHaveLength(1);
         expect(separators[0]!.previousElementSibling?.textContent).toBe('none');
+    });
+});
+
+describe('a select that searches from a number of options on', () => {
+    const groups = [
+        { label: 'A', items: ['One', 'Two'].map((label) => ({ value: label.toLowerCase(), label })) },
+        { label: 'B', items: [{ value: 'three', label: 'Three' }] }
+    ];
+
+    test.each([
+        [4, false],
+        [3, true]
+    ])('counts the options of every group against %s', async (searchable, searches) => {
+        const container = document.createElement('div');
+        document.body.append(container);
+        const root = createRoot(container);
+
+        await act(async () =>
+            root.render(
+                <UIProvider i18n={i18n}>
+                    <Select label="Number" value="two" onValueChange={() => {}} items={groups} searchable={searchable} />
+                </UIProvider>
+            )
+        );
+
+        await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Number"]')!.click());
+        expect(document.querySelector('[role="option"]')).not.toBeNull();
+        expect(document.querySelector('label input') !== null).toBe(searches);
+        await act(async () => root.unmount());
+        container.remove();
     });
 });

@@ -1,6 +1,6 @@
-import { useRender } from '@base-ui/react/use-render';
 import clsx from 'clsx';
 import { useId, type ReactNode, type Ref } from 'react';
+import { useRender } from './engine.ts';
 import { FieldContext } from './field-context.ts';
 import type { PartProps } from './part-props.ts';
 import { SectionLabel } from './SectionLabel.tsx';

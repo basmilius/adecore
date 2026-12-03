@@ -193,7 +193,23 @@ function withEditorGlobals(page: ReturnType<typeof createPage>): () => void {
         'getComputedStyle',
         'requestAnimationFrame',
         'cancelAnimationFrame',
-        'MutationObserver'
+        'MutationObserver',
+        // The parts test an element's kind, such as a slot or a fieldset, against the page's classes.
+        ...[
+            'HTMLSlotElement',
+            'HTMLFieldSetElement',
+            'HTMLInputElement',
+            'HTMLTextAreaElement',
+            'HTMLButtonElement',
+            'HTMLAnchorElement',
+            'HTMLSelectElement',
+            'HTMLFormElement',
+            'HTMLLabelElement',
+            'HTMLIFrameElement',
+            'HTMLDialogElement',
+            'ShadowRoot',
+            'DocumentFragment'
+        ].filter((name) => window[name] !== undefined)
     ];
 
     const names = [...fromPage, 'IS_REACT_ACT_ENVIRONMENT'];

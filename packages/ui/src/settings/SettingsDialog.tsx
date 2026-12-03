@@ -1,4 +1,3 @@
-import { Tabs } from '@base-ui/react/tabs';
 import clsx from 'clsx';
 import { Search, X, type LucideIcon } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ComponentProps, type ComponentType, type ReactNode, type Ref } from 'react';
@@ -12,6 +11,7 @@ import { Input } from '../Input.tsx';
 import { LazyBoundary } from '../LazyBoundary.tsx';
 import { ScrollArea } from '../ScrollArea.tsx';
 import { Select } from '../Select.tsx';
+import { TabsFrame, TabsList, TabsPanel, TabsTab } from '../tabs/parts.tsx';
 import { SettingsTabSlotContext } from './tab-slot.ts';
 import { SettingsTargetContext } from './target.ts';
 
@@ -100,10 +100,10 @@ const NAV_ITEM =
 
 function NavTab({ section }: { section: SettingsSectionEntry }) {
     return (
-        <Tabs.Tab value={section.id} className={NAV_ITEM}>
+        <TabsTab unstyled value={section.id} className={NAV_ITEM}>
             <Icon icon={section.icon} size={16} className="shrink-0 text-text-faint" />
             <span className="truncate">{section.label}</span>
-        </Tabs.Tab>
+        </TabsTab>
     );
 }
 
@@ -136,7 +136,7 @@ function SettingsNav({ groups, footer, account }: Pick<SettingsDialogProps, 'gro
     }, []);
 
     return (
-        <Tabs.List aria-label={t('settings.sections')} activateOnFocus className="flex min-h-0 grow flex-col">
+        <TabsList unstyled aria-label={t('settings.sections')} activateOnFocus className="flex min-h-0 grow flex-col">
             <ScrollArea viewportRef={list} viewportClassName="scroll-fade-y flex flex-col gap-3.5">
                 {groups.map((group) => (
                     <div key={group.sections[0]!.id} className="flex flex-col gap-0.5">
@@ -155,7 +155,7 @@ function SettingsNav({ groups, footer, account }: Pick<SettingsDialogProps, 'gro
                     {account && <div className="-mx-3 -mb-1 border-t border-border px-3 pt-3">{account.tab}</div>}
                 </div>
             )}
-        </Tabs.List>
+        </TabsList>
     );
 }
 
@@ -316,7 +316,7 @@ export function SettingsDialog({
                 sections instead of the column where even that leaves the panes too little room. The
                 height keeps the whole navigation in view where the screen allows it. */}
             <DialogPopup ref={ref} className={clsx('flex h-[min(840px,calc(100dvh-64px))] w-[1200px]', className)}>
-                <Tabs.Root
+                <TabsFrame
                     value={meta.id}
                     onValueChange={(value) => onNavigate({ section: value as string })}
                     orientation="vertical"
@@ -374,7 +374,7 @@ export function SettingsDialog({
                                 const Hero = entry.split ? undefined : entry.hero;
 
                                 return (
-                                    <Tabs.Panel
+                                    <TabsPanel
                                         key={entry.id}
                                         value={entry.id}
                                         keepMounted={false}
@@ -405,12 +405,12 @@ export function SettingsDialog({
                                                 </LazyBoundary>
                                             </SettingsTabSlotContext>
                                         </ErrorBoundary>
-                                    </Tabs.Panel>
+                                    </TabsPanel>
                                 );
                             })}
                         </SettingsTargetContext>
                     </div>
-                </Tabs.Root>
+                </TabsFrame>
                 <DialogDescription className="sr-only">{meta.description}</DialogDescription>
             </DialogPopup>
         </DialogRoot>

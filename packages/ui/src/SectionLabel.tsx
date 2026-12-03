@@ -1,5 +1,5 @@
-import { useRender } from '@base-ui/react/use-render';
 import clsx from 'clsx';
+import { useRender } from './engine.ts';
 import type { PartProps } from './part-props.ts';
 
 /* A label takes the line height of the row it sits in, which is why the size carries `/[inherit]`. */

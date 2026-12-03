@@ -63,15 +63,12 @@ describe('a slider under the keyboard', () => {
     const press = async (input: HTMLInputElement, key: string): Promise<void> => {
         await act(async () => {
             input.focus();
-            const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
-            // Base UI 1.0.0-rc.0 reads the global `window.event` while it sets a value; Chromium has one, happy-dom none.
-            Object.assign(globalThis, { event });
+            input.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+        });
 
-            try {
-                input.dispatchEvent(event);
-            } finally {
-                Reflect.deleteProperty(globalThis, 'event');
-            }
+        // The value commits as the key comes up, once the change rendered.
+        await act(async () => {
+            input.dispatchEvent(new KeyboardEvent('keyup', { key, bubbles: true, cancelable: true }));
         });
     };
 

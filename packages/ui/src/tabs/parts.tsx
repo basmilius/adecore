@@ -1,10 +1,10 @@
-import { Tabs as BaseTabs } from '@base-ui/react/tabs';
-import { useRender } from '@base-ui/react/use-render';
+import { Tabs as EngineTabs, TabsList as EngineTabsList, TabsPanel as EngineTabsPanel, TabsTab as EngineTabsTab } from '@ui-sdk/react/tabs';
 import clsx from 'clsx';
 import { ChevronDown, X } from 'lucide-react';
 import { Children, createContext, isValidElement, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { withClass } from '../class-name.ts';
+import { flag, useRender, renderWith, useEngineStyles } from '../engine.ts';
 import { formatNumber } from '../format/number.ts';
 import { Icon } from '../Icon.tsx';
 import { IconButton } from '../IconButton.tsx';
@@ -18,9 +18,17 @@ export type TabsValue = string | number | null;
 interface Selection {
     value: TabsValue;
     select(value: TabsValue): void;
+
+    /* The list says whether the arrow keys pick a tab; the engine reads it on the root. */
+    setActivateOnFocus(activate: boolean): void;
 }
 
-const SelectionContext = createContext<Selection>({ value: null, select: () => {} });
+const SelectionContext = createContext<Selection>({ value: null, select: () => {}, setActivateOnFocus: () => {} });
+
+/* The engine's tabs hold text; JSON keeps a number apart from the string of its digits, and `null` apart from both. */
+const keyOf = (value: TabsValue): string => JSON.stringify(value);
+
+const valueOf = (key: string | null): TabsValue => (key === null ? null : (JSON.parse(key) as TabsValue));
 
 /* Whether a part is drawn in the menu of tabs that do not fit, where a count goes to the end of its row. */
 const InMenuContext = createContext(false);
@@ -54,8 +62,20 @@ export type TabsRootProps<Value extends TabsValue = TabsValue> = Omit<PartProps<
 };
 
 /* Holds the picked tab itself, uncontrolled or not, so a tab picked from the menu of the strip changes it too. */
-export function TabsRoot<Value extends TabsValue = TabsValue>({ value, defaultValue, onValueChange, ...props }: TabsRootProps<Value>) {
+export function TabsRoot<Value extends TabsValue = TabsValue>(props: TabsRootProps<Value>) {
+    return <TabsFrame {...props} />;
+}
+
+/* The root with an axis, for the library's own tabs that run down a column. */
+export function TabsFrame<Value extends TabsValue = TabsValue>({
+    value,
+    defaultValue,
+    onValueChange,
+    orientation = 'horizontal',
+    ...props
+}: TabsRootProps<Value> & { orientation?: 'horizontal' | 'vertical' }) {
     const [own, setOwn] = useState<TabsValue>(defaultValue ?? 0);
+    const [activateOnFocus, setActivateOnFocus] = useState(false);
     const controlled = value !== undefined;
     const current = controlled ? value : own;
     // The latest handler without a new context for every render of a parent that writes it inline.
@@ -64,6 +84,8 @@ export function TabsRoot<Value extends TabsValue = TabsValue>({ value, defaultVa
     useLayoutEffect(() => {
         latest.current = onValueChange;
     });
+
+    useEngineStyles();
 
     const select = (next: TabsValue): void => {
         if (!controlled) {
@@ -74,13 +96,28 @@ export function TabsRoot<Value extends TabsValue = TabsValue>({ value, defaultVa
         latest.current?.(next as Value);
     };
 
-    const selection = { value: current, select };
+    const selection = { value: current, select, setActivateOnFocus };
 
     return (
         <SelectionContext value={selection}>
-            <BaseTabs.Root value={current} onValueChange={(next) => selection.select(next)} {...props} />
+            <EngineTabs
+                value={keyOf(current)}
+                onValueChange={(next) => selection.select(valueOf(next))}
+                activation={activateOnFocus ? 'automatic' : 'manual'}
+                orientation={orientation}
+                {...props}
+            />
         </SelectionContext>
     );
+}
+
+/* Tells the root whether the arrow keys pick a tab as they reach it. */
+function useActivateOnFocus(activateOnFocus: boolean): void {
+    const { setActivateOnFocus } = useContext(SelectionContext);
+
+    useLayoutEffect(() => {
+        setActivateOnFocus(activateOnFocus);
+    }, [activateOnFocus, setActivateOnFocus]);
 }
 
 export type TabsListProps = PartProps<'div'> & {
@@ -115,9 +152,11 @@ export type TabsListProps = PartProps<'div'> & {
 const sameIndices = (left: readonly number[] | null, right: readonly number[]): boolean =>
     left !== null && left.length === right.length && left.every((index, at) => index === right[at]);
 
-export function TabsList({ unstyled = false, start, end, after, variant, overflow, ...props }: TabsListProps) {
+export function TabsList({ unstyled = false, activateOnFocus = false, start, end, after, variant, overflow, ...props }: TabsListProps) {
+    useActivateOnFocus(activateOnFocus);
+
     if (unstyled) {
-        return <BaseTabs.List {...props} />;
+        return <EngineTabsList {...props} />;
     }
 
     return <TabsStrip start={start} end={end} after={after} variant={variant} overflow={overflow} {...props} />;
@@ -127,7 +166,16 @@ export function TabsList({ unstyled = false, start, end, after, variant, overflo
  * Every tab is measured in a row nobody sees, so the strip knows what fits before it draws. The tabs
  * are the direct children, since the menu repeats what a tab holds.
  */
-function TabsStrip({ className, children, start, end, after, variant = 'line', overflow = 'menu', ...props }: Omit<TabsListProps, 'unstyled'>) {
+function TabsStrip({
+    className,
+    children,
+    start,
+    end,
+    after,
+    variant = 'line',
+    overflow = 'menu',
+    ...props
+}: Omit<TabsListProps, 'unstyled' | 'activateOnFocus'>) {
     const style = STYLES[variant];
     const { t } = useTranslation('ui');
     const { value, select } = useContext(SelectionContext);
@@ -269,7 +317,7 @@ function TabsStrip({ className, children, start, end, after, variant = 'line', o
                         {start}
                     </div>
                 )}
-                <BaseTabs.List
+                <EngineTabsList
                     ref={list}
                     className={clsx('flex min-w-0', style.list, scrolls && 'tabs-scroll scroll-fade-x')}
                     data-fade-start={scrolls && edges.start ? '' : undefined}
@@ -277,7 +325,7 @@ function TabsStrip({ className, children, start, end, after, variant = 'line', o
                     {...props}
                 >
                     {visible}
-                </BaseTabs.List>
+                </EngineTabsList>
                 {hidden.length > 0 && (
                     <MenuRoot>
                         <MenuTrigger className={style.more}>{more}</MenuTrigger>
@@ -335,23 +383,36 @@ export type TabsTabProps = TabProps & {
 };
 
 /* The close button stays out of the tab order, so a closable tab is still one stop; the keys close it from the tab itself. */
-export function TabsTab({ className, onClose, pinned = false, unstyled = false, children, ...props }: TabsTabProps) {
+interface EngineTabState {
+    readonly selected: boolean;
+}
+
+/* `data-active` on the picked tab. */
+const tabRender = (tag: string, render: TabProps['render']) => renderWith<EngineTabState>(tag, render, (state) => ({ 'data-active': flag(state.selected) }));
+
+export function TabsTab({ value, className, onClose, pinned = false, unstyled = false, render, children, ...props }: TabsTabProps) {
     const { t } = useTranslation('ui');
     const tab = STYLES[useContext(VariantContext)].tab;
 
     if (unstyled) {
         return (
-            <BaseTabs.Tab className={className} {...props}>
+            <EngineTabsTab value={keyOf(value)} className={className} render={tabRender('button', render)} {...props}>
                 {children}
-            </BaseTabs.Tab>
+            </EngineTabsTab>
         );
     }
 
     if (pinned || onClose === undefined) {
         return (
-            <BaseTabs.Tab className={withClass(tab, className)} data-pinned={pinned ? '' : undefined} {...props}>
+            <EngineTabsTab
+                value={keyOf(value)}
+                className={withClass(tab, className)}
+                data-pinned={pinned ? '' : undefined}
+                render={tabRender('button', render)}
+                {...props}
+            >
                 {children}
-            </BaseTabs.Tab>
+            </EngineTabsTab>
         );
     }
 
@@ -384,14 +445,15 @@ export function TabsTab({ className, onClose, pinned = false, unstyled = false, 
         }
     };
 
+    // A `div`, since a button cannot hold the close button.
     return (
-        <BaseTabs.Tab
-            nativeButton={false}
-            render={<div />}
+        <EngineTabsTab
+            value={keyOf(value)}
             className={withClass(tab, className)}
             onKeyDown={handleKeyDown}
             onMouseDown={handleMouseDown}
             onAuxClick={handleAuxClick}
+            render={tabRender('div', render)}
             {...rest}
         >
             {children}
@@ -405,7 +467,7 @@ export function TabsTab({ className, onClose, pinned = false, unstyled = false, 
                     onClose();
                 }}
             />
-        </BaseTabs.Tab>
+        </EngineTabsTab>
     );
 }
 
@@ -416,8 +478,15 @@ export type TabsPanelProps = PartProps<'div'> & {
     keepMounted?: boolean;
 };
 
-export function TabsPanel(props: TabsPanelProps) {
-    return <BaseTabs.Panel {...props} />;
+/* `data-hidden` while another tab is picked. */
+export function TabsPanel({ value, render, ...props }: TabsPanelProps) {
+    return (
+        <EngineTabsPanel
+            value={keyOf(value)}
+            render={renderWith<EngineTabState>('div', render, (state) => ({ 'data-hidden': flag(!state.selected) }))}
+            {...props}
+        />
+    );
 }
 
 export type TabsCountProps = Omit<PartProps<'span'>, 'children'> & {

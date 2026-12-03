@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { isApplePlatform } from './platform.ts';
+import { AboveLayers } from './popup-surface.tsx';
 import { ModifierHold, placeHint, shortcutHintTargets } from './shortcut-hints.ts';
 import { formatShortcut } from './shortcut.ts';
 
@@ -123,17 +124,19 @@ export function ShortcutHints() {
     }
 
     return createPortal(
-        <div aria-hidden className="pointer-events-none fixed inset-0 z-(--z-shortcut-hints)">
-            {hints.map((hint) => (
-                <kbd
-                    key={hint.id}
-                    className="absolute rounded-md bg-text px-1.5 font-sans text-xs/tight font-medium whitespace-nowrap text-surface shadow-float"
-                    style={hint.style}
-                >
-                    {hint.text}
-                </kbd>
-            ))}
-        </div>,
+        <AboveLayers>
+            <div aria-hidden className="pointer-events-none fixed inset-0 z-(--z-shortcut-hints)">
+                {hints.map((hint) => (
+                    <kbd
+                        key={hint.id}
+                        className="absolute rounded-md bg-text px-1.5 font-sans text-xs/tight font-medium whitespace-nowrap text-surface shadow-float"
+                        style={hint.style}
+                    >
+                        {hint.text}
+                    </kbd>
+                ))}
+            </div>
+        </AboveLayers>,
         document.body
     );
 }

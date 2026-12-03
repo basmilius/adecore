@@ -1,4 +1,3 @@
-import { useRender } from '@base-ui/react/use-render';
 import clsx from 'clsx';
 import { ArrowDown, ArrowUp, ChevronsUpDown } from 'lucide-react';
 import {
@@ -14,6 +13,7 @@ import {
     type Ref
 } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useRender } from '../engine.ts';
 import { Icon } from '../Icon.tsx';
 import type { PartProps } from '../part-props.ts';
 import { ScrollArea } from '../ScrollArea.tsx';

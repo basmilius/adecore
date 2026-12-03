@@ -7,6 +7,7 @@ import { Button } from './Button.tsx';
 import { Icon } from './Icon.tsx';
 import { IconButton } from './IconButton.tsx';
 import { Kbd } from './Kbd.tsx';
+import { AboveLayers } from './popup-surface.tsx';
 import { Spinner } from './Spinner.tsx';
 import { Surface } from './Surface.tsx';
 import { elapsedOf, type Toast, type ToastAction, type ToastDeadline, type ToastStoreHook } from './toast-store.ts';
@@ -159,23 +160,25 @@ export function Toasts<T extends Toast>({ store, footer, className, ref }: Toast
 
     // Stays mounted with nothing in it: a screen reader skips what a live region says the moment it is inserted.
     return (
-        <div
-            ref={ref}
-            className={clsx('fixed right-4 bottom-4 z-(--z-popup) flex w-90 max-w-[calc(100vw-32px)] flex-col gap-2', className)}
-            role="status"
-            aria-live="polite"
-            onPointerEnter={() => store.getState().hold()}
-            onPointerLeave={() => store.getState().release()}
-            onFocus={() => store.getState().hold()}
-            onBlur={(event) => {
-                if (!event.currentTarget.contains(event.relatedTarget)) {
-                    store.getState().release();
-                }
-            }}
-        >
-            {toasts.map((toast) => (
-                <ToastCard key={toast.id} toast={toast} footer={footer} onDismiss={() => store.getState().dismiss(toast.id)} />
-            ))}
-        </div>
+        <AboveLayers>
+            <div
+                ref={ref}
+                className={clsx('fixed right-4 bottom-4 z-(--z-popup) flex w-90 max-w-[calc(100vw-32px)] flex-col gap-2', className)}
+                role="status"
+                aria-live="polite"
+                onPointerEnter={() => store.getState().hold()}
+                onPointerLeave={() => store.getState().release()}
+                onFocus={() => store.getState().hold()}
+                onBlur={(event) => {
+                    if (!event.currentTarget.contains(event.relatedTarget)) {
+                        store.getState().release();
+                    }
+                }}
+            >
+                {toasts.map((toast) => (
+                    <ToastCard key={toast.id} toast={toast} footer={footer} onDismiss={() => store.getState().dismiss(toast.id)} />
+                ))}
+            </div>
+        </AboveLayers>
     );
 }

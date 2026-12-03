@@ -1,9 +1,9 @@
-import { Collapsible } from '@base-ui/react/collapsible';
-import { useRender } from '@base-ui/react/use-render';
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from '@ui-sdk/react/collapsible';
 import clsx from 'clsx';
 import { ChevronDown, ChevronRight, type LucideIcon } from 'lucide-react';
 import { use, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useRender, useEngineStyles } from '../engine.ts';
 import { Icon } from '../Icon.tsx';
 import { IconButton } from '../IconButton.tsx';
 import type { PartProps } from '../part-props.ts';
@@ -47,6 +47,8 @@ export function CardRoot({
     const [ownOpen, setOwnOpen] = useState(defaultOpen);
     const open = !collapsible || (openProp ?? ownOpen);
 
+    useEngineStyles();
+
     const card: CardContextValue = {
         titleId,
         collapsible,
@@ -85,7 +87,7 @@ export function CardRoot({
         return element;
     }
 
-    return <Collapsible.Root open={open} onOpenChange={changeOpen} render={element} />;
+    return <Collapsible open={open} onOpenChange={changeOpen} render={element} />;
 }
 
 export type CardHeaderProps = Omit<PartProps<'header'>, 'title'> & {
@@ -110,7 +112,7 @@ export function CardHeader({ title, icon, toggle = 'end', render, className, ref
     const labelled = titled && card.labelledByTitle;
 
     const toggleButton = collapsible && (
-        <Collapsible.Trigger
+        <CollapsibleTrigger
             id={triggerId}
             aria-labelledby={titled ? `${triggerId} ${card.titleId}` : undefined}
             render={<IconButton icon={open ? ChevronDown : ChevronRight} label={open ? t('card.collapse') : t('card.expand')} size="sm" />}
@@ -188,7 +190,7 @@ export function CardBody({ flush = false, render, className, ref, ...props }: Ca
         return element;
     }
 
-    return <Collapsible.Panel render={element} />;
+    return <CollapsiblePanel render={element} />;
 }
 
 export type CardFooterProps = PartProps<'footer'>;

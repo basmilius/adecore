@@ -49,7 +49,7 @@ export function RowFrame<T extends string>({ item, children }: { item: SelectIte
     );
 }
 
-/* The check, icon and text of a row; `text` is the element that carries the label, which Base UI wants to know. */
+/* The check, icon and text of a row; `text` is the element that carries the label. */
 export function RowContent<T extends string>({ item, picked, text }: { item: SelectItem<T>; picked: boolean; text: ReactNode }) {
     return (
         <>
