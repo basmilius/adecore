@@ -19,7 +19,9 @@ const cases: [string, string, DesignOptions, string][] = [
     ['wrong namespace', "useTranslation('ui')", { namespace: 'database' }, 'words are read'],
     ['legacy ref', 'forwardRef(Component)', {}, 'a component takes its ref'],
     ['part from Base UI', "import { Tabs } from '@base-ui/react/tabs';", {}, 'a part of the library'],
-    ['type from Base UI', "export type { MenuRootProps } from '@base-ui/react';", {}, 'a part of the library']
+    ['type from Base UI', "export type { MenuRootProps } from '@base-ui/react';", {}, 'a part of the library'],
+    ['part from UI SDK', "import { Tabs } from '@ui-sdk/react/tabs';", {}, 'a part of the library'],
+    ['behavior from UI SDK', "export { createPopup } from '@ui-sdk/core';", {}, 'a part of the library']
 ];
 
 test.each(cases)('rejects %s', (_name, text, options, rule) => {
@@ -79,6 +81,15 @@ test('lets only the library’s own parts import Base UI', () => {
         'menu/parts.tsx:2: @base-ui/react/tabs'
     ]);
     expect(designProblemsIn(sources, { rules: ['baseUiImport'], allowBaseUi: true })).toEqual([]);
+});
+
+test('lets only the library’s own parts import UI SDK', () => {
+    const sources = [{ path: 'menu/parts.tsx', text: "import { Menu } from '@ui-sdk/react/menu';\nconst load = () => import('@ui-sdk/core');" }];
+    expect(designProblemsIn(sources, { rules: ['uiSdkImport'] }).map((problem) => problem.location)).toEqual([
+        'menu/parts.tsx:1: @ui-sdk/react/menu',
+        'menu/parts.tsx:2: @ui-sdk/core'
+    ]);
+    expect(designProblemsIn(sources, { rules: ['uiSdkImport'], allowUiSdk: true })).toEqual([]);
 });
 
 test('lets a file outside the formatter folder use Intl when named for it', () => {

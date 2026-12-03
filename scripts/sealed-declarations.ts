@@ -6,7 +6,7 @@ import { join } from 'node:path';
  * The libraries a package uses inside but keeps out of its public API, so it can swap one for another without
  * its callers changing. A declaration that names one hands a caller its types.
  */
-const SEALED = ['@base-ui/'];
+const SEALED = ['@base-ui/', '@ui-sdk/'];
 
 /* Every declaration file under `dist` that names a sealed library, with the first line that does. */
 export async function unsealedDeclarations(dist: string): Promise<string[]> {

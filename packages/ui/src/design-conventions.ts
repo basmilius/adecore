@@ -22,7 +22,8 @@ export const DESIGN_RULES = [
     'fractionalPixel',
     'namespace',
     'forwardRef',
-    'baseUiImport'
+    'baseUiImport',
+    'uiSdkImport'
 ] as const;
 
 export type DesignRule = (typeof DESIGN_RULES)[number];
@@ -43,8 +44,11 @@ export interface DesignOptions {
     namespaceExempt?: readonly string[];
     colorExempt?: readonly string[];
     theme?: string;
-    /* The folder builds the parts of the library, which use Base UI inside. */
+    /* Turns `baseUiImport` off, for a folder that still uses Base UI on purpose. */
     allowBaseUi?: boolean;
+
+    /* The folder builds the parts of the library, which use UI SDK inside. */
+    allowUiSdk?: boolean;
 }
 
 export interface DesignProblem {
@@ -213,6 +217,27 @@ export function designProblemsIn(files: readonly DesignSource[], options: Design
 
     const jsxElements = (path: string, text: string): JSXElement[] =>
         nodesIn(programOf(path, text)).filter((node): node is JSXElement => node.type === 'JSXElement');
+
+    // Every import, re-export and dynamic import of a module under `prefix`, by file and line.
+    const importsFrom = (prefix: string): string[] =>
+        sources().flatMap(({ path, text }) => {
+            const found: string[] = [];
+
+            const check = (source: { value: unknown; start: number } | null | undefined): void => {
+                if (typeof source?.value === 'string' && source.value.startsWith(prefix)) {
+                    found.push(`${path}:${lineOf(text, source.start)}: ${source.value}`);
+                }
+            };
+
+            new Visitor({
+                ImportDeclaration: (node) => check(node.source),
+                ExportNamedDeclaration: (node) => check(node.source),
+                ExportAllDeclaration: (node) => check(node.source),
+                ImportExpression: (node) => check(node.source.type === 'Literal' ? node.source : null)
+            }).visit(programOf(path, text));
+
+            return found;
+        });
 
     const tsx = () => pageSources().filter(({ path }) => path.endsWith('.tsx'));
     const checks: [DesignRule, string, () => string[]][] = [
@@ -459,31 +484,13 @@ export function designProblemsIn(files: readonly DesignSource[], options: Design
         ],
         [
             'baseUiImport',
-            'a part of the library comes from @adecore/ui, never from Base UI under it',
-            () => {
-                if (options.allowBaseUi === true) {
-                    return [];
-                }
-
-                return sources().flatMap(({ path, text }) => {
-                    const found: string[] = [];
-
-                    const check = (source: { value: unknown; start: number } | null | undefined): void => {
-                        if (typeof source?.value === 'string' && source.value.startsWith('@base-ui/')) {
-                            found.push(`${path}:${lineOf(text, source.start)}: ${source.value}`);
-                        }
-                    };
-
-                    new Visitor({
-                        ImportDeclaration: (node) => check(node.source),
-                        ExportNamedDeclaration: (node) => check(node.source),
-                        ExportAllDeclaration: (node) => check(node.source),
-                        ImportExpression: (node) => check(node.source.type === 'Literal' ? node.source : null)
-                    }).visit(programOf(path, text));
-
-                    return found;
-                });
-            }
+            'a part of the library comes from @adecore/ui, never from Base UI',
+            () => (options.allowBaseUi === true ? [] : importsFrom('@base-ui/'))
+        ],
+        [
+            'uiSdkImport',
+            'a part of the library comes from @adecore/ui, never from UI SDK under it',
+            () => (options.allowUiSdk === true ? [] : importsFrom('@ui-sdk/'))
         ]
     ];
     const problems = checks
