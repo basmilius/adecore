@@ -18,7 +18,7 @@ Every part takes the attributes of the element it renders and [`render`](/ui/gui
 | --- | --- |
 | `Combobox.Root` | Holds the text and the list. `value`, `defaultValue` and `onValueChange(value, details)` hold the text, `items` the suggestions, `filter` how they match (`null` when you filter yourself), and `itemToStringValue` the text of an item. `open`, `defaultOpen` and `onOpenChange(open, details)` hold the list. `autoHighlight` highlights the first match, `highlightItemOnHover={false}` leaves the highlight to the keys, and `onItemHighlighted(item)` follows it. |
 | `Combobox.Input` | The field, drawn as an [`Input`](/ui/inputs/input) with `size`, `mono`, `icon` and `variant`. Inside a [`Field`](/ui/inputs/field) it takes the label and hint. |
-| `Combobox.Popup` | Portal, positioner and surface in one. It opens 6 pixels under the field, at least as wide, and takes the [placement props](/ui/guide/parts#placement). |
+| `Combobox.Popup` | The popup, over the page and lined up with the field. It opens 6 pixels under the field, at least as wide, and takes the [placement props](/ui/guide/parts#placement). |
 | `Combobox.List` | The rows. Pass a function of an item to draw the filtered `items`. Accessible name "Suggestions" (`combobox.suggestions`). |
 | `Combobox.Item` | One row, drawn as a menu row, with the `value` it stands for. Its children are the label. |
 | `Combobox.Group`, `Combobox.GroupLabel`, `Combobox.Collection` | Rows under a label. Pass `items` as `{ value, items }` groups and draw each with a `Collection`. |

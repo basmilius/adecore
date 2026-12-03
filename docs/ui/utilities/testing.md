@@ -38,7 +38,7 @@ test('a count is grouped the way the region groups one', () => {
 
 ## A linked checkout under bun test
 
-An app that links a checkout of the library (see [Getting started](/ui/guide/getting-started#working-on-a-local-checkout)) loads the checkout's React, i18next and Base UI next to its own under `bun test`. The first hook then fails with "Invalid hook call". Bun has no `resolve.dedupe` like Vite, so the library ships a preload that does the same. Put it first in `bunfig.toml`:
+An app that links a checkout of the library (see [Getting started](/ui/guide/getting-started#working-on-a-local-checkout)) loads the checkout's React, i18next and UI SDK next to its own under `bun test`. The first hook then fails with "Invalid hook call". Bun has no `resolve.dedupe` like Vite, so the library ships a preload that does the same. Put it first in `bunfig.toml`:
 
 ```toml
 [test]
@@ -47,7 +47,7 @@ preload = ["@adecore/ui/testing/dedupe", "./test-preload.ts"]
 
 It swaps the checkout's copy of these packages for the app's:
 
-- `react`, `react-dom`, `i18next`, `react-i18next` and `@base-ui/react`.
+- `react`, `react-dom`, `i18next`, `react-i18next`, `@ui-sdk/react` and `@ui-sdk/core`.
 - What a package of the checkout names in the `adecore.dedupe` field of its own `package.json`. The agent views name `@codemirror/*` and `@lezer/*`, which reject extensions made by a second copy, and `shiki`, for a highlighter the app hands them. The editor names `shiki`.
 
 It covers every package of the checkout's repository. It leaves alone a package the app has no copy of. With the library from the registry the preload does nothing.

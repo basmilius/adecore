@@ -84,7 +84,11 @@ A part runs its own handler after yours. Call `skipBuiltInHandler(event)` in you
 />
 ```
 
-A right click between the rows opens no menu then, a click on a tab that opens it elsewhere does not select it, and Cmd+Enter in a `CommandPalette.Input` does not run the row. It does nothing on an event of an element that is not a part.
+A right click between the rows opens no menu then, a click on a tab that opens it elsewhere does not select it, and Cmd+Enter in a `CommandPalette.Input` does not run the row. It leaves the browser's default alone, and does nothing on an event of an element that is not a part. Calling `event.preventDefault()` in your handler also keeps the part from acting on that event, since it reads the event as handled.
+
+## Popups
+
+Every popup, menu, dialog and tooltip opens in the browser's top layer, at the end of `<body>`, so the CSS around its trigger never reaches it and no `z-index` lifts something over it. `Toasts` and `ShortcutHints` stay above them.
 
 ## State attributes
 

@@ -14,7 +14,7 @@ import { Popover } from '@adecore/ui';
 | --- | --- |
 | `Popover.Root` | Holds the open state: `open` and `onOpenChange`, or `defaultOpen`. |
 | `Popover.Trigger` | The button that opens it. |
-| `Popover.Popup` | The portal, the positioner and the popup in one part. |
+| `Popover.Popup` | The popup, over the page and lined up with its trigger. |
 | `Popover.Title` | A heading, which names the popup for a screen reader. |
 | `Popover.Description` | A sentence that describes it. |
 | `Popover.Close` | A button that closes it. |

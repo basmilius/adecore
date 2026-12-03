@@ -142,16 +142,16 @@ Now `bg-brand`, `text-brand` and `border-brand/40` exist. `inline` makes the uti
 
 ## Rules the utilities cannot write
 
-A few classes cover what a utility cannot express: Base UI state attributes, pseudo-elements, keyframes. Use them for something that has to look like a component.
+A few classes cover what a utility cannot express: the state attributes of the parts, pseudo-elements, keyframes. Use them for something that has to look like a component.
 
 | Class | What it draws |
 | --- | --- |
 | `.icon-btn`, `.icon-btn-sm`, `.icon-btn-xs`, `.icon-btn-2xs` | The square of an icon button and its pressed and disabled states. |
 | `.field`, `.field-sm` | A text field's border, height and focus outline. |
 | `.menu-popup`, `.picker-popup`, `.menu-item` | A menu's surface and a row in it, with its highlighted and disabled states. |
-| `.cursor-row` | A row of a list the arrow keys walk that is not a Base UI menu, with `data-active="true"` on the current one. |
+| `.cursor-row` | A row of a list the arrow keys walk that is not a `Menu`, with `data-active="true"` on the current one. |
 | `.dialog-popup`, `.dialog-backdrop`, `.lightbox-frame`, `.lightbox-backdrop` | A dialog's surface and dim, and a dialog that shows only a picture. |
-| `.tooltip-positioner`, `.tooltip-popup` | A tooltip that fades in from the side of its trigger. |
+| `.tooltip-popup` | A tooltip that fades in from the side of its trigger. |
 | `.focus-ring`, `.focus-ring-within` | The keyboard focus outline on something that is not a button, or on a card around a focused field. |
 | `.scroll-fade-x`, `.scroll-fade-top` | A fade at an edge that still hides content, switched on by `data-fade-start` and `data-fade-end`. `.scroll-fade-x` takes its width from `--fade-size`. |
 | `.file-icon` | A file icon outside the tree: the hue the sprite gives its file type, or the muted text color. |

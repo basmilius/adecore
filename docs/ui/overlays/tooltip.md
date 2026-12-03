@@ -8,7 +8,7 @@ import { Tooltip } from '@adecore/ui';
 
 <Demo src="overlays/tooltip" />
 
-The child is the trigger and must take a ref. Base UI merges the tooltip's props into it.
+The child is the trigger and must take a ref. The tooltip merges its props into it.
 
 `kbd` prints a shortcut after the label, or a short phrase such as "Shift skips the cache". A real shortcut also registers with [`ShortcutHints`](/ui/display/shortcut-hints).
 
@@ -41,7 +41,7 @@ Tooltips share one delay through [`UIProvider`](/ui/utilities/ui-provider): 150 
 | `children` | `ReactElement` | | The trigger. Omit for a controlled virtual anchor. |
 | `open` | `boolean` | | Controls visibility. |
 | `onOpenChange` | `(open: boolean) => void` | | Receives dismissals and trigger changes. |
-| `anchor` | `TooltipPositioner.Props['anchor']` | | An element, ref or virtual rectangle. |
+| `anchor` | `PopupAnchor` | | An element, ref or virtual rectangle. |
 | `kbd` | `Shortcut \| string` | | Printed after the label. |
 | `side` | `TooltipSide` | `'top'` | `'top' \| 'bottom' \| 'left' \| 'right'` |
 | `sideOffset` | `number` | `6` | |

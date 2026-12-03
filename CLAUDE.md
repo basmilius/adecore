@@ -103,8 +103,8 @@ No check catches these:
 
 - The theme stays neutral: the app sets its own accent.
 - A border is an alpha over what is behind it. Every surface clips its background to the padding box (the base layer does that).
-- Every component takes `className` and `ref` (React 19, no `forwardRef`). A part that is one element takes Base UI's `render` prop through `useRender`.
-- Props follow Base UI: `value`/`onValueChange`, `checked`/`onCheckedChange`, `open`/`onOpenChange`. Variants and sizes are props, never class strings the caller passes. Nothing exports a class string.
+- Every component takes `className` and `ref` (React 19, no `forwardRef`). A part that is one element takes the library's `render` prop (`RenderProp`, `PartProps`) through `useRender` in `src/engine.ts`.
+- Props are the library's own (`part-props.ts`, `docs/ui/guide/parts.md`): `value`/`onValueChange`, `checked`/`onCheckedChange`, `open`/`onOpenChange`. The engine under the parts, UI SDK, stays out of every `.d.ts` and every app. Variants and sizes are props, never class strings the caller passes. Nothing exports a class string.
 - A component's utilities and a caller's never set the same property: Tailwind does not order two utilities by their place in `class`. A caller that needs another value gets a prop.
 - No module does work at import time (`sideEffects` lists only the CSS and the test preload). A DOM write goes in an effect; a costly value is built on first use.
 - A component reads its words through `useTranslation('ui')`, never the global `i18next`.

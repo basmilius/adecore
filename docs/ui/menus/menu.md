@@ -14,7 +14,7 @@ import { Menu } from '@adecore/ui';
 | --- | --- |
 | `Menu.Root` | Holds the open state. Takes `open`, `onOpenChange` and `defaultOpen`, or keeps the state itself. `disabled` keeps it shut, and `highlightItemOnHover={false}` leaves the highlight to the keys. |
 | `Menu.Trigger` | The button that opens the menu, usually handed to an [`IconButton`](/ui/actions/icon-button) or a [`Button`](/ui/actions/button) through `render`. |
-| `Menu.Popup` | The portal, the positioner and the popup in one part. |
+| `Menu.Popup` | The popup, over the page and lined up with its trigger. |
 | `Menu.Item` | A row that acts. `onClick` runs it, `disabled` grays it out, and `closeOnClick={false}` keeps the menu open. `unstyled` makes it an item that is no row (below). |
 | `Menu.CheckboxItem` | A row that is on or off, with `checked` and `onCheckedChange`. Draws its box before the label, or at the end with `indicator="end"`. |
 | `Menu.RadioGroup`, `Menu.RadioItem` | One of several. The group takes `value` and `onValueChange`, each item a `value`. `indicator="end"` puts the tick at the end of the row. |

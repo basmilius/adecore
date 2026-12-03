@@ -1,10 +1,10 @@
 # UI
 
-`@adecore/ui` is a set of React components for desktop-style apps: dense toolbars, menus with shortcuts, stacked dialogs, toasts, trees, a settings dialog, and the formatters for every number and date a person reads. Every component draws from one theme of tokens, in light and dark. It builds on React 19, [Base UI](https://base-ui.com), [Lucide](https://lucide.dev) and Tailwind 4.
+`@adecore/ui` is a set of React components for desktop-style apps: dense toolbars, menus with shortcuts, stacked dialogs, toasts, trees, a settings dialog, and the formatters for every number and date a person reads. Every component draws from one theme of tokens, in light and dark. It builds on React 19, [UI SDK](https://ui-sdk.dev), [Lucide](https://lucide.dev) and Tailwind 4.
 
 ## What it does
 
-- Menus, dialogs, popovers, selects and tooltips are Base UI parts drawn on the theme, so focus, arrow keys, typeahead and Escape work.
+- Menus, dialogs, popovers, selects and tooltips are parts drawn on the theme, with focus, arrow keys, typeahead and Escape built in.
 - Every color is a semantic token with a light and a dark value. The theme removes Tailwind's palette, so a component can only use the theme's colors.
 - One shortcut value matches a key event and prints the shortcut, as ⌘K on a Mac and Ctrl+K elsewhere. With [`ShortcutHints`](/ui/display/shortcut-hints) mounted, holding the modifier shows the key of every visible button.
 - The [formatters](/ui/formatting/) follow the language and the region a person picked, separately.

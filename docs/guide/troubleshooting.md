@@ -16,7 +16,7 @@ Two copies of React or i18next are loaded, usually from a linked checkout with i
 
 ```ts
 resolve: {
-    dedupe: ['react', 'react-dom', 'i18next', 'react-i18next', '@base-ui/react']
+    dedupe: ['react', 'react-dom', 'i18next', 'react-i18next', '@ui-sdk/react', '@ui-sdk/core']
 }
 ```
 

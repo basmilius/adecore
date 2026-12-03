@@ -3,7 +3,7 @@
 [![npm](https://img.shields.io/npm/v/@adecore/ui)](https://www.npmjs.com/package/@adecore/ui)
 [![Docs](https://img.shields.io/badge/docs-adecore.dev-blue)](https://adecore.dev/ui/)
 
-React components for apps that behave like desktop software: menus with shortcuts, dialogs over dialogs, tooltips, fields, toasts and a settings dialog. Every number and date goes through formatters that follow the language and the region a person set, and one theme of tokens draws it all. Built on React 19, [Base UI](https://base-ui.com), [Lucide](https://lucide.dev) and Tailwind 4.
+React components for apps that behave like desktop software: menus with shortcuts, dialogs over dialogs, tooltips, fields, toasts and a settings dialog. Every number and date goes through formatters that follow the language and the region a person set, and one theme of tokens draws it all. Built on React 19, [UI SDK](https://ui-sdk.dev), [Lucide](https://lucide.dev) and Tailwind 4.
 
 **[Documentation with a live demo of every component](https://adecore.dev/ui/)**
 

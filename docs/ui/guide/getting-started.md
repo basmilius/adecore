@@ -1,6 +1,6 @@
 # Getting started
 
-`@adecore/ui` builds on [Base UI](https://base-ui.com), [Lucide](https://lucide.dev) and Tailwind 4, and ships its own theme.
+`@adecore/ui` builds on [UI SDK](https://ui-sdk.dev), [Lucide](https://lucide.dev) and Tailwind 4, and ships its own theme.
 
 ## Install
 
@@ -20,7 +20,7 @@ pnpm add @adecore/ui
 
 :::
 
-React 19, `react-dom`, `i18next` and `react-i18next` are peer dependencies. Base UI, Lucide, `clsx`, `zustand` and `@pierre/trees` (the file tree engine) come with the library.
+React 19, `react-dom`, `i18next` and `react-i18next` are peer dependencies. UI SDK, Lucide, `clsx`, `zustand` and `@pierre/trees` (the file tree engine) come with the library.
 
 ## Import the theme
 
@@ -118,11 +118,11 @@ export default defineConfig({
     resolve: {
         conditions: ['source', ...defaultClientConditions],
         // The checkout has its own node_modules; a second React or i18next breaks every hook and every word.
-        dedupe: ['react', 'react-dom', 'i18next', 'react-i18next', '@base-ui/react']
+        dedupe: ['react', 'react-dom', 'i18next', 'react-i18next', '@ui-sdk/react', '@ui-sdk/core']
     },
     optimizeDeps: {
         exclude: ['@adecore/ui'],
-        include: ['@base-ui/react/menu', '@base-ui/react/dialog', 'lucide-react', 'clsx']
+        include: ['lucide-react', 'clsx']
     }
 });
 ```

@@ -22,7 +22,7 @@ import { ChoiceCards } from '@adecore/ui';
 
 ## Keyboard
 
-The cards are a Base UI radio group. Tab lands on the checked card, and the arrow keys move and check.
+The cards are a radio group. Tab lands on the checked card, and the arrow keys move and check.
 
 ## Props
 
