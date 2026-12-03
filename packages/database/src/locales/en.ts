@@ -219,6 +219,8 @@ export default {
     },
     grid: {
         copyValue: 'Copy',
+        editCells_one: 'Edit {{formatted}} cell…',
+        editCells_other: 'Edit {{formatted}} cells…',
         setNull: 'Set NULL',
         setDefault: 'Set DEFAULT',
         loadingValue: 'Loading full value…',
@@ -242,7 +244,8 @@ export default {
             tsv: 'TSV',
             csv: 'CSV',
             json: 'JSON',
-            sql: 'SQL INSERT statements'
+            sql: 'SQL INSERT statements',
+            list: 'Comma-separated values'
         },
         copyPreviews: {
             title_one: 'Copied a cut-off value',

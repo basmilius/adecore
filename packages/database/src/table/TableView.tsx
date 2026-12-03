@@ -27,13 +27,13 @@ import type { GridSort } from '../grid/sort.ts';
 import type { ColumnRequest, FocusedCell, FocusRequest, GridMenuContext } from '../grid/types.ts';
 import { ValueDock } from '../grid/ValueDock.tsx';
 import { valueOfCell, type EditValue, type RowChange, type TableStructure, type Value } from '../protocol/index.ts';
-import type { SqlTarget } from '../sql.ts';
+import type { LiteralValue, SqlTarget } from '../sql.ts';
 import { parseStoredSize } from '../stored-size.ts';
 import { useSchemaChange } from '../use-schema-change.ts';
 import { useStableCallback } from '../use-stable-callback.ts';
 import {
     addChip,
-    cellChip,
+    cellsChip,
     chipsFromQuery,
     chipsToOrderBy,
     chipsToWhere,
@@ -378,12 +378,22 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
         applyChips(withSorts(chips, next));
     };
 
-    const cellChipAt = (cell: FocusedCell, exclude: boolean): FilterChip | null => {
+    const loadedValueAt = (cell: FocusedCell): LiteralValue | undefined => {
         const row = parseRowKey(cell.rowKey);
-        const column = loaded?.columns[cell.column];
-        const value = loaded === null || row.kind !== 'loaded' ? undefined : valueOfCell(loaded.rows[row.index]?.[cell.column] ?? null);
 
-        return column === undefined || value === undefined ? null : cellChip(engine, column.name, value, column.kind, exclude);
+        return loaded === null || row.kind !== 'loaded' ? undefined : valueOfCell(loaded.rows[row.index]?.[cell.column] ?? null);
+    };
+
+    /* Every cell has to hold a whole value from the server; a preview or a row not saved yet leaves nothing to filter on. */
+    const cellsChipAt = (cells: readonly FocusedCell[], exclude: boolean): FilterChip | null => {
+        const column = cells[0] === undefined ? undefined : loaded?.columns[cells[0].column];
+        const values = cells.map(loadedValueAt).filter((value): value is LiteralValue => value !== undefined);
+
+        if (column === undefined || values.length < cells.length) {
+            return null;
+        }
+
+        return cellsChip(engine, column.name, values, column.kind, exclude);
     };
 
     const sortByColumn = (cell: FocusedCell): void => {
@@ -594,8 +604,8 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
             return null;
         }
 
-        const include = cellChipAt(cell, false);
-        const exclude = cellChipAt(cell, true);
+        const include = cellsChipAt(context.cells, false);
+        const exclude = cellsChipAt(context.cells, true);
 
         return (
             <>

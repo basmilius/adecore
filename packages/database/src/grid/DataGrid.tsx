@@ -1,7 +1,7 @@
-import { ContextMenu, copyText, EDIT_SHORTCUTS, Icon, isApplePlatform, isModHeld, Kbd, ScrollArea, useContentSize } from '@adecore/ui';
+import { ContextMenu, copyText, EDIT_SHORTCUTS, Icon, isApplePlatform, isModHeld, Kbd, KEY_SHORTCUTS, ScrollArea, useContentSize } from '@adecore/ui';
 import { formatNumber } from '@adecore/ui/format';
 import clsx from 'clsx';
-import { Ban, Copy, RotateCcw } from 'lucide-react';
+import { Ban, Copy, PencilLine, RotateCcw } from 'lucide-react';
 import {
     useCallback,
     useEffect,
@@ -9,6 +9,7 @@ import {
     useMemo,
     useRef,
     useState,
+    type ClipboardEvent,
     type KeyboardEvent,
     type MouseEvent,
     type PointerEvent,
@@ -25,14 +26,14 @@ import type { SqlTarget } from '../sql.ts';
 import { useDatabaseResources } from '../use-database-resources.ts';
 import { usePopupPress } from '../use-popup-press.ts';
 import { useStableCallback } from '../use-stable-callback.ts';
-import type { RangeBlock } from './aggregates.ts';
+import { blockSize, type RangeBlock } from './aggregates.ts';
 import { cellIdOf } from './cell-id.ts';
 import { fullRect, rectBetween, rectContains } from './cell-range.ts';
 import type { EditMove } from './CellEditor.tsx';
 import { captureLayout, restoreLayout, sameLayout, type GridLayout } from './column-layout.ts';
 import { NO_COLUMN_SELECTION, selectColumn, shownSelection, type ColumnSelection } from './column-selection.ts';
 import { displayOrder, hideColumn, pinnedCount, showAllColumns, togglePin, type ColumnView } from './column-view.ts';
-import { COPY_FORMATS, formatCopy, type CopyFormat } from './copy-formats.ts';
+import { copyFormatsFor, formatCopy, type CopyFormat } from './copy-formats.ts';
 import { CopyAsMenu } from './CopyAsMenu.tsx';
 import { columnNotation, cellView, copyTextOf, isPreview, type CellView, type Shown } from './display.ts';
 import { draftOf, parseDraft } from './edit-value.ts';
@@ -54,6 +55,7 @@ import {
     scrollToReveal
 } from './layout.ts';
 import { moveFocus, type CellPosition, type NavigationKey } from './navigation.ts';
+import { pasteWrites } from './paste.ts';
 import { selectRow } from './row-selection.ts';
 import { sortOnly, sortStateOf, type GridSort } from './sort.ts';
 import type { ColumnRequest, FocusedCell, FocusRequest, GridColumn, GridMenuContext, GridRow } from './types.ts';
@@ -128,6 +130,10 @@ interface Layout {
 const NO_KEYS: ReadonlySet<string> = new Set();
 const NO_SORTS: readonly GridSort[] = [];
 
+const takesNull = (column: GridColumn): boolean => column.nullable !== false;
+
+const takesDefault = (column: GridColumn): boolean => (column.defaultValue ?? null) !== null || column.autoIncrement === true;
+
 const signatureOf = (columns: readonly GridColumn[]): string => columns.map((column) => column.name).join('\u0000');
 
 const textOf = (view: CellView): string => (view.suffix === undefined ? view.text : `${view.text} ${view.suffix}`);
@@ -184,6 +190,7 @@ export function DataGrid({
     const notation = useNumberNotation();
     // Set once an edit commits or cancels, so the blur that follows the input's removal does not commit it again.
     const settled = useRef(true);
+    const editFromMenu = useRef(false);
     const dragging = useRef(false);
     const dragOrigin = useRef<CellPosition | null>(null);
     const reportFocus = useRef(onFocusedCellChange);
@@ -327,15 +334,43 @@ export function DataGrid({
 
     const cellId = (row: number, column: number): string => cellIdOf(gridId, row, column);
 
-    const canEdit = (position: CellPosition): boolean => {
+    /* Whether a value may be written over the cell, which needs nothing of what it holds now. */
+    const canWrite = (position: CellPosition): boolean => {
         const row = rows[position.row];
         const column = columns[position.column];
 
-        if (!editable || row === undefined || column === undefined || row.locked === true || row.state === 'deleted' || column.readOnly === true) {
-            return false;
+        return editable && row !== undefined && column !== undefined && row.locked !== true && row.state !== 'deleted' && column.readOnly !== true;
+    };
+
+    const canEdit = (position: CellPosition): boolean =>
+        canWrite(position) && (!isPreview(rows[position.row]?.cells[position.column] ?? null) || loadValue !== undefined);
+
+    const blockHolds = (position: CellPosition): boolean =>
+        block !== null && position.row >= block.top && position.row <= block.bottom && block.columns.includes(position.column);
+
+    /* The cells a value written to one cell goes to: the whole selected block when that cell lies in it. */
+    const fillTargets = (position: CellPosition): CellPosition[] => {
+        if (block === null || !blockHolds(position)) {
+            return [position];
         }
 
-        return !isPreview(row.cells[position.column] ?? null) || loadValue !== undefined;
+        return Array.from({ length: block.bottom - block.top + 1 }, (_, offset) => block.columns.map((column) => ({ row: block.top + offset, column }))).flat();
+    };
+
+    /* Writes into every cell that takes a write, skipping a cell `valueFor` has no value for. */
+    const writeCells = <Target extends CellPosition>(
+        targets: readonly Target[],
+        valueFor: (target: Target, column: GridColumn) => EditValue | undefined
+    ): void => {
+        for (const target of targets) {
+            const row = rows[target.row];
+            const column = columns[target.column];
+            const value = row === undefined || column === undefined || !canWrite(target) ? undefined : valueFor(target, column);
+
+            if (row !== undefined && value !== undefined) {
+                onCommit?.(row.key, target.column, value);
+            }
+        }
     };
 
     const revealColumn = (column: number): void => {
@@ -427,7 +462,8 @@ export function DataGrid({
         onSelectedKeysChange?.(next);
     };
 
-    const beginEdit = async (position: CellPosition): Promise<void> => {
+    /* With `fill` the value goes to the whole selected block once it is committed. */
+    const beginEdit = async (position: CellPosition, fill = false): Promise<void> => {
         const row = rows[position.row];
 
         if (row === undefined || !canEdit(position)) {
@@ -439,12 +475,12 @@ export function DataGrid({
 
         if (!isPreview(cell)) {
             const text = draftOf(cell);
-            setEditing({ ...position, draft: text, initial: text, loading: false });
+            setEditing({ ...position, draft: text, initial: text, loading: false, fill });
 
             return;
         }
 
-        setEditing({ ...position, draft: '', initial: '', loading: true });
+        setEditing({ ...position, draft: '', initial: '', loading: true, fill });
         const value = await loadValue?.(row.key, position.column);
 
         setEditing((now) => {
@@ -462,7 +498,8 @@ export function DataGrid({
         });
     };
 
-    const finishEdit = (commit: boolean, move?: EditMove): void => {
+    /* `fill` (Mod+Enter) sends the value to the whole selected block, as an edit started for the block does. */
+    const finishEdit = (commit: boolean, move?: EditMove, fill = false): void => {
         if (editing === null || settled.current) {
             return;
         }
@@ -471,8 +508,12 @@ export function DataGrid({
         const column = columns[editing.column];
         const row = rows[editing.row];
 
-        if (commit && !editing.loading && editing.draft !== editing.initial && column !== undefined && row !== undefined) {
-            onCommit?.(row.key, editing.column, parseDraft(editing.draft, column.kind));
+        if (commit && !editing.loading && column !== undefined && row !== undefined) {
+            if (fill || editing.fill) {
+                writeCells(fillTargets(editing), (_, target) => parseDraft(editing.draft, target.kind));
+            } else if (editing.draft !== editing.initial) {
+                onCommit?.(row.key, editing.column, parseDraft(editing.draft, column.kind));
+            }
         }
 
         setEditing(null);
@@ -496,7 +537,9 @@ export function DataGrid({
         const row = rows[editing.row];
         const before = row?.cells[editing.column] ?? null;
 
-        if (result !== undefined && row !== undefined && result.value !== (typeof before === 'string' ? before : null)) {
+        if (result !== undefined && editing.fill) {
+            writeCells(fillTargets(editing), () => result.value);
+        } else if (result !== undefined && row !== undefined && result.value !== (typeof before === 'string' ? before : null)) {
             onCommit?.(row.key, editing.column, result.value);
         }
 
@@ -508,12 +551,29 @@ export function DataGrid({
 
     const menuCell: CellPosition | null = menuTarget === null || menuTarget.column === null ? null : { row: menuTarget.row, column: menuTarget.column };
 
-    const commitValue = (value: EditValue): void => {
-        const row = menuCell === null ? undefined : rows[menuCell.row];
-
-        if (menuCell !== null && row !== undefined && canEdit(menuCell)) {
-            onCommit?.(row.key, menuCell.column, value);
+    /* NULL and DEFAULT from the menu go to every cell of the block whose column takes them. */
+    const commitValue = (value: null | { readonly kind: 'default' }): void => {
+        if (menuCell !== null) {
+            writeCells(fillTargets(menuCell), (_, column) => ((value === null ? takesNull(column) : takesDefault(column)) ? value : undefined));
         }
+    };
+
+    const pasteText = (text: string): void => {
+        if (focusCell === null) {
+            return;
+        }
+
+        const target = block !== null && blockHolds(focusCell) ? block : { top: focusCell.row, bottom: focusCell.row, columns: [focusCell.column] };
+        writeCells(pasteWrites(text, target), (write, column) => parseDraft(write.text, column.kind));
+    };
+
+    const handlePaste = (event: ClipboardEvent<HTMLDivElement>): void => {
+        if (event.target !== event.currentTarget || editing !== null || !editable || onCommit === undefined) {
+            return;
+        }
+
+        event.preventDefault();
+        pasteText(event.clipboardData.getData('text/plain'));
     };
 
     const wholeCellsOf = async (top: number, bottom: number, indexes: readonly number[]): Promise<readonly (readonly Shown[])[]> => {
@@ -634,7 +694,7 @@ export function DataGrid({
             }
         } else if ((event.key === 'Enter' || event.key === 'F2') && focusCell !== null) {
             event.preventDefault();
-            void beginEdit(focusCell);
+            void beginEdit(focusCell, mod && event.key === 'Enter');
         } else if (event.key === ' ' && event.shiftKey && focusCell !== null) {
             event.preventDefault();
             selectRowAt(focusCell.row, { shiftKey: false, mod });
@@ -823,18 +883,48 @@ export function DataGrid({
     });
 
     const menuRow = menuTarget === null ? undefined : rows[menuTarget.row];
-    const settable = menuCell !== null && canEdit(menuCell);
-    const menuColumn = menuCell === null ? undefined : columns[menuCell.column];
-    const nullable = menuColumn?.nullable !== false;
-    const hasDefault = menuColumn !== undefined && ((menuColumn.defaultValue ?? null) !== null || menuColumn.autoIncrement === true);
+    const menuTargets = menuCell === null ? [] : fillTargets(menuCell).filter(canWrite);
+    const menuColumns = menuTargets.map((target) => columns[target.column]!);
+    const fillCount = menuCell !== null && blockHolds(menuCell) && block !== null ? blockSize(block) : 1;
+    const menuRowKeys =
+        menuRow === undefined ? [] : selection.has(menuRow.key) ? rows.filter((row) => selection.has(row.key)).map((row) => row.key) : [menuRow.key];
+
+    /* The selected cells in the menu's column: the block's rows when the block holds the cell, else the selected rows. */
+    const menuCells = (): FocusedCell[] => {
+        if (menuCell === null || menuRow === undefined) {
+            return [];
+        }
+
+        if (block !== null && blockHolds(menuCell)) {
+            return rows.slice(block.top, block.bottom + 1).map((row) => ({ rowKey: row.key, column: menuCell.column }));
+        }
+
+        return menuRowKeys.map((rowKey) => ({ rowKey, column: menuCell.column }));
+    };
 
     const menuContext: GridMenuContext | null =
         menuRow === undefined || menuTarget === null
             ? null
             : {
-                  rowKeys: selection.has(menuRow.key) ? rows.filter((row) => selection.has(row.key)).map((row) => row.key) : [menuRow.key],
-                  cell: menuTarget.column === null ? null : { rowKey: menuRow.key, column: menuTarget.column }
+                  rowKeys: menuRowKeys,
+                  cell: menuTarget.column === null ? null : { rowKey: menuRow.key, column: menuTarget.column },
+                  cells: menuCells()
               };
+
+    const editBlock = (): void => {
+        if (menuCell !== null) {
+            editFromMenu.current = true;
+            void beginEdit(menuCell, true);
+        }
+    };
+
+    /* The editor an item opened takes the focus; handing it back to the grid would blur and commit it at once. */
+    const menuFinalFocus = (): boolean => {
+        const back = !editFromMenu.current;
+        editFromMenu.current = false;
+
+        return back;
+    };
 
     return (
         <ScrollArea
@@ -851,6 +941,7 @@ export function DataGrid({
             className={clsx('flex-1 bg-surface text-text', className)}
             viewportClassName="group/grid relative outline-none"
             onKeyDown={handleKeyDown}
+            onPaste={handlePaste}
             onScroll={(event) => setScrolledBlock(scrollBlock(event.currentTarget.scrollTop - HEADER_HEIGHT))}
         >
             <div className="relative min-w-full" style={{ width: totalWidth }}>
@@ -865,17 +956,13 @@ export function DataGrid({
                     <ContextMenu.Trigger role="rowgroup" className="relative" style={{ height: rows.length * ROW_HEIGHT }}>
                         {Array.from({ length: range.end - range.start }, (_, offset) => renderRow(range.start + offset))}
                     </ContextMenu.Trigger>
-                    <ContextMenu.Popup>
+                    <ContextMenu.Popup finalFocus={menuFinalFocus}>
                         <ContextMenu.Item disabled={menuCell === null} onClick={copyCell}>
                             <Icon icon={Copy} size={14} />
                             {t('grid.copyValue')}
                             <Kbd shortcut={EDIT_SHORTCUTS.copy} />
                         </ContextMenu.Item>
-                        <CopyAsMenu
-                            disabled={block === null}
-                            formats={sqlTarget === undefined ? COPY_FORMATS.filter((format) => format !== 'sql') : COPY_FORMATS}
-                            onCopy={(format) => void copyAs(format)}
-                        />
+                        <CopyAsMenu disabled={block === null} formats={copyFormatsFor(sqlTarget)} onCopy={(format) => void copyAs(format)} />
                         {menuContext !== null && menuCell !== null && queryMenu !== undefined && (
                             <>
                                 <ContextMenu.Separator />
@@ -885,12 +972,19 @@ export function DataGrid({
                         <ContextMenu.Separator />
                         {editable && menuCell !== null && (
                             <>
-                                <ContextMenu.Item disabled={!settable || !nullable} onClick={() => commitValue(null)}>
+                                {fillCount > 1 && (
+                                    <ContextMenu.Item disabled={!canEdit(menuCell)} onClick={editBlock}>
+                                        <Icon icon={PencilLine} size={14} />
+                                        {t('grid.editCells', { count: fillCount, formatted: formatNumber(fillCount) })}
+                                        <Kbd shortcut={KEY_SHORTCUTS.modEnter} />
+                                    </ContextMenu.Item>
+                                )}
+                                <ContextMenu.Item disabled={!menuColumns.some(takesNull)} onClick={() => commitValue(null)}>
                                     <Icon icon={Ban} size={14} />
                                     {t('grid.setNull')}
                                 </ContextMenu.Item>
-                                {hasDefault && (
-                                    <ContextMenu.Item disabled={!settable} onClick={() => commitValue({ kind: 'default' })}>
+                                {menuColumns.some(takesDefault) && (
+                                    <ContextMenu.Item onClick={() => commitValue({ kind: 'default' })}>
                                         <Icon icon={RotateCcw} size={14} />
                                         {t('grid.setDefault')}
                                     </ContextMenu.Item>

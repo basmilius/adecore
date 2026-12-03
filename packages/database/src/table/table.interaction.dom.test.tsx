@@ -3,7 +3,21 @@ import type { DatabaseFiles, DatabaseNotice } from '../actions.ts';
 import type { Connection } from '../client/types.ts';
 import { StructureView } from '../structure/StructureView.tsx';
 import type { Mounted, RecordedTransport } from '../testing/dom/harness.tsx';
-import { byLabel, byText, clientOver, click, find, findAll, mount, perform, recordTransport, waitFor } from '../testing/dom/harness.tsx';
+import {
+    byLabel,
+    byText,
+    clientOver,
+    click,
+    contextMenu,
+    find,
+    findAll,
+    focus,
+    mount,
+    perform,
+    press,
+    recordTransport,
+    waitFor
+} from '../testing/dom/harness.tsx';
 import { SHOP_PATH, shopDatabase } from '../testing/dom/shop.ts';
 import { fakeDatabaseTransport } from '../testing/index.ts';
 import { TableView } from './TableView.tsx';
@@ -93,6 +107,17 @@ describe('the views of a table in a DOM, when the schema changes', () => {
             const pages = recorded.of('rows').length;
             await notify({ connectionId: 'one', schema: 'other' });
             expect(recorded.of('rows')).toHaveLength(pages);
+        });
+
+        test('filters on the selected cells of a column with IN', async () => {
+            const grid = find('[role=grid]');
+            await focus(grid);
+            await press(grid, 'ArrowDown');
+            await press(grid, 'ArrowDown', { shiftKey: true });
+            await contextMenu(findAll('[role=gridcell]')[2]!);
+
+            expect(byText('[role=menuitem]', 'Filter on id IN (1, 2)')).toBeDefined();
+            expect(byText('[role=menuitem]', 'Exclude id NOT IN (1, 2)')).toBeDefined();
         });
     });
 });

@@ -2,9 +2,13 @@ import type { ValueKind } from '../protocol/index.ts';
 import { isNumericKind, qualifiedName, quoteIdentifier, sqlLiteral, type SqlTarget } from '../sql.ts';
 import { copyTextOf, type Shown } from './display.ts';
 
-export type CopyFormat = 'tsv' | 'csv' | 'json' | 'sql';
+export type CopyFormat = 'tsv' | 'csv' | 'json' | 'sql' | 'list';
 
-export const COPY_FORMATS: readonly CopyFormat[] = ['tsv', 'csv', 'json', 'sql'];
+const COPY_FORMATS: readonly CopyFormat[] = ['tsv', 'csv', 'json', 'sql', 'list'];
+const PLAIN_FORMATS: readonly CopyFormat[] = ['tsv', 'csv', 'json'];
+
+/* SQL and a list of literals quote per engine, so they are only offered for rows whose engine is known. */
+export const copyFormatsFor = (target: SqlTarget | undefined): readonly CopyFormat[] => (target === undefined ? PLAIN_FORMATS : COPY_FORMATS);
 
 interface CopyColumn {
     readonly name: string;
@@ -100,10 +104,21 @@ const toSql = ({ columns, rows, target }: CopyInput): string => {
     return rows.map((row) => `${head} (${columns.map((column, index) => sqlLiteral(target.engine, row[index] ?? null, column.kind)).join(', ')});`).join('\n');
 };
 
+/* Ready to paste between the parentheses of `IN (…)`: the values of one column, or a tuple per row for several. */
+const toList = ({ columns, rows, target }: CopyInput): string => {
+    if (target === undefined) {
+        throw new Error('Copying as a list needs the engine the rows come from.');
+    }
+
+    const literalsOf = (row: readonly Shown[]): string => columns.map((column, index) => sqlLiteral(target.engine, row[index] ?? null, column.kind)).join(', ');
+
+    return rows.map((row) => (columns.length === 1 ? literalsOf(row) : `(${literalsOf(row)})`)).join(', ');
+};
+
 /*
  * A block of cells as text. TSV is what a spreadsheet pastes and has no header; CSV follows RFC 4180
  * with a header and leaves NULL empty; JSON is an array of objects that keeps numbers, booleans and
- * NULL as what they are; SQL is one INSERT per row.
+ * NULL as what they are; SQL is one INSERT per row; a list is SQL literals separated by commas.
  */
 export const formatCopy = (format: CopyFormat, input: CopyInput): string => {
     switch (format) {
@@ -115,5 +130,7 @@ export const formatCopy = (format: CopyFormat, input: CopyInput): string => {
             return toJson(input);
         case 'sql':
             return toSql(input);
+        case 'list':
+            return toList(input);
     }
 };

@@ -2,6 +2,7 @@ import type { Engine, ValueKind } from '../protocol/index.ts';
 import {
     equalsCondition,
     findColumn,
+    memberCondition,
     notEqualsCondition,
     orderByClause,
     parseOrderByLoose,
@@ -237,6 +238,22 @@ export const cellChip = (engine: Engine, column: string, value: LiteralValue, ki
     const text = value === null ? `${name} IS ${exclude ? 'NOT ' : ''}NULL` : `${name} ${exclude ? '<>' : '='} ${sqlLiteral(engine, value, kind)}`;
 
     return { kind: 'filter', text, sql: exclude ? notEqualsCondition(engine, column, value, kind) : equalsCondition(engine, column, value, kind) };
+};
+
+/* A filter on the values of several cells of one column: `IN (…)` once they hold more than one distinct value. */
+export const cellsChip = (engine: Engine, column: string, values: readonly LiteralValue[], kind: ValueKind | undefined, exclude: boolean): FilterChip => {
+    const literals = [...new Set(values.filter((value) => value !== null).map((value) => sqlLiteral(engine, value, kind)))];
+    const hasNull = values.includes(null);
+
+    if (literals.length + (hasNull ? 1 : 0) < 2) {
+        return cellChip(engine, column, values[0] ?? null, kind, exclude);
+    }
+
+    return {
+        kind: 'filter',
+        text: memberCondition(identifierText(column), literals, hasNull, exclude),
+        sql: memberCondition(quoteIdentifier(engine, column), literals, hasNull, exclude)
+    };
 };
 
 export const shorten = (text: string, limit: number): string => (text.length > limit ? `${text.slice(0, limit - 1)}…` : text);

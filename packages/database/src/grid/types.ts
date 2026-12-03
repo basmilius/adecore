@@ -59,6 +59,9 @@ export interface GridMenuContext {
     readonly rowKeys: readonly string[];
     /* The cell under the pointer; `null` when the menu opened on a row number. */
     readonly cell: FocusedCell | null;
+
+    /* The selected cells in the column of `cell`, top to bottom, or `cell` alone when it lies outside the selection. Empty on a row number. */
+    readonly cells: readonly FocusedCell[];
 }
 
 /* A column to pick and bring into view, named by its index in the columns the grid was given. */

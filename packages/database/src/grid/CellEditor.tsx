@@ -1,4 +1,4 @@
-import { Input } from '@adecore/ui';
+import { Input, isApplePlatform, isModHeld } from '@adecore/ui';
 import clsx from 'clsx';
 import { useEffect, useRef, type KeyboardEvent } from 'react';
 import { CODE_TEXT } from '../code-text.ts';
@@ -11,10 +11,12 @@ interface CellEditorProps {
     onValueChange(value: string): void;
     /* Enter commits in place; Tab commits and moves on. */
     onCommit(move?: EditMove): void;
+    /* Mod+Enter commits to every selected cell. */
+    onFill(): void;
     onCancel(): void;
 }
 
-export function CellEditor({ value, label, onValueChange, onCommit, onCancel }: CellEditorProps) {
+export function CellEditor({ value, label, onValueChange, onCommit, onFill, onCancel }: CellEditorProps) {
     const input = useRef<HTMLInputElement>(null);
 
     useEffect(() => {
@@ -27,7 +29,10 @@ export function CellEditor({ value, label, onValueChange, onCommit, onCancel }: 
             return;
         }
 
-        if (event.key === 'Enter') {
+        if (event.key === 'Enter' && isModHeld(event, isApplePlatform())) {
+            event.preventDefault();
+            onFill();
+        } else if (event.key === 'Enter') {
             event.preventDefault();
             onCommit();
         } else if (event.key === 'Escape') {

@@ -4,7 +4,7 @@ import { useState } from 'react';
 import type { DatabaseNotice } from '../actions.ts';
 import type { Value } from '../protocol/index.ts';
 import type { Mounted } from '../testing/dom/harness.tsx';
-import { byText, clientOver, click, contextMenu, findAll, mount, perform, waitFor } from '../testing/dom/harness.tsx';
+import { byText, clientOver, click, contextMenu, find, findAll, focus, MOD, mount, perform, press, type, waitFor } from '../testing/dom/harness.tsx';
 import { fakeDatabaseTransport } from '../testing/index.ts';
 import { DataGrid } from './DataGrid.tsx';
 import type { GridSort } from './sort.ts';
@@ -325,5 +325,86 @@ describe('DataGrid without a connection', () => {
         await contextMenu(columnHeaders()[0]!.firstElementChild!);
         await click(byText('[role=menuitem]', 'Clear sorting'));
         expect(cities()).toEqual(['Utrecht', 'Antwerp', 'Zwolle']);
+    });
+});
+
+describe('DataGrid writing to a block of cells', () => {
+    let mounted: Mounted;
+    let client: ReturnType<typeof clientOver>;
+    let commits: string[];
+
+    const paste = (text: string): Promise<void> =>
+        perform(() => {
+            const event = new Event('paste', { bubbles: true, cancelable: true });
+            Object.defineProperty(event, 'clipboardData', { value: { getData: (type: string) => (type === 'text/plain' ? text : '') } });
+            find('[role=grid]').dispatchEvent(event);
+        });
+
+    const editor = (): HTMLInputElement => find('[role=grid] input') as HTMLInputElement;
+
+    /* The name column of every row, as a block from the first row down. */
+    const selectNames = async (): Promise<void> => {
+        const grid = find('[role=grid]');
+        await focus(grid);
+        await press(grid, 'ArrowDown');
+        await press(grid, 'ArrowRight');
+        await press(grid, 'ArrowDown', { shiftKey: true });
+        await press(grid, 'ArrowDown', { shiftKey: true });
+    };
+
+    beforeEach(async () => {
+        client = clientOver(fakeDatabaseTransport({ databases: {} }));
+        commits = [];
+
+        mounted = await mount(
+            <DataGrid
+                label="Customers"
+                columns={[columns[0]!, { ...columns[1]!, nullable: true }]}
+                rows={[...rows, { key: 'row:2', number: 3, cells: [3, 'Edsger'] }]}
+                editable
+                onCommit={(rowKey, column, value) => commits.push(`${rowKey}/${column}=${JSON.stringify(value)}`)}
+            />,
+            { client }
+        );
+    });
+
+    afterEach(async () => {
+        await mounted.unmount();
+        await client.dispose();
+    });
+
+    test('spreads a pasted list over the selected rows', async () => {
+        await selectNames();
+        await paste('Alan\nBarbara\nClaude\n');
+        expect(commits).toEqual(['row:0/1="Alan"', 'row:1/1="Barbara"', 'row:2/1="Claude"']);
+    });
+
+    test('fills the selected cells with one pasted value', async () => {
+        await selectNames();
+        await paste('Anon');
+        expect(commits).toEqual(['row:0/1="Anon"', 'row:1/1="Anon"', 'row:2/1="Anon"']);
+    });
+
+    test('writes an edit to every selected cell on Mod+Enter, and to one cell on Enter', async () => {
+        await selectNames();
+        await press(find('[role=grid]'), 'Enter');
+        await type(editor(), 'Same');
+        await press(find('[role=grid] input'), 'Enter', MOD);
+        expect(commits).toEqual(['row:0/1="Same"', 'row:1/1="Same"', 'row:2/1="Same"']);
+
+        commits = [];
+        await press(find('[role=grid]'), 'Enter');
+        await type(editor(), 'One');
+        await press(find('[role=grid] input'), 'Enter');
+        expect(commits).toEqual(['row:2/1="One"']);
+    });
+
+    test('edits the block from the menu and sets it to NULL', async () => {
+        await selectNames();
+        await contextMenu(findAll('[role=gridcell]')[3]!);
+        expect(byText('[role=menuitem]', /^Edit 3 cells…/)).toBeDefined();
+
+        await click(byText('[role=menuitem]', 'Set NULL'));
+        expect(commits).toEqual(['row:0/1=null', 'row:1/1=null', 'row:2/1=null']);
     });
 });

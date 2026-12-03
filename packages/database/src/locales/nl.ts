@@ -219,6 +219,8 @@ export default {
     },
     grid: {
         copyValue: 'Kopiëren',
+        editCells_one: '{{formatted}} cel bewerken…',
+        editCells_other: '{{formatted}} cellen bewerken…',
         setNull: 'Op NULL zetten',
         setDefault: 'Op DEFAULT zetten',
         loadingValue: 'Volledige waarde laden…',
@@ -242,7 +244,8 @@ export default {
             tsv: 'TSV',
             csv: 'CSV',
             json: 'JSON',
-            sql: 'SQL INSERT-statements'
+            sql: 'SQL INSERT-statements',
+            list: 'Waarden met komma’s'
         },
         copyPreviews: {
             title_one: 'Een waarde is afgekapt gekopieerd',

@@ -86,6 +86,22 @@ export const equalsCondition = (engine: Engine, column: string, value: LiteralVa
 export const notEqualsCondition = (engine: Engine, column: string, value: LiteralValue, kind?: ValueKind): string =>
     value === null ? `${quoteIdentifier(engine, column)} IS NOT NULL` : `${quoteIdentifier(engine, column)} <> ${sqlLiteral(engine, value, kind)}`;
 
+/*
+ * `col IN (…)` over literals already written as SQL, for a name already quoted. A NULL among the values adds
+ * `OR col IS NULL`, since `IN (NULL)` never matches; `NOT IN` leaves NULL out by itself.
+ */
+export const memberCondition = (name: string, literals: readonly string[], hasNull: boolean, exclude: boolean): string => {
+    if (literals.length === 0) {
+        return `${name} IS ${exclude ? 'NOT ' : ''}NULL`;
+    }
+
+    if (exclude) {
+        return `${name} NOT IN (${literals.join(', ')})`;
+    }
+
+    return hasNull ? `${name} IN (${literals.join(', ')}) OR ${name} IS NULL` : `${name} IN (${literals.join(', ')})`;
+};
+
 export interface ColumnMatch {
     readonly column: string;
     readonly value: LiteralValue;

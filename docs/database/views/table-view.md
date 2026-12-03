@@ -33,7 +33,7 @@ The toolbar field holds filters and sorts as chips before the text. Cmd or Ctrl+
 
 Filters join with `AND`, and sorts apply in chip order. Every change applies at once, from the first page. The text reaches the server as typed; see [Security](/database/guide/security#where-and-orderby-are-sql).
 
-A cell's menu has Filter on (`column = value`, or `IS NULL`), Exclude and Sort by. A header's menu sorts or clears the sort. `defaultWhere` and `defaultOrderBy` set starting filters, such as a foreign key jump's condition, and override remembered ones.
+A cell's menu has Filter on (`column = value`, or `IS NULL`), Exclude and Sort by. With several cells of the column selected, Filter on and Exclude use `IN` and `NOT IN` over their distinct values. A header's menu sorts or clears the sort. `defaultWhere` and `defaultOrderBy` set starting filters, such as a foreign key jump's condition, and override remembered ones.
 
 ## Paging and counting
 
@@ -43,7 +43,7 @@ The status bar shows the rows on the page, the total and the read time. Until co
 
 Click a header to select a column, and Shift or Cmd or Ctrl+click to add more. Shift with arrows or a click selects a block. For several cells, the status bar shows the count and, over the numbers, the sum, average, minimum and maximum.
 
-Cmd or Ctrl+C copies one value, or a block as tab separated text. Copy as in a cell's menu writes TSV, CSV, JSON or SQL `INSERT` statements.
+Cmd or Ctrl+C copies one value, or a block as tab separated text. Copy as in a cell's menu writes TSV, CSV, JSON, SQL `INSERT` statements or comma-separated values. The last are SQL literals ready to paste into `IN (…)`, with a tuple per row when the block has several columns.
 
 A copy fetches whole values for previews first, up to 16 MiB. A value it cannot fetch, or a larger selection, is copied as its preview, with a notice.
 
@@ -52,6 +52,8 @@ Drag a header edge to resize a column, or double click it to fit. The header men
 ## Editing
 
 A cell is editable when the connection, table and column allow it. Enter, F2 or a double click starts an edit. Enter commits, Tab commits and moves on, and Escape cancels. A cell's menu sets `NULL` or `DEFAULT`. A MySQL `ENUM` or `SET` column edits in a menu of its members.
+
+A selected block edits as one. Cmd or Ctrl+Enter commits an edit to every cell of the block, and Cmd or Ctrl+Enter on the grid, or Edit cells in the menu, starts an edit that does. `NULL` and `DEFAULT` from the menu go to every cell whose column takes them. Cmd or Ctrl+V pastes into the block: one value fills it, and a list goes a line per row from the top, with tabs spreading a line over the columns. A single cell takes the pasted text whole. Read-only columns and locked rows are skipped.
 
 An edit is pending until Submit:
 

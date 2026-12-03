@@ -35,6 +35,9 @@ export interface CellEdit extends CellPosition {
     draft: string;
     initial: string;
     loading: boolean;
+
+    /* The value goes to the whole selected block, not only to this cell. */
+    fill: boolean;
 }
 
 /* What every row draws the same way. It changes when the columns or their layout do, never on a scroll. */
@@ -62,7 +65,7 @@ export interface RowActions {
     pressRowNumber(index: number, event: MouseEvent): void;
     openRowMenu(index: number): void;
     finishPick(result: { readonly value: string | null } | undefined): void;
-    finishEdit(commit: boolean, move?: EditMove): void;
+    finishEdit(commit: boolean, move?: EditMove, fill?: boolean): void;
     changeDraft(draft: string): void;
 }
 
@@ -143,6 +146,7 @@ export const GridRowView = memo(function GridRowView({ row, index, selected, foc
                         label={column.name}
                         onValueChange={actions.changeDraft}
                         onCommit={(move) => actions.finishEdit(true, move)}
+                        onFill={() => actions.finishEdit(true, undefined, true)}
                         onCancel={() => actions.finishEdit(false)}
                     />
                 )}

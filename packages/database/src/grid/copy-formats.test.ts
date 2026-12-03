@@ -112,3 +112,26 @@ describe('formatCopy sql', () => {
         expect(() => formatCopy('sql', { columns: input.columns, rows: input.rows })).toThrow();
     });
 });
+
+describe('formatCopy list', () => {
+    test('writes the values of one column as SQL literals separated by commas', () => {
+        expect(formatCopy('list', { columns: [input.columns[1]!], rows: [['a'], [null], ["O'Neil"]], target: input.target })).toBe("'a', NULL, 'O''Neil'");
+    });
+
+    test('writes a tuple per row for several columns', () => {
+        expect(
+            formatCopy('list', {
+                columns: input.columns.slice(0, 2),
+                rows: [
+                    [1, 'a'],
+                    [2, 'b']
+                ],
+                target: input.target
+            })
+        ).toBe("(1, 'a'), (2, 'b')");
+    });
+
+    test('needs a target', () => {
+        expect(() => formatCopy('list', { columns: input.columns, rows: input.rows })).toThrow();
+    });
+});

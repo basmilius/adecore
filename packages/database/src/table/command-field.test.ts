@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import {
     addChip,
     cellChip,
+    cellsChip,
     chipsFromQuery,
     chipsToOrderBy,
     chipsToWhere,
@@ -194,6 +195,30 @@ describe('cellChip', () => {
         const chip = cellChip('sqlite', 'Created At', 'x', 'text', false);
         expect(chip.text).toBe(`"Created At" = 'x'`);
         expect(parseCondition('sqlite', chip.text, ['Created At'])).toEqual(chip);
+    });
+});
+
+describe('cellsChip', () => {
+    test('filters on the distinct values of several cells with IN, and excludes them with NOT IN', () => {
+        expect(cellsChip('sqlite', 'id', [2, 3, 3, 5], 'integer', false)).toEqual(filter('id IN (2, 3, 5)', '"id" IN (2, 3, 5)'));
+        expect(cellsChip('mysql', 'name', ['a', 'b'], 'text', true)).toEqual(filter("name NOT IN ('a', 'b')", "`name` NOT IN ('a', 'b')"));
+    });
+
+    test('adds IS NULL for a NULL among the values, which IN never matches', () => {
+        expect(cellsChip('sqlite', 'notes', ['a', null], 'text', false)).toEqual(
+            filter("notes IN ('a') OR notes IS NULL", `"notes" IN ('a') OR "notes" IS NULL`)
+        );
+        expect(cellsChip('sqlite', 'notes', ['a', null], 'text', true)).toEqual(filter("notes NOT IN ('a')", `"notes" NOT IN ('a')`));
+    });
+
+    test('is the filter of one cell when every cell holds the same value', () => {
+        expect(cellsChip('sqlite', 'id', [5, 5], 'integer', false)).toEqual(cellChip('sqlite', 'id', 5, 'integer', false));
+        expect(cellsChip('sqlite', 'notes', [null, null], 'text', true)).toEqual(cellChip('sqlite', 'notes', null, 'text', true));
+    });
+
+    test('reads back as the same condition', () => {
+        const chip = cellsChip('sqlite', 'id', [1, 2], 'integer', false);
+        expect(parseCondition('sqlite', chip.text, ['id'])).toEqual(chip);
     });
 });
 
