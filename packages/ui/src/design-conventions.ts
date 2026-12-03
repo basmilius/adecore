@@ -21,7 +21,8 @@ export const DESIGN_RULES = [
     'color',
     'fractionalPixel',
     'namespace',
-    'forwardRef'
+    'forwardRef',
+    'baseUiImport'
 ] as const;
 
 export type DesignRule = (typeof DESIGN_RULES)[number];
@@ -42,6 +43,8 @@ export interface DesignOptions {
     namespaceExempt?: readonly string[];
     colorExempt?: readonly string[];
     theme?: string;
+    /* The folder builds the parts of the library, which use Base UI inside. */
+    allowBaseUi?: boolean;
 }
 
 export interface DesignProblem {
@@ -452,6 +455,34 @@ export function designProblemsIn(files: readonly DesignSource[], options: Design
                 return tsx()
                     .filter(({ text }) => /\bforwardRef\b/.test(text))
                     .map(({ path }) => path);
+            }
+        ],
+        [
+            'baseUiImport',
+            'a part of the library comes from @adecore/ui, never from Base UI under it',
+            () => {
+                if (options.allowBaseUi === true) {
+                    return [];
+                }
+
+                return sources().flatMap(({ path, text }) => {
+                    const found: string[] = [];
+
+                    const check = (source: { value: unknown; start: number } | null | undefined): void => {
+                        if (typeof source?.value === 'string' && source.value.startsWith('@base-ui/')) {
+                            found.push(`${path}:${lineOf(text, source.start)}: ${source.value}`);
+                        }
+                    };
+
+                    new Visitor({
+                        ImportDeclaration: (node) => check(node.source),
+                        ExportNamedDeclaration: (node) => check(node.source),
+                        ExportAllDeclaration: (node) => check(node.source),
+                        ImportExpression: (node) => check(node.source.type === 'Literal' ? node.source : null)
+                    }).visit(programOf(path, text));
+
+                    return found;
+                });
             }
         ]
     ];

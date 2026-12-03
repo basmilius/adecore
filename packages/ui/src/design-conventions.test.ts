@@ -17,7 +17,9 @@ const cases: [string, string, DesignOptions, string][] = [
     ['fractional pixel', '<div className="w-[1.5px]" />', {}, 'a length is whole pixels'],
     ['global translations', "import i18next from 'i18next';", { namespace: 'database' }, 'words are read'],
     ['wrong namespace', "useTranslation('ui')", { namespace: 'database' }, 'words are read'],
-    ['legacy ref', 'forwardRef(Component)', {}, 'a component takes its ref']
+    ['legacy ref', 'forwardRef(Component)', {}, 'a component takes its ref'],
+    ['part from Base UI', "import { Tabs } from '@base-ui/react/tabs';", {}, 'a part of the library'],
+    ['type from Base UI', "export type { MenuRootProps } from '@base-ui/react';", {}, 'a part of the library']
 ];
 
 test.each(cases)('rejects %s', (_name, text, options, rule) => {
@@ -68,6 +70,15 @@ test('runs only the rules asked for', () => {
         'a hint is a Tooltip, never a title on an element'
     ]);
     expect(designProblemsIn([{ path: 'Component.tsx', text }], { rules: ['color'] })).toEqual([]);
+});
+
+test('lets only the library’s own parts import Base UI', () => {
+    const sources = [{ path: 'menu/parts.tsx', text: "import { Menu } from '@base-ui/react/menu';\nconst load = () => import('@base-ui/react/tabs');" }];
+    expect(designProblemsIn(sources, { rules: ['baseUiImport'] }).map((problem) => problem.location)).toEqual([
+        'menu/parts.tsx:1: @base-ui/react/menu',
+        'menu/parts.tsx:2: @base-ui/react/tabs'
+    ]);
+    expect(designProblemsIn(sources, { rules: ['baseUiImport'], allowBaseUi: true })).toEqual([]);
 });
 
 test('lets a file outside the formatter folder use Intl when named for it', () => {

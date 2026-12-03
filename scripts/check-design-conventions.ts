@@ -15,7 +15,8 @@ const packages: { directory: string; options: DesignOptions }[] = [
             pageExclusions: ['design-conventions.ts'],
             formatterDirectory: 'format/',
             buttonFile: 'Button.tsx',
-            theme: readFileSync(join(ROOT, 'packages/ui/src/theme.css'), 'utf8')
+            theme: readFileSync(join(ROOT, 'packages/ui/src/theme.css'), 'utf8'),
+            allowBaseUi: true
         }
     },
     {
@@ -24,7 +25,8 @@ const packages: { directory: string; options: DesignOptions }[] = [
             pageExclusions: ['protocol/', 'host/', 'testing/'],
             namespace: 'database',
             // The provider installs the namespace without reading any labels from it.
-            namespaceExempt: ['DatabaseProvider.tsx']
+            namespaceExempt: ['DatabaseProvider.tsx'],
+            allowBaseUi: true
         }
     },
     {

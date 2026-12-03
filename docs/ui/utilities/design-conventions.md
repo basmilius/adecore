@@ -40,7 +40,10 @@ for (const { rule, location } of problems) {
 | `namespaceExempt` | Files that may name another namespace, or none. |
 | `colorExempt` | Files that write a color as paint, such as a syntax palette. |
 | `theme` | The text of the theme stylesheet, checked for its type scale, raw colors and lengths. |
+| `allowBaseUi` | Turns `baseUiImport` off for the folder. Only the library's own sources set it. |
+
+`baseUiImport` refuses an import from `@base-ui/*`. The parts take Base UI's place in an app, and an app that imports Base UI itself breaks when the library moves to another engine. A part that draws itself keeps the behavior with `unstyled`, such as `Tabs.Tab` and `Menu.Item`.
 
 ## DESIGN_RULES
 
-`DESIGN_RULES` lists the rules by name: `keyListeners`, `typeSize`, `uppercase`, `focusRing`, `tooltip`, `wordButton`, `iconButtonSize`, `iconButtonIcon`, `iconScale`, `intl`, `color`, `fractionalPixel`, `namespace` and `forwardRef`. A `DesignRule` is one of them. An app that states fewer rules than the library lists the ones it keeps in `rules`.
+`DESIGN_RULES` lists the rules by name: `keyListeners`, `typeSize`, `uppercase`, `focusRing`, `tooltip`, `wordButton`, `iconButtonSize`, `iconButtonIcon`, `iconScale`, `intl`, `color`, `fractionalPixel`, `namespace`, `forwardRef` and `baseUiImport`. A `DesignRule` is one of them. An app that states fewer rules than the library lists the ones it keeps in `rules`.
