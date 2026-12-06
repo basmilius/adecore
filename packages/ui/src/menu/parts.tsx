@@ -1,4 +1,5 @@
 import {
+    createMenuController,
     Menu as EngineMenu,
     MenuCheckboxItem as EngineCheckboxItem,
     MenuContent as EngineContent,
@@ -12,12 +13,26 @@ import {
     MenuSub as EngineSub,
     MenuSubContent as EngineSubContent,
     MenuSubTrigger as EngineSubTrigger,
-    MenuTrigger as EngineTrigger
+    MenuTrigger as EngineTrigger,
+    type MenuController
 } from '@ui-sdk/react/menu';
 import { Separator as EngineSeparator } from '@ui-sdk/react/separator';
 import clsx from 'clsx';
 import { Check, ChevronRight, type LucideIcon } from 'lucide-react';
-import { createContext, useContext, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode, type Ref } from 'react';
+import {
+    createContext,
+    useContext,
+    useId,
+    useLayoutEffect,
+    useRef,
+    useState,
+    type ComponentProps,
+    type KeyboardEvent,
+    type PointerEvent,
+    type ReactNode,
+    type Ref
+} from 'react';
+import { createPortal } from 'react-dom';
 import { withClass } from '../class-name.ts';
 import { changeDetailsOf, flag, focusTargetOf, placementOf, popupContainer, useRender, renderWith, useEngineStyles } from '../engine.ts';
 import { Icon } from '../Icon.tsx';
@@ -39,6 +54,22 @@ interface MenuSettings {
 }
 
 const MenuSettingsContext = createContext<MenuSettings>({ disabled: false, highlightItemOnHover: true });
+
+/* Whether a part sits in the popup of a menu, where a row may carry a context menu of its own. */
+const InMenuContext = createContext(false);
+
+type EngineRootProps = Omit<ComponentProps<typeof EngineMenu>, 'children'>;
+
+/*
+ * A context menu on a row of another menu. The engine's menu would wrap the row and claim it, so a radio row
+ * would lose its group; instead the engine's menu wraps only the popup, and the trigger reaches it by controller.
+ */
+interface NestedContextMenu {
+    readonly controller: MenuController;
+    readonly root: EngineRootProps;
+}
+
+const NestedContextMenuContext = createContext<NestedContextMenu | null>(null);
 
 /* A context menu opens at the pointer, which the engine already knows. The engine lines a submenu's first row up with the row that opened it. */
 const PLACEMENT: Record<MenuKind, PopupPlacement> = {
@@ -92,13 +123,22 @@ export interface ContextMenuRootProps extends OpenProps {
     disabled?: boolean;
 }
 
-export function ContextMenuRoot({ onOpenChange, disabled = false, ...props }: ContextMenuRootProps) {
+export function ContextMenuRoot({ onOpenChange, disabled = false, children, ...props }: ContextMenuRootProps) {
+    const inMenu = useContext(InMenuContext);
+    const [controller] = useState(() => (inMenu ? createMenuController() : null));
+
     useEngineStyles();
+
+    const root: EngineRootProps = { ...props, onOpenChange: (open, details) => onOpenChange?.(open, changeDetailsOf(details)) };
 
     return (
         <MenuKindContext value="context">
             <MenuSettingsContext value={{ disabled, highlightItemOnHover: true }}>
-                <EngineMenu onOpenChange={(open, details) => onOpenChange?.(open, changeDetailsOf(details))} {...props} />
+                {controller === null ? (
+                    <EngineMenu {...root}>{children}</EngineMenu>
+                ) : (
+                    <NestedContextMenuContext value={{ controller, root }}>{children}</NestedContextMenuContext>
+                )}
             </MenuSettingsContext>
         </MenuKindContext>
     );
@@ -133,10 +173,80 @@ export function MenuTrigger({ disabled, render, ...props }: MenuTriggerProps) {
 /* The area a right click opens the menu in. */
 export type ContextMenuTriggerProps = PartProps<'div'>;
 
-export function ContextMenuTrigger({ render, ...props }: ContextMenuTriggerProps) {
+export function ContextMenuTrigger(props: ContextMenuTriggerProps) {
     const settings = useContext(MenuSettingsContext);
+    const nested = useContext(NestedContextMenuContext);
 
-    return <EngineContextTrigger disabled={settings.disabled} render={triggerRender('div', render, false)} {...props} />;
+    if (nested !== null) {
+        return <NestedContextMenuTrigger nested={nested} disabled={settings.disabled} {...props} />;
+    }
+
+    return <EngineContextTrigger disabled={settings.disabled} {...props} render={triggerRender('div', props.render, false)} />;
+}
+
+/* The right clicks a nested trigger hands its own area, so the engine's handler on it hears them. */
+const forwarded = new WeakSet<Event>();
+
+/*
+ * The engine puts a trigger's children under its context menu; drawn into the area from here instead, a row
+ * keeps the menu it sits in. React then walks a right click on the row past the area, so the area hears a copy.
+ */
+function NestedContextMenuTrigger({
+    nested,
+    disabled,
+    render,
+    children,
+    ref,
+    onContextMenu,
+    ...props
+}: ContextMenuTriggerProps & { nested: NestedContextMenu; disabled: boolean }) {
+    const [area, setArea] = useState<HTMLElement | null>(null);
+
+    useLayoutEffect(() => {
+        if (area === null) {
+            return undefined;
+        }
+
+        const forward = (event: MouseEvent): void => {
+            if (event.target === area || forwarded.has(event)) {
+                return;
+            }
+
+            const copy = new MouseEvent('contextmenu', event);
+            forwarded.add(copy);
+            area.dispatchEvent(copy);
+
+            // What the menu handled, the menus around it must not open as well.
+            if (copy.defaultPrevented) {
+                event.preventDefault();
+            }
+        };
+
+        area.addEventListener('contextmenu', forward);
+
+        return () => area.removeEventListener('contextmenu', forward);
+    }, [area]);
+
+    return (
+        <>
+            <EngineContextTrigger
+                controller={nested.controller}
+                disabled={disabled}
+                render={triggerRender('div', render, false)}
+                onContextMenu={(event) => {
+                    onContextMenu?.(event);
+
+                    // The row's own click goes on to the menus around it; its copy stops here.
+                    if (forwarded.has(event.nativeEvent)) {
+                        event.stopPropagation();
+                    }
+                }}
+                {...props}
+                ref={mergeRefs(setArea, ref)}
+            />
+            {area !== null && createPortal(children, area)}
+        </>
+    );
 }
 
 export type MenuPopupProps = PartProps<'div'> &
@@ -146,6 +256,7 @@ export type MenuPopupProps = PartProps<'div'> &
 
 export function MenuPopup({ className, ref, render, finalFocus, onKeyDown, ...props }: MenuPopupProps) {
     const kind = useContext(MenuKindContext);
+    const nested = useContext(NestedContextMenuContext);
     const defaults = PLACEMENT[kind];
     const [placement, popupProps] = splitPlacement(props);
     const [popup, setPopup] = useState<HTMLElement | null>(null);
@@ -160,22 +271,38 @@ export function MenuPopup({ className, ref, render, finalFocus, onKeyDown, ...pr
         }
     };
 
+    const content = (
+        <InMenuContext value>
+            <Content
+                {...placementOf({
+                    ...placement,
+                    side: placement.side ?? defaults.side,
+                    align: placement.align ?? defaults.align,
+                    sideOffset: placement.sideOffset ?? defaults.sideOffset
+                })}
+                container={popupContainer()}
+                finalFocus={focusTargetOf(finalFocus, () => popup)}
+                ref={mergeRefs(setPopup, ref)}
+                className={withClass('menu-popup', className)}
+                render={(engineProps, state) => (
+                    <PopupSurface {...engineProps} open={state.open} tag="div" callerRender={render} state={state} layer scrollbars />
+                )}
+                onKeyDown={keepTyping}
+                {...popupProps}
+            />
+        </InMenuContext>
+    );
+
+    if (kind !== 'context' || nested === null) {
+        return content;
+    }
+
     return (
-        <Content
-            {...placementOf({
-                ...placement,
-                side: placement.side ?? defaults.side,
-                align: placement.align ?? defaults.align,
-                sideOffset: placement.sideOffset ?? defaults.sideOffset
-            })}
-            container={popupContainer()}
-            finalFocus={focusTargetOf(finalFocus, () => popup)}
-            ref={mergeRefs(setPopup, ref)}
-            className={withClass('menu-popup', className)}
-            render={(engineProps, state) => <PopupSurface {...engineProps} open={state.open} tag="div" callerRender={render} state={state} layer scrollbars />}
-            onKeyDown={keepTyping}
-            {...popupProps}
-        />
+        <NestedContextMenuContext value={null}>
+            <EngineMenu controller={nested.controller} {...nested.root}>
+                {content}
+            </EngineMenu>
+        </NestedContextMenuContext>
     );
 }
 
