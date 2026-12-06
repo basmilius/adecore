@@ -25,7 +25,9 @@ export function Checkbox({ checked, onCheckedChange, label, indeterminate = fals
     useEngineStyles();
 
     return (
+        // A span, as it always was, so a box is no button of the row or form it sits in; the engine handles Space itself.
         <EngineCheckbox
+            render={<span />}
             ref={ref}
             checked={indeterminate ? 'indeterminate' : checked}
             // A press on a box that shows some picked picks them all.

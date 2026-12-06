@@ -48,7 +48,9 @@ function ChoiceCard<Value extends string | number>({ choice, radio }: { choice: 
     );
 
     return (
+        // A span, as it always was, so a card is no button of the form it sits in; the engine handles Space itself.
         <Radio
+            render={<span />}
             value={String(choice.value)}
             disabled={choice.disabled}
             aria-labelledby={`${id}-title`}

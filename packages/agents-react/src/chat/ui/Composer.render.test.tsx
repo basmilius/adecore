@@ -207,16 +207,21 @@ function withEditorGlobals(page: ReturnType<typeof createPage>): () => void {
             'HTMLLabelElement',
             'HTMLIFrameElement',
             'HTMLDialogElement',
+            'HTMLMeterElement',
+            'HTMLOutputElement',
+            'HTMLProgressElement',
             'ShadowRoot',
             'DocumentFragment'
-        ].filter((name) => window[name] !== undefined)
+        ]
     ];
 
     const names = [...fromPage, 'IS_REACT_ACT_ENVIRONMENT'];
     const previous = names.map((name) => Object.getOwnPropertyDescriptor(globalThis, name));
 
     for (const name of fromPage) {
-        Object.defineProperty(globalThis, name, { value: name === 'window' ? page.window : window[name], configurable: true });
+        // A kind linkedom does not have matches no element, as a class of its own.
+        const value = name === 'window' ? page.window : (window[name] ?? class {});
+        Object.defineProperty(globalThis, name, { value, configurable: true });
     }
 
     Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { value: true, configurable: true });

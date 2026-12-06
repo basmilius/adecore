@@ -20,7 +20,9 @@ export function Switch({ checked, onCheckedChange, label, disabled, className, r
     useEngineStyles();
 
     return (
+        // A span, as it always was, so a switch is no button of the row or form it sits in; the engine handles Space itself.
         <EngineSwitch
+            render={<span />}
             ref={ref}
             checked={checked}
             onCheckedChange={(next) => onCheckedChange(next)}

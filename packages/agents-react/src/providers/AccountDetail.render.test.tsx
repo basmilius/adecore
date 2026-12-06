@@ -21,6 +21,11 @@ const FROM_PAGE = [
     'HTMLFieldSetElement',
     'HTMLButtonElement',
     'HTMLInputElement',
+    'HTMLSelectElement',
+    'HTMLTextAreaElement',
+    'HTMLMeterElement',
+    'HTMLOutputElement',
+    'HTMLProgressElement',
     'HTMLAnchorElement',
     'HTMLFormElement',
     'MutationObserver',
@@ -147,7 +152,9 @@ describe("AccountDetail sharing the default account's setup", () => {
         (page.window as unknown as Record<string, unknown>).PointerEvent = page.window.Event;
 
         for (const name of FROM_PAGE) {
-            Object.defineProperty(globalThis, name, { value: name === 'window' ? page.window : page.window[name], configurable: true });
+            // A kind linkedom does not have matches no element, as a class of its own.
+            const value = name === 'window' ? page.window : (page.window[name] ?? class {});
+            Object.defineProperty(globalThis, name, { value, configurable: true });
         }
 
         Object.defineProperty(globalThis, 'ResizeObserver', { value: StillResizeObserver, configurable: true });

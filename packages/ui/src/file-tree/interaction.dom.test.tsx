@@ -128,11 +128,9 @@ describe('file tree interaction', () => {
         await change(() => checkbox.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, composed: true, cancelable: true })));
         expect(exposed.getFocusedPath()).toBe('src/one.ts');
 
-        // The box is a button, which a browser clicks on Space; happy-dom does not.
         await change(() => {
             checkbox.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true, composed: true, cancelable: true }));
             checkbox.dispatchEvent(new KeyboardEvent('keyup', { key: ' ', bubbles: true, composed: true, cancelable: true }));
-            checkbox.click();
         });
 
         expect(checkbox.getAttribute('aria-checked')).toBe('false');
@@ -157,17 +155,15 @@ describe('file tree interaction', () => {
         const mixed = container.querySelector<HTMLElement>('[aria-label="All files"]')!;
         expect(mixed.getAttribute('aria-checked')).toBe('mixed');
 
-        // The box is a button, which a browser clicks on Space; happy-dom does not.
         await change(() => {
             mixed.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true }));
             mixed.dispatchEvent(new KeyboardEvent('keyup', { key: ' ', bubbles: true, cancelable: true }));
-            mixed.click();
         });
 
         expect(changes).toBe(1);
         expect(rowKeys).toBe(0);
         const disabled = container.querySelector<HTMLButtonElement>('[aria-label="Unavailable"]')!;
-        expect(disabled.hasAttribute('data-disabled')).toBe(true);
+        expect(disabled.getAttribute('aria-disabled')).toBe('true');
         await change(() => disabled.click());
         expect(changes).toBe(1);
     });
