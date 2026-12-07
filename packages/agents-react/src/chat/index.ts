@@ -1,6 +1,7 @@
 // Public API: exports.test.ts snapshots this list, so a name added or dropped here is an API change.
 export { type AccountChoice, useAccountChoice, useNewAccountChoice } from './account-choice';
 export { actionsOf, useChatActions } from './actions';
+export { backgroundTaskName, backgroundTaskTime, type ChatThreadBackgroundTask } from './activity';
 export { type ChatSendExtras, ChatClient } from '../chat-client';
 export type { ProjectChat, Referable, ReferableKind, Referables } from '../host/references';
 export { REFERENCE_ICONS } from './ui/reference-icons';
