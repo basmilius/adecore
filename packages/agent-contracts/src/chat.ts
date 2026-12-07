@@ -508,7 +508,9 @@ export const ChatThinkingItemSchema = z.object({
     text: z.string(),
     streaming: z.boolean(),
     // When the stretch ended, so the row can say how long it took; null while it is still running.
-    endedAt: z.number().nullable()
+    endedAt: z.number().nullable(),
+    // Set on a thought cut off by a stop, a failed turn or a process that ended, not by the answer starting.
+    stopped: z.boolean().optional()
 });
 
 export const ChatToolStateSchema = z.enum(['running', 'done', 'error']);

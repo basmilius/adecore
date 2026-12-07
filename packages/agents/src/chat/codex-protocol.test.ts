@@ -354,6 +354,42 @@ describe('CodexProtocol', () => {
         expect(events).toContainEqual({ type: 'usage', contextWindow: 258400 });
     });
 
+    test('a plan of a turn a person stopped settles with that turn instead of failing', () => {
+        const thread = new ChatThread({
+            chatId: 'stopped-plan',
+            provider: 'codex',
+            cwd: '/tmp',
+            agentSessionId: 't1',
+            model: null,
+            selection: codexProvider.catalog.normalize(undefined),
+            runtimeMode: 'supervised',
+            running: true,
+            status: 'running',
+            activeTurnId: 'turn-1',
+            slashCommands: [],
+            usage: { contextTokens: 0, contextWindow: null, costUsd: 0, turns: 0 },
+            createdAt: 1
+        });
+
+        thread.upsert({ id: 'turn-1', kind: 'turn', createdAt: 0, turnId: 'turn-1', state: 'running', origin: 'user', endedAt: null, costUsd: 0 });
+        const protocol = new CodexProtocol(1);
+        const projector = new ThreadProjector(thread, { providerName: 'Codex' });
+        const plan = [{ step: 'Read the tests', status: 'inProgress' }];
+
+        for (const frame of [
+            { method: 'turn/started', params: { ...ids, turn: { id: 'ct1' } } },
+            { method: 'turn/plan/updated', params: { ...ids, plan } },
+            { method: 'turn/completed', params: { ...ids, turn: { id: 'ct1', status: 'interrupted', error: null } } }
+        ]) {
+            for (const event of protocol.handle(frame)) {
+                projector.project(1, event);
+            }
+        }
+
+        expect(thread.list().filter((item) => item.kind === 'tool')).toEqual([expect.objectContaining({ name: 'TodoWrite', state: 'done' })]);
+        expect(thread.get('turn-1')).toMatchObject({ state: 'aborted' });
+    });
+
     test("a real 0.166.0 turn plan is one TodoWrite row holding the last plan, settled with its turn, and a stopping hook's reason is a note", () => {
         const thread = new ChatThread({
             chatId: 'probe',

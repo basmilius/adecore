@@ -600,14 +600,14 @@ export function ThinkingRow({ chatId, item: derived }: { chatId: string; item: C
                     <span className="chat-live-text min-w-0 truncate">{live || t('rows.thinking.live')}</span>
                 ) : preview === '' ? (
                     <>
-                        <span>{t('rows.thinking.thoughtFor', { duration })}</span>
+                        <span>{t(item.stopped ? 'rows.thinking.stoppedFor' : 'rows.thinking.thoughtFor', { duration })}</span>
                         <Icon icon={ChevronDown} size={12} className={clsx('shrink-0 transition-transform', open && 'rotate-180')} />
                     </>
                 ) : (
                     <>
                         <span className="min-w-0 truncate">{open ? t('rows.thinking.thought') : preview}</span>
                         <span className="grow" />
-                        <span className="shrink-0 text-text-faint tabular-nums">{duration}</span>
+                        <span className="shrink-0 text-text-faint tabular-nums">{item.stopped ? t('rows.thinking.stoppedAfter', { duration }) : duration}</span>
                         <Icon icon={ChevronDown} size={12} className={clsx('shrink-0 transition-transform', open && 'rotate-180')} />
                     </>
                 )}

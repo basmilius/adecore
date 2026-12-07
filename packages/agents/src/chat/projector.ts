@@ -599,7 +599,7 @@ export class ThreadProjector {
             if (item.kind === 'assistant' && item.streaming) {
                 events.push(this.thread.upsert({ ...item, streaming: false }));
             } else if (item.kind === 'thinking' && item.streaming) {
-                events.push(this.thread.upsert({ ...item, streaming: false, endedAt: this.now() }));
+                events.push(this.thread.upsert({ ...item, streaming: false, endedAt: this.now(), stopped: true }));
             } else if (item.kind === 'approval' && item.decision === 'pending' && dropRequests) {
                 events.push(this.thread.upsert({ ...item, decision: 'cancelled' }));
             } else if (item.kind === 'question' && item.state === 'pending' && dropRequests) {
@@ -1187,6 +1187,11 @@ export class ThreadProjector {
     ): void {
         if (error) {
             events.push(this.note('error', error));
+        }
+
+        // A turn that ended on its own finished its thought; every other end leaves the thought cut off.
+        if (state === 'done') {
+            this.closeThinking(events);
         }
 
         this.settleOpenItems(events, false, state === 'aborted');

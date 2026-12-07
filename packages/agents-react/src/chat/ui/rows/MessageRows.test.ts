@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import type { ChatNoteMessage, ChatToolItem, ChatUserItem, ProviderCapabilities } from '@adecore/agent-contracts';
+import type { ChatNoteMessage, ChatThinkingItem, ChatToolItem, ChatUserItem, ProviderCapabilities } from '@adecore/agent-contracts';
 import { formatMoment } from '@adecore/ui/format';
 import { createInstance } from 'i18next';
 import { createElement } from 'react';
@@ -11,7 +11,7 @@ import { ChatScopeContext, type ChatScope } from '../../../scope';
 import { useChats } from '../../../state/chats';
 import { useProvidersStore } from '../../../state/providers';
 import { ReplyContext, UiReplyNavigationContext } from '../reply-context';
-import { AssistantRow, NoteRow, ReplyHeader, SentByAgentRow, SentMessageRow, UserRow } from './MessageRows';
+import { AssistantRow, NoteRow, ReplyHeader, SentByAgentRow, SentMessageRow, ThinkingRow, UserRow } from './MessageRows';
 
 const scope: ChatScope = {
     id: 'reply-heading-test',
@@ -29,7 +29,15 @@ await i18n.init({
     resources: {
         en: {
             'agent-chat': {
-                rows: { reply: { agent: 'Agent' }, user: { heading: 'You' } },
+                rows: {
+                    reply: { agent: 'Agent' },
+                    user: { heading: 'You' },
+                    thinking: {
+                        thoughtFor: 'Thought for {{duration}}',
+                        stoppedFor: 'Stopped thinking after {{duration}}',
+                        stoppedAfter: 'Stopped after {{duration}}'
+                    }
+                },
                 blocks: { chose: 'Chose “{{label}}”', choseOlder: 'Chose “{{label}}” on the reply of {{time}}' }
             }
         }
@@ -335,5 +343,32 @@ describe('what the host told the agent', () => {
     test('stays a note for a host that names no one', () => {
         const html = renderNote(undefined);
         expect(html).toContain('Host: you take over.');
+    });
+});
+
+describe('a thought', () => {
+    const thought: ChatThinkingItem = { id: 'thought', kind: 'thinking', turnId: null, createdAt: 1_000, text: '', streaming: false, endedAt: 5_000 };
+
+    const renderThought = (item: ChatThinkingItem) =>
+        renderToStaticMarkup(
+            createElement(
+                ChatHostProvider,
+                { host: {} },
+                createElement(
+                    I18nextProvider,
+                    { i18n },
+                    createElement(ChatScopeContext.Provider, { value: scope }, createElement(ThinkingRow, { chatId: 'parent', item }))
+                )
+            )
+        );
+
+    test('a finished one says how long it took', () => {
+        expect(renderThought(thought)).toContain('Thought for 4s');
+        expect(renderThought({ ...thought, text: '**Reading the tests**' })).toMatch(/Reading the tests<\/span>.*>4s<\/span>/);
+    });
+
+    test('a cut off one says it stopped, with or without a line to show', () => {
+        expect(renderThought({ ...thought, stopped: true })).toContain('Stopped thinking after 4s');
+        expect(renderThought({ ...thought, text: '**Reading the tests**', stopped: true })).toMatch(/Reading the tests<\/span>.*>Stopped after 4s<\/span>/);
     });
 });

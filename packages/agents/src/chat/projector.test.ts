@@ -484,10 +484,37 @@ describe('thinking', () => {
         expect(thread.list().some((item) => item.kind === 'thinking')).toBe(false);
     });
 
-    test('a turn that ends while it thinks leaves the row settled', () => {
+    for (const [ending, end] of [
+        ['a stop', { type: 'turn.done', state: 'aborted', costUsd: 0 }],
+        ['a failed turn', { type: 'turn.done', state: 'error', costUsd: 0, error: 'overloaded' }],
+        ['a failure', { type: 'failed', message: 'lost the CLI', processAlive: false }],
+        ['the process ending', { type: 'exit', exitCode: null, signal: 'SIGTERM' }]
+    ] satisfies Array<[string, BackendEvent]>) {
+        test(`${ending} while it thinks leaves the thought settled and stopped`, () => {
+            const { thread, project } = setup();
+            project({ type: 'thinking.delta', ref: 'm1:k0', text: 'halfway' }, end);
+            expect(thread.list().find((item) => item.kind === 'thinking')).toMatchObject({ streaming: false, stopped: true });
+        });
+    }
+
+    test('a turn that ends on its own while it thinks finished the thought', () => {
         const { thread, project } = setup();
-        project({ type: 'thinking.delta', ref: 'm1:k0', text: 'halfway' }, { type: 'turn.done', state: 'aborted', costUsd: 0 });
-        expect(thread.list().find((item) => item.kind === 'thinking')).toMatchObject({ streaming: false });
+        project({ type: 'thinking.delta', ref: 'm1:k0', text: 'all of it' }, { type: 'turn.done', state: 'done', costUsd: 0 });
+        const thought = thread.list().find((item) => item.kind === 'thinking');
+        expect(thought).toMatchObject({ streaming: false });
+        expect(thought).not.toHaveProperty('stopped');
+    });
+
+    test('a thought the answer closed stays unstopped when the turn is stopped after it', () => {
+        const { thread, project } = setup();
+
+        project(
+            { type: 'thinking.delta', ref: 'm1:k0', text: 'done thinking' },
+            { type: 'text.delta', ref: 'm1:t0', text: 'the answ' },
+            { type: 'turn.done', state: 'aborted', costUsd: 0 }
+        );
+
+        expect(thread.list().find((item) => item.kind === 'thinking')).not.toHaveProperty('stopped');
     });
 
     test('thinking alone opens a turn the CLI started itself', () => {

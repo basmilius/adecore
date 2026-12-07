@@ -159,6 +159,8 @@ export default {
         thinking: {
             live: 'Thinking…',
             thoughtFor: 'Thought for {{duration}}',
+            stoppedFor: 'Stopped thinking after {{duration}}',
+            stoppedAfter: 'Stopped after {{duration}}',
             thought: 'Thought'
         },
         unknown: {
