@@ -1,5 +1,6 @@
 import type { ChatQueuedMessage } from '@adecore/agent-contracts';
 import { ButtonGroup, ContextMenu, copyText, Icon, IconButton } from '@adecore/ui';
+import clsx from 'clsx';
 import { Clock, Copy, FastForward, Pencil, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useChatActions } from '../../actions';
@@ -17,11 +18,14 @@ interface QueuedMessagesProps {
 
     /* A message is on its way back into the draft, so no other can follow until it is there. */
     takingBack: boolean;
+
+    /* The message the composer edits where it stands, or null. */
+    editingId: string | null;
     onEdit(message: ChatQueuedMessage): void;
 }
 
 /* The messages waiting for the running turn to end, each with a way to send it now, edit it or drop it. */
-export function QueuedMessages({ chatId, queue, paused, held, takingBack, onEdit }: QueuedMessagesProps) {
+export function QueuedMessages({ chatId, queue, paused, held, takingBack, editingId, onEdit }: QueuedMessagesProps) {
     const { t } = useTranslation('agent-chat');
     const actions = useChatActions();
     const stop = useStopTask(chatId);
@@ -29,6 +33,7 @@ export function QueuedMessages({ chatId, queue, paused, held, takingBack, onEdit
 
     return (
         <div className="flex flex-col gap-1 border-b border-border px-2 py-1.5">
+            {editingId !== null && <p className="px-1.5 text-xs text-text-muted">{t('composer.queue.editing')}</p>}
             {paused && <p className="px-1.5 text-xs text-text-muted">{t('composer.queue.paused')}</p>}
             {held !== undefined && !paused && (
                 <p className="flex items-center gap-2 px-1.5 text-xs text-text-muted">
@@ -51,11 +56,15 @@ export function QueuedMessages({ chatId, queue, paused, held, takingBack, onEdit
                 const unqueue = (): void => void actions.unqueue(chatId, message.id).catch(() => undefined);
 
                 const edit = (): void => onEdit(message);
+                const editing = message.id === editingId;
 
                 return (
                     <ContextMenu.Root key={message.id}>
-                        <ContextMenu.Trigger className="group/queued flex items-center gap-2 rounded-md px-1.5 py-1 text-xs text-text-muted">
-                            <Icon icon={Clock} size={12} className="shrink-0 text-text-faint" />
+                        <ContextMenu.Trigger
+                            data-editing={editing || undefined}
+                            className={clsx('group/queued flex items-center gap-2 rounded-md px-1.5 py-1 text-xs', editing ? 'text-text' : 'text-text-muted')}
+                        >
+                            <Icon icon={editing ? Pencil : Clock} size={12} className="shrink-0 text-text-faint" />
                             <span className="min-w-0 grow truncate">
                                 {message.text || t('composer.queue.attachments', { count: message.attachments?.length ?? 0 })}
                             </span>

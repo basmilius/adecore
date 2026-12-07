@@ -4,7 +4,9 @@ import type {
     ChatBackgroundOutputResult,
     ChatCheckpointDiff,
     ChatConfigurePayload,
+    ChatEditQueuedPayload,
     ChatGoalAction,
+    ChatQueuedMessage,
     ChatSubagentItem,
     ChatUiChoicePayload,
     ChatUiDiffPayload,
@@ -57,6 +59,9 @@ export interface FindReveal {
     field: ChatFindField;
 }
 
+/* What a queued message is written anew with. */
+export type QueuedEdit = Omit<ChatEditQueuedPayload, 'chatId' | 'messageId'>;
+
 export interface ChatToast {
     /* A toast with the same id replaces the one that is up. */
     id?: string;
@@ -78,6 +83,11 @@ export interface ChatActions {
     stopTurn(chatId: string, subagents: boolean): Promise<void>;
     /* Refused with `request-not-found` when the message already went out. */
     unqueue(chatId: string, messageId: string): Promise<void>;
+    /*
+     * Writes a queued message anew where it stands; null when it went out meanwhile. Absent, or where
+     * `useCanEditQueued` says the chat's machine does not answer it, Edit takes the message back into the draft.
+     */
+    editQueued?(chatId: string, messageId: string, edit: QueuedEdit): Promise<ChatQueuedMessage | null>;
     sendNow(chatId: string, messageId: string): Promise<void>;
     /* Sends a prompt as the person from outside the composer; absent where the host offers none, which leaves such a button out. */
     send?(chatId: string, text: string): Promise<void>;
@@ -680,6 +690,11 @@ export interface ChatHost {
      * machine from before the request would refuse it, so only a host that knows it says so.
      */
     useCanShareAccountConfig?(scopeId: string): boolean;
+    /*
+     * Whether the machine of a chat answers `chat.editQueued`, so Edit on a queued message changes it where
+     * it stands. Left out, it does not: a machine from before the request would refuse it.
+     */
+    useCanEditQueued?(scopeId: string, chatId: string): boolean;
     /*
      * What the project of a chat says about its accounts: per CLI the account its new chats start on and
      * the accounts it never offers. Left out, or null, every account that is on is offered.

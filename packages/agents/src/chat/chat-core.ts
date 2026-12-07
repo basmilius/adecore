@@ -1492,6 +1492,26 @@ export class ChatCore {
         return { ...this.hooks.recordExtras?.(chatId), ...clearedTasksExtras(this.clearedTasks.get(chatId)) };
     }
 
+    /* As `send`, the uploads become files first, so the message in the queue carries paths and never its own bytes. */
+    async editQueued(
+        chatId: string,
+        messageId: string,
+        text: string,
+        extras: ChatSendExtras = {},
+        uploads: ChatAttachmentUpload[] = []
+    ): Promise<ChatQueuedMessage | null> {
+        const session = this.require(chatId);
+        const checked = ChatAttachmentUploadsSchema.safeParse(uploads);
+
+        if (!checked.success) {
+            throw new ChatError('invalid-attachments', checked.error.issues[0]!.message);
+        }
+
+        const attachments = await Promise.all(uploads.map((upload) => this.attachments.save(chatId, upload)));
+
+        return session.editQueued(messageId, text, { ...extras, ...(attachments.length > 0 ? { attachments } : {}) });
+    }
+
     unqueue(chatId: string, messageId: string): ChatQueuedMessage {
         const message = this.require(chatId).unqueue(messageId);
 

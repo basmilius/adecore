@@ -91,6 +91,15 @@ export function chatHandlers(chats: ChatCore, providers: ProviderRegistry): { [T
         'ui.diff': (payload, clientId) => chats.diffUi(payload, clientId),
         'ui.query': (payload, clientId) => chats.queryUi(payload, clientId),
         'chat.unqueue': (payload) => ({ message: chats.unqueue(payload.chatId, payload.messageId) }),
+        'chat.editQueued': async (payload) => ({
+            message: await chats.editQueued(
+                payload.chatId,
+                payload.messageId,
+                payload.text,
+                { mentions: payload.mentions, skills: payload.skills, chats: payload.chats, references: payload.references },
+                payload.attachments
+            )
+        }),
         'chat.sendNow': (payload) => {
             chats.sendNow(payload.chatId, payload.messageId);
 

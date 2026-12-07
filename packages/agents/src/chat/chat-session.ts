@@ -908,6 +908,39 @@ export class ChatSession {
         return message;
     }
 
+    /*
+     * Writes a queued message anew where it stands, with its id, turn and time kept, so it goes out in its
+     * place; null when nothing waits under that id, as once it went out, or while it is being steered in.
+     */
+    editQueued(messageId: string, text: string, sent: ChatSendExtras = {}): ChatQueuedMessage | null {
+        const queue = this.queue;
+        const old = queue.find((entry) => entry.id === messageId);
+
+        if (!old || this.steering.has(old.id)) {
+            return null;
+        }
+
+        const extras = this.vetted(sent);
+
+        const message: ChatQueuedMessage = {
+            id: old.id,
+            ...(old.turnId === undefined ? {} : { turnId: old.turnId }),
+            text,
+            createdAt: old.createdAt,
+            ...(old.uiChoice ? { uiChoice: old.uiChoice } : {}),
+            ...(extras.mentions?.length ? { mentions: extras.mentions } : {}),
+            ...(extras.skills?.length ? { skills: extras.skills } : {}),
+            ...(extras.chats?.length ? { chats: extras.chats } : {}),
+            ...(extras.quoteSource ? { quoteSource: extras.quoteSource } : {}),
+            ...(extras.attachments?.length ? { attachments: extras.attachments } : {}),
+            ...(extras.references?.length ? { references: extras.references } : {})
+        };
+
+        this.setQueue(queue.map((entry) => (entry.id === messageId ? message : entry)));
+
+        return message;
+    }
+
     /* Puts a queued message first and stops the turn in its way; the settle sends it. */
     sendNow(messageId: string): boolean {
         const queue = this.queue;

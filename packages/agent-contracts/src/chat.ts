@@ -1343,6 +1343,27 @@ export const ChatUnqueueResultSchema = z.object({
 });
 export type ChatUnqueueResult = z.infer<typeof ChatUnqueueResultSchema>;
 
+// A queued message written anew where it stands in the queue, keeping its id, turn and time.
+export const ChatEditQueuedPayloadSchema = z
+    .object({
+        chatId: ChatIdSchema,
+        messageId: z.string().min(1),
+        text: z.string(),
+        mentions: z.array(z.string().min(1)).max(64).optional(),
+        skills: z.array(z.string().min(1)).max(16).optional(),
+        chats: z.array(ChatIdSchema).max(16).optional(),
+        attachments: ChatAttachmentUploadsSchema.optional(),
+        references: z.array(z.string().min(1)).max(16).optional()
+    })
+    .refine((payload) => payload.text.trim() !== '' || (payload.attachments?.length ?? 0) > 0, { message: 'A message needs text or an attachment' });
+export type ChatEditQueuedPayload = z.infer<typeof ChatEditQueuedPayloadSchema>;
+
+// Null once nothing waits under that id any more, as when it went out meanwhile.
+export const ChatEditQueuedResultSchema = z.object({
+    message: ChatQueuedMessageSchema.nullable()
+});
+export type ChatEditQueuedResult = z.infer<typeof ChatEditQueuedResultSchema>;
+
 export const ChatApprovePayloadSchema = z.object({
     chatId: ChatIdSchema,
     requestId: z.string().min(1),

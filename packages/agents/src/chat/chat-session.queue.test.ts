@@ -549,6 +549,57 @@ describe('input during an active turn', () => {
     });
 });
 
+describe('a queued message written anew', () => {
+    test('keeps its place, its id and its turn, and goes out first with the new text', async () => {
+        const run = rig();
+        run.session.send('original');
+        await flush();
+        run.session.send('first');
+        run.session.send('second');
+        const [first, second] = run.session.info.queue!;
+
+        const edited = run.session.editQueued(first!.id, 'first, changed', { mentions: ['notes.md'] });
+
+        expect(edited).toMatchObject({ id: first!.id, turnId: first!.turnId, createdAt: first!.createdAt, text: 'first, changed', mentions: ['notes.md'] });
+        expect(run.session.info.queue!.map((message) => message.id)).toEqual([first!.id, second!.id]);
+        run.event({ type: 'turn.done', state: 'done', costUsd: 0 });
+        await flush();
+        expect(run.sent.map((input) => input.text)).toEqual(['original', 'first, changed']);
+        await run.session.dispose();
+    });
+
+    test('changes nothing once the message went out', async () => {
+        const run = rig();
+        run.session.send('original');
+        await flush();
+        run.session.send('next');
+        const [next] = run.session.info.queue!;
+        run.event({ type: 'turn.done', state: 'done', costUsd: 0 });
+        await flush();
+
+        expect(run.session.editQueued(next!.id, 'too late')).toBeNull();
+        expect(run.sent.map((input) => input.text)).toEqual(['original', 'next']);
+        await run.session.dispose();
+    });
+
+    test('changes nothing while the message is being steered in', async () => {
+        const run = rig();
+        const acceptance = Promise.withResolvers<boolean>();
+        run.backend.steerTurn = () => acceptance.promise;
+        run.session.send('original');
+        await flush();
+        const sending = run.session.sendInput('followup', { delivery: 'steer' });
+        await flush();
+        const held = run.session.info.queue![0]!;
+
+        expect(run.session.editQueued(held.id, 'changed')).toBeNull();
+        expect(run.session.info.queue![0]!.text).toBe('followup');
+        acceptance.resolve(true);
+        await sending;
+        await run.session.dispose();
+    });
+});
+
 test('a steer accepted across turn completion is recorded once in the original turn', async () => {
     const run = rig();
     const acceptance = Promise.withResolvers<boolean>();

@@ -62,6 +62,7 @@ test('a message that waits for a background task offers Stop for it, in its note
                             paused={false}
                             held={{ task: watch }}
                             takingBack={false}
+                            editingId={null}
                             onEdit={() => undefined}
                         />
                     </ChatScopeContext.Provider>

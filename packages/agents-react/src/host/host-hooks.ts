@@ -178,6 +178,12 @@ export function useHostCanShareAccountConfig(scopeId: string): boolean {
     return useCanShare(scopeId);
 }
 
+export function useHostCanEditQueued(scopeId: string, chatId: string): boolean {
+    const useCanEdit = useChatHost().useCanEditQueued ?? (() => false);
+
+    return useCanEdit(scopeId, chatId);
+}
+
 export function useHostAccountRule(scopeId: string, chatId: string): AccountRule | null {
     const useRule = useChatHost().useAccountRule ?? (() => null);
 

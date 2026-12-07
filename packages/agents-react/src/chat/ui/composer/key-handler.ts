@@ -29,6 +29,8 @@ interface KeyHandlerInput {
     suggestion: PromptSuggestion | null;
     toggleStash(): void;
     submit(how: ComposerSend): void;
+    /* Puts back what the composer held before a queued message was opened to edit; false when none was. */
+    cancelEdit(): boolean;
 }
 
 /* In a fence Tab indents like a code editor; anywhere else it keeps moving the focus. */
@@ -163,8 +165,14 @@ export function composerKeyHandler(input: KeyHandlerInput): (e: KeyboardEvent, v
     return (e, view) => {
         input.noteKey(e);
 
-        // Escape leaves the node, unless it first has a predicted prompt to wave off or a recalled one to put back.
+        // Escape leaves the node, unless it first has an edit to cancel, a predicted prompt to wave off or a recalled one to put back.
         if (e.key === 'Escape' && !e.isComposing) {
+            if (input.cancelEdit()) {
+                e.stopPropagation();
+
+                return true;
+            }
+
             if (suggestion !== null) {
                 suggestion.dismiss();
                 e.stopPropagation();

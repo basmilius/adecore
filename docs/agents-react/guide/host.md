@@ -71,6 +71,7 @@ export function Workspace() {
 | `useCanReorderAccounts(scopeId)`   | The host keeps the order                           | Whether the host answers `accounts.reorder`, which shows the drag handles in Providers.                |
 | `useCanShareAccountConfig(scopeId)` | No switch to share the default account's setup    | Whether the host answers `accounts.shareConfig`, which shows the switch on an extra account of a CLI in `sharedConfigKinds`. Left out, the switch stays hidden. |
 | `useAccountRule(scopeId, chatId)`  | Every account that is on is offered                | Per CLI, the account a chat's project starts on and the accounts it never offers.                      |
+| `useCanEditQueued(scopeId, chatId)` | Edit takes a queued message back into the draft   | Whether the chat's host answers `chat.editQueued`, so Edit changes a queued message where it stands and the composer saves it there. |
 | `runProviderCommand(scopeId, kind, command)` | Install page offers Copy only     | Runs an install or sign-in command where a person sees it, such as a terminal on the scope's machine. |
 | `useMachinePlatform(scopeId)`      | The system of the page                             | `darwin`, `linux` or `win32` of the scope's machine, whose install command the install page shows first. |
 | `providerKeyNote(variable)`        | Nothing                                            | A sentence after an environment key the install page asks for. `null` adds none.                      |
@@ -116,7 +117,7 @@ Some fields take a type of their own:
 
 ## Actions
 
-The views run every action on a chat through a `ChatActions`, from stop and compact to approvals and goals. Without the optional `goal`, the goal row offers no buttons. Without the optional `toolOutput`, a truncated tool output shows only its beginning. Without the optional `backgroundOutput`, the rows of background commands open nothing. With `actions: null`, each action is the request of the same name on the scope's transport. `useChatActions()` and `actionsOf(scope, host)` return the set in use.
+The views run every action on a chat through a `ChatActions`, from stop and compact to approvals and goals. Without the optional `goal`, the goal row offers no buttons. Without the optional `toolOutput`, a truncated tool output shows only its beginning. Without the optional `backgroundOutput`, the rows of background commands open nothing. Without the optional `editQueued`, or while `useCanEditQueued` says no, Edit on a queued message takes it out of the queue and into the draft; with it, the composer edits the message where it stands and saves a `QueuedEdit`, keeping its place in the queue. With `actions: null`, each action is the request of the same name on the scope's transport. `useChatActions()` and `actionsOf(scope, host)` return the set in use.
 
 Your own set serves every scope under its provider and gets only chat ids, so it has to know which scope each chat is on. Send the same requests the transport would, and keep the `code` of a refusal.
 

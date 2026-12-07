@@ -27,6 +27,7 @@ Not every host implements every request. A host that only runs chats refuses the
 | --- | --- | --- |
 | `chat.send` | `ChatSendPayloadSchema` (`ChatSendPayload`) | `ChatSendResultSchema` (`ChatSendResult`) |
 | `chat.unqueue` | `ChatQueuePayloadSchema` (`ChatQueuePayload`) | `ChatUnqueueResultSchema` (`ChatUnqueueResult`) |
+| `chat.editQueued` | `ChatEditQueuedPayloadSchema` (`ChatEditQueuedPayload`) | `ChatEditQueuedResultSchema` (`ChatEditQueuedResult`) |
 | `chat.sendNow` | `ChatQueuePayloadSchema` | `EmptySchema` |
 | `chat.cancel` | `ChatCancelPayloadSchema` (`ChatCancelPayload`) | `EmptySchema` |
 | `chat.compact` | `ChatTargetPayloadSchema` | `EmptySchema` |

@@ -20,6 +20,7 @@ function transportActions(transport: ChatTransport): ChatActions {
                 throw new ChatTransportError('request-not-found', i18next.t('agent-chat:composer.queue.alreadySent'));
             }
         },
+        editQueued: async (chatId, messageId, edit) => (await transport.request('chat.editQueued', { chatId, messageId, ...edit })).message,
         sendNow: async (chatId, messageId) => {
             await transport.request('chat.sendNow', { chatId, messageId });
         },

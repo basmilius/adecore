@@ -74,6 +74,15 @@ describe('the handlers of a host', () => {
         ]);
     });
 
+    test('write a queued message anew with the extras and files the payload names, and refuse one without text or a file', async () => {
+        const { calls, handlers } = chatsRig();
+        const payload = { chatId: 'chat-1', messageId: 'm1', text: 'changed', mentions: ['notes.md'] };
+
+        expect(await handlers['chat.editQueued'](payload, 'client-1')).toEqual({ message: 'editQueued result' } as never);
+        expect(calls).toEqual([['editQueued', 'chat-1', 'm1', 'changed', { mentions: ['notes.md'] }, undefined]]);
+        expect(AGENT_REQUEST_SCHEMAS['chat.editQueued'].payload.safeParse({ chatId: 'chat-1', messageId: 'm1', text: '  ' }).success).toBe(false);
+    });
+
     test('list the providers and wrap what a list answers', async () => {
         const { handlers } = chatsRig();
         expect(await handlers['provider.list']({}, 'client-1')).toEqual({ providers: [{ kind: 'claude' }] } as never);

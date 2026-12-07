@@ -441,6 +441,7 @@ export default {
             attachments_other: '{{count}} bijlagen',
             alreadySent: 'Al verstuurd',
             editFailed: 'Kon het bericht niet bewerken',
+            editing: 'Je bewerkt een bericht in de wachtrij. Escape annuleert.',
             sendNow: 'Nu versturen',
             paused: 'Wachtrij gepauzeerd. Verstuur een bericht of kies Nu versturen.',
             heldBy: 'Wacht tot {{command}} klaar is',
@@ -470,6 +471,7 @@ export default {
         continue: 'Doorgaan',
         continueHint: 'Ga verder met de gestopte turn',
         send: 'Versturen',
+        save: 'Opslaan',
         clear: {
             title: 'Thread wissen?',
             description: 'Er loopt een turn.',

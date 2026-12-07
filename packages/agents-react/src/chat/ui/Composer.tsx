@@ -42,6 +42,7 @@ import { usePendingRequests } from './composer/use-pending-requests';
 import { usePromptHistory } from './composer/use-prompt-history';
 import { usePromptHold } from './composer/use-prompt-hold';
 import { usePromptSuggestion } from './composer/use-prompt-suggestion';
+import { useQueueEdit } from './composer/use-queue-edit';
 import { useTakeBack } from './composer/use-take-back';
 import { ComposerInput, type ComposerInputHandle } from './ComposerInput';
 import { GoalDock } from './GoalDock';
@@ -159,6 +160,13 @@ export function Composer({
         inputRef,
         setNotice: notice.setNotice,
         onSend: (text, extras) => {
+            // Saving an edit writes the queued message anew where it stands, and sends nothing.
+            if (queueEdit !== null && queueEdit.editingId !== null) {
+                void queueEdit.save(text, extras);
+
+                return;
+            }
+
             setSentFor(continuable);
             const sent = onSend(text, extras);
 
@@ -189,6 +197,17 @@ export function Composer({
             inputRef.current?.focus();
         }
     });
+
+    const queueEdit = useQueueEdit({
+        chatId,
+        draft: box,
+        onStarted: () => {
+            history.forget();
+            inputRef.current?.focus();
+        }
+    });
+
+    const editingId = queueEdit?.editingId ?? null;
 
     const pending = usePendingRequests(chatId);
     const compactionOffer = useCompactionOffer(chatId, info, capabilities?.compaction);
@@ -244,7 +263,8 @@ export function Composer({
         noteKey: files.noteKey,
         suggestion,
         toggleStash,
-        submit
+        submit,
+        cancelEdit: () => queueEdit?.cancel() ?? false
     });
 
     const pointSurface = (event: PointerEvent<HTMLDivElement>) => {
@@ -312,14 +332,15 @@ export function Composer({
                             />
                         )}
                         <ComposerMenu menus={menus} />
-                        {queue.length > 0 && (
+                        {(queue.length > 0 || editingId !== null) && (
                             <QueuedMessages
                                 chatId={chatId}
                                 queue={queue}
                                 paused={info.queuePaused === true}
                                 held={held}
-                                takingBack={takingBack !== null}
-                                onEdit={(message) => void takeBack(message)}
+                                takingBack={takingBack !== null || queueEdit?.starting === true}
+                                editingId={editingId}
+                                onEdit={(message) => void (queueEdit === null ? takeBack(message) : queueEdit.start(message))}
                             />
                         )}
                         {draft.quote !== '' && (
@@ -390,7 +411,7 @@ export function Composer({
                             send={{
                                 visible: !busy || !empty,
                                 disabled: empty || !writable || guard.tooLong,
-                                label: t(sendLabelKey(busy, steerable, sendDelivery)),
+                                label: editingId === null ? t(sendLabelKey(busy, steerable, sendDelivery)) : t('composer.save'),
                                 kbd: sendShortcut(sendKey, draft.text.includes('\n')),
                                 onSend: (alternate) => submit(alternate ? 'alternate' : 'default'),
                                 onContinue:

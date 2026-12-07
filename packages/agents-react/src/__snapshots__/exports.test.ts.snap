@@ -42,6 +42,7 @@ exports[`the public API . exports these names 1`] = `
   "type OutsideReference",
   "type PortTransport",
   "type PortTransportOptions",
+  "type QueuedEdit",
   "type ReferenceIconProps",
   "type ReplyAuthor",
   "type ShellCodeBlockContext",

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, jest, test } from 'bun:test';
 import type {
+    ChatQueuedMessage,
     ChatSkill,
     ModelInfo,
     ProviderAccounts,
@@ -1358,6 +1359,77 @@ describe('the queue', () => {
         expect(composer.calls).toEqual([['unqueue', CHAT, 'queued']]);
         expect(composer.text()).toBe('Later\n\nTyped');
         expect(readDraft(CHAT).mentions).toEqual(['src/app.ts']);
+    });
+
+    describe('on a machine that changes a queued message where it stands', () => {
+        const two = infoOf({
+            activeTurnId: 'turn-1',
+            status: 'running',
+            running: true,
+            queue: [
+                { id: 'first', text: 'First', createdAt: 1 },
+                { id: 'second', text: 'Second', createdAt: 2 }
+            ]
+        } as Partial<ChatThreadInfo>);
+
+        const mountEditing = (answer: ChatQueuedMessage | null = { id: 'first', text: 'First, changed', createdAt: 1 }) => {
+            const edits: unknown[][] = [];
+            const editQueued = async (...args: unknown[]): Promise<ChatQueuedMessage | null> => {
+                edits.push(args);
+
+                return answer;
+            };
+
+            return mount({ info: two, actions: { editQueued }, host: { useCanEditQueued: () => true, notify: () => undefined } }).then((composer) => ({
+                composer,
+                edits
+            }));
+        };
+
+        test('Edit opens the message in its place and Save writes it anew there, then gives back what was typed', async () => {
+            const { composer, edits } = await mountEditing();
+            await composer.type('Typed');
+            await composer.click(composer.byLabel('Edit')!);
+            await settle();
+            expect(composer.text()).toBe('First');
+            expect(composer.page.host.querySelector('[data-editing]')?.textContent).toContain('First');
+            expect(composer.byLabel('Save')).not.toBeNull();
+
+            await composer.type(', changed');
+            await composer.press('Enter');
+            await settle();
+
+            expect(edits).toEqual([[CHAT, 'first', { text: 'First, changed', mentions: [], skills: [], chats: [], attachments: [], references: [] }]]);
+            expect(composer.calls).toEqual([]);
+            expect(composer.sent).toEqual([]);
+            expect(composer.text()).toBe('Typed');
+        });
+
+        test('Escape puts back what was typed and changes nothing in the queue', async () => {
+            const { composer, edits } = await mountEditing();
+            await composer.type('Typed');
+            await composer.click(composer.byLabel('Edit')!);
+            await settle();
+
+            await composer.press('Escape');
+
+            expect(composer.text()).toBe('Typed');
+            expect(edits).toEqual([]);
+            expect(composer.calls).toEqual([]);
+            expect(composer.page.host.querySelector('[data-editing]')).toBeNull();
+        });
+
+        test('a message that went out meanwhile keeps the new text in the draft', async () => {
+            const { composer } = await mountEditing(null);
+            await composer.click(composer.byLabel('Edit')!);
+            await settle();
+            await composer.type(', changed');
+            await composer.press('Enter');
+            await settle();
+
+            expect(composer.text()).toBe('First, changed');
+            expect(composer.sent).toEqual([]);
+        });
     });
 
     describe('and the stash', () => {

@@ -441,6 +441,7 @@ export default {
             attachments_other: '{{count}} attachments',
             alreadySent: 'Already sent',
             editFailed: 'Could not edit message',
+            editing: 'Editing a queued message. Escape cancels.',
             sendNow: 'Send now',
             paused: 'Queue paused. Send a message or choose Send now.',
             heldBy: 'Waiting for {{command}} to end',
@@ -470,6 +471,7 @@ export default {
         continue: 'Continue',
         continueHint: 'Continue the stopped turn',
         send: 'Send',
+        save: 'Save',
         clear: {
             title: 'Clear thread?',
             description: 'A turn is running.',

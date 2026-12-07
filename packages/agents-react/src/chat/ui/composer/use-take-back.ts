@@ -16,11 +16,29 @@ interface TakeBackInput {
     onTaken(): void;
 }
 
+/* The files of a queued message, read back from the machine, which serves a file only while some message holds it. */
+export function useQueuedFiles(chatId: string): (message: ChatQueuedMessage) => Promise<ChatAttachmentUpload[]> {
+    const host = useChatHost();
+    const scope = useChatScope();
+
+    return async (message) => {
+        const stored = message.attachments ?? [];
+
+        if (stored.length === 0) {
+            return [];
+        }
+
+        const files = host.attachments;
+
+        return readStoredAttachments((attachment) => files.read(scope.id, chatId, attachment.id), stored);
+    };
+}
+
 export function useTakeBack({ chatId, draft: { latest, setDraft }, setNotice, onTaken }: TakeBackInput) {
     const { t } = useTranslation('agent-chat');
     const host = useChatHost();
-    const scope = useChatScope();
     const actions = useChatActions();
+    const readFiles = useQueuedFiles(chatId);
     const [takingBack, setTakingBack] = useState<string | null>(null);
 
     /*
@@ -36,25 +54,13 @@ export function useTakeBack({ chatId, draft: { latest, setDraft }, setNotice, on
             host.notify({ kind: 'error', title: t('composer.queue.editFailed'), description: errorMessage(e) });
         };
 
-        const readFiles = async (): Promise<ChatAttachmentUpload[]> => {
-            const stored = message.attachments ?? [];
-
-            if (stored.length === 0) {
-                return [];
-            }
-
-            const files = host.attachments;
-
-            return readStoredAttachments((attachment) => files.read(scope.id, chatId, attachment.id), stored);
-        };
-
         setTakingBack(message.id);
 
         try {
             let uploads: ChatAttachmentUpload[];
 
             try {
-                uploads = await readFiles();
+                uploads = await readFiles(message);
             } catch (e) {
                 failed(e);
 
