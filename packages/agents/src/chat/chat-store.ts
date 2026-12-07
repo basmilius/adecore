@@ -21,11 +21,13 @@ const RecordSchema = z.looseObject({
     resetSeq: z.number().int().nonnegative().optional(),
     // Never on the wire: what goes in front of the next real prompt, once (a fork's note for its agent).
     preambles: z.array(z.string()).optional(),
+    // Never on the wire: the earlier conversation waits among the preambles as text, so the CLI session has none of it yet.
+    historyOwed: z.boolean().optional(),
     // Never on the wire: the access a UI host captured for each reply that reads it, by item id.
     uiAccess: z.record(z.string(), z.unknown()).optional()
 });
 
-const OWN_KEYS = new Set(['info', 'items', 'seq', 'resetSeq', 'preambles', 'uiAccess']);
+const OWN_KEYS = new Set(['info', 'items', 'seq', 'resetSeq', 'preambles', 'historyOwed', 'uiAccess']);
 
 /* What a host keeps in a chat's record beside the thread; it never reaches the wire. */
 export type ChatRecordExtras = Record<string, unknown>;
@@ -41,6 +43,8 @@ export interface ChatRecord {
     seq: number;
     resetSeq: number;
     preambles: string[];
+    // Set while the earlier conversation waits among the preambles as text, which a CLI session has not heard yet.
+    historyOwed?: boolean;
     uiAccess: Record<string, unknown>;
     extras: ChatRecordExtras;
     // The log as it is on disk, for the lines an attach with `since` may still be answered from.
@@ -64,13 +68,15 @@ function recordBody(
     at: ChatSeq,
     preambles: readonly string[],
     extras: ChatRecordExtras,
-    uiAccess: Readonly<Record<string, unknown>>
+    uiAccess: Readonly<Record<string, unknown>>,
+    historyOwed: boolean
 ): string {
     return JSON.stringify({
         info,
         items,
         ...at,
         ...(preambles.length === 0 ? {} : { preambles }),
+        ...(historyOwed ? { historyOwed } : {}),
         ...(Object.keys(uiAccess).length === 0 ? {} : { uiAccess }),
         ...withoutOwnKeys(extras)
     });
@@ -172,13 +178,14 @@ export class ChatStore {
         at: ChatSeq = { seq: 0, resetSeq: 0 },
         preambles: readonly string[] = [],
         extras: ChatRecordExtras = {},
-        uiAccess: Readonly<Record<string, unknown>> = {}
+        uiAccess: Readonly<Record<string, unknown>> = {},
+        historyOwed = false
     ): Promise<number> {
         const compacted = compactItems(items);
         await mkdir(this.dir, { recursive: true, mode: 0o700 });
         // Before the record, so a record on disk never names a payload that is not.
         await this.payloads.ensure(chatId, compacted.payloads);
-        const body = recordBody(info, compacted.items, at, preambles, extras, uiAccess);
+        const body = recordBody(info, compacted.items, at, preambles, extras, uiAccess, historyOwed);
         await writeAtomic(join(this.dir, recordFileName(chatId)), body);
         this.referenced.set(chatId, new Set(compacted.payloads.keys()));
 
@@ -196,12 +203,13 @@ export class ChatStore {
         at: ChatSeq = { seq: 0, resetSeq: 0 },
         preambles: readonly string[] = [],
         extras: ChatRecordExtras = {},
-        uiAccess: Readonly<Record<string, unknown>> = {}
+        uiAccess: Readonly<Record<string, unknown>> = {},
+        historyOwed = false
     ): void {
         const compacted = compactItems(items);
         mkdirSync(this.dir, { recursive: true, mode: 0o700 });
         this.payloads.ensureSync(chatId, compacted.payloads);
-        writeAtomicSync(join(this.dir, recordFileName(chatId)), recordBody(info, compacted.items, at, preambles, extras, uiAccess));
+        writeAtomicSync(join(this.dir, recordFileName(chatId)), recordBody(info, compacted.items, at, preambles, extras, uiAccess, historyOwed));
         this.referenced.set(chatId, new Set(compacted.payloads.keys()));
     }
 
@@ -267,6 +275,7 @@ export class ChatStore {
             seq,
             resetSeq,
             preambles: snapshot.preambles ?? [],
+            ...(snapshot.historyOwed === true ? { historyOwed: true } : {}),
             uiAccess: snapshot.uiAccess ?? {},
             extras: withoutOwnKeys(snapshot),
             lines

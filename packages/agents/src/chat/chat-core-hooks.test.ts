@@ -397,6 +397,17 @@ describe('a record nobody loaded', () => {
         expect(chats.get('loaded')).toBeDefined();
     });
 
+    test('that hands its CLI the earlier conversation keeps that owed across a load, so the loaded chat refuses to compact', async () => {
+        const chats = open();
+        await chats.writeRecord('fork', storedInfo('fork'), [said('copied')], ['The conversation so far'], { historyOwed: true });
+        expect(await store.read('fork')).toMatchObject({ preambles: ['The conversation so far'], historyOwed: true });
+
+        await chats.create({ chatId: 'fork' });
+        expect(chats.get('fork')!.historyOwed).toBe(true);
+        expect(() => chats.compact('fork')).toThrow('has not handed its earlier conversation');
+        expect(launches).toHaveLength(0);
+    });
+
     test('a page of history needs no cursor for the newest one', async () => {
         const chats = open();
         await store.write('chat-1', storedInfo('chat-1'), [said('one'), said('two'), said('three')]);

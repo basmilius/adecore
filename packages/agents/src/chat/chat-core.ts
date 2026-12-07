@@ -346,7 +346,7 @@ export class ChatCore {
     // How big each record was the last time it went to disk, and the writes waiting for a big one.
     private readonly sizes = new Map<string, number>();
     private readonly waiting = new Map<string, ReturnType<typeof setTimeout>>();
-    // What the last record held that no event carries (preambles, the host's extras, captured UI access), as its JSON.
+    // What the last record held that no event carries (preambles, an owed history, the host's extras, captured UI access), as its JSON.
     private readonly unlogged = new Map<string, string>();
     // The write in flight per chat, so the next one queues behind it instead of racing it.
     private readonly writes = new Map<string, Promise<void>>();
@@ -716,6 +716,7 @@ export class ChatCore {
             ...(this.uiQueries ? { ui: { schemas: this.uiQueries.schemas, observe: (item, final) => this.uiQueries!.observe(session, item, final) } } : {}),
             items: stored?.items ?? [],
             preambles: stored?.preambles ?? [],
+            historyOwed: stored?.historyOwed === true,
             uiAccess: stored?.uiAccess ?? {},
             provider,
             ...(this.spawn ? { spawn: this.spawn } : {}),
@@ -1211,9 +1212,10 @@ export class ChatCore {
     /*
      * Writes the whole record of a chat nobody has loaded, such as a fork's thread before anyone opens it.
      * The files its messages and generated images point at are copied into its own folder, so removing
-     * the chat they came from leaves them.
+     * the chat they came from leaves them. `historyOwed` says the preambles hand the CLI the earlier
+     * conversation as text, as a fork to another CLI does, so the chat has nothing to compact until it went out.
      */
-    async writeRecord(chatId: string, info: ChatInfo, items: ChatItem[], preambles: string[] = []): Promise<void> {
+    async writeRecord(chatId: string, info: ChatInfo, items: ChatItem[], preambles: string[] = [], options: { historyOwed?: boolean } = {}): Promise<void> {
         if (!this.store) {
             throw new ChatError('chat-unsupported', 'This host keeps no chat records');
         }
@@ -1251,7 +1253,7 @@ export class ChatCore {
             })
         );
 
-        await this.store.write(chatId, info, copied, { seq: 0, resetSeq: 0 }, preambles);
+        await this.store.write(chatId, info, copied, { seq: 0, resetSeq: 0 }, preambles, {}, {}, options.historyOwed === true);
     }
 
     /*
@@ -2093,7 +2095,8 @@ export class ChatCore {
                     { seq: log?.seq ?? 0, resetSeq: log?.resetSeq ?? 0 },
                     session.preambles,
                     this.extrasOf(chatId),
-                    session.uiAccessRecord
+                    session.uiAccessRecord,
+                    session.historyOwed
                 );
             } catch (e) {
                 console.error(`Chat record for ${chatId} failed:`, errorText(e));
@@ -2174,7 +2177,8 @@ export class ChatCore {
             this.coalescers.get(chatId)?.flush();
             const extras = this.extrasOf(chatId);
             const uiAccess = session.uiAccessRecord;
-            const unlogged = JSON.stringify([session.preambles, extras, uiAccess]);
+            const historyOwed = session.historyOwed;
+            const unlogged = JSON.stringify([session.preambles, historyOwed, extras, uiAccess]);
             const folds = fold || log.size > COMPACT_ABOVE_BYTES || !log.onDisk;
 
             // The log already holds every change to the thread, so the whole record is rewritten only to fold
@@ -2185,7 +2189,7 @@ export class ChatCore {
 
             const { info, items } = session.thread.snapshot();
             const at = { seq: log.seq, resetSeq: log.resetSeq };
-            this.sizes.set(chatId, await this.store.write(chatId, info, items, at, session.preambles, extras, uiAccess));
+            this.sizes.set(chatId, await this.store.write(chatId, info, items, at, session.preambles, extras, uiAccess, historyOwed));
             this.unlogged.set(chatId, unlogged);
 
             // A chat killed while the write was out has no log left to fold.

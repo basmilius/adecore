@@ -6,7 +6,7 @@ A host keeps everything in its data folder. Give each host its own folder. The s
 
 | Path in the data folder                         |                                                                                                       |
 | ----------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| `chats/<id>.json`                               | A chat's record: `{ info, items, seq?, resetSeq?, preambles?, uiAccess? }` and the host's own extras. |
+| `chats/<id>.json`                               | A chat's record: `{ info, items, seq?, resetSeq?, preambles?, historyOwed?, uiAccess? }` and the host's own extras. |
 | `chats/<id>.log`                                | Its events since the record, one JSON line each: `{ seq, at, event }`.                                |
 | `chats/<id>.payloads/<sha-256>.gz`              | Its large tool outputs and checkpoint diffs, gzipped. See [Large outputs](#large-outputs).            |
 | `chats/<id>.bookmarks.json`                     | Its bookmarks.                                                                                        |

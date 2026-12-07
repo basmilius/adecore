@@ -117,7 +117,7 @@ A host holds a `ChatCore` and gives it its hooks; it does not subclass it. What 
 | `get(chatId)`, `isLoading(chatId)`             | The loaded chat, and whether a create of it is under way.                                                                           |
 | `readChat(chatId)`, `hasStored(chatId)`        | A chat as it stands in memory or on disk, and whether it has a record.                                                              |
 | `history(chatId, cursor?, limit?)`             | A page of a loaded chat's thread, the newest without a cursor.                                                                      |
-| `writeRecord(chatId, info, items, preambles?)` | Writes the whole record of a chat nobody loaded, such as a fork, with its files copied over.                                        |
+| `writeRecord(chatId, info, items, preambles?, options?)` | Writes the whole record of a chat nobody loaded, such as a fork, with its files copied over. `options.historyOwed` says the preambles hand the CLI the earlier conversation as text, so the chat refuses to compact until a message took it along. |
 | `deleteRecord(chatId)`                         | Removes what a chat nobody loaded keeps on disk; false for a loaded one, which `kill` removes.                                      |
 | `sendTo(clientId, event)`                      | Sends one client an event of the host's own.                                                                                        |
 | `loaded(chatId)`, `require(chatId)`            | Waits for a create under way, and returns the loaded chat or throws `chat-not-found`.                                               |

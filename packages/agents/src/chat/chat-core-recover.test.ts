@@ -370,6 +370,8 @@ test.each([
                 codex.started.at(-1)!.runLater();
                 await untilSettled();
             } else {
+                // The new thread hears the conversation only with the next send, so until then it has nothing to compact.
+                expect(() => chats.compact('chat')).toThrow('has not handed its earlier conversation to Codex yet');
                 await turn('fix it, please');
             }
 
@@ -383,6 +385,7 @@ test.each([
             expect(chats.get('chat')!.info.agentSessionId).not.toBe(threadId);
             // The failed send went out once and was never resent by itself.
             expect(items.filter((item) => item.kind === 'user' && item.text === 'fix it')).toHaveLength(1);
+            expect(chats.get('chat')!.historyOwed).toBe(false);
         } finally {
             await host.close();
             await rm(home, { recursive: true, force: true });

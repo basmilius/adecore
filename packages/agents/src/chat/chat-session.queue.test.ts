@@ -782,6 +782,46 @@ test('what the agent heard in front of a prompt is a note the host said', async 
     await run.session.dispose();
 });
 
+describe('a chat that hands its CLI the earlier conversation as text', () => {
+    const HISTORY = 'The conversation so far: the lexer reads tabs wrong.';
+
+    test('refuses to compact before a message took it along, and keeps it for that message', async () => {
+        const run = rig({ preambles: [HISTORY], historyOwed: true });
+        expect(() => run.session.compact()).toThrow('This chat has not handed its earlier conversation to Claude Code yet');
+        expect(run.session.info.activeTurnId).toBeNull();
+        expect(run.session.preambles).toEqual([HISTORY]);
+        expect(run.session.historyOwed).toBe(true);
+
+        run.session.send('Go on');
+        await flush();
+        expect(run.sent[0]?.preamble).toBe(HISTORY);
+        expect(run.session.historyOwed).toBe(false);
+        run.event({ type: 'turn.done', state: 'done', costUsd: 0 });
+        run.session.compact();
+        expect(run.session.info.activeTurnId).not.toBeNull();
+        await run.session.dispose();
+    });
+
+    test('owes it until the CLI took the message that carries it, and a slash command carries none', async () => {
+        const run = rig({ preambles: [HISTORY], historyOwed: true });
+        Object.defineProperty(run.backend, 'acknowledgesTurns', { value: true });
+        run.session.send('/review');
+        await flush();
+        run.event({ type: 'turn.accepted', promptId: run.sent[0]!.promptId! });
+        run.event({ type: 'turn.done', state: 'done', costUsd: 0 });
+        expect(run.sent[0]?.preamble).toBeNull();
+        expect(run.session.historyOwed).toBe(true);
+
+        run.session.send('Go on');
+        await flush();
+        expect(run.sent[1]?.preamble).toBe(HISTORY);
+        expect(run.session.historyOwed).toBe(true);
+        run.event({ type: 'turn.accepted', promptId: run.sent[1]!.promptId! });
+        expect(run.session.historyOwed).toBe(false);
+        await run.session.dispose();
+    });
+});
+
 describe('a change to the chat while a background shell runs', () => {
     const WAIT_NOTE = 'Your message waits until "gh run watch 42" ends, because the model changed.';
 

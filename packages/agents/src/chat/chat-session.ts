@@ -99,6 +99,8 @@ export interface ChatSessionOptions {
     items?: ChatItem[];
     // Said once, in front of the next real prompt, and kept in the record until then (a fork's note for its agent).
     preambles?: string[];
+    // The preambles hand the CLI the earlier conversation as text (a fork to another CLI), so its session has none of it yet.
+    historyOwed?: boolean;
     // The access a UI host captured per reply, from the record; never on the wire.
     uiAccess?: Readonly<Record<string, unknown>>;
     provider: ChatProvider;
@@ -321,12 +323,14 @@ export class ChatSession {
     // A person's stop since this load, after which a restart's wake is no longer owed.
     private stoppedSinceLoad = false;
     private pendingPreambles: readonly string[];
+    // Whether the earlier conversation waits in the preambles, until the CLI takes a prompt that carries it.
+    private pendingHistory: boolean;
     // Preambles about something that may pass before the next prompt, asked again then. In memory only: a restart
     // settles every request they are about, and a chat that holds one stays loaded.
     private heldPreambles: ReadonlyArray<{ preamble: string; holds: () => boolean }> = [];
     // Said once like the preambles, but never drawn as a note; kept in memory only, since a lost hint costs nothing.
     private pendingHints: readonly string[] = [];
-    private submission: { turnId: string; input: TurnInput } | null = null;
+    private submission: { turnId: string; input: TurnInput; carriesHistory: boolean } | null = null;
     private readonly steering = new Set<string>();
     // The brief of a queued message, by its id; in memory only like the notes it takes the place of, so a restart sends the message without it.
     private readonly queuedBriefs = new Map<string, string>();
@@ -340,6 +344,7 @@ export class ChatSession {
         this.resumedForNaming = options.info.agentSessionId !== null;
         this.namingFailed = this.resumedForNaming && options.info.suggestedTitle === undefined;
         this.pendingPreambles = options.preambles ?? [];
+        this.pendingHistory = options.historyOwed === true;
         this.capturedUiAccess = new Map(Object.entries(options.uiAccess ?? {}));
         this.thread = new ChatThread(options.info, options.items);
         this.projector = new ThreadProjector(this.thread, { providerName: options.provider.name });
@@ -399,6 +404,11 @@ export class ChatSession {
     /* What still waits for the next real prompt, for the record. */
     get preambles(): readonly string[] {
         return [...this.pendingPreambles, ...(this.submission?.input.preamble ? [this.submission.input.preamble] : [])];
+    }
+
+    /* Whether the CLI session has yet to hear the earlier conversation the preambles hand it, for the record. */
+    get historyOwed(): boolean {
+        return this.pendingHistory;
     }
 
     /* Whether a held preamble would still be said, which no record keeps. */
@@ -1044,6 +1054,14 @@ export class ChatSession {
             throw new ChatError('chat-busy', 'The current work and open requests must finish before the changes to this chat can apply');
         }
 
+        // The CLI's session would fold an empty context, and the earlier conversation would still go out whole after it.
+        if (this.pendingHistory) {
+            throw new ChatError(
+                'chat-unsupported',
+                `This chat has not handed its earlier conversation to ${this.options.provider.name} yet. It goes along with your next message, so there is nothing to compact.`
+            );
+        }
+
         this.openTurn(null, null, {});
         // Folding the context changes no file, so this turn needs no checkpoint.
         this.turnReady = Promise.resolve();
@@ -1223,6 +1241,7 @@ export class ChatSession {
         this.options.promptNotes?.reset();
         // A cleared chat starts a new conversation, which what was waiting to be said no longer describes.
         this.pendingPreambles = [];
+        this.pendingHistory = false;
         this.heldPreambles = [];
         this.pendingHints = [];
         this.queuedBriefs.clear();
@@ -1418,7 +1437,7 @@ export class ChatSession {
         }
 
         const input: TurnInput = { promptId: randomUUID(), text: words.prompt, preamble, attachments: [], mentions: [], skills: [] };
-        this.submission = { turnId, input };
+        this.submission = { turnId, input, carriesHistory: this.pendingHistory && context.preamble !== null };
         this.options.persist();
         await this.options.save?.();
 
@@ -2442,7 +2461,8 @@ export class ChatSession {
 
     private submit(turnId: string, input: TurnInput): void {
         this.pendingPreambles = this.preambles;
-        this.submission = { turnId, input: { ...input, promptId: randomUUID() } };
+        // A prompt with a preamble carries every preamble that waited, the earlier conversation among them.
+        this.submission = { turnId, input: { ...input, promptId: randomUUID() }, carriesHistory: this.pendingHistory && input.preamble !== null };
         const submission = this.submission;
         this.options.persist();
 
@@ -2463,6 +2483,11 @@ export class ChatSession {
         }
 
         this.submission = null;
+
+        if (submission.carriesHistory) {
+            this.pendingHistory = false;
+        }
+
         const turn = this.thread.get(submission.turnId);
 
         if (turn?.kind === 'turn' && (turn.deliveryPending || turn.resumePending)) {
@@ -3069,6 +3094,7 @@ export class ChatSession {
 
         if (handoff !== null) {
             this.pendingPreambles = [...this.pendingPreambles, handoff];
+            this.pendingHistory = true;
         }
 
         if (event.type === 'turn.done') {
@@ -3117,6 +3143,7 @@ export class ChatSession {
         ]);
 
         const preamble = [handoff, input.preamble].filter((part): part is string => part !== null).join('\n\n');
+        this.pendingHistory ||= handoff !== null;
         this.submit(turnId, { ...input, preamble: preamble === '' ? null : preamble });
     }
 
