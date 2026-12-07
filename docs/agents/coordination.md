@@ -151,7 +151,7 @@ The types around `wireTasks`:
 - Tasks need of the chats only what a `ChatCore` has, and of the outbox only what any outbox has, whatever other kinds it holds.
 - Tasks owe four kinds of work, with the schemas `BackgroundLimitWorkSchema`, `WakeParentWorkSchema`, `GiveTaskWorkSchema` and `DeliverWaitingWorkSchema`, which a host puts in its own union. `restartBackgroundLimits(outbox, now)` fails every limit still owed at start, since the commands it waited on went down with the earlier run. Call it after the outbox loaded and before its worker starts.
 - `TaskVerbs` is what a context command reaches. `verbs.open` and `verbs.give` take the task's record.
-- `TaskWords` holds the host's words: its name and how an agent answers a question, plus the optional `assignment` and `restOf`.
+- `TaskWords` holds the host's words: its name and how an agent answers a question, plus the optional `assignment`, `restOf` and `followUp`, the last line of a wake that says how to give a node that settled more work.
 - `chatRequests(chats)` reads what the loaded chats wait on, as `ChatRequests`. A chat nobody loaded since a restart waits on nothing.
 - `WaitingObserver` owes a parent one note when a child's question or approval waited out `WAITING_GRACE_MS`. It never writes the note or wakes the parent itself.
 - `wakePrompt` builds the prompt a woken parent gets, with at most `RESULT_PREVIEW_BYTES` of each result.

@@ -153,6 +153,12 @@ describe('wake-parent', () => {
         expect(prompt).toEndWith('\n\n[The result was cut at 8 KiB. read chat-a for the rest.]');
         expect(wakePrompt(tasks)).toEndWith('\n\n[The result was cut at 8 KiB.]');
     });
+
+    test('ends with how to give a settled node more work, only when the host says how', () => {
+        const tasks = [task('a', { result: { text: 'Done.', source: 'done', at: 1 } })];
+        expect(wakePrompt(tasks, 0, undefined, 'Give it more work with task_new.')).toEndWith('Done.\n\nGive it more work with task_new.');
+        expect(wakePrompt(tasks)).toEndWith('Done.');
+    });
 });
 
 test('a wake is marked only after its parent turn is durably saved, including a failed save and retry', async () => {

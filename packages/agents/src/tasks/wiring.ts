@@ -44,6 +44,8 @@ export type TaskWords = WaitingWords & {
     assignment?: (task: Task) => string;
     /* Where the rest of a result that was cut is read, after the line in the wake that says so. */
     restOf?: (childId: string) => string;
+    /* How to give a node that settled more work in the same chat, as the last line of the wake. */
+    followUp?: string;
 };
 
 export interface TaskWiringDeps {
@@ -239,7 +241,12 @@ export function wireTasks(deps: TaskWiringDeps): TaskWiring {
         },
         requests,
         handlers: {
-            'wake-parent': wakeParentHandler({ tasks: deps.tasks, chat: chatFor, ...(deps.words.restOf ? { restOf: deps.words.restOf } : {}) }),
+            'wake-parent': wakeParentHandler({
+                tasks: deps.tasks,
+                chat: chatFor,
+                ...(deps.words.restOf ? { restOf: deps.words.restOf } : {}),
+                ...(deps.words.followUp === undefined ? {} : { followUp: deps.words.followUp })
+            }),
             'background-limit': backgroundLimitHandler({ tasks: deps.tasks, coordinator, chats, placed: deps.placed }),
             'give-task': giveTaskHandler({
                 tasks: deps.tasks,

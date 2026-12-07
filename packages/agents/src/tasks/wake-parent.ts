@@ -24,9 +24,9 @@ function cutAt(text: string, bytes: number): { text: string; cut: boolean } {
 /*
  * The prompt a woken chat's CLI gets. Every task is named with its child's id, so the agent can go
  * on with that node (read it, notify it) without asking which one it was. `restOf` says where the rest
- * of a result that was cut is to be read.
+ * of a result that was cut is to be read, and `followUp` how to give one of those nodes more work.
  */
-export function wakePrompt(tasks: readonly Task[], teamsOut = 0, restOf?: (childId: string) => string): string {
+export function wakePrompt(tasks: readonly Task[], teamsOut = 0, restOf?: (childId: string) => string, followUp?: string): string {
     const head = tasks.length === 1 ? 'A task you gave has settled. Its result:' : `${tasks.length} tasks you gave have settled. Their results:`;
 
     const sections = tasks.map((task) => {
@@ -52,7 +52,7 @@ export function wakePrompt(tasks: readonly Task[], teamsOut = 0, restOf?: (child
                   `${teamsOut === 1 ? 'A team you gave is' : `${teamsOut} teams you gave are`} still out: you are woken with all of a team's results once its last task settles.`
               ];
 
-    return [head, ...sections, ...together, ...out].join('\n\n');
+    return [head, ...sections, ...together, ...out, ...(followUp === undefined ? [] : [followUp])].join('\n\n');
 }
 
 /* The label of the turn a wake opens: what a person reads above it in the thread. */
@@ -89,6 +89,8 @@ interface WakeParentDeps {
     chat(chatId: string): Promise<WakeChat | null>;
     /* Where the rest of a result that was cut is read, after the line that says so. */
     restOf?: (childId: string) => string;
+    /* How to give a node that settled more work, as the last line of the wake. */
+    followUp?: string;
 }
 
 /*
@@ -142,7 +144,7 @@ export function wakeParentHandler(deps: WakeParentDeps) {
 
         if (
             !chat.wake({
-                text: wakePrompt(tasks, teamsOut, deps.restOf),
+                text: wakePrompt(tasks, teamsOut, deps.restOf, deps.followUp),
                 label: wakeLabel(tasks),
                 note: wakeNote(tasks),
                 taskIds: tasks.map((task) => task.id)
