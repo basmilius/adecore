@@ -118,3 +118,33 @@ test('a server request whose handling throws gets an internal error reply, and t
     expect(events.find((event) => event.type === 'failed')).toMatchObject({ message: expect.stringContaining('the host choked on the request') });
     await backend.dispose();
 });
+
+test('a terminal left behind by its turn whose process Codex no longer lists ends stopped, while a live one keeps running', async () => {
+    const fake = inProcess(fakeCodexWith({}));
+    const events: BackendEvent[] = [];
+    const backend = new CodexBackend({ ...launch, spawn: fake.spawn }, { onEvent: (event) => events.push(event) }, { client: DEFAULT_CODEX_CLIENT });
+    await backend.start();
+    backend.sendTurn({ text: 'serve\nserve-lost', preamble: null, attachments: [], mentions: [], skills: [] });
+
+    for (let i = 0; i < 1_000 && !events.some((event) => event.type === 'background.ended'); i++) {
+        await flush();
+    }
+
+    const started = events.filter((event) => event.type === 'background.started');
+    const [live, lost] = started.map((event) => event.ref);
+    const lostTask = started[1]?.taskId;
+
+    expect(started).toHaveLength(2);
+    expect(events.filter((event) => event.type === 'tool.done' && event.ref === lost)).toEqual([
+        { type: 'tool.done', ref: lost ?? '', output: null, state: 'done', stopped: true }
+    ]);
+    expect(events.filter((event) => event.type === 'background.ended')).toEqual([{ type: 'background.ended', taskId: lostTask ?? '' }]);
+    expect(events.some((event) => event.type === 'tool.done' && event.ref === live)).toBe(false);
+
+    fake.started[0]?.runLater();
+    await flush();
+
+    expect(events.filter((event) => event.type === 'background.ended')).toHaveLength(2);
+    expect(events.at(-1)).toEqual({ type: 'background.ended', taskId: started[0]?.taskId ?? '' });
+    await backend.dispose();
+});

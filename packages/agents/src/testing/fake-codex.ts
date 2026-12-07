@@ -87,6 +87,8 @@ export function fakeCodexWith(options: FakeCodexOptions): FakeCli {
         let turnId = '';
         let turnEffort: string | null = null;
         let pasted: string | null = null;
+        // The background terminals whose process still runs, by item id, as `thread/backgroundTerminals/list` names them.
+        const liveTerminals = new Map<string, string>();
 
         const notify = (method: string, params: unknown): void => {
             out({ method, params, emittedAtMs: Date.now() });
@@ -302,9 +304,27 @@ export function fakeCodexWith(options: FakeCodexOptions): FakeCli {
 
             // A dev server Codex leaves running past the turn; its process ends once the test says later is.
             if (lines.includes('serve')) {
-                const command = item('commandExecution', { command: "/bin/zsh -lc 'bun dev'", cwd: io.cwd, processId: `pty-${nonce}`, status: 'inProgress' });
+                const processId = `pty-${nonce}-${itemCounter + 1}`;
+                const command = item('commandExecution', { command: "/bin/zsh -lc 'bun dev'", cwd: io.cwd, processId, status: 'inProgress' });
+                liveTerminals.set(String(command.id), processId);
                 started(command);
-                io.later(() => completed({ ...command, status: 'completed', aggregatedOutput: '', exitCode: 0 }));
+
+                io.later(() => {
+                    liveTerminals.delete(String(command.id));
+                    completed({ ...command, status: 'completed', aggregatedOutput: '', exitCode: 0 });
+                });
+            }
+
+            // A command whose shell exited while Codex never completes its item (openai/codex#53488).
+            if (lines.includes('serve-lost')) {
+                started(
+                    item('commandExecution', {
+                        command: "/bin/zsh -lc 'bun dev'",
+                        cwd: io.cwd,
+                        processId: `pty-${nonce}-${itemCounter + 1}`,
+                        status: 'inProgress'
+                    })
+                );
             }
 
             if (lines.includes('overloaded')) {
@@ -811,6 +831,16 @@ export function fakeCodexWith(options: FakeCodexOptions): FakeCli {
 
                     keepTier(params);
                     out({ id, result: {} });
+
+                    return;
+                case 'thread/backgroundTerminals/list':
+                    out({
+                        id,
+                        result: {
+                            data: [...liveTerminals].map(([itemId, processId]) => ({ itemId, processId, command: "/bin/zsh -lc 'bun dev'", cwd: io.cwd })),
+                            nextCursor: null
+                        }
+                    });
 
                     return;
                 case 'thread/name/set':

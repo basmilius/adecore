@@ -301,6 +301,8 @@ export class CodexProtocol {
     // Command items with a terminal session of their own, by item id, to the process id that ending one names.
     private readonly openTerminals = new Map<string, string>();
     private readonly backgroundTerminals = new Map<string, string>();
+    // Background terminals ended because Codex no longer listed their process, so a completion that still comes only fills in the row.
+    private readonly goneTerminals = new Set<string>();
     // When the plan's spent window lifts, from its last rate limit update; null while no window is spent.
     private spentUntil: number | null = null;
     // The chat's own thread. A spawned agent's thread streams over the same connection, and none of it is the chat's.
@@ -330,6 +332,33 @@ export class CodexProtocol {
     /* When the plan's spent windows lift, as the last rate limit update said. */
     get spentResetsAt(): number | null {
         return this.spentUntil;
+    }
+
+    /* Whether a terminal Codex left running past its turn still waits for the item that ends it. */
+    get runsTerminals(): boolean {
+        return this.backgroundTerminals.size > 0;
+    }
+
+    /*
+     * Ends the background terminals whose process Codex no longer lists, by process or item id. Codex can drop
+     * the item that completes a command whose shell exited (openai/codex#53488), which left its row running and
+     * held a task for its whole limit. How it ended is unknown, so the row ends stopped and without output.
+     */
+    settleGoneTerminals(live: ReadonlySet<string>): BackendEvent[] {
+        const events: BackendEvent[] = [];
+
+        for (const [ref, processId] of this.backgroundTerminals) {
+            if (live.has(processId) || live.has(ref)) {
+                continue;
+            }
+
+            this.backgroundTerminals.delete(ref);
+            this.goneTerminals.add(ref);
+            events.push({ type: 'tool.done', ref, output: null, state: 'done', stopped: true });
+            events.push({ type: 'background.ended', taskId: processId });
+        }
+
+        return events;
     }
 
     /* The answers `handle` settled itself since the last call, which the backend sends as replies. */
@@ -983,6 +1012,12 @@ export class CodexProtocol {
                     this.backgroundTerminals.delete(ref);
                     events.push({ type: 'tool.done', ref, output, state: succeeded ? 'done' : 'error' });
                     events.push({ type: 'background.ended', taskId: backgroundId });
+
+                    return;
+                }
+
+                if (completed && this.goneTerminals.delete(ref)) {
+                    events.push({ type: 'tool.done', ref, output, state: succeeded ? 'done' : 'error' });
 
                     return;
                 }

@@ -52,6 +52,9 @@ type GoalCommand = { kind: 'show' } | { kind: 'clear' } | { kind: 'pause' } | { 
 // The words Claude Code 2.1.296 takes for clearing a goal; Codex reads the same, so `/goal` means one thing in every chat.
 const CLEAR_WORDS = new Set(['clear', 'stop', 'off', 'reset', 'none', 'cancel']);
 
+// Pages of `thread/backgroundTerminals/list` read before giving up, so a cursor that never ends cannot loop.
+const LIVE_TERMINAL_PAGES = 20;
+
 /* A `/goal` message the way the CLIs read one: a bare `/goal` shows the goal, a control word acts on it, and anything else is a new objective. Null for any other message. */
 export function parseGoalCommand(text: string): GoalCommand | null {
     const match = /^\/goal(?:\s+([\s\S]*))?$/.exec(text.trim());
@@ -650,6 +653,51 @@ export class CodexBackend implements ChatBackend {
             .catch(() => undefined);
     }
 
+    /* Asks Codex which terminals still run once a turn left some behind, and ends the rows of those whose process is gone. */
+    private settleGoneTerminals(transport: CodexTransport): void {
+        void this.liveTerminals(transport)
+            .then((live) => {
+                if (this.transport !== transport) {
+                    return;
+                }
+
+                for (const event of this.protocol.settleGoneTerminals(live)) {
+                    this.emit(event);
+                }
+            })
+            // A Codex that cannot list its terminals keeps every row running, as before it could.
+            .catch(() => undefined);
+    }
+
+    /* The process and item ids of every background terminal Codex still runs for this thread. */
+    private async liveTerminals(transport: CodexTransport): Promise<Set<string>> {
+        const live = new Set<string>();
+        let cursor: string | null = null;
+
+        for (let page = 0; page < LIVE_TERMINAL_PAGES; page++) {
+            const result = await transport.request('thread/backgroundTerminals/list', { threadId: this.threadId, cursor });
+            const terminals = isRecord(result) && Array.isArray(result.data) ? result.data : [];
+
+            for (const terminal of terminals) {
+                if (isRecord(terminal)) {
+                    for (const id of [terminal.processId, terminal.itemId]) {
+                        if (typeof id === 'string') {
+                            live.add(id);
+                        }
+                    }
+                }
+            }
+
+            cursor = isRecord(result) && typeof result.nextCursor === 'string' ? result.nextCursor : null;
+
+            if (cursor === null) {
+                return live;
+            }
+        }
+
+        throw new Error('Codex listed more background terminals than a turn leaves behind');
+    }
+
     /* Not a turn: a name Codex refuses is not something the person has to hear about. */
     setTitle(title: string): void {
         if (!this.transport || this.threadId === '') {
@@ -925,6 +973,10 @@ export class CodexBackend implements ChatBackend {
             } else {
                 this.emit(event);
             }
+        }
+
+        if (this.protocol.runsTerminals && events.some((event) => event.type === 'turn.done')) {
+            this.settleGoneTerminals(transport);
         }
 
         if (this.turnUnnamed && nativeTurnId !== null) {
