@@ -22,11 +22,22 @@ import type {
     SpawnedProcess,
     SpawnOptions
 } from '@anthropic-ai/claude-agent-sdk';
+import { ChatError } from '../chat-error.ts';
 import { ChatChild } from '../chat-process.ts';
 import { systemClock } from '../clock.ts';
 import { errorText } from '../error-text.ts';
 import { olderThan } from './acp-backend.ts';
-import type { ApprovalDecision, BackendChange, BackendEvent, BackendHost, BackendLaunch, ChatBackend, ChatMcpServer, TurnInput } from './backend.ts';
+import type {
+    ApprovalDecision,
+    BackendChange,
+    BackendEvent,
+    BackendHost,
+    BackendLaunch,
+    BackgroundOutput,
+    ChatBackend,
+    ChatMcpServer,
+    TurnInput
+} from './backend.ts';
 import { ClaudeProtocol } from './claude-protocol.ts';
 import { claudeEffort, claudeEnv, claudeModel, claudePermissionMode, claudeSettings, promptPrefix } from './claude.ts';
 import { cliMcpHeaders } from './cli-mcp.ts';
@@ -34,6 +45,11 @@ import { buildUserMessage } from './input.ts';
 
 // How long the messages of a CLI that exited may still take through the SDK.
 const EXIT_DRAIN_MS = 500;
+
+// The SDK has `getTaskOutput` at runtime but not in its `Query` type, so it is read through this; an SDK without it refuses.
+interface TaskOutputReader {
+    getTaskOutput?(taskId: string): Promise<{ output: string; total_bytes: number; truncated: boolean }>;
+}
 
 function settleAfter(ms: number): Promise<void> {
     return new Promise((resolve) => {
@@ -379,6 +395,26 @@ export class ClaudeBackend implements ChatBackend {
                 this.dispatch([{ type: 'stop.refused', taskId, message: errorText(error) }]);
             }
         });
+    }
+
+    async backgroundOutput(taskId: string): Promise<BackgroundOutput> {
+        const running = this.query as (Query & TaskOutputReader) | null;
+
+        if (!running) {
+            throw new ChatError('chat-unsupported', "The output went with the chat's process");
+        }
+
+        if (!running.getTaskOutput) {
+            throw new ChatError('chat-unsupported', 'This Claude Code cannot show what a background command wrote');
+        }
+
+        try {
+            const answer = await running.getTaskOutput(taskId);
+
+            return { output: answer.output, size: answer.total_bytes, truncated: answer.truncated };
+        } catch (error) {
+            throw new ChatError('task-not-found', errorText(error));
+        }
     }
 
     respondApproval(requestId: string, decision: ApprovalDecision, message?: string): boolean {

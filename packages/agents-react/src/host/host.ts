@@ -1,6 +1,7 @@
 import type {
     AgentKind,
     ChatAttachment,
+    ChatBackgroundOutputResult,
     ChatCheckpointDiff,
     ChatConfigurePayload,
     ChatGoalAction,
@@ -33,7 +34,7 @@ import {
     type RefObject
 } from 'react';
 import type { Highlighter, ThemeRegistration } from 'shiki';
-import type { ChatThreadItem } from '../chat-sink';
+import type { ChatThreadInfo, ChatThreadItem } from '../chat-sink';
 import { PlainTextarea } from './PlainTextarea';
 import type { HostPrompt, PromptAction, PromptViewProps } from './prompts';
 import type { ReferableKind, Referables } from './references';
@@ -89,6 +90,8 @@ export interface ChatActions {
     toolOutput?(chatId: string, itemId: string): Promise<string | null>;
     stopSubagent(chatId: string, toolUseId: string): Promise<void>;
     stopTask(chatId: string, taskId: string): Promise<void>;
+    /* The end of what a background command wrote; absent where the host cannot read it, which leaves its row closed. */
+    backgroundOutput?(chatId: string, taskId: string): Promise<ChatBackgroundOutputResult>;
     /* Pauses, resumes or clears the chat's goal; absent where the host offers none of it, which leaves the goal row without its buttons. */
     goal?(chatId: string, action: ChatGoalAction): Promise<void>;
     approve(chatId: string, requestId: string, decision: 'allow' | 'allow-always' | 'deny', message?: string): Promise<void>;
@@ -266,6 +269,12 @@ export interface SubagentSlotProps {
     chatId: string;
     /* Never empty: without rows the slot is not drawn. */
     items: readonly ChatSubagentItem[];
+}
+
+/* What an app's own controls beside an opened background command get, such as a way to keep it in view elsewhere. */
+export interface BackgroundCommandSlotProps {
+    chatId: string;
+    task: NonNullable<ChatThreadInfo['background']>[number];
 }
 
 /* A card of the app's own between the messages of a thread. */
@@ -727,6 +736,8 @@ export interface ChatHost {
     useComposerStatus?(scopeId: string, chatId: string): readonly ComposerStatusItem[];
     /* The app's own chips for a chat's sub-agents over the composer; null draws the one flyout. */
     SubagentSlot: ComponentType<SubagentSlotProps> | null;
+    /* The app's own controls in the header of an opened background command; left out, or null, draws none. */
+    BackgroundCommandSlot?: ComponentType<BackgroundCommandSlotProps> | null;
     /* Cards of the app's own in a thread, in any order. Hand back the same array while none changed, or the thread lays out its rows again on every render. */
     useThreadCards(scopeId: string, chatId: string): readonly ThreadCard[];
     /* A header over every reply with its author and how long ago it began; null names the agent for a screen reader only. */

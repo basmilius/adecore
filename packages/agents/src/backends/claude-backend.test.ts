@@ -1047,6 +1047,34 @@ describe('a Stop beside a background subagent', () => {
     });
 });
 
+describe('the output of a background command', () => {
+    test('reads through get_task_output, also after the command ended', async () => {
+        const run = open();
+        await run.backend.start();
+        run.backend.sendTurn(turn('background bash: early', 'p1'));
+        await until(() => run.events.some((event) => event.type === 'background.ended'));
+
+        expect(await run.backend.backgroundOutput('b-bash')).toEqual({ output: 'compiling\n', size: 10, truncated: false });
+
+        await run.backend.dispose();
+    });
+
+    test('a task the CLI does not know is task-not-found', async () => {
+        const run = open();
+        await run.backend.start();
+
+        await expect(run.backend.backgroundOutput('b-none')).rejects.toMatchObject({ code: 'task-not-found' });
+
+        await run.backend.dispose();
+    });
+
+    test('without a process there is nothing to ask', async () => {
+        const run = open();
+
+        await expect(run.backend.backgroundOutput('b-bash')).rejects.toMatchObject({ code: 'chat-unsupported' });
+    });
+});
+
 describe('a wakeup the CLI scheduled', () => {
     const wakeup = scheduledWakeupId('toolu_wakeup_1', 61_000);
 

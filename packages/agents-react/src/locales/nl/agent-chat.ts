@@ -510,7 +510,15 @@ export default {
         wakeups_other: '{{count}} geplande wekkers',
         wakesAt: 'gaat af om {{time}}',
         stop: 'Stoppen',
-        stopFailed: 'Kon de taak niet stoppen'
+        stopFailed: 'Kon de taak niet stoppen',
+        open: 'Uitvoer van {{name}} tonen'
+    },
+    backgroundCommand: {
+        back: 'Terug',
+        copy: 'Commando kopiëren',
+        ended: 'gestopt',
+        empty: 'Nog geen uitvoer',
+        tail: 'De laatste {{shown}} van {{total}}'
     },
     waitingOn: {
         needsYou_one: 'Een sub-agent vraagt aandacht',

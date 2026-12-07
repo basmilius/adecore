@@ -956,7 +956,7 @@ describe('rate limits', () => {
         protocol.handle({ method: 'item/started', params: { ...ids, item: command('inProgress') } });
 
         expect(protocol.handle({ method: 'turn/completed', params: { threadId: 't1', turn: { id: 'ct1', status: 'completed' } } })).toEqual([
-            { type: 'background.started', taskId: '44653', ref: 'exec-bg', monitor: false, description: null },
+            { type: 'background.started', taskId: '44653', ref: 'exec-bg', monitor: false, description: null, outputInRow: true },
             { type: 'turn.done', state: 'done', costUsd: 0, native: { turnId: 'ct1' } }
         ]);
         expect(protocol.handle({ method: 'item/completed', params: { ...ids, item: command('failed') } })).toEqual([

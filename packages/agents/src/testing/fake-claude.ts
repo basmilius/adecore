@@ -239,6 +239,8 @@ export function fakeClaude(io: FakeIo): FakeProgram {
     let perTaskStop = false;
     // The background agents of `background:` that still run, by task id, with the call that launched each.
     const backgroundAgents = new Map<string, string>();
+    // What each background command wrote, by task id, which `get_task_output` answers also after it ended.
+    const shellOutputs = new Map<string, string>();
 
     const killBackgroundAgent = (taskId: string): void => {
         const toolUseId = backgroundAgents.get(taskId);
@@ -1260,6 +1262,8 @@ export function fakeClaude(io: FakeIo): FakeProgram {
                 session_id: sessionId
             });
 
+            shellOutputs.set('b-bash', 'compiling\n');
+
             out({
                 type: 'user',
                 message: {
@@ -1708,6 +1712,24 @@ export function fakeClaude(io: FakeIo): FakeProgram {
                                 pid: 1
                             }
                         }
+                    });
+
+                    return;
+                }
+
+                if (request.subtype === 'get_task_output') {
+                    const output = request.task_id === undefined ? undefined : shellOutputs.get(request.task_id);
+
+                    out({
+                        type: 'control_response',
+                        response:
+                            output === undefined
+                                ? { subtype: 'error', request_id: frame.request_id, error: `No background task ${request.task_id}` }
+                                : {
+                                      subtype: 'success',
+                                      request_id: frame.request_id,
+                                      response: { output, total_bytes: Buffer.byteLength(output), truncated: false }
+                                  }
                     });
 
                     return;

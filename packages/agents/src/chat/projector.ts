@@ -122,6 +122,12 @@ export function stripAgentFooter(output: string): { text: string | null; usage: 
     return { text: text === '' || text === NO_OUTPUT ? null : text, usage };
 }
 
+// The row of the call that started a background task, and whether what the command writes streams into it.
+export interface BackgroundTaskSource {
+    itemId: string | null;
+    outputInRow: boolean;
+}
+
 interface ProjectorOptions {
     // How the CLI is named in the notes a stopped process leaves behind.
     providerName: string;
@@ -146,6 +152,8 @@ export class ThreadProjector {
     private readonly pendingMetadata = new Map<string, { model?: string; start?: Extract<BackendEvent, { type: 'task.started' }> }>();
     // Calls whose command runs on past the turn that made them, so settling that turn leaves their rows running.
     private readonly backgroundCalls = new Set<string>();
+    // Every background task this session started, kept after it ended so its output still reads.
+    private readonly backgroundTasks = new Map<string, BackgroundTaskSource>();
     // Agents a subagent opened whose call never reached the stream (a grandchild's own); only drill-in shows them.
     private readonly unplacedCalls = new Set<string>();
     // The row of an earlier process an agent woke under, by the ref of its own call in this one: its frames still name that call.
@@ -166,6 +174,7 @@ export class ThreadProjector {
         this.budgets.clear();
         this.pendingMetadata.clear();
         this.backgroundCalls.clear();
+        this.backgroundTasks.clear();
         this.unplacedCalls.clear();
         this.thinking = null;
     }
@@ -627,6 +636,11 @@ export class ThreadProjector {
     /* A call the thread already has a row for, told again after its turn ended (a snapshot Codex sends late), is no new work. */
     private restatesCall(generation: number, event: BackendEvent): boolean {
         return event.type === 'tool.started' && this.thread.get(this.itemId(generation, event.ref)) !== undefined;
+    }
+
+    /* Where a background task this session started reads its output from; null for one it never started. */
+    backgroundTask(taskId: string): BackgroundTaskSource | null {
+        return this.backgroundTasks.get(taskId) ?? null;
     }
 
     /* The item a ref of that generation names, without a walk through the thread. */
@@ -1147,6 +1161,8 @@ export class ThreadProjector {
         if (tool !== null) {
             this.backgroundCalls.add(tool.id);
         }
+
+        this.backgroundTasks.set(event.taskId, { itemId: tool?.id ?? null, outputInRow: event.outputInRow === true && tool !== null });
 
         const input = tool && isRecord(tool.input) ? tool.input : {};
 

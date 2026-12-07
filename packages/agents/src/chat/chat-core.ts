@@ -8,6 +8,7 @@ import {
     type ChatAttachment,
     type ChatAttachResult,
     type ChatAttachmentUpload,
+    type ChatBackgroundOutputResult,
     type ChatBookmark,
     type ChatCheckpointDiff,
     type ChatConfigurePayload,
@@ -1186,6 +1187,13 @@ export class ChatCore {
     async stopTask(chatId: string, taskId: string): Promise<void> {
         await this.loaded(chatId);
         await this.require(chatId).stopTask(taskId);
+    }
+
+    /* The end of what a background command of a chat wrote, for a person who follows it. */
+    async backgroundOutput(chatId: string, taskId: string): Promise<ChatBackgroundOutputResult> {
+        await this.loaded(chatId);
+
+        return await this.require(chatId).backgroundOutput(taskId, (itemId) => this.toolOutput(chatId, itemId));
     }
 
     async goal(chatId: string, action: ChatGoalAction): Promise<void> {

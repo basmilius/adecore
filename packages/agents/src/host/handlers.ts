@@ -109,6 +109,7 @@ export function chatHandlers(chats: ChatCore, providers: ProviderRegistry): { [T
         },
         'chat.turnDiff': async (payload) => ({ diff: await chats.turnDiff(payload.chatId, payload.turnId) }),
         'chat.toolOutput': async (payload) => ({ output: await chats.toolOutput(payload.chatId, payload.itemId) }),
+        'chat.backgroundOutput': (payload) => chats.backgroundOutput(payload.chatId, payload.taskId),
         'chat.fork': unsupported('fork chats'),
         'chat.forkInfo': unsupported('fork chats'),
         'chat.summarize': unsupported('fork chats'),

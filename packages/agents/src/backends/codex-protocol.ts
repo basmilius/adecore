@@ -1207,7 +1207,7 @@ export class CodexProtocol {
         // A terminal session still open as the turn ends is one Codex left running; it only completes once its process does.
         for (const [ref, processId] of this.openTerminals) {
             this.backgroundTerminals.set(ref, processId);
-            events.push({ type: 'background.started', taskId: processId, ref, monitor: false, description: null });
+            events.push({ type: 'background.started', taskId: processId, ref, monitor: false, description: null, outputInRow: true });
         }
 
         this.openTerminals.clear();

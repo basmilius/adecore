@@ -93,6 +93,7 @@ export function Workspace() {
 | `useComposerStatus(scopeId, chatId)` | No line                                         | Items of your own on a line under the composer's card, such as a branch. See [Slots and cards](#slots-and-cards). |
 | `useSkills(scopeId, chatId)`       | Only the CLI's skills                              | `HostSkill`s (`{ name, title, description, icon }`) of your own after `$`, above the CLI's. See [Pickers and pasting](/agents-react/chat/composer#pickers-and-pasting). |
 | `SubagentSlot`                     | One flyout                                         | Chips of your own for a chat's subagents over the composer.                                            |
+| `BackgroundCommandSlot`            | Nothing                                            | Controls of your own in the header of an opened background command.                                   |
 | `useThreadCards(scopeId, chatId)`  | No cards                                           | Cards of your own between the messages, each `{ id, at, render }`.                                     |
 | `useReplyAuthor(scopeId, chatId)`  | The agent is named for screen readers only         | A header over each reply: `{ name, mark? }`.                                                           |
 | `saidBy`                           | A note line                                        | `{ name, mark? }` for what you told the agent in front of a prompt (a note with `said`), drawn as a message under that name. |
@@ -111,11 +112,11 @@ Some fields take a type of their own:
 - `useTaskRow` gets a `HostTaskRow`: the scope, the chat whose thread holds the row, the row's item, its `SubagentTask`, its `TaskRowState` (the task's state, or `waiting` while the agent waits on a person), whether it is `open` and `onPress`, which opens the agent's conversation. To keep the row's own line and add to it, draw `TaskRowHead` from `@adecore/agents-react/chat/ui`, whose `line` takes the place of the words under the task.
 - `useThreadCards` returns `ThreadCard`s, and `useReplyAuthor` a `ReplyAuthor`.
 - `accents` lists choices as `{ id, color }`.
-- `ComposerHeaderSlot` gets `ComposerHeaderSlotProps`, and `SubagentSlot` gets `SubagentSlotProps`.
+- `ComposerHeaderSlot` gets `ComposerHeaderSlotProps`, `SubagentSlot` gets `SubagentSlotProps`, and `BackgroundCommandSlot` gets `BackgroundCommandSlotProps` (`{ chatId, task }`).
 
 ## Actions
 
-The views run every action on a chat through a `ChatActions`, from stop and compact to approvals and goals. Without the optional `goal`, the goal row offers no buttons. Without the optional `toolOutput`, a truncated tool output shows only its beginning. With `actions: null`, each action is the request of the same name on the scope's transport. `useChatActions()` and `actionsOf(scope, host)` return the set in use.
+The views run every action on a chat through a `ChatActions`, from stop and compact to approvals and goals. Without the optional `goal`, the goal row offers no buttons. Without the optional `toolOutput`, a truncated tool output shows only its beginning. Without the optional `backgroundOutput`, the rows of background commands open nothing. With `actions: null`, each action is the request of the same name on the scope's transport. `useChatActions()` and `actionsOf(scope, host)` return the set in use.
 
 Your own set serves every scope under its provider and gets only chat ids, so it has to know which scope each chat is on. Send the same requests the transport would, and keep the `code` of a refusal.
 

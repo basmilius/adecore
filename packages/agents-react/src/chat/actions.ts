@@ -43,6 +43,7 @@ function transportActions(transport: ChatTransport): ChatActions {
         stopTask: async (chatId, taskId) => {
             await transport.request('chat.stopTask', { chatId, taskId });
         },
+        backgroundOutput: (chatId, taskId) => transport.request('chat.backgroundOutput', { chatId, taskId }),
         goal: async (chatId, action) => {
             await transport.request('chat.goal', { chatId, action });
         },

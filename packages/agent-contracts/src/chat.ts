@@ -1385,6 +1385,18 @@ export type ChatToolOutputPayload = z.infer<typeof ChatToolOutputPayloadSchema>;
 export const ChatToolOutputResultSchema = z.object({ output: z.string().nullable() });
 export type ChatToolOutputResult = z.infer<typeof ChatToolOutputResultSchema>;
 
+export const ChatBackgroundOutputPayloadSchema = ChatStopTaskPayloadSchema;
+export type ChatBackgroundOutputPayload = z.infer<typeof ChatBackgroundOutputPayloadSchema>;
+
+// The end of what a background command wrote: `size` counts every byte it wrote, `ended` that it left the chat's background list.
+export const ChatBackgroundOutputResultSchema = z.object({
+    output: z.string(),
+    size: z.number().int().nonnegative(),
+    truncated: z.boolean(),
+    ended: z.boolean()
+});
+export type ChatBackgroundOutputResult = z.infer<typeof ChatBackgroundOutputResultSchema>;
+
 // A title of a node the fork makes; the same cap the canvas verbs hold a title to.
 export const CHAT_FORK_TITLE_MAX = 120;
 

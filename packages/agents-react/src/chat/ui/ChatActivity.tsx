@@ -10,12 +10,14 @@ import { useChatHost } from '../../host/host';
 import { useHostTask, useHostTasks } from '../../host/host-hooks';
 import { useChatScope } from '../../scope';
 import { useChatRow, useChats } from '../../state/chats';
+import { useChatActions } from '../actions';
 import { backgroundCounts, backgroundTaskName, backgroundTaskTime, type ChatThreadBackgroundTask } from '../activity';
 import { useStopTask } from '../stop-task';
 import { badgeCountOf, entryTimeOf, flyoutSubagents, progressOf, statusWordOf, subagentTitle, summaryWordOf, taskRowStateOf } from '../subagent-list';
 import { useSubagentSupport } from '../subagent-support';
 import { canOpenSubagent, crumbOf, openFromMain, useSubagentTrail, type SubagentStep } from '../subagent-view';
 import { flyoutWorkflows, workflowPillOf, type WorkflowCall, type WorkflowWord } from '../workflow-list';
+import { BackgroundCommand } from './BackgroundCommand';
 import { WorkflowRow } from './rows/WorkflowRow';
 import { SubagentStopButton } from './SubagentStopButton';
 
@@ -95,7 +97,9 @@ export function ChatActivity({ chatId, workflows: showsWorkflows = true }: { cha
                 ))}
             {workflows.length > 0 && <WorkflowFlyout chatId={chatId} calls={workflows} />}
             {background.length > 0 && (
-                <Flyout
+                <BackgroundFlyout
+                    chatId={chatId}
+                    tasks={background}
                     icon={<Icon icon={shells > 0 ? SquareTerminal : wakeups === background.length ? Clock : Activity} size={14} />}
                     label={[
                         shells > 0 && t('activity.shells', { count: shells }),
@@ -105,9 +109,7 @@ export function ChatActivity({ chatId, workflows: showsWorkflows = true }: { cha
                     ]
                         .filter(Boolean)
                         .join(' · ')}
-                >
-                    <BackgroundTaskRows chatId={chatId} tasks={background} />
-                </Flyout>
+                />
             )}
         </div>
     );
@@ -133,6 +135,41 @@ function Flyout({ icon, label, heading = label, children }: { icon: ReactNode; l
             <Popover.Popup side="top" className="w-80">
                 <div className="px-2.5 pt-1.5 pb-1 text-xs text-text-faint">{heading}</div>
                 {children}
+            </Popover.Popup>
+        </Popover.Root>
+    );
+}
+
+/* What runs in the background; a command opened from its row shows its output in the list's place until a person goes back. */
+function BackgroundFlyout({ chatId, tasks, icon, label }: { chatId: string; tasks: readonly ChatThreadBackgroundTask[]; icon: ReactNode; label: string }) {
+    const [opened, setOpened] = useState<ChatThreadBackgroundTask | null>(null);
+    // An opened command that left the list stays open with what the flyout last saw of it, as ended.
+    const running = opened !== null && tasks.some((task) => task.id === opened.id);
+
+    const onOpenChange = (open: boolean): void => {
+        if (!open) {
+            setOpened(null);
+        }
+    };
+
+    return (
+        <Popover.Root onOpenChange={onOpenChange}>
+            <Surface
+                render={<Popover.Trigger />}
+                className="pointer-events-auto inline-flex h-7.5 max-w-full min-w-0 items-center gap-1.5 rounded-full px-3 text-xs text-text-muted tabular-nums hover:text-text"
+            >
+                {icon}
+                {label}
+            </Surface>
+            <Popover.Popup side="top" className={opened === null ? 'w-80' : 'w-120'}>
+                {opened === null ? (
+                    <>
+                        <div className="px-2.5 pt-1.5 pb-1 text-xs text-text-faint">{label}</div>
+                        <BackgroundTaskRows chatId={chatId} tasks={tasks} onOpen={setOpened} />
+                    </>
+                ) : (
+                    <BackgroundCommand chatId={chatId} task={opened} running={running} onBack={() => setOpened(null)} className="p-1.5" />
+                )}
             </Popover.Popup>
         </Popover.Root>
     );
@@ -176,13 +213,15 @@ function WorkflowFlyout({ chatId, calls }: { chatId: string; calls: readonly Wor
     );
 }
 
-/* One line of a flyout; with `onOpen` the line leads somewhere and closes the flyout on the way. */
+/* One line of a flyout; with `onOpen` the line leads somewhere and closes the flyout on the way, unless `closes` is off. */
 function ActivityRow({
     icon,
     title,
     detail,
     time,
     onOpen,
+    closes = true,
+    openLabel,
     children
 }: {
     icon: ReactNode;
@@ -190,6 +229,8 @@ function ActivityRow({
     detail?: string | null;
     time: string;
     onOpen?: () => void;
+    closes?: boolean;
+    openLabel?: string;
     children?: ReactNode;
 }) {
     const body = (
@@ -206,10 +247,14 @@ function ActivityRow({
     // The stop is a button of its own beside the line, since a button cannot hold another.
     return (
         <div className={clsx('flex items-center gap-1 rounded-md', onOpen && 'hover:bg-surface-hover')}>
-            {onOpen ? (
+            {onOpen && closes ? (
                 <Popover.Close className={ROW_BODY} onClick={onOpen}>
                     {body}
                 </Popover.Close>
+            ) : onOpen ? (
+                <button type="button" className={ROW_BODY} aria-label={openLabel} onClick={onOpen}>
+                    {body}
+                </button>
             ) : (
                 <div className={ROW_BODY}>{body}</div>
             )}
@@ -257,10 +302,19 @@ function SubagentEntry({ chatId, item, now }: { chatId: string; item: ChatSubage
 }
 
 /* Only drawn while the flyout is open, so the clock ticks for nobody otherwise. */
-function BackgroundTaskRows({ chatId, tasks }: { chatId: string; tasks: readonly ChatThreadBackgroundTask[] }) {
+function BackgroundTaskRows({
+    chatId,
+    tasks,
+    onOpen
+}: {
+    chatId: string;
+    tasks: readonly ChatThreadBackgroundTask[];
+    onOpen: (task: ChatThreadBackgroundTask) => void;
+}) {
     const { t } = useTranslation('agent-chat');
     const now = useNow(1000);
     const stop = useStopTask(chatId);
+    const reads = useChatActions().backgroundOutput !== undefined;
 
     return tasks.map((task) => (
         <ActivityRow
@@ -275,6 +329,9 @@ function BackgroundTaskRows({ chatId, tasks }: { chatId: string; tasks: readonly
             title={backgroundTaskName(task)}
             detail={task.description ? task.command : null}
             time={backgroundTaskTime(task, now)}
+            onOpen={reads && scheduledWakeupAt(task) === null ? () => onOpen(task) : undefined}
+            closes={false}
+            openLabel={t('activity.open', { name: backgroundTaskName(task) })}
         >
             <IconButton icon={Square} size="xs" label={t('activity.stop')} className="mr-1.5" onClick={() => stop(task.id)} />
         </ActivityRow>

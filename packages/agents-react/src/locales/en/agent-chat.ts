@@ -510,7 +510,15 @@ export default {
         wakeups_other: '{{count}} scheduled wakeups',
         wakesAt: 'wakes at {{time}}',
         stop: 'Stop',
-        stopFailed: 'Could not stop task'
+        stopFailed: 'Could not stop task',
+        open: 'Show output of {{name}}'
+    },
+    backgroundCommand: {
+        back: 'Back',
+        copy: 'Copy command',
+        ended: 'ended',
+        empty: 'No output yet',
+        tail: 'Showing the last {{shown}} of {{total}}'
     },
     waitingOn: {
         needsYou_one: 'A sub-agent needs you',

@@ -1,6 +1,7 @@
 import type {
     ChatAttachment,
     ChatAttachmentUpload,
+    ChatBackgroundOutputResult,
     ChatFileChange,
     ChatGoal,
     ChatGoalAction,
@@ -212,8 +213,9 @@ export type BackendEvent =
     // What the workflow a Workflow call launched runs now, whole; a null name leaves the one said before.
     | { type: 'workflow.progress'; ref: string; workflow: ChatWorkflow }
     // A command or a monitor the CLI keeps running beside its turns. `ref` is the call that started it, when a
-    // call did; `monitor` is set when the CLI's own frame already says it is one.
-    | { type: 'background.started'; taskId: string; ref: string | null; monitor: boolean; description: string | null }
+    // call did; `monitor` is set when the CLI's own frame already says it is one. `outputInRow` is set where what the
+    // command writes streams into that call's row, so its output reads from there and not from the CLI.
+    | { type: 'background.started'; taskId: string; ref: string | null; monitor: boolean; description: string | null; outputInRow?: boolean }
     | { type: 'background.ended'; taskId: string }
     // `cacheTtlMs` and `cacheExpiresAt` come together, for a CLI that says how long its prompt cache lives. `cacheCleared`
     // drops both, for a conversation the CLI discarded.
@@ -253,6 +255,8 @@ export interface BackendHost {
     onEvent(event: BackendEvent): void;
 }
 
+export type BackgroundOutput = Omit<ChatBackgroundOutputResult, 'ended'>;
+
 export interface ChatBackend {
     readonly acknowledgesTurns?: boolean;
     readonly running: boolean;
@@ -272,6 +276,8 @@ export interface ChatBackend {
     goal?(action: ChatGoalAction): Promise<void>;
     // Ends one command or monitor the CLI runs beside its turns, for a protocol that can name one.
     stopTask?(taskId: string): void;
+    // The end of what such a command wrote, for a CLI that keeps it; rejects with a `ChatError`.
+    backgroundOutput?(taskId: string): Promise<BackgroundOutput>;
     /*
      * Moves the running process onto another selection or runtime mode, for a protocol that can change them in place.
      * Resolves true once the process took the whole change, false when it needs a new process for it; nothing else

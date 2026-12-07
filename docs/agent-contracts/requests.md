@@ -76,9 +76,10 @@ See [Approvals and questions](/agent-contracts/conversation#approvals-and-questi
 | `chat.subagent` | `ChatSubagentPayloadSchema` (`ChatSubagentPayload`) | `ChatSubagentResultSchema` (`ChatSubagentResult`) |
 | `chat.stopSubagent` | `ChatStopSubagentPayloadSchema` (`ChatStopSubagentPayload`) | `EmptySchema` |
 | `chat.stopTask` | `ChatStopTaskPayloadSchema` (`ChatStopTaskPayload`) | `EmptySchema` |
+| `chat.backgroundOutput` | `ChatBackgroundOutputPayloadSchema` (`ChatBackgroundOutputPayload`) | `ChatBackgroundOutputResultSchema` (`ChatBackgroundOutputResult`) |
 | `chat.goal` | `ChatGoalPayloadSchema` (`ChatGoalPayload`) | `EmptySchema` |
 
-`chat.subagent` reads one subagent's conversation by the `toolUseId` of the call that started it, a page at a time. With `watch: true` the host sends `chat.subagentChanged` while it grows. The result holds `items`, a page (`ChatSubagentPageSchema`), the `pending` requests, whether it is still `live`, and its `source`, a `ChatSubagentSource` (`ChatSubagentSourceSchema`) that says which CLI's record it was read from. `chat.stopTask` stops one background task by `taskId`.
+`chat.subagent` reads one subagent's conversation by the `toolUseId` of the call that started it, a page at a time. With `watch: true` the host sends `chat.subagentChanged` while it grows. The result holds `items`, a page (`ChatSubagentPageSchema`), the `pending` requests, whether it is still `live`, and its `source`, a `ChatSubagentSource` (`ChatSubagentSourceSchema`) that says which CLI's record it was read from. `chat.stopTask` stops one background task by `taskId`. `chat.backgroundOutput` reads the end of what such a command wrote: at most the last 8 KiB as `output`, the bytes it wrote in all as `size`, `truncated` when `output` holds only the end, and `ended` once the task left the chat's background list. It refuses `task-not-found` for a task the chat never ran, and `chat-unsupported` where the CLI keeps no output or its process is gone.
 
 ## Bookmarks and visuals
 

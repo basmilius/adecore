@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
 import type {
     ChatAttachment,
+    ChatBackgroundOutputResult,
     ChatBackgroundTask,
     ChatCheckpointDiff,
     ChatEvent,
@@ -36,6 +37,7 @@ import { errorText } from '../error-text.ts';
 import { runsClaudeCode, type ChatProvider } from '../providers/provider.ts';
 import { readableAssistantText } from '../readable-text.ts';
 import { cleanTitle } from '../title-file.ts';
+import { outputTail } from './background-output.ts';
 import { isBackgroundWork, reportsOnBackgroundWork, runningInBackground, type BackgroundWork } from './background-work.ts';
 import type { ChatTitleInput } from './chat-title.ts';
 import { lastReplySince, type TranscriptMark } from './claude-transcript.ts';
@@ -1137,6 +1139,33 @@ export class ChatSession {
         this.backend.stopTask(taskId);
 
         return Promise.resolve();
+    }
+
+    /*
+     * The end of what a background command of this chat wrote. Codex streams it into the row of the call that started
+     * it, which `readRow` reads whole; Claude keeps it in its process, so it reads only while that process lives.
+     */
+    async backgroundOutput(taskId: string, readRow: (itemId: string) => Promise<string | null>): Promise<ChatBackgroundOutputResult> {
+        const source = this.projector.backgroundTask(taskId);
+        const ended = !this.thread.info.background?.some((task) => task.id === taskId);
+
+        if (source === null && ended) {
+            throw new ChatError('task-not-found', 'This chat runs no such task');
+        }
+
+        if (source?.outputInRow && source.itemId !== null) {
+            return { ...outputTail((await readRow(source.itemId)) ?? ''), ended };
+        }
+
+        if (!this.backend) {
+            throw new ChatError('chat-unsupported', "The output went with the chat's process");
+        }
+
+        if (!this.backend.backgroundOutput) {
+            throw new ChatError('chat-unsupported', 'This CLI cannot show what a background command wrote');
+        }
+
+        return { ...(await this.backend.backgroundOutput(taskId)), ended };
     }
 
     /*

@@ -17,6 +17,7 @@ export {
     type ComposerStatusDetail,
     type ComposerStatusItem,
     type SubagentSlotProps,
+    type BackgroundCommandSlotProps,
     type ThreadCard,
     type VisualHost,
     type HostMenuAction,

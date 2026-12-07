@@ -7,6 +7,7 @@ Smaller pieces of the thread and composer, for a header, card or chat list of yo
 | Component                              | Import                         |                                                                                                       |
 | -------------------------------------- | ------------------------------ | ----------------------------------------------------------------------------------------------------- |
 | `ChatActivity({ chatId })`             | `@adecore/agents-react/chat/ui` | The line over the composer: the chat's subagents and its background commands, each with a flyout. Nothing while there are none. |
+| `BackgroundCommand({ chatId, task, running, onBack? })` | `@adecore/agents-react/chat/ui` | A background command opened: its whole command with a copy button, how long it runs and the end of its output, read every second while `running`. `ChatActivity` opens it from a row of its flyout. |
 | `StatusIcon({ word })`                 | `@adecore/agents-react/chat/ui` | The mark of a `StatusWord`: `running`, `paused`, `done`, `failed` or `cancelled`.                     |
 | `AccountPill({ chatId })`              | `@adecore/agents-react/chat/ui` | The account a chat runs under, only while its CLI has a choice of accounts.                           |
 | `UploadThumb({ upload })`              | `@adecore/agents-react/chat/ui` | An image the composer holds, drawn from a thumbnail made in the page.                                 |

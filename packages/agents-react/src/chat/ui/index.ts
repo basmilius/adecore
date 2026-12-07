@@ -1,6 +1,7 @@
 // Public API: exports.test.ts snapshots this list, so a name added or dropped here is an API change.
 export { AccountPill } from './AccountPill';
 export { AnsiOutput } from './AnsiOutput';
+export { BackgroundCommand } from './BackgroundCommand';
 export { BookmarkSubmenu } from './BookmarkSubmenu';
 export { ChatActivity, StatusIcon } from './ChatActivity';
 export { DisplayImage } from './DisplayImage';
