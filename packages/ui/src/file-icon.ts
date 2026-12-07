@@ -11,7 +11,8 @@ export const FILE_TREE_ICONS: FileTreeIconConfig = {
     remap: { 'file-tree-icon-file': SETI_DEFAULT_SYMBOL },
     byFileName: SETI_BY_FILE_NAME,
     byFileExtension: SETI_BY_FILE_EXTENSION,
-    byFileNameContains: SETI_BY_FILE_NAME_CONTAINS
+    // Seti knows `.env` by its extension, which `.env.local` and `.env.example` have lost to their suffix.
+    byFileNameContains: { ...SETI_BY_FILE_NAME_CONTAINS, '.env.': 'seti-gray-config' }
 };
 
 let resolver: ReturnType<typeof createFileTreeIconResolver> | null = null;

@@ -25,6 +25,12 @@ describe('fileIconFor', () => {
         expect(fileIconFor('.editorconfig')).toBe('seti-gray-config');
     });
 
+    test('gives an environment file the icon of `.env` whatever its suffix', () => {
+        for (const name of ['.env', '.env.local', '.env.example', 'config/.env.production.local']) {
+            expect(fileIconFor(name)).toBe('seti-gray-config');
+        }
+    });
+
     /* A path that ends in a separator is what the tree calls a directory. */
     test('falls back to the generic file icon for a directory', () => {
         expect(fileIconFor('apps/client/')).toBe('seti-plain-default');
