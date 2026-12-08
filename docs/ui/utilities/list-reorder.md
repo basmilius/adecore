@@ -16,7 +16,7 @@ import { moveItem, useListReorder } from '@adecore/ui';
 - `onReorder(from, to)` runs once per move. `to` counts after the row left `from`, so `moveItem(list, from, to)` gives the new order.
 - `handle` makes the rows drag by a handle inside them instead of anywhere.
 
-Spread `rowProps(index)` (`ListReorderRowProps`) on every row. Each list gets its own id, so a row never lands in another list, even one with the same items. While a row is dragged, the row it lands beside gets a line in `--accent` above or below it from the theme, drawn as an inset `box-shadow`. A row that sets its own shadow hides it. `dragging` holds the index of the dragged row, for a row that should fade while it moves.
+Spread `rowProps(index)` (`ListReorderRowProps`) on every row. Each list gets its own id, so a row never lands in another list, even one with the same items. While a row is dragged, the row it lands beside gets a straight line in `--accent` across its top or bottom edge from the theme, drawn as the row's `::after`. A row that clips its overflow cuts the line in half. `dragging` holds the index of the dragged row, for a row that should fade while it moves.
 
 With `handle`, spread `handleProps(index)` on the handle. Alt and an arrow still work on the row and on anything focusable inside it.
 
