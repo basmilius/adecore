@@ -1,7 +1,5 @@
 import { useRef, useState, type PointerEvent, type RefObject } from 'react';
-
-/* How far a pressed tab moves before it is a drag rather than a click. */
-const DRAG_THRESHOLD_PX = 4;
+import { pastDragThreshold } from '../pointer-press.ts';
 
 /* How far above or below the strip a dragged tab goes before it tears off. */
 const TEAR_DISTANCE_PX = 24;
@@ -151,7 +149,7 @@ export function useTabDrag(options: TabDragOptions): TabDrag {
         }
 
         if (held.mode === 'press') {
-            if (Math.hypot(event.clientX - held.grab.x, event.clientY - held.grab.y) < DRAG_THRESHOLD_PX) {
+            if (!pastDragThreshold(held.grab, event.clientX, event.clientY)) {
                 return;
             }
 

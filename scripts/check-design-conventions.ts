@@ -9,8 +9,8 @@ const packages: { directory: string; options: DesignOptions }[] = [
     {
         directory: 'packages/ui/src',
         options: {
-            // These observe modality and held modifiers without binding a shortcut.
-            keyListeners: ['ShortcutHints.tsx', 'ShortcutInput.tsx', 'modality.ts'],
+            // These observe modality and held modifiers without binding a shortcut; a pointer drag hears Escape only while it lasts.
+            keyListeners: ['ShortcutHints.tsx', 'ShortcutInput.tsx', 'modality.ts', 'pointer-press.ts'],
             // The rules themselves name the utilities they forbid.
             pageExclusions: ['design-conventions.ts'],
             formatterDirectory: 'format/',

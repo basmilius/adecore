@@ -239,6 +239,7 @@
     --z-popup: 100;
     --z-tooltip: 110;
     --z-shortcut-hints: 120;
+    --z-pointer-drag: 130;
 }
 
 /* One type scale for the whole interface, in rem against the font size the app sets on `<html>`

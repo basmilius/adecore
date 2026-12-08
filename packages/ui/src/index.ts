@@ -141,6 +141,8 @@ export {
     type SelectionGesture
 } from './list-selection.ts';
 export { matchScore } from './match.ts';
+export { useDropTarget, usePointerDrag, type DropTarget, type DropTargetOptions, type PointerDragHandlers, type PointerDragOptions } from './pointer-drag.ts';
+export { PointerDragLayer } from './PointerDragLayer.tsx';
 export { isApplePlatform, setApplePlatform, type ApplePlatformSource } from './platform.ts';
 export { prefetcher, type Loader, type WhenIdle } from './prefetch.ts';
 export { tintStyle } from './tint.ts';

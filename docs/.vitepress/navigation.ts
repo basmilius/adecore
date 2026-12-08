@@ -216,6 +216,7 @@ const desktopUi: DefaultTheme.SidebarItem[] = [
         ['Floating layers', '/ui/utilities/floating-layers'],
         ['Lazy loading', '/ui/utilities/lazy-loading'],
         ['List selection', '/ui/utilities/list-selection'],
+        ['Pointer drag', '/ui/utilities/pointer-drag'],
         ['Shortcuts', '/ui/utilities/shortcuts'],
         ['UIProvider', '/ui/utilities/ui-provider']
     ]),
