@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type KeyboardEvent } from 'react';
+import { useId, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import type { PointerDragHandlers } from './pointer-drag.ts';
 import { usePointerPress } from './pointer-press.ts';
 
@@ -20,6 +20,9 @@ export interface ListReorderRowProps extends Partial<PointerDragHandlers> {
     /** Where the theme draws the line a dragged row lands on. */
     'data-reorder-line'?: 'before' | 'after';
 
+    /** On the row with the line: how far outside its edge the line sits, for the theme. */
+    style?: CSSProperties;
+
     onKeyDown(event: KeyboardEvent<HTMLElement>): void;
 }
 
@@ -36,6 +39,11 @@ export interface ListReorder {
 export interface ReorderSlot {
     readonly index: number;
     readonly side: 'before' | 'after';
+}
+
+export interface ReorderLine extends ReorderSlot {
+    /** How far outside the row's edge the line sits, in px. */
+    readonly offset: number;
 }
 
 export interface ReorderBox {
@@ -74,6 +82,24 @@ export function reorderSlotAt(boxes: readonly ReorderBox[], x: number, y: number
     return { index: box.index, side: y < (box.top + box.bottom) / 2 ? 'before' : 'after' };
 }
 
+/*
+ * Where the line of `slot` is drawn. Below one row and above the next are the same place to land, so the
+ * line always belongs to the lower row and sits halfway the gap to the row above it. A gap as tall as the
+ * row holds something else (a nested list), and the line keeps to the row's edge.
+ */
+export function reorderLineOf(boxes: readonly ReorderBox[], slot: ReorderSlot): ReorderLine {
+    const below = slot.side === 'after' ? boxes.find((box) => box.index === slot.index + 1) : boxes.find((box) => box.index === slot.index);
+
+    if (below === undefined) {
+        return { index: slot.index, side: slot.side, offset: 0 };
+    }
+
+    const above = boxes.find((box) => box.index === below.index - 1);
+    const gap = above === undefined ? 0 : below.top - above.bottom;
+
+    return { index: below.index, side: 'before', offset: gap > 0 && gap < below.bottom - below.top ? Math.round(gap / 2) : 0 };
+}
+
 /* Where the row from `from` ends up for a drop on `slot`, counted after it left `from`. */
 export function reorderLanding(from: number, slot: ReorderSlot): number {
     const target = slot.side === 'after' ? slot.index + 1 : slot.index;
@@ -110,7 +136,7 @@ export function useListReorder(options: ListReorderOptions): ListReorder {
     // Rows of another list carry another id, so a row never lands there.
     const list = useId();
     const [dragging, setDragging] = useState<number | null>(null);
-    const [slot, setSlot] = useState<ReorderSlot | null>(null);
+    const [line, setLine] = useState<ReorderLine | null>(null);
     const landing = useRef<{ from: number; slot: ReorderSlot | null } | null>(null);
 
     const handlersOf = usePointerPress<number>({
@@ -127,12 +153,13 @@ export function useListReorder(options: ListReorderOptions): ListReorder {
                 return;
             }
 
-            const found = reorderSlotAt(boxesOf(event.currentTarget.ownerDocument, list), event.clientX, event.clientY);
+            const boxes = boxesOf(event.currentTarget.ownerDocument, list);
+            const found = reorderSlotAt(boxes, event.clientX, event.clientY);
             const next = found === null || reorderLanding(held.from, found) === held.from ? null : found;
 
             if (!sameSlot(next, held.slot)) {
                 held.slot = next;
-                setSlot(next);
+                setLine(next === null ? null : reorderLineOf(boxes, next));
             }
         },
         end: (drop) => {
@@ -140,7 +167,7 @@ export function useListReorder(options: ListReorderOptions): ListReorder {
 
             landing.current = null;
             setDragging(null);
-            setSlot(null);
+            setLine(null);
 
             if (drop && held !== null && held.slot !== null) {
                 options.onReorder(held.from, reorderLanding(held.from, held.slot));
@@ -166,7 +193,7 @@ export function useListReorder(options: ListReorderOptions): ListReorder {
         rowProps: (index) => ({
             'data-reorder-list': list,
             'data-reorder-row': index,
-            'data-reorder-line': slot?.index === index ? slot.side : undefined,
+            ...(line?.index === index ? { 'data-reorder-line': line.side, style: { '--reorder-line-offset': `${line.offset}px` } as CSSProperties } : {}),
             onKeyDown: (event) => onKeyDown(event, index),
             ...(options.handle === true ? {} : handlersOf(index))
         }),

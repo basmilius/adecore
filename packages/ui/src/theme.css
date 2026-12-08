@@ -1253,12 +1253,12 @@
 }
 
 @layer components {
-    /* `useListReorder`. The line a dragged row lands on: an element of its own across the row's edge, so it stays
-       straight on a rounded row and takes no room. */
+    /* `useListReorder`. The line a dragged row lands on: an element of its own outside the row's edge, halfway the gap
+       to the row beside it (`--reorder-line-offset`), so it stays straight on a rounded row and takes no room. */
     [data-reorder-line] { position: relative; }
     [data-reorder-line]::after { content: ""; position: absolute; inset-inline: 0; z-index: 1; height: 2px; background: var(--accent); pointer-events: none; }
-    [data-reorder-line="before"]::after { top: -1px; }
-    [data-reorder-line="after"]::after { bottom: -1px; }
+    [data-reorder-line="before"]::after { top: calc(-1px - var(--reorder-line-offset, 0px)); }
+    [data-reorder-line="after"]::after { bottom: calc(-1px - var(--reorder-line-offset, 0px)); }
 }
 
 @layer components {

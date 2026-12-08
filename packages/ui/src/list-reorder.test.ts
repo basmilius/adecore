@@ -1,10 +1,23 @@
 import { describe, expect, test } from 'bun:test';
-import { moveItem, reorderLanding, reorderSlotAt, type ReorderBox } from './list-reorder.ts';
+import { moveItem, reorderLanding, reorderLineOf, reorderSlotAt, type ReorderBox } from './list-reorder.ts';
 
 /* Three rows of 20px, a 4px gap between them, from x 0 to 100. */
 const ROWS: ReorderBox[] = [0, 1, 2].map((index) => ({ index, top: index * 24, bottom: index * 24 + 20, left: 0, right: 100 }));
 
 describe('reordering a list', () => {
+    test('draws one line for the two sides of a gap, halfway it', () => {
+        expect(reorderLineOf(ROWS, { index: 0, side: 'after' })).toEqual({ index: 1, side: 'before', offset: 2 });
+        expect(reorderLineOf(ROWS, { index: 1, side: 'before' })).toEqual({ index: 1, side: 'before', offset: 2 });
+    });
+
+    test('keeps the line at the edge of the first and the last row, and beside a gap that holds something else', () => {
+        const apart = ROWS.map((box) => (box.index === 2 ? { ...box, top: 100, bottom: 120 } : box));
+
+        expect(reorderLineOf(ROWS, { index: 0, side: 'before' })).toEqual({ index: 0, side: 'before', offset: 0 });
+        expect(reorderLineOf(ROWS, { index: 2, side: 'after' })).toEqual({ index: 2, side: 'after', offset: 0 });
+        expect(reorderLineOf(apart, { index: 1, side: 'after' })).toEqual({ index: 2, side: 'before', offset: 0 });
+    });
+
     test('puts the line above or below the row under the pointer', () => {
         expect(reorderSlotAt(ROWS, 50, 5)).toEqual({ index: 0, side: 'before' });
         expect(reorderSlotAt(ROWS, 50, 15)).toEqual({ index: 0, side: 'after' });
