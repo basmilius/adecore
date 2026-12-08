@@ -114,6 +114,16 @@ describe('a pointer drag onto a drop target', () => {
         expect(clicks).toBe(0);
     });
 
+    test('lets a click from the keyboard through after a drag', async () => {
+        const { send } = await mount();
+
+        await send(pointer('pointerdown'));
+        await send(pointer('pointermove', 20, 10));
+        await send(pointer('pointerup', 20, 10));
+        await send(new MouseEvent('click', { bubbles: true, detail: 0 }));
+        expect(clicks).toBe(1);
+    });
+
     test.each<[string, Scene]>([
         ['refuses the payload', { accepts: false }],
         ['takes another kind', { kind: 'files' }]

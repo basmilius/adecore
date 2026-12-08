@@ -60,11 +60,8 @@ export function usePointerPress<K>(options: PointerPressOptions<K>): (key: K) =>
             return;
         }
 
+        // Until the next press rather than for a moment: how soon the click follows the release is the browser's.
         swallowClick.current = true;
-        // The click follows the release in the same task; a later click, from a key, is the person's own.
-        setTimeout(() => {
-            swallowClick.current = false;
-        });
         latest.current.end(drop);
     };
 
@@ -104,6 +101,7 @@ export function usePointerPress<K>(options: PointerPressOptions<K>): (key: K) =>
                 return;
             }
 
+            swallowClick.current = false;
             press.current = { key, pointerId: event.pointerId, start: { x: event.clientX, y: event.clientY }, dragging: false };
         },
         onPointerMove: (event) => {
@@ -140,7 +138,8 @@ export function usePointerPress<K>(options: PointerPressOptions<K>): (key: K) =>
         onPointerCancel: () => end(false),
         onLostPointerCapture: () => end(false),
         onClickCapture: (event) => {
-            if (swallowClick.current) {
+            // A click without a pointer, from Enter or Space, is the person's own.
+            if (swallowClick.current && event.detail !== 0) {
                 swallowClick.current = false;
                 event.preventDefault();
                 event.stopPropagation();
