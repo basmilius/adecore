@@ -7,6 +7,7 @@ The packages that agentic development environments share: Electron desktop apps 
 - Ruimte, `../ruimte` (`/Users/bas/Development/Projects/ruimte`, public). The UI is in `apps/client/src` and `packages/agents-react/src`, the shell in `apps/desktop/src` and `packages/desktop-bridge/src`. Its root `CLAUDE.md` holds its design rules.
 - AfterMotion, `../aftermotion` (`/Users/bas/Development/Projects/aftermotion`, private). The UI is in `apps/client/src`, the shell in `apps/desktop/src` and `packages/desktop-bridge/src`.
 - Solvidi Command Center, `../../Axilium/Solvidi/command-center` (`/Users/bas/Development/Axilium/Solvidi/command-center`, private, `solvidi/command-center`). The UI is in `apps/client/src`, the shell in `apps/desktop/src` and `packages/desktop-bridge/src`. Its issues carry the `Command Center` label.
+- Zegel, `../zegel` (`/Users/bas/Development/Projects/zegel`, private). The UI is in `apps/client/src`, the shell in `apps/desktop/src`. Its issues carry the `Zegel` label, and its stand-ins for what it asked for live in `apps/client/src/pending`.
 
 Each depends on the npm release and swaps in this checkout with `bun link` (run in the package's folder) during a change. They read `src` through the `source` export condition, so none needs a build.
 
@@ -14,7 +15,7 @@ An issue from an app has three sections: `## Problem` (what is missing or wrong,
 
 ## Changing the public API
 
-- Before you change anything an entry point exports (a name, a prop, a default, a class a component puts on its element), read its call sites in every app: `grep -rn "<Name\b" ../ruimte/apps/client/src ../ruimte/packages/agents-react/src ../aftermotion/apps/client/src ../../Axilium/Solvidi/command-center/apps/client/src` for `ui`, and `grep -rn "\bname\b" ../ruimte/apps/desktop/src ../ruimte/packages/desktop-bridge/src ../aftermotion/apps/desktop/src ../aftermotion/packages/desktop-bridge/src ../../Axilium/Solvidi/command-center/apps/desktop/src ../../Axilium/Solvidi/command-center/packages/desktop-bridge/src` for `shell`.
+- Before you change anything an entry point exports (a name, a prop, a default, a class a component puts on its element), read its call sites in every app: `grep -rn "<Name\b" ../ruimte/apps/client/src ../ruimte/packages/agents-react/src ../aftermotion/apps/client/src ../../Axilium/Solvidi/command-center/apps/client/src ../zegel/apps/client/src` for `ui`, and `grep -rn "\bname\b" ../ruimte/apps/desktop/src ../ruimte/packages/desktop-bridge/src ../aftermotion/apps/desktop/src ../aftermotion/packages/desktop-bridge/src ../../Axilium/Solvidi/command-center/apps/desktop/src ../../Axilium/Solvidi/command-center/packages/desktop-bridge/src ../zegel/apps/desktop/src` for `shell`.
 - A request from one app gets a shape that describes the need, not the app. The answer may be a different API than the one asked for, or a no. An option for one app only exists when a third app could want it too; otherwise it stays in that app.
 - A breaking change lists the call sites in every app, carries a migration note in the PR, and gets the `Breaking` label.
 - Library code, `README.md` and any docs never name the apps. Describe the need ("a panel along the right edge", "a dialog opened over another"). Only this file and the issue templates may name them.
