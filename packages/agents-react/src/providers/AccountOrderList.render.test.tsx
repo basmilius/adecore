@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { createPage } from '@adecore/editor/testing';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { movedIds, type AccountEntry } from '../agents/accounts';
+import type { AccountEntry } from '../agents/accounts';
 import { AccountOrderList } from './AccountOrderList';
 
 function entry(id: string, label: string, enabled = true): AccountEntry {
@@ -49,12 +49,6 @@ async function render(
 }
 
 describe('the order of the accounts', () => {
-    test('moves an id to another place', () => {
-        expect(movedIds(['a', 'b', 'c'], 'c', 0)).toEqual(['c', 'a', 'b']);
-        expect(movedIds(['a', 'b', 'c'], 'a', 9)).toEqual(['b', 'c', 'a']);
-        expect(movedIds(['a', 'b', 'c'], 'b', -1)).toEqual(['b', 'a', 'c']);
-    });
-
     test('tags the top account that is on as the default, and Alt+Down moves the focused one', async () => {
         const reordered: string[][] = [];
         const view = await render([entry('claude_off', 'Off', false), entry('claude_work', 'Work'), entry('claude', 'Mine')], (ids) => reordered.push(ids));
@@ -63,6 +57,7 @@ describe('the order of the accounts', () => {
             const rows = [...view.host.querySelectorAll('button')];
             expect(rows.map((row) => row.textContent?.includes('Default'))).toEqual([false, true, false]);
             expect(rows[1]?.getAttribute('aria-keyshortcuts')).toBe('Alt+ArrowUp Alt+ArrowDown');
+            expect(view.host.querySelectorAll('.lucide-grip-vertical')).toHaveLength(3);
 
             await act(async () => {
                 rows[1]?.dispatchEvent(
@@ -85,7 +80,8 @@ describe('the order of the accounts', () => {
         const unordered = await render([entry('claude_work', 'Work'), entry('claude', 'Mine')], null);
 
         try {
-            expect(unordered.host.querySelector('[draggable]')).toBeNull();
+            expect(unordered.host.querySelector('.lucide-grip-vertical')).toBeNull();
+            expect(unordered.host.querySelector('[data-reorder-row]')).toBeNull();
             expect(unordered.host.querySelector('button')?.hasAttribute('aria-keyshortcuts')).toBe(false);
         } finally {
             unordered.done();
@@ -94,7 +90,7 @@ describe('the order of the accounts', () => {
         const single = await render([entry('claude', 'Mine')], () => {});
 
         try {
-            expect(single.host.querySelector('[draggable]')).toBeNull();
+            expect(single.host.querySelector('.lucide-grip-vertical')).toBeNull();
             expect(single.host.textContent).not.toContain('Default');
         } finally {
             single.done();

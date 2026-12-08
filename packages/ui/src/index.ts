@@ -140,6 +140,7 @@ export {
     type ListSelection,
     type SelectionGesture
 } from './list-selection.ts';
+export { moveItem, useListReorder, type ListReorder, type ListReorderOptions, type ListReorderRowProps } from './list-reorder.ts';
 export { matchScore } from './match.ts';
 export { useDropTarget, usePointerDrag, type DropTarget, type DropTargetOptions, type PointerDragHandlers, type PointerDragOptions } from './pointer-drag.ts';
 export { PointerDragLayer } from './PointerDragLayer.tsx';

@@ -44,14 +44,6 @@ export function topAccountEntry(entries: readonly AccountEntry[]): AccountEntry 
     return entries.find((entry) => entry.account.enabled !== false) ?? null;
 }
 
-/* The ids of an order with one moved to another place, clamped to the ends. */
-export function movedIds(ids: readonly string[], id: string, to: number): string[] {
-    const rest = ids.filter((candidate) => candidate !== id);
-    const place = Math.max(0, Math.min(to, rest.length));
-
-    return [...rest.slice(0, place), id, ...rest.slice(place)];
-}
-
 /* The accounts a project offers, as `offeredAccounts` gives them; the one in use stays even when the project turned it off. */
 export function projectOffered(
     entries: readonly AccountEntry[],

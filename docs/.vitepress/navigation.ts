@@ -215,6 +215,7 @@ const desktopUi: DefaultTheme.SidebarItem[] = [
         ['Error messages', '/ui/utilities/error-messages'],
         ['Floating layers', '/ui/utilities/floating-layers'],
         ['Lazy loading', '/ui/utilities/lazy-loading'],
+        ['List reorder', '/ui/utilities/list-reorder'],
         ['List selection', '/ui/utilities/list-selection'],
         ['Pointer drag', '/ui/utilities/pointer-drag'],
         ['Shortcuts', '/ui/utilities/shortcuts'],
