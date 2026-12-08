@@ -207,9 +207,9 @@ export const focus = (element: HTMLElement): Promise<void> =>
         element.focus();
     });
 
-export const click = (element: Element): Promise<void> =>
+export const click = (element: Element, init: MouseEventInit = {}): Promise<void> =>
     perform(() => {
-        element.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+        element.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ...init }));
     });
 
 export const doubleClick = (element: Element): Promise<void> =>

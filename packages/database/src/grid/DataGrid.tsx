@@ -1,4 +1,20 @@
-import { ContextMenu, copyText, EDIT_SHORTCUTS, Icon, isApplePlatform, isModHeld, Kbd, KEY_SHORTCUTS, ScrollArea, useContentSize } from '@adecore/ui';
+import {
+    ContextMenu,
+    copyText,
+    EDIT_SHORTCUTS,
+    Icon,
+    isApplePlatform,
+    isModHeld,
+    Kbd,
+    KEY_SHORTCUTS,
+    NO_LIST_SELECTION,
+    ScrollArea,
+    selectInList,
+    selectionGestureOf,
+    useContentSize,
+    type ListSelection,
+    type SelectionGesture
+} from '@adecore/ui';
 import { formatNumber } from '@adecore/ui/format';
 import clsx from 'clsx';
 import { Ban, Copy, PencilLine, RotateCcw } from 'lucide-react';
@@ -56,7 +72,6 @@ import {
 } from './layout.ts';
 import { moveFocus, type CellPosition, type NavigationKey } from './navigation.ts';
 import { pasteWrites } from './paste.ts';
-import { selectRow } from './row-selection.ts';
 import { sortOnly, sortStateOf, type GridSort } from './sort.ts';
 import type { ColumnRequest, FocusedCell, FocusRequest, GridColumn, GridMenuContext, GridRow } from './types.ts';
 import { loadWholeCells } from './whole-cells.ts';
@@ -185,7 +200,8 @@ export function DataGrid({
     const { t } = useTranslation('database');
     const gridId = useId();
     const scroller = useRef<HTMLDivElement | null>(null);
-    const anchor = useRef(-1);
+    // The selected keys live in `selection`, which a caller may own; this keeps only where the next ⇧-click extends from.
+    const rowPick = useRef<Pick<ListSelection, 'anchor' | 'range'>>(NO_LIST_SELECTION);
     const pressedInPopup = usePopupPress();
     const notation = useNumberNotation();
     // Set once an edit commits or cancels, so the blur that follows the input's removal does not commit it again.
@@ -642,21 +658,22 @@ export function DataGrid({
         }
     };
 
-    const selectRowAt = (index: number, click: { shiftKey: boolean; mod: boolean }): void => {
-        const result = selectRow(
-            rows.map((row) => row.key),
-            selection,
-            anchor.current,
-            index,
-            click
-        );
+    const selectRowAt = (index: number, gesture: SelectionGesture): void => {
+        const key = rows[index]?.key;
 
-        anchor.current = result.anchor;
-        setSelection(result.selected);
+        if (key === undefined) {
+            return;
+        }
 
-        if (!click.mod && order.length > 0) {
+        const keys = rows.map((row) => row.key);
+        const result = selectInList(keys, { keys: [...selection], ...rowPick.current }, key, gesture);
+
+        rowPick.current = { anchor: result.anchor, range: result.range };
+        setSelection(new Set(result.keys));
+
+        if (gesture !== 'toggle' && order.length > 0) {
             setColumnSelection(NO_COLUMN_SELECTION);
-            setRangeAnchor({ row: result.anchor, column: order[order.length - 1]! });
+            setRangeAnchor({ row: keys.indexOf(result.anchor ?? key), column: order[order.length - 1]! });
             setFocused({ row: index, column: order[0]! });
         }
     };
@@ -697,7 +714,7 @@ export function DataGrid({
             void beginEdit(focusCell, mod && event.key === 'Enter');
         } else if (event.key === ' ' && event.shiftKey && focusCell !== null) {
             event.preventDefault();
-            selectRowAt(focusCell.row, { shiftKey: false, mod });
+            selectRowAt(focusCell.row, mod ? 'toggle' : 'only');
         } else if ((event.key === 'Delete' || event.key === 'Backspace') && onDeleteSelected !== undefined && selection.size > 0) {
             event.preventDefault();
             onDeleteSelected();
@@ -753,7 +770,7 @@ export function DataGrid({
         const row = rows[index];
 
         if (row !== undefined && !selection.has(row.key)) {
-            selectRowAt(index, { shiftKey: false, mod: false });
+            selectRowAt(index, 'only');
         }
 
         setMenuTarget({ row: index, column: null });
@@ -813,7 +830,7 @@ export function DataGrid({
 
     const stablePressRowNumber = useStableCallback((index: number, event: MouseEvent) => {
         if (!pressedInPopup()) {
-            selectRowAt(index, { shiftKey: event.shiftKey, mod: isModHeld(event, isApplePlatform()) });
+            selectRowAt(index, selectionGestureOf(event, isApplePlatform()));
         }
     });
 

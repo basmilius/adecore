@@ -51,6 +51,18 @@ describe('DataGrid in a DOM', () => {
         expect(selectedRows()).toEqual(['3']);
     });
 
+    test('extends from the anchor with Shift and keeps the rows picked with Mod', async () => {
+        const four: GridRow[] = [...rows, { key: 'row:2', number: 3, cells: [3, 'Edsger'] }, { key: 'row:3', number: 4, cells: [4, 'Barbara'] }];
+
+        await mounted.unmount();
+        mounted = await mount(<DataGrid label="Customers" columns={columns} rows={four} />, { client });
+
+        await click(rowHeaders()[0]!);
+        await click(rowHeaders()[2]!, MOD);
+        await click(rowHeaders()[3]!, { shiftKey: true });
+        expect(selectedRows()).toEqual(['2', '4', '5']);
+    });
+
     test('does not select the row under the pointer when a click follows a press in the menu', async () => {
         await contextMenu(findAll('[role=gridcell]')[0]!);
         await pressIn(findAll('[role=menuitem]')[0]!);
