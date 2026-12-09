@@ -432,6 +432,9 @@ const MESSAGE_PLUGINS = [remarkGfm, remarkHtmlAsText, remarkBreaks];
 const FADE_PLUGINS = [rehypeFadeWords];
 const NO_PLUGINS: typeof FADE_PLUGINS = [];
 
+// What a named reference starts with in the text of a reply: the `#` itself, or the entity markdown reads as one.
+const MAY_NAME = /#|&num;/;
+
 const namesKeys = new WeakMap<readonly ReferenceToken[], string>();
 
 /* What of the named references the chip plugin reads, as the part of a cache key it decides. */
@@ -449,14 +452,19 @@ function namesKey(items: readonly ReferenceToken[]): string {
 /* One block of a reply. It renders no element of its own, so prose keeps its first and last margins. */
 const ReplyBlock = memo(function ReplyBlock({ text, fade, open }: { text: string; fade: boolean; open: boolean }) {
     const { items, referenced } = useContext(ReferenceLookupContext);
+    // A block that spells no `#` reads the same under any names, so it leaves them out and every thread that shows it shares one parse.
+    const spelled = items.length > 0 && MAY_NAME.test(text);
     // Chips first, so the fade wraps the words around a chip and never cuts a name in two.
     const named: NamedReferenceOptions = { items, referenced };
 
-    const rehypePlugins: Options['rehypePlugins'] =
-        items.length === 0 ? (fade ? FADE_PLUGINS : NO_PLUGINS) : [[rehypeNamedReferences, named], ...(fade ? FADE_PLUGINS : [])];
+    const rehypePlugins: Options['rehypePlugins'] = spelled
+        ? [[rehypeNamedReferences, named], ...(fade ? FADE_PLUGINS : [])]
+        : fade
+          ? FADE_PLUGINS
+          : NO_PLUGINS;
 
     // A block that fades is one being written, which no other mount of the thread draws again.
-    const variant = fade ? null : items.length === 0 ? 'reply' : `reply\u0003${namesKey(items)}\u0003${(referenced ?? []).join('\u0002')}`;
+    const variant = fade ? null : spelled ? `reply\u0003${namesKey(items)}\u0003${(referenced ?? []).join('\u0002')}` : 'reply';
 
     return (
         // A context rather than a second set of components. A component that changed would mount the

@@ -5,8 +5,10 @@ import { createRoot, type Root } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import * as reactMarkdown from 'react-markdown';
 import { ChatHostProvider, type ChatHost, type ShellCodeBlockContext } from '../../host/host';
+import type { Referable } from '../../host/references';
 import type { Highlighter } from './highlighter';
 import { splitMarkdownBlocks } from './markdown-blocks';
+import { ReferenceLookupContext } from './reference-lookup';
 
 /* Every block that is parsed goes through react-markdown once, so its calls count the parses a render does. */
 let parses = 0;
@@ -190,6 +192,64 @@ describe('a fence the host draws', () => {
 
         expect(asked).toEqual([]);
         expect(html).toContain('chat-code');
+    });
+});
+
+const ROADMAP: Referable = { id: 'view-roadmap', name: 'Roadmap', kind: 'chat', group: 'views' };
+const BACKLOG: Referable = { id: 'view-backlog', name: 'Backlog', kind: 'chat', group: 'views' };
+
+/* A finished reply drawn under the names a `#` may stand for, with the parses it took. */
+function renderNamed(text: string, items: readonly Referable[]): { html: string; parses: number } {
+    const before = parses;
+
+    const html = renderToStaticMarkup(
+        <ChatHostProvider host={{}}>
+            <ReferenceLookupContext value={{ items, open: null }}>
+                <ReplyMarkdown text={text} streaming={false} />
+            </ReferenceLookupContext>
+        </ChatHostProvider>
+    );
+
+    return { html, parses: parses - before };
+}
+
+describe('a reply under the names a # may stand for', () => {
+    test('a block that spells no # is parsed once, whatever the names', () => {
+        const text = 'First paragraph.\n\nSecond paragraph.';
+        const first = renderNamed(text, [ROADMAP]);
+        const second = renderNamed(text, [ROADMAP, BACKLOG]);
+
+        expect([first.parses, second.parses]).toEqual([2, 0]);
+        expect(second.html).toBe(first.html);
+    });
+
+    test('a block that spells a name is parsed again once the names change, and draws what it names as a chip', () => {
+        const text = 'Plain.\n\nSee #Roadmap.';
+        const first = renderNamed(text, [ROADMAP]);
+        const moved = renderNamed(text, [{ ...ROADMAP, id: 'view-roadmap-moved' }]);
+
+        expect([first.parses, moved.parses]).toEqual([2, 1]);
+        expect(first.html).toContain('data-chip-value="view-roadmap"');
+        expect(moved.html).toContain('data-chip-value="view-roadmap-moved"');
+    });
+
+    test('a # written as its entity still names a view', () => {
+        expect(renderNamed('See &num;Roadmap.', [ROADMAP]).html).toContain('data-chip-value="view-roadmap"');
+    });
+
+    test('names that run to thousands of characters push no parsed block out', () => {
+        const items = Array.from({ length: 200 }, (_, index): Referable => ({
+            ...ROADMAP,
+            id: `view-${index}`,
+            name: `View ${index} ${'of a long name '.repeat(4)}`
+        }));
+        const texts = Array.from({ length: 60 }, (_, index) => `Step ${index} of #Roadmap.`);
+
+        for (const text of texts) {
+            renderNamed(text, [ROADMAP, ...items]);
+        }
+
+        expect(renderNamed(texts[0]!, [ROADMAP, ...items]).parses).toBe(0);
     });
 });
 
