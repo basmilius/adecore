@@ -80,6 +80,7 @@ export function ComposerPlusMenu({ writable, attachable, emptyDraft, sigils, onA
     const { t } = useTranslation('agent-chat');
     const prompts = useStash((state) => state.prompts);
     // A picked sigil puts the focus in the box, where its picker opens; the menu must not take it back to the +.
+    // The menu may ask `finalFocus` more than once while it closes, so the hand-off holds until it opens again.
     const handedOff = useRef(false);
 
     const pickSigil = (sigil: string): void => {
@@ -87,11 +88,12 @@ export function ComposerPlusMenu({ writable, attachable, emptyDraft, sigils, onA
         onSigil(sigil);
     };
 
-    const finalFocus = (): boolean => {
-        const back = !handedOff.current;
-        handedOff.current = false;
+    const finalFocus = (): boolean => !handedOff.current;
 
-        return back;
+    const onOpenChange = (open: boolean): void => {
+        if (open) {
+            handedOff.current = false;
+        }
     };
 
     const stashItem = (
@@ -110,7 +112,7 @@ export function ComposerPlusMenu({ writable, attachable, emptyDraft, sigils, onA
     ];
 
     return (
-        <Menu.Root>
+        <Menu.Root onOpenChange={onOpenChange}>
             <Tooltip label={t('composer.plus.label')} name>
                 {/* The composer's controls are round, from attach to send, so this one keeps its own shape instead of `.icon-btn`'s. */}
                 <Menu.Trigger
