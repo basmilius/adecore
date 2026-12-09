@@ -56,33 +56,31 @@ export function useQueueEdit({ chatId, draft: { latest, setDraft }, onStarted }:
 
         setStarting(true);
 
+        let uploads: ChatAttachmentUpload[];
+
         try {
-            let uploads: ChatAttachmentUpload[];
-
-            try {
-                uploads = await readFiles(message);
-            } catch (e) {
-                host.notify({ kind: 'error', title: t('composer.queue.editFailed'), description: errorMessage(e) });
-
-                return;
-            }
-
-            // Going from one queued message to another keeps what the composer held before the first.
-            setEditing({ messageId: message.id, before: editing?.before ?? latest.current });
-            setDraft({
-                text: message.text,
-                mentions: message.mentions ?? [],
-                skills: message.skills ?? [],
-                chats: message.chats ?? [],
-                attachments: uploads,
-                quote: '',
-                quoteSource: null,
-                references: message.references ?? []
-            });
-            onStarted();
-        } finally {
+            uploads = await readFiles(message);
+        } catch (e) {
             setStarting(false);
+            host.notify({ kind: 'error', title: t('composer.queue.editFailed'), description: errorMessage(e) });
+
+            return;
         }
+
+        // Going from one queued message to another keeps what the composer held before the first.
+        setEditing({ messageId: message.id, before: editing?.before ?? latest.current });
+        setDraft({
+            text: message.text,
+            mentions: message.mentions ?? [],
+            skills: message.skills ?? [],
+            chats: message.chats ?? [],
+            attachments: uploads,
+            quote: '',
+            quoteSource: null,
+            references: message.references ?? []
+        });
+        setStarting(false);
+        onStarted();
     };
 
     const cancel = (): boolean => {

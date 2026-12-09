@@ -32,6 +32,7 @@ import { EMPTY_DRAFT, readDraft, writeDraft } from '../drafts';
 import { readChatPreferences, rememberChatPreferences } from '../preferences';
 import { useStash, type StashedPrompt } from '../stash';
 import { Composer } from './Composer';
+import { ComposerInput } from './ComposerInput';
 
 const SCOPE_ID = 'composer-test';
 const CHAT = 'chat';
@@ -1862,4 +1863,217 @@ test('a retained composer restores its caret and undo history after Activity rev
         expect(undo(composer.view())).toBe(true);
     });
     expect(composer.text()).toBe('');
+});
+
+describe('render and compartment isolation', () => {
+    test('active-turn structural events do not re-render Composer while prompt history, continuable turn and compaction still work when needed', async () => {
+        const page = createPage();
+        cleanups.push(withEditorGlobals(page));
+
+        const scope = {
+            id: SCOPE_ID,
+            keyOf: (chatId: string) => `${SCOPE_ID}/${chatId}`,
+            owns: (key: string) => key.startsWith(`${SCOPE_ID}/`),
+            transport: {
+                status: 'open',
+                request: () => Promise.resolve({}),
+                on: () => () => {},
+                subscribeStatus: () => () => {}
+            },
+            chats: { listSkills: async () => [] }
+        } as unknown as ChatScope;
+
+        const actions = {
+            clear: async () => undefined,
+            stopTurn: async () => undefined,
+            unqueue: async () => undefined,
+            sendNow: async () => undefined,
+            compact: async () => undefined,
+            configure: async () => undefined,
+            continueOn: async () => undefined
+        } as unknown as ChatActions;
+
+        const activeInfo = infoOf({
+            status: 'running',
+            running: true,
+            activeTurnId: 'turn-2',
+            usage: { turns: 2, contextTokens: 150_000, contextWindow: 200_000, costUsd: 0, cacheExpiresAt: 1 } as ChatThreadInfo['usage']
+        });
+
+        useProvidersStore.getState().setProviders(SCOPE_ID, [providerOf({ compaction: 'prompt' })]);
+        useChats.getState().reset(scope.keyOf(CHAT), activeInfo, [
+            { id: 'user-1', kind: 'user', turnId: 'turn-1', createdAt: 1, text: 'First prompt' },
+            { id: 'turn-1', kind: 'turn', turnId: 'turn-1', createdAt: 1, endedAt: 10, state: 'done' },
+            { id: 'turn-2', kind: 'turn', turnId: 'turn-2', createdAt: 20, endedAt: null, state: 'running' }
+        ] as ChatThreadItem[]);
+
+        let renders = 0;
+
+        const host: Partial<ChatHost> = {
+            actions,
+            isApplePlatform: () => true,
+            useComposerStatus: () => {
+                renders += 1;
+
+                return [];
+            }
+        };
+
+        const root = createRoot(page.host);
+
+        const draw = async (info: ChatThreadInfo): Promise<void> =>
+            act(async () => {
+                root.render(
+                    <ChatHostProvider host={host}>
+                        <ChatScopeContext.Provider value={scope}>
+                            <Composer
+                                chatId={CHAT}
+                                info={info}
+                                focused={false}
+                                disabled={false}
+                                providerFixed={false}
+                                onSend={() => undefined}
+                                onRetarget={async () => undefined}
+                            />
+                        </ChatScopeContext.Provider>
+                    </ChatHostProvider>
+                );
+            });
+
+        cleanups.push(async () => {
+            await act(async () => root.unmount());
+            useChats.getState().forget(scope.keyOf(CHAT));
+            useProvidersStore.getState().forget(SCOPE_ID);
+            writeDraft(CHAT, EMPTY_DRAFT);
+        });
+
+        await draw(activeInfo);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        const afterMount = renders;
+
+        await act(async () => {
+            useChats.getState().apply(scope.keyOf(CHAT), {
+                type: 'item',
+                item: { id: 'assistant-1', kind: 'assistant', turnId: 'turn-2', createdAt: 21, text: '', streaming: true } as ChatThreadItem
+            });
+            useChats.getState().apply(scope.keyOf(CHAT), {
+                type: 'delta',
+                itemId: 'assistant-1',
+                text: 'Working on it'
+            });
+            useChats.getState().apply(scope.keyOf(CHAT), {
+                type: 'item',
+                item: { id: 'tool-1', kind: 'tool', turnId: 'turn-2', createdAt: 22, name: 'Read', state: 'running', input: {} } as ChatThreadItem
+            });
+            useChats.getState().apply(scope.keyOf(CHAT), {
+                type: 'item',
+                item: { id: 'tool-1', kind: 'tool', turnId: 'turn-2', createdAt: 22, name: 'Read', state: 'done', input: {} } as ChatThreadItem
+            });
+            useChats.getState().apply(scope.keyOf(CHAT), {
+                type: 'item',
+                item: { id: 'user-2', kind: 'user', turnId: 'turn-2', createdAt: 23, text: 'Latest prompt' } as ChatThreadItem
+            });
+        });
+
+        expect(renders).toBe(afterMount);
+
+        // Prompt history reads lazily on recall and sees the prompt added during the turn.
+        const content = page.host.querySelector('.cm-content')!;
+        const arrowUp = new page.window.Event('keydown', { bubbles: true, cancelable: true });
+        Object.assign(arrowUp, { key: 'ArrowUp', keyCode: 38 });
+        await act(async () => {
+            content.dispatchEvent(arrowUp);
+        });
+
+        const view = EditorView.findFromDOM(content as HTMLElement)!;
+        expect(view.state.doc.toString()).toBe('Latest prompt');
+
+        // Clearing the recalled prompt and transitioning to an idle aborted turn surfaces Continue and the compaction offer.
+        const escape = new page.window.Event('keydown', { bubbles: true, cancelable: true });
+        Object.assign(escape, { key: 'Escape', keyCode: 27 });
+        await act(async () => {
+            content.dispatchEvent(escape);
+        });
+
+        const idleInfo = infoOf({
+            status: 'idle',
+            running: false,
+            activeTurnId: null,
+            usage: { turns: 2, contextTokens: 150_000, contextWindow: 200_000, costUsd: 0, cacheExpiresAt: 1 } as ChatThreadInfo['usage']
+        });
+
+        await act(async () => {
+            useChats.getState().apply(scope.keyOf(CHAT), {
+                type: 'item',
+                item: { id: 'turn-2', kind: 'turn', turnId: 'turn-2', createdAt: 20, endedAt: 30, state: 'aborted' } as ChatThreadItem
+            });
+        });
+        await draw(idleInfo);
+
+        const buttons = [...page.host.querySelectorAll('button')].map((button) => button.textContent?.trim() ?? '');
+        expect(buttons).toContain('Continue');
+        expect(buttons).toContain('Compact');
+    });
+
+    test('ComposerInput only reconfigures the changed compartment when aria, placeholder or disabled changes', async () => {
+        const page = createPage();
+        cleanups.push(withEditorGlobals(page));
+
+        const batches: Array<Array<{ extension: unknown }>> = [];
+        const extensions = EditorView.updateListener.of((update) => {
+            for (const tr of update.transactions) {
+                if (tr.effects.length > 0) {
+                    batches.push(tr.effects.map((effect) => effect.value as { extension: unknown }));
+                }
+            }
+        });
+
+        const root = createRoot(page.host);
+        cleanups.push(async () => {
+            await act(async () => root.unmount());
+        });
+
+        const host: Partial<ChatHost> = { isApplePlatform: () => true };
+
+        const renderInput = async (props: { placeholder: string; disabled: boolean; aria: Record<string, string> }): Promise<void> =>
+            act(async () => {
+                root.render(
+                    <ChatHostProvider host={host}>
+                        <ComposerInput
+                            value=""
+                            placeholder={props.placeholder}
+                            disabled={props.disabled}
+                            tabbable
+                            extensions={extensions}
+                            aria={props.aria}
+                            onChange={() => undefined}
+                        />
+                    </ChatHostProvider>
+                );
+            });
+
+        const initialAria = { 'aria-label': 'Prompt', 'aria-activedescendant': 'opt-0' };
+        await renderInput({ placeholder: 'Type here', disabled: false, aria: initialAria });
+        batches.length = 0;
+
+        const nextAria = { 'aria-label': 'Prompt', 'aria-activedescendant': 'opt-1' };
+        await renderInput({ placeholder: 'Type here', disabled: false, aria: nextAria });
+        expect(batches).toHaveLength(1);
+        expect(batches[0]).toHaveLength(1);
+        expect(batches[0]?.some((entry) => entry?.extension === extensions)).toBe(false);
+        expect(page.host.querySelector('.cm-content')?.getAttribute('aria-activedescendant')).toBe('opt-1');
+
+        batches.length = 0;
+        await renderInput({ placeholder: 'Next hint', disabled: false, aria: nextAria });
+        expect(batches).toHaveLength(1);
+        expect(batches[0]).toHaveLength(1);
+        expect(batches[0]?.some((entry) => entry?.extension === extensions)).toBe(false);
+        expect(page.host.querySelector('.cm-placeholder')?.textContent).toBe('Next hint');
+
+        batches.length = 0;
+        await renderInput({ placeholder: 'Next hint', disabled: true, aria: nextAria });
+        expect(batches).toHaveLength(1);
+        expect(batches[0]).toHaveLength(1);
+        expect(batches[0]?.some((entry) => entry?.extension === extensions)).toBe(false);
+    });
 });

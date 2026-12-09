@@ -1,9 +1,10 @@
 import type { ChatAttachmentUpload } from '@adecore/agent-contracts';
 import { persistedJson } from '../persisted-json';
-import { chatStorageKey, chatStorageLegacyKeys, createChatStore } from '../storage';
+import { chatStorageAdapter, chatStorageKey, chatStorageLegacyKeys, createChatStore, onChatStorageConfiguration } from '../storage';
 import { checkAttachmentLimits, uploadBytes } from './attachments';
 
 const storageKey = (): string => chatStorageKey('drafts');
+const WRITE_DEBOUNCE_MS = 250;
 
 export interface ChatDraft {
     text: string;
@@ -44,6 +45,121 @@ const storage = persistedJson<Record<string, DraftRecord>>(
     () => chatStorageLegacyKeys('drafts')
 );
 
+let cache: Record<string, DraftRecord> | null = null;
+let cacheAdapter: ReturnType<typeof chatStorageAdapter> | undefined;
+let cacheKey: string | null = null;
+let dirty = false;
+const dirtyIds = new Set<string>();
+let flushTimer: ReturnType<typeof setTimeout> | null = null;
+let lifecycleWindow: (typeof globalThis & EventTarget) | null = null;
+
+function resetDraftCache(): void {
+    if (flushTimer !== null) {
+        clearTimeout(flushTimer);
+        flushTimer = null;
+    }
+
+    cache = null;
+    cacheAdapter = undefined;
+    cacheKey = null;
+    dirty = false;
+    dirtyIds.clear();
+}
+
+onChatStorageConfiguration(resetDraftCache);
+
+function bindLifecycleFlush(): void {
+    const target = typeof window === 'undefined' ? null : window;
+
+    if (target === null || target === lifecycleWindow) {
+        return;
+    }
+
+    lifecycleWindow?.removeEventListener('pagehide', flushDrafts);
+    lifecycleWindow?.removeEventListener('beforeunload', flushDrafts);
+    target.addEventListener('pagehide', flushDrafts);
+    target.addEventListener('beforeunload', flushDrafts);
+    lifecycleWindow = target;
+}
+
+function draftMap(): Record<string, DraftRecord> {
+    const adapter = chatStorageAdapter();
+    const key = storageKey();
+
+    if (cache === null || cacheAdapter !== adapter || cacheKey !== key) {
+        if (flushTimer !== null) {
+            clearTimeout(flushTimer);
+            flushTimer = null;
+        }
+
+        cache = { ...storage.read() };
+        cacheAdapter = adapter;
+        cacheKey = key;
+        dirty = false;
+        dirtyIds.clear();
+    }
+
+    return cache;
+}
+
+function scheduleFlush(): void {
+    bindLifecycleFlush();
+
+    if (flushTimer !== null) {
+        clearTimeout(flushTimer);
+    }
+
+    flushTimer = setTimeout(() => {
+        flushTimer = null;
+        flushDrafts();
+    }, WRITE_DEBOUNCE_MS);
+}
+
+/* Writes any pending in-memory draft changes to storage immediately. */
+export function flushDrafts(): void {
+    if (flushTimer !== null) {
+        clearTimeout(flushTimer);
+        flushTimer = null;
+    }
+
+    if (!dirty || cache === null) {
+        return;
+    }
+
+    dirty = false;
+
+    if (!chatStorageAdapter()) {
+        dirtyIds.clear();
+
+        return;
+    }
+
+    if (storage.write(cache)) {
+        dirtyIds.clear();
+
+        return;
+    }
+
+    // A file can outgrow the storage quota; the text is the part worth keeping then.
+    let stripped = false;
+
+    for (const id of dirtyIds) {
+        const record = cache[id];
+
+        if (record?.attachments && record.attachments.length > 0) {
+            const { attachments: _attachments, ...withoutFiles } = record;
+            cache[id] = withoutFiles;
+            stripped = true;
+        }
+    }
+
+    dirtyIds.clear();
+
+    if (stripped) {
+        storage.write(cache);
+    }
+}
+
 export function isEmptyDraft(draft: ChatDraft): boolean {
     return draft.text.trim() === '' && draft.attachments.length === 0 && draft.quote === '';
 }
@@ -54,7 +170,7 @@ export function isEmptyDraft(draft: ChatDraft): boolean {
  */
 export const useDrafts = createChatStore<{ ids: string[] }>(
     () => ({ ids: [] }),
-    (store) => store.setState({ ids: Object.keys(storage.read()) })
+    (store) => store.setState({ ids: Object.keys(draftMap()) })
 );
 
 function trackDraft(chatId: string, held: boolean): void {
@@ -69,7 +185,7 @@ function trackDraft(chatId: string, held: boolean): void {
 
 /* An unsent prompt per chat node, kept across reloads so a half-written message is never lost. */
 export function readDraft(chatId: string): ChatDraft {
-    const record = storage.read()[chatId];
+    const record = draftMap()[chatId];
 
     return record
         ? {
@@ -87,25 +203,26 @@ export function readDraft(chatId: string): ChatDraft {
 }
 
 export function writeDraft(chatId: string, draft: ChatDraft): void {
-    const drafts = storage.read();
+    const drafts = draftMap();
     trackDraft(chatId, !isEmptyDraft(draft));
 
     if (isEmptyDraft(draft)) {
+        const existed = chatId in drafts;
         delete drafts[chatId];
-        storage.write(drafts);
+        dirtyIds.delete(chatId);
+
+        if (existed) {
+            dirty = true;
+            flushDrafts();
+        }
 
         return;
     }
 
     drafts[chatId] = recordOf(draft, true);
-
-    if (storage.write(drafts)) {
-        return;
-    }
-
-    // A file can outgrow the storage quota; the text is the part worth keeping then.
-    drafts[chatId] = recordOf(draft, false);
-    storage.write(drafts);
+    dirty = true;
+    dirtyIds.add(chatId);
+    scheduleFlush();
 }
 
 function recordOf(draft: ChatDraft, withFiles: boolean): DraftRecord {

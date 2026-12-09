@@ -56,60 +56,61 @@ export function useTakeBack({ chatId, draft: { latest, setDraft }, setNotice, on
 
         setTakingBack(message.id);
 
+        let uploads: ChatAttachmentUpload[];
+
         try {
-            let uploads: ChatAttachmentUpload[];
-
-            try {
-                uploads = await readFiles(message);
-            } catch (e) {
-                failed(e);
-
-                return;
-            }
-
-            const taken: Omit<ChatDraft, 'quote' | 'quoteSource'> = {
-                text: message.text,
-                mentions: message.mentions ?? [],
-                skills: message.skills ?? [],
-                chats: message.chats ?? [],
-                attachments: uploads,
-                references: message.references ?? []
-            };
-
-            // A file that would not fit is refused here, while the message still holds it on the machine.
-            const wouldReject = takeBackIntoDraft(latest.current, taken).rejected[0];
-
-            if (wouldReject) {
-                setNotice(t('composer.notice.queuedDoesNotFit', { name: wouldReject.name || t('composer.notice.thatFile'), reason: wouldReject.reason }));
-
-                return;
-            }
-
-            try {
-                await actions.unqueue(chatId, message.id);
-            } catch (e) {
-                if (errorCode(e) === 'request-not-found') {
-                    host.notify({ kind: 'error', title: t('composer.queue.alreadySent') });
-                } else {
-                    failed(e);
-                }
-
-                return;
-            }
-
-            // An image that finished reading meanwhile may not have reached `latest` yet, so the merge reads the draft React holds.
-            setDraft((current) => takeBackIntoDraft(current, taken).draft);
-
-            const rejected = takeBackIntoDraft(latest.current, taken).rejected[0];
-
-            if (rejected) {
-                setNotice(t('composer.notice.rejected', { name: rejected.name, reason: rejected.reason }));
-            }
-
-            onTaken();
-        } finally {
+            uploads = await readFiles(message);
+        } catch (e) {
             setTakingBack(null);
+            failed(e);
+
+            return;
         }
+
+        const taken: Omit<ChatDraft, 'quote' | 'quoteSource'> = {
+            text: message.text,
+            mentions: message.mentions ?? [],
+            skills: message.skills ?? [],
+            chats: message.chats ?? [],
+            attachments: uploads,
+            references: message.references ?? []
+        };
+
+        // A file that would not fit is refused here, while the message still holds it on the machine.
+        const wouldReject = takeBackIntoDraft(latest.current, taken).rejected[0];
+
+        if (wouldReject) {
+            setTakingBack(null);
+            setNotice(t('composer.notice.queuedDoesNotFit', { name: wouldReject.name || t('composer.notice.thatFile'), reason: wouldReject.reason }));
+
+            return;
+        }
+
+        try {
+            await actions.unqueue(chatId, message.id);
+        } catch (e) {
+            setTakingBack(null);
+
+            if (errorCode(e) === 'request-not-found') {
+                host.notify({ kind: 'error', title: t('composer.queue.alreadySent') });
+            } else {
+                failed(e);
+            }
+
+            return;
+        }
+
+        // An image that finished reading meanwhile may not have reached `latest` yet, so the merge reads the draft React holds.
+        setDraft((current) => takeBackIntoDraft(current, taken).draft);
+
+        const rejected = takeBackIntoDraft(latest.current, taken).rejected[0];
+
+        if (rejected) {
+            setNotice(t('composer.notice.rejected', { name: rejected.name, reason: rejected.reason }));
+        }
+
+        setTakingBack(null);
+        onTaken();
     };
 
     return { takingBack, takeBack };

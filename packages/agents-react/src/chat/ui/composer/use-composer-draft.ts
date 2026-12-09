@@ -1,5 +1,5 @@
 import { useContext, useEffect, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react';
-import { EMPTY_DRAFT, joinDraftText, readDraft, takeDraftOffers, writeDraft, type ChatDraft } from '../../drafts';
+import { EMPTY_DRAFT, flushDrafts, joinDraftText, readDraft, takeDraftOffers, writeDraft, type ChatDraft } from '../../drafts';
 import type { ComposerInputHandle } from '../ComposerInput';
 import { QuoteTakerContext } from '../quote-selection';
 
@@ -19,12 +19,22 @@ export interface ComposerDraft {
 export function useComposerDraft(chatId: string, inputRef: RefObject<ComposerInputHandle | null>): ComposerDraft {
     const [draft, setDraft] = useState<ChatDraft>(() => readDraft(chatId));
     const latest = useRef(draft);
+    const mounted = useRef(false);
     const registerQuoteTaker = useContext(QuoteTakerContext);
 
     useEffect(() => {
         latest.current = draft;
+
+        if (!mounted.current) {
+            mounted.current = true;
+
+            return;
+        }
+
         writeDraft(chatId, draft);
     }, [chatId, draft]);
+
+    useEffect(() => () => flushDrafts(), [chatId]);
 
     useEffect(
         () =>
@@ -44,12 +54,15 @@ export function useComposerDraft(chatId: string, inputRef: RefObject<ComposerInp
         [registerQuoteTaker, inputRef]
     );
 
-    const setText = (next: string, mentions = draft.mentions, chosen = draft.skills): void => {
-        setDraft((current) => ({ ...current, text: next, mentions, skills: chosen }));
+    const setText = (next: string, mentions?: string[], chosen?: string[]): void => {
+        const nextMentions = mentions ?? draft.mentions;
+        const nextSkills = chosen ?? draft.skills;
+        setDraft((current) => ({ ...current, text: next, mentions: nextMentions, skills: nextSkills }));
     };
 
     const clear = (): void => {
         setDraft(EMPTY_DRAFT);
+        writeDraft(chatId, EMPTY_DRAFT);
     };
 
     const removeQuote = (): void => {

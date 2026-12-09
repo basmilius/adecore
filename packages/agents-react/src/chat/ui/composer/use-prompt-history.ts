@@ -1,8 +1,34 @@
 import { useState } from 'react';
-import { useChatRow } from '../../../state/chats';
+import { useChatScope } from '../../../scope';
+import { useChats, type ChatState } from '../../../state/chats';
 
 // How many sent prompts the arrow keys walk back through, per chat.
 const PROMPT_HISTORY = 50;
+
+interface SentPrompt {
+    text: string;
+    mentions: string[];
+}
+
+interface RecalledPrompt {
+    index: number;
+    text: string;
+}
+
+function promptHistoryOf(row: ChatState | undefined): SentPrompt[] {
+    const prompts: SentPrompt[] = [];
+
+    for (const id of row?.order ?? []) {
+        const item = row?.structure[id];
+
+        if (item?.kind === 'user') {
+            prompts.push({ text: item.text, mentions: item.mentions ?? [] });
+        }
+    }
+
+    // Walking back further than this is faster with the timeline than with the arrow key.
+    return prompts.slice(-PROMPT_HISTORY);
+}
 
 export interface PromptHistory {
     /* Whether a prompt was recalled and the box still holds it unedited. */
@@ -19,32 +45,21 @@ export interface PromptHistory {
 
 /* The prompts sent in this chat, for the arrow keys to put back in an empty box. */
 export function usePromptHistory(chatId: string, setText: (next: string, mentions?: string[], skills?: string[]) => void): PromptHistory {
-    const order = useChatRow(chatId, (row) => row?.order);
-    const items = useChatRow(chatId, (row) => row?.structure);
-    const [index, setIndex] = useState<number | null>(null);
-
-    const prompts: Array<{ text: string; mentions: string[] }> = [];
-
-    for (const id of order ?? []) {
-        const item = items?.[id];
-
-        if (item?.kind === 'user') {
-            prompts.push({ text: item.text, mentions: item.mentions ?? [] });
-        }
-    }
-
-    // Walking back further than this is faster with the timeline than with the arrow key.
-    const history = prompts.slice(-PROMPT_HISTORY);
+    const { keyOf } = useChatScope();
+    const [recalledState, setRecalledState] = useState<RecalledPrompt | null>(null);
 
     const recall = (direction: -1 | 1): boolean => {
+        const history = promptHistoryOf(useChats.getState().byKey[keyOf(chatId)]);
+
         if (history.length === 0) {
             return false;
         }
 
-        const next = index === null ? (direction === -1 ? history.length - 1 : null) : index + direction;
+        const current = recalledState?.index ?? null;
+        const next = current === null ? (direction === -1 ? history.length - 1 : null) : current + direction;
 
         if (next === null || next >= history.length) {
-            setIndex(null);
+            setRecalledState(null);
             setText('', [], []);
 
             return true;
@@ -54,31 +69,32 @@ export function usePromptHistory(chatId: string, setText: (next: string, mention
             return true;
         }
 
-        setIndex(next);
-        setText(history[next]!.text, history[next]!.mentions);
+        const entry = history[next]!;
+        setRecalledState({ index: next, text: entry.text });
+        setText(entry.text, entry.mentions);
 
         return true;
     };
 
     const leave = (): boolean => {
-        if (index === null) {
+        if (recalledState === null) {
             return false;
         }
 
-        setIndex(null);
+        setRecalledState(null);
         setText('', [], []);
 
         return true;
     };
 
     return {
-        recalled: (text) => index !== null && text === history[index]?.text,
+        recalled: (text) => recalledState !== null && text === recalledState.text,
         recall,
-        forget: () => setIndex(null),
+        forget: () => setRecalledState(null),
         leave,
         edited: (text) => {
-            if (index !== null && text !== history[index]?.text) {
-                setIndex(null);
+            if (recalledState !== null && text !== recalledState.text) {
+                setRecalledState(null);
             }
         }
     };

@@ -175,15 +175,28 @@ export function ComposerInput({
 
     useLayoutEffect(() => {
         viewRef.current?.dispatch({
-            effects: [
-                // Spellcheck stays on, as it was on the textarea this editor replaced.
-                compartments.attributes.reconfigure(EditorView.contentAttributes.of({ ...aria, spellcheck: 'true', tabindex: tabbable ? '0' : '-1' })),
-                compartments.editable.reconfigure([EditorView.editable.of(!disabled), EditorState.readOnly.of(disabled)]),
-                compartments.placeholder.reconfigure(placeholderText(placeholder)),
-                compartments.extensions.reconfigure(extensions)
-            ]
+            // Spellcheck stays on, as it was on the textarea this editor replaced.
+            effects: compartments.attributes.reconfigure(EditorView.contentAttributes.of({ ...aria, spellcheck: 'true', tabindex: tabbable ? '0' : '-1' }))
         });
-    }, [compartments, tabbable, disabled, placeholder, extensions, aria]);
+    }, [compartments, tabbable, aria]);
+
+    useLayoutEffect(() => {
+        viewRef.current?.dispatch({
+            effects: compartments.editable.reconfigure([EditorView.editable.of(!disabled), EditorState.readOnly.of(disabled)])
+        });
+    }, [compartments, disabled]);
+
+    useLayoutEffect(() => {
+        viewRef.current?.dispatch({
+            effects: compartments.placeholder.reconfigure(placeholderText(placeholder))
+        });
+    }, [compartments, placeholder]);
+
+    useLayoutEffect(() => {
+        viewRef.current?.dispatch({
+            effects: compartments.extensions.reconfigure(extensions)
+        });
+    }, [compartments, extensions]);
 
     useLayoutEffect(() => {
         const view = viewRef.current;

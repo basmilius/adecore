@@ -66,8 +66,10 @@ export function PromptEditor({
         onChange(next);
     };
 
-    const setText = (next: string, mentions = value.mentions, chosen = value.skills): void => {
-        setDraft((current) => ({ ...current, text: next, mentions, skills: chosen }));
+    const setText = (next: string, mentions?: string[], chosen?: string[]): void => {
+        const nextMentions = mentions ?? value.mentions;
+        const nextSkills = chosen ?? value.skills;
+        setDraft((current) => ({ ...current, text: next, mentions: nextMentions, skills: nextSkills }));
     };
 
     const menus = usePromptMenus({
