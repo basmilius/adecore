@@ -198,4 +198,112 @@ describe('a scroll area in a window', () => {
         expect(scrolls).toHaveLength(1);
         expect(scrolls[0]!.top).toBe(360);
     });
+
+    test('skips redundant attribute and style writes when layout and scroll position are unchanged', async () => {
+        const { viewport, vertical, horizontal, thumb, scrollTo } = await mount('both', {
+            clientWidth: 200,
+            clientHeight: 400,
+            scrollWidth: 800,
+            scrollHeight: 1600
+        });
+        const horizontalThumb = horizontal!.firstElementChild as HTMLElement;
+
+        const writes: string[] = [];
+        const spyToggle = (element: HTMLElement, label: string): void => {
+            const original = element.toggleAttribute.bind(element);
+
+            element.toggleAttribute = (name: string, force?: boolean) => {
+                writes.push(`${label}:attr:${name}`);
+
+                return original(name, force);
+            };
+        };
+
+        const spyStyle = (element: HTMLElement, label: string): void => {
+            const target = element.style;
+            const proxy = new Proxy(target, {
+                set: (obj, property, value) => {
+                    if (typeof property === 'string') {
+                        writes.push(`${label}:style:${property}=${String(value)}`);
+                    }
+
+                    return Reflect.set(obj, property, value);
+                }
+            });
+
+            Object.defineProperty(element, 'style', { configurable: true, value: proxy });
+        };
+
+        spyToggle(viewport, 'viewport');
+        spyToggle(vertical, 'vertical');
+        spyToggle(horizontal!, 'horizontal');
+        spyStyle(thumb, 'vthumb');
+        spyStyle(horizontalThumb, 'hthumb');
+
+        // Same scroll position and size: no DOM writes at all.
+        scrollTo(0);
+        expect(writes).toEqual([]);
+
+        // Scrolling vertically updates only the vertical thumb translation, leaving attributes and size alone.
+        scrollTo(600);
+        expect(writes).toEqual(['vthumb:style:translate=0 150px']);
+
+        // Repeating the same scroll position writes nothing again.
+        writes.length = 0;
+        scrollTo(600);
+        expect(writes).toEqual([]);
+    });
+
+    test('reads all viewport and track metrics before writing thumb styles when both bars scroll', async () => {
+        const { viewport, vertical, horizontal, thumb } = await mount('both', {
+            clientWidth: 200,
+            clientHeight: 400,
+            scrollWidth: 800,
+            scrollHeight: 1600
+        });
+        const horizontalThumb = horizontal!.firstElementChild as HTMLElement;
+
+        const order: ('read' | 'write')[] = [];
+        const trackRead = (element: HTMLElement, property: string, value: number): void => {
+            Object.defineProperty(element, property, {
+                configurable: true,
+                get: () => {
+                    order.push('read');
+
+                    return value;
+                }
+            });
+        };
+
+        const trackWrite = (element: HTMLElement): void => {
+            const target = element.style;
+            const proxy = new Proxy(target, {
+                set: (obj, property, value) => {
+                    order.push('write');
+
+                    return Reflect.set(obj, property, value);
+                }
+            });
+
+            Object.defineProperty(element, 'style', { configurable: true, value: proxy });
+        };
+
+        viewport.scrollTop = 600;
+        viewport.scrollLeft = 300;
+        trackRead(viewport, 'clientHeight', 400);
+        trackRead(viewport, 'scrollHeight', 1600);
+        trackRead(viewport, 'clientWidth', 200);
+        trackRead(viewport, 'scrollWidth', 800);
+        trackRead(vertical, 'clientHeight', 400);
+        trackRead(horizontal!, 'clientWidth', 200);
+        trackWrite(thumb);
+        trackWrite(horizontalThumb);
+
+        viewport.dispatchEvent(new Event('scroll'));
+
+        const firstWrite = order.indexOf('write');
+        const lastRead = order.lastIndexOf('read');
+        expect(firstWrite).toBeGreaterThan(0);
+        expect(lastRead).toBeLessThan(firstWrite);
+    });
 });

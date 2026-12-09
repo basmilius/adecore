@@ -125,7 +125,7 @@ export function SlidingColumn({
                         <ColumnResizeHandle
                             from={side}
                             className="sliding-column-resize"
-                            style={spacing > 0 ? { [left ? 'right' : 'left']: -spacing, width: spacing } : undefined}
+                            style={spacing > 0 ? (left ? { right: -spacing, width: spacing } : { left: -spacing, width: spacing }) : undefined}
                             onPointerDown={startResize}
                         />
                     )}

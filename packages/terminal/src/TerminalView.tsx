@@ -1,7 +1,7 @@
 import { FitAddon } from '@xterm/addon-fit';
 import { Terminal } from '@xterm/xterm';
 import clsx from 'clsx';
-import { useEffect, useImperativeHandle, useRef, type Ref } from 'react';
+import { useEffect, useImperativeHandle, useRef, type Ref, type RefObject } from 'react';
 import { bindTerminalLinks, type TerminalLinkBounds } from './links.ts';
 import { readTerminalFont, readTerminalTheme } from './theme.ts';
 import { webglBudget } from './webgl-budget.ts';
@@ -74,6 +74,73 @@ interface Live {
 
 let terminals = 0;
 
+function nextTerminalId(): string {
+    terminals += 1;
+
+    return `terminal-${terminals}`;
+}
+
+function createTerminalHandle(live: RefObject<Live | null>): TerminalViewHandle {
+    return {
+        get terminal() {
+            return live.current?.term ?? null;
+        },
+        write: (data, done) => {
+            const current = live.current;
+
+            if (!current) {
+                return;
+            }
+
+            current.term.write(data, done);
+
+            if (current.webgl) {
+                // A terminal that is being written to outranks an idle one when contexts are scarce.
+                webglBudget.touch(current.id);
+            }
+        },
+        // Through the parser (RIS), since `Terminal.reset()` runs at once and output still queued would land on the fresh screen.
+        reset: () => live.current?.term.write('\x1bc'),
+        focus: () => {
+            const current = live.current;
+            current?.term.focus();
+
+            if (current?.webgl) {
+                webglBudget.focus(current.id);
+            }
+        },
+        blur: () => {
+            const current = live.current;
+            current?.term.blur();
+
+            if (current?.webgl) {
+                webglBudget.blur(current.id);
+            }
+        },
+        paste: (text) => live.current?.term.paste(text),
+        selectAll: () => live.current?.term.selectAll(),
+        selection: () => live.current?.term.getSelection() ?? '',
+        size: () => ({ cols: live.current?.term.cols ?? 80, rows: live.current?.term.rows ?? 24 }),
+        visibleText: () => {
+            const term = live.current?.term;
+
+            if (!term) {
+                return '';
+            }
+
+            const buffer = term.buffer.active;
+            const lines: string[] = [];
+
+            for (let row = 0; row < term.rows; row++) {
+                lines.push(buffer.getLine(buffer.viewportY + row)?.translateToString(true) ?? '');
+            }
+
+            return lines.join('\n').replace(/\s+$/, '');
+        },
+        followGrid: (size) => live.current?.followGrid(size)
+    };
+}
+
 /* A terminal on xterm.js that fits its container and follows the theme. The app feeds it through the handle. */
 export function TerminalView({
     ref,
@@ -99,68 +166,7 @@ export function TerminalView({
         latest.current = { onData, onResize, onOpenLink, onLinkHover, fontSize, lineHeight, scaledByAncestor };
     });
 
-    useImperativeHandle(
-        ref,
-        () => ({
-            get terminal() {
-                return live.current?.term ?? null;
-            },
-            write: (data, done) => {
-                const current = live.current;
-
-                if (!current) {
-                    return;
-                }
-
-                current.term.write(data, done);
-
-                if (current.webgl) {
-                    // A terminal that is being written to outranks an idle one when contexts are scarce.
-                    webglBudget.touch(current.id);
-                }
-            },
-            // Through the parser (RIS), since `Terminal.reset()` runs at once and output still queued would land on the fresh screen.
-            reset: () => live.current?.term.write('\x1bc'),
-            focus: () => {
-                const current = live.current;
-                current?.term.focus();
-
-                if (current?.webgl) {
-                    webglBudget.focus(current.id);
-                }
-            },
-            blur: () => {
-                const current = live.current;
-                current?.term.blur();
-
-                if (current?.webgl) {
-                    webglBudget.blur(current.id);
-                }
-            },
-            paste: (text) => live.current?.term.paste(text),
-            selectAll: () => live.current?.term.selectAll(),
-            selection: () => live.current?.term.getSelection() ?? '',
-            size: () => ({ cols: live.current?.term.cols ?? 80, rows: live.current?.term.rows ?? 24 }),
-            visibleText: () => {
-                const term = live.current?.term;
-
-                if (!term) {
-                    return '';
-                }
-
-                const buffer = term.buffer.active;
-                const lines: string[] = [];
-
-                for (let row = 0; row < term.rows; row++) {
-                    lines.push(buffer.getLine(buffer.viewportY + row)?.translateToString(true) ?? '');
-                }
-
-                return lines.join('\n').replace(/\s+$/, '');
-            },
-            followGrid: (size) => live.current?.followGrid(size)
-        }),
-        []
-    );
+    useImperativeHandle(ref, () => createTerminalHandle(live), []);
 
     useEffect(() => {
         const host = hostRef.current;
@@ -170,10 +176,12 @@ export function TerminalView({
         }
 
         const initial = latest.current;
+        const initialTheme = readTerminalTheme();
+        const initialFont = readTerminalFont();
 
         const term = new Terminal({
-            theme: readTerminalTheme(),
-            fontFamily: readTerminalFont(),
+            theme: initialTheme,
+            fontFamily: initialFont,
             fontSize: initial.fontSize,
             lineHeight: initial.lineHeight,
             cursorBlink: true,
@@ -217,26 +225,49 @@ export function TerminalView({
             drawShared();
         };
 
-        let theme = JSON.stringify(term.options.theme);
+        let theme = JSON.stringify(initialTheme);
+        let fontFamily = initialFont;
+        let currentFontSize = initial.fontSize;
+        let currentLineHeight = initial.lineHeight;
 
         const restyle = (size: number, height: number): void => {
-            const next = readTerminalTheme();
-            const nextKey = JSON.stringify(next);
+            const nextTheme = readTerminalTheme();
+            const nextThemeKey = JSON.stringify(nextTheme);
+            const nextFont = readTerminalFont();
+            let changed = false;
 
             // A fresh theme object repaints every cell, so only a different one is handed over.
-            if (nextKey !== theme) {
-                theme = nextKey;
-                term.options.theme = next;
+            if (nextThemeKey !== theme) {
+                theme = nextThemeKey;
+                term.options.theme = nextTheme;
+                changed = true;
             }
 
-            term.options.fontFamily = readTerminalFont();
-            term.options.fontSize = size;
-            term.options.lineHeight = height;
-            // A new glyph size changes how many cells fit; the resize observer only hears the host.
-            refit();
+            if (nextFont !== fontFamily) {
+                fontFamily = nextFont;
+                term.options.fontFamily = nextFont;
+                changed = true;
+            }
+
+            if (size !== currentFontSize) {
+                currentFontSize = size;
+                term.options.fontSize = size;
+                changed = true;
+            }
+
+            if (height !== currentLineHeight) {
+                currentLineHeight = height;
+                term.options.lineHeight = height;
+                changed = true;
+            }
+
+            if (changed) {
+                // A new glyph size changes how many cells fit; the resize observer only hears the host.
+                refit();
+            }
         };
 
-        const id = `terminal-${++terminals}`;
+        const id = nextTerminalId();
         let releaseWebgl: (() => void) | null = null;
 
         const current: Live = {

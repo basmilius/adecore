@@ -88,10 +88,16 @@ export function CommandPaletteRoot<ItemValue>({
 
         try {
             row.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, movementX: 1 }));
-        } finally {
+        } catch (e) {
             if (!highlightItemOnHover) {
                 flushSync(() => setFocusHighlight(false));
             }
+
+            throw e;
+        }
+
+        if (!highlightItemOnHover) {
+            flushSync(() => setFocusHighlight(false));
         }
     };
 
