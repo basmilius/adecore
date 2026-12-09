@@ -3,7 +3,7 @@ import type { ThreadCard } from '../../host/host';
 import type { TimelineRow } from '../../host/timeline-row';
 
 /* A row that belongs to a moment rather than to an item of the thread: an app's card, or a visual an agent published. */
-interface TimedRow {
+export interface TimedRow {
     /* In milliseconds on the clock of a chat item's `createdAt`. */
     at: number;
     row: TimelineRow;
@@ -42,9 +42,40 @@ function rowTime(row: TimelineRow): number | null {
     }
 }
 
+const cachedCardRows = new WeakMap<ThreadCard, TimedRow>();
+const cachedVisualRows = new WeakMap<ChatVisual, TimedRow>();
+
+function cardRowOf(card: ThreadCard): TimedRow {
+    const id = `app-card-${card.id}`;
+    const cached = cachedCardRows.get(card);
+
+    if (cached !== undefined && cached.at === card.at && cached.row.id === id) {
+        return cached;
+    }
+
+    const entry: TimedRow = { at: card.at, row: { kind: 'app-card', id, card } };
+    cachedCardRows.set(card, entry);
+
+    return entry;
+}
+
+function visualRowOf(visual: ChatVisual): TimedRow {
+    const id = `visual-${visual.id}`;
+    const cached = cachedVisualRows.get(visual);
+
+    if (cached !== undefined && cached.at === visual.at && cached.row.id === id) {
+        return cached;
+    }
+
+    const entry: TimedRow = { at: visual.at, row: { kind: 'visual', id, visual } };
+    cachedVisualRows.set(visual, entry);
+
+    return entry;
+}
+
 /* Prefixed, so a card never shares a key with a row of the chat's own. */
 export function cardRows(cards: readonly ThreadCard[]): TimedRow[] {
-    return cards.map((card) => ({ at: card.at, row: { kind: 'app-card', id: `app-card-${card.id}`, card } }));
+    return cards.map(cardRowOf);
 }
 
 /*
@@ -53,9 +84,7 @@ export function cardRows(cards: readonly ThreadCard[]): TimedRow[] {
  * page and waits for it, rather than stacking up at the top of the thread.
  */
 function visualRows(visuals: readonly ChatVisual[], heldFrom: number | null = null): TimedRow[] {
-    return visuals
-        .filter((visual) => heldFrom === null || visual.at >= heldFrom)
-        .map((visual) => ({ at: visual.at, row: { kind: 'visual', id: `visual-${visual.id}`, visual } }));
+    return visuals.filter((visual) => heldFrom === null || visual.at >= heldFrom).map(visualRowOf);
 }
 
 /*
@@ -98,4 +127,46 @@ export function withTimedRows(rows: TimelineRow[], timed: readonly TimedRow[]): 
  */
 export function timedRowsOf(cards: readonly ThreadCard[], visuals: readonly ChatVisual[] | null, heldFrom: number | null = null): TimedRow[] {
     return [...(visuals === null ? [] : visualRows(visuals, heldFrom)), ...cardRows(cards)];
+}
+
+/*
+ * Keeps each timed row's object identity across updates when its underlying row matches what was
+ * handed out last (also when a host recreates card objects with the same fields), and returns the
+ * previous array when nothing changed.
+ */
+export function createTimedRowKeeper(keepRows: (rows: TimelineRow[]) => TimelineRow[]): (timed: TimedRow[]) => TimedRow[] {
+    let previous: TimedRow[] = [];
+
+    return (timed) => {
+        if (timed.length === 0) {
+            if (previous.length > 0) {
+                previous = [];
+            }
+
+            return previous;
+        }
+
+        const keptRows = keepRows(timed.map((entry) => entry.row));
+        let changed = previous.length !== timed.length;
+
+        const next = timed.map((entry, index) => {
+            const row = keptRows[index]!;
+            const prior = previous[index];
+            const item = prior !== undefined && prior.at === entry.at && prior.row === row ? prior : entry.row === row ? entry : { at: entry.at, row };
+
+            if (item !== prior) {
+                changed = true;
+            }
+
+            return item;
+        });
+
+        if (!changed) {
+            return previous;
+        }
+
+        previous = next;
+
+        return next;
+    };
 }

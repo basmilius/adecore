@@ -1,11 +1,25 @@
+import { createContext, useContext, useState, useSyncExternalStore, type RefObject } from 'react';
 import type { ChatThreadItem } from '../../chat-sink';
-import { useChatHost } from '../../host/host';
+import { useChatHost, type HostSkill } from '../../host/host';
 import { useHostReferables, useHostSkills } from '../../host/host-hooks';
-import { useChatScope } from '../../scope';
-import { useChatRow } from '../../state/chats';
+import type { Referable, ReferenceStep } from '../../host/references';
+import { ChatScopeContext, useChatScope } from '../../scope';
+import { useChats } from '../../state/chats';
 import type { ReferenceLookup } from './reference-lookup';
 
 const referencedOf = new WeakMap<Record<string, ChatThreadItem>, string>();
+const NOOP_SUBSCRIBE = () => () => {};
+const EMPTY_KEY = (): string => '';
+
+export interface ProvidedReferenceLookup {
+    readonly scopeId: string;
+    readonly chatId: string;
+    readonly lookup: ReferenceLookup;
+    readonly current: RefObject<ReferenceLookup>;
+}
+
+/* Lifted once per thread, so rows inside a timeline share one lookup and one set of store reads. */
+export const ThreadReferenceContext = createContext<ProvidedReferenceLookup | null>(null);
 
 /*
  * The ids a person pointed at with `#` in a thread, one per line. A string, so the selector that reads
@@ -39,6 +53,160 @@ function threadReferencedKey(structure: Record<string, ChatThreadItem> | undefin
     return key;
 }
 
+function sameSteps(left: readonly ReferenceStep[] | undefined, right: readonly ReferenceStep[] | undefined): boolean {
+    if (left === right) {
+        return true;
+    }
+
+    if (left === undefined || right === undefined || left.length !== right.length) {
+        return false;
+    }
+
+    for (let i = 0; i < left.length; i++) {
+        const a = left[i]!;
+        const b = right[i]!;
+
+        if (a !== b && (a.id !== b.id || a.name !== b.name || a.kind !== b.kind)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+function sameReferables(left: readonly Referable[], right: readonly Referable[]): boolean {
+    if (left === right) {
+        return true;
+    }
+
+    if (left.length !== right.length) {
+        return false;
+    }
+
+    for (let i = 0; i < left.length; i++) {
+        const a = left[i]!;
+        const b = right[i]!;
+
+        if (a === b) {
+            continue;
+        }
+
+        if (
+            a.id !== b.id ||
+            a.name !== b.name ||
+            a.kind !== b.kind ||
+            a.detail !== b.detail ||
+            a.group !== b.group ||
+            a.read !== b.read ||
+            a.section?.id !== b.section?.id ||
+            a.section?.name !== b.section?.name ||
+            a.section?.current !== b.section?.current ||
+            !sameSteps(a.trail, b.trail)
+        ) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+function sameSkills(left: readonly HostSkill[] | undefined, right: readonly HostSkill[] | undefined): boolean {
+    if (left === right) {
+        return true;
+    }
+
+    if (left === undefined || right === undefined || left.length !== right.length) {
+        return false;
+    }
+
+    for (let i = 0; i < left.length; i++) {
+        if (left[i] !== right[i]) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+function buildLookup(
+    scopeId: string,
+    items: ReferenceLookup['items'],
+    openReference: ((scopeId: string, id: string) => void) | null | undefined,
+    outsideReference: ((scopeId: string, id: string) => ReturnType<NonNullable<ReferenceLookup['outside']>>) | undefined,
+    key: string,
+    skills: ReferenceLookup['skills']
+): ReferenceLookup {
+    return {
+        items,
+        open: openReference ? (id: string) => openReference(scopeId, id) : null,
+        ...(outsideReference ? { outside: (id: string) => outsideReference(scopeId, id) } : {}),
+        referenced: key === '' ? [] : key.split('\n'),
+        skills
+    };
+}
+
+interface LookupSnapshot {
+    scopeId: string;
+    items: ReferenceLookup['items'];
+    openReference: ((scopeId: string, id: string) => void) | null | undefined;
+    outsideReference: ((scopeId: string, id: string) => ReturnType<NonNullable<ReferenceLookup['outside']>>) | undefined;
+    key: string;
+    skills: ReferenceLookup['skills'];
+    lookup: ReferenceLookup;
+}
+
+/* Preserves the same `ReferenceLookup` object across renders while its inputs are unchanged. */
+function createLookupKeeper(): (
+    scopeId: string,
+    items: ReferenceLookup['items'],
+    openReference: ((scopeId: string, id: string) => void) | null | undefined,
+    outsideReference: ((scopeId: string, id: string) => ReturnType<NonNullable<ReferenceLookup['outside']>>) | undefined,
+    key: string,
+    skills: ReferenceLookup['skills']
+) => ReferenceLookup {
+    let previous: LookupSnapshot | null = null;
+
+    return (scopeId, items, openReference, outsideReference, key, skills) => {
+        if (
+            previous !== null &&
+            previous.scopeId === scopeId &&
+            previous.openReference === openReference &&
+            previous.outsideReference === outsideReference &&
+            previous.key === key &&
+            sameReferables(previous.items, items) &&
+            sameSkills(previous.skills, skills)
+        ) {
+            return previous.lookup;
+        }
+
+        const lookup = buildLookup(scopeId, items, openReference, outsideReference, key, skills);
+        previous = { scopeId, items, openReference, outsideReference, key, skills, lookup };
+
+        return lookup;
+    };
+}
+
+/* Computes a thread's lookup directly from host and chat stores, for the provider at the top of a timeline. */
+export function useThreadReferenceLookup(scopeId: string, chatId: string): ReferenceLookup {
+    const { openReference, outsideReference } = useChatHost();
+    const scope = useContext(ChatScopeContext);
+    const referables = useHostReferables(scopeId, chatId);
+    const skills = useHostSkills(scopeId, chatId);
+    const [keepLookup] = useState(createLookupKeeper);
+
+    const readKey = (): string => (scope === null ? '' : threadReferencedKey(useChats.getState().byKey[scope.keyOf(chatId)]?.structure));
+    const key = useSyncExternalStore(scope === null ? NOOP_SUBSCRIBE : useChats.subscribe, readKey, readKey);
+
+    return keepLookup(scopeId, referables.items, openReference, outsideReference, key, skills);
+}
+
+/* Ref to the lifted lookup when rendered inside a timeline, or null outside one. */
+export function useProvidedReferenceLookupRef(scopeId: string, chatId: string): RefObject<ReferenceLookup> | null {
+    const provided = useContext(ThreadReferenceContext);
+
+    return provided !== null && provided.scopeId === scopeId && provided.chatId === chatId ? provided.current : null;
+}
+
 /* What the views, nodes and chats of a thread stand for now, and how one opens, for the rows that draw chips. */
 export function useReferenceLookup(chatId: string): ReferenceLookup {
     return useReferenceLookupIn(useChatScope().id, chatId);
@@ -46,16 +214,19 @@ export function useReferenceLookup(chatId: string): ReferenceLookup {
 
 /* The same for a row that may stand outside a scope. */
 export function useReferenceLookupIn(scopeId: string, chatId: string): ReferenceLookup {
+    const provided = useContext(ThreadReferenceContext);
+    const hit = provided !== null && provided.scopeId === scopeId && provided.chatId === chatId;
     const { openReference, outsideReference } = useChatHost();
+    const scope = useContext(ChatScopeContext);
     const referables = useHostReferables(scopeId, chatId);
     const skills = useHostSkills(scopeId, chatId);
-    const key = useChatRow(chatId, (chat) => threadReferencedKey(chat?.structure));
 
-    return {
-        items: referables.items,
-        open: openReference ? (id: string) => openReference(scopeId, id) : null,
-        ...(outsideReference ? { outside: (id: string) => outsideReference(scopeId, id) } : {}),
-        referenced: key === '' ? [] : key.split('\n'),
-        skills
-    };
+    const readKey = (): string => (hit || scope === null ? '' : threadReferencedKey(useChats.getState().byKey[scope.keyOf(chatId)]?.structure));
+    const key = useSyncExternalStore(hit || scope === null ? NOOP_SUBSCRIBE : useChats.subscribe, hit ? EMPTY_KEY : readKey, hit ? EMPTY_KEY : readKey);
+
+    if (hit) {
+        return provided.lookup;
+    }
+
+    return buildLookup(scopeId, referables.items, openReference, outsideReference, key, skills);
 }

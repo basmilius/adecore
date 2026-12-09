@@ -8,6 +8,7 @@ import { ChatScopeContext, type ChatScope } from '../../scope';
 import { useChats } from '../../state/chats';
 import { jumpToTimelineItem, timelineAtEnd } from '../timeline-scroll';
 import { Timeline } from './Timeline';
+import { createRowKeyGetter } from './timeline-virtualizer';
 
 const scope: ChatScope = {
     id: 'render-test',
@@ -1012,4 +1013,94 @@ test('a retained reading position republishes its jump-to-end state after Activi
         expect(page.host.querySelector('.chat-scroll')).toBe(scroller);
         expect(timelineAtEnd('chat')).toBe(false);
     });
+});
+
+test('usage ticks on chat status do not re-render Timeline or MessageActions', async () => {
+    await mounted({ rowHeights: [60, 60, 60, 60, 60, 60, 40], composerHeight: 0 }, 'turn-3', async ({ commits }) => {
+        await act(async () => {
+            useChats.getState().status(KEY, {
+                ...infoOf('turn-3'),
+                usage: { turns: 2, inputTokens: 4200, outputTokens: 900, costUsd: 0.12 }
+            } as unknown as ChatThreadInfo);
+        });
+
+        expect(commits.flat().filter((fiber) => nameOf(fiber) === 'Timeline' || nameOf(fiber) === 'MessageActions')).toEqual([]);
+    });
+});
+
+test('a structural update in the live turn does not re-render an earlier app-card row', async () => {
+    let cardRenders = 0;
+
+    const cards = [
+        {
+            id: 'early-card',
+            at: 15,
+            render: () => {
+                cardRenders += 1;
+
+                return <div data-card="early">Early card</div>;
+            }
+        }
+    ];
+
+    const host: Partial<ChatHost> = {
+        useThreadCards: () => cards
+    };
+
+    await mounted(
+        { rowHeights: [60, 60, 40, 60, 60, 60, 60, 40, 40], composerHeight: 0 },
+        'turn-3',
+        async ({ commits }) => {
+            const initialRenders = cardRenders;
+            expect(initialRenders).toBeGreaterThan(0);
+
+            const tool: ChatThreadItem = {
+                id: 'tool-live',
+                kind: 'tool',
+                createdAt: 35,
+                turnId: 'turn-3',
+                toolUseId: 'tool-live',
+                name: 'Read',
+                input: { file_path: 'a.ts' },
+                output: '',
+                state: 'running',
+                parentToolUseId: null
+            };
+
+            await act(async () => useChats.getState().apply(KEY, { type: 'item', item: tool }));
+
+            const drawnCards = commits
+                .flat()
+                .filter((fiber) => nameOf(fiber) === 'ThreadRow' && (fiber.memoizedProps?.row as { id: string } | undefined)?.id === 'app-card-early-card');
+
+            expect(drawnCards).toEqual([]);
+            expect(cardRenders).toBe(initialRenders);
+        },
+        { host }
+    );
+});
+
+test('createRowKeyGetter keeps its function identity while row ids stay the same and updates when any id changes', () => {
+    const resolve = createRowKeyGetter();
+    const row = (id: string) => ({ kind: 'note' as const, id, level: 'info' as const, text: id });
+
+    const first = [row('a'), row('b'), row('c')];
+    const getFirst = resolve(first);
+    expect(getFirst(1)).toBe('b');
+
+    // Same ids with fresh row objects (content update only) keeps the exact same getter reference.
+    const sameIds = [row('a'), { ...row('b'), text: 'updated' }, row('c')];
+    expect(resolve(sameIds)).toBe(getFirst);
+
+    // Same length with a replaced id returns a new getter so virtualizer measurements invalidate.
+    const replacedId = [row('a'), row('d'), row('c')];
+    const getReplaced = resolve(replacedId);
+    expect(getReplaced).not.toBe(getFirst);
+    expect(getReplaced(1)).toBe('d');
+
+    // Different length also returns a new getter.
+    const grown = [...replacedId, row('e')];
+    const getGrown = resolve(grown);
+    expect(getGrown).not.toBe(getReplaced);
+    expect(getGrown(3)).toBe('e');
 });

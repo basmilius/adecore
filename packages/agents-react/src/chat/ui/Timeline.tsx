@@ -1,6 +1,7 @@
 import type { ChatBookmark } from '@adecore/agent-contracts';
 import { ContextMenu, EmptyState, ErrorBoundary, Icon, ScrollArea, SectionLabel } from '@adecore/ui';
-import { defaultRangeExtractor, useVirtualizer, type Virtualizer } from '@tanstack/react-virtual';
+import { useFormatLocale } from '@adecore/ui/format';
+import type { Virtualizer } from '@tanstack/react-virtual';
 import clsx from 'clsx';
 import { LoaderCircle } from 'lucide-react';
 import {
@@ -40,8 +41,8 @@ import {
     ticksWithHits,
     EARLIER_ROW
 } from '../logic/scrubber';
-import { timedRowsOf, withTimedRows } from '../logic/thread-cards';
-import { createRowKeeper, deriveTimelineRows, findSubagentBranch } from '../logic/timeline';
+import { createTimedRowKeeper, timedRowsOf, withTimedRows } from '../logic/thread-cards';
+import { createRowKeeper, createTimelineDeriver, findSubagentBranch } from '../logic/timeline';
 import {
     EMPTY_TARGET,
     readTimelineTarget,
@@ -74,12 +75,15 @@ import { FindRevealContext } from './find-reveal';
 import { MessageActions } from './MessageActions';
 import { QuoteTakerContext, type QuoteTaker } from './quote-selection';
 import { QuoteButton } from './QuoteButton';
+import { ReferenceLookupContext } from './reference-lookup';
 import { UiReplyNavigationContext } from './reply-context';
 import { ReplyHeader } from './rows/MessageRows';
 import { FOLLOW_THRESHOLD_PX, replyHeader } from './rows/row-rhythm';
 import { RowContainer } from './rows/RowContainer';
 import { Row, type RowProps } from './rows/Rows';
 import { Scrubber, type CardChat } from './Scrubber';
+import { ThreadReferenceContext, useThreadReferenceLookup } from './thread-references';
+import { useTimelineVirtualizer } from './timeline-virtualizer';
 import { TimelineMenuPopup } from './TimelineMenu';
 import { useToggleSet } from './useToggleSet';
 import { VisualDialogs } from './VisualDialogs';
@@ -90,6 +94,13 @@ const ESTIMATED_ROW_PX = 56;
 const WHEEL_LINE_PX = 16;
 // How long a jump waits for a thread that is still loading before it calls the item missing.
 const JUMP_THREAD_WAIT_MS = 8000;
+
+/* Moves a scroller by a wheel event's delta, keeping the DOM mutation outside the component render body. */
+function scrollByWheel(scroller: HTMLElement, deltaMode: number, deltaX: number, deltaY: number): void {
+    const unit = deltaMode === 1 ? WHEEL_LINE_PX : deltaMode === 2 ? scroller.clientHeight : 1;
+    scroller.scrollTop += deltaY * unit;
+    scroller.scrollLeft += deltaX * unit;
+}
 
 /* A jump puts its row at the top and stops following the end, so the reader stays where they landed. */
 function showRowAtTop(virtualizer: Virtualizer<HTMLDivElement, Element>, followRef: RefObject<boolean>, index: number): void {
@@ -209,6 +220,22 @@ const ThreadRow = memo(function ThreadRow({ row, previous, index, top, measure, 
     );
 });
 
+/* Provides the reference lookup once per thread so rows do not subscribe individually and Timeline skips referable re-renders. */
+function ThreadReferences({ scopeId, chatId, children }: { scopeId: string; chatId: string; children: ReactNode }) {
+    const lookup = useThreadReferenceLookup(scopeId, chatId);
+    const current = useRef(lookup);
+
+    useLayoutEffect(() => {
+        current.current = lookup;
+    }, [lookup]);
+
+    return (
+        <ThreadReferenceContext.Provider value={{ scopeId, chatId, lookup, current }}>
+            <ReferenceLookupContext.Provider value={lookup}>{children}</ReferenceLookupContext.Provider>
+        </ThreadReferenceContext.Provider>
+    );
+}
+
 /*
  * `overlay` stands in the thread's place and runs on under the composer as the thread does
  * (`CoveredBottomContext`), so the thread keeps where it was underneath and the composer stays in
@@ -230,16 +257,18 @@ export function Timeline({
 }) {
     const host = useChatHost();
     const { fork } = host;
-    const { t } = useTranslation('agent-chat');
+    const { t, i18n } = useTranslation('agent-chat');
+    const locale = useFormatLocale();
     const order = useChatRow(chatId, (row) => row?.order);
     // The structure, not the items. A delta growing a reply must not derive every row again.
     const items = useChatRow(chatId, (row) => row?.structure);
     const activeTurnId = useChatRow(chatId, (row) => row?.info.activeTurnId ?? null);
+    const cwd = useChatRow(chatId, (row) => row?.info.cwd ?? null);
+    const hasTurns = useChatRow(chatId, (row) => (row?.info.usage.turns ?? 0) > 0);
     const bookmarks = useChatRow(chatId, (row) => row?.bookmarks);
     const outlineBefore = useChatRow(chatId, (row) => row?.outlineBefore);
     const visuals = useChatRow(chatId, (row) => row?.visuals);
     const forkedTurns = useForkedTurns(chatId);
-    const info = useChatRow(chatId, (row) => row?.info ?? null);
     const historyPending = useChatRow(chatId, (row) => row?.historyPending === true);
     const cursor = useChatRow(chatId, (row) => row?.history?.cursor ?? null);
     const scope = useChatScope();
@@ -305,46 +334,62 @@ export function Timeline({
     }, [scope, chatId, cursor]);
 
     const hideTools = useHostHidesToolCalls(scopeId, chatId);
-    const [keepRows] = useState(createRowKeeper);
+    const [deriveRows] = useState(createTimelineDeriver);
+    const [keepTimedRows] = useState(() => createTimedRowKeeper(createRowKeeper()));
+    const language = i18n.language;
 
     const threadRows = useMemo(() => {
         if (!order || !items) {
             return [];
         }
 
-        return keepRows(
-            deriveTimelineRows(
-                order.map((id) => items[id]!),
-                {
-                    expandedGroups: groups.ids,
-                    expandedTurns: turns.ids,
-                    expandedSubagents: subagents.ids,
-                    activeTurnId,
-                    forkedTurns,
-                    commandLooks: host.commandLooks,
-                    toolLooks: host.toolLooks,
-                    hideTools
-                }
-            )
+        return deriveRows(
+            order.map((id) => items[id]!),
+            {
+                expandedGroups: groups.ids,
+                expandedTurns: turns.ids,
+                expandedSubagents: subagents.ids,
+                activeTurnId,
+                forkedTurns,
+                commandLooks: host.commandLooks,
+                toolLooks: host.toolLooks,
+                hideTools,
+                language,
+                locale
+            }
         );
-    }, [keepRows, order, items, groups.ids, turns.ids, subagents.ids, activeTurnId, forkedTurns, host.commandLooks, host.toolLooks, hideTools]);
+    }, [
+        deriveRows,
+        order,
+        items,
+        groups.ids,
+        turns.ids,
+        subagents.ids,
+        activeTurnId,
+        forkedTurns,
+        host.commandLooks,
+        host.toolLooks,
+        hideTools,
+        language,
+        locale
+    ]);
 
     const cards = useHostThreadCards(scopeId, chatId);
     const drawsVisuals = host.visuals !== null;
     // Where the part of the thread this client holds begins, while there is a page before it.
     const heldFrom = cursor === null ? null : (items?.[order?.[0] ?? '']?.createdAt ?? null);
-
-    const rows = useMemo(
-        () => withTimedRows(threadRows, timedRowsOf(cards, drawsVisuals ? (visuals ?? []) : null, heldFrom)),
-        [threadRows, cards, drawsVisuals, visuals, heldFrom]
+    const timed = useMemo(
+        () => keepTimedRows(timedRowsOf(cards, drawsVisuals ? (visuals ?? []) : null, heldFrom)),
+        [keepTimedRows, cards, drawsVisuals, visuals, heldFrom]
     );
+    const rows = useMemo(() => withTimedRows(threadRows, timed), [threadRows, timed]);
 
     const welcomes = useHostWelcome(chatId);
 
-    const loadingHistory = historyPending && ((info !== null && (info.usage.turns > 0 || info.activeTurnId !== null)) || (order?.length ?? 0) > 0);
+    const loadingHistory = historyPending && (hasTurns || activeTurnId !== null || (order?.length ?? 0) > 0);
     const empty = rows.length === 0;
     // A chat that took a turn before is one whose thread has not come in yet, not one to greet.
-    const welcome = !loadingHistory && welcomes && empty && (info === null || (info.usage.turns === 0 && info.activeTurnId === null));
+    const welcome = !loadingHistory && welcomes && empty && !hasTurns && activeTurnId === null;
     const marks = useMemo(() => bookmarkRows(rows, bookmarks ?? [], items ?? {}), [rows, bookmarks, items]);
     const ticks = useMemo(() => ticksOf(rows, marks, outlineBefore, bookmarks), [rows, marks, outlineBefore, bookmarks]);
     // A message a jump is on its way to; it may first have to open the turn its reply folded into.
@@ -396,7 +441,10 @@ export function Timeline({
     }, []);
 
     const coverRef = useRef({ frameHeight: frame.height, welcome });
-    coverRef.current = { frameHeight: frame.height, welcome };
+
+    useLayoutEffect(() => {
+        coverRef.current = { frameHeight: frame.height, welcome };
+    }, [frame.height, welcome]);
 
     useLayoutEffect(() => {
         const element = composerRef.current;
@@ -435,7 +483,10 @@ export function Timeline({
     const coveredHeight = coveredBy(composerHeight, frame.height, welcome);
     const fillsFrame = !welcome && coveredHeight === 0 && composerHeight > 0;
     const coveredHeightRef = useRef(coveredHeight);
-    coveredHeightRef.current = coveredHeight;
+
+    useLayoutEffect(() => {
+        coveredHeightRef.current = coveredHeight;
+    }, [coveredHeight]);
 
     // The composer pages through the thread with PageUp and PageDown; this is the element it moves.
     useEffect(() => {
@@ -456,43 +507,21 @@ export function Timeline({
     const initialLayout = measuredThread !== keyOf(chatId);
     const [, settleLayout] = useReducer((count: number) => count + 1, 0);
 
-    // Changing this callback invalidates every cached measurement, including on a scroll.
-    const getItemKey = useCallback((index: number) => rows[index]!.id, [rows]);
-
-    // Follow the browser's actual end below. Virtual end anchoring drifts when growth still fits without scrolling.
-    // oxlint-disable-next-line react/incompatible-library
-    const virtualizer = useVirtualizer({
-        count: loadingHistory ? 0 : rows.length,
-        getScrollElement: () => scrollRef.current,
-        estimateSize: () => ESTIMATED_ROW_PX,
-        getItemKey,
-        overscan: 8,
-        // Include the end before the first pin, so its actual heights are known before revealing it.
-        rangeExtractor: (range) => {
-            const indexes = defaultRangeExtractor(range);
-
-            if (!initialLayout) {
-                return indexes;
-            }
-
-            const tail = Math.max(8, Math.ceil(frame.height / ESTIMATED_ROW_PX));
-
-            return [...new Set([...indexes, ...Array.from({ length: Math.min(tail, range.count) }, (_, index) => range.count - 1 - index)])].sort(
-                (left, right) => left - right
-            );
-        },
-        measureElement: (element, entry) => Math.round(entry?.borderBoxSize?.[0]?.blockSize ?? (element as HTMLElement).offsetHeight),
-        scrollPaddingEnd: coveredHeight
-    });
-
     /*
      * Rows are measured as they render, so the end moves while it is drawn (a streamed line, a diff that
      * highlights, an image that loads). `scrollToIndex` aims at where a row was when asked and fell
      * short; the scroller's own bottom is a fact, and a new total size says a row was measured again.
      * A word that does not add a line moves nothing, so the thread does not listen to the words.
      */
-    const totalSize = virtualizer.getTotalSize();
-    const virtualRows = virtualizer.getVirtualItems();
+    const { virtualizer, totalSize, virtualRows, measurements, scrollTop, viewport, measureElement } = useTimelineVirtualizer({
+        rows,
+        count: loadingHistory ? 0 : rows.length,
+        scrollRef,
+        initialLayout,
+        frameHeight: frame.height,
+        coveredHeight,
+        estimatedRowPx: ESTIMATED_ROW_PX
+    });
 
     useLayoutEffect(() => {
         if (!initialLayout || empty || loadingHistory || frame.height === 0) {
@@ -512,6 +541,8 @@ export function Timeline({
         }
 
         if (measured.at(-1)?.index === rows.length - 1) {
+            // Commits the measured first-paint flag once virtualizer DOM measurements settle.
+            // oxlint-disable-next-line react/set-state-in-effect
             setMeasuredThread(keyOf(chatId));
         }
     }, [initialLayout, empty, loadingHistory, frame.height, virtualRows, virtualizer, rows.length, keyOf, chatId]);
@@ -567,30 +598,33 @@ export function Timeline({
         return () => observer.disconnect();
     }, []);
 
+    const head = order?.[0];
+
     // Prepending history moves rows; keep the reader on the same row at the same height.
     useLayoutEffect(() => {
-        const element = scrollRef.current;
-        const head = order?.[0];
         const moved = head !== headRef.current;
         headRef.current = head;
 
-        if (element === null) {
+        if (!moved) {
             return;
         }
 
+        const element = scrollRef.current;
         const anchor = anchorRef.current;
-        const index = moved && anchor !== null && !followRef.current ? rows.findIndex((row) => row.id === anchor.id) : -1;
 
-        if (anchor !== null && index !== -1) {
-            virtualizer.getTotalSize();
-            element.scrollTop = virtualizer.measurementsCache[index]!.start - anchor.offset;
-
+        if (element === null || anchor === null || followRef.current) {
             return;
         }
 
-        const row = virtualizer.getVirtualItemForOffset(element.scrollTop);
-        anchorRef.current = row === undefined ? null : { id: String(row.key), offset: row.start - element.scrollTop };
-    });
+        const index = rows.findIndex((row) => row.id === anchor.id);
+
+        if (index === -1) {
+            return;
+        }
+
+        virtualizer.getTotalSize();
+        element.scrollTop = virtualizer.measurementsCache[index]!.start - anchor.offset;
+    }, [head, rows, virtualizer]);
 
     // Close to the top, the page before goes in; again after each page that left too little above the reader.
     useEffect(() => {
@@ -608,23 +642,25 @@ export function Timeline({
     const readingWidth = useChatPreferences((preferences) => preferences.readingWidth);
     const paddingLeft = threadPaddingLeft(frame.width, showsScrubber, readingMeasure(readingWidth));
 
-    // The virtualizer materializes measurements on access; binary searches need only a few message starts.
-    const measurements = virtualizer.measurementsCache;
+    const starts = useMemo(
+        () => ({
+            length: ticks.length,
+            at: (index: number): number | undefined => {
+                const tick = ticks.at(index);
 
-    const starts = {
-        length: ticks.length,
-        at: (index: number): number | undefined => {
-            const tick = ticks.at(index);
+                return tick === undefined ? undefined : (measurements[tick.rowIndex]?.start ?? tick.rowIndex * ESTIMATED_ROW_PX);
+            }
+        }),
+        [ticks, measurements]
+    );
 
-            return tick === undefined ? undefined : (measurements[tick.rowIndex]?.start ?? tick.rowIndex * ESTIMATED_ROW_PX);
-        }
-    };
-
-    const scrollTop = virtualizer.scrollOffset ?? 0;
-    const viewport = virtualizer.scrollRect?.height ?? 0;
     const visibleHeight = Math.max(0, viewport - coveredHeight);
     const visibleHeightRef = useRef(visibleHeight);
-    visibleHeightRef.current = visibleHeight;
+
+    useLayoutEffect(() => {
+        visibleHeightRef.current = visibleHeight;
+    }, [visibleHeight]);
+
     const inView = showsScrubber ? messagesInView({ starts, scrollTop, visibleHeight }) : null;
     /*
      * The virtualizer draws again only when its range of rows changes, which a scroll inside one long
@@ -632,7 +668,10 @@ export function Timeline({
      */
     const [, redrawStrip] = useReducer((count: number) => count + 1, 0);
     const stripRef = useRef({ starts, inView });
-    stripRef.current = { starts, inView };
+
+    useLayoutEffect(() => {
+        stripRef.current = { starts, inView };
+    }, [starts, inView]);
 
     const followStrip = (element: HTMLElement): void => {
         const { starts: current, inView: shown } = stripRef.current;
@@ -719,6 +758,8 @@ export function Timeline({
         }
 
         if (seeking.key !== keyOf(chatId)) {
+            // Clears stale jump state after switching chats.
+            // oxlint-disable-next-line react/set-state-in-effect
             setSeeking(null);
 
             return;
@@ -823,7 +864,8 @@ export function Timeline({
             if (scroller && revealUiReplyBlock(scroller, landing.target)) {
                 useTimelineFlash.getState().flash(keyOf(chatId), landing.target.itemId, false, landing.target);
                 setLanding(null);
-            } else if (++attempts < 30) {
+            } else if (attempts + 1 < 30) {
+                attempts += 1;
                 // Virtual rows mount after scrollToIndex updates the visible range.
                 frame = requestAnimationFrame(reveal);
             } else {
@@ -847,6 +889,8 @@ export function Timeline({
         const found = changes !== -1 ? changes : rows.findIndex((row) => row.id === opening?.id || row.id === `start-${turnId}` || row.id === `fold-${turnId}`);
 
         if (found !== -1) {
+            // Clears the pending turn jump once the target row is mounted and scrolled into view.
+            // oxlint-disable-next-line react/set-state-in-effect
             setRevealing(null);
             showRowAtTop(virtualizer, followRef, found);
             useTimelineFlash.getState().flash(keyOf(chatId), rows[found]!.id, changes !== -1);
@@ -867,7 +911,11 @@ export function Timeline({
     useEffect(() => registerTurnJumper(keyOf(chatId), (turnId, target) => setRevealing({ turnId, target })), [keyOf, chatId]);
     // The strip is memoized and draws on every scroll, so it gets one callback for its life.
     const jumpRef = useRef(jumpTo);
-    jumpRef.current = jumpTo;
+
+    useLayoutEffect(() => {
+        jumpRef.current = jumpTo;
+    });
+
     const pick = useCallback((index: number) => jumpRef.current(index), []);
 
     // Read when the card asks rather than on every render, so the strip's memo holds while the thread streams.
@@ -890,27 +938,32 @@ export function Timeline({
 
     const stepRef = useRef<(direction: -1 | 1) => boolean>(() => false);
 
-    stepRef.current = (direction) => {
-        if (!onMainAgent) {
-            return false;
-        }
+    useLayoutEffect(() => {
+        stepRef.current = (direction) => {
+            if (!onMainAgent) {
+                return false;
+            }
 
-        const index = stepMessage(starts, (i) => ticks[i]!.kind === 'person', scrollTop, direction);
+            const index = stepMessage(starts, (i) => ticks[i]!.kind === 'person', scrollTop, direction);
 
-        if (index === null) {
-            return false;
-        }
+            if (index === null) {
+                return false;
+            }
 
-        jumpTo(index);
+            jumpTo(index);
 
-        return true;
-    };
+            return true;
+        };
+    });
 
     useEffect(() => registerMessageStepper(keyOf(chatId), (direction) => stepRef.current(direction)), [keyOf, chatId]);
 
     // Read through a ref, so the rows keep one callback for their life and their memo holds.
     const opensRef = useRef({ rows, show });
-    opensRef.current = { rows, show };
+
+    useLayoutEffect(() => {
+        opensRef.current = { rows, show };
+    }, [rows, show]);
 
     /* The whole of what a sub-agent did, in the thread's place. Its row only keeps the beginning. */
     const openConversation = useCallback((step: SubagentStep): void => {
@@ -939,115 +992,124 @@ export function Timeline({
     return (
         // A file an answer names is relative to the folder this chat runs in, which is a worktree as
         // often as it is the project itself.
-        <FileLinkContext.Provider value={info?.cwd ?? null}>
+        <FileLinkContext.Provider value={cwd}>
             <div
                 ref={frameRef}
                 className="relative flex min-h-0 grow flex-col"
                 style={readingWidthStyle(readingWidth)}
-                data-file-cwd={info?.cwd ?? ''}
+                data-file-cwd={cwd ?? ''}
                 data-file-scope-id={scope.id}
             >
                 {searching && chatFind.bar}
                 {/* A welcome centers the greeting and the composer as one group. The composer keeps its
                     place in the tree, so the first message does not mount it again. */}
                 <div className={clsx('relative flex min-h-0 grow flex-col', welcome && 'justify-center')}>
-                    <ContextMenu.Root>
-                        <ScrollArea
-                            // Only down: wide content such as code and diffs scrolls in its own box, so a thread never moves sideways.
-                            axis="y"
-                            viewportRef={scrollRef}
-                            className={clsx(!welcome && 'grow')}
-                            viewportClassName="chat-scroll"
-                            coveredBottom={coveredHeight}
-                            // The thread keeps its reader in place itself when a page goes in above.
-                            style={{ overflowAnchor: 'none' }}
-                            onScrollCapture={(e) => {
-                                const el = e.currentTarget;
-                                // Capture the reader's movement before virtualization remeasures rows and shifts the scroll offset.
-                                const previous = scrollGeometry.current;
-                                const layoutChanged = previous.height !== el.scrollHeight || previous.viewport !== el.clientHeight;
-                                const atEnd = el.scrollHeight - el.scrollTop - el.clientHeight < FOLLOW_THRESHOLD_PX;
+                    <ThreadReferences scopeId={scopeId} chatId={chatId}>
+                        <ContextMenu.Root>
+                            <ScrollArea
+                                // Only down: wide content such as code and diffs scrolls in its own box, so a thread never moves sideways.
+                                axis="y"
+                                viewportRef={scrollRef}
+                                className={clsx(!welcome && 'grow')}
+                                viewportClassName="chat-scroll"
+                                coveredBottom={coveredHeight}
+                                // The thread keeps its reader in place itself when a page goes in above.
+                                style={{ overflowAnchor: 'none' }}
+                                onScrollCapture={(e) => {
+                                    const el = e.currentTarget;
+                                    // Capture the reader's movement before virtualization remeasures rows and shifts the scroll offset.
+                                    const previous = scrollGeometry.current;
+                                    const layoutChanged = previous.height !== el.scrollHeight || previous.viewport !== el.clientHeight;
+                                    const atEnd = el.scrollHeight - el.scrollTop - el.clientHeight < FOLLOW_THRESHOLD_PX;
 
-                                if (!layoutChanged && el.scrollTop < previous.top) {
-                                    followRef.current = false;
-                                } else if (atEnd) {
-                                    followRef.current = true;
-                                }
-
-                                scrollGeometry.current = { top: el.scrollTop, height: el.scrollHeight, viewport: el.clientHeight };
-                                setTimelineAtEnd(chatId, followRef.current);
-
-                                if (wantsEarlier(el)) {
-                                    loadEarlier();
-                                }
-
-                                followStrip(el);
-                            }}
-                        >
-                            <div ref={contentRef} className="relative flex min-h-full flex-col">
-                                <ContextMenu.Trigger
-                                    ref={threadRef}
-                                    className={clsx('chat-thread flex flex-col px-4 pt-4', !welcome && 'grow')}
-                                    style={
-                                        {
-                                            paddingLeft,
-                                            '--chat-wide-inset': `${2 * (showsScrubber ? STRIP_CLEARANCE_PX : paddingLeft) - paddingLeft}px`
-                                        } as CSSProperties
+                                    if (!layoutChanged && el.scrollTop < previous.top) {
+                                        followRef.current = false;
+                                    } else if (atEnd) {
+                                        followRef.current = true;
                                     }
-                                    inert={overlay ? true : undefined}
-                                    onContextMenu={(e) =>
-                                        setTarget(readTimelineTarget(e.target as HTMLElement, threadRef.current, withCurrentText(rows, fullItems())))
-                                    }
-                                >
-                                    {loadingHistory ? (
-                                        <div className="flex grow items-center justify-center gap-2 text-sm text-text-muted" role="status">
-                                            <Icon icon={LoaderCircle} size={16} className="animate-spin" />
-                                            <span>{t('timeline.loading')}</span>
-                                        </div>
-                                    ) : welcome ? (
-                                        <WelcomeGreeting chatId={chatId} />
-                                    ) : empty ? (
-                                        <EmptyThread chatId={chatId} />
-                                    ) : (
-                                        <div
-                                            className="relative w-full shrink-0"
-                                            style={{ height: totalSize, visibility: initialLayout ? 'hidden' : undefined }}
-                                        >
-                                            <UiReplyNavigationContext.Provider value={uiNavigation}>
-                                                <FindRevealContext.Provider value={chatFind.reveal}>
-                                                    {virtualRows.map((virtualRow) => {
-                                                        const row = rows[virtualRow.index]!;
 
-                                                        return (
-                                                            <ThreadRow
-                                                                key={row.id}
-                                                                row={row}
-                                                                previous={virtualRow.index > 0 ? rows[virtualRow.index - 1]! : null}
-                                                                index={virtualRow.index}
-                                                                top={virtualRow.start}
-                                                                measure={virtualizer.measureElement}
-                                                                chatId={chatId}
-                                                                flashNonce={flash !== null && flashedRow === row.id ? flash.nonce : null}
-                                                                bookmark={marks.get(row.id) ?? null}
-                                                                toggleGroup={groups.toggle}
-                                                                toggleTurn={turns.toggle}
-                                                                toggleSubagent={subagents.toggle}
-                                                                openSubagent={openSubagent}
-                                                                openConversation={openConversation}
-                                                            />
-                                                        );
-                                                    })}
-                                                </FindRevealContext.Provider>
-                                            </UiReplyNavigationContext.Provider>
-                                        </div>
-                                    )}
-                                </ContextMenu.Trigger>
-                                <QuoteButton thread={threadRef} frame={contentRef} taker={quoteTakerRef} />
-                                <div ref={spacerRef} className="shrink-0" style={{ height: coveredHeight }} aria-hidden />
-                            </div>
-                        </ScrollArea>
-                        <TimelineMenuPopup target={target} thread={threadRef} chatId={onMainAgent ? chatId : null} column={frame.column} />
-                    </ContextMenu.Root>
+                                    scrollGeometry.current = { top: el.scrollTop, height: el.scrollHeight, viewport: el.clientHeight };
+                                    setTimelineAtEnd(chatId, followRef.current);
+
+                                    if (followRef.current) {
+                                        anchorRef.current = null;
+                                    } else {
+                                        const row = virtualizer.getVirtualItemForOffset(el.scrollTop);
+                                        anchorRef.current = row === undefined ? null : { id: String(row.key), offset: row.start - el.scrollTop };
+                                    }
+
+                                    if (wantsEarlier(el)) {
+                                        loadEarlier();
+                                    }
+
+                                    followStrip(el);
+                                }}
+                            >
+                                <div ref={contentRef} className="relative flex min-h-full flex-col">
+                                    <ContextMenu.Trigger
+                                        ref={threadRef}
+                                        className={clsx('chat-thread flex flex-col px-4 pt-4', !welcome && 'grow')}
+                                        style={
+                                            {
+                                                paddingLeft,
+                                                '--chat-wide-inset': `${2 * (showsScrubber ? STRIP_CLEARANCE_PX : paddingLeft) - paddingLeft}px`
+                                            } as CSSProperties
+                                        }
+                                        inert={overlay ? true : undefined}
+                                        onContextMenu={(e) =>
+                                            setTarget(readTimelineTarget(e.target as HTMLElement, threadRef.current, withCurrentText(rows, fullItems())))
+                                        }
+                                    >
+                                        {loadingHistory ? (
+                                            <div className="flex grow items-center justify-center gap-2 text-sm text-text-muted" role="status">
+                                                <Icon icon={LoaderCircle} size={16} className="animate-spin" />
+                                                <span>{t('timeline.loading')}</span>
+                                            </div>
+                                        ) : welcome ? (
+                                            <WelcomeGreeting chatId={chatId} />
+                                        ) : empty ? (
+                                            <EmptyThread chatId={chatId} />
+                                        ) : (
+                                            <div
+                                                className="relative w-full shrink-0"
+                                                style={{ height: totalSize, visibility: initialLayout ? 'hidden' : undefined }}
+                                            >
+                                                <UiReplyNavigationContext.Provider value={uiNavigation}>
+                                                    <FindRevealContext.Provider value={chatFind.reveal}>
+                                                        {virtualRows.map((virtualRow) => {
+                                                            const row = rows[virtualRow.index]!;
+
+                                                            return (
+                                                                <ThreadRow
+                                                                    key={row.id}
+                                                                    row={row}
+                                                                    previous={virtualRow.index > 0 ? rows[virtualRow.index - 1]! : null}
+                                                                    index={virtualRow.index}
+                                                                    top={virtualRow.start}
+                                                                    measure={measureElement}
+                                                                    chatId={chatId}
+                                                                    flashNonce={flash !== null && flashedRow === row.id ? flash.nonce : null}
+                                                                    bookmark={marks.get(row.id) ?? null}
+                                                                    toggleGroup={groups.toggle}
+                                                                    toggleTurn={turns.toggle}
+                                                                    toggleSubagent={subagents.toggle}
+                                                                    openSubagent={openSubagent}
+                                                                    openConversation={openConversation}
+                                                                />
+                                                            );
+                                                        })}
+                                                    </FindRevealContext.Provider>
+                                                </UiReplyNavigationContext.Provider>
+                                            </div>
+                                        )}
+                                    </ContextMenu.Trigger>
+                                    <QuoteButton thread={threadRef} frame={contentRef} taker={quoteTakerRef} />
+                                    <div ref={spacerRef} className="shrink-0" style={{ height: coveredHeight }} aria-hidden />
+                                </div>
+                            </ScrollArea>
+                            <TimelineMenuPopup target={target} thread={threadRef} chatId={onMainAgent ? chatId : null} column={frame.column} />
+                        </ContextMenu.Root>
+                    </ThreadReferences>
                     {/*
                      * Over the thread rather than in its scroller, so the thread bounces at its end and the
                      * composer stays put. It lies above a sub-agent's overlay, which leaves the composer's height free for it.
@@ -1077,9 +1139,7 @@ export function Timeline({
                                 return;
                             }
 
-                            const unit = e.deltaMode === 1 ? WHEEL_LINE_PX : e.deltaMode === 2 ? scroller.clientHeight : 1;
-                            scroller.scrollTop += e.deltaY * unit;
-                            scroller.scrollLeft += e.deltaX * unit;
+                            scrollByWheel(scroller, e.deltaMode, e.deltaX, e.deltaY);
                         }}
                     >
                         <div

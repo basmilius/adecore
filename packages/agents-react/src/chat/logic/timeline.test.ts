@@ -3,7 +3,17 @@ import type { ChatSubagentItem, ChatToolItem, ChatTurnItem } from '@adecore/agen
 import { notResumedNote } from '@adecore/agent-contracts';
 import type { ChatThreadItem } from '../../chat-sink';
 import type { CommandLook, ToolLook } from '../../host/host';
-import { agentTurnLabel, deriveTimelineRows, findSubagentBranch, isBlock, keepUnchangedRows, summarizeGroup, summarizeTurn, turnLabel } from './timeline';
+import {
+    agentTurnLabel,
+    createTimelineDeriver,
+    deriveTimelineRows,
+    findSubagentBranch,
+    isBlock,
+    keepUnchangedRows,
+    summarizeGroup,
+    summarizeTurn,
+    turnLabel
+} from './timeline';
 
 function tool(id: string, name: string, input: unknown, state: ChatToolItem['state'] = 'done', turnId = 't1'): ChatToolItem {
     return {
@@ -1080,5 +1090,173 @@ describe('the closing answer of a settled turn', () => {
         expect(visible([reply('n1', 'I will read it.'), tool('r1', 'Read', {}), reply('a1', 'Done.', 'final_answer'), reply('n2', 'One more thing.')])).toEqual(
             ['u1', 'fold-t1', 'a1']
         );
+    });
+});
+
+describe('createTimelineDeriver', () => {
+    test('caches settled turns across active-turn updates without recomputing their summaries', () => {
+        const summarized: string[] = [];
+
+        const probeLook: CommandLook = {
+            program: 'orbit',
+            brand: 'Orbit',
+            Mark: () => null,
+            describe: (words) => {
+                const key = words[0] ?? 'probe';
+
+                return {
+                    label: 'Orbit',
+                    detailFrom: 0,
+                    group: {
+                        key,
+                        sentence: (count) => {
+                            summarized.push(key);
+
+                            return `Probed ${key} ${count}`;
+                        }
+                    }
+                };
+            }
+        };
+
+        const settledTurn: ChatThreadItem[] = [
+            { id: 't1', kind: 'turn', createdAt: 1000, turnId: 't1', state: 'done', endedAt: 5000, costUsd: 0 },
+            { id: 'u1', kind: 'user', createdAt: 1000, turnId: 't1', text: 'check it' },
+            tool('b1', 'Bash', { command: 'orbit scan-one' }, 'done', 't1'),
+            { id: 'a1', kind: 'assistant', createdAt: 5000, turnId: 't1', text: 'All clear.', streaming: false }
+        ];
+
+        const activeTurn: ChatThreadItem[] = [
+            { id: 't2', kind: 'turn', createdAt: 6000, turnId: 't2', state: 'running', endedAt: null, costUsd: 0 },
+            { id: 'u2', kind: 'user', createdAt: 6000, turnId: 't2', text: 'next' },
+            tool('b2', 'Bash', { command: 'orbit scan-two' }, 'running', 't2')
+        ];
+
+        const derive = createTimelineDeriver();
+        const opts = { ...options, activeTurnId: 't2', commandLooks: [probeLook] };
+        const first = derive([...settledTurn, ...activeTurn], opts);
+        expect(summarized.filter((entry) => entry === 'scan-one').length).toBeGreaterThan(0);
+
+        summarized.length = 0;
+        const extra = tool('b3', 'Bash', { command: 'orbit scan-two' }, 'running', 't2');
+        const second = derive([...settledTurn, ...activeTurn, extra], opts);
+
+        // Settled turn t1 was served straight from cache: zero summary evaluations and identical row references.
+        expect(summarized.filter((entry) => entry === 'scan-one')).toEqual([]);
+        expect(summarized.filter((entry) => entry === 'scan-two').length).toBeGreaterThan(0);
+        expect(second[0]).toBe(first[0]);
+        expect(second[1]).toBe(first[1]);
+        expect(second[2]).toBe(first[2]);
+        expect(second).toEqual(deriveTimelineRows([...settledTurn, ...activeTurn, extra], opts));
+    });
+
+    test('invalidates only the settled turn whose expansion, fork, selection, language or subagent children changed', () => {
+        const summarized: string[] = [];
+
+        const probeLook: CommandLook = {
+            program: 'orbit',
+            brand: 'Orbit',
+            Mark: () => null,
+            describe: (words) => {
+                const key = words[0] ?? 'probe';
+
+                return {
+                    label: 'Orbit',
+                    detailFrom: 0,
+                    group: {
+                        key,
+                        sentence: (count) => {
+                            summarized.push(key);
+
+                            return `Probed ${key} ${count}`;
+                        }
+                    }
+                };
+            }
+        };
+
+        const t1: ChatThreadItem[] = [
+            { id: 't1', kind: 'turn', createdAt: 1000, turnId: 't1', state: 'done', endedAt: 4000, costUsd: 0, selection: { model: 'm1', options: {} } },
+            { id: 'u1', kind: 'user', createdAt: 1000, turnId: 't1', text: 'first' },
+            tool('b1', 'Bash', { command: 'orbit one' }, 'done', 't1'),
+            {
+                id: 'sa1',
+                kind: 'subagent',
+                createdAt: 2000,
+                turnId: 't1',
+                toolUseId: 'tu-sa1',
+                description: 'worker',
+                subagentType: null,
+                prompt: null,
+                background: false,
+                status: 'done',
+                startedAt: 2000,
+                finishedAt: 3000,
+                summary: null,
+                result: null,
+                usage: null,
+                lastTool: null,
+                itemsTruncated: false
+            },
+            { id: 'a1', kind: 'assistant', createdAt: 4000, turnId: 't1', text: 'Done 1.', streaming: false }
+        ];
+
+        const t2: ChatThreadItem[] = [
+            { id: 't2', kind: 'turn', createdAt: 5000, turnId: 't2', state: 'done', endedAt: 8000, costUsd: 0, selection: { model: 'm2', options: {} } },
+            { id: 'u2', kind: 'user', createdAt: 5000, turnId: 't2', text: 'second' },
+            tool('b2', 'Bash', { command: 'orbit two' }, 'done', 't2'),
+            { id: 'a2', kind: 'assistant', createdAt: 8000, turnId: 't2', text: 'Done 2.', streaming: false }
+        ];
+
+        const derive = createTimelineDeriver();
+        const base = { ...options, commandLooks: [probeLook] };
+        const initial = derive([...t1, ...t2], base);
+
+        // Expanding t2 and forking t2 must not recompute t1.
+        summarized.length = 0;
+        const t2Changed = derive([...t1, ...t2], { ...base, expandedTurns: new Set(['t2']), forkedTurns: new Set(['t2']) });
+        expect(summarized.filter((entry) => entry === 'one')).toEqual([]);
+        expect(summarized.filter((entry) => entry === 'two').length).toBeGreaterThan(0);
+        expect(t2Changed.slice(0, 4)).toEqual(initial.slice(0, 4));
+        expect(t2Changed[0]).toBe(initial[0]);
+        expect(t2Changed[1]).toBe(initial[1]);
+        expect(t2Changed[2]).toBe(initial[2]);
+        expect(t2Changed[3]).toBe(initial[3]);
+
+        // Expanding a subagent inside t1 recomputes t1 and matches deriveTimelineRows.
+        summarized.length = 0;
+        const expandedSubagent = { ...base, expandedSubagents: new Set(['sa1']) };
+        const withSubagentOpen = derive([...t1, ...t2], expandedSubagent);
+        expect(summarized.filter((entry) => entry === 'one').length).toBeGreaterThan(0);
+        expect(withSubagentOpen).toEqual(deriveTimelineRows([...t1, ...t2], expandedSubagent));
+
+        // Changing language invalidates cached turns.
+        summarized.length = 0;
+        const relocalized = derive([...t1, ...t2], { ...base, language: 'nl' });
+        expect(summarized.filter((entry) => entry === 'one').length).toBeGreaterThan(0);
+        expect(summarized.filter((entry) => entry === 'two').length).toBeGreaterThan(0);
+        expect(relocalized).toEqual(deriveTimelineRows([...t1, ...t2], base));
+
+        // Adding a cross-turn child targeting t1's subagent invalidates t1.
+        summarized.length = 0;
+        const lateChild: ChatToolItem = { ...tool('late', 'Read', { file_path: 'z.ts' }, 'done', 't2'), parentToolUseId: 'tu-sa1' };
+        const withLateChild = derive([...t1, ...t2, lateChild], base);
+        expect(summarized.filter((entry) => entry === 'one').length).toBeGreaterThan(0);
+        expect(withLateChild).toEqual(deriveTimelineRows([...t1, ...t2, lateChild], base));
+    });
+
+    test('preserves unchanged row references when an active turn settles', () => {
+        const running: ChatTurnItem = { id: 't1', kind: 'turn', createdAt: 1000, turnId: 't1', state: 'running', endedAt: null, costUsd: 0 };
+        const user: ChatThreadItem = { id: 'u1', kind: 'user', createdAt: 1000, turnId: 't1', text: 'do it' };
+        const call = tool('r1', 'Read', { file_path: 'a.ts' }, 'done', 't1');
+        const reply: ChatThreadItem = { id: 'a1', kind: 'assistant', createdAt: 4000, turnId: 't1', text: 'Finished.', streaming: false };
+        const settled: ChatTurnItem = { ...running, state: 'done', endedAt: 5000 };
+
+        const derive = createTimelineDeriver();
+        const activeRows = derive([running, user, call, reply], { ...options, activeTurnId: 't1' });
+        const settledRows = derive([settled, user, call, reply], { ...options, activeTurnId: null });
+
+        expect(settledRows.find((row) => row.id === 'u1')).toBe(activeRows.find((row) => row.id === 'u1'));
+        expect(settledRows.find((row) => row.id === 'a1')).toBe(activeRows.find((row) => row.id === 'a1'));
     });
 });

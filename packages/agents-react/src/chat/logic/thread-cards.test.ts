@@ -3,8 +3,8 @@ import type { ChatToolItem, ChatVisual } from '@adecore/agent-contracts';
 import type { ChatThreadItem } from '../../chat-sink';
 import type { ThreadCard } from '../../host/host';
 import { type TimelineRow } from '../../host/timeline-row';
-import { cardRows, timedRowsOf, withTimedRows } from './thread-cards';
-import { deriveTimelineRows } from './timeline';
+import { cardRows, createTimedRowKeeper, timedRowsOf, withTimedRows } from './thread-cards';
+import { createRowKeeper, deriveTimelineRows } from './timeline';
 
 function tool(id: string, createdAt: number, turnId: string, state: ChatToolItem['state'] = 'done'): ChatToolItem {
     return {
@@ -160,5 +160,32 @@ describe('visuals among the rows', () => {
         const rows = deriveTimelineRows(settled, options);
         const merged = withTimedRows(rows, timedRowsOf([card('u1', 20_000)], [visual('u1', 20_000)], null));
         expect(new Set(merged.map((row) => row.id)).size).toBe(merged.length);
+    });
+});
+
+describe('timed row object identity', () => {
+    test('timedRowsOf preserves visual and card row references across structural thread updates', () => {
+        const sharedCard = card('status', 7000);
+        const sharedVisual = visual('chart', 3500);
+        const beforeRows = deriveTimelineRows(settled, options);
+        const afterRows = deriveTimelineRows(settled, { ...options, expandedTurns: new Set(['t1']) });
+
+        const first = withTimedRows(beforeRows, timedRowsOf([sharedCard], [sharedVisual], null));
+        const second = withTimedRows(afterRows, timedRowsOf([sharedCard], [sharedVisual], null));
+
+        expect(second.find((row) => row.id === 'visual-chart')).toBe(first.find((row) => row.id === 'visual-chart'));
+        expect(second.find((row) => row.id === 'app-card-status')).toBe(first.find((row) => row.id === 'app-card-status'));
+    });
+
+    test('createTimedRowKeeper preserves row identity even when wrapper objects are recreated with equal fields', () => {
+        const render = () => null;
+        const keepTimed = createTimedRowKeeper(createRowKeeper());
+
+        const first = keepTimed(timedRowsOf([{ id: 'c1', at: 4000, render }], [visual('v1', 2000)], null));
+        const second = keepTimed(timedRowsOf([{ id: 'c1', at: 4000, render }], [visual('v1', 2000)], null));
+
+        expect(second).toBe(first);
+        expect(second[0]!.row).toBe(first[0]!.row);
+        expect(second[1]!.row).toBe(first[1]!.row);
     });
 });

@@ -2,54 +2,98 @@ import { ButtonGroup, IconButton, Tooltip } from '@adecore/ui';
 import { formatClock, formatDateTime, useFormatLocale } from '@adecore/ui/format';
 import clsx from 'clsx';
 import { Bookmark, Check, Copy, GitFork } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
+import type { ChatThreadItem } from '../../chat-sink';
 import { useChatHost } from '../../host/host';
 import type { TimelineRow } from '../../host/timeline-row';
 import { useChatScope } from '../../scope';
 import { useChatRow, useChats } from '../../state/chats';
 import { useProviders } from '../../state/providers';
 import { placeBookmark } from '../bookmarks';
-import { forkRefusal } from '../logic/fork';
+import { canForkWith } from '../logic/fork';
 import { markdownOf, messageTextOf } from '../logic/timeline-copy';
 import { copyWithChips, messageClipboardChips } from './chip-clipboard';
-import { useReferenceLookup } from './thread-references';
+import type { ReferenceLookup } from './reference-lookup';
+import { useProvidedReferenceLookupRef, useReferenceLookup } from './thread-references';
 import { TIMESTAMP_FORMAT } from './timestamp-format';
 
 const COPIED_MS = 1500;
 
 type MessageRow = Extract<TimelineRow, { kind: 'user' | 'assistant' }>;
 
-/* Hidden actions keep their height, so hovering never forces the virtualizer to remeasure. */
-export function MessageActions({ chatId, row }: { chatId: string; row: MessageRow }) {
+const visibleTextCache = new WeakMap<ChatThreadItem, boolean>();
+
+function hasVisibleText(item: ChatThreadItem): boolean {
+    if (item.kind !== 'user' && item.kind !== 'assistant') {
+        return false;
+    }
+
+    const cached = visibleTextCache.get(item);
+
+    if (cached !== undefined) {
+        return cached;
+    }
+
+    const visible = /\S/.test(item.text);
+    visibleTextCache.set(item, visible);
+
+    return visible;
+}
+
+function MessageActionsBody({ chatId, row, lookupRef }: { chatId: string; row: MessageRow; lookupRef: RefObject<ReferenceLookup> }) {
     const { t } = useTranslation('agent-chat');
     useFormatLocale();
     const scope = useChatScope();
     const host = useChatHost();
     const { fork } = host;
     const turnId = row.item.turnId;
-    // Every selector runs on every streamed word of the thread, so each only looks a field up; the work happens in render.
-    const bookmarks = useChatRow(chatId, (chat) => chat?.bookmarks);
-    const info = useChatRow(chatId, (chat) => chat?.info ?? null);
-    const turn = useChatRow(chatId, (chat) => (turnId === null ? undefined : chat?.structure[turnId]));
 
-    const streaming = useChatRow(chatId, (chat) => {
-        const item = chat?.items[row.id];
+    // Every selector runs on every streamed word of the thread, so each returns a narrow primitive.
+    const bookmarked = useChatRow(chatId, (chat) => chat?.bookmarks?.some((candidate) => candidate.itemId === row.id) === true);
 
-        return item?.kind === 'assistant' && item.streaming;
+    const forkProvider = useChatRow(chatId, (chat) => {
+        if (turnId === null || fork === null) {
+            return null;
+        }
+
+        const info = chat?.info;
+        const turn = chat?.structure[turnId];
+
+        if (info === undefined || info.agentSessionId === null || info.activeTurnId !== null || turn?.kind !== 'turn' || turn.state === 'running') {
+            return null;
+        }
+
+        return info.provider;
     });
 
-    const hasText = useChatRow(chatId, (chat) => {
-        const item = chat?.items[row.id];
+    const canFork = useProviders((state) => {
+        if (forkProvider === null || !state.loaded) {
+            return false;
+        }
 
-        return (item?.kind === 'user' || item?.kind === 'assistant') && /\S/.test(item.text);
+        const provider = state.providers.find((entry) => entry.kind === forkProvider);
+
+        return provider !== undefined && canForkWith(provider);
     });
 
-    const bookmarked = bookmarks?.some((candidate) => candidate.itemId === row.id) === true;
-    const providers = useProviders((host) => host);
-    const canFork = turnId !== null && forkRefusal(info, turn, providers) === null;
+    const copyState = useChatRow(chatId, (chat) => {
+        const item = chat?.items[row.id];
+
+        if (item === undefined) {
+            return 'empty';
+        }
+
+        if (item.kind === 'assistant' && item.streaming) {
+            return 'streaming';
+        }
+
+        return hasVisibleText(item) ? 'copyable' : 'empty';
+    });
+
+    const streaming = copyState === 'streaming';
+    const hasText = copyState === 'copyable';
     const [copied, setCopied] = useState(false);
-    const lookup = useReferenceLookup(chatId);
 
     useEffect(() => {
         if (!copied) {
@@ -68,7 +112,7 @@ export function MessageActions({ chatId, row }: { chatId: string; row: MessageRo
         const text = (plain ? null : markdownOf(current)) ?? messageTextOf(current);
 
         if (text !== null) {
-            copyWithChips(messageClipboardChips(current.item, text, lookup));
+            copyWithChips(messageClipboardChips(current.item, text, lookupRef.current));
             setCopied(true);
         }
     };
@@ -111,4 +155,27 @@ export function MessageActions({ chatId, row }: { chatId: string; row: MessageRo
             </Tooltip>
         </div>
     );
+}
+
+function StandaloneMessageActions({ chatId, row }: { chatId: string; row: MessageRow }) {
+    const lookup = useReferenceLookup(chatId);
+    const lookupRef = useRef(lookup);
+
+    useLayoutEffect(() => {
+        lookupRef.current = lookup;
+    }, [lookup]);
+
+    return <MessageActionsBody chatId={chatId} row={row} lookupRef={lookupRef} />;
+}
+
+/* Hidden actions keep their height, so hovering never forces the virtualizer to remeasure. */
+export function MessageActions({ chatId, row }: { chatId: string; row: MessageRow }) {
+    const { id } = useChatScope();
+    const lookupRef = useProvidedReferenceLookupRef(id, chatId);
+
+    if (lookupRef === null) {
+        return <StandaloneMessageActions chatId={chatId} row={row} />;
+    }
+
+    return <MessageActionsBody chatId={chatId} row={row} lookupRef={lookupRef} />;
 }
