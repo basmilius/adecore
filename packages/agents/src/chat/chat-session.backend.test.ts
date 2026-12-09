@@ -303,6 +303,39 @@ describe('backend replacement with live work', () => {
         });
     }
 
+    // Claude Code hands a notification that arrives during a turn to the model with the next tool result, and opens no turn for it.
+    for (const toolAfter of [true, false]) {
+        test(`work that ends during a turn ${toolAfter ? 'is reported in that turn when a tool call follows' : 'still owes a report turn when no tool call follows'}`, async () => {
+            const run = replacementRig();
+            run.session.send('start work');
+            await flush();
+            run.event({ type: 'background.started', taskId: 'work', ref: null, monitor: false, description: 'build' });
+            run.event({ type: 'background.ended', taskId: 'work' });
+
+            if (toolAfter) {
+                run.event({ type: 'tool.started', ref: 'read', name: 'Read', input: {}, parentRef: null });
+                run.event({ type: 'tool.done', ref: 'read', state: 'done', output: 'contents' });
+            }
+
+            run.done();
+            run.session.configure({ runtimeMode: 'auto' });
+            run.session.send('next');
+            await flush();
+            expect(run.session.owesBackgroundReport).toBe(!toolAfter);
+            expect(run.instances).toHaveLength(toolAfter ? 2 : 1);
+
+            if (!toolAfter) {
+                run.event({ type: 'text.done', ref: 'report', text: 'The build finished', parentRef: null });
+                run.done();
+                await flush();
+                expect(run.instances).toHaveLength(2);
+            }
+
+            expect(run.instances[1]!.sent[0]?.text).toBe('next');
+            await run.session.dispose();
+        });
+    }
+
     test('a Codex child completion releases the queue without waiting for a native report', async () => {
         const run = replacementRig(codexProvider);
         run.session.send('start research');

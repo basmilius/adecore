@@ -270,7 +270,9 @@ export class ChatSession {
     private generation = nextGeneration();
     /*
      * Claude's task notification precedes the turn that reports its result. One that came during a turn
-     * opens that report only after the turn ended, so the turn ending does not pay it (`after-turn`).
+     * opens that report only after the turn ended, so the turn ending does not pay it (`after-turn`),
+     * unless the turn calls another tool: Claude Code hands the notification over with that tool's
+     * result, and the turn it was meant for is this one.
      */
     private backgroundReport: 'owed' | 'after-turn' | null = null;
     // The selection the running CLI was started on; a window it reports is that one's, not a newer pick's.
@@ -3347,6 +3349,8 @@ export class ChatSession {
         if (event.type === 'turn.done') {
             this.backgroundReport = this.backgroundReport === 'after-turn' ? 'owed' : null;
         } else if (event.type === 'failed' && event.processAlive !== true) {
+            this.backgroundReport = null;
+        } else if (event.type === 'tool.started' && event.parentRef === null && this.backgroundReport === 'after-turn') {
             this.backgroundReport = null;
         } else if (event.type !== 'exit' && event.type !== 'failed' && hadNativeWork && !this.hasNativeWork() && this.reportsOnBackgroundWork) {
             // A wakeup that ends inside a turn is that turn's, which is the one it woke.
