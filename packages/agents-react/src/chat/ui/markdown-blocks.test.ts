@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import { createMarkdownBlockSplitter, settledBlocksText, splitMarkdownBlocks } from './markdown-blocks';
 
 function texts(text: string): string[] {
@@ -268,6 +268,69 @@ describe('a streaming markdown splitter', () => {
 
         for (const replacement of ['Other.\n\nTail\nmore', '', text, 'First.', '[ref]: /path\n\nText', text]) {
             expect(split(replacement)).toEqual(splitMarkdownBlocks(replacement));
+        }
+    });
+
+    test('matches a fresh split on in-place edits and cross-checkpoint definitions', () => {
+        const split = createMarkdownBlockSplitter();
+        const base = 'First paragraph here.\n\nSecond paragraph here.\n\nThird paragraph here.\n\nTail begins\nmore';
+        expect(split(base, true)).toEqual(splitMarkdownBlocks(base));
+
+        const edits = [
+            // Same-length edit inside the retained prefix.
+            base.replace('Second', 'Fourth'),
+            // Longer edit inside the retained prefix that shifts the checkpoint boundary.
+            base.replace('Second', 'Updated second'),
+            // Edit inside the tail.
+            base.replace('more', 'edited tail'),
+            // Same-length middle edit plus simultaneous append when settled (`streaming = false`).
+            base.replace('Second', 'Fourth') + ' appended'
+        ];
+
+        for (const edited of edits) {
+            expect(split(base, true)).toEqual(splitMarkdownBlocks(base));
+            expect(split(edited, false)).toEqual(splitMarkdownBlocks(edited));
+        }
+
+        // A label opened before the checkpoint that only closes in the tail still merges into one block.
+        const openPrefix = '[note\n\nFirst settled paragraph.\n\nSecond settled paragraph.\n\nTail line\n';
+        expect(split(openPrefix, true)).toEqual(splitMarkdownBlocks(openPrefix));
+        const closed = `${openPrefix}end]: https://example.com`;
+        expect(split(closed, true)).toEqual(splitMarkdownBlocks(closed));
+
+        // A closed link in the prefix followed by `]:` in the tail is not a definition.
+        const normalPrefix = '[link](https://example.com)\n\nSecond paragraph.\n\nTail line\n';
+        expect(split(normalPrefix, true)).toEqual(splitMarkdownBlocks(normalPrefix));
+        const harmlessTail = `${normalPrefix}not-a-def]: x`;
+        expect(split(harmlessTail, true)).toEqual(splitMarkdownBlocks(harmlessTail));
+    });
+
+    test('checks only the tail and boundary rather than the whole prefix on streaming appends', () => {
+        const prefix = Array.from({ length: 40 }, (_, index) => `Settled paragraph ${index} with several words.\n\n`).join('');
+        let text = `${prefix}Tail begins\nword`;
+        const split = createMarkdownBlockSplitter();
+        split(text, true);
+
+        const originalStartsWith = String.prototype.startsWith;
+        let maxNeedle = 0;
+
+        const spy = spyOn(String.prototype, 'startsWith').mockImplementation(function (this: string, search: string, position?: number): boolean {
+            if (search.length > maxNeedle) {
+                maxNeedle = search.length;
+            }
+
+            return Reflect.apply(originalStartsWith, this, [search, position]) as boolean;
+        });
+
+        try {
+            for (const word of [' one', ' two', ' three']) {
+                text += word;
+                expect(split(text, true)).toEqual(splitMarkdownBlocks(text));
+            }
+
+            expect(maxNeedle).toBeLessThan(128);
+        } finally {
+            spy.mockRestore();
         }
     });
 });

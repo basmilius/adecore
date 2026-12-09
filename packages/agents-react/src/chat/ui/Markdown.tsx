@@ -20,7 +20,7 @@ import { MermaidBlock } from './MermaidBlock';
 import { NamedChip } from './NamedChip';
 import { ReferenceLookupContext } from './reference-lookup';
 import { ReferenceChip, TokenChip } from './ReferenceChip';
-import { rehypeChips, rehypeNamedReferences, type ChipOptions, type NamedReferenceOptions } from './rehype-chips';
+import { CHIP_TAG, rehypeChips, rehypeNamedReferences, type ChipOptions, type NamedReferenceOptions } from './rehype-chips';
 import { rehypeFadeWords } from './rehype-fade';
 import { remarkHtmlAsText } from './remark-html-as-text';
 
@@ -311,7 +311,7 @@ function replyHeading(level: 1 | 2 | 3 | 4 | 5 | 6) {
 const replyComponents = {
     ...components,
     code: ReplyCode,
-    span: ChipSpan,
+    [CHIP_TAG]: ChipSpan,
     h1: replyHeading(1),
     h2: replyHeading(2),
     h3: replyHeading(3),
@@ -415,7 +415,7 @@ function SkillChip({ name }: { name: string }) {
 
 type ChipSpanProps = ComponentProps<'span'> & ExtraProps & { 'data-chip'?: string; 'data-value'?: string };
 
-/* A span the chip plugins made is a chip; any other, such as a fading word, stays the span it was. */
+/* A chip element the chip plugins emitted, rendered as a styled span chip. */
 function ChipSpan({ children, node: _node, 'data-chip': chip, 'data-value': value, ...rest }: ChipSpanProps) {
     if (chip === undefined || value === undefined) {
         return <span {...rest}>{children}</span>;
@@ -450,7 +450,7 @@ function namesKey(items: readonly ReferenceToken[]): string {
 }
 
 /* One block of a reply. It renders no element of its own, so prose keeps its first and last margins. */
-const ReplyBlock = memo(function ReplyBlock({ text, fade, open }: { text: string; fade: boolean; open: boolean }) {
+const ReplyBlock = memo(function ReplyBlock({ text, fade, cache, open }: { text: string; fade: boolean; cache: boolean; open: boolean }) {
     const { items, referenced } = useContext(ReferenceLookupContext);
     // A block that spells no `#` reads the same under any names, so it leaves them out and every thread that shows it shares one parse.
     const spelled = items.length > 0 && MAY_NAME.test(text);
@@ -463,8 +463,9 @@ const ReplyBlock = memo(function ReplyBlock({ text, fade, open }: { text: string
           ? FADE_PLUGINS
           : NO_PLUGINS;
 
-    // A block that fades is one being written, which no other mount of the thread draws again.
-    const variant = fade ? null : spelled ? `reply\u0003${namesKey(items)}\u0003${(referenced ?? []).join('\u0002')}` : 'reply';
+    // Settled faded blocks keep their fade spans across re-renders, so caching them avoids re-parsing on context updates.
+    const prefix = fade ? 'reply-faded' : 'reply';
+    const variant = !cache ? null : spelled ? `${prefix}\u0003${namesKey(items)}\u0003${(referenced ?? []).join('\u0002')}` : prefix;
 
     return (
         // A context rather than a second set of components. A component that changed would mount the
@@ -522,7 +523,7 @@ export const ReplyMarkdown = memo(function ReplyMarkdown({
     reply?: ShellCodeBlockReply;
 }) {
     const [split] = useState(createMarkdownBlockSplitter);
-    const blocks = split(text);
+    const blocks = split(text, streaming);
     // Words that faded in keep their spans once the reveal is over. Taking them away would parse every
     // block again in one frame, for a page that looks the same, since the last fade has ended by then.
     const [faded, setFaded] = useState(streaming);
@@ -550,7 +551,13 @@ export const ReplyMarkdown = memo(function ReplyMarkdown({
                             open={streaming && !block.fence.closed}
                         />
                     ) : (
-                        <ReplyBlock key={index} text={block.text} fade={streaming || faded} open={streaming && block.openFence} />
+                        <ReplyBlock
+                            key={index}
+                            text={block.text}
+                            fade={streaming || faded}
+                            cache={!streaming || index < blocks.length - 1}
+                            open={streaming && block.openFence}
+                        />
                     )
                 )}
             </ShellCodeBlockReplyContext.Provider>

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { isValidElement, type ReactElement, type ReactNode } from 'react';
 import ReactMarkdown from 'react-markdown';
-import { rehypeChips, type ChipOptions } from './rehype-chips';
+import { CHIP_TAG, rehypeChips, type ChipOptions } from './rehype-chips';
 
 interface Rendered {
     type: string;
@@ -24,17 +24,17 @@ function elementsOf(node: ReactNode): Rendered[] {
     return [...own, ...elementsOf(element.props.children)];
 }
 
-function chips(text: string, options: ChipOptions): { chip?: string; value?: string; text: ReactNode }[] {
+function chips(text: string, options: ChipOptions): { type: string; chip?: string; value?: string; text: ReactNode }[] {
     return elementsOf(ReactMarkdown({ children: text, rehypePlugins: [[rehypeChips, options]] }))
         .filter((element) => element.props['data-chip'] !== undefined)
-        .map((element) => ({ chip: element.props['data-chip'], value: element.props['data-value'], text: element.props.children }));
+        .map((element) => ({ type: element.type, chip: element.props['data-chip'], value: element.props['data-value'], text: element.props.children }));
 }
 
 describe('rehypeChips', () => {
     test('cuts the picked mentions and skills out of the text', () => {
         expect(chips('Open @src/a.ts, then run $review.', { mentions: ['src/a.ts'], skills: ['review'] })).toEqual([
-            { chip: 'mention', value: 'src/a.ts', text: '@src/a.ts' },
-            { chip: 'skill', value: 'review', text: '$review' }
+            { type: CHIP_TAG, chip: 'mention', value: 'src/a.ts', text: '@src/a.ts' },
+            { type: CHIP_TAG, chip: 'skill', value: 'review', text: '$review' }
         ]);
     });
 
@@ -48,7 +48,7 @@ describe('rehypeChips', () => {
 
     test('cuts a reference out by its name and carries its id', () => {
         expect(chips('Draw a sun in #Onderzoek Q3, not in `#Onderzoek Q3`.', { references: [{ id: 'view-q3', name: 'Onderzoek Q3' }] })).toEqual([
-            { chip: 'reference', value: 'view-q3', text: '#Onderzoek Q3' }
+            { type: CHIP_TAG, chip: 'reference', value: 'view-q3', text: '#Onderzoek Q3' }
         ]);
     });
 

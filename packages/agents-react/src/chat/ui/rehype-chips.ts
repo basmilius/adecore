@@ -56,11 +56,14 @@ const SKIPPED = new Set(['code', 'pre']);
 // A link already leads somewhere of its own.
 const SKIPPED_IN_REPLIES = new Set(['code', 'pre', 'a']);
 
+// Dedicated tag so the renderer maps chips directly without wrapping every ordinary span.
+export const CHIP_TAG = 'chat-chip';
+
 /* A chip as an element: the renderer reads `data-chip` and `data-value` (a reference's id), the text keeps the sigil. */
 function chipElement(segment: Exclude<ChipSegment, { kind: 'text' }>): HastElement {
     return {
         type: 'element',
-        tagName: 'span',
+        tagName: CHIP_TAG,
         properties: { dataChip: segment.kind, dataValue: valueOf(segment) },
         children: [{ type: 'text', value: chipText(segment) }]
     };
