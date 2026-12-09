@@ -1,6 +1,6 @@
-import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { createPage } from '@adecore/editor/testing';
-import { renderAsync } from 'pele/lazy';
+import * as peleLazy from 'pele/lazy';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { ChatHostProvider, type ChatHost } from '../../host/host';
@@ -10,7 +10,7 @@ import { MermaidBlock } from './MermaidBlock';
 const DIAGRAM = 'graph TD\n  A-->B';
 
 // Pele loads what a flowchart needs once, so a test waits on the drawing and not on a module.
-await renderAsync(DIAGRAM);
+await peleLazy.renderAsync(DIAGRAM);
 
 /* The tokens of the theme where the diagram stands, as the page would compute them. */
 let tokens: Record<string, string>;
@@ -169,10 +169,12 @@ function laidOut(image: string | null): string | null {
     return image?.replace(/^(data:[^,]*,<svg\b[^>]*?style=")[^"]*?(--_bg:)/, '$1$2') ?? null;
 }
 
+const host = { code };
+
 async function drawDiagram(source = DIAGRAM): Promise<void> {
     await act(async () =>
         root.render(
-            <ChatHostProvider host={{ code }}>
+            <ChatHostProvider host={host}>
                 <MermaidBlock code={source} />
             </ChatHostProvider>
         )
@@ -236,4 +238,120 @@ test('a text Pele cannot draw stays its source, with a note under it', async () 
     await drawDiagram('graph TD\n  A-->');
     expect(page.host.querySelector('img')).toBeNull();
     expect(page.host.textContent).toContain('Could not show diagram. Showing its source.');
+});
+
+test('a remounted diagram renders synchronously from the layout and look caches without re-calling renderAsync', async () => {
+    const source = 'graph LR\n  CacheStart-->CacheEnd';
+    const renderSpy = spyOn(peleLazy, 'renderAsync');
+
+    try {
+        await drawDiagram(source);
+        const firstImage = page.host.querySelector('img');
+        expect(firstImage).not.toBeNull();
+        expect(Number(firstImage?.getAttribute('width'))).toBeGreaterThan(0);
+        expect(Number(firstImage?.getAttribute('height'))).toBeGreaterThan(0);
+        expect(renderSpy).toHaveBeenCalledTimes(1);
+
+        const readsAfterFirst = tokenReads;
+
+        await act(async () => root.render(null));
+
+        // Synchronous remount: the image and its dimensions appear on the first frame without waiting for async work.
+        act(() => {
+            root.render(
+                <ChatHostProvider host={{ code }}>
+                    <MermaidBlock code={source} />
+                </ChatHostProvider>
+            );
+        });
+
+        const remountedImage = page.host.querySelector('img');
+        expect(remountedImage).not.toBeNull();
+        expect(remountedImage?.getAttribute('width')).toBe(firstImage?.getAttribute('width'));
+        expect(remountedImage?.getAttribute('height')).toBe(firstImage?.getAttribute('height'));
+        expect(tokenReads).toBe(readsAfterFirst);
+
+        await settle();
+        expect(renderSpy).toHaveBeenCalledTimes(1);
+        expect(tokenReads).toBe(readsAfterFirst);
+
+        // A theme change invalidates the cached look without re-running layout.
+        tokens['--accent'] = '#00aa55';
+        page.document.documentElement.style.setProperty('--palette-revision', '10');
+        await nextPaint();
+        expect(drawnImage()).toContain('--pele-accent:#00aa55;');
+        expect(renderSpy).toHaveBeenCalledTimes(1);
+    } finally {
+        renderSpy.mockRestore();
+    }
+});
+
+test('multiple diagrams share the cached theme look on mount and across a theme switch', async () => {
+    const first = 'graph TD\n  ShareA-->ShareB';
+    const second = 'graph TD\n  ShareC-->ShareD';
+
+    await act(async () =>
+        root.render(
+            <ChatHostProvider host={{ code }}>
+                <MermaidBlock code={first} />
+                <MermaidBlock code={second} />
+            </ChatHostProvider>
+        )
+    );
+
+    await settle();
+    const initialReads = tokenReads;
+    const images = [...page.host.querySelectorAll('img')];
+    expect(images).toHaveLength(2);
+
+    // One theme lookup reads each token once regardless of how many diagrams are mounted.
+    tokens['--accent'] = '#cc3399';
+    page.document.documentElement.style.setProperty('--palette-revision', '20');
+    await nextPaint();
+
+    const readsForSwitch = tokenReads - initialReads;
+    expect(readsForSwitch).toBeGreaterThan(0);
+    expect(readsForSwitch).toBeLessThanOrEqual(initialReads);
+
+    const srcs = [...page.host.querySelectorAll('img')].map((img) => decodeURIComponent(img.getAttribute('src') ?? ''));
+    expect(srcs).toHaveLength(2);
+
+    for (const src of srcs) {
+        expect(src).toContain('--pele-accent:#cc3399;');
+    }
+});
+
+test('the diagram layout cache evicts the least recently used entry after 64 entries', async () => {
+    const renderSpy = spyOn(peleLazy, 'renderAsync').mockImplementation(async (source: string) => ({
+        svg: `<svg width="100" height="50"><text>${source}</text></svg>`,
+        width: 100,
+        height: 50,
+        links: [],
+        type: 'flowchart',
+        mermaidType: 'flowchart-v2'
+    }));
+
+    try {
+        for (let i = 0; i < 65; i++) {
+            await drawDiagram(`graph TD\n  Lru0-->Node${i}`);
+        }
+
+        expect(renderSpy).toHaveBeenCalledTimes(65);
+
+        // Entry 1 is still cached; touching it moves it ahead of entry 2.
+        await drawDiagram('graph TD\n  Lru0-->Node1');
+        expect(renderSpy).toHaveBeenCalledTimes(65);
+
+        // Entry 0 was evicted, and re-inserting it evicts entry 2 rather than the refreshed entry 1.
+        await drawDiagram('graph TD\n  Lru0-->Node0');
+        expect(renderSpy).toHaveBeenCalledTimes(66);
+
+        await drawDiagram('graph TD\n  Lru0-->Node1');
+        expect(renderSpy).toHaveBeenCalledTimes(66);
+
+        await drawDiagram('graph TD\n  Lru0-->Node2');
+        expect(renderSpy).toHaveBeenCalledTimes(67);
+    } finally {
+        renderSpy.mockRestore();
+    }
 });

@@ -1,12 +1,26 @@
 import type { ChatFileChange } from '@adecore/agent-contracts';
 import type { EditorEngine } from '@adecore/editor';
 import type { DiffSource } from '@adecore/editor-react';
-import { diffDocument, parsePatch } from '@adecore/merge';
-import { useMemo, type ReactNode } from 'react';
+import { diffDocument, parsePatch, type DiffDocument } from '@adecore/merge';
+import type { ReactNode } from 'react';
 import type { DiffContents } from '../full-diff';
 import { diffSourceBudget, patchSourceBudget } from './diff-source-budget';
 import { DiffOmitted } from './DiffOmitted';
 import { EditorDocumentDiff } from './EditorEditDiff';
+
+function patchDiffDocument(
+    diff: string,
+    oldText: string | undefined,
+    newText: string | undefined,
+    ignoreWhitespace: boolean,
+    sourceChecked: boolean
+): DiffDocument | undefined {
+    if (!sourceChecked && (!diffSourceBudget(oldText ?? '', newText ?? '') || !patchSourceBudget(diff))) {
+        return undefined;
+    }
+
+    return diffDocument(parsePatch(diff), oldText === undefined || newText === undefined ? undefined : { old: oldText, new: newText }, ignoreWhitespace);
+}
 
 export default function EditorPatchDiff({
     change,
@@ -35,18 +49,7 @@ export default function EditorPatchDiff({
 }) {
     const oldText = contents?.old;
     const newText = contents?.new;
-
-    const document = useMemo(() => {
-        if (!sourceChecked && (!diffSourceBudget(oldText ?? '', newText ?? '') || !patchSourceBudget(change.diff))) {
-            return undefined;
-        }
-
-        return diffDocument(
-            parsePatch(change.diff),
-            oldText === undefined || newText === undefined ? undefined : { old: oldText, new: newText },
-            ignoreWhitespace
-        );
-    }, [change.diff, oldText, newText, ignoreWhitespace, sourceChecked]);
+    const document = patchDiffDocument(change.diff, oldText, newText, ignoreWhitespace, sourceChecked);
 
     if (document === undefined) {
         return <DiffOmitted path={change.path} />;

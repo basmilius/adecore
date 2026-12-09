@@ -142,9 +142,9 @@ function ReadyImage({ chatId, attachment, prompt, transparent }: { chatId: strin
                       }
                   } catch {
                       // The host's dialog shows why; the row stays as it was.
-                  } finally {
-                      setSaving(false);
                   }
+
+                  setSaving(false);
               };
 
     const lightboxActions = (
