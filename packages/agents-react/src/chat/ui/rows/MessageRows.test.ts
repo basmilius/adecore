@@ -10,7 +10,9 @@ import { ChatHostProvider, type ChatHost, type CommandLookSent } from '../../../
 import { ChatScopeContext, type ChatScope } from '../../../scope';
 import { useChats } from '../../../state/chats';
 import { useProvidersStore } from '../../../state/providers';
+import { settledBlocksText } from '../markdown-blocks';
 import { ReplyContext, UiReplyNavigationContext } from '../reply-context';
+import { createSettledBlocksReader } from '../reveal';
 import { AssistantRow, NoteRow, ReplyHeader, SentByAgentRow, SentMessageRow, ThinkingRow, UserRow } from './MessageRows';
 
 const scope: ChatScope = {
@@ -370,5 +372,39 @@ describe('a thought', () => {
     test('a cut off one says it stopped, with or without a line to show', () => {
         expect(renderThought({ ...thought, stopped: true })).toContain('Stopped thinking after 4s');
         expect(renderThought({ ...thought, text: '**Reading the tests**', stopped: true })).toMatch(/Reading the tests<\/span>.*>Stopped after 4s<\/span>/);
+    });
+});
+
+describe('createSettledBlocksReader', () => {
+    const fixtures = [
+        'First paragraph.\n\nSecond, still',
+        '- one\n\n- two\n\nDone',
+        'Intro\n\n## Setup\n\nInstall it.\n\nNext',
+        'Intro\n\n# Plan\n\n## Setup\n\nInstall it.\n\nNext',
+        'Intro\n## Setup\n\nInstall',
+        '**Risk by area:**\n\n| a |\n|---|\n\nDone',
+        'Intro\n**Setup**\n\nInstall',
+        '\n**Setup**\n\nInstall',
+        'Intro\n```ts\na\n```\nNext',
+        '## Code\n\n```ts\na\n\nb\n```\n\nAfter',
+        'First.\r\n\r\n## Heading\r\n\r\nBody.\r\n\r\nTail',
+        'First [doc].\n\nSecond.\n\n[doc]: https://example.com'
+    ];
+
+    test.each(fixtures)('matches settledBlocksText at every prefix of %j', (text) => {
+        const readSettled = createSettledBlocksReader();
+
+        for (let end = 0; end <= text.length; end++) {
+            const prefix = text.slice(0, end);
+            expect(readSettled(prefix)).toBe(settledBlocksText(prefix));
+        }
+    });
+
+    test('handles replacements and truncations cleanly', () => {
+        const readSettled = createSettledBlocksReader();
+
+        for (const text of ['First.\n\nSecond.\n\nTail', 'Other.\n\nDone', 'Only one', 'Intro\n\n## Head\n\nBody\n\nEnd']) {
+            expect(readSettled(text)).toBe(settledBlocksText(text));
+        }
     });
 });

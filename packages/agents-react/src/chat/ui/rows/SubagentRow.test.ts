@@ -1,11 +1,12 @@
-import { describe, expect, test } from 'bun:test';
-import type { ChatSubagentItem, ChatToolItem } from '@adecore/agent-contracts';
+import { describe, expect, spyOn, test } from 'bun:test';
+import type { ChatAssistantItem, ChatSubagentItem, ChatToolItem } from '@adecore/agent-contracts';
 import { parseHTML } from 'linkedom';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { ChatThreadItem } from '../../../chat-sink';
 import { ChatHostProvider } from '../../../host/host';
 import { ChatScopeContext, type ChatScope } from '../../../scope';
+import * as markdownCache from '../markdown-cache';
 import { SubagentRow } from './SubagentRow';
 
 const scope: ChatScope = {
@@ -62,5 +63,38 @@ describe('SubagentRow', () => {
     test('says nothing about work it did when all of it was tool lines', () => {
         expect(render([tool('read', 'Read')], true).documentElement.textContent).not.toContain('Nothing to show yet.');
         expect(render([], true).documentElement.textContent).toContain('Nothing to show yet.');
+    });
+
+    test('renders streaming child text uncached so intermediate prefixes do not thrash the markdown cache, and caches once settled', () => {
+        markdownCache.forgetParsedMarkdown();
+        const variants: Array<string | null> = [];
+        const original = markdownCache.parseMarkdown;
+
+        const parseSpy = spyOn(markdownCache, 'parseMarkdown').mockImplementation((variant, options) => {
+            variants.push(variant);
+
+            return original(variant, options);
+        });
+
+        try {
+            const streamingChild = (text: string, streaming: boolean): ChatAssistantItem => ({
+                id: 'child-reply',
+                kind: 'assistant',
+                createdAt: 1,
+                turnId: 't1',
+                text,
+                streaming,
+                parentToolUseId: 'agent-call'
+            });
+
+            render([streamingChild('Chunk 1', true)], false);
+            render([streamingChild('Chunk 1 and chunk 2', true)], false);
+            render([streamingChild('Chunk 1 and chunk 2 done.', false)], false);
+
+            expect(variants).toEqual([null, null, 'markdown\u0003false\u0003true']);
+        } finally {
+            parseSpy.mockRestore();
+            markdownCache.forgetParsedMarkdown();
+        }
     });
 });

@@ -555,3 +555,72 @@ describe('chat replay publication', () => {
         }
     });
 });
+
+describe('waitingRequestsOf memoization and apply no-op bailout', () => {
+    const approval = (id: string, decision: 'pending' | 'allow'): Extract<ChatThreadItem, { kind: 'approval' }> => ({
+        id,
+        kind: 'approval',
+        createdAt: 0,
+        turnId: null,
+        requestId: `req-${id}`,
+        toolUseId: `call-${id}`,
+        toolName: 'Bash',
+        input: {},
+        description: null,
+        canAllowAlways: false,
+        decision
+    });
+
+    test('waitingRequestsOf returns the same array across text deltas and recomputes on structural change', () => {
+        expect(waitingRequestsOf(undefined)).toEqual([]);
+        const reply: ChatThreadItem = { id: 'r', kind: 'assistant', createdAt: 0, turnId: null, text: 'Hello', streaming: true };
+        const pending = approval('a1', 'pending');
+        const items = { r: reply, a1: pending };
+        const state: ChatState = { info: info(), items, structure: items, order: ['r', 'a1'] };
+
+        const first = waitingRequestsOf(state);
+        expect(first).toEqual([pending]);
+
+        const grown = applyEvent(state, { type: 'delta', itemId: 'r', text: ' world' });
+        expect(grown.structure).toBe(state.structure);
+        expect(waitingRequestsOf(grown)).toBe(first);
+
+        const reordered = waitingRequestsOf({ structure: state.structure, order: ['a1', 'r'], waitingBefore: state.waitingBefore });
+        expect(reordered).not.toBe(first);
+        expect(reordered).toEqual([pending]);
+
+        const withBefore = waitingRequestsOf({ structure: state.structure, order: ['r'], waitingBefore: ['a1'] });
+        expect(withBefore).toEqual([pending]);
+
+        const answered = applyEvent(grown, { type: 'item', item: approval('a1', 'allow') });
+        expect(waitingRequestsOf(answered)).toEqual([]);
+    });
+
+    test('useChats.apply skips notifying subscribers when an event makes no change', () => {
+        const key = 'apply-noop/chat-1';
+        const reply: ChatThreadItem = { id: 'r', kind: 'assistant', createdAt: 0, turnId: null, text: 'Hello', streaming: true };
+        useChats.getState().reset(key, info(), [reply]);
+
+        let notifications = 0;
+        const stop = useChats.subscribe(() => {
+            notifications += 1;
+        });
+
+        try {
+            const before = useChats.getState().byKey;
+            useChats.getState().apply('apply-noop/missing', { type: 'unknown', raw: {} });
+            useChats.getState().apply(key, { type: 'unknown', raw: { type: 'future' } });
+            useChats.getState().apply(key, { type: 'delta', itemId: 'missing', text: 'x' });
+            useChats.getState().apply(key, { type: 'delta', itemId: 'r', text: '', textLength: 999, ui: [] });
+
+            expect(notifications).toBe(0);
+            expect(useChats.getState().byKey).toBe(before);
+
+            useChats.getState().apply(key, { type: 'delta', itemId: 'r', text: '!' });
+            expect(notifications).toBe(1);
+        } finally {
+            stop();
+            useChats.getState().forget(key);
+        }
+    });
+});

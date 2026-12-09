@@ -32,7 +32,7 @@ import {
     SquareTerminal,
     TriangleAlert
 } from 'lucide-react';
-import { useContext, useState, type ReactNode } from 'react';
+import { useContext, useState, type ComponentProps, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { CliMark } from '../../../agents/AgentModelLabel';
 import { useChatHost, type CommandLookSent, type ReplyAuthor } from '../../../host/host';
@@ -58,12 +58,11 @@ import { ROW_GUTTER } from '../icons';
 import { ImageGroup, ImageThumb } from '../ImageView';
 import { UiReply } from '../intelligent-ui/UiReply';
 import { Markdown, MessageMarkdown, ReplyMarkdown } from '../Markdown';
-import { settledBlocksText } from '../markdown-blocks';
 import { ReferenceLookupContext } from '../reference-lookup';
 import { ReferenceChip } from '../ReferenceChip';
 import { WHOLE_FADE_CLASS } from '../rehype-fade';
 import { ReplyContext, UiReplyNavigationContext } from '../reply-context';
-import { useRevealedText } from '../reveal';
+import { createSettledBlocksReader, useRevealedText } from '../reveal';
 import { useReferenceLookup } from '../thread-references';
 import { RunningFor, ToolBody } from './WorkRows';
 
@@ -487,20 +486,74 @@ function Writing() {
     return <span className="chat-live-text text-sm">{t('rows.reply.writing')}</span>;
 }
 
+// Passing a rehypePlugins array opts out of the global parsed-markdown LRU while text is still growing.
+const STREAMING_REHYPE_PLUGINS: NonNullable<ComponentProps<typeof Markdown>['rehypePlugins']> = [];
+
+type StreamingMode = ReturnType<typeof useHostStreaming>;
+
+function useAssistantItem(chatId: string, derived: ChatAssistantItem, mode: StreamingMode): ChatAssistantItem {
+    return useChatRow(chatId, (row) => {
+        const current = row?.items[derived.id];
+
+        if (current?.kind !== 'assistant') {
+            return derived;
+        }
+
+        if (!current.streaming || mode === 'blocks') {
+            return current;
+        }
+
+        if (mode === 'words' && current.ui?.length && !current.parentToolUseId) {
+            return current;
+        }
+
+        const structural = row?.structure[derived.id];
+
+        if (structural?.kind === 'assistant' && structural.streaming && (mode === 'whole' || (structural.text === '') === (current.text === ''))) {
+            return structural;
+        }
+
+        return current;
+    });
+}
+
+function useThinkingItem(chatId: string, derived: ChatThinkingItem, mode: StreamingMode, open: boolean): ChatThinkingItem {
+    return useChatRow(chatId, (row) => {
+        const current = row?.items[derived.id];
+
+        if (current?.kind !== 'thinking') {
+            return derived;
+        }
+
+        if (!current.streaming || mode === 'blocks' || (mode === 'whole' && open)) {
+            return current;
+        }
+
+        const structural = row?.structure[derived.id];
+
+        if (structural?.kind === 'thinking' && structural.streaming) {
+            return structural;
+        }
+
+        return current;
+    });
+}
+
 /*
  * A reply, streamed a word, a block or the whole of it at a time. Only a row that saw the reply being
  * written fades anything in: an old reply scrolled back into view just stands there.
  */
 export function AssistantRow({ chatId, item: derived }: { chatId: string; item: ChatAssistantItem }) {
-    const item = useCurrentItem(chatId, derived);
+    const mode = useHostStreaming();
+    const item = useAssistantItem(chatId, derived, mode);
     const lookup = useReferenceLookup(chatId);
     const scope = useChatScope();
     const context = useContext(ReplyContext);
     const reply = context === null && !item.parentToolUseId ? { scopeId: scope.id, chatId, itemId: item.id, streaming: item.streaming } : undefined;
-    const mode = useHostStreaming();
     const [sawWriting] = useState(item.streaming);
+    const [readSettled] = useState(createSettledBlocksReader);
     const live = mode === 'words' && item.streaming;
-    const reveal = useRevealedText(item.text, live);
+    const reveal = useRevealedText(item.text, live, scope.keyOf(chatId), item.id);
 
     if (item.ui?.length && !item.parentToolUseId && !(mode === 'whole' && item.streaming)) {
         return (
@@ -521,7 +574,7 @@ export function AssistantRow({ chatId, item: derived }: { chatId: string; item: 
     }
 
     if (mode === 'blocks') {
-        const settled = item.streaming ? settledBlocksText(item.text) : item.text;
+        const settled = item.streaming ? readSettled(item.text) : item.text;
 
         return (
             <div data-find-item={item.id} className="-mx-1 px-1 pb-2" onCopy={(e) => copySelectionWithChips(e.nativeEvent)}>
@@ -571,12 +624,14 @@ export function AssistantRow({ chatId, item: derived }: { chatId: string; item: 
  */
 export function ThinkingRow({ chatId, item: derived }: { chatId: string; item: ChatThinkingItem }) {
     const { t } = useTranslation('agent-chat');
-    const item = useCurrentItem(chatId, derived);
     const mode = useHostStreaming();
     const [open, setOpen] = useState(false);
-    const reveal = useRevealedText(item.text, mode === 'words' && item.streaming);
+    const item = useThinkingItem(chatId, derived, mode, open);
+    const scope = useChatScope();
+    const [readSettled] = useState(createSettledBlocksReader);
+    const reveal = useRevealedText(item.text, mode === 'words' && item.streaming, scope.keyOf(chatId), item.id);
     // A block at a time, the paragraphs of the thought that closed are shown as they land.
-    const settled = mode === 'blocks' && item.streaming ? settledBlocksText(item.text) : null;
+    const settled = mode === 'blocks' && item.streaming ? readSettled(item.text) : null;
     // Whole, the thought stays behind "Thinking…" until it is done and then folds like any other.
     const shown = open || reveal.active || (settled !== null && settled !== '');
     const text = settled ?? reveal.text;
@@ -619,7 +674,7 @@ export function ThinkingRow({ chatId, item: derived }: { chatId: string; item: C
                             <FadingWords text={reveal.text} />
                         </div>
                     ) : (
-                        <Markdown text={text} muted />
+                        <Markdown text={text} muted rehypePlugins={item.streaming ? STREAMING_REHYPE_PLUGINS : undefined} />
                     )}
                 </div>
             )}
