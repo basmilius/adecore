@@ -7,7 +7,7 @@ import { useHostCanReorderAccounts } from '../../../host/host-hooks';
 import { useChatScope } from '../../../scope';
 import { errorCode } from '../../../transport';
 import { useChatActions } from '../../actions';
-import { rememberChatAccount, rememberChatSelection } from '../../preferences';
+import { rememberChatAccount } from '../../preferences';
 import { composerStopOf } from '../../subagent-list';
 import type { ComposerNotice } from './use-notice';
 
@@ -47,14 +47,10 @@ export function useChatControls({ chatId, info, notice: { setNotice, showError }
             });
     };
 
-    // A mode picked here is this chat's; the default for new chats changes only in the settings.
+    // A model or mode picked here is this chat's; the default for new chats changes only in the settings.
     const configure = (patch: { selection?: ModelSelection; runtimeMode?: RuntimeMode; account?: string }): void => {
         runConfiguration(() =>
             actions.configure(chatId, patch).then(() => {
-                if (patch.selection) {
-                    rememberChatSelection(info.provider, patch.selection);
-                }
-
                 // On a machine that keeps an order of its accounts an account picked here is this chat's alone; new chats start on its top one.
                 if (patch.account && !ordered) {
                     rememberChatAccount(scope.id, info.provider, patch.account);
@@ -68,7 +64,7 @@ export function useChatControls({ chatId, info, notice: { setNotice, showError }
         const selection: ModelSelection = { model: slug, options: {} };
 
         if (provider !== info.provider) {
-            runConfiguration(() => onRetarget(provider, selection).then(() => rememberChatSelection(provider, selection)));
+            runConfiguration(() => onRetarget(provider, selection));
 
             return;
         }

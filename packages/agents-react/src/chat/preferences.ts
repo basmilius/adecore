@@ -90,7 +90,7 @@ export function parseChatPreferences(raw: string | null): ChatPreferences {
     }
 }
 
-/* Which CLI a chat opens on when its node names none: the last one a model was picked for. */
+/* Which CLI a chat opens on when its node names none: the last one a default model was set for. */
 export function defaultProvider(preferences: ChatPreferences): AgentKind | null {
     return preferences.lastProvider;
 }
@@ -181,7 +181,7 @@ export function chatPreferencesPayload(
 
 const storage = persistedJson<ChatPreferences>(storageKey, parseChatPreferences, DEFAULT_CHAT_PREFERENCES, () => chatStorageLegacyKeys('preferences'));
 
-/* What a new agent starts with: the last model and modes the person picked, like a remembered default. */
+/* What a new agent starts with: the model and modes the person set as the default in the settings. */
 export const useChatPreferences = createChatStore<ChatPreferences>(
     () => DEFAULT_CHAT_PREFERENCES,
     (store) => store.setState(storage.read(), true)
@@ -212,7 +212,7 @@ function write(preferences: ChatPreferences): void {
     store({ ...preferences, changedAt: Date.now() });
 }
 
-/* The composer writes here on every change and the settings dialog too; both edit the same remembered default. */
+/* Only the settings write the default; a pick in a chat's composer stays that chat's. */
 export function rememberChatPreferences(patch: Partial<ChatPreferences>): void {
     write({ ...useChatPreferences.getState(), ...patch });
 }
