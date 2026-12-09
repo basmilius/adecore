@@ -746,7 +746,37 @@ function placeAlong(layering: Layering, edges: Edges, ports: Ports, labelSizes: 
 
 /* A label that no channel placed (a loop in the last layer, an edge with a pinned end) moves down until it is clear. */
 function settleLabels(edges: readonly EdgeRoute[], unplaced: ReadonlySet<number>, nodes: readonly NodeBox[], groups: readonly GroupBox[]): void {
-    const settled = edges.flatMap((edge) => (edge.label && !unplaced.has(edge.index) ? [edge.label] : []));
+    if (unplaced.size === 0) {
+        return;
+    }
+
+    const settled: EdgeLabelBox[] = [];
+
+    for (const edge of edges) {
+        if (edge.label && !unplaced.has(edge.index)) {
+            settled.push(edge.label);
+        }
+    }
+
+    const staticBoxes: Rect[] = [...nodes, ...groups.map((group) => group.labelBox)];
+
+    const taken = (label: EdgeLabelBox): boolean => {
+        for (let i = 0; i < staticBoxes.length; i++) {
+            if (intersects(staticBoxes[i]!, label)) {
+                return true;
+            }
+        }
+
+        for (let i = 0; i < settled.length; i++) {
+            const other = settled[i]!;
+
+            if (other.x - 4 < label.x + label.w && other.x + other.w + 4 > label.x && other.y - 4 < label.y + label.h && other.y + other.h + 4 > label.y) {
+                return true;
+            }
+        }
+
+        return false;
+    };
 
     for (const edge of edges) {
         const label = edge.label;
@@ -755,11 +785,7 @@ function settleLabels(edges: readonly EdgeRoute[], unplaced: ReadonlySet<number>
             continue;
         }
 
-        const taken = (): boolean =>
-            [...nodes, ...groups.map((group) => group.labelBox)].some((box) => intersects(box, label)) ||
-            settled.some((other) => intersects({ x: other.x - 4, y: other.y - 4, w: other.w + 8, h: other.h + 8 }, label));
-
-        for (let step = 0; step < 1000 && taken(); step++) {
+        for (let step = 0; step < 1000 && taken(label); step++) {
             label.y += 4;
         }
 

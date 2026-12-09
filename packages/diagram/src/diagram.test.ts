@@ -3,6 +3,7 @@ import wire from './fixtures/wire.json';
 import { layersOf, layoutOf, sizeOfNode, type DiagramLayout, type Point, type Rect } from './layout.ts';
 import type { DiagramDocument, DiagramEdge, DiagramNode } from './protocol.ts';
 import { readingOrder } from './reading-order.ts';
+import { routeChannel } from './route.ts';
 import { shapePaths, textLinesOf } from './shapes.ts';
 import { toSvg } from './svg.ts';
 
@@ -472,5 +473,88 @@ describe('readingOrder', () => {
             'Claude Code -> SessionManager: hooks',
             'Daemon wraps: SessionManager, ProjectStore'
         ]);
+    });
+});
+
+describe('routeChannel and label settling', () => {
+    test('orders crossing and collinear hops onto distinct tracks and places labels clear of obstacles', () => {
+        const result = routeChannel({
+            start: 100,
+            clearBefore: 20,
+            clearAfter: 20,
+            hops: [
+                { hop: 0, ya: 20, yb: 140 },
+                { hop: 1, ya: 120, yb: 40 },
+                { hop: 2, ya: 22, yb: 90 },
+                { hop: 3, ya: 80, yb: 80 }
+            ],
+            labels: [
+                { edge: 0, hop: 0, y: 20, along: 60, across: 16 },
+                { edge: 1, hop: 1, y: 120, along: 50, across: 16 },
+                { edge: 2, hop: 2, y: 22, along: 60, across: 16 },
+                { edge: 3, hop: 3, y: 80, along: 40, across: 16 }
+            ],
+            obstacles: [{ y: 60, h: 14 }]
+        });
+
+        expect(result.width).toBeGreaterThanOrEqual(64);
+        expect(result.trackX.size).toBe(3);
+        expect(new Set(result.trackX.values()).size).toBe(3);
+        expect(result.labels.size).toBe(4);
+
+        const rects = [...result.labels.values()];
+
+        for (let i = 0; i < rects.length; i++) {
+            const first = rects[i]!;
+            expect(first.y + first.h <= 60 || first.y >= 74).toBe(true);
+
+            for (let other = i + 1; other < rects.length; other++) {
+                expect(overlaps(first, rects[other]!)).toBe(false);
+            }
+        }
+    });
+
+    test('settles multiple unplaced labels from pinned nodes and last-layer loops without overlap', () => {
+        const document: DiagramDocument = {
+            version: 1,
+            rev: 1,
+            meta: { title: 'Pinned and loops', direction: 'right' },
+            groups: [{ id: 'g', label: 'Cluster', wraps: ['a', 'b'] }],
+            nodes: [
+                { id: 'a', label: 'Start' },
+                { id: 'b', label: 'End' },
+                { id: 'p', label: 'Pinned', pos: [260, 0] }
+            ],
+            edges: [
+                { from: 'a', to: 'b', label: 'main' },
+                { from: 'b', to: 'b', label: 'retry one' },
+                { from: 'b', to: 'b', label: 'retry two' },
+                { from: 'a', to: 'p', label: 'pinned one' },
+                { from: 'b', to: 'p', label: 'pinned two' }
+            ]
+        };
+
+        const first = layoutOf(document);
+        const second = layoutOf(document);
+        expect(second).toEqual(first);
+
+        const labels = first.edges.flatMap((edge) => (edge.label ? [edge.label] : []));
+        expect(labels).toHaveLength(5);
+
+        for (let i = 0; i < labels.length; i++) {
+            const label = labels[i]!;
+
+            for (const box of first.nodes) {
+                expect(overlaps(label, box)).toBe(false);
+            }
+
+            for (const group of first.groups) {
+                expect(overlaps(label, group.labelBox)).toBe(false);
+            }
+
+            for (let other = i + 1; other < labels.length; other++) {
+                expect(overlaps(label, labels[other]!)).toBe(false);
+            }
+        }
     });
 });

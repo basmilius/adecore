@@ -72,18 +72,40 @@ function roundedRectPath(w: number, h: number, radius: number): string {
     return `M ${corner} 0 L ${w - corner} 0 Q ${w} 0 ${w} ${corner} L ${w} ${h - corner} Q ${w} ${h} ${w - corner} ${h} L ${corner} ${h} Q 0 ${h} 0 ${h - corner} L 0 ${corner} Q 0 0 ${corner} 0 Z`;
 }
 
+function round(value: number): number {
+    return Math.round(value * 100) / 100;
+}
+
 function outlineToPath(outline: readonly (readonly number[])[]): string {
     if (outline.length === 0) {
         return '';
     }
 
-    const [first, ...rest] = outline;
+    const first = outline[0]!;
+    let path = `M ${round(first[0]!)} ${round(first[1]!)}`;
 
-    return `M ${first![0]} ${first![1]} ${rest.map((point) => `L ${point[0]} ${point[1]}`).join(' ')} Z`;
+    for (let i = 1; i < outline.length; i++) {
+        const point = outline[i]!;
+        path += ` L ${round(point[0]!)} ${round(point[1]!)}`;
+    }
+
+    return `${path} Z`;
 }
 
 function freehandOutline(element: DrawingElement & { kind: 'freehand' }): string {
-    const points = element.points.map(([x, y, pressure]) => [x, y, pressure ?? 0.5] as [number, number, number]);
+    const points: [number, number, number][] = [];
+    let simulatePressure = true;
+
+    for (let i = 0; i < element.points.length; i++) {
+        const point = element.points[i]!;
+        const pressure = point[2];
+
+        if (pressure !== undefined) {
+            simulatePressure = false;
+        }
+
+        points.push([point[0], point[1], pressure ?? 0.5]);
+    }
 
     const outline = getStroke(points, {
         size: element.strokeWidth * 4 + 2,
@@ -91,7 +113,7 @@ function freehandOutline(element: DrawingElement & { kind: 'freehand' }): string
         smoothing: 0.5,
         streamline: 0.5,
         // A pressure of exactly 0.5 on every point is a mouse; the stroke gets its taper from speed.
-        simulatePressure: element.points.every((point) => point[2] === undefined)
+        simulatePressure
     });
 
     return outlineToPath(outline);
@@ -101,11 +123,9 @@ function linesToPath(segments: readonly [Point, Point][]): string {
     return segments.map(([from, to]) => `M ${from.x} ${from.y} L ${to.x} ${to.y}`).join(' ');
 }
 
-/*
- * One element as paths in its own frame: the origin is the element's own (x, y), so the painter
- * translates and turns, and a path can be cached until the element's shape itself changes.
- */
-export function pathsOfElement(element: DrawingElement): ElementPath[] {
+const pathCache = new WeakMap<DrawingElement, ElementPath[]>();
+
+function computePathsOfElement(element: DrawingElement): ElementPath[] {
     if (element.kind === 'text') {
         return [];
     }
@@ -175,4 +195,21 @@ export function pathsOfElement(element: DrawingElement): ElementPath[] {
 
     // The head is always solid: a dashed arrow still points at something.
     return heads.length === 0 ? paths : [...paths, { d: linesToPath(heads), role: 'stroke', strokeWidth: element.strokeWidth, dash: null }];
+}
+
+/*
+ * One element as paths in its own frame: the origin is the element's own (x, y), so the painter
+ * translates and turns, and a path can be cached until the element's shape itself changes.
+ */
+export function pathsOfElement(element: DrawingElement): ElementPath[] {
+    const cached = pathCache.get(element);
+
+    if (cached !== undefined) {
+        return cached;
+    }
+
+    const paths = computePathsOfElement(element);
+    pathCache.set(element, paths);
+
+    return paths;
 }

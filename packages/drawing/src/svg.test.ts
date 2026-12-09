@@ -92,6 +92,66 @@ describe('paths', () => {
     test('a text has no paths: the painter draws the glyphs', () => {
         expect(pathsOfElement(text('t', 'hello', 0, 0))).toEqual([]);
     });
+
+    test('pathsOfElement returns the cached array reference for the same element object', () => {
+        const elements: DrawingElement[] = [
+            rect('r'),
+            { kind: 'diamond', id: 'd', x: 0, y: 0, w: 80, h: 60, ...base },
+            { kind: 'ellipse', id: 'e', x: 0, y: 0, w: 80, h: 60, ...base },
+            line('l', [0, 0], [100, 40]),
+            {
+                kind: 'freehand',
+                id: 'f',
+                x: 0,
+                y: 0,
+                w: 30,
+                h: 20,
+                ...base,
+                points: [
+                    [0, 0],
+                    [15, 10],
+                    [30, 20]
+                ]
+            },
+            note('n', 'sticky'),
+            text('t', 'hello', 0, 0)
+        ];
+
+        for (const element of elements) {
+            const first = pathsOfElement(element);
+            const second = pathsOfElement(element);
+            const copy = pathsOfElement({ ...element });
+
+            expect(second).toBe(first);
+            expect(copy).not.toBe(first);
+            expect(copy).toEqual(first);
+        }
+    });
+
+    test('freehand outlines round coordinates to at most two decimal places', () => {
+        const paths = pathsOfElement({
+            kind: 'freehand',
+            id: 'rounded',
+            x: 0,
+            y: 0,
+            w: 40,
+            h: 25,
+            ...base,
+            points: [
+                [0, 0],
+                [12, 7],
+                [27, 19],
+                [40, 25]
+            ]
+        });
+
+        const path = paths[0]!.d;
+        const decimals = path.match(/\.\d+/g) ?? [];
+
+        expect(path.startsWith('M ')).toBe(true);
+        expect(path.endsWith(' Z')).toBe(true);
+        expect(decimals.every((fraction) => fraction.length <= 3)).toBe(true);
+    });
 });
 
 function note(id: string, value: string, x = 0, y = 0): DrawingElement {

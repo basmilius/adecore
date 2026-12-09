@@ -1,4 +1,4 @@
-import { intersects, type Point, type Rect } from '@adecore/utils/geometry';
+import type { Rect } from '@adecore/utils/geometry';
 
 const TRACK_GAP = 12;
 /* Space between the lane of labels and the first track. */
@@ -47,57 +47,50 @@ interface ChannelResult {
     labels: Map<number, Rect>;
 }
 
-function inflate(rect: Rect, by: number): Rect {
-    return { x: rect.x - by, y: rect.y - by, w: rect.w + by * 2, h: rect.h + by * 2 };
+function intersectsInflated(first: Rect, second: Rect, margin: number): boolean {
+    return (
+        first.x - margin < second.x + second.w &&
+        first.x + first.w + margin > second.x &&
+        first.y - margin < second.y + second.h &&
+        first.y + first.h + margin > second.y
+    );
 }
 
 /*
- * How badly two orthogonal polylines get in each other's way: a crossing counts once, a stretch where
- * they run on top of each other counts four times, since that is the one a reader cannot follow.
+ * How badly two vertical hops conflict when `left` takes a track before `right`: a crossing counts
+ * once, a collinear horizontal stretch counts four times. Equivalent to laying `left` on track 1
+ * and `right` on track 2 and comparing their three orthogonal segments.
  */
-function conflictsOf(left: readonly Point[], right: readonly Point[]): number {
+function hopConflicts(left: ChannelHop, right: ChannelHop): number {
     let total = 0;
 
-    for (let i = 1; i < left.length; i++) {
-        const a0 = left[i - 1]!;
-        const a1 = left[i]!;
+    if (Math.abs(left.ya - right.ya) < COLLINEAR) {
+        total += 4;
+    }
 
-        for (let j = 1; j < right.length; j++) {
-            const b0 = right[j - 1]!;
-            const b1 = right[j]!;
-            const aFlat = a0.y === a1.y;
-            const bFlat = b0.y === b1.y;
+    if (Math.abs(left.yb - right.ya) < COLLINEAR) {
+        total += 4;
+    }
 
-            if (aFlat !== bFlat) {
-                const [h0, h1, v0, v1] = aFlat ? [a0, a1, b0, b1] : [b0, b1, a0, a1];
+    if (Math.abs(left.yb - right.yb) < COLLINEAR) {
+        total += 4;
+    }
 
-                if (v0.x > Math.min(h0.x, h1.x) && v0.x < Math.max(h0.x, h1.x) && h0.y > Math.min(v0.y, v1.y) && h0.y < Math.max(v0.y, v1.y)) {
-                    total += 1;
-                }
+    const leftMin = Math.min(left.ya, left.yb);
+    const leftMax = Math.max(left.ya, left.yb);
 
-                continue;
-            }
+    if (right.ya > leftMin && right.ya < leftMax) {
+        total += 1;
+    }
 
-            const [along0, along1, other0, other1, gap] = aFlat
-                ? [Math.min(a0.x, a1.x), Math.max(a0.x, a1.x), Math.min(b0.x, b1.x), Math.max(b0.x, b1.x), Math.abs(a0.y - b0.y)]
-                : [Math.min(a0.y, a1.y), Math.max(a0.y, a1.y), Math.min(b0.y, b1.y), Math.max(b0.y, b1.y), Math.abs(a0.x - b0.x)];
+    const rightMin = Math.min(right.ya, right.yb);
+    const rightMax = Math.max(right.ya, right.yb);
 
-            if (gap < COLLINEAR && Math.min(along1, other1) > Math.max(along0, other0)) {
-                total += 4;
-            }
-        }
+    if (left.yb > rightMin && left.yb < rightMax) {
+        total += 1;
     }
 
     return total;
-}
-
-function sketchOf(hop: ChannelHop, track: number): Point[] {
-    return [
-        { x: 0, y: hop.ya },
-        { x: track * TRACK_GAP, y: hop.ya },
-        { x: track * TRACK_GAP, y: hop.yb },
-        { x: TRACK_GAP * 3, y: hop.yb }
-    ];
 }
 
 /*
@@ -118,9 +111,13 @@ export function routeChannel(input: ChannelInput): ChannelResult {
     const cost = new Array<number>(count * count).fill(0);
 
     for (let i = 0; i < count; i++) {
-        for (let j = 0; j < count; j++) {
-            if (i !== j && near(vertical[i]!, vertical[j]!)) {
-                cost[i * count + j] = conflictsOf(sketchOf(vertical[i]!, 1), sketchOf(vertical[j]!, 2));
+        const left = vertical[i]!;
+
+        for (let other = 0; other < count; other++) {
+            const right = vertical[other]!;
+
+            if (i !== other && near(left, right)) {
+                cost[i * count + other] = hopConflicts(left, right);
             }
         }
     }
@@ -191,7 +188,7 @@ export function routeChannel(input: ChannelInput): ChannelResult {
         x1 >= rect.x - 3 && x0 <= rect.x + rect.w + 3 && y1 >= rect.y - 3 && y0 <= rect.y + rect.h + 3;
 
     const blocked = (zone: Zone, rect: Rect): boolean =>
-        placed.some((other) => other.zone === zone && intersects(inflate(other.rect, 4), rect)) ||
+        placed.some((other) => other.zone === zone && intersectsInflated(other.rect, rect, 4)) ||
         input.obstacles.some((obstacle) => obstacle.y < rect.y + rect.h && rect.y < obstacle.y + obstacle.h);
 
     const onLine = (zone: Zone, rect: Rect, label: ChannelLabel): boolean =>
@@ -221,8 +218,16 @@ export function routeChannel(input: ChannelInput): ChannelResult {
         h: label.across
     });
 
+    const hopById = new Map<number, ChannelHop>();
+
+    for (const hop of input.hops) {
+        if (!hopById.has(hop.hop)) {
+            hopById.set(hop.hop, hop);
+        }
+    }
+
     for (const label of input.labels) {
-        const hop = input.hops.find((candidate) => candidate.hop === label.hop);
+        const hop = hopById.get(label.hop);
 
         const before = (slot: number) => [true, false].map((above) => ({ zone: 'before' as Zone, rect: inLane(label, slot * slotStep, label.y, above) }));
 
