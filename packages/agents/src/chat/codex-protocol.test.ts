@@ -39,6 +39,33 @@ function message(id: string, text: string, extra: Record<string, unknown> = {}) 
     };
 }
 
+type CapturedFrame = (typeof nativeInteractedCapture.frames)[number];
+
+// The capture kept only the root thread's frames; this puts back the turns the agent's own thread streams around them.
+function withChildTurns(frames: readonly CapturedFrame[]): Array<{ method: string; params: Record<string, any> }> {
+    return frames.flatMap((frame) => {
+        const item = frame.params.item;
+        const turn = (method: string, id: string) => ({
+            method,
+            params: { threadId: item.agentThreadId, turn: { id, status: method === 'turn/started' ? 'inProgress' : 'completed' } }
+        });
+
+        if (item.type !== 'subAgentActivity') {
+            return [frame];
+        }
+
+        if (frame.method === 'item/completed' && (item.kind === 'started' || item.kind === 'interacted')) {
+            return [frame, turn('turn/started', `${item.id}-turn`)];
+        }
+
+        if (frame.method === 'item/started' && item.kind === 'completed') {
+            return [turn('turn/completed', item.id.replace('subagent-completed-', '')), frame];
+        }
+
+        return [frame];
+    });
+}
+
 describe('CodexProtocol', () => {
     for (const [method, params] of [
         ['item/fileChange/requestApproval', { itemId: 'patch' }],
@@ -106,7 +133,7 @@ describe('CodexProtocol', () => {
         let completed = 0;
         let restarted = 0;
 
-        for (const frame of nativeInteractedCapture.frames) {
+        for (const frame of withChildTurns(nativeInteractedCapture.frames)) {
             for (const event of protocol.handle(frame)) {
                 projector.project(1, event);
 
@@ -121,7 +148,7 @@ describe('CodexProtocol', () => {
                         status: 'running',
                         turnId: 'root-turn',
                         finishedAt: null,
-                        native: { threadId: frame.params.item.agentThreadId }
+                        native: { threadId: frame.params.threadId }
                     });
                 }
             }
@@ -133,6 +160,72 @@ describe('CodexProtocol', () => {
         expect(completed).toBe(2);
         expect(thread.list().filter((item) => item.kind === 'subagent')).toHaveLength(1);
         expect(thread.list().find((item) => item.kind === 'subagent')).toMatchObject({ status: 'done', description: 'lifecycle_probe', turnId: 'root-turn' });
+    });
+
+    test('a message to an agent that finished starts no turn of its own, so its row stays done', () => {
+        const protocol = new CodexProtocol(1);
+        protocol.threadReady({ thread: { id: 'main' } });
+
+        const activity = (id: string, kind: string) => ({ type: 'subAgentActivity', id, kind, agentThreadId: 'agent-thread', agentPath: '/root/survey' });
+        const events = [activity('call_spawn', 'started'), activity('subagent-completed-1', 'completed'), activity('call_message', 'interacted')].flatMap(
+            (item) => protocol.handle({ method: 'item/completed', params: { threadId: 'main', turnId: 'main-turn', item } })
+        );
+
+        expect(events.map((event) => event.type)).toEqual(['tool.started', 'task.started', 'task.done']);
+    });
+
+    test('a follow-up task reopens the row with the turn it starts, and that turn settles it', () => {
+        const protocol = new CodexProtocol(1);
+        protocol.threadReady({ thread: { id: 'main' } });
+
+        const child = (method: string, status: string) =>
+            protocol.handle({ method, params: { threadId: 'agent-thread', turn: { id: 'agent-turn-2', status } } });
+        const activity = (id: string, kind: string) => ({ type: 'subAgentActivity', id, kind, agentThreadId: 'agent-thread', agentPath: '/root/survey' });
+
+        for (const item of [activity('call_spawn', 'started'), activity('subagent-completed-1', 'completed'), activity('call_followup', 'interacted')]) {
+            protocol.handle({ method: 'item/completed', params: { threadId: 'main', turnId: 'main-turn', item } });
+        }
+
+        expect(child('turn/started', 'inProgress')).toEqual([
+            {
+                type: 'task.started',
+                ref: 'call_spawn',
+                description: 'survey',
+                subagentType: null,
+                prompt: null,
+                background: true,
+                threadId: 'agent-thread',
+                resumed: true
+            }
+        ]);
+        expect(child('turn/started', 'inProgress')).toEqual([]);
+        expect(child('turn/completed', 'completed')).toEqual([{ type: 'task.done', ref: 'call_spawn', summary: null, ok: true }]);
+        expect(protocol.handle({ method: 'item/completed', params: { threadId: 'main', item: activity('subagent-completed-2', 'completed') } })).toEqual([]);
+    });
+
+    test('an agent of an agent gets a row only once a turn of its own runs, and that turn settles it', () => {
+        const protocol = new CodexProtocol(1);
+        protocol.threadReady({ thread: { id: 'main' } });
+
+        const reach = (threadId: string, id: string) =>
+            protocol.handle({
+                method: 'item/completed',
+                params: {
+                    threadId: 'main',
+                    item: { type: 'subAgentActivity', id, kind: 'interacted', agentThreadId: threadId, agentPath: `/root/parent/${threadId}` }
+                }
+            });
+        const child = (threadId: string, method: string) =>
+            protocol.handle({ method, params: { threadId, turn: { id: `${threadId}-turn`, status: 'completed' } } });
+
+        expect(reach('messaged', 'call_message')).toEqual([]);
+        expect(child('messaged', 'turn/completed')).toEqual([]);
+        expect(reach('tasked', 'call_followup')).toEqual([]);
+        expect(child('tasked', 'turn/started')).toEqual([
+            { type: 'tool.started', ref: 'call_followup', name: 'Agent', input: { agentPath: '/root/parent/tasked' }, parentRef: null },
+            { type: 'task.started', ref: 'call_followup', description: 'tasked', subagentType: null, prompt: null, background: true, threadId: 'tasked' }
+        ]);
+        expect(child('tasked', 'turn/completed')).toEqual([{ type: 'task.done', ref: 'call_followup', summary: null, ok: true }]);
     });
 
     test('reports the effective approval policy and sandbox from the handshake', () => {

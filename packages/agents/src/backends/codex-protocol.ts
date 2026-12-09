@@ -309,8 +309,11 @@ export class CodexProtocol {
     private ownThreadId: string | null = null;
     // Codex's `$CODEX_HOME` from `initialize`, the one folder a saved image is read from.
     codexHome: string | null = null;
-    // Per agent thread, the ref of the row that stands for it and whether that row has settled.
-    private readonly agentRows = new Map<string, { ref: string; label: string; settled: boolean; interaction?: string }>();
+    // Per agent thread, the ref of the row that stands for it and whether that row has settled. A row
+    // that follows turns opens and settles with its thread's own turns, which Codex streams here too.
+    private readonly agentRows = new Map<string, { ref: string; label: string; settled: boolean; followsTurns?: boolean }>();
+    // Agent threads the chat reached without seeing them start, which get a row only once they run a turn.
+    private readonly reachedAgents = new Map<string, { ref: string; path: string }>();
     // The context the last token usage named, so a compaction knows what it folded.
     private contextTokens = 0;
     // While a compaction runs: the size it started from, and the usage Codex 0.166.0 sends just before the item completes.
@@ -428,13 +431,12 @@ export class CodexProtocol {
         const threadId = frame.method === 'thread/started' ? (isRecord(params.thread) ? str(params.thread.id) : null) : str(params.threadId);
 
         if (threadId !== null && this.ownThreadId !== null && threadId !== this.ownThreadId) {
-            if (frame.method === 'turn/completed') {
-                this.withdrawOwner(
-                    threadId,
-                    isRecord(params.turn) ? str(params.turn.id) : null,
-                    events,
-                    isRecord(params.turn) && params.turn.status === 'completed'
-                );
+            if (frame.method === 'turn/started') {
+                this.childTurnStarted(threadId, events);
+            } else if (frame.method === 'turn/completed') {
+                const completed = isRecord(params.turn) && params.turn.status === 'completed';
+                this.withdrawOwner(threadId, isRecord(params.turn) ? str(params.turn.id) : null, events, completed);
+                this.childTurnCompleted(threadId, completed, events);
             } else if (frame.method === 'thread/closed') {
                 this.withdrawOwner(threadId, null, events);
             } else if (frame.method === 'item/started') {
@@ -710,6 +712,7 @@ export class CodexProtocol {
         this.pending.clear();
         this.toolInputs.clear();
         this.agentRows.clear();
+        this.reachedAgents.clear();
     }
 
     declineRequest(requestId: string): { rpcId: CodexRpcId; result: unknown } | null {
@@ -1326,6 +1329,10 @@ export class CodexProtocol {
      * What Codex 0.156.1 reports of an agent it spawned instead of a spawnAgent call: `started` under the
      * spawn's call id with the agent's thread, then `completed` or `interrupted` under an id of its own that
      * only the thread ties back to the row. Each comes as item/started and again as item/completed.
+     *
+     * `interacted` stands for both a follow-up task and a plain message, and only the first starts a turn,
+     * so the agent's own turns reopen and settle its row. An agent of an agent, or one spawned before a
+     * restart, is only ever `interacted` here; it gets a row once a turn of its own shows it runs.
      */
     private subAgentActivity(item: Frame, events: BackendEvent[]): void {
         const ref = str(item.id);
@@ -1337,31 +1344,18 @@ export class CodexProtocol {
         }
 
         const row = this.agentRows.get(threadId);
+        // The path ends in the name the parent gave the agent, which is all the stream says about its task.
+        const path = str(item.agentPath) ?? '';
 
-        if ((kind === 'started' || kind === 'interacted') && row === undefined) {
-            // The path ends in the name the parent gave the agent, which is all the stream says about its task.
-            const path = str(item.agentPath) ?? '';
-            this.agentRows.set(threadId, { ref, label: path.split('/').at(-1) ?? '', settled: false, ...(kind === 'interacted' ? { interaction: ref } : {}) });
-            events.push({ type: 'tool.started', ref, name: 'Agent', input: { agentPath: path }, parentRef: null });
-            events.push({ type: 'task.started', ref, description: path.split('/').at(-1) ?? '', subagentType: null, prompt: null, background: true, threadId });
+        if (kind === 'started' && row === undefined) {
+            this.reachedAgents.delete(threadId);
+            this.openAgentRow(threadId, ref, path, events);
 
             return;
         }
 
-        if (kind === 'interacted' && row !== undefined && row.interaction !== ref) {
-            row.interaction = ref;
-            row.settled = false;
-
-            events.push({
-                type: 'task.started',
-                ref: row.ref,
-                description: row.label,
-                subagentType: null,
-                prompt: null,
-                background: true,
-                threadId,
-                resumed: true
-            });
+        if (kind === 'interacted' && row === undefined) {
+            this.reachedAgents.set(threadId, { ref, path });
 
             return;
         }
@@ -1371,6 +1365,53 @@ export class CodexProtocol {
             this.withdrawOwner(threadId, null, events, kind === 'completed');
             events.push({ type: 'task.done', ref: row.ref, summary: null, ok: kind === 'completed' });
         }
+    }
+
+    private openAgentRow(threadId: string, ref: string, path: string, events: BackendEvent[]): void {
+        const label = path.split('/').at(-1) ?? '';
+        this.agentRows.set(threadId, { ref, label, settled: false, followsTurns: true });
+        events.push({ type: 'tool.started', ref, name: 'Agent', input: { agentPath: path }, parentRef: null });
+        events.push({ type: 'task.started', ref, description: label, subagentType: null, prompt: null, background: true, threadId });
+    }
+
+    private childTurnStarted(threadId: string, events: BackendEvent[]): void {
+        const row = this.agentRows.get(threadId);
+        const reached = this.reachedAgents.get(threadId);
+
+        if (row === undefined && reached !== undefined) {
+            this.reachedAgents.delete(threadId);
+            this.openAgentRow(threadId, reached.ref, reached.path, events);
+
+            return;
+        }
+
+        if (row === undefined || !row.followsTurns || !row.settled) {
+            return;
+        }
+
+        row.settled = false;
+
+        events.push({
+            type: 'task.started',
+            ref: row.ref,
+            description: row.label,
+            subagentType: null,
+            prompt: null,
+            background: true,
+            threadId,
+            resumed: true
+        });
+    }
+
+    private childTurnCompleted(threadId: string, completed: boolean, events: BackendEvent[]): void {
+        const row = this.agentRows.get(threadId);
+
+        if (row === undefined || !row.followsTurns || row.settled) {
+            return;
+        }
+
+        row.settled = true;
+        events.push({ type: 'task.done', ref: row.ref, summary: null, ok: completed });
     }
 
     private tool(
