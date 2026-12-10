@@ -10,6 +10,7 @@ import { ChatHostProvider, type ChatHost, type CommandLookSent } from '../../../
 import { ChatScopeContext, type ChatScope } from '../../../scope';
 import { useChats } from '../../../state/chats';
 import { useProvidersStore } from '../../../state/providers';
+import { createMarkdownBlockSplitter, settledBlocksText } from '../markdown-blocks';
 import { ReplyContext, UiReplyNavigationContext } from '../reply-context';
 import { AssistantRow, NoteRow, ReplyHeader, SentByAgentRow, SentMessageRow, ThinkingRow, UserRow } from './MessageRows';
 
@@ -370,5 +371,100 @@ describe('a thought', () => {
     test('a cut off one says it stopped, with or without a line to show', () => {
         expect(renderThought({ ...thought, stopped: true })).toContain('Stopped thinking after 4s');
         expect(renderThought({ ...thought, text: '**Reading the tests**', stopped: true })).toMatch(/Reading the tests<\/span>.*>Stopped after 4s<\/span>/);
+    });
+});
+
+describe('the settled blocks of a reply that grows, read through one splitter as a row does', () => {
+    const pieces = [
+        'word ',
+        'text',
+        '\n',
+        '\n\n',
+        '\r\n',
+        '# Head',
+        '## Sub\n',
+        '**Bold**',
+        '**Bold:**\n',
+        '- item\n',
+        '  cont\n',
+        '1. one\n',
+        '```ts\n',
+        '```\n',
+        '~~~\n',
+        '| a | b |\n',
+        '|---|---|\n',
+        '> quote\n',
+        '[doc]: https://example.com\n',
+        '[doc]',
+        '    code\n',
+        '<div>\n',
+        '---\n',
+        '* a\n',
+        '#',
+        '**'
+    ];
+
+    function seeded(seed: number): () => number {
+        let state = seed;
+
+        return () => {
+            state = (state * 1664525 + 1013904223) >>> 0;
+
+            return state / 0x100000000;
+        };
+    }
+
+    const fixtures = [
+        'First paragraph.\n\nSecond, still',
+        '- one\n\n- two\n\nDone',
+        'Intro\n\n## Setup\n\nInstall it.\n\nNext',
+        'Intro\n\n# Plan\n\n## Setup\n\nInstall it.\n\nNext',
+        'Intro\n## Setup\n\nInstall',
+        '**Risk by area:**\n\n| a |\n|---|\n\nDone',
+        'Intro\n**Setup**\n\nInstall',
+        '\n**Setup**\n\nInstall',
+        'Intro\n```ts\na\n```\nNext',
+        '## Code\n\n```ts\na\n\nb\n```\n\nAfter',
+        'First.\r\n\r\n## Heading\r\n\r\nBody.\r\n\r\nTail',
+        'First [doc].\n\nSecond.\n\n[doc]: https://example.com'
+    ];
+
+    test.each(fixtures)('are those of each prefix read on its own, for %j', (text) => {
+        const split = createMarkdownBlockSplitter();
+
+        for (let end = 0; end <= text.length; end++) {
+            const prefix = text.slice(0, end);
+
+            expect(settledBlocksText(prefix, split)).toBe(settledBlocksText(prefix));
+        }
+    });
+
+    test('are those of the text read on its own, however it grew, was cut or was replaced', () => {
+        const differing: string[] = [];
+
+        for (let seed = 1; seed <= 300; seed++) {
+            const next = seeded(seed);
+            const split = createMarkdownBlockSplitter();
+            let text = '';
+
+            for (let step = 0; step < 40; step++) {
+                const roll = next();
+                const piece = pieces[Math.floor(next() * pieces.length)]!;
+
+                if (roll < 0.03) {
+                    text = text.slice(0, Math.floor(next() * text.length));
+                } else if (roll < 0.05) {
+                    text = piece + text;
+                } else {
+                    text += piece.slice(0, 1 + Math.floor(next() * piece.length));
+                }
+
+                if (settledBlocksText(text, split) !== settledBlocksText(text)) {
+                    differing.push(`seed ${seed}: ${JSON.stringify(text)}`);
+                }
+            }
+        }
+
+        expect(differing).toEqual([]);
     });
 });

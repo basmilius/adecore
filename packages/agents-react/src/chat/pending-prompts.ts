@@ -3,10 +3,18 @@ import type { ChatThreadInfo } from '../chat-sink';
 import type { PendingPrompt } from '../host/prompts';
 import type { PromptSubject } from '../host/prompts';
 import type { ChatScope } from '../scope';
-import { useChats, waitingRequestsOf } from '../state/chats';
+import { useChats, waitingRequestsOf, type ChatState, type ChatStatuses, type ChatsById } from '../state/chats';
 import { subagentTitle } from './subagent-list';
 
 type ChatPromptSubject = Extract<PromptSubject, { kind: 'chat' }>;
+
+interface VisitedChat {
+    key: string;
+    structure: ChatState['structure'] | undefined;
+    order: ChatState['order'] | undefined;
+    waitingBefore: ChatState['waitingBefore'];
+    info: ChatState['info'] | undefined;
+}
 
 function stillWaiting(item: PendingPrompt, info: ChatThreadInfo): boolean {
     return (
@@ -25,6 +33,8 @@ export class ChatPromptFeed {
     private readonly children = new Map<string, () => void>();
     private unsubscribe: (() => void) | undefined;
     private current: ChatPromptSubject[] | null = null;
+    private lastStatusByKey: ChatStatuses | null = null;
+    private visited: VisitedChat[] | null = null;
     private disposed = false;
 
     constructor(scope: ChatScope, chatId: string, changed: (subjects: PromptSubject[]) => void) {
@@ -47,6 +57,24 @@ export class ChatPromptFeed {
         }
 
         this.children.clear();
+        this.lastStatusByKey = null;
+        this.visited = null;
+    }
+
+    private unchanged(store: { byKey: ChatsById; statusByKey: ChatStatuses }): boolean {
+        if (this.visited === null || store.statusByKey !== this.lastStatusByKey) {
+            return false;
+        }
+
+        for (const entry of this.visited) {
+            const row = store.byKey[entry.key];
+
+            if (row?.structure !== entry.structure || row?.order !== entry.order || row?.waitingBefore !== entry.waitingBefore || row?.info !== entry.info) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private update(): void {
@@ -55,8 +83,14 @@ export class ChatPromptFeed {
         }
 
         const store = useChats.getState();
+
+        if (this.unchanged(store)) {
+            return;
+        }
+
         const subjects = new Map<string, ChatPromptSubject>();
         const seen = new Set<string>();
+        const visited: VisitedChat[] = [];
 
         const visit = (chatId: string, source?: ChatPromptSubject['source']): void => {
             if (seen.has(chatId)) {
@@ -66,6 +100,7 @@ export class ChatPromptFeed {
             seen.add(chatId);
             const key = this.scope.keyOf(chatId);
             const row = store.byKey[key];
+            visited.push({ key, structure: row?.structure, order: row?.order, waitingBefore: row?.waitingBefore, info: row?.info });
             const info = store.statusByKey[key]?.info ?? row?.info;
 
             for (const item of waitingRequestsOf(row)) {
@@ -94,6 +129,8 @@ export class ChatPromptFeed {
         };
 
         visit(this.chatId);
+        this.lastStatusByKey = store.statusByKey;
+        this.visited = visited;
 
         for (const [chatId, release] of this.children) {
             if (!seen.has(chatId)) {

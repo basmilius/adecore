@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useChats, type ChatsById } from '../../state/chats';
 
 /* How long a word takes to fade in. `.chat-fade` in styles.css carries the same number. */
 const REVEAL_FADE_MS = 300;
@@ -77,22 +78,56 @@ interface RevealedText {
     active: boolean;
 }
 
+function liveTextOf(chatKey: string | undefined, itemId: string | undefined, fallback: string): string {
+    if (chatKey === undefined || itemId === undefined) {
+        return fallback;
+    }
+
+    const item = useChats.getState().byKey[chatKey]?.items[itemId];
+
+    return item?.kind === 'assistant' || item?.kind === 'thinking' ? item.text : fallback;
+}
+
 /*
  * The part of a streaming text that is on screen, catching up with what arrived over time. It starts
  * at whatever was there on mount, so reopening a thread mid-reply does not replay it, and a text that
- * was already done on mount is shown whole at once.
+ * was already done on mount is shown whole at once. When `chatKey` and `itemId` are given, live text
+ * arrives through a store subscription into a ref so the row renders only when the revealed boundary moves.
  */
-export function useRevealedText(text: string, streaming: boolean): RevealedText {
+export function useRevealedText(text: string, streaming: boolean, chatKey?: string, itemId?: string): RevealedText {
     const [active, setActive] = useState(streaming);
-    const [shown, setShown] = useState(() => revealBoundary(text, text.length, !streaming));
-    const latest = useRef({ text, streaming });
-    const position = useRef(text.length);
-    const shownRef = useRef(shown);
+
+    const [initial] = useState(() => {
+        if (!streaming) {
+            return { raw: text, shown: text.length, displayed: text };
+        }
+
+        const raw = liveTextOf(chatKey, itemId, text);
+        const shown = revealBoundary(raw, raw.length, false);
+
+        return { raw, shown, displayed: raw.slice(0, shown) };
+    });
+
+    const [displayed, setDisplayed] = useState(initial.displayed);
+    const [given, setGiven] = useState(text);
+
+    // A frame only draws what grew, so a text replaced by another one would stand on screen until the next frame ran.
+    if (text !== given) {
+        setGiven(text);
+
+        if (active && !text.startsWith(displayed)) {
+            setDisplayed(text.slice(0, displayed.length));
+        }
+    }
+
+    const latest = useRef({ text: initial.raw, streaming });
+    const position = useRef(initial.raw.length);
+    const shownRef = useRef(initial.shown);
     const activeRef = useRef(active);
 
     useEffect(() => {
-        latest.current = { text, streaming };
-    });
+        latest.current = { text: liveTextOf(chatKey, itemId, text), streaming };
+    }, [text, streaming, chatKey, itemId]);
 
     // Turning streaming on for a text that stood still (the setting flipped mid-reply) starts from what is there.
     useEffect(() => {
@@ -100,18 +135,34 @@ export function useRevealedText(text: string, streaming: boolean): RevealedText 
             return;
         }
 
-        position.current = latest.current.text.length;
-        shownRef.current = revealBoundary(latest.current.text, position.current, false);
+        const raw = liveTextOf(chatKey, itemId, latest.current.text);
+        latest.current = { text: raw, streaming: true };
+        position.current = raw.length;
+        shownRef.current = revealBoundary(raw, position.current, false);
         activeRef.current = true;
-        setShown(shownRef.current);
+        setDisplayed(raw.slice(0, shownRef.current));
         setActive(true);
-    }, [streaming]);
+    }, [streaming, chatKey, itemId]);
 
     useEffect(() => {
         if (!active) {
             return;
         }
 
+        const syncFromStore = (state: { byKey: ChatsById }) => {
+            if (chatKey === undefined || itemId === undefined) {
+                return;
+            }
+
+            const item = state.byKey[chatKey]?.items[itemId];
+
+            if (item?.kind === 'assistant' || item?.kind === 'thinking') {
+                latest.current.text = item.text;
+            }
+        };
+
+        syncFromStore(useChats.getState());
+        const unsubscribe = chatKey !== undefined && itemId !== undefined ? useChats.subscribe(syncFromStore) : undefined;
         let frame = 0;
         let previous: number | null = null;
         let grewAt = -Infinity;
@@ -127,7 +178,7 @@ export function useRevealedText(text: string, streaming: boolean): RevealedText 
             if (length !== shownRef.current) {
                 shownRef.current = length;
                 grewAt = now;
-                setShown(length);
+                setDisplayed(current.text.slice(0, length));
             }
 
             if (finished && length >= current.text.length && now - grewAt >= FADE_SETTLE_MS) {
@@ -142,12 +193,15 @@ export function useRevealedText(text: string, streaming: boolean): RevealedText 
 
         frame = requestAnimationFrame(tick);
 
-        return () => cancelAnimationFrame(frame);
-    }, [active]);
+        return () => {
+            unsubscribe?.();
+            cancelAnimationFrame(frame);
+        };
+    }, [active, chatKey, itemId]);
 
     if (!active) {
         return { text, active: false };
     }
 
-    return { text: text.slice(0, Math.min(shown, text.length)), active: true };
+    return { text: displayed, active: true };
 }

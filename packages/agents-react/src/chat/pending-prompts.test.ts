@@ -112,3 +112,37 @@ test('never offers a request of a newer host to answer, also once a known one tu
 
     expect(following.subjects()).toEqual([]);
 });
+
+test('reports nothing while a thread and its child only stream text, and still finds the request that follows', () => {
+    const reply = { id: 'r', kind: 'assistant' as const, createdAt: 0, turnId: null, text: 'Hello', streaming: true };
+    const childReply = { id: 'cr', kind: 'assistant' as const, createdAt: 0, turnId: null, text: 'Working', streaming: true };
+    useChats.getState().reset(keyOf('main'), info('main', false), [reply, child('worker')]);
+    useChats.getState().reset(keyOf('worker'), info('worker', false), [childReply]);
+    useChats.getState().reset('other-feed/chat', info('chat', false), [reply]);
+
+    let emissions = 0;
+    let subjects: PromptSubject[] = [];
+    const scope = { keyOf, chats: { observe: () => () => {} } } as unknown as ChatScope;
+
+    const feed = new ChatPromptFeed(scope, 'main', (next) => {
+        emissions += 1;
+        subjects = next;
+    });
+
+    cleanups.push(() => feed.dispose());
+    feed.start();
+
+    const emissionsAfterStart = emissions;
+
+    for (let i = 0; i < 20; i++) {
+        useChats.getState().apply(keyOf('main'), { type: 'delta', itemId: 'r', text: ' word' });
+        useChats.getState().apply(keyOf('worker'), { type: 'delta', itemId: 'cr', text: ' step' });
+        useChats.getState().apply('other-feed/chat', { type: 'delta', itemId: 'r', text: ' other' });
+    }
+
+    expect(emissions).toBe(emissionsAfterStart);
+
+    useChats.getState().apply(keyOf('worker'), { type: 'item', item: APPROVAL });
+    useChats.getState().status(keyOf('worker'), info('worker', true));
+    expect(subjects.map((subject) => subject.nodeId)).toEqual(['worker']);
+});

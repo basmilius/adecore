@@ -590,13 +590,16 @@ export const MessageMarkdown = memo(function MessageMarkdown({
 
 /*
  * `breaks` is for person-authored notes; applying it to CLI markdown would change its layout. `muted`
- * sets the text a step back, for what stands beside an answer rather than being one.
+ * sets the text a step back, for what stands beside an answer rather than being one. `growing` is for
+ * a text still being written: each of its lengths would take a place in the cache of parsed texts
+ * and push a finished one out.
  */
 export const Markdown = memo(function Markdown({
     text,
     breaks = false,
     fileLinks = true,
     muted = false,
+    growing = false,
     rehypePlugins,
     componentOverrides
 }: {
@@ -604,12 +607,13 @@ export const Markdown = memo(function Markdown({
     breaks?: boolean;
     fileLinks?: boolean;
     muted?: boolean;
+    growing?: boolean;
     rehypePlugins?: Options['rehypePlugins'];
     componentOverrides?: Components;
 }) {
     const renderComponents = { ...(fileLinks ? components : plainComponents), ...componentOverrides };
     // Plugins and components a caller hands in have no name to key a parsed tree on.
-    const variant = rehypePlugins === undefined && componentOverrides === undefined ? `markdown\u0003${breaks}\u0003${fileLinks}` : null;
+    const variant = !growing && rehypePlugins === undefined && componentOverrides === undefined ? `markdown\u0003${breaks}\u0003${fileLinks}` : null;
 
     return (
         <div className="chat-markdown prose prose-sm max-w-none text-sm" data-muted={muted || undefined}>

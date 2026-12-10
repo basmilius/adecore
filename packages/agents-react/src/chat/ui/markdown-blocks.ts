@@ -370,46 +370,46 @@ function scanMarkdownBlocks(text: string, checkpoints = false): MarkdownScan {
  * The blocks of a reply still being written that will not change any more: every block but the last.
  * A block is only known to be closed once the line after its blank line starts, since that line may
  * still turn out to continue it (a list item, an indented paragraph). A section title waits for the
- * block under it, so it never sits alone above a block that is still streaming.
+ * block under it, so it never sits alone above a block that is still streaming. A row that draws a
+ * growing reply hands in its own `createMarkdownBlockSplitter`, so each delta scans only the tail.
  */
-export function settledBlocksText(text: string): string {
-    return withoutTrailingTitles(
-        splitMarkdownBlocks(text)
-            .slice(0, -1)
-            .map((block) => block.text)
-            .join('')
-    );
+export function settledBlocksText(text: string, split: (text: string) => readonly MarkdownBlock[] = splitMarkdownBlocks): string {
+    const last = split(text).at(-1);
+
+    // Joined back together the blocks are the text, so the settled ones end where the last one starts.
+    return last === undefined ? '' : text.slice(0, withoutTrailingTitles(text, text.length - last.text.length));
 }
 
-function withoutTrailingTitles(text: string): string {
-    const lines = text.split('\n');
-    let end = lines.length;
+/* Where the text before `end` ends once the section titles that close it are left off. It reads back from `end`, so a long settled text costs nothing. */
+function withoutTrailingTitles(text: string, end: number): number {
+    let cut = end;
+    let lineEnd = end;
 
-    for (let index = lines.length - 1; index >= 0; index--) {
-        const line = lines[index]!;
+    while (lineEnd >= 0) {
+        const lineStart = lineEnd === 0 ? 0 : text.lastIndexOf('\n', lineEnd - 1) + 1;
+        const line = text.slice(lineStart, lineEnd);
 
-        if (BLANK.test(line)) {
-            continue;
+        if (!BLANK.test(line)) {
+            // A bold line right under a line of text continues that paragraph.
+            const title = HEADING.test(line) || (BOLD_LINE.test(line) && (lineStart === 0 || BLANK.test(lineAbove(text, lineStart))));
+
+            if (!title) {
+                break;
+            }
+
+            cut = lineStart;
         }
 
-        // A bold line right under a line of text continues that paragraph.
-        const title = HEADING.test(line) || (BOLD_LINE.test(line) && (index === 0 || BLANK.test(lines[index - 1]!)));
-
-        if (!title) {
-            break;
-        }
-
-        end = index;
+        lineEnd = lineStart - 1;
     }
 
-    if (end === lines.length) {
-        return text;
-    }
+    return cut;
+}
 
-    return lines
-        .slice(0, end)
-        .map((line) => `${line}\n`)
-        .join('');
+function lineAbove(text: string, lineStart: number): string {
+    const end = lineStart - 1;
+
+    return text.slice(end === 0 ? 0 : text.lastIndexOf('\n', end - 1) + 1, end);
 }
 
 /* The fence a line leaves open: it opens one, closes the one that is open, or changes nothing. */

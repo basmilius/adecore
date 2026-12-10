@@ -50,7 +50,7 @@ function ChildText({ chatId, item: derived }: { chatId: string; item: ChatAssist
 
     return (
         <div className="-mx-1 px-1 pb-2 text-xs text-text-muted select-text">
-            <Markdown text={item.text} />
+            <Markdown text={item.text} growing={item.streaming} />
         </div>
     );
 }

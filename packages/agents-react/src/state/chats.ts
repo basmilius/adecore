@@ -179,9 +179,55 @@ export function prependPage(state: ChatState, cursor: string, page: Tolerant<Cha
     return { ...loaded, items, structure: items, order, history: page.history, waitingBefore, subagentsBefore, workflowsBefore, outlineBefore };
 }
 
-/* The requests that still wait, oldest first: those from before the page this client holds, then the thread's own. */
-export function waitingRequestsOf(chat: Pick<ChatState, 'structure' | 'order' | 'waitingBefore'> | undefined): Array<ChatApprovalItem | ChatQuestionItem> {
-    return [...(chat?.waitingBefore ?? []), ...(chat?.order ?? [])].map((id) => chat?.structure[id]).filter(isWaiting);
+interface WaitingCacheEntry {
+    order: ChatState['order'];
+    waitingBefore: ChatState['waitingBefore'];
+    requests: ReadonlyArray<ChatApprovalItem | ChatQuestionItem>;
+}
+
+const waitingCache = new WeakMap<ChatState['structure'], WaitingCacheEntry>();
+const EMPTY_WAITING: ReadonlyArray<ChatApprovalItem | ChatQuestionItem> = [];
+
+/*
+ * The requests that still wait, oldest first: those from before the page this client holds, then the
+ * thread's own. Every caller of one thread gets the same array until its requests change.
+ */
+export function waitingRequestsOf(
+    chat: Pick<ChatState, 'structure' | 'order' | 'waitingBefore'> | undefined
+): ReadonlyArray<ChatApprovalItem | ChatQuestionItem> {
+    if (chat === undefined) {
+        return EMPTY_WAITING;
+    }
+
+    const cached = waitingCache.get(chat.structure);
+
+    if (cached !== undefined && cached.order === chat.order && cached.waitingBefore === chat.waitingBefore) {
+        return cached.requests;
+    }
+
+    const requests: Array<ChatApprovalItem | ChatQuestionItem> = [];
+
+    if (chat.waitingBefore !== undefined) {
+        for (const id of chat.waitingBefore) {
+            const item = chat.structure[id];
+
+            if (isWaiting(item)) {
+                requests.push(item);
+            }
+        }
+    }
+
+    for (const id of chat.order) {
+        const item = chat.structure[id];
+
+        if (isWaiting(item)) {
+            requests.push(item);
+        }
+    }
+
+    waitingCache.set(chat.structure, { order: chat.order, waitingBefore: chat.waitingBefore, requests });
+
+    return requests;
 }
 
 function withItem(state: ChatState, item: ChatThreadItem, structural = true): ChatState {
@@ -335,12 +381,12 @@ export const useChats = create<ChatsStore>((set) => ({
             const current = s.byKey[key];
 
             if (!current) {
-                return {};
+                return s;
             }
 
             const next = applyEvent(current, event);
 
-            return { byKey: { ...s.byKey, [key]: next }, statusByKey: withStatus(s.statusByKey, key, next.info) };
+            return next === current ? s : { byKey: { ...s.byKey, [key]: next }, statusByKey: withStatus(s.statusByKey, key, next.info) };
         });
     },
     replay(key, events) {
@@ -427,42 +473,72 @@ export function useChatRow<T>(chatId: string, select: (row: ChatState | undefine
 }
 
 /*
+ * Selectors run on every write to the store, a streamed word included, so they walk the chats again
+ * only once `statusByKey`, which changes with an info alone, is a new object.
+ */
+function joinedByStatus(
+    owns: ((key: string) => boolean) | undefined,
+    collect: (statuses: ChatStatuses, owned: (key: string) => boolean) => Iterable<string>
+): (state: { statusByKey: ChatStatuses }) => string {
+    if (owns === undefined) {
+        return () => '';
+    }
+
+    let statuses: ChatStatuses | null = null;
+    let joined = '';
+
+    return (state) => {
+        if (state.statusByKey !== statuses) {
+            statuses = state.statusByKey;
+            joined = [...collect(statuses, owns)].sort().join('\n');
+        }
+
+        return joined;
+    };
+}
+
+/*
  * The models the CLI of this provider reported running in the chats this client holds of the host.
  * A model it ran is proof the CLI offers it, whatever the version says. Outside a scope there is none.
  */
 export function useReportedModels(provider: AgentKind): ReadonlySet<string> {
     const scope = useContext(ChatScopeContext);
+    const owns = scope?.owns;
 
-    const joined = useChats((s) => {
+    const select = joinedByStatus(owns, (statuses, owned) => {
         const names = new Set<string>();
 
-        for (const [key, state] of Object.entries(s.statusByKey)) {
-            if (scope?.owns(key) === true && state.info.provider === provider && state.info.model !== null) {
+        for (const [key, state] of Object.entries(statuses)) {
+            if (owned(key) && state.info.provider === provider && state.info.model !== null) {
                 names.add(state.info.model);
             }
         }
 
-        return [...names].sort().join('\n');
+        return names;
     });
+
+    const joined = useChats(select);
 
     return new Set(joined === '' ? [] : joined.split('\n'));
 }
 
 export function useReportedModelsByProvider(): (provider: AgentKind) => ReadonlySet<string> {
     const scope = useContext(ChatScopeContext);
+    const owns = scope?.owns;
 
-    const joined = useChats((s) => {
+    const select = joinedByStatus(owns, (statuses, owned) => {
         const names = new Set<string>();
 
-        for (const [key, state] of Object.entries(s.statusByKey)) {
-            if (scope?.owns(key) === true && state.info.model !== null) {
+        for (const [key, state] of Object.entries(statuses)) {
+            if (owned(key) && state.info.model !== null) {
                 names.add(`${state.info.provider}\t${state.info.model}`);
             }
         }
 
-        return [...names].sort().join('\n');
+        return names;
     });
 
+    const joined = useChats(select);
     const byProvider = new Map<string, Set<string>>();
 
     for (const line of joined === '' ? [] : joined.split('\n')) {

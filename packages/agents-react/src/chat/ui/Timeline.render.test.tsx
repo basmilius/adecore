@@ -72,6 +72,7 @@ interface Mounted {
     propsOf(name: string): Record<string, unknown> | null;
     /* Gives the row at `index` a new height and tells whoever observes it, as a browser would after a layout. */
     resizeRow(index: number, height: number): Promise<void>;
+    stepFrame(now: number): Promise<void>;
     visibility(visible: boolean): Promise<void>;
 }
 
@@ -154,8 +155,20 @@ async function mounted(layout: Layout, activeTurnId: string | null, run: (mount:
 
     // No styles at all here, so a padding reads as nothing.
     page.window.getComputedStyle ??= () => ({}) as CSSStyleDeclaration;
-    page.window.requestAnimationFrame = () => 0;
-    page.window.cancelAnimationFrame = () => {};
+    const frames = new Map<number, FrameRequestCallback>();
+    let nextFrame = 1;
+
+    page.window.requestAnimationFrame = (callback: FrameRequestCallback) => {
+        const id = nextFrame++;
+        frames.set(id, callback);
+
+        return id;
+    };
+
+    page.window.cancelAnimationFrame = (id: number) => {
+        frames.delete(id);
+    };
+
     (page.window as unknown as { ResizeObserver: unknown }).ResizeObserver = ManualResizeObserver;
 
     for (const name of fromPage) {
@@ -209,7 +222,18 @@ async function mounted(layout: Layout, activeTurnId: string | null, run: (mount:
             await act(async () => ManualResizeObserver.resized(row, VIEWPORT.width, height));
         };
 
-        await run({ page, commits, propsOf: tracker.propsOf, resizeRow, visibility });
+        const stepFrame = async (now: number): Promise<void> => {
+            const batch = [...frames.entries()];
+            frames.clear();
+
+            await act(async () => {
+                for (const [, callback] of batch) {
+                    callback(now);
+                }
+            });
+        };
+
+        await run({ page, commits, propsOf: tracker.propsOf, resizeRow, stepFrame, visibility });
     } finally {
         await act(async () => root.unmount());
         ManualResizeObserver.all.clear();
@@ -232,11 +256,15 @@ for (const [where, activeTurnId] of [
     ['above the row that says its turn is working', 'turn-3']
 ] as const) {
     test(`a streamed word commits only the row of the reply it grows, with that reply ${where}`, async () => {
-        await mounted({ rowHeights: [60, 60, 60, 60, 60, 60, 40], composerHeight: 0 }, activeTurnId, async ({ page, commits }) => {
+        await mounted({ rowHeights: [60, 60, 60, 60, 60, 60, 40], composerHeight: 0 }, activeTurnId, async ({ page, commits, stepFrame }) => {
             expect(page.host.querySelectorAll('[data-item-id]').length).toBeGreaterThanOrEqual(6);
+            await stepFrame(0);
+            let now = 0;
 
             for (const word of [' and', ' then', ' more']) {
                 await act(async () => useChats.getState().apply(KEY, { type: 'delta', itemId: 'reply-3', text: word }));
+                now += 100;
+                await stepFrame(now);
             }
 
             expect(commits).toHaveLength(3);
@@ -250,9 +278,11 @@ for (const [where, activeTurnId] of [
 }
 
 test('a word that adds a line moves the end of the thread down without drawing its other rows again', async () => {
-    await mounted({ rowHeights: [60, 60, 60, 60, 60, 60], composerHeight: 0 }, null, async ({ page, commits, resizeRow }) => {
+    await mounted({ rowHeights: [60, 60, 60, 60, 60, 60], composerHeight: 0 }, null, async ({ page, commits, resizeRow, stepFrame }) => {
         const scroller = page.host.querySelector('.chat-scroll') as HTMLElement;
+        await stepFrame(0);
         await act(async () => useChats.getState().apply(KEY, { type: 'delta', itemId: 'reply-3', text: ' and a word that wraps' }));
+        await stepFrame(100);
         await resizeRow(5, 80);
         expect(scroller.scrollTop).toBe(scroller.scrollHeight);
         expect(commits.flat().some((fiber) => nameOf(fiber) === 'Timeline')).toBe(true);
