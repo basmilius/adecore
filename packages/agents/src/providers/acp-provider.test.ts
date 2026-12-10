@@ -482,3 +482,83 @@ test('an agent without session/fork is not asked for a copy', async () => {
         await provider.sessions!.fork({ command: provider.command, cwd: '/tmp', env: {}, spawn: fake.spawn }, { sessionId: original.sessionId, cwd: '/tmp' })
     ).toBeNull();
 });
+
+function effortsOf(provider: ReturnType<typeof createAcpProvider>, slug: string): string[] | undefined {
+    const effort = provider.catalog
+        .list()
+        .find((model) => model.slug === slug)
+        ?.options.find((option) => option.id === 'effort');
+
+    return effort?.type === 'select' ? effort.choices.map((choice) => choice.id) : undefined;
+}
+
+test('a model keeps the efforts a session showed of it when a later session runs another model, also after a restart', async () => {
+    const store = memoryStore();
+    const spec = { kind: 'example', name: 'Example', command: 'example', catalog: agentDefault(), catalogStore: store } as const;
+    const provider = createAcpProvider(spec);
+    await oneSession(provider, { reasoningEffort: 'accept' });
+    // Only the small model ran, so the large one reads the same efforts until a session shows its own.
+    expect(effortsOf(provider, 'fake-small')).toEqual(['low', 'high']);
+    expect(effortsOf(provider, 'fake-large')).toEqual(['low', 'high']);
+
+    const fake = inProcess(fakeAcpWith({ reasoningEffort: 'accept' }));
+    const backend = provider.createBackend(launchOn(provider, 'fake-large', fake.spawn), { onEvent: () => undefined });
+    await backend.start();
+    await backend.dispose();
+    expect(effortsOf(provider, 'fake-large')).toEqual(['low', 'high', 'xhigh']);
+    expect(effortsOf(provider, 'fake-small')).toEqual(['low', 'high']);
+
+    const restarted = createAcpProvider({ ...spec, catalog: agentDefault() });
+    expect(effortsOf(restarted, 'fake-large')).toEqual(['low', 'high', 'xhigh']);
+    expect(effortsOf(restarted, 'fake-small')).toEqual(['low', 'high']);
+});
+
+test('an agent that lists the efforts of every model tells them all in one session', async () => {
+    const provider = createAcpProvider({ kind: 'example', name: 'Example', command: 'example', catalog: agentDefault() });
+    await oneSession(provider, { reasoningEffort: 'accept', legacyModels: true });
+    expect(effortsOf(provider, 'fake-small')).toEqual(['low', 'high']);
+    expect(effortsOf(provider, 'fake-large')).toEqual(['low', 'high', 'xhigh']);
+});
+
+const TERMINAL_SIGN_IN = { id: 'terminal-login', name: 'Log in', type: 'terminal', args: ['--login'] };
+
+test('learns the sign-in a terminal runs from a signed-out agent, tells its listeners once and keeps it across a restart', async () => {
+    const store = memoryStore();
+    const spec = {
+        kind: 'example',
+        name: 'Example',
+        command: '/opt/example',
+        args: ['acp'],
+        catalog: agentDefault(),
+        catalogStore: store,
+        platform: 'darwin'
+    } as const;
+    const provider = createAcpProvider(spec);
+    let changes = 0;
+    provider.onChange?.(() => changes++);
+    expect(provider.signInCommand?.()).toBeUndefined();
+
+    const fake = inProcess(fakeAcpWith({ noBrowser: true, signIns: [TERMINAL_SIGN_IN] }));
+    const refresh = { maxAgeMs: 0, spawn: fake.spawn };
+    await provider.refreshModels?.(provider.command, {}, refresh);
+    expect(provider.signInCommand?.()).toBe('/opt/example acp --login');
+    expect(changes).toBe(1);
+    await provider.refreshModels?.(provider.command, {}, refresh);
+    expect(changes).toBe(1);
+
+    expect(createAcpProvider({ ...spec, catalog: agentDefault() }).signInCommand?.()).toBe('/opt/example acp --login');
+});
+
+test('a chat of the agent tells its sign-in too, and an agent that lists none for a terminal has none', async () => {
+    const provider = createAcpProvider({ kind: 'example', name: 'Example', command: 'example', catalog: agentDefault(), platform: 'darwin' });
+    await oneSession(provider, { signIns: [{ id: 'key', name: 'API key', type: 'env_var' }] });
+    expect(provider.signInCommand?.()).toBeUndefined();
+    await oneSession(provider, { signIns: [TERMINAL_SIGN_IN] });
+    expect(provider.signInCommand?.()).toBe('example --login');
+});
+
+test('a CLI with a login command of its own offers no sign-in from the agent', () => {
+    const home = { env: 'EXAMPLE_HOME', fallback: '.example', loginEnv: [], loginCommand: 'example login' };
+
+    expect(createAcpProvider({ kind: 'example', name: 'Example', command: 'example', catalog: agentDefault(), home }).signInCommand).toBeUndefined();
+});

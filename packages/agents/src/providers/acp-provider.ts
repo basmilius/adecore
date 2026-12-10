@@ -1,7 +1,8 @@
 import type { AgentKind, ProviderCapabilities, ProviderInstall } from '@adecore/agent-contracts';
 import { createAcpBackend, DEFAULT_ACP_CLIENT, type AcpAgentSpec, type AcpUsageReport } from '../backends/acp-backend.ts';
-import type { AcpSessionInfo } from '../backends/acp-protocol.ts';
+import type { AcpAuthMethod, AcpSessionInfo } from '../backends/acp-protocol.ts';
 import { forkAcpSession } from '../backends/acp-sessions.ts';
+import { terminalSignIn } from '../backends/acp-sign-in.ts';
 import { askAcpAccount } from './accounts/acp-account.ts';
 import { AcpAgentState, type AcpCatalogStore } from './acp-agent-state.ts';
 import { writeAcpUsage } from './acp-usage-log.ts';
@@ -73,6 +74,8 @@ export interface AcpProviderSpec extends AcpAgentSpec {
     catalogStore?: AcpCatalogStore;
     // The clock that dates the models a session reports, for `refreshModels`; absent is the system's.
     now?: () => number;
+    // The platform whose shell runs the sign-in line the agent names; absent is this process's.
+    platform?: NodeJS.Platform;
 }
 
 /* Agents whose own usage files the scanner reads; a log of their turns would count every one twice. */
@@ -85,8 +88,22 @@ export function createAcpProvider(spec: AcpProviderSpec): ChatProvider {
         store: spec.catalogStore ?? null,
         base: ACP_CAPABILITIES,
         overrides: { ...spec.capabilities, ...(spec.forks === true ? { fork: true } : {}) },
+        signIn: (methods) =>
+            terminalSignIn(
+                {
+                    command: [spec.command, ...(spec.args ?? [])],
+                    ...(spec.env ? { env: spec.env } : {}),
+                    windows: (spec.platform ?? process.platform) === 'win32'
+                },
+                methods
+            ),
         now: spec.now ?? Date.now
     });
+
+    const onAuth = (methods: AcpAuthMethod[]): void => {
+        state.authListed(methods);
+        spec.onAuth?.(methods);
+    };
 
     const onSession = (info: AcpSessionInfo): void => {
         state.session(info);
@@ -155,9 +172,12 @@ export function createAcpProvider(spec: AcpProviderSpec): ChatProvider {
                           env: { ...env, ...spec.env },
                           ...(spec.client ? { client: spec.client } : {}),
                           onSession,
+                          onAuth,
                           onCommands
                       })
               }),
+        // A CLI with a login command of its own keeps it; the agent's own sign-in is for one the host knows none for.
+        ...(spec.home?.loginCommand === undefined ? { signInCommand: () => state.signIn() } : {}),
         // The account check's session tells the models too; a signed-out agent opens none and leaves them as they were.
         ...(spec.accountProbe === false || spec.adoptModels === false
             ? {}
@@ -174,6 +194,7 @@ export function createAcpProvider(spec: AcpProviderSpec): ChatProvider {
                           ...(spec.client ? { client: spec.client } : {}),
                           ...(refresh.spawn ? { spawn: refresh.spawn } : {}),
                           onSession,
+                          onAuth,
                           onCommands
                       });
 
@@ -183,7 +204,12 @@ export function createAcpProvider(spec: AcpProviderSpec): ChatProvider {
         createBackend: createAcpBackend({
             ...spec,
             onSession,
+            onAuth,
             onCommands,
+            onModelEffort: (model, level) => {
+                state.modelEffort(model, level);
+                spec.onModelEffort?.(model, level);
+            },
             onContextReport: () => {
                 state.contextReported();
                 spec.onContextReport?.();

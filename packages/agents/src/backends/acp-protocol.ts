@@ -275,7 +275,62 @@ function vendorContextTokens(meta: unknown): number | null {
     return typeof tokens === 'number' && Number.isSafeInteger(tokens) && tokens > 0 ? tokens : null;
 }
 
-const AuthMethodSchema = z.looseObject({ id: z.string(), name: z.string() });
+const AuthMethodSchema = z.looseObject({
+    id: z.string(),
+    name: z.string(),
+    description: z.string().nullish(),
+    type: z.string().optional(),
+    args: z.array(z.string()).optional(),
+    env: z.unknown().optional(),
+    _meta: z.unknown().optional()
+});
+
+/* One way an agent offers to sign in. */
+export interface AcpAuthMethod {
+    id: string;
+    name: string;
+    description: string | null;
+    // `agent` has the agent run the sign-in itself on `authenticate`, `terminal` has a person run a command in a
+    // terminal, `env_var` reads a key from the environment. Any other type is kept as the agent named it.
+    type: string;
+    // For `terminal`: a command of its own, or null where the arguments follow the agent's own command, and what the
+    // sign-in adds to the environment.
+    terminal: { command: string | null; args: string[]; env: Record<string, string> } | null;
+}
+
+/* The variables of a terminal sign-in, which version 1 sends as a record and version 2 as a list of names and values. */
+function authEnv(env: unknown): Record<string, string> {
+    const entries: unknown[] = Array.isArray(env)
+        ? env.map((entry) => (isRecord(entry) ? [entry.name, entry.value] : []))
+        : isRecord(env)
+          ? Object.entries(env)
+          : [];
+
+    return Object.fromEntries(
+        entries.filter((entry): entry is [string, string] => Array.isArray(entry) && typeof entry[0] === 'string' && typeof entry[1] === 'string')
+    );
+}
+
+/*
+ * A sign-in method as the agent listed it. A terminal sign-in comes typed (`type: "terminal"`, as agy 1.5.27 sends one
+ * to a client that announces it runs them) or in `_meta["terminal-auth"]` with a command of its own (Copilot 1.0.101).
+ */
+function authMethodOf(method: z.infer<typeof AuthMethodSchema>): AcpAuthMethod {
+    const meta = isRecord(method._meta) && isRecord(method._meta['terminal-auth']) ? method._meta['terminal-auth'] : null;
+    const base = { id: method.id, name: method.name, description: method.description ?? null };
+
+    if (meta !== null && typeof meta.command === 'string' && meta.command !== '') {
+        const args = Array.isArray(meta.args) ? meta.args.filter((arg): arg is string => typeof arg === 'string') : [];
+
+        return { ...base, type: 'terminal', terminal: { command: meta.command, args, env: authEnv(meta.env) } };
+    }
+
+    if (method.type === 'terminal') {
+        return { ...base, type: 'terminal', terminal: { command: null, args: method.args ?? [], env: authEnv(method.env) } };
+    }
+
+    return { ...base, type: method.type ?? 'agent', terminal: null };
+}
 
 const InitializeResponseSchema = z.looseObject({
     protocolVersion: z.number(),
@@ -332,6 +387,8 @@ export interface AcpAgentCapabilities {
     // The MCP transports a session request may name besides stdio, which every agent takes.
     mcp: { http: boolean; sse: boolean };
     authMethods: string[];
+    // The same methods with how each one signs in.
+    auth: AcpAuthMethod[];
     agent: AcpAgentInfo | null;
 }
 
@@ -345,6 +402,7 @@ export function parseInitialize(result: unknown): AcpAgentCapabilities {
     const capabilities = parsed.data.agentCapabilities;
     const sessions = capabilities?.sessionCapabilities;
     const agent = parsed.data.agentInfo;
+    const auth = validItems(AuthMethodSchema, parsed.data.authMethods).map(authMethodOf);
 
     return {
         protocolVersion: parsed.data.protocolVersion,
@@ -357,7 +415,8 @@ export function parseInitialize(result: unknown): AcpAgentCapabilities {
         images: capabilities?.promptCapabilities?.image === true,
         embeddedContext: capabilities?.promptCapabilities?.embeddedContext === true,
         mcp: { http: capabilities?.mcpCapabilities?.http === true, sse: capabilities?.mcpCapabilities?.sse === true },
-        authMethods: validItems(AuthMethodSchema, parsed.data.authMethods).map((method) => method.id),
+        authMethods: auth.map((method) => method.id),
+        auth,
         agent: agent ? { name: agent.name, title: agent.title ?? null, version: agent.version } : null
     };
 }

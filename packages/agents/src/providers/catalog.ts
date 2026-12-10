@@ -6,7 +6,8 @@ type ModelCatalogInput = Omit<ModelCatalogData, 'updatedAt'> & { updatedAt?: str
 
 const ADOPTED_PROFILE = 'agent';
 
-type AdoptedModel = { slug: string; name: string; contextWindow?: number };
+// `options` is what the agent showed this one model can be asked for, in place of the list it shares with the others.
+type AdoptedModel = { slug: string; name: string; contextWindow?: number; options?: readonly ModelOptionDescriptor[] };
 
 interface Adopted {
     readonly models: readonly AdoptedModel[];
@@ -28,15 +29,19 @@ function profileIn(data: ModelCatalogInput, slug: string): ModelCatalogProfile |
  * The agent's models in the agent's order, with the agent's default. A model the base knows keeps the base's name
  * and profile, and takes the size the agent reported where that profile names none. Every other model gets the
  * profile of the base's default, with the context window the agent reported as its only size. Either way, the
- * options an agent reports replace the profile's options of the same id.
+ * options an agent reports replace the profile's options of the same id: the ones it showed for that model, else
+ * the ones every model shares. A model with options of its own gets a profile of its own.
  */
 function compose(base: ModelCatalogInput, adopted: Adopted): ModelCatalogInput {
-    const replaced = new Set(adopted.options.map((option) => option.id));
+    const sharedIds = adopted.options.map((option) => option.id);
 
-    const withOptions = (profile: ModelCatalogProfile): ModelCatalogProfile => ({
-        ...profile,
-        options: [...profile.options.filter((option) => !replaced.has(option.id)), ...adopted.options]
-    });
+    const withOptions = (profile: ModelCatalogProfile, model: AdoptedModel): ModelCatalogProfile => {
+        const own = model.options ?? adopted.options;
+        // An option the other models share and this one lacks is one the agent showed it does not take.
+        const replaced = new Set([...sharedIds, ...own.map((option) => option.id)]);
+
+        return { ...profile, options: [...profile.options.filter((option) => !replaced.has(option.id)), ...own] };
+    };
 
     const fallback = profileIn(base, base.defaultModel) ?? { options: [], contextWindowTokens: {} };
     const profiles: Record<string, ModelCatalogProfile> = {};
@@ -44,18 +49,19 @@ function compose(base: ModelCatalogInput, adopted: Adopted): ModelCatalogInput {
     const models = adopted.models.map((model) => {
         const known = base.models.find((entry) => entry.slug === model.slug);
         const knownProfile = known === undefined ? undefined : base.profiles[known.profile];
+        const own = model.options === undefined ? '' : `:${model.slug}`;
 
         if (known !== undefined && knownProfile !== undefined) {
             // A base that names no size leaves the one the agent reported.
             const reported = Object.keys(knownProfile.contextWindowTokens).length === 0 ? model.contextWindow : undefined;
-            const name = reported === undefined ? `${ADOPTED_PROFILE}:${known.profile}` : `${ADOPTED_PROFILE}:${known.profile}-${reported}`;
-            profiles[name] = withOptions(reported === undefined ? knownProfile : { ...knownProfile, contextWindowTokens: { '*': reported } });
+            const name = `${ADOPTED_PROFILE}:${known.profile}${reported === undefined ? '' : `-${reported}`}${own}`;
+            profiles[name] = withOptions(reported === undefined ? knownProfile : { ...knownProfile, contextWindowTokens: { '*': reported } }, model);
 
             return { ...known, profile: name };
         }
 
-        const name = model.contextWindow === undefined ? ADOPTED_PROFILE : `${ADOPTED_PROFILE}-${model.contextWindow}`;
-        profiles[name] = withOptions(model.contextWindow === undefined ? fallback : { ...fallback, contextWindowTokens: { '*': model.contextWindow } });
+        const name = `${ADOPTED_PROFILE}${model.contextWindow === undefined ? '' : `-${model.contextWindow}`}${own}`;
+        profiles[name] = withOptions(model.contextWindow === undefined ? fallback : { ...fallback, contextWindowTokens: { '*': model.contextWindow } }, model);
 
         return { slug: model.slug, name: model.name, profile: name };
     });

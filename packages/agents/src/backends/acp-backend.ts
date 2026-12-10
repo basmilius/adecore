@@ -28,13 +28,16 @@ import {
     sessionIdOf,
     sessionUpdateOf,
     type AcpAgentCapabilities,
+    type AcpAuthMethod,
     type AcpModeMap,
     type AcpPermission,
     type AcpPermissionRequest,
     type AcpQuestion,
     type AcpSessionInfo,
+    type AcpThoughtLevel,
     type AcpTurnUsage
 } from './acp-protocol.ts';
+import { soleAgentSignIn } from './acp-sign-in.ts';
 import { AcpSubagents } from './acp-subagents.ts';
 import { acpInitialize, AcpV2Session, sessionV1, type AcpTurnState } from './acp-versions.ts';
 import type {
@@ -70,7 +73,8 @@ export interface AcpAgentSpec {
     // the next narrower one it has, and the backend answers the rest of what the runtime mode allows itself.
     modes?: AcpModeMap;
     // The auth method passed to `authenticate` when the agent answers a session request with "authentication
-    // required"; absent or null fails the start with `loginHint` instead.
+    // required". Absent takes the only method the agent lists, where the agent runs that sign-in itself. Null, or an
+    // agent with no such method, fails the start with `loginHint` instead.
     authMethod?: string | null;
     // What a person does to sign the agent in, for the error a start without a login fails with.
     loginHint?: string;
@@ -79,6 +83,11 @@ export interface AcpAgentSpec {
     model?(selection: ModelSelection): string | null;
     // What every new, loaded or resumed session offers, for a host that fills its model catalog from the agent.
     onSession?(info: AcpSessionInfo): void;
+    // The reasoning effort a session offers on a model it moved to, where the agent tells its options anew after the
+    // move. `onSession` tells only of the model the session opened on.
+    onModelEffort?(model: string, level: AcpThoughtLevel | null): void;
+    // The ways to sign in the agent lists in `initialize`, each time a process of it starts.
+    onAuth?(methods: AcpAuthMethod[]): void;
     // The tokens of every turn whose `session/prompt` response reports them, for a host that keeps a usage log.
     onUsage?(usage: AcpUsageReport): void;
     // Called once per process, at the first `usage_update` that names the context window.
@@ -430,6 +439,7 @@ class AcpBackend implements ChatBackend {
         }
 
         this.capabilities = capabilities;
+        this.spec.onAuth?.(capabilities.auth);
         this.mcpServers = this.reachableMcpServers(capabilities);
 
         if (this.spec.mcpToolPrefix !== undefined) {
@@ -564,8 +574,8 @@ class AcpBackend implements ChatBackend {
                 throw error;
             }
 
-            const methodId = this.spec.authMethod ?? null;
             const offered = this.capabilities?.authMethods ?? [];
+            const methodId = this.spec.authMethod === undefined ? soleAgentSignIn(this.capabilities?.auth ?? []) : this.spec.authMethod;
 
             const hint = this.spec.loginHint ? ` ${this.spec.loginHint}` : '';
 
@@ -672,6 +682,7 @@ class AcpBackend implements ChatBackend {
 
         if (after !== undefined) {
             session.thoughtLevel = after.thoughtLevel;
+            this.spec.onModelEffort?.(wanted, after.thoughtLevel);
         } else if (listed) {
             session.thoughtLevel = models.models.find((model) => model.id === wanted)?.thoughtLevel ?? null;
         }

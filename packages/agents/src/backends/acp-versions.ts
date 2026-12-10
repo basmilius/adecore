@@ -26,13 +26,14 @@ export interface AcpHandshake {
 export function initializeParams(version: AcpVersion, client: AcpClientName, meta?: Record<string, unknown>): Record<string, unknown> {
     const extra = meta === undefined ? {} : { _meta: meta };
 
+    // A sign-in a person runs in a terminal is one the host can offer, so the agent is asked to list those too.
     const older = {
         protocolVersion: version,
-        clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false, subagents: {}, ...extra },
+        clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false, subagents: {}, auth: { terminal: true }, ...extra },
         clientInfo: client
     };
 
-    return version === 1 ? older : { ...older, info: client, capabilities: extra };
+    return version === 1 ? older : { ...older, info: client, capabilities: { auth: { terminal: {} }, ...extra } };
 }
 
 function given(value: unknown): boolean {

@@ -105,10 +105,11 @@ test('a turn opens a session, carries the instructions in front of the first pro
         jsonrpc: '2.0',
         params: {
             protocolVersion: 2,
-            clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false, subagents: {} },
+            // A sign-in for a terminal is asked for in the way of either version.
+            clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false, subagents: {}, auth: { terminal: true } },
             clientInfo: client,
             info: client,
-            capabilities: {}
+            capabilities: { auth: { terminal: {} } }
         }
     });
     // Copilot's opt-in events mean nothing to another agent.
@@ -561,8 +562,23 @@ test('an agent that needs a login is authenticated with the method the spec name
     await signed.backend.start();
     expect(signed.methods()).toEqual(['initialize', 'session/new', 'authenticate', 'session/new']);
     await signed.backend.dispose();
-    const unsigned = run({ authMethod: 'token' }, {}, { ...SPEC, loginHint: 'Run `fake login` in a terminal.' });
+    const unsigned = run({ authMethod: 'token' }, {}, { ...SPEC, authMethod: null, loginHint: 'Run `fake login` in a terminal.' });
     await expect(unsigned.backend.start()).rejects.toThrow('Fake is not signed in. Run `fake login` in a terminal.');
+});
+
+test('an agent the host names no sign-in for is authenticated with the only one it runs itself, never with one of several or one for a terminal', async () => {
+    const sole = run({ authMethod: 'browser' });
+    await sole.backend.start();
+    expect(sole.methods()).toEqual(['initialize', 'session/new', 'authenticate', 'session/new']);
+    await sole.backend.dispose();
+
+    const choice = run({ authMethod: 'browser', signIns: [{ id: 'key', name: 'API key', type: 'env_var' }] }, {}, { ...SPEC, loginHint: 'Sign in first.' });
+    await expect(choice.backend.start()).rejects.toThrow('Fake is not signed in. Sign in first.');
+    expect(choice.methods()).toEqual(['initialize', 'session/new']);
+
+    const terminal = run({ noBrowser: true, signIns: [{ id: 'terminal-login', name: 'Log in', type: 'terminal', args: ['--login'] }] });
+    await expect(terminal.backend.start()).rejects.toThrow('Fake is not signed in.');
+    expect(terminal.methods()).toEqual(['initialize', 'session/new']);
 });
 
 test('an image goes along as an image block, and one that cannot be read refuses the turn', async () => {

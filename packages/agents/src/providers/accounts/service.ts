@@ -214,8 +214,10 @@ export class ProviderAccountsService implements AccountLaunches {
                 sharedConfigKinds.push(kind);
             }
 
-            if (home?.loginCommand !== undefined) {
-                loginCommands[kind] = home.loginCommand;
+            const loginCommand = home?.loginCommand ?? provider.signInCommand?.();
+
+            if (loginCommand !== undefined) {
+                loginCommands[kind] = loginCommand;
 
                 if (provider.askAccount === undefined) {
                     silentLogins.push(kind);
@@ -760,6 +762,25 @@ export class ProviderAccountsService implements AccountLaunches {
         }
     }
 
+    /*
+     * Whether a CLI with no config folder of its own says it is signed out. Asked only of one that named a sign-in a
+     * person can run, so the answer comes with a way out. A CLI that does not answer counts as signed in, as before it
+     * was asked: its chat says what is wrong.
+     */
+    private async signedOutByItself(id: string, account: ProviderAccount, provider: ChatProvider): Promise<boolean> {
+        if (provider.askAccount === undefined || provider.signInCommand?.() === undefined) {
+            return false;
+        }
+
+        try {
+            const { values, missing } = this.variablesOf(id, account);
+
+            return missing === null && !(await provider.askAccount(provider.command, accountEnv(id, account, provider, this.env, values))).signedIn;
+        } catch {
+            return false;
+        }
+    }
+
     private async check(id: string, account: ProviderAccount, installed: ProviderInfo[]): Promise<ProviderAccountStatus> {
         const kind = account.kind;
 
@@ -785,7 +806,7 @@ export class ProviderAccountsService implements AccountLaunches {
         }
 
         if (provider.home === undefined) {
-            return this.status(id, account, 'ready');
+            return this.status(id, account, (await this.signedOutByItself(id, account, provider)) ? 'signed-out' : 'ready');
         }
 
         const folders = isDefault

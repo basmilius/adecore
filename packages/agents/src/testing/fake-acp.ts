@@ -16,6 +16,8 @@ export interface FakeAcpOptions {
     resumeSession?: boolean;
     // Answers session requests with "authentication required" until `authenticate` names this method.
     authMethod?: string;
+    // More ways to sign in that `initialize` lists as they are written here, after the one of `authMethod`.
+    signIns?: readonly Record<string, unknown>[];
     // The modes the session offers, as `session/set_mode` takes them; empty offers none.
     modes?: readonly string[];
     // Reports models the way agents did before config options: `models` and `session/set_model`.
@@ -455,7 +457,7 @@ export function fakeAcpWith(options: FakeAcpOptions): FakeCli {
                                 ...(options.fork ? { fork: {} } : {})
                             }
                         },
-                        authMethods: options.authMethod === undefined ? [] : [{ id: options.authMethod, name: 'Sign in' }],
+                        authMethods: [...(options.authMethod === undefined ? [] : [{ id: options.authMethod, name: 'Sign in' }]), ...(options.signIns ?? [])],
                         agentInfo: { name: 'fake-acp', title: 'Fake ACP', version: options.version ?? '0.0.1' }
                     });
 

@@ -1070,3 +1070,74 @@ describe('ProviderAccountsService for a CLI with a reader of its own', () => {
         });
     });
 });
+
+describe('ProviderAccountsService for a CLI without a config folder', () => {
+    let dir: string;
+    let asked: number;
+    let signIn: string | undefined;
+    let answer: () => Promise<{ signedIn: boolean; email: null; plan: null; organization: null }>;
+
+    const bare = {
+        ...providerFor('claude'),
+        kind: 'bare',
+        name: 'Bare',
+        home: undefined,
+        signInCommand: () => signIn,
+        askAccount: () => {
+            asked++;
+
+            return answer();
+        }
+    };
+
+    const withBare = {
+        list: async () => [{ kind: 'bare', installed: true } as ProviderInfo],
+        get: () => bare,
+        kinds: (): AgentKind[] => ['bare']
+    };
+
+    const stateOf = async (): Promise<string | undefined> => {
+        const service = new ProviderAccountsService({ home: dir, providers: withBare, env, secrets: null, folderExists: () => true });
+        await service.load();
+
+        return (await service.refresh()).statuses.find((status) => status.id === 'bare')?.state;
+    };
+
+    beforeEach(async () => {
+        dir = await mkdtemp(join(tmpdir(), 'ruimte-accounts-'));
+        asked = 0;
+        signIn = undefined;
+        answer = async () => ({ signedIn: false, email: null, plan: null, organization: null });
+    });
+
+    afterEach(async () => {
+        await rm(dir, { recursive: true, force: true });
+    });
+
+    test('takes it as ready without asking while it named no sign-in a terminal runs', async () => {
+        expect(await stateOf()).toBe('ready');
+        expect(asked).toBe(0);
+    });
+
+    test('asks it once it named one, and offers that sign-in where it says it is signed out', async () => {
+        signIn = '/opt/bare acp --login';
+        const service = new ProviderAccountsService({ home: dir, providers: withBare, env, secrets: null, folderExists: () => true });
+        await service.load();
+        const snapshot = await service.refresh();
+
+        expect(snapshot.statuses.find((status) => status.id === 'bare')).toMatchObject({ state: 'signed-out' });
+        expect(snapshot.loginCommands).toEqual({ bare: '/opt/bare acp --login' });
+        expect(snapshot.chatLogins).toBeUndefined();
+    });
+
+    test('a CLI that does not answer stays ready, since its chat says what is wrong', async () => {
+        signIn = '/opt/bare acp --login';
+
+        answer = async () => {
+            throw new Error('Bare did not answer in time');
+        };
+
+        expect(await stateOf()).toBe('ready');
+        expect(asked).toBe(1);
+    });
+});

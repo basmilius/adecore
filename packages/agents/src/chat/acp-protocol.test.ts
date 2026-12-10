@@ -66,6 +66,7 @@ describe('AcpProtocol', () => {
             embeddedContext: true,
             mcp: { http: false, sse: false },
             authMethods: ['api-key'],
+            auth: [{ id: 'api-key', name: 'API key', description: 'Reads a key from the environment', type: 'agent', terminal: null }],
             agent: { name: 'example-agent', title: 'Example Agent', version: '1.4.0' }
         });
 

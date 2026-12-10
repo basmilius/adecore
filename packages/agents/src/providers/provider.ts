@@ -150,6 +150,11 @@ export interface ChatProvider {
     /* Asks the CLI, started in an account's environment, who is signed in there. Absent on a CLI that cannot say, whose accounts the host then lists as logins it cannot check. */
     askAccount?(command: readonly string[], env: Record<string, string | undefined>): Promise<AccountReading>;
     /*
+     * What a person types in a terminal to sign in, for a CLI with no `home.loginCommand` that names its sign-in itself
+     * once it ran (an ACP agent). Undefined until it did, and for a CLI that names none.
+     */
+    signInCommand?(): string | undefined;
+    /*
      * Opens a session of the CLI only to read the models it offers, unless one reported them less than `maxAgeMs` ago;
      * answers whether it asked. For a CLI whose list changes on the vendor's side while no chat runs. Absent on a CLI
      * that cannot report its models this way.

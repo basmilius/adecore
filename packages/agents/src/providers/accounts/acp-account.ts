@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { withDeadline } from '@adecore/utils/async';
 import { DEFAULT_ACP_CLIENT, type AcpClientInfo } from '../../backends/acp-backend.ts';
-import { ACP_AUTH_REQUIRED, parseSessionInfo, sessionIdOf, sessionUpdateOf, type AcpSessionInfo } from '../../backends/acp-protocol.ts';
+import { ACP_AUTH_REQUIRED, parseSessionInfo, sessionIdOf, sessionUpdateOf, type AcpAuthMethod, type AcpSessionInfo } from '../../backends/acp-protocol.ts';
 import { acpInitialize, sessionV1 } from '../../backends/acp-versions.ts';
 import { JsonRpcError, JsonRpcTransport, type JsonRpcFrame } from '../../backends/json-rpc-transport.ts';
 import type { SpawnChatProcess } from '../../chat-process.ts';
@@ -26,6 +26,8 @@ interface AcpAccountProbe {
     timer?: ProbeTimer;
     // What the probe's session offered, for a host that fills its model catalog from the agent.
     onSession?(info: AcpSessionInfo): void;
+    // The ways to sign in the agent listed, which a signed-out agent tells too.
+    onAuth?(methods: AcpAuthMethod[]): void;
     // The slash commands the probe's session offered, when the agent listed them before the session closed.
     onCommands?(commands: string[]): void;
 }
@@ -87,6 +89,7 @@ export async function askAcpAccount(probe: AcpAccountProbe): Promise<AccountRead
                 version: client.version
             });
 
+            probe.onAuth?.(capabilities.auth);
             let result: unknown;
 
             try {

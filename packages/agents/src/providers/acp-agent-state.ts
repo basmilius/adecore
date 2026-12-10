@@ -1,6 +1,6 @@
 import { ModelOptionDescriptorSchema, type ModelOptionDescriptor, type ProviderCapabilities } from '@adecore/agent-contracts';
 import { z } from 'zod';
-import type { AcpSessionInfo } from '../backends/acp-protocol.ts';
+import type { AcpAuthMethod, AcpSessionInfo, AcpThoughtLevel } from '../backends/acp-protocol.ts';
 import type { ModelCatalog } from './catalog.ts';
 
 /* Where a provider keeps what its agent reported, so a host that starts again offers it before the agent runs. The value is the provider's own. */
@@ -11,17 +11,48 @@ export interface AcpCatalogStore {
 
 const AdoptedSchema = z.object({
     defaultModel: z.string().min(1),
-    models: z.array(z.object({ slug: z.string().min(1), name: z.string(), contextWindow: z.number().int().positive().optional() })).min(1),
+    models: z
+        .array(
+            z.object({
+                slug: z.string().min(1),
+                name: z.string(),
+                contextWindow: z.number().int().positive().optional(),
+                // What a session showed this model can be asked for; absent for a model no session ran yet.
+                options: z.array(ModelOptionDescriptorSchema).optional()
+            })
+        )
+        .min(1),
+    // What the last session's model can be asked for, which stands in for a model without `options`.
     options: z.array(ModelOptionDescriptorSchema)
 });
 
 type Adopted = z.infer<typeof AdoptedSchema>;
 
-/* An agent's model id may reach a command line, so one that reads as a flag is left out. */
-function adoptableModels(info: AcpSessionInfo): Adopted['models'] {
+/*
+ * The agent's models with what each can be asked for. A session tells that only of the model it runs, unless the agent
+ * lists it per model, so a model keeps what an earlier session showed of it. An agent's model id may reach a command
+ * line, so one that reads as a flag is left out.
+ */
+function adoptableModels(info: AcpSessionInfo, earlier: Adopted | null): Adopted['models'] {
+    const current = info.models?.current;
+
     return (info.models?.models ?? [])
         .filter((model) => model.id !== '' && !model.id.startsWith('-'))
-        .map((model) => ({ slug: model.id, name: model.name, ...(model.contextWindow === null ? {} : { contextWindow: model.contextWindow }) }));
+        .map((model) => {
+            const options =
+                model.id === current
+                    ? effortOption(info.thoughtLevel)
+                    : model.thoughtLevel === undefined
+                      ? earlier?.models.find((entry) => entry.slug === model.id)?.options
+                      : effortOption(model.thoughtLevel);
+
+            return {
+                slug: model.id,
+                name: model.name,
+                ...(model.contextWindow === null ? {} : { contextWindow: model.contextWindow }),
+                ...(options === undefined ? {} : { options })
+            };
+        });
 }
 
 /*
@@ -40,9 +71,7 @@ function capitalized(option: ModelOptionDescriptor): ModelOptionDescriptor {
 }
 
 /* The reasoning effort a session offers, as the `effort` option the composer draws for every provider. */
-function effortOption(info: AcpSessionInfo): ModelOptionDescriptor[] {
-    const level = info.thoughtLevel;
-
+function effortOption(level: AcpThoughtLevel | null): ModelOptionDescriptor[] {
     if (level === null || !level.choices.some((choice) => choice.id === level.current)) {
         return [];
     }
@@ -77,6 +106,8 @@ interface AcpAgentStateOptions {
     base: ProviderCapabilities;
     // What the host set itself, which wins over what the agent said.
     overrides: Partial<ProviderCapabilities>;
+    // The line a person's shell runs for the sign-in the agent lists; null where it lists none a terminal runs.
+    signIn: (methods: readonly AcpAuthMethod[]) => string | null;
     now: () => number;
 }
 
@@ -97,6 +128,8 @@ export class AcpAgentState {
     private commands: string[] | null = null;
     // When a session last reported the agent's models, on the host's clock; null until one did.
     private checkedAt: number | null = null;
+    // The sign-in line of the last process that listed its sign-ins; null until one listed a sign-in a terminal runs.
+    private signInLine: string | null = null;
 
     constructor(options: AcpAgentStateOptions) {
         this.options = options;
@@ -118,13 +151,30 @@ export class AcpAgentState {
         }
 
         this.checkedAt = this.options.now();
-        const changed = this.adopt({ defaultModel: info.models.current, models: adoptableModels(info), options: effortOption(info) });
+        const changed = this.adopt({
+            defaultModel: info.models.current,
+            models: adoptableModels(info, this.adopted),
+            options: effortOption(info.thoughtLevel)
+        });
         // Saved when the models stayed too, so a host that starts again knows how recent they are.
         this.save();
 
         if (changed) {
             this.notify();
         }
+    }
+
+    /* Takes the efforts a session showed of a model it moved to, which the agent's models keep from then on. */
+    modelEffort(slug: string, level: AcpThoughtLevel | null): void {
+        const adopted = this.adopted;
+        const options = effortOption(level);
+
+        if (adopted === null || JSON.stringify(adopted.models.find((model) => model.slug === slug)?.options) === JSON.stringify(options)) {
+            return;
+        }
+
+        const models = adopted.models.map((model) => (model.slug === slug ? { ...model, options } : model));
+        this.settle(this.adopt({ ...adopted, models }));
     }
 
     /* Whether a session reported the agent's models less than `maxAgeMs` ago. A time ahead of the clock counts as never, so a clock set back cannot hold the models still. */
@@ -153,6 +203,22 @@ export class AcpAgentState {
         if (changed) {
             this.notify();
         }
+    }
+
+    /* What a person's shell runs to sign the agent in, where the agent listed such a sign-in. */
+    signIn(): string | undefined {
+        return this.signInLine ?? undefined;
+    }
+
+    authListed(methods: readonly AcpAuthMethod[]): void {
+        const line = this.options.signIn(methods);
+
+        if (line === this.signInLine) {
+            return;
+        }
+
+        this.signInLine = line;
+        this.settle(true);
     }
 
     contextReported(): void {
@@ -187,6 +253,7 @@ export class AcpAgentState {
         this.reportsContext = record.reportsContext === true;
         this.commands = storedPart(z.array(z.string()), record.commands);
         this.checkedAt = storedPart(z.number().nonnegative(), record.checkedAt);
+        this.signInLine = storedPart(z.string().min(1), record.signIn);
         this.refresh();
     }
 
@@ -228,7 +295,11 @@ export class AcpAgentState {
 
         this.adopted = adopted;
 
-        return this.options.catalog.adopt(adopted.models, adopted.defaultModel, adopted.options.map(capitalized));
+        return this.options.catalog.adopt(
+            adopted.models.map((model) => (model.options === undefined ? model : { ...model, options: model.options.map(capitalized) })),
+            adopted.defaultModel,
+            adopted.options.map(capitalized)
+        );
     }
 
     private settle(changed: boolean): void {
@@ -257,7 +328,8 @@ export class AcpAgentState {
             ...(this.adopted === null ? {} : { models: this.adopted }),
             ...(this.reportsContext ? { reportsContext: true } : {}),
             ...(this.commands === null ? {} : { commands: this.commands }),
-            ...(this.checkedAt === null ? {} : { checkedAt: this.checkedAt })
+            ...(this.checkedAt === null ? {} : { checkedAt: this.checkedAt }),
+            ...(this.signInLine === null ? {} : { signIn: this.signInLine })
         };
     }
 }
