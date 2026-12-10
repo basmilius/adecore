@@ -77,7 +77,6 @@ const DEFINITION = /^ {0,3}\[[^\]]+\]:/m;
 // A line in the retained prefix that opens a reference label, which a later `]:` in the tail could still close.
 const OPEN_LABEL_LINE = /^ {0,3}\[/m;
 const CLOSES_DEFINITION = /^[^\]]*\]:/;
-const PREFIX_CHECK_LENGTH = 32;
 // Markdown ends a line at a lone carriage return too, which a split at line feeds would not see.
 const LONE_RETURN = /\r(?!\n|$)/;
 // How much deeper than its opening a closing fence may sit; deeper than that it is a line of code.
@@ -127,41 +126,25 @@ function hasOpenLabel(previous: boolean, settled: string): boolean {
 }
 
 /* The source may be replaced as well as appended; only cuts with a complete, independent context line can survive an append. */
-export function createMarkdownBlockSplitter(): (text: string, streaming?: boolean) => readonly MarkdownBlock[] {
+export function createMarkdownBlockSplitter(): (text: string) => readonly MarkdownBlock[] {
     let previous: string | null = null;
     let offset = 0;
     let retained: MarkdownBlock[] = [];
     let result: MarkdownBlock[] = [];
     let openLabel = false;
-    let prefixHead = '';
-    let prefixBoundary = '';
-    let previousTail = '';
 
-    return (text, streaming) => {
+    return (text) => {
         if (text === previous) {
             return result;
         }
 
-        const verifyPrefix = streaming === false;
-        const appended =
-            previous !== null &&
-            text.length > previous.length &&
-            (offset === 0 ||
-                (text.startsWith(prefixBoundary, offset - prefixBoundary.length) &&
-                    text.startsWith(previousTail, offset) &&
-                    text.startsWith(prefixHead, 0) &&
-                    (!verifyPrefix || text.startsWith(previous))));
-
-        if (!appended) {
+        if (previous === null || !text.startsWith(previous)) {
             offset = 0;
             retained = [];
             openLabel = false;
-            prefixHead = '';
-            prefixBoundary = '';
-            previousTail = '';
         }
 
-        let tail = offset > 0 ? text.slice(offset) : text;
+        let tail = text.slice(offset);
         let scan = scanMarkdownBlocks(tail, true);
 
         // A label opened before the checkpoint can still close into a definition in the tail.
@@ -169,30 +152,18 @@ export function createMarkdownBlockSplitter(): (text: string, streaming?: boolea
             offset = 0;
             retained = [];
             openLabel = false;
-            prefixHead = '';
-            prefixBoundary = '';
             tail = text;
             scan = scanMarkdownBlocks(text, true);
         }
 
-        result = retained.length > 0 ? [...retained, ...scan.blocks] : scan.blocks;
+        result = [...retained, ...scan.blocks];
 
         if (scan.checkpoint !== null) {
             // Retained substrings must not deliberately keep whole earlier reply versions alive.
             const settled = scan.blocks.slice(0, scan.checkpoint.count).map((block) => structuredClone(block));
-            const settledText = tail.slice(0, scan.checkpoint.offset);
-            openLabel = hasOpenLabel(openLabel, settledText);
+            openLabel = hasOpenLabel(openLabel, tail.slice(0, scan.checkpoint.offset));
             retained = [...retained, ...settled];
             offset += scan.checkpoint.offset;
-
-            if (prefixHead.length < PREFIX_CHECK_LENGTH) {
-                prefixHead = structuredClone(text.slice(0, Math.min(offset, PREFIX_CHECK_LENGTH)));
-            }
-
-            prefixBoundary = structuredClone(text.slice(Math.max(0, offset - PREFIX_CHECK_LENGTH), offset));
-            previousTail = tail.slice(scan.checkpoint.offset);
-        } else {
-            previousTail = tail;
         }
 
         previous = text;

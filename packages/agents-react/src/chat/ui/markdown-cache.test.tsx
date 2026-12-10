@@ -1,14 +1,9 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
-import { createPage } from '@adecore/editor/testing';
-import { act, isValidElement, type ReactElement, type ReactNode } from 'react';
-import { createRoot } from 'react-dom/client';
+import { beforeEach, describe, expect, test } from 'bun:test';
+import { isValidElement, type ReactElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { ChatHostProvider } from '../../host/host';
-import type { Referable } from '../../host/references';
-import { ReplyMarkdown } from './Markdown';
-import { forgetParsedMarkdown, parsedMarkdownCount, parseMarkdown } from './markdown-cache';
-import { ReferenceLookupContext } from './reference-lookup';
+import { forgetParsedMarkdown, parseMarkdown } from './markdown-cache';
 import { CHIP_TAG, rehypeNamedReferences } from './rehype-chips';
 import { FADE_CLASS, rehypeFadeWords } from './rehype-fade';
 
@@ -26,6 +21,14 @@ function collectElements(node: ReactNode): ReactElement<Record<string, unknown>>
     const element = node as ReactElement<Record<string, unknown>>;
 
     return [element, ...collectElements(element.props.children as ReactNode)];
+}
+
+/* The table react-markdown reads, which is a dependency of it and not of this package. */
+async function installedUrlAttributes(): Promise<Record<string, readonly string[] | null>> {
+    const path = Bun.resolveSync('html-url-attributes', Bun.resolveSync('react-markdown', import.meta.dir));
+    const { urlAttributes } = (await import(path)) as { urlAttributes: Record<string, readonly string[] | null> };
+
+    return urlAttributes;
 }
 
 describe('parseMarkdown', () => {
@@ -56,6 +59,32 @@ describe('parseMarkdown', () => {
         expect(html).toContain('href="mailto:test@example.com"');
         expect(html).toContain('href="/docs/guide.md"');
         expect(html).toContain('src="https://example.com/pic.png"');
+    });
+
+    test('takes an unsafe URL out of every attribute react-markdown takes it out of', async () => {
+        const urlAttributes = await installedUrlAttributes();
+        // A tag the table does not name, for the attributes it holds on every element and as the one it leaves alone.
+        const tags = [...new Set(Object.values(urlAttributes).flatMap((names) => names ?? [])), 'span'];
+        const properties = Object.fromEntries(Object.keys(urlAttributes).map((attribute) => [attribute, 'javascript:alert(1)']));
+
+        function rehypeEveryUrlAttribute() {
+            return (tree: { children: unknown[] }) => {
+                tree.children = tags.map((tagName) => ({ type: 'element', tagName, properties: { ...properties }, children: [] }));
+            };
+        }
+
+        const options = { rehypePlugins: [rehypeEveryUrlAttribute], children: 'text' };
+
+        const drawn = (tree: ReactNode) =>
+            collectElements(tree)
+                .filter((element) => typeof element.type === 'string')
+                .map(({ type, props: { node: _node, ...props } }) => ({ type, props }));
+
+        const expected = drawn(ReactMarkdown(options));
+
+        expect(expected).toHaveLength(tags.length);
+        expect(JSON.stringify(expected)).toContain('"href":""');
+        expect(drawn(parseMarkdown(null, options))).toEqual(expected);
     });
 
     test('turns raw HTML into text by default and drops it with skipHtml', () => {
@@ -99,76 +128,5 @@ describe('parseMarkdown', () => {
         expect(chipCalls).toEqual(['reference:view-1']);
         expect(html).toContain('<span data-chip="reference" data-chip-value="view-1"></span>');
         expect(html).toContain('<span class="chat-fade">See</span>');
-    });
-});
-
-describe('ReplyMarkdown settled faded block caching', () => {
-    const page = createPage();
-    const fromPage = ['window', 'document', 'Node', 'Element', 'HTMLElement'] as const;
-    const names = [...fromPage, 'IS_REACT_ACT_ENVIRONMENT'] as const;
-    const previous = names.map((name) => Object.getOwnPropertyDescriptor(globalThis, name));
-
-    beforeAll(() => {
-        for (const name of fromPage) {
-            Object.defineProperty(globalThis, name, { value: name === 'window' ? page.window : page.window[name], configurable: true });
-        }
-
-        Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { value: true, configurable: true });
-    });
-
-    afterAll(() => {
-        names.forEach((name, index) => {
-            const descriptor = previous[index];
-
-            if (descriptor === undefined) {
-                Reflect.deleteProperty(globalThis, name);
-            } else {
-                Object.defineProperty(globalThis, name, descriptor);
-            }
-        });
-    });
-
-    test('settled faded blocks hit markdown-cache on subsequent re-renders after streaming', async () => {
-        const roadmap: Referable = { id: 'view-roadmap', name: 'Roadmap', kind: 'chat', group: 'views' };
-        const backlog: Referable = { id: 'view-backlog', name: 'Backlog', kind: 'chat', group: 'views' };
-        const text = 'First paragraph with words.\n\nSecond paragraph with #Roadmap.\n\nFinal paragraph.';
-        const host = {};
-        const root = createRoot(page.host);
-
-        const draw = (streaming: boolean, items: readonly Referable[]) =>
-            act(async () =>
-                root.render(
-                    <ChatHostProvider host={host}>
-                        <ReferenceLookupContext value={{ items, open: null }}>
-                            <ReplyMarkdown text={text} streaming={streaming} />
-                        </ReferenceLookupContext>
-                    </ChatHostProvider>
-                )
-            );
-
-        try {
-            await draw(true, [roadmap]);
-            await draw(false, [roadmap]);
-
-            // Re-rendering with a new items list that leaves the referenced name unchanged hits the cached faded blocks.
-            const before = parsedMarkdownCount();
-            await draw(false, [roadmap]);
-            expect(parsedMarkdownCount() - before).toBe(0);
-
-            // Adding an unrelated item only re-parses the block that spells `#`, leaving the plain faded blocks cached.
-            const beforeAdd = parsedMarkdownCount();
-            await draw(false, [roadmap, backlog]);
-            expect(parsedMarkdownCount() - beforeAdd).toBe(1);
-
-            // Returning to the original items list hits the cache for every block.
-            const beforeReturn = parsedMarkdownCount();
-            await draw(false, [roadmap]);
-            expect(parsedMarkdownCount() - beforeReturn).toBe(0);
-
-            expect(page.host.querySelectorAll('.chat-fade').length).toBeGreaterThan(0);
-            expect(page.host.querySelector('[data-chip="reference"]')?.getAttribute('data-chip-value')).toBe('view-roadmap');
-        } finally {
-            await act(async () => root.unmount());
-        }
     });
 });

@@ -450,7 +450,7 @@ function namesKey(items: readonly ReferenceToken[]): string {
 }
 
 /* One block of a reply. It renders no element of its own, so prose keeps its first and last margins. */
-const ReplyBlock = memo(function ReplyBlock({ text, fade, cache, open }: { text: string; fade: boolean; cache: boolean; open: boolean }) {
+const ReplyBlock = memo(function ReplyBlock({ text, fade, open }: { text: string; fade: boolean; open: boolean }) {
     const { items, referenced } = useContext(ReferenceLookupContext);
     // A block that spells no `#` reads the same under any names, so it leaves them out and every thread that shows it shares one parse.
     const spelled = items.length > 0 && MAY_NAME.test(text);
@@ -463,9 +463,8 @@ const ReplyBlock = memo(function ReplyBlock({ text, fade, cache, open }: { text:
           ? FADE_PLUGINS
           : NO_PLUGINS;
 
-    // Settled faded blocks keep their fade spans across re-renders, so caching them avoids re-parsing on context updates.
-    const prefix = fade ? 'reply-faded' : 'reply';
-    const variant = !cache ? null : spelled ? `${prefix}\u0003${namesKey(items)}\u0003${(referenced ?? []).join('\u0002')}` : prefix;
+    // A block that fades is one being written, which no other mount of the thread draws again.
+    const variant = fade ? null : spelled ? `reply\u0003${namesKey(items)}\u0003${(referenced ?? []).join('\u0002')}` : 'reply';
 
     return (
         // A context rather than a second set of components. A component that changed would mount the
@@ -523,7 +522,7 @@ export const ReplyMarkdown = memo(function ReplyMarkdown({
     reply?: ShellCodeBlockReply;
 }) {
     const [split] = useState(createMarkdownBlockSplitter);
-    const blocks = split(text, streaming);
+    const blocks = split(text);
     // Words that faded in keep their spans once the reveal is over. Taking them away would parse every
     // block again in one frame, for a page that looks the same, since the last fade has ended by then.
     const [faded, setFaded] = useState(streaming);
@@ -551,13 +550,7 @@ export const ReplyMarkdown = memo(function ReplyMarkdown({
                             open={streaming && !block.fence.closed}
                         />
                     ) : (
-                        <ReplyBlock
-                            key={index}
-                            text={block.text}
-                            fade={streaming || faded}
-                            cache={!streaming || index < blocks.length - 1}
-                            open={streaming && block.openFence}
-                        />
+                        <ReplyBlock key={index} text={block.text} fade={streaming || faded} open={streaming && block.openFence} />
                     )
                 )}
             </ShellCodeBlockReplyContext.Provider>

@@ -1,15 +1,30 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { afterAll, beforeAll, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { createPage } from '@adecore/editor/testing';
+import * as hastToJsx from 'hast-util-to-jsx-runtime';
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { ChatHostProvider, type ChatHost, type ShellCodeBlockContext } from '../../host/host';
 import type { Referable } from '../../host/references';
 import type { Highlighter } from './highlighter';
-import { ReplyMarkdown } from './Markdown';
 import { splitMarkdownBlocks } from './markdown-blocks';
-import { forgetParsedMarkdown, parsedMarkdownCount } from './markdown-cache';
 import { ReferenceLookupContext } from './reference-lookup';
+
+/* Every block that is parsed becomes elements once, so the calls that make them count the parses a render does. */
+let parses = 0;
+const realToJsxRuntime = hastToJsx.toJsxRuntime;
+
+mock.module('hast-util-to-jsx-runtime', () => ({
+    ...hastToJsx,
+    toJsxRuntime: function toJsxRuntime(...args: Parameters<typeof realToJsxRuntime>) {
+        parses++;
+
+        return realToJsxRuntime(...args);
+    }
+}));
+
+const { ReplyMarkdown } = await import('./Markdown');
+const { forgetParsedMarkdown } = await import('./markdown-cache');
 
 // Each test counts its parses from nothing, whatever an earlier one parsed.
 beforeEach(forgetParsedMarkdown);
@@ -37,13 +52,13 @@ function renderReply(text: string, streaming: boolean): Rendered {
         }
     };
 
-    const before = parsedMarkdownCount();
+    const before = parses;
 
     const html = renderToStaticMarkup(
         createElement(ChatHostProvider, { host }, createElement(ReplyMarkdown, { text, streaming, reply: { ...REPLY, streaming } }))
     );
 
-    return { html: normalized(html), shell, parses: parsedMarkdownCount() - before };
+    return { html: normalized(html), shell, parses: parses - before };
 }
 
 /*
@@ -185,7 +200,7 @@ const BACKLOG: Referable = { id: 'view-backlog', name: 'Backlog', kind: 'chat', 
 
 /* A finished reply drawn under the names a `#` may stand for, with the parses it took. */
 function renderNamed(text: string, items: readonly Referable[]): { html: string; parses: number } {
-    const before = parsedMarkdownCount();
+    const before = parses;
 
     const html = renderToStaticMarkup(
         <ChatHostProvider host={{}}>
@@ -195,7 +210,7 @@ function renderNamed(text: string, items: readonly Referable[]): { html: string;
         </ChatHostProvider>
     );
 
-    return { html, parses: parsedMarkdownCount() - before };
+    return { html, parses: parses - before };
 }
 
 describe('a reply under the names a # may stand for', () => {
@@ -390,11 +405,11 @@ describe('a streaming reply in a page', () => {
 
         try {
             await draw(true, true);
-            const before = parsedMarkdownCount();
+            const before = parses;
             await draw(false, true);
             await draw(false, false);
 
-            expect(parsedMarkdownCount() - before).toBe(0);
+            expect(parses - before).toBe(0);
             expect(page.host.querySelectorAll('p')).toHaveLength(40);
             // The words keep their spans, without the fade that would play again once the thread is shown again.
             expect(page.host.querySelector('.chat-markdown')!.hasAttribute('data-faded-in')).toBe(true);
@@ -412,9 +427,9 @@ describe('a streaming reply in a page', () => {
 
         for (const shown of [text, text, text.replace('Paragraph 7 ', 'Paragraph seven ')]) {
             root = createRoot(page.host);
-            const before = parsedMarkdownCount();
+            const before = parses;
             await show(shown, false);
-            parsed.push(parsedMarkdownCount() - before);
+            parsed.push(parses - before);
             seventh.push(page.host.querySelectorAll('p')[7]?.textContent);
             await act(async () => root.unmount());
         }
@@ -426,14 +441,14 @@ describe('a streaming reply in a page', () => {
     test.each([10, 2000])('a word added to a fence of %i lines parses nothing', async (count) => {
         let text = `Intro.\n\n\`\`\`ts\n${Array.from({ length: count }, (_, index) => `const value${index} = ${index};`).join('\n')}\n`;
         await mount(text);
-        const before = parsedMarkdownCount();
+        const before = parses;
 
         for (let index = 0; index < 30; index++) {
             text += index % 5 === 4 ? '\n' : `word${index} `;
             await show(text, true);
         }
 
-        expect(parsedMarkdownCount() - before).toBe(0);
+        expect(parses - before).toBe(0);
         expect(page.host.querySelectorAll('.chat-code .line')).toHaveLength(count + 6);
         await act(async () => root.unmount());
     });

@@ -1,6 +1,6 @@
 import { toJsxRuntime, type Components as JsxComponents } from 'hast-util-to-jsx-runtime';
 import type { ReactElement } from 'react';
-import ReactMarkdown, { defaultUrlTransform, type Components, type Options, type UrlTransform } from 'react-markdown';
+import { defaultUrlTransform, type Components, type Options, type UrlTransform } from 'react-markdown';
 import { Fragment, jsx, jsxs } from 'react/jsx-runtime';
 import remarkParse from 'remark-parse';
 import remarkRehype from 'remark-rehype';
@@ -14,7 +14,8 @@ const MAX_ENTRIES = 1000;
 const REMARK_REHYPE_OPTIONS = { allowDangerousHtml: true } as const;
 const EMPTY_PLUGINS: PluggableList = [];
 
-// Inverted from html-url-attributes so elements with no URL attributes (such as fade spans) skip scanning.
+// The table of html-url-attributes, which react-markdown reads, turned around: an element without a
+// URL attribute, such as a fading word, is passed over at one lookup. A test holds it to that package.
 const URL_ATTRIBUTES_BY_TAG = new Map<string, readonly string[]>([
     ['a', ['href', 'ping']],
     ['area', ['href', 'ping']],
@@ -63,7 +64,8 @@ interface HastParent {
     children: HastNode[];
 }
 
-export type ParseMarkdownOptions = Omit<Options, 'components'> & {
+// Only the options drawn here; one left out (`allowedElements`, say) would be ignored without a word.
+export type ParseMarkdownOptions = Pick<Options, 'children' | 'remarkPlugins' | 'rehypePlugins' | 'skipHtml' | 'urlTransform'> & {
     components?: Components | (Components & Record<string, unknown>) | null;
 };
 
@@ -95,7 +97,6 @@ const variants = new Map<string, Variant>();
 const parsed = new Map<string, Parsed>();
 let characters = 0;
 let nextVariant = 0;
-let parses = 0;
 
 function isFunctionList(plugins: PluggableList): boolean {
     for (const plugin of plugins) {
@@ -209,17 +210,6 @@ function sanitizeTree(parent: HastParent, skipHtml: boolean, urlTransform: UrlTr
 }
 
 function renderMarkdown(options: ParseMarkdownOptions): ReactElement {
-    parses += 1;
-
-    if (
-        (options.remarkRehypeOptions !== undefined && options.remarkRehypeOptions !== null) ||
-        (options.allowedElements !== undefined && options.allowedElements !== null) ||
-        (options.disallowedElements !== undefined && options.disallowedElements !== null) ||
-        (options.allowElement !== undefined && options.allowElement !== null)
-    ) {
-        return ReactMarkdown(options as Options);
-    }
-
     const text = options.children ?? '';
     const remarkPlugins = options.remarkPlugins ?? EMPTY_PLUGINS;
     const rehypePlugins = options.rehypePlugins ?? EMPTY_PLUGINS;
@@ -274,10 +264,11 @@ function remember(variant: Variant, text: string, element: ReactElement): void {
 }
 
 /*
- * Markdown drawn as react-markdown draws it, using cached frozen unified processors and parsed once
- * for a text a thread showed before, so a thread that mounts again parses none of it. `variant` names
- * everything of `options` besides the text (plugins, their options, components); null leaves the cache
- * out, for text that is still growing.
+ * Markdown drawn as react-markdown draws it, parsed once for a text a thread showed before, so a
+ * thread that mounts again (another chat in the same place, and back) parses none of it. `variant`
+ * names everything of `options` besides the text (plugins, their options, components); null leaves
+ * the cache out, for text that is still growing. A parsed tree is the same elements wherever it is
+ * drawn: its components read their context when they render.
  */
 export function parseMarkdown(variant: string | null, options: ParseMarkdownOptions): ReactElement {
     if (variant === null) {
@@ -311,9 +302,4 @@ export function forgetParsedMarkdown(): void {
     parsed.clear();
     variants.clear();
     characters = 0;
-}
-
-/* Total uncached markdown parses since process start, for tests that assert cache hits. */
-export function parsedMarkdownCount(): number {
-    return parses;
 }
