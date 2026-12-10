@@ -6,6 +6,7 @@ import type { ChatThreadInfo, ChatThreadItem } from '../../chat-sink';
 import { ChatHostProvider, type ChatHost, type CommandLook, type ToolLook } from '../../host/host';
 import { ChatScopeContext, type ChatScope } from '../../scope';
 import { useChats } from '../../state/chats';
+import { ManualResizeObserver, nameOf, renderTracker, type Fiber } from '../render-harness.fixture.test';
 import { jumpToTimelineItem, timelineAtEnd } from '../timeline-scroll';
 import { Timeline } from './Timeline';
 
@@ -46,79 +47,6 @@ function threadOf(): ChatThreadItem[] {
     ]);
 }
 
-interface Fiber {
-    type: unknown;
-    stateNode: unknown;
-    memoizedProps: Record<string, unknown> | null;
-    memoizedState: unknown;
-    alternate: Fiber | null;
-    child: Fiber | null;
-    sibling: Fiber | null;
-    return: Fiber | null;
-}
-
-function nameOf(fiber: Fiber): string | null {
-    return typeof fiber.type === 'function' ? (fiber.type as { name: string }).name : null;
-}
-
-/*
- * The components that rendered since the last call. A component that rendered holds new hook state or
- * new props, and one that bailed out keeps both, so comparing them with the commit before tells the
- * two apart without a counter in the library. React swaps a fiber with its alternate on every render,
- * so a record is kept under both.
- */
-function renderTracker(container: object) {
-    const key = Object.keys(container).find((name) => name.startsWith('__reactContainer$'))!;
-    const seen = new WeakMap<Fiber, { props: unknown; state: unknown }>();
-
-    const current = (): Fiber => ((container as Record<string, Fiber>)[key]!.stateNode as { current: Fiber }).current;
-
-    const walk = (fiber: Fiber | null, rendered: Fiber[]): void => {
-        for (let node = fiber; node !== null; node = node.sibling) {
-            if (nameOf(node) !== null) {
-                const before = seen.get(node) ?? (node.alternate === null ? undefined : seen.get(node.alternate));
-
-                if (before !== undefined && (before.props !== node.memoizedProps || before.state !== node.memoizedState)) {
-                    rendered.push(node);
-                }
-
-                const record = { props: node.memoizedProps, state: node.memoizedState };
-                seen.set(node, record);
-
-                if (node.alternate !== null) {
-                    seen.set(node.alternate, record);
-                }
-            }
-
-            walk(node.child, rendered);
-        }
-    };
-
-    const find = (fiber: Fiber | null, name: string): Fiber | null => {
-        for (let node = fiber; node !== null; node = node.sibling) {
-            const found = nameOf(node) === name ? node : find(node.child, name);
-
-            if (found !== null) {
-                return found;
-            }
-        }
-
-        return null;
-    };
-
-    return {
-        rendered(): Fiber[] {
-            const rendered: Fiber[] = [];
-            walk(current(), rendered);
-
-            return rendered;
-        },
-        propsOf(name: string): Record<string, unknown> | null {
-            return find(current(), name)?.memoizedProps ?? null;
-        }
-    };
-}
-
 function insideRowOf(fiber: Fiber, itemId: string): boolean {
     for (let node: Fiber | null = fiber; node !== null; node = node.return) {
         const item = node.memoizedProps?.item as { id: string } | undefined;
@@ -145,41 +73,6 @@ interface Mounted {
     /* Gives the row at `index` a new height and tells whoever observes it, as a browser would after a layout. */
     resizeRow(index: number, height: number): Promise<void>;
     visibility(visible: boolean): Promise<void>;
-}
-
-/* An observer the test sets off by hand; the virtualizer measures its rows through it. */
-class ManualResizeObserver {
-    static readonly all = new Set<ManualResizeObserver>();
-    readonly targets = new Set<Element>();
-    readonly callback: ResizeObserverCallback;
-
-    constructor(callback: ResizeObserverCallback) {
-        this.callback = callback;
-        ManualResizeObserver.all.add(this);
-    }
-
-    observe(target: Element): void {
-        this.targets.add(target);
-    }
-
-    unobserve(target: Element): void {
-        this.targets.delete(target);
-    }
-
-    disconnect(): void {
-        this.targets.clear();
-        ManualResizeObserver.all.delete(this);
-    }
-
-    static resized(target: Element, width: number, height: number): void {
-        const entry = { target, borderBoxSize: [{ inlineSize: width, blockSize: height }] } as unknown as ResizeObserverEntry;
-
-        for (const observer of ManualResizeObserver.all) {
-            if (observer.targets.has(target)) {
-                observer.callback([entry], observer as unknown as ResizeObserver);
-            }
-        }
-    }
 }
 
 interface Setup {

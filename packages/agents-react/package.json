@@ -68,6 +68,7 @@
     "scripts": {
         "typecheck": "bun check --no-script",
         "build": "bun scripts/build.ts",
+        "measure:chat": "bun --conditions=source scripts/measure-chat-render.ts",
         "test": "bun --conditions=source test",
         "test:visuals": "bun --config=integration.bunfig.toml --conditions=source test ./src/chat/visual-viewport.integration.test.ts"
     },
