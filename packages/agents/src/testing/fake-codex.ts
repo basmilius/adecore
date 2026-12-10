@@ -571,8 +571,8 @@ export function fakeCodexWith(options: FakeCodexOptions): FakeCli {
 
             /*
              * A spawn the way Codex 0.156.1 reports it: no spawnAgent call, a `subAgentActivity` that started under
-             * the call id, the agent's own thread streaming over the same connection, and a `completed` activity
-             * with an id of its own once the agent is done, here after the parent's turn ended.
+             * the call id, the agent's own thread streaming over the same connection, and the end of its turn with
+             * a `completed` activity under an id of its own once the agent is done, here after the parent's turn ended.
              */
             if (text.startsWith('spawn agent:')) {
                 const prompt = text.slice(text.indexOf(':') + 1).trim();
@@ -596,11 +596,17 @@ export function fakeCodexWith(options: FakeCodexOptions): FakeCli {
                 const step = { type: 'commandExecution', id: `${childId}-step`, command: "/bin/zsh -lc 'echo PONG'", cwd: io.cwd, status: 'completed' };
                 inChild('item/started', { turnId: childTurn, item: { ...step, status: 'inProgress' } });
                 inChild('item/completed', { turnId: childTurn, item: { ...step, aggregatedOutput: 'PONG\n', exitCode: 0 } });
-                inChild('item/completed', { turnId: childTurn, item: { type: 'agentMessage', id: `${childId}-answer`, text: 'PONG', phase: 'final_answer' } });
-                inChild('turn/completed', { turn: { id: childTurn, items: [], itemsView: 'summary', status: 'completed', error: null } });
                 agentMessage('spawned');
                 turnCompleted('completed');
-                io.later(() => activity(`subagent-completed-${childTurn}`, 'completed'));
+
+                io.later(() => {
+                    inChild('item/completed', {
+                        turnId: childTurn,
+                        item: { type: 'agentMessage', id: `${childId}-answer`, text: 'PONG', phase: 'final_answer' }
+                    });
+                    inChild('turn/completed', { turn: { id: childTurn, items: [], itemsView: 'summary', status: 'completed', error: null } });
+                    activity(`subagent-completed-${childTurn}`, 'completed');
+                });
 
                 return;
             }
