@@ -1,7 +1,7 @@
 import { readFileSync, realpathSync, statSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { attachmentImageMime, type AgentKind, type ChatAttachment, type ModelSelection } from '@adecore/agent-contracts';
+import { attachmentImageMime, type AgentKind, type ChatAttachment, type ModelSelection, type RuntimeMode } from '@adecore/agent-contracts';
 import { isWithin } from '@adecore/utils/path';
 import { systemClock } from '../clock.ts';
 import { errorText } from '../error-text.ts';
@@ -13,6 +13,7 @@ import {
     acpErrorLimit,
     acpStopWords,
     autoAllows,
+    configStateOf,
     COPILOT_CLIENT_META,
     COPILOT_SESSION_EVENT,
     copilotForegroundOf,
@@ -28,16 +29,24 @@ import {
     runtimeModeOf,
     sessionIdOf,
     sessionUpdateOf,
-    thoughtLevelOf,
     type AcpAgentCapabilities,
     type AcpModeMap,
     type AcpPermissionRequest,
     type AcpQuestion,
     type AcpSessionInfo,
-    type AcpThoughtLevel,
     type AcpTurnUsage
 } from './acp-protocol.ts';
-import type { ApprovalDecision, BackendEvent, BackendHost, BackendLaunch, ChatBackend, ChatMcpServer, TurnInput } from './backend.ts';
+import type {
+    ApprovalDecision,
+    BackendChange,
+    BackendEvent,
+    BackendHost,
+    BackendInterrupt,
+    BackendLaunch,
+    ChatBackend,
+    ChatMcpServer,
+    TurnInput
+} from './backend.ts';
 import { attachmentNote } from './input.ts';
 import { JsonRpcError, JsonRpcTransport, type JsonRpcFrame } from './json-rpc-transport.ts';
 
@@ -164,6 +173,23 @@ const WAKE_QUIET_MS = 3_000;
 // after it answers for the session, and one that lists none at all should not hold the compact up for long.
 const COMMANDS_WAIT_MS = 2_000;
 
+// How long an agent has to end its prompt after a person's Stop, before the backend ends its process.
+export const STOP_DEADLINE_MS = 15_000;
+
+// The JSON-RPC code of a request the agent has no method for.
+const METHOD_NOT_FOUND = -32601;
+
+/* A path with its symlinks followed. One that does not exist yet follows those of the nearest folder that does. */
+function realPath(path: string): string {
+    try {
+        return realpathSync(path);
+    } catch {
+        const parent = dirname(path);
+
+        return parent === path ? path : join(realPath(parent), basename(path));
+    }
+}
+
 /* What the agent starts a turn of its own with: something the thread shows, or a request for a person. */
 function opensWake(event: BackendEvent): boolean {
     switch (event.type) {
@@ -254,6 +280,13 @@ class AcpBackend implements ChatBackend {
     private wakeEnd: unknown = null;
     // The commands under `daemonFlag` that ran on past their prompt, each shown as background work under its call's id.
     private readonly daemons = new Set<string>();
+    // What the process runs on now: the launch's, until a `reconfigure` moves it.
+    private runtimeMode: RuntimeMode;
+    private selection: ModelSelection;
+    // What the session offers and runs at, kept current from the answers and updates that name its options.
+    private session: AcpSessionInfo | null = null;
+    // The timer a person's Stop started, after which a prompt still open costs the agent its process.
+    private stopDeadline: unknown = null;
     private model: string | null = null;
     private contextReported = false;
     private commands: string[] = [];
@@ -272,6 +305,8 @@ class AcpBackend implements ChatBackend {
         this.host = host;
         this.spec = spec;
         this.client = spec.client ?? DEFAULT_ACP_CLIENT;
+        this.runtimeMode = launch.runtimeMode;
+        this.selection = launch.selection;
         this.protocol = new AcpProtocol(launch.generation, spec.modes ?? {}, acpStopWords(spec.name), spec.adoptTitles === true, launch.now);
 
         if (spec.steer === 'interject') {
@@ -371,20 +406,17 @@ class AcpBackend implements ChatBackend {
                 this.mcpServers.map((server) => server.name)
             );
         }
-        const info = await this.openSession(transport, capabilities);
-        const modeId = await this.applyMode(transport, info);
-        const { model, thoughtLevel } = await this.applyModel(transport, info);
-        this.model = model;
-        await this.applyThoughtLevel(transport, thoughtLevel, model);
-        this.spec.onSession?.(info);
 
-        this.emit({
-            type: 'session',
-            agentSessionId: this.sessionId,
-            model,
-            effectiveRuntimeMode: this.launch.runtimeMode,
-            ...(modeId === null ? {} : { permissionMode: modeId })
-        });
+        const info = await this.openSession(transport, capabilities);
+        // A copy, since a host that fills its catalog from `onSession` keeps what the session offered when it opened.
+        const session = structuredClone(info);
+        this.session = session;
+        const modeId = await this.applyMode(transport, session, this.runtimeMode);
+        const model = await this.applyModel(transport, session, this.launch.modelName);
+        this.model = model;
+        await this.applyThoughtLevel(transport, session);
+        this.spec.onSession?.(info);
+        this.emitSession(modeId);
 
         for (const params of this.early.splice(0)) {
             this.emitAll(this.protocol.update(this.sessionId, params));
@@ -426,6 +458,13 @@ class AcpBackend implements ChatBackend {
      */
     private allowsMcpTool(request: AcpPermissionRequest): boolean {
         return request.mcpServer !== null && this.mcpServers.some((server) => server.allowTools === true && server.name === request.mcpServer);
+    }
+
+    /* Whether a call names files and every one of them lies in the chat's folders, with the symlinks of both followed. */
+    private inFolders(paths: readonly string[]): boolean {
+        const folders = [this.launch.cwd, ...(this.launch.folders ?? [])].map(realPath);
+
+        return paths.length > 0 && paths.every((path) => folders.some((folder) => isWithin(folder, realPath(resolve(this.launch.cwd, path)))));
     }
 
     private async openSession(transport: JsonRpcTransport, capabilities: AcpAgentCapabilities): Promise<AcpSessionInfo> {
@@ -508,16 +547,43 @@ class AcpBackend implements ChatBackend {
         }
     }
 
+    /*
+     * Sets one of the session's choices: through its config option, or through the older request where the agent has no
+     * option for it, or lists one and has no method to set it. Answers the response, which may carry the options anew.
+     */
+    private async setChoice(
+        transport: JsonRpcTransport,
+        choice: { configId: string | null; legacy: boolean },
+        value: string,
+        older: [string, string]
+    ): Promise<unknown> {
+        const [method, field] = older;
+        const set = (): Promise<unknown> => transport.request(method, { sessionId: this.sessionId, [field]: value });
+
+        if (choice.configId === null) {
+            return set();
+        }
+
+        try {
+            return await transport.request('session/set_config_option', { sessionId: this.sessionId, configId: choice.configId, value });
+        } catch (error) {
+            if (!choice.legacy || !(error instanceof JsonRpcError) || error.code !== METHOD_NOT_FOUND) {
+                throw error;
+            }
+
+            return set();
+        }
+    }
+
     /* Puts the session in the agent mode the runtime mode maps to; answers the mode it runs in, or null for an agent without modes. */
-    private async applyMode(transport: JsonRpcTransport, info: AcpSessionInfo): Promise<string | null> {
-        const modes = info.modes;
+    private async applyMode(transport: JsonRpcTransport, session: AcpSessionInfo, requested: RuntimeMode): Promise<string | null> {
+        const modes = session.modes;
 
         if (modes === null || modes.modes.length === 0) {
             return null;
         }
 
         const map = this.spec.modes ?? {};
-        const requested = this.launch.runtimeMode;
 
         const resolved = resolveAcpMode(
             requested,
@@ -539,47 +605,53 @@ class AcpBackend implements ChatBackend {
             return modes.current;
         }
 
-        if (modes.configId === null) {
-            await transport.request('session/set_mode', { sessionId: this.sessionId, modeId: resolved.modeId });
-        } else {
-            await transport.request('session/set_config_option', { sessionId: this.sessionId, configId: modes.configId, value: resolved.modeId });
-        }
+        await this.setChoice(transport, modes, resolved.modeId, ['session/set_mode', 'modeId']);
+        modes.current = resolved.modeId;
 
         return resolved.modeId;
     }
 
+    /* The agent's own id for the selected model; null leaves the agent its choice. */
+    private wantedModel(selection: ModelSelection): string | null {
+        return this.spec.model ? this.spec.model(selection) : selection.model;
+    }
+
     /*
-     * Switches to the selected model where the agent offers it; answers the model the session runs and the
-     * reasoning effort it offers there, which may change with the model.
+     * Moves the session to a model it offers, and with it to the reasoning effort the session offers there, which may
+     * change with the model. Rejects with the agent's own refusal.
      */
-    private async applyModel(transport: JsonRpcTransport, info: AcpSessionInfo): Promise<{ model: string | null; thoughtLevel: AcpThoughtLevel | null }> {
-        const models = info.models;
-        const thoughtLevel = info.thoughtLevel;
-        const wanted = this.spec.model ? this.spec.model(this.launch.selection) : this.launch.selection.model;
+    private async switchModel(transport: JsonRpcTransport, session: AcpSessionInfo, wanted: string): Promise<void> {
+        const models = session.models!;
+        const result = await this.setChoice(transport, models, wanted, ['session/set_model', 'modelId']);
+        const after = configStateOf(result);
+        // An effort a model lists in its own `_meta` is that model's, so the switch brings the new one's.
+        const listed = session.thoughtLevel === null || session.thoughtLevel.configId === null;
+        models.current = wanted;
+
+        if (after !== undefined) {
+            session.thoughtLevel = after.thoughtLevel;
+        } else if (listed) {
+            session.thoughtLevel = models.models.find((model) => model.id === wanted)?.thoughtLevel ?? null;
+        }
+    }
+
+    /* Switches to the selected model where the agent offers it; answers the model the session runs, whatever came of the switch. */
+    private async applyModel(transport: JsonRpcTransport, session: AcpSessionInfo, modelName: string): Promise<string | null> {
+        const models = session.models;
+        const wanted = this.wantedModel(this.selection);
 
         if (models === null || wanted === null || wanted === models.current) {
-            return { model: models?.current ?? wanted, thoughtLevel };
+            return models?.current ?? wanted;
         }
 
         if (!models.models.some((model) => model.id === wanted)) {
-            this.emit({ type: 'note', level: 'warning', text: `${this.spec.name} does not offer ${this.launch.modelName}. It runs ${models.current}.` });
+            this.emit({ type: 'note', level: 'warning', text: `${this.spec.name} does not offer ${modelName}. It runs ${models.current}.` });
 
-            return { model: models.current, thoughtLevel };
+            return models.current;
         }
 
         try {
-            if (models.configId === null) {
-                await transport.request('session/set_model', { sessionId: this.sessionId, modelId: wanted });
-                // An effort a model lists in its own `_meta` is that model's, so the switch brings the new one's.
-                const listed = thoughtLevel === null || thoughtLevel.configId === null;
-
-                return { model: wanted, thoughtLevel: listed ? (models.models.find((model) => model.id === wanted)?.thoughtLevel ?? null) : thoughtLevel };
-            }
-
-            const result = await transport.request('session/set_config_option', { sessionId: this.sessionId, configId: models.configId, value: wanted });
-            const after = thoughtLevelOf(result);
-
-            return { model: wanted, thoughtLevel: after === undefined ? thoughtLevel : after };
+            await this.switchModel(transport, session, wanted);
         } catch (error) {
             if (!(error instanceof JsonRpcError)) {
                 throw error;
@@ -588,19 +660,21 @@ class AcpBackend implements ChatBackend {
             this.emit({
                 type: 'note',
                 level: 'warning',
-                text: `${this.spec.name} did not switch to ${this.launch.modelName} (${errorText(error)}). It runs ${models.current}.`
+                text: `${this.spec.name} did not switch to ${modelName} (${errorText(error)}). It runs ${models.current}.`
             });
-
-            return { model: models.current, thoughtLevel };
         }
+
+        return models.current;
     }
 
     /*
      * Sets the selected effort where the session offers it; a model without one runs as it is. An effort the model lists
-     * in its `_meta` goes on `session/set_model` for the model the session runs, as T3 Code sends Grok's over protocol 1.
+     * in its `_meta` goes on `session/set_model` for the model the session runs, as Grok takes it over protocol 1.
      */
-    private async applyThoughtLevel(transport: JsonRpcTransport, level: AcpThoughtLevel | null, model: string | null): Promise<void> {
-        const effort = this.launch.selection.options.effort;
+    private async applyThoughtLevel(transport: JsonRpcTransport, session: AcpSessionInfo): Promise<void> {
+        const level = session.thoughtLevel;
+        const model = session.models?.current ?? this.wantedModel(this.selection);
+        const effort = this.selection.options.effort;
         const choice = level?.choices.find((entry) => entry.id === effort);
 
         if (level === null || choice === undefined || effort === level.current || (level.configId === null && model === null)) {
@@ -613,6 +687,8 @@ class AcpBackend implements ChatBackend {
             } else {
                 await transport.request('session/set_config_option', { sessionId: this.sessionId, configId: level.configId, value: choice.id });
             }
+
+            level.current = choice.id;
         } catch (error) {
             if (!(error instanceof JsonRpcError)) {
                 throw error;
@@ -742,7 +818,7 @@ class AcpBackend implements ChatBackend {
                     this.report(result);
 
                     if (turn.requests === 0) {
-                        this.prompt = null;
+                        this.closePrompt();
                         this.keepDaemons();
                         this.emitAll(this.protocol.finish(result, turn.promptId, turn.cancelled));
                     }
@@ -761,7 +837,7 @@ class AcpBackend implements ChatBackend {
 
                 // A process that went has its exit tell the thread; anything else ends this turn alone.
                 if (transport.alive && this.prompt === turn && turn.requests === 0) {
-                    this.prompt = null;
+                    this.closePrompt();
                     const limit = error instanceof JsonRpcError ? acpErrorLimit(error.code, error.data, this.spec.kind ?? null) : null;
                     this.emitAll(this.protocol.abort(turn.promptId, turn.cancelled ? null : errorText(error), limit));
                 }
@@ -870,21 +946,87 @@ class AcpBackend implements ChatBackend {
         this.emit({ type: 'turn.done', state: 'done', costUsd: 0 });
     }
 
+    private emitSession(modeId: string | null): void {
+        this.emit({
+            type: 'session',
+            agentSessionId: this.sessionId,
+            model: this.model,
+            effectiveRuntimeMode: this.runtimeMode,
+            ...(modeId === null ? {} : { permissionMode: modeId })
+        });
+    }
+
+    /*
+     * Moves the session to another mode, model or effort in place. False leaves the change to a new process: for a
+     * model the session does not offer, the agent's own choice after a named one, a mode it cannot narrow to, or a
+     * refusal of the agent.
+     */
+    async reconfigure(change: BackendChange): Promise<boolean> {
+        const transport = this.transport;
+        const session = this.session;
+        const wanted = this.wantedModel(change.selection);
+
+        if (transport === null || session === null) {
+            return false;
+        }
+
+        if (wanted !== this.wantedModel(this.selection) && (wanted === null || session.models?.models.some((model) => model.id === wanted) !== true)) {
+            return false;
+        }
+
+        const widens = MODE_ORDER.indexOf(change.runtimeMode) > MODE_ORDER.indexOf(this.runtimeMode);
+
+        // A narrower mode holds from here on, also for a request the agent sends while its own mode still changes.
+        if (!widens) {
+            this.runtimeMode = change.runtimeMode;
+        }
+
+        let modeId: string | null;
+
+        try {
+            modeId = await this.applyMode(transport, session, change.runtimeMode);
+
+            if (wanted !== null && session.models !== null && wanted !== session.models.current) {
+                await this.switchModel(transport, session, wanted);
+            }
+        } catch {
+            return false;
+        }
+
+        if (this.transport !== transport) {
+            return false;
+        }
+
+        this.runtimeMode = change.runtimeMode;
+        this.selection = change.selection;
+        this.model = session.models?.current ?? this.model;
+        await this.applyThoughtLevel(transport, session);
+        this.emitSession(modeId);
+
+        return true;
+    }
+
     /*
      * Cancels the turn: every request still open is answered as cancelled. A prompt's turn ends on its response; one the
-     * agent opened itself ends here, and only an agent that `cancelsIdle` hears of it.
+     * agent opened itself ends here, and only an agent that `cancelsIdle` hears of it. After a person's Stop, a prompt
+     * the agent leaves open for `STOP_DEADLINE_MS` ends here too, and the agent's process with it.
      */
-    interrupt(): void {
+    interrupt(stop: BackendInterrupt = {}): void {
         const transport = this.transport;
 
         if (!transport) {
             return;
         }
 
-        const idle = this.prompt === null;
+        const turn = this.prompt;
+        const idle = turn === null;
 
-        if (this.prompt !== null) {
-            this.prompt.cancelled = true;
+        if (turn !== null) {
+            turn.cancelled = true;
+
+            if (stop.byPerson === true) {
+                this.stopDeadline ??= (this.launch.clock ?? systemClock).setTimeout(() => this.endUnstopped(transport, turn), STOP_DEADLINE_MS);
+            }
         }
 
         try {
@@ -904,6 +1046,46 @@ class AcpBackend implements ChatBackend {
             this.forgetWake();
             this.emitAll(this.protocol.abort(undefined, null));
         }
+    }
+
+    private closePrompt(): void {
+        this.prompt = null;
+
+        if (this.stopDeadline !== null) {
+            (this.launch.clock ?? systemClock).clearTimeout(this.stopDeadline);
+            this.stopDeadline = null;
+        }
+    }
+
+    /*
+     * A prompt the agent left open past a person's Stop: the turn ends here and the process goes, so the next message
+     * continues the session in a new one. The thread hears an exit of its own, never the agent's.
+     */
+    private endUnstopped(transport: JsonRpcTransport, turn: PromptState): void {
+        this.stopDeadline = null;
+
+        if (this.transport !== transport || this.prompt !== turn) {
+            return;
+        }
+
+        this.transport = null;
+        this.closePrompt();
+        this.released.clear();
+        this.daemons.clear();
+        this.forgetWake();
+        this.forgetCompact();
+        this.protocol.cancelRequests();
+
+        this.emit({
+            type: 'note',
+            level: 'warning',
+            text: `${this.spec.name} did not stop within ${STOP_DEADLINE_MS / 1000} seconds, so its process was ended. Your next message continues the conversation in a new one.`
+        });
+
+        // A message that waited behind the turn goes out on this event, so it has to say the process is gone already.
+        this.emitAll(this.protocol.abort(turn.promptId, null).map((event) => (event.type === 'turn.done' ? { ...event, replaceProcess: true } : event)));
+        this.emit({ type: 'exit', exitCode: 0 });
+        void transport.dispose();
     }
 
     respondApproval(requestId: string, decision: ApprovalDecision): boolean {
@@ -955,6 +1137,7 @@ class AcpBackend implements ChatBackend {
     dispose(): Promise<void> {
         const transport = this.transport;
         this.transport = null;
+        this.closePrompt();
         this.forgetWake();
         this.forgetCompact();
 
@@ -1093,7 +1276,9 @@ class AcpBackend implements ChatBackend {
             return;
         }
 
-        if (autoAllows(this.launch.runtimeMode, permission.kind) || this.allowsMcpTool(permission.request)) {
+        const byMode = permission.allowsOnce && autoAllows(this.runtimeMode, permission.kind, this.inFolders(permission.request.paths));
+
+        if (byMode || this.allowsMcpTool(permission.request)) {
             this.emitAll(permission.events.filter((event) => event.type !== 'approval.requested'));
             const answer = this.protocol.answer(permission.requestId, 'allow');
 
@@ -1147,7 +1332,7 @@ class AcpBackend implements ChatBackend {
         }
 
         if (turn !== null && turn.started) {
-            this.prompt = null;
+            this.closePrompt();
             const taskId = `held-prompt-${++this.releasedCount}`;
             const ref = this.protocol.runningAsyncCall;
             this.released.set(turn, taskId);
@@ -1382,7 +1567,7 @@ class AcpBackend implements ChatBackend {
         }
 
         this.transport = null;
-        this.prompt = null;
+        this.closePrompt();
         this.released.clear();
         this.daemons.clear();
         this.forgetWake();
@@ -1401,7 +1586,7 @@ class AcpBackend implements ChatBackend {
         }
 
         try {
-            this.spec.onUsage?.({ ...usage, sessionId: this.sessionId, cwd: this.launch.cwd, model: this.model ?? this.launch.selection.model });
+            this.spec.onUsage?.({ ...usage, sessionId: this.sessionId, cwd: this.launch.cwd, model: this.model ?? this.selection.model });
         } catch (error) {
             console.warn(`Could not keep the usage of a ${this.spec.name} turn:`, errorText(error));
         }
@@ -1416,6 +1601,14 @@ class AcpBackend implements ChatBackend {
     private emit(event: BackendEvent): void {
         if (event.type === 'model') {
             this.model = event.model;
+
+            if (this.session?.models) {
+                this.session.models.current = event.model;
+            }
+        }
+
+        if (event.type === 'permissions' && this.session?.modes) {
+            this.session.modes.current = event.permissionMode;
         }
 
         const listsCommands = event.type === 'session' && event.slashCommands !== undefined;

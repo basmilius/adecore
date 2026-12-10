@@ -1589,10 +1589,13 @@ export class ChatCore {
         await Promise.all([this.persistNow(chatId, true), ended.then(() => this.attachments.removeAll(chatId)), this.removeSidecars(chatId), cleared]);
     }
 
-    /* Stops the running turn; with `subagents` also marks the CLI's own subagents stopped, which that turn no longer waits on. */
-    cancel(chatId: string, subagents = false): void {
+    /*
+     * Stops the running turn; with `subagents` also marks the CLI's own subagents stopped, which that turn no longer
+     * waits on. `byPerson` is set only where a person pressed Stop, never for an agent or a clock.
+     */
+    cancel(chatId: string, subagents = false, byPerson = false): void {
         const session = this.require(chatId);
-        session.cancel();
+        session.cancel(false, byPerson);
 
         if (subagents) {
             session.markSubagentsStopped();

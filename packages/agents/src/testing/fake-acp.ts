@@ -47,6 +47,12 @@ export interface FakeAcpOptions {
     noBrowser?: boolean;
     // The version `initialize` names in `agentInfo`; absent is `0.0.1`.
     version?: string;
+    // Offers no `allow_once` on a permission request, only to allow always or to reject.
+    onlyAllowAlways?: boolean;
+    // Leaves a prompt open after `session/cancel`, as an agent that hangs does.
+    ignoresCancel?: boolean;
+    // Lists its models both as a config option and in the older field, and has no `session/set_config_option`.
+    noConfigMethod?: boolean;
 }
 
 // What agy 1.5.15 answers `authenticate` with where no browser opens (`antigravity-1.5.15-no-browser.json`).
@@ -159,7 +165,10 @@ export function fakeAcpWith(options: FakeAcpOptions): FakeCli {
                               { id: 'model', name: 'Model', type: 'select', category: 'model', currentValue: model, options: modelChoices },
                               ...effortOption
                           ]
-                      })
+                      }),
+                ...(options.noConfigMethod === true
+                    ? { models: { currentModelId: model, availableModels: modelChoices.map(({ value, name }) => ({ modelId: value, name })) } }
+                    : {})
             };
         };
 
@@ -174,7 +183,7 @@ export function fakeAcpWith(options: FakeAcpOptions): FakeCli {
                     sessionId,
                     toolCall,
                     options: [
-                        { optionId: 'once', name: 'Allow once', kind: 'allow_once' },
+                        ...(options.onlyAllowAlways === true ? [] : [{ optionId: 'once', name: 'Allow once', kind: 'allow_once' }]),
                         { optionId: 'always', name: 'Always allow', kind: 'allow_always' },
                         { optionId: 'no', name: 'Reject', kind: 'reject_once' }
                     ]
@@ -481,6 +490,12 @@ export function fakeAcpWith(options: FakeAcpOptions): FakeCli {
                     return;
                 }
                 case 'session/set_config_option':
+                    if (options.noConfigMethod === true) {
+                        refuse(id, -32601, 'Method not found: session/set_config_option');
+
+                        return;
+                    }
+
                     if (configFailures > 0) {
                         configFailures -= 1;
                         refuse(id, -32603, 'Internal error');
@@ -510,7 +525,7 @@ export function fakeAcpWith(options: FakeAcpOptions): FakeCli {
 
                     return;
                 case 'session/cancel':
-                    if (prompt !== null) {
+                    if (prompt !== null && options.ignoresCancel !== true) {
                         prompt.cancelled = true;
 
                         if (permission === null) {

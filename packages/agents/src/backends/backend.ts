@@ -107,6 +107,12 @@ export interface TurnInput {
 
 export type ApprovalDecision = 'allow' | 'allow-always' | 'deny';
 
+export interface BackendInterrupt {
+    // True when a person pressed Stop. A backend may then end a process that does not stop in time, which nothing else
+    // may: a stuck process never gets a signal a person did not give.
+    byPerson?: boolean;
+}
+
 /* What a person may change about a chat while its process runs. */
 export interface BackendChange {
     selection: ModelSelection;
@@ -268,7 +274,7 @@ export interface ChatBackend {
     // Resolves after native acceptance; false means the turn ended before the input could join it.
     steerTurn?(input: TurnInput): Promise<boolean>;
     compact(): void;
-    interrupt(): void;
+    interrupt(stop?: BackendInterrupt): void;
     // False when nothing waits under that id, so the caller can answer the client with an error.
     respondApproval(requestId: string, decision: ApprovalDecision, message?: string): boolean;
     respondQuestion(requestId: string, answers: Record<string, string>): boolean;

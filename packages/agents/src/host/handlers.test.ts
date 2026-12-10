@@ -59,7 +59,7 @@ describe('the handlers of a host', () => {
             ['attachWithBookmarks', 'chat-1', 'client-1', 40, 7, undefined],
             ['attachWithBookmarks', 'chat-2', 'client-1', undefined, undefined, { provider: 'codex', cwd: '/work' }],
             ['clear', 'chat-1', false],
-            ['cancel', 'chat-1', true],
+            ['cancel', 'chat-1', true, true],
             ['unqueue', 'chat-1', 'm1']
         ]);
         expect(preferences).toEqual([['set', 'client-1', { runtimeMode: 'supervised' }]]);

@@ -361,11 +361,15 @@ interface AcpModel {
     thoughtLevel?: AcpThoughtLevel;
 }
 
-/* The models a session offers. `configId` is the config option that picks one, or null where the agent takes `session/set_model`. */
+/*
+ * The models a session offers. `configId` is the config option that picks one, or null where the agent takes
+ * `session/set_model`; `legacy` says it reported the older state too, so that call works where the option has no method.
+ */
 interface AcpModelState {
     current: string;
     models: AcpModel[];
     configId: string | null;
+    legacy: boolean;
 }
 
 interface AcpMode {
@@ -373,11 +377,12 @@ interface AcpMode {
     name: string;
 }
 
-/* The modes a session offers. `configId` is the config option that picks one, or null where the agent takes `session/set_mode`. */
+/* The modes a session offers, with `configId` and `legacy` as for its models, here for `session/set_mode`. */
 interface AcpModeState {
     current: string;
     modes: AcpMode[];
     configId: string | null;
+    legacy: boolean;
 }
 
 interface AcpChoice {
@@ -426,13 +431,15 @@ function thoughtOption(options: ConfigOption[]): ConfigOption | null {
     );
 }
 
-/* The reasoning effort in a response that carries the session's config options; undefined when it carries none. */
-export function thoughtLevelOf(result: unknown): AcpThoughtLevel | null | undefined {
+export type AcpSessionState = Omit<AcpSessionInfo, 'sessionId' | 'agent'>;
+
+/* What a response or an update that carries the session's config options says of them; undefined when it carries none. */
+export function configStateOf(result: unknown): AcpSessionState | undefined {
     if (!isRecord(result) || !Array.isArray(result.configOptions)) {
         return undefined;
     }
 
-    return sessionState(validItems(ConfigOptionSchema, result.configOptions), null, null).thoughtLevel;
+    return sessionState(validItems(ConfigOptionSchema, result.configOptions), null, null);
 }
 
 export function parseSessionInfo(result: unknown, sessionId: string, agent: AcpAgentInfo | null): AcpSessionInfo {
@@ -442,7 +449,7 @@ export function parseSessionInfo(result: unknown, sessionId: string, agent: AcpA
     return { sessionId, agent, ...sessionState(options, record.modes, record.models) };
 }
 
-function sessionState(options: ConfigOption[], modes: unknown, models: unknown): Omit<AcpSessionInfo, 'sessionId' | 'agent'> {
+function sessionState(options: ConfigOption[], modes: unknown, models: unknown): AcpSessionState {
     const modelOption = selectOption(options, 'model');
     const modeOption = selectOption(options, 'mode');
     const thought = thoughtOption(options);
@@ -462,7 +469,8 @@ function sessionState(options: ConfigOption[], modes: unknown, models: unknown):
                       description: null,
                       contextWindow: contextWindowOf(value._meta) ?? windows.get(value.value) ?? null
                   })),
-                  configId: modelOption.id
+                  configId: modelOption.id,
+                  legacy: modelState.success
               }
             : modelState.success
               ? {
@@ -478,20 +486,23 @@ function sessionState(options: ConfigOption[], modes: unknown, models: unknown):
                             ...(level === undefined ? {} : { thoughtLevel: level })
                         };
                     }),
-                    configId: null
+                    configId: null,
+                    legacy: true
                 }
               : null,
         modes: modeOption
             ? {
                   current: modeOption.currentValue as string,
                   modes: selectValues(modeOption).map((value) => ({ id: value.value, name: value.name })),
-                  configId: modeOption.id
+                  configId: modeOption.id,
+                  legacy: modeState.success
               }
             : modeState.success
               ? {
                     current: modeState.data.currentModeId,
                     modes: validItems(ModeSchema, modeState.data.availableModes).map((mode) => ({ id: mode.id, name: mode.name })),
-                    configId: null
+                    configId: null,
+                    legacy: true
                 }
               : null,
         thoughtLevel: thought
@@ -578,10 +589,21 @@ const AUTO_ALLOWED: Record<RuntimeMode, ReadonlySet<string> | 'all'> = {
     'full-access': 'all'
 };
 
-export function autoAllows(mode: RuntimeMode, kind: string | null): boolean {
+// The kinds that write a file, which a mode below full access allows only inside the chat's folders.
+const WRITING_KINDS: ReadonlySet<string> = new Set(['edit', 'move']);
+
+/*
+ * Whether a runtime mode answers a request of this kind on its own. `inFolders` says whether every file the call names
+ * lies in the chat's folders; a call that writes outside them, or names no file at all, is a person's to allow.
+ */
+export function autoAllows(mode: RuntimeMode, kind: string | null, inFolders: boolean): boolean {
     const allowed = AUTO_ALLOWED[mode];
 
-    return allowed === 'all' || (kind !== null && allowed.has(kind));
+    if (allowed === 'all') {
+        return true;
+    }
+
+    return kind !== null && allowed.has(kind) && (inFolders || !WRITING_KINDS.has(kind));
 }
 
 /* The trimmed hunk between two texts, as one unified diff; null when they are the same. */
@@ -856,6 +878,15 @@ export interface AcpPermissionRequest {
     title: string | null;
     // The MCP server whose tool the call runs, where the agent marks it (`mcpServerOf`); null for any other call.
     mcpServer: string | null;
+    // Every file the call names, as the agent wrote the paths; empty where it names none.
+    paths: string[];
+}
+
+/* The files a call touches: its locations, the paths of its diffs and the path its own input names. */
+function pathsOf(tool: Pick<ToolState, 'locations' | 'diffs' | 'rawInput'>): string[] {
+    const named = rawField(tool.rawInput, 'file_path', 'path', 'filePath');
+
+    return [...new Set([...tool.locations, ...tool.diffs.map((diff) => diff.path), ...(named === null ? [] : [named])])];
 }
 
 /*
@@ -884,6 +915,9 @@ interface AcpPermission {
     rpcId: number | string;
     kind: string | null;
     request: AcpPermissionRequest;
+    // Whether the agent offers to allow this one call, which is all an answer nobody gave may pick: an `allow_always`
+    // leaves the agent a rule that outlives the runtime mode it was answered in.
+    allowsOnce: boolean;
     events: BackendEvent[];
 }
 
@@ -1317,10 +1351,11 @@ export class AcpProtocol {
         const asked: AcpPermissionRequest = {
             kind: tool.kind,
             title: tool.title === '' ? null : tool.title,
-            mcpServer: mcpServerOf(tool, mcpServers)
+            mcpServer: mcpServerOf(tool, mcpServers),
+            paths: pathsOf(tool)
         };
 
-        return { requestId, rpcId, kind: tool.kind, request: asked, events };
+        return { requestId, rpcId, kind: tool.kind, request: asked, allowsOnce: options.some((option) => option.kind === 'allow_once'), events };
     }
 
     /*

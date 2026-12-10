@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -9,7 +9,7 @@ import { fakeAcpCapture, recordedCapture } from '../testing/fake-acp-capture.ts'
 import { fakeAcpWith, type FakeAcpOptions } from '../testing/fake-acp.ts';
 import { inProcess, type FakeCli } from '../testing/fake-cli.ts';
 import { ManualClock } from '../testing/manual-clock.ts';
-import { createAcpBackend, type AcpAgentSpec, type AcpUsageReport } from './acp-backend.ts';
+import { createAcpBackend, STOP_DEADLINE_MS, type AcpAgentSpec, type AcpUsageReport } from './acp-backend.ts';
 import type { AcpSessionInfo } from './acp-protocol.ts';
 import type { BackendEvent, BackendLaunch, ChatBackend, TurnInput } from './backend.ts';
 
@@ -692,4 +692,142 @@ test('a mentioned text file inside the folder goes along as a resource block whe
     } finally {
         rmSync(base, { recursive: true, force: true });
     }
+});
+
+test('a running session takes another mode, model and effort in place', async () => {
+    const fake = run({ reasoningEffort: 'accept' });
+    await fake.backend.start();
+    const took = await fake.backend.reconfigure!({ selection: { model: 'fake-large', options: { effort: 'xhigh' } }, runtimeMode: 'full-access' });
+    expect(took).toBe(true);
+    expect(fake.started).toHaveLength(1);
+    expect(fake.methods().slice(2)).toEqual(['session/set_mode', 'session/set_config_option', 'session/set_config_option']);
+    expect(fake.sent.at(-1)?.params).toMatchObject({ configId: 'reasoning_effort', value: 'xhigh' });
+    expect(fake.events.filter((event) => event.type === 'session').at(-1)).toMatchObject({
+        model: 'fake-large',
+        effectiveRuntimeMode: 'full-access',
+        permissionMode: 'yolo'
+    });
+    fake.backend.sendTurn(turn('mode?'));
+    await fake.next('turn.done');
+    expect(fake.events.find((event) => event.type === 'text.done')).toMatchObject({ text: 'mode: yolo, model: fake-large' });
+    await fake.backend.dispose();
+});
+
+test('an agent that lists an option and has no method to set it takes the older request', async () => {
+    const fake = run({ noConfigMethod: true });
+    await fake.backend.start();
+    expect(await fake.backend.reconfigure!({ selection: { model: 'fake-large', options: {} }, runtimeMode: 'supervised' })).toBe(true);
+    expect(fake.methods().slice(2)).toEqual(['session/set_config_option', 'session/set_model']);
+    expect(fake.sent.at(-1)?.params).toMatchObject({ modelId: 'fake-large' });
+    await fake.backend.dispose();
+});
+
+test('a model the session does not offer is left to a new process', async () => {
+    const fake = run();
+    await fake.backend.start();
+    expect(await fake.backend.reconfigure!({ selection: { model: 'fake-huge', options: {} }, runtimeMode: 'supervised' })).toBe(false);
+    expect(fake.methods()).toEqual(['initialize', 'session/new']);
+    await fake.backend.dispose();
+});
+
+test('a mode narrowed in place holds for the next request of an agent without modes', async () => {
+    const fake = run({ modes: [] }, { runtimeMode: 'full-access' });
+    await fake.backend.start();
+    expect(await fake.backend.reconfigure!({ selection: launch.selection, runtimeMode: 'supervised' })).toBe(true);
+    fake.backend.sendTurn(turn('tool: ls'));
+    await fake.next('approval.requested');
+    expect(fake.sent.some((frame) => frame.method === undefined)).toBe(false);
+    await fake.backend.dispose();
+});
+
+test('a request that only offers to allow always is a person’s to answer, also in full access', async () => {
+    const fake = run({ modes: [], onlyAllowAlways: true }, { runtimeMode: 'full-access' });
+    await fake.backend.start();
+    fake.backend.sendTurn(turn('tool: ls'));
+    const approval = await fake.next('approval.requested');
+    expect(fake.sent.some((frame) => frame.method === undefined)).toBe(false);
+    fake.backend.respondApproval(approval.requestId, 'allow');
+    await fake.next('turn.done');
+    expect(fake.sent.find((frame) => frame.method === undefined)).toMatchObject({ result: { outcome: { outcome: 'selected', optionId: 'always' } } });
+    await fake.backend.dispose();
+});
+
+test('accept edits answers an edit only inside the chat’s folders, with symlinks followed', async () => {
+    const base = realpathSync(mkdtempSync(join(tmpdir(), 'acp-paths-')));
+    const cwd = join(base, 'project');
+    const extra = join(base, 'extra');
+    mkdirSync(join(cwd, 'src'), { recursive: true });
+    mkdirSync(extra);
+    mkdirSync(join(base, 'elsewhere'));
+    symlinkSync(join(base, 'elsewhere'), join(cwd, 'linked'));
+
+    const asked = async (path: string): Promise<boolean> => {
+        const fake = run({ modes: [] }, { cwd, folders: [extra], runtimeMode: 'auto-accept-edits' });
+        await fake.backend.start();
+        fake.backend.sendTurn(turn(`edit: ${path}`));
+        const event = await Promise.race([fake.next('approval.requested'), fake.next('turn.done')]);
+        await fake.backend.dispose();
+
+        return event.type === 'approval.requested';
+    };
+
+    try {
+        expect(await asked('src/new.md')).toBe(false);
+        expect(await asked(join(extra, 'notes.md'))).toBe(false);
+        expect(await asked('../elsewhere/notes.md')).toBe(true);
+        expect(await asked(join(base, 'elsewhere', 'notes.md'))).toBe(true);
+        expect(await asked('linked/notes.md')).toBe(true);
+    } finally {
+        rmSync(base, { recursive: true, force: true });
+    }
+});
+
+test('a prompt left open past a person’s Stop ends after the deadline, and the process with it', async () => {
+    const clock = new ManualClock();
+    const fake = run({ ignoresCancel: true }, { clock });
+    await fake.backend.start();
+    fake.backend.sendTurn(turn('slow'));
+    await fake.next('text.delta');
+    fake.backend.interrupt({ byPerson: true });
+    clock.advance(STOP_DEADLINE_MS - 1);
+    expect(fake.events.some((event) => event.type === 'turn.done')).toBe(false);
+    clock.advance(1);
+    expect(fake.events.find((event) => event.type === 'note')).toEqual({
+        type: 'note',
+        level: 'warning',
+        text: 'Fake did not stop within 15 seconds, so its process was ended. Your next message continues the conversation in a new one.'
+    });
+    expect(fake.events.slice(-2)).toEqual([
+        { type: 'turn.done', promptId: 'prompt-slow', costUsd: 0, state: 'aborted', replaceProcess: true },
+        { type: 'exit', exitCode: 0 }
+    ]);
+    expect(fake.backend.running).toBe(false);
+    await fake.backend.dispose();
+});
+
+test('a stop nobody pressed never ends the process, however long the prompt stays open', async () => {
+    const clock = new ManualClock();
+    const fake = run({ ignoresCancel: true }, { clock });
+    await fake.backend.start();
+    fake.backend.sendTurn(turn('slow'));
+    await fake.next('text.delta');
+    fake.backend.interrupt();
+    clock.advance(STOP_DEADLINE_MS * 10);
+    expect(fake.events.some((event) => event.type === 'turn.done' || event.type === 'exit')).toBe(false);
+    expect(fake.backend.running).toBe(true);
+    await fake.backend.dispose();
+});
+
+test('an agent that stops in time keeps its process after the deadline passed', async () => {
+    const clock = new ManualClock();
+    const fake = run({}, { clock });
+    await fake.backend.start();
+    fake.backend.sendTurn(turn('slow'));
+    await fake.next('text.delta');
+    fake.backend.interrupt({ byPerson: true });
+    expect(await fake.next('turn.done')).toMatchObject({ state: 'aborted' });
+    clock.advance(STOP_DEADLINE_MS);
+    expect(fake.events.some((event) => event.type === 'exit')).toBe(false);
+    expect(fake.backend.running).toBe(true);
+    await fake.backend.dispose();
 });

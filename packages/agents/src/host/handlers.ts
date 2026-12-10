@@ -124,7 +124,7 @@ export function chatHandlers(chats: ChatCore, providers: ProviderRegistry): { [T
         'chat.summarize': unsupported('fork chats'),
         'chat.continueOn': unsupported('continue a chat under another account'),
         'chat.cancel': (payload) => {
-            chats.cancel(payload.chatId, payload.subagents === true);
+            chats.cancel(payload.chatId, payload.subagents === true, true);
 
             return {};
         },

@@ -955,7 +955,7 @@ export class ChatSession {
         this.setQueue([message, ...queue.filter((entry) => entry.id !== messageId)]);
 
         if (this.busy) {
-            this.cancel(true);
+            this.cancel(true, true);
 
             return true;
         }
@@ -1105,7 +1105,8 @@ export class ChatSession {
         this.run((backend) => backend.compact());
     }
 
-    cancel(advanceQueue = false): void {
+    /* Stops the running turn. `byPerson` says a person pressed Stop, which lets a backend end a process that does not stop in time. */
+    cancel(advanceQueue = false, byPerson = false): void {
         this.stoppedSinceLoad = true;
         this.sendAfterStop = advanceQueue;
         this.sendAfterReplacement = false;
@@ -1147,7 +1148,7 @@ export class ChatSession {
             return;
         }
 
-        this.backend.interrupt();
+        this.backend.interrupt({ byPerson });
     }
 
     /* Ends a command or a monitor the CLI runs in the background; the CLI's own report takes it off the list. */

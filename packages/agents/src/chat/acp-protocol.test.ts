@@ -9,7 +9,7 @@ import {
     promptUsageOf,
     resolveAcpMode,
     runtimeModeOf,
-    thoughtLevelOf,
+    configStateOf,
     toolRow,
     unifiedDiff,
     type AcpModeMap
@@ -73,6 +73,7 @@ describe('AcpProtocol', () => {
         expect(info.models).toEqual({
             current: 'example-fast',
             configId: 'model',
+            legacy: false,
             models: [
                 { id: 'example-fast', name: 'Example Fast', description: null, contextWindow: null },
                 { id: 'example-deep', name: 'Example Deep', description: null, contextWindow: null }
@@ -81,6 +82,7 @@ describe('AcpProtocol', () => {
         expect(info.modes).toEqual({
             current: 'default',
             configId: null,
+            legacy: true,
             modes: [
                 { id: 'default', name: 'Ask before changes' },
                 { id: 'accept-edits', name: 'Accept edits' },
@@ -114,9 +116,9 @@ describe('AcpProtocol', () => {
             current: 'high',
             choices: [{ id: 'high', name: 'High', description: 'Thinks longer' }]
         });
-        expect(thoughtLevelOf({ configOptions: options })?.current).toBe('high');
-        expect(thoughtLevelOf({ configOptions: [] })).toBeNull();
-        expect(thoughtLevelOf({})).toBeUndefined();
+        expect(configStateOf({ configOptions: options })?.thoughtLevel?.current).toBe('high');
+        expect(configStateOf({ configOptions: [] })?.thoughtLevel).toBeNull();
+        expect(configStateOf({})).toBeUndefined();
     });
 
     test('takes models from the older models field when no config option has them', () => {
@@ -126,7 +128,12 @@ describe('AcpProtocol', () => {
             null
         );
 
-        expect(info.models).toEqual({ current: 'a', configId: null, models: [{ id: 'a', name: 'A', description: 'First', contextWindow: null }] });
+        expect(info.models).toEqual({
+            current: 'a',
+            configId: null,
+            legacy: true,
+            models: [{ id: 'a', name: 'A', description: 'First', contextWindow: null }]
+        });
         expect(info.modes).toBeNull();
     });
 
@@ -447,12 +454,19 @@ describe('modes', () => {
     });
 
     test('the backend answers on its own only what the runtime mode allows', () => {
-        expect(autoAllows('supervised', 'read')).toBe(false);
-        expect(autoAllows('auto-accept-edits', 'edit')).toBe(true);
-        expect(autoAllows('auto-accept-edits', 'execute')).toBe(false);
-        expect(autoAllows('auto', 'fetch')).toBe(true);
-        expect(autoAllows('auto', 'delete')).toBe(false);
-        expect(autoAllows('full-access', null)).toBe(true);
+        expect(autoAllows('supervised', 'read', true)).toBe(false);
+        expect(autoAllows('auto-accept-edits', 'edit', true)).toBe(true);
+        expect(autoAllows('auto-accept-edits', 'execute', true)).toBe(false);
+        expect(autoAllows('auto', 'fetch', false)).toBe(true);
+        expect(autoAllows('auto', 'delete', true)).toBe(false);
+        expect(autoAllows('full-access', null, false)).toBe(true);
+    });
+
+    test('a mode below full access allows a write only inside the folders, and a read anywhere', () => {
+        expect(autoAllows('auto-accept-edits', 'edit', false)).toBe(false);
+        expect(autoAllows('auto', 'move', false)).toBe(false);
+        expect(autoAllows('auto-accept-edits', 'read', false)).toBe(true);
+        expect(autoAllows('full-access', 'edit', false)).toBe(true);
     });
 });
 
