@@ -1,22 +1,25 @@
-import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { createPage } from '@adecore/editor/testing';
-import * as peleLazy from 'pele/lazy';
+import { renderAsync } from 'pele/lazy';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { ChatHostProvider, type ChatHost } from '../../host/host';
 import type { Highlighter } from './highlighter';
+import { forgetDiagramLayouts } from './mermaid';
 import { MermaidBlock } from './MermaidBlock';
 
 const DIAGRAM = 'graph TD\n  A-->B';
 
 // Pele loads what a flowchart needs once, so a test waits on the drawing and not on a module.
-await peleLazy.renderAsync(DIAGRAM);
+await renderAsync(DIAGRAM);
 
 /* The tokens of the theme where the diagram stands, as the page would compute them. */
 let tokens: Record<string, string>;
 let tokenReads: number;
 let frames: Map<number, FrameRequestCallback>;
 let nextFrame: number;
+/* Every box a diagram watches for its text size, with what to call when it resizes. */
+let watched: { target: Element; resized: (entries: { contentRect: { width: number } }[]) => void }[];
 
 const highlighter = {
     getLoadedLanguages: () => ['mermaid'],
@@ -54,6 +57,11 @@ function probeContext() {
     };
 }
 
+/* The text size where an element stands: that of the scope around it, as a thread with a size of its own sets one. */
+function textSizeOf(element: Element): number {
+    return Number(element.closest('[data-text-size]')?.getAttribute('data-text-size') ?? 14);
+}
+
 const GLOBALS = [
     'window',
     'document',
@@ -62,6 +70,7 @@ const GLOBALS = [
     'HTMLElement',
     'IS_REACT_ACT_ENVIRONMENT',
     'getComputedStyle',
+    'ResizeObserver',
     'requestAnimationFrame',
     'cancelAnimationFrame'
 ];
@@ -88,6 +97,7 @@ beforeEach(() => {
 
     frames = new Map();
     nextFrame = 1;
+    watched = [];
     page = createPage();
     canvas = page.document.createElement('canvas').constructor as unknown as typeof canvas;
     ownContext = canvas.prototype.getContext;
@@ -96,15 +106,31 @@ beforeEach(() => {
     const values: Record<string, unknown> = {
         window: page.window,
         IS_REACT_ACT_ENVIRONMENT: true,
-        getComputedStyle: () => ({
+        getComputedStyle: (element: Element) => ({
             getPropertyValue: (token: string) => {
                 tokenReads++;
 
                 return tokens[token] ?? '';
             },
             fontFamily: 'sans-serif',
-            fontSize: '14px'
+            fontSize: `${textSizeOf(element)}px`
         }),
+        ResizeObserver: class {
+            readonly resized: (typeof watched)[number]['resized'];
+
+            constructor(resized: (typeof watched)[number]['resized']) {
+                this.resized = resized;
+            }
+
+            observe(target: Element): void {
+                watched.push({ target, resized: this.resized });
+                this.resized([{ contentRect: { width: textSizeOf(target) } }]);
+            }
+
+            disconnect(): void {
+                watched = watched.filter((entry) => entry.resized !== this.resized);
+            }
+        },
         requestAnimationFrame: (callback: FrameRequestCallback) => {
             frames.set(nextFrame, callback);
 
@@ -126,6 +152,7 @@ beforeEach(() => {
 afterEach(async () => {
     await act(async () => root.unmount());
     canvas.prototype.getContext = ownContext;
+    forgetDiagramLayouts();
 
     GLOBALS.forEach((name, index) => {
         const descriptor = previous[index];
@@ -240,118 +267,130 @@ test('a text Pele cannot draw stays its source, with a note under it', async () 
     expect(page.host.textContent).toContain('Could not show diagram. Showing its source.');
 });
 
-test('a remounted diagram renders synchronously from the layout and look caches without re-calling renderAsync', async () => {
-    const source = 'graph LR\n  CacheStart-->CacheEnd';
-    const renderSpy = spyOn(peleLazy, 'renderAsync');
+function drawnImages(): string[] {
+    return [...page.host.querySelectorAll('img')].map((image) => decodeURIComponent(image.getAttribute('src') ?? ''));
+}
 
-    try {
-        await drawDiagram(source);
-        const firstImage = page.host.querySelector('img');
-        expect(firstImage).not.toBeNull();
-        expect(Number(firstImage?.getAttribute('width'))).toBeGreaterThan(0);
-        expect(Number(firstImage?.getAttribute('height'))).toBeGreaterThan(0);
-        expect(renderSpy).toHaveBeenCalledTimes(1);
+test('a diagram that comes back is there at once, as it was drawn', async () => {
+    await drawDiagram();
+    const before = drawnImage();
+    await act(async () => root.render(null));
 
-        const readsAfterFirst = tokenReads;
+    // Not awaited: what stands there is what the first paint shows.
+    act(() =>
+        root.render(
+            <ChatHostProvider host={host}>
+                <MermaidBlock code={DIAGRAM} />
+            </ChatHostProvider>
+        )
+    );
 
-        await act(async () => root.render(null));
-
-        // Synchronous remount: the image and its dimensions appear on the first frame without waiting for async work.
-        act(() => {
-            root.render(
-                <ChatHostProvider host={{ code }}>
-                    <MermaidBlock code={source} />
-                </ChatHostProvider>
-            );
-        });
-
-        const remountedImage = page.host.querySelector('img');
-        expect(remountedImage).not.toBeNull();
-        expect(remountedImage?.getAttribute('width')).toBe(firstImage?.getAttribute('width'));
-        expect(remountedImage?.getAttribute('height')).toBe(firstImage?.getAttribute('height'));
-        expect(tokenReads).toBe(readsAfterFirst);
-
-        await settle();
-        expect(renderSpy).toHaveBeenCalledTimes(1);
-        expect(tokenReads).toBe(readsAfterFirst);
-
-        // A theme change invalidates the cached look without re-running layout.
-        tokens['--accent'] = '#00aa55';
-        page.document.documentElement.style.setProperty('--palette-revision', '10');
-        await nextPaint();
-        expect(drawnImage()).toContain('--pele-accent:#00aa55;');
-        expect(renderSpy).toHaveBeenCalledTimes(1);
-    } finally {
-        renderSpy.mockRestore();
-    }
+    expect(before).not.toBeNull();
+    expect(drawnImage()).toBe(before);
 });
 
-test('multiple diagrams share the cached theme look on mount and across a theme switch', async () => {
-    const first = 'graph TD\n  ShareA-->ShareB';
-    const second = 'graph TD\n  ShareC-->ShareD';
+test('a diagram that comes back after the theme changed takes the new colors', async () => {
+    await drawDiagram();
+    await act(async () => root.render(null));
+    tokens['--accent'] = '#00aa55';
+    page.document.documentElement.style.setProperty('--palette-revision', '4');
+    await drawDiagram();
+    expect(drawnImage()).toContain('--pele-accent:#00aa55;');
+});
 
+test('every diagram on the page takes the colors the app switches to', async () => {
     await act(async () =>
         root.render(
-            <ChatHostProvider host={{ code }}>
-                <MermaidBlock code={first} />
-                <MermaidBlock code={second} />
+            <ChatHostProvider host={host}>
+                <MermaidBlock code={DIAGRAM} />
+                <MermaidBlock code={'graph TD\n  C-->D'} />
             </ChatHostProvider>
         )
     );
 
     await settle();
-    const initialReads = tokenReads;
-    const images = [...page.host.querySelectorAll('img')];
-    expect(images).toHaveLength(2);
-
-    // One theme lookup reads each token once regardless of how many diagrams are mounted.
     tokens['--accent'] = '#cc3399';
-    page.document.documentElement.style.setProperty('--palette-revision', '20');
+    page.document.documentElement.style.setProperty('--palette-revision', '5');
     await nextPaint();
+    expect(drawnImages()).toHaveLength(2);
 
-    const readsForSwitch = tokenReads - initialReads;
-    expect(readsForSwitch).toBeGreaterThan(0);
-    expect(readsForSwitch).toBeLessThanOrEqual(initialReads);
-
-    const srcs = [...page.host.querySelectorAll('img')].map((img) => decodeURIComponent(img.getAttribute('src') ?? ''));
-    expect(srcs).toHaveLength(2);
-
-    for (const src of srcs) {
-        expect(src).toContain('--pele-accent:#cc3399;');
+    for (const image of drawnImages()) {
+        expect(image).toContain('--pele-accent:#cc3399;');
     }
 });
 
-test('the diagram layout cache evicts the least recently used entry after 64 entries', async () => {
-    const renderSpy = spyOn(peleLazy, 'renderAsync').mockImplementation(async (source: string) => ({
-        svg: `<svg width="100" height="50"><text>${source}</text></svg>`,
-        width: 100,
-        height: 50,
-        links: [],
-        type: 'flowchart',
-        mermaidType: 'flowchart-v2'
-    }));
+test('a diagram is laid out in the text size of where it stands, also after one in another size', async () => {
+    await act(async () =>
+        root.render(
+            <ChatHostProvider host={host}>
+                <div data-text-size="14">
+                    <MermaidBlock code={DIAGRAM} />
+                </div>
+            </ChatHostProvider>
+        )
+    );
+
+    await settle();
+    expect(drawnImage()).toContain('font:14px sans-serif');
+    await act(async () => root.render(null));
+
+    await act(async () =>
+        root.render(
+            <ChatHostProvider host={host}>
+                <div data-text-size="20">
+                    <MermaidBlock code={'graph TD\n  C-->D'} />
+                </div>
+            </ChatHostProvider>
+        )
+    );
+
+    await settle();
+    expect(drawnImage()).toContain('font:20px sans-serif');
+});
+
+test('a diagram is drawn again when the text size around it changes', async () => {
+    await act(async () =>
+        root.render(
+            <ChatHostProvider host={host}>
+                <div data-text-size="14">
+                    <MermaidBlock code={DIAGRAM} />
+                </div>
+            </ChatHostProvider>
+        )
+    );
+
+    await settle();
+    page.host.querySelector('[data-text-size]')?.setAttribute('data-text-size', '20');
+
+    await act(async () => {
+        for (const { target, resized } of watched) {
+            resized([{ contentRect: { width: textSizeOf(target) } }]);
+        }
+    });
+
+    await settle();
+    expect(drawnImage()).toContain('font:20px sans-serif');
+});
+
+test('a diagram that is drawn again by what stands around it does no work of its own', async () => {
+    await drawDiagram();
+    const encode = globalThis.encodeURIComponent;
+    let encoded = 0;
+
+    globalThis.encodeURIComponent = (value) => {
+        encoded += 1;
+
+        return encode(value);
+    };
 
     try {
-        for (let i = 0; i < 65; i++) {
-            await drawDiagram(`graph TD\n  Lru0-->Node${i}`);
+        for (let i = 0; i < 3; i++) {
+            await drawDiagram();
         }
-
-        expect(renderSpy).toHaveBeenCalledTimes(65);
-
-        // Entry 1 is still cached; touching it moves it ahead of entry 2.
-        await drawDiagram('graph TD\n  Lru0-->Node1');
-        expect(renderSpy).toHaveBeenCalledTimes(65);
-
-        // Entry 0 was evicted, and re-inserting it evicts entry 2 rather than the refreshed entry 1.
-        await drawDiagram('graph TD\n  Lru0-->Node0');
-        expect(renderSpy).toHaveBeenCalledTimes(66);
-
-        await drawDiagram('graph TD\n  Lru0-->Node1');
-        expect(renderSpy).toHaveBeenCalledTimes(66);
-
-        await drawDiagram('graph TD\n  Lru0-->Node2');
-        expect(renderSpy).toHaveBeenCalledTimes(67);
     } finally {
-        renderSpy.mockRestore();
+        globalThis.encodeURIComponent = encode;
     }
+
+    // Writing the image again is the costly part of a render, so none is the bound a reply that streams on under a diagram needs.
+    expect(encoded).toBe(0);
 });

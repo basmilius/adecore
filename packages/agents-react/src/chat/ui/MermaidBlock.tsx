@@ -1,56 +1,26 @@
 import { IconButton, ScrollArea } from '@adecore/ui';
 import { Code, Workflow } from 'lucide-react';
-import { useContext, useEffect, useId, useRef, useState } from 'react';
+import { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useHostCodeMode } from '../../host/host-hooks';
 import { CodeStreamingContext } from './code-streaming';
 import { CodeBlock } from './CodeBlock';
-import { DIAGRAM_TOKENS, GROUND_TOKEN, renderOptions, svgDataUrl, themedSvg, type DiagramFont } from './mermaid';
+import {
+    DIAGRAM_TOKENS,
+    GROUND_TOKEN,
+    knownLayout,
+    rememberLayout,
+    renderOptions,
+    svgDataUrl,
+    themedSvg,
+    type DiagramFont,
+    type DiagramLayout
+} from './mermaid';
 import { watchTheme } from './theme-watch';
 
-interface LaidOut {
-    svg: string;
-    width: number;
-    height: number;
-}
-
-type Drawing = { state: 'drawing' } | { state: 'drawn'; image: LaidOut } | { state: 'failed' };
-
-const MAX_ENTRIES = 64;
-const layoutCache = new Map<string, LaidOut>();
+type Drawing = { state: 'drawing' } | { state: 'drawn'; image: DiagramLayout } | { state: 'failed' };
 
 let probeCanvas: HTMLCanvasElement | null = null;
-
-function fontKeyOf(font: DiagramFont): string {
-    return `${font.family}\0${font.mono}\0${font.size}`;
-}
-
-function layoutKey(source: string, font: DiagramFont): string {
-    return `${fontKeyOf(font)}\0${source}`;
-}
-
-function cachedLayout(source: string, font: DiagramFont): LaidOut | undefined {
-    const key = layoutKey(source, font);
-    const known = layoutCache.get(key);
-
-    if (known !== undefined) {
-        // Touched entries move to the end, so the oldest falls out first.
-        layoutCache.delete(key);
-        layoutCache.set(key, known);
-    }
-
-    return known;
-}
-
-function rememberLayout(source: string, font: DiagramFont, image: LaidOut): void {
-    const key = layoutKey(source, font);
-    layoutCache.delete(key);
-    layoutCache.set(key, image);
-
-    if (layoutCache.size > MAX_ENTRIES) {
-        layoutCache.delete(layoutCache.keys().next().value!);
-    }
-}
 
 /* A token as an opaque `#rrggbb` over `ground`, so a border with an alpha mixes with the ground and not with what is under the image. */
 function resolveColor(style: CSSStyleDeclaration, token: string, ground: string): string {
@@ -103,113 +73,39 @@ function diagramLook(element: HTMLElement): DiagramLook {
     return { colors, font };
 }
 
-interface DocumentTheme {
-    listeners: Set<() => void>;
-    stop: (() => void) | null;
-    revision: number;
-    cachedKey: string | null;
-    cachedLook: DiagramLook | null;
-}
-
-const documentThemes = new WeakMap<Document, DocumentTheme>();
-
-function themeEntry(owner: Document): DocumentTheme {
-    let entry = documentThemes.get(owner);
-
-    if (entry === undefined) {
-        entry = { listeners: new Set(), stop: null, revision: 0, cachedKey: null, cachedLook: null };
-        documentThemes.set(owner, entry);
-    }
-
-    return entry;
-}
-
-function themeCacheKey(owner: Document, dark: boolean, revision: number): string {
-    const root = owner.documentElement;
-    const body = owner.body;
-
-    return [
-        String(revision),
-        dark ? '1' : '0',
-        root?.getAttribute('data-theme') ?? '',
-        root?.getAttribute('class') ?? '',
-        root?.getAttribute('style') ?? '',
-        root?.style?.cssText ?? '',
-        body?.getAttribute('data-theme') ?? '',
-        body?.getAttribute('class') ?? '',
-        body?.getAttribute('style') ?? '',
-        body?.style?.cssText ?? ''
-    ].join('\0');
-}
-
-function readLook(element: HTMLElement, dark: boolean): DiagramLook {
-    const owner = element.ownerDocument;
-    const entry = themeEntry(owner);
-    const key = themeCacheKey(owner, dark, entry.revision);
-
-    if (entry.cachedLook !== null && entry.cachedKey === key) {
-        return entry.cachedLook;
-    }
-
-    const look = diagramLook(element);
-    entry.cachedKey = key;
-    entry.cachedLook = look;
-
-    return look;
-}
-
-function initialLook(dark: boolean): DiagramLook | null {
-    if (typeof document === 'undefined') {
-        return null;
-    }
-
-    const entry = documentThemes.get(document);
-
-    if (entry === undefined || entry.cachedLook === null) {
-        return null;
-    }
-
-    return entry.cachedKey === themeCacheKey(document, dark, entry.revision) ? entry.cachedLook : null;
-}
-
-function initialDrawing(code: string, streaming: boolean, look: DiagramLook | null): Drawing {
-    if (streaming || look === null) {
-        return { state: 'drawing' };
-    }
-
-    const cached = cachedLayout(code, look.font);
-
-    return cached === undefined ? { state: 'drawing' } : { state: 'drawn', image: cached };
-}
-
-function subscribeTheme(owner: Document, changed: () => void): () => void {
-    const entry = themeEntry(owner);
-    entry.listeners.add(changed);
-
-    entry.stop ??= watchTheme(owner, () => {
-        entry.revision += 1;
-
-        for (const listener of [...entry.listeners]) {
-            listener();
-        }
-    });
-
-    return () => {
-        entry.listeners.delete(changed);
-
-        if (entry.listeners.size === 0 && entry.stop !== null) {
-            entry.stop();
-            entry.stop = null;
-        }
-    };
-}
-
 /* Keeps the look on screen when nothing of it changed, so a change of the root that leaves every color alone draws nothing again. */
 function keepingSame(next: DiagramLook) {
-    return (current: DiagramLook | null) => (current === next || (current !== null && JSON.stringify(current) === JSON.stringify(next)) ? current : next);
+    return (current: DiagramLook | null) => (current !== null && JSON.stringify(current) === JSON.stringify(next) ? current : next);
 }
 
-async function layOut(id: string, source: string, font: DiagramFont): Promise<LaidOut> {
+/*
+ * Calls `changed` when the text size where `ruler` stands changes. An app may set the size of one thread on an
+ * element around it, which no attribute of the root tells; a box one em wide follows it.
+ */
+function watchTextSize(ruler: HTMLElement, changed: () => void): () => void {
+    if (typeof ResizeObserver === 'undefined') {
+        return () => undefined;
+    }
+
+    let width: number | null = null;
+
+    const observer = new ResizeObserver((entries) => {
+        const next = entries.at(-1)?.contentRect.width ?? null;
+
+        // An observer reports the box it starts with as well, which is the size already read.
+        if (width !== null && next !== width) {
+            changed();
+        }
+
+        width = next;
+    });
+
+    observer.observe(ruler);
+
+    return () => observer.disconnect();
+}
+
+async function layOut(id: string, source: string, font: DiagramFont): Promise<DiagramLayout> {
     const { renderAsync } = await import('pele/lazy');
     const { svg, width, height } = await renderAsync(source, renderOptions(font, id));
 
@@ -227,9 +123,19 @@ export function MermaidBlock({ code }: { code: string }) {
     const dark = useHostCodeMode() === 'dark';
     const id = `mermaid-${useId().replace(/[^\w-]/g, '')}`;
     const frame = useRef<HTMLDivElement>(null);
+    const ruler = useRef<HTMLSpanElement>(null);
     const [source, setSource] = useState(false);
-    const [look, setLook] = useState<DiagramLook | null>(() => initialLook(dark));
-    const [drawing, setDrawing] = useState<Drawing>(() => initialDrawing(code, streaming, look));
+    const [drawing, setDrawing] = useState<Drawing>({ state: 'drawing' });
+    const [look, setLook] = useState<DiagramLook | null>(null);
+
+    // Read before the first paint, and from the element itself: a diagram takes the font and the colors of where it stands.
+    useLayoutEffect(() => {
+        const element = frame.current;
+
+        if (element !== null) {
+            setLook(keepingSame(diagramLook(element)));
+        }
+    }, [dark]);
 
     // An app may change its colors without turning light or dark, which only the root of the page tells.
     useEffect(() => {
@@ -239,26 +145,36 @@ export function MermaidBlock({ code }: { code: string }) {
             return;
         }
 
-        const refresh = (): void => setLook(keepingSame(readLook(element, dark)));
-        refresh();
+        const read = (): void => setLook(keepingSame(diagramLook(element)));
+        const stopTheme = watchTheme(element.ownerDocument, read);
+        const stopTextSize = ruler.current === null ? undefined : watchTextSize(ruler.current, read);
 
-        return subscribeTheme(element.ownerDocument, refresh);
-    }, [dark]);
+        return () => {
+            stopTheme();
+            stopTextSize?.();
+        };
+    }, []);
 
     const fontFamily = look?.font.family;
     const fontMono = look?.font.mono;
     const fontSize = look?.font.size;
-    const cached =
-        !streaming && fontFamily !== undefined && fontMono !== undefined && fontSize !== undefined
-            ? cachedLayout(code, { family: fontFamily, mono: fontMono, size: fontSize })
-            : undefined;
 
-    useEffect(() => {
-        if (streaming || fontFamily === undefined || fontMono === undefined || fontSize === undefined || cached !== undefined) {
+    // A layout effect, so a diagram laid out before is there on the first paint instead of an empty frame.
+    useLayoutEffect(() => {
+        if (streaming || fontFamily === undefined || fontMono === undefined || fontSize === undefined) {
             return;
         }
 
         const font: DiagramFont = { family: fontFamily, mono: fontMono, size: fontSize };
+        const known = knownLayout(code, font);
+
+        if (known !== undefined) {
+            // oxlint-disable-next-line react/set-state-in-effect
+            setDrawing({ state: 'drawn', image: known });
+
+            return;
+        }
+
         let cancelled = false;
 
         // A diagram already drawn stays until the next one is there, so it does not blink.
@@ -276,14 +192,13 @@ export function MermaidBlock({ code }: { code: string }) {
         return () => {
             cancelled = true;
         };
-    }, [cached, code, fontFamily, fontMono, fontSize, id, streaming]);
+    }, [code, fontFamily, fontMono, fontSize, id, streaming]);
 
-    const resolved: Drawing = cached === undefined ? drawing : { state: 'drawn', image: cached };
-    const image = resolved.state === 'drawn' && look !== null ? { ...resolved.image, svg: themedSvg(resolved.image.svg, look.colors) } : null;
-    const showsDiagram = !streaming && !source && resolved.state !== 'failed';
+    const image = drawing.state === 'drawn' && look !== null ? { ...drawing.image, svg: themedSvg(drawing.image.svg, look.colors) } : null;
+    const showsDiagram = !streaming && !source && drawing.state !== 'failed';
 
     const toggle =
-        streaming || resolved.state === 'failed' ? undefined : (
+        streaming || drawing.state === 'failed' ? undefined : (
             <IconButton
                 icon={source ? Workflow : Code}
                 size="sm"
@@ -295,6 +210,7 @@ export function MermaidBlock({ code }: { code: string }) {
     return (
         // One tree in every state, so the code block keeps the lines it has when the fence closes.
         <div ref={frame}>
+            <span ref={ruler} aria-hidden className="block h-0" style={{ width: '1em' }} />
             <CodeBlock
                 code={code}
                 lang="mermaid"
@@ -316,7 +232,7 @@ export function MermaidBlock({ code }: { code: string }) {
                     ) : undefined
                 }
             />
-            {resolved.state === 'failed' && <p className="m-0 mt-1 text-xs text-text-faint">{t('code.mermaid.failed')}</p>}
+            {drawing.state === 'failed' && <p className="m-0 mt-1 text-xs text-text-faint">{t('code.mermaid.failed')}</p>}
         </div>
     );
 }

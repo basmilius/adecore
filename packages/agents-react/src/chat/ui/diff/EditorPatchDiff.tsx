@@ -2,7 +2,7 @@ import type { ChatFileChange } from '@adecore/agent-contracts';
 import type { EditorEngine } from '@adecore/editor';
 import type { DiffSource } from '@adecore/editor-react';
 import { diffDocument, parsePatch, type DiffDocument } from '@adecore/merge';
-import type { ReactNode } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import type { DiffContents } from '../full-diff';
 import { diffSourceBudget, patchSourceBudget } from './diff-source-budget';
 import { DiffOmitted } from './DiffOmitted';
@@ -49,7 +49,12 @@ export default function EditorPatchDiff({
 }) {
     const oldText = contents?.old;
     const newText = contents?.new;
-    const document = patchDiffDocument(change.diff, oldText, newText, ignoreWhitespace, sourceChecked);
+    const diff = change.diff;
+    // Kept by hand as well: a consumer that does not run the compiler would parse the patch on every render.
+    const document = useMemo(
+        () => patchDiffDocument(diff, oldText, newText, ignoreWhitespace, sourceChecked),
+        [diff, oldText, newText, ignoreWhitespace, sourceChecked]
+    );
 
     if (document === undefined) {
         return <DiffOmitted path={change.path} />;
