@@ -143,6 +143,16 @@ function unmarkEmptyLine(element: HTMLElement): void {
     }
 }
 
+function createSlotCounter(): () => number {
+    let serial = 0;
+
+    return () => {
+        serial += 1;
+
+        return serial;
+    };
+}
+
 // beta.6 owns button rows. Sibling slots keep real controls outside those buttons and in the app's stylesheet.
 export function useFileTreeSlots(model: FileTree, frame: HTMLElement | null, label: string, { order, rowIcon, highlight, emptyLabel }: FileTreeSlotOptions) {
     const prefix = useId().replaceAll(':', '');
@@ -165,9 +175,9 @@ export function useFileTreeSlots(model: FileTree, frame: HTMLElement | null, lab
         }
 
         const ports = new Map<HTMLElement, Port>();
+        const nextSerial = createSlotCounter();
         let shadow: ShadowRoot | null = null;
         let style: HTMLStyleElement | null = null;
-        let serial = 0;
         let disposed = false;
         let pending = false;
         let snapshot: string | null = null;
@@ -229,7 +239,7 @@ export function useFileTreeSlots(model: FileTree, frame: HTMLElement | null, lab
             container.dataset.treePort = 'icon';
             container.dataset.itemPath = port.rowElement.dataset.itemPath;
             const slot = document.createElement('slot');
-            slot.name = `${prefix}-icon-${serial++}`;
+            slot.name = `${prefix}-icon-${nextSerial()}`;
             container.append(slot);
             port.rowElement.parentElement?.append(container);
             const target = document.createElement('span');
@@ -259,11 +269,16 @@ export function useFileTreeSlots(model: FileTree, frame: HTMLElement | null, lab
             };
         };
 
-        const makePort = (element: HTMLElement, host: HTMLElement, kind: 'control' | 'decoration'): { container: HTMLElement; target: HTMLElement } => {
+        const makePort = (
+            element: HTMLElement,
+            host: HTMLElement,
+            kind: 'control' | 'decoration',
+            id: number
+        ): { container: HTMLElement; target: HTMLElement } => {
             const container = document.createElement('span');
             container.dataset.treePort = kind;
             const slot = document.createElement('slot');
-            slot.name = `${prefix}-${kind}-${serial}`;
+            slot.name = `${prefix}-${kind}-${id}`;
             container.append(slot);
             element.parentElement?.append(container);
             const target = document.createElement('span');
@@ -364,9 +379,9 @@ export function useFileTreeSlots(model: FileTree, frame: HTMLElement | null, lab
                 let port = ports.get(element);
 
                 if (port === undefined) {
-                    serial++;
-                    const control = makePort(element, current, 'control');
-                    const decoration = makePort(element, current, 'decoration');
+                    const id = nextSerial();
+                    const control = makePort(element, current, 'control', id);
+                    const decoration = makePort(element, current, 'decoration', id);
 
                     port = {
                         rowElement: element,

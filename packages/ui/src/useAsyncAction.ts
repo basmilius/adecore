@@ -22,18 +22,18 @@ export function useAsyncAction(fallback?: string): AsyncAction {
     const run = async (work: () => Promise<unknown>): Promise<boolean> => {
         setBusy(true);
         setFailure(null);
+        let ok = false;
 
         try {
             await work();
-
-            return true;
+            ok = true;
         } catch (e) {
             setFailure(messageOf(e, fallback));
-
-            return false;
-        } finally {
-            setBusy(false);
         }
+
+        setBusy(false);
+
+        return ok;
     };
 
     return { busy, failure, run, fail: setFailure, clear: () => setFailure(null) };

@@ -25,6 +25,10 @@ interface Bar {
     readonly element: HTMLElement;
     readonly thumb: HTMLElement;
     readonly vertical: boolean;
+    overflowing: boolean;
+    corner: boolean;
+    size: number | null;
+    offset: number | null;
 }
 
 function overflowAttributeOf(bar: Bar): string {
@@ -47,11 +51,20 @@ export function useOverlayScrollbars(viewport: HTMLElement | null, { axis = 'y' 
 
         const bars: Bar[] = [vertical, horizontal]
             .filter((element) => element !== null)
-            .map((element) => ({ element, thumb: element.firstElementChild as HTMLElement, vertical: element === vertical }));
+            .map((element) => ({
+                element,
+                thumb: element.firstElementChild as HTMLElement,
+                vertical: element === vertical,
+                overflowing: false,
+                corner: false,
+                size: null,
+                offset: null
+            }));
 
         let overBar = false;
         let dragging = false;
         let lingering = false;
+        let visible = false;
         let lingerTimer = 0;
 
         const metricsOf = (bar: Bar): ScrollMetrics =>
@@ -62,41 +75,77 @@ export function useOverlayScrollbars(viewport: HTMLElement | null, { axis = 'y' 
         const positionOf = (bar: Bar): number => (bar.vertical ? viewport.scrollTop : viewport.scrollLeft);
 
         const show = (): void => {
-            const visible = overBar || dragging || lingering;
+            const next = overBar || dragging || lingering;
+
+            if (next === visible) {
+                return;
+            }
+
+            visible = next;
 
             for (const bar of bars) {
-                bar.element.toggleAttribute('data-visible', visible);
+                bar.element.toggleAttribute('data-visible', next);
             }
         };
 
         const layout = (): void => {
-            const overflowing = bars.map((bar) =>
-                bar.vertical ? overflows(viewport.clientHeight, viewport.scrollHeight) : overflows(viewport.clientWidth, viewport.scrollWidth)
-            );
+            const measurements = bars.map((bar) => {
+                const view = bar.vertical ? viewport.clientHeight : viewport.clientWidth;
+                const content = bar.vertical ? viewport.scrollHeight : viewport.scrollWidth;
+                const position = bar.vertical ? viewport.scrollTop : viewport.scrollLeft;
 
-            const corner = overflowing.length === 2 && overflowing.every(Boolean);
-
-            bars.forEach((bar, index) => {
-                bar.element.toggleAttribute('data-overflow', overflowing[index]);
-                bar.element.toggleAttribute('data-corner', corner);
-                viewport.toggleAttribute(overflowAttributeOf(bar), overflowing[index]);
+                return { bar, view, content, position, overflowing: overflows(view, content) };
             });
 
-            bars.forEach((bar, index) => {
-                if (!overflowing[index]) {
-                    return;
+            const corner = measurements.length === 2 && measurements.every((entry) => entry.overflowing);
+
+            for (const { bar, overflowing } of measurements) {
+                if (bar.overflowing !== overflowing) {
+                    bar.overflowing = overflowing;
+                    bar.element.toggleAttribute('data-overflow', overflowing);
+                    viewport.toggleAttribute(overflowAttributeOf(bar), overflowing);
                 }
 
-                const { size, offset } = thumbOf(metricsOf(bar), positionOf(bar));
-
-                if (bar.vertical) {
-                    bar.thumb.style.height = `${size}px`;
-                    bar.thumb.style.translate = `0 ${offset}px`;
-                } else {
-                    bar.thumb.style.width = `${size}px`;
-                    bar.thumb.style.translate = `${offset}px 0`;
+                if (bar.corner !== corner) {
+                    bar.corner = corner;
+                    bar.element.toggleAttribute('data-corner', corner);
                 }
+            }
+
+            // Read every overflowing track before writing any thumb, so two bars never interleave reads and writes.
+            const thumbs = measurements.map(({ bar, view, content, position, overflowing }) => {
+                if (!overflowing) {
+                    return null;
+                }
+
+                const track = bar.vertical ? bar.element.clientHeight : bar.element.clientWidth;
+
+                return thumbOf({ track, view, content }, position);
             });
+
+            for (let i = 0; i < measurements.length; i++) {
+                const { bar } = measurements[i]!;
+                const thumb = thumbs[i];
+
+                if (!thumb) {
+                    continue;
+                }
+
+                if (bar.size !== thumb.size) {
+                    bar.size = thumb.size;
+
+                    if (bar.vertical) {
+                        bar.thumb.style.height = `${thumb.size}px`;
+                    } else {
+                        bar.thumb.style.width = `${thumb.size}px`;
+                    }
+                }
+
+                if (bar.offset !== thumb.offset) {
+                    bar.offset = thumb.offset;
+                    bar.thumb.style.translate = bar.vertical ? `0 ${thumb.offset}px` : `${thumb.offset}px 0`;
+                }
+            }
         };
 
         const linger = (): void => {
@@ -263,6 +312,13 @@ export function useOverlayScrollbars(viewport: HTMLElement | null, { axis = 'y' 
             viewport.removeAttribute(OVERFLOW_Y_ATTRIBUTE);
             viewport.removeAttribute('data-scrollbar-dragging');
             viewport.removeEventListener('scroll', onScroll);
+
+            for (const bar of bars) {
+                bar.element.removeAttribute('data-overflow');
+                bar.element.removeAttribute('data-corner');
+                bar.element.removeAttribute('data-visible');
+                bar.element.removeAttribute('data-dragging');
+            }
         };
     }, [viewport, vertical, horizontal]);
 
