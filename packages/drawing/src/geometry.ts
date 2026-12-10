@@ -10,7 +10,13 @@ export function boundsOf(element: Pick<DrawingElement, 'x' | 'y' | 'w' | 'h'>): 
 
 /* A point in the element's own frame, so every hit test can pretend nothing is turned. */
 function toLocal(element: DrawingElement, point: Point): Point {
-    return rotatePoint(point, centerOf(boundsOf(element)), -(element.angle ?? 0));
+    const angle = element.angle ?? 0;
+
+    if (angle === 0) {
+        return point;
+    }
+
+    return rotatePoint(point, { x: element.x + element.w / 2, y: element.y + element.h / 2 }, -angle);
 }
 
 export function boundsOfElements(elements: readonly DrawingElement[]): Rect | null {
@@ -49,18 +55,32 @@ export function drawnBoundsOfElements(elements: readonly DrawingElement[]): Rect
     return unionOf(elements.map(drawnBoundsOf));
 }
 
-function distanceToSegment(point: Point, a: Point, b: Point): number {
-    const dx = b.x - a.x;
-    const dy = b.y - a.y;
+function distanceToSegmentCoords(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
+    const dx = bx - ax;
+    const dy = by - ay;
     const length = dx * dx + dy * dy;
 
     if (length === 0) {
-        return Math.hypot(point.x - a.x, point.y - a.y);
+        return Math.hypot(px - ax, py - ay);
     }
 
-    const along = Math.max(0, Math.min(1, ((point.x - a.x) * dx + (point.y - a.y) * dy) / length));
+    const along = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / length));
 
-    return Math.hypot(point.x - (a.x + along * dx), point.y - (a.y + along * dy));
+    return Math.hypot(px - (ax + along * dx), py - (ay + along * dy));
+}
+
+type OffsetPoint = readonly [number, number, ...unknown[]];
+
+/*
+ * A distance is rounded on its way, so it can come out a hair under what a box says it is. A box
+ * rules a point out only beyond this share of the size of the numbers, far more than rounding adds.
+ */
+const BOX_SLACK = 1e-9;
+
+function beyondBox(point: Point, minX: number, maxX: number, minY: number, maxY: number, reach: number): boolean {
+    const far = reach + BOX_SLACK * (Math.abs(minX) + Math.abs(maxX) + Math.abs(minY) + Math.abs(maxY) + Math.abs(point.x) + Math.abs(point.y) + reach);
+
+    return minX - point.x > far || point.x - maxX > far || minY - point.y > far || point.y - maxY > far;
 }
 
 export function absolutePoints(element: DrawingElement): Point[] {
@@ -99,20 +119,57 @@ function insidePolygon(point: Point, polygon: readonly Point[]): boolean {
     return inside;
 }
 
-function nearPolygon(point: Point, polygon: readonly Point[], tolerance: number): boolean {
-    return polygon.some((corner, index) => distanceToSegment(point, corner, polygon[(index + 1) % polygon.length]!) <= tolerance);
-}
-
-function nearPolyline(point: Point, points: readonly Point[], tolerance: number): boolean {
-    if (points.length === 1) {
-        return Math.hypot(point.x - points[0]!.x, point.y - points[0]!.y) <= tolerance;
+function nearOffsetPolyline(point: Point, originX: number, originY: number, points: readonly OffsetPoint[], tolerance: number): boolean {
+    if (points.length === 0) {
+        return false;
     }
 
-    return points.slice(0, -1).some((from, index) => distanceToSegment(point, from, points[index + 1]!) <= tolerance);
-}
+    if (points.length === 1) {
+        const only = points[0]!;
 
-function insideRect(point: Point, rect: Rect): boolean {
-    return point.x >= rect.x && point.x <= rect.x + rect.w && point.y >= rect.y && point.y <= rect.y + rect.h;
+        return Math.hypot(point.x - (originX + only[0]), point.y - (originY + only[1])) <= tolerance;
+    }
+
+    let left = Infinity;
+    let right = -Infinity;
+    let top = Infinity;
+    let bottom = -Infinity;
+
+    // Not kept between calls: a caller may move a point in place, and nothing would say so.
+    for (let i = 0; i < points.length; i++) {
+        const offset = points[i]!;
+
+        left = Math.min(left, offset[0]);
+        right = Math.max(right, offset[0]);
+        top = Math.min(top, offset[1]);
+        bottom = Math.max(bottom, offset[1]);
+    }
+
+    if (beyondBox(point, originX + left, originX + right, originY + top, originY + bottom, tolerance)) {
+        return false;
+    }
+
+    let prevX = originX + points[0]![0];
+    let prevY = originY + points[0]![1];
+
+    for (let i = 1; i < points.length; i++) {
+        const next = points[i]!;
+        const nextX = originX + next[0];
+        const nextY = originY + next[1];
+        const minX = prevX < nextX ? prevX : nextX;
+        const maxX = prevX > nextX ? prevX : nextX;
+        const minY = prevY < nextY ? prevY : nextY;
+        const maxY = prevY > nextY ? prevY : nextY;
+
+        if (!beyondBox(point, minX, maxX, minY, maxY, tolerance) && distanceToSegmentCoords(point.x, point.y, prevX, prevY, nextX, nextY) <= tolerance) {
+            return true;
+        }
+
+        prevX = nextX;
+        prevY = nextY;
+    }
+
+    return false;
 }
 
 /*
@@ -121,36 +178,86 @@ function insideRect(point: Point, rect: Rect): boolean {
  */
 export function hitsElement(element: DrawingElement, point: Point, tolerance: number): boolean {
     const local = toLocal(element, point);
-    const rect = boundsOf(element);
     const reach = Math.max(tolerance, element.strokeWidth);
+
+    if (element.kind === 'text' || element.kind === 'note' || element.kind === 'rect' || element.kind === 'diamond') {
+        const minX = element.w >= 0 ? element.x : element.x + element.w;
+        const maxX = element.w >= 0 ? element.x + element.w : element.x;
+        const minY = element.h >= 0 ? element.y : element.y + element.h;
+        const maxY = element.h >= 0 ? element.y + element.h : element.y;
+
+        if (beyondBox(local, minX, maxX, minY, maxY, reach)) {
+            return false;
+        }
+    }
 
     switch (element.kind) {
         // Both are their own sheet: anywhere on it is on them.
         case 'text':
         case 'note':
-            return insideRect(local, rect);
-        case 'rect':
-            return isFilled(element) ? insideRect(local, rect) : nearPolygon(local, cornersOf(rect), reach);
-        case 'diamond': {
-            const corners = cornersOfDiamond(rect);
-
-            return isFilled(element) ? insidePolygon(local, corners) : nearPolygon(local, corners, reach);
-        }
-        case 'ellipse': {
-            const center = centerOf(rect);
-            const rx = Math.max(rect.w / 2, 0.01);
-            const ry = Math.max(rect.h / 2, 0.01);
-            const distance = Math.hypot((local.x - center.x) / rx, (local.y - center.y) / ry);
-
+            return local.x >= element.x && local.x <= element.x + element.w && local.y >= element.y && local.y <= element.y + element.h;
+        case 'rect': {
             if (isFilled(element)) {
-                return distance <= 1;
+                return local.x >= element.x && local.x <= element.x + element.w && local.y >= element.y && local.y <= element.y + element.h;
             }
 
-            return Math.abs(distance - 1) <= reach / Math.min(rx, ry);
+            const right = element.x + element.w;
+            const bottom = element.y + element.h;
+
+            return (
+                distanceToSegmentCoords(local.x, local.y, element.x, element.y, right, element.y) <= reach ||
+                distanceToSegmentCoords(local.x, local.y, right, element.y, right, bottom) <= reach ||
+                distanceToSegmentCoords(local.x, local.y, right, bottom, element.x, bottom) <= reach ||
+                distanceToSegmentCoords(local.x, local.y, element.x, bottom, element.x, element.y) <= reach
+            );
+        }
+        case 'diamond': {
+            if (isFilled(element)) {
+                return insidePolygon(local, cornersOfDiamond(boundsOf(element)));
+            }
+
+            const midX = element.x + element.w / 2;
+            const midY = element.y + element.h / 2;
+            const right = element.x + element.w;
+            const bottom = element.y + element.h;
+
+            return (
+                distanceToSegmentCoords(local.x, local.y, midX, element.y, right, midY) <= reach ||
+                distanceToSegmentCoords(local.x, local.y, right, midY, midX, bottom) <= reach ||
+                distanceToSegmentCoords(local.x, local.y, midX, bottom, element.x, midY) <= reach ||
+                distanceToSegmentCoords(local.x, local.y, element.x, midY, midX, element.y) <= reach
+            );
+        }
+        case 'ellipse': {
+            const cx = element.x + element.w / 2;
+            const cy = element.y + element.h / 2;
+            const rx = Math.max(element.w / 2, 0.01);
+            const ry = Math.max(element.h / 2, 0.01);
+            const nx = Math.abs(local.x - cx) / rx;
+            const ny = Math.abs(local.y - cy) / ry;
+
+            if (isFilled(element)) {
+                if (nx > 1 + BOX_SLACK || ny > 1 + BOX_SLACK) {
+                    return false;
+                }
+
+                return Math.hypot(nx, ny) <= 1;
+            }
+
+            const margin = reach / Math.min(rx, ry);
+            const maxDistance = (1 + margin) * (1 + BOX_SLACK);
+
+            if (nx > maxDistance || ny > maxDistance) {
+                return false;
+            }
+
+            const distance = Math.hypot(nx, ny);
+
+            return Math.abs(distance - 1) <= margin;
         }
         case 'line':
         case 'freehand':
-            return nearPolyline(local, absolutePoints(element), reach);
+            return nearOffsetPolyline(local, element.x, element.y, element.points, reach);
     }
 }
 

@@ -77,13 +77,31 @@ function outlineToPath(outline: readonly (readonly number[])[]): string {
         return '';
     }
 
-    const [first, ...rest] = outline;
+    const first = outline[0]!;
+    let rest = '';
 
-    return `M ${first![0]} ${first![1]} ${rest.map((point) => `L ${point[0]} ${point[1]}`).join(' ')} Z`;
+    for (let i = 1; i < outline.length; i++) {
+        const point = outline[i]!;
+        rest += `${i === 1 ? '' : ' '}L ${point[0]} ${point[1]}`;
+    }
+
+    return `M ${first[0]} ${first[1]} ${rest} Z`;
 }
 
 function freehandOutline(element: DrawingElement & { kind: 'freehand' }): string {
-    const points = element.points.map(([x, y, pressure]) => [x, y, pressure ?? 0.5] as [number, number, number]);
+    const points: [number, number, number][] = [];
+    let simulatePressure = true;
+
+    for (let i = 0; i < element.points.length; i++) {
+        const point = element.points[i]!;
+        const pressure = point[2];
+
+        if (pressure !== undefined) {
+            simulatePressure = false;
+        }
+
+        points.push([point[0], point[1], pressure ?? 0.5]);
+    }
 
     const outline = getStroke(points, {
         size: element.strokeWidth * 4 + 2,
@@ -91,7 +109,7 @@ function freehandOutline(element: DrawingElement & { kind: 'freehand' }): string
         smoothing: 0.5,
         streamline: 0.5,
         // A pressure of exactly 0.5 on every point is a mouse; the stroke gets its taper from speed.
-        simulatePressure: element.points.every((point) => point[2] === undefined)
+        simulatePressure
     });
 
     return outlineToPath(outline);

@@ -92,6 +92,59 @@ describe('paths', () => {
     test('a text has no paths: the painter draws the glyphs', () => {
         expect(pathsOfElement(text('t', 'hello', 0, 0))).toEqual([]);
     });
+
+    test('an element edited in place gets the paths of its new shape', () => {
+        const elements: DrawingElement[] = [
+            rect('r'),
+            { kind: 'diamond', id: 'd', x: 0, y: 0, w: 80, h: 60, ...base },
+            { kind: 'ellipse', id: 'e', x: 0, y: 0, w: 80, h: 60, ...base },
+            line('l', [0, 0], [100, 40]),
+            {
+                kind: 'freehand',
+                id: 'f',
+                x: 0,
+                y: 0,
+                w: 30,
+                h: 20,
+                ...base,
+                points: [
+                    [0, 0],
+                    [15, 10],
+                    [30, 20]
+                ]
+            },
+            note('n', 'sticky')
+        ];
+
+        for (const element of elements) {
+            const before = pathsOfElement(element);
+
+            element.w += 40;
+            element.h += 25;
+
+            if (element.kind === 'line' || element.kind === 'freehand') {
+                const last = element.points.at(-1)!;
+
+                last[0] += 40;
+                last[1] += 25;
+            }
+
+            const after = pathsOfElement(element);
+
+            expect(after).not.toEqual(before);
+            expect(after).toEqual(pathsOfElement(structuredClone(element)));
+        }
+    });
+
+    test('a caller that changes the paths it got does not change the next answer', () => {
+        const element = rect('r');
+        const first = pathsOfElement(element);
+        const count = first.length;
+
+        first.push({ d: 'M 0 0', role: 'stroke', strokeWidth: 1, dash: null });
+
+        expect(pathsOfElement(element)).toHaveLength(count);
+    });
 });
 
 function note(id: string, value: string, x = 0, y = 0): DrawingElement {
