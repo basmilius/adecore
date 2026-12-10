@@ -86,3 +86,93 @@ test('a code block draws with the highlighter the host lends, without loading wh
         });
     }
 });
+
+test('a code block skips loading the highlighter and tokenizing while a custom view is shown', async () => {
+    const asked: string[] = [];
+    let tokenized = 0;
+    let borrowed = 0;
+
+    const lent = {
+        ...hostHighlighter(asked),
+        codeToTokens: (code: string) => {
+            tokenized += 1;
+
+            return {
+                tokens: code.split('\n').map((line) => [{ content: line, offset: 0, color: HOST_COLOR }]),
+                grammarState: undefined
+            };
+        }
+    } as unknown as Highlighter;
+
+    const code: ChatHost['code'] = {
+        useMode: () => 'light',
+        useThemes: () => ({ light: 'github-light', dark: 'github-dark' }),
+        custom: [],
+        highlighter: async () => {
+            borrowed += 1;
+
+            return lent;
+        }
+    };
+
+    const page = createPage();
+    const fromPage = ['window', 'document', 'Node', 'Element', 'HTMLElement'] as const;
+    const names = [...fromPage, 'IS_REACT_ACT_ENVIRONMENT'] as const;
+    const previous = names.map((name) => Object.getOwnPropertyDescriptor(globalThis, name));
+
+    for (const name of fromPage) {
+        Object.defineProperty(globalThis, name, { value: name === 'window' ? page.window : page.window[name], configurable: true });
+    }
+
+    Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { value: true, configurable: true });
+    const root = createRoot(page.host);
+
+    const host = { code };
+
+    try {
+        await act(async () =>
+            root.render(
+                <ChatHostProvider host={host}>
+                    <CodeBlock code={'const answer = 42;'} lang="typescript" view={<div data-custom-view="">Rendered</div>} />
+                </ChatHostProvider>
+            )
+        );
+
+        await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 0));
+        });
+
+        expect(page.host.querySelector('[data-custom-view]')?.textContent).toBe('Rendered');
+        expect(borrowed).toBe(0);
+        expect(tokenized).toBe(0);
+
+        await act(async () =>
+            root.render(
+                <ChatHostProvider host={host}>
+                    <CodeBlock code={'const answer = 42;'} lang="typescript" />
+                </ChatHostProvider>
+            )
+        );
+
+        await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 0));
+        });
+
+        const colored = [...page.host.querySelectorAll('pre span')].filter((span) => span.getAttribute('style')?.includes(HOST_COLOR));
+        expect(colored.map((span) => span.textContent)).toEqual(['const answer = 42;']);
+        expect(borrowed).toBe(1);
+        expect(tokenized).toBe(1);
+    } finally {
+        await act(async () => root.unmount());
+
+        names.forEach((name, index) => {
+            const descriptor = previous[index];
+
+            if (descriptor === undefined) {
+                Reflect.deleteProperty(globalThis, name);
+            } else {
+                Object.defineProperty(globalThis, name, descriptor);
+            }
+        });
+    }
+});

@@ -8,6 +8,38 @@ export function DisplayImage({ src, onError, ...props }: ImageProps) {
     return <ImageSource key={typeof src === 'string' ? src : undefined} {...props} src={src} onError={onError} />;
 }
 
+async function decodeImageForDisplay(src: string, isCancelled: () => boolean): Promise<{ url: string; revoke: boolean } | null> {
+    try {
+        const embedded = await imageDocumentForDisplay(src);
+
+        if (isCancelled()) {
+            return null;
+        }
+
+        if (embedded !== src) {
+            return { url: embedded, revoke: false };
+        }
+
+        const response = await fetch(src, { referrerPolicy: 'no-referrer' });
+
+        if (!response.ok || isCancelled()) {
+            return null;
+        }
+
+        const blob = await response.blob();
+        const image = await imageForDisplay(blob);
+
+        if (isCancelled() || image === blob) {
+            return null;
+        }
+
+        return { url: URL.createObjectURL(image), revoke: true };
+    } catch {
+        // The failed image keeps the browser's alt text when it cannot be read or decoded.
+        return null;
+    }
+}
+
 function ImageSource({ src, onError, ...props }: ImageProps) {
     const [retry, setRetry] = useState<string | null>(null);
     const [decoded, setDecoded] = useState<{ source: string; url: string } | null>(null);
@@ -21,41 +53,25 @@ function ImageSource({ src, onError, ...props }: ImageProps) {
         let cancelled = false;
         let url: string | null = null;
 
-        const convert = async (): Promise<void> => {
-            try {
-                const embedded = await imageDocumentForDisplay(src);
-
-                if (cancelled) {
-                    return;
-                }
-
-                if (embedded !== src) {
-                    setDecoded({ source: src, url: embedded });
-
-                    return;
-                }
-
-                const response = await fetch(src, { referrerPolicy: 'no-referrer' });
-
-                if (!response.ok) {
-                    return;
-                }
-
-                const blob = await response.blob();
-                const image = await imageForDisplay(blob);
-
-                if (cancelled || image === blob) {
-                    return;
-                }
-
-                url = URL.createObjectURL(image);
-                setDecoded({ source: src, url });
-            } catch {
-                // The failed image keeps the browser's alt text when it cannot be read or decoded.
+        void decodeImageForDisplay(src, () => cancelled).then((result) => {
+            if (result === null) {
+                return;
             }
-        };
 
-        void convert();
+            if (cancelled) {
+                if (result.revoke) {
+                    URL.revokeObjectURL(result.url);
+                }
+
+                return;
+            }
+
+            if (result.revoke) {
+                url = result.url;
+            }
+
+            setDecoded({ source: src, url: result.url });
+        });
 
         return () => {
             cancelled = true;

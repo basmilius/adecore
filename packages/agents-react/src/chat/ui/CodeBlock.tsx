@@ -7,7 +7,7 @@ import { useChatHost } from '../../host/host';
 import { IncrementalLines, type CodeToken } from './code-lines';
 import { CodeStreamingContext } from './code-streaming';
 import { useCodeTheme } from './code-theme';
-import { tokenStyle, useCodeHighlighter } from './highlighter';
+import { tokenStyle, useCodeHighlighter, type CodeHighlighter } from './highlighter';
 import { WHOLE_FADE_CLASS } from './rehype-fade';
 
 const COPIED_MS = 1500;
@@ -36,6 +36,85 @@ const CodeLine = memo(function CodeLine({ tokens, number, marked }: { tokens: Co
     );
 });
 
+function HighlightedCode({ code, lang, lines }: { code: string; lang: string; lines?: CodeBlockLines }) {
+    const theme = useCodeTheme();
+    const { custom } = useChatHost().code;
+    const highlighter = useCodeHighlighter();
+    const streaming = useContext(CodeStreamingContext);
+    // The highlighter fills its caches in place; keeping what settled in state gives the compiler a real input to react to.
+    const [settled, setSettled] = useState<{
+        highlighter: CodeHighlighter;
+        lang: string;
+        theme: string;
+        tokenizer: ReturnType<CodeHighlighter['tokenizer']>;
+        failed: boolean;
+    } | null>(null);
+    const matches = settled !== null && settled.highlighter === highlighter && settled.lang === lang && settled.theme === theme;
+    const tokenizer = (matches ? settled.tokenizer : null) ?? highlighter.tokenizer(lang, theme);
+    const failed = matches && settled.failed;
+    // Only a block that had to wait fades in; one drawn highlighted from its first frame just stands there.
+    const [waited] = useState(tokenizer === null);
+    const incremental = useMemo(() => (tokenizer ? new IncrementalLines(tokenizer.tokenize) : null), [tokenizer]);
+    const tokens = useMemo(() => incremental?.update(code, !streaming) ?? null, [incremental, code, streaming]);
+
+    useEffect(() => {
+        if (tokenizer !== null) {
+            return;
+        }
+
+        let cancelled = false;
+
+        Promise.all([highlighter.loadLanguage(lang), highlighter.loadTheme(theme, custom)])
+            .then(() => {
+                if (!cancelled) {
+                    setSettled({ highlighter, lang, theme, tokenizer: highlighter.tokenizer(lang, theme), failed: false });
+                }
+            })
+            .catch(() => {
+                if (!cancelled) {
+                    setSettled({ highlighter, lang, theme, tokenizer: null, failed: true });
+                }
+            });
+
+        return () => {
+            cancelled = true;
+        };
+    }, [highlighter, lang, theme, custom, tokenizer]);
+
+    const pending = (tokenizer === null || tokens === null) && !failed;
+    // Numbered or marked code is drawn a line at a time before it is highlighted too, so a line never changes its box.
+    const drawn: readonly (CodeToken[] | string)[] | null = tokens ?? (lines === undefined ? null : code.split('\n'));
+    const first = lines?.start ?? 1;
+    const digits = lines?.start === undefined || drawn === null ? undefined : String(first + drawn.length - 1).length;
+
+    return (
+        <ScrollArea
+            axis="both"
+            render={<pre />}
+            viewportClassName={clsx(pending && 'invisible', !pending && tokens !== null && waited && WHOLE_FADE_CLASS)}
+            aria-hidden={pending || undefined}
+            data-lined={lines === undefined ? undefined : ''}
+            style={{ color: tokenizer?.fg, '--chat-code-digits': digits } as CSSProperties}
+        >
+            <code>
+                {drawn === null
+                    ? code
+                    : drawn.map((line, index) => (
+                          // Lines only ever grow at the end, so the place of a line is a stable key.
+                          <Fragment key={index}>
+                              <CodeLine
+                                  tokens={line}
+                                  number={lines?.start === undefined ? undefined : first + index}
+                                  marked={lines?.marked?.includes(first + index)}
+                              />
+                              {index < drawn.length - 1 && '\n'}
+                          </Fragment>
+                      ))}
+            </code>
+        </ScrollArea>
+    );
+}
+
 /*
  * A fenced block, highlighted a line at a time. Until shiki and the grammar are there it holds its
  * place invisibly, so bare code never turns colored. An open fence is tokenized as it grows, and
@@ -44,19 +123,8 @@ const CodeLine = memo(function CodeLine({ tokens, number, marked }: { tokens: Co
  */
 export function CodeBlock({ code, lang, actions, view, lines }: { code: string; lang: string; actions?: ReactNode; view?: ReactNode; lines?: CodeBlockLines }) {
     const { t } = useTranslation('agent-chat');
-    const theme = useCodeTheme();
-    const { custom } = useChatHost().code;
-    const highlighter = useCodeHighlighter();
-    const streaming = useContext(CodeStreamingContext);
     const [copyState, setCopyState] = useState<'idle' | 'copying' | 'copied' | 'failed'>('idle');
     const copying = useRef(false);
-    // What loaded last, so a block whose theme changes draws again once the new one is in.
-    const [loaded, setLoaded] = useState<string | null>(null);
-    const tokenizer = highlighter.tokenizer(lang, theme);
-    // Only a block that had to wait fades in; one drawn highlighted from its first frame just stands there.
-    const [waited] = useState(tokenizer === null);
-    const incremental = useMemo(() => (tokenizer ? new IncrementalLines(tokenizer.tokenize) : null), [tokenizer]);
-    const tokens = useMemo(() => incremental?.update(code, !streaming) ?? null, [incremental, code, streaming]);
 
     useEffect(() => {
         if (copyState !== 'copied') {
@@ -68,7 +136,7 @@ export function CodeBlock({ code, lang, actions, view, lines }: { code: string; 
         return () => clearTimeout(timer);
     }, [copyState]);
 
-    async function copy(): Promise<void> {
+    const copy = async (): Promise<void> => {
         if (copying.current) {
             return;
         }
@@ -82,61 +150,14 @@ export function CodeBlock({ code, lang, actions, view, lines }: { code: string; 
             setCopyState('copied');
         } catch {
             setCopyState('failed');
-        } finally {
-            copying.current = false;
-        }
-    }
-
-    useEffect(() => {
-        if (tokenizer !== null) {
-            return;
         }
 
-        let cancelled = false;
-
-        Promise.all([highlighter.loadLanguage(lang), highlighter.loadTheme(theme, custom)])
-            .then(() => !cancelled && setLoaded(`${lang}:${theme}`))
-            .catch(() => !cancelled && setLoaded('failed'));
-
-        return () => {
-            cancelled = true;
-        };
-    }, [highlighter, lang, theme, custom, tokenizer]);
-
-    const pending = (tokenizer === null || tokens === null) && loaded !== 'failed';
-    // Numbered or marked code is drawn a line at a time before it is highlighted too, so a line never changes its box.
-    const drawn: readonly (CodeToken[] | string)[] | null = tokens ?? (lines === undefined ? null : code.split('\n'));
-    const first = lines?.start ?? 1;
-    const digits = lines?.start === undefined || drawn === null ? undefined : String(first + drawn.length - 1).length;
+        copying.current = false;
+    };
 
     return (
         <div className="chat-code" data-copy-state={copyState}>
-            {view ?? (
-                <ScrollArea
-                    axis="both"
-                    render={<pre />}
-                    viewportClassName={clsx(pending && 'invisible', !pending && tokens !== null && waited && WHOLE_FADE_CLASS)}
-                    aria-hidden={pending || undefined}
-                    data-lined={lines === undefined ? undefined : ''}
-                    style={{ color: tokenizer?.fg, '--chat-code-digits': digits } as CSSProperties}
-                >
-                    <code>
-                        {drawn === null
-                            ? code
-                            : drawn.map((line, index) => (
-                                  // Lines only ever grow at the end, so the place of a line is a stable key.
-                                  <Fragment key={index}>
-                                      <CodeLine
-                                          tokens={line}
-                                          number={lines?.start === undefined ? undefined : first + index}
-                                          marked={lines?.marked?.includes(first + index)}
-                                      />
-                                      {index < drawn.length - 1 && '\n'}
-                                  </Fragment>
-                              ))}
-                    </code>
-                </ScrollArea>
-            )}
+            {view ?? <HighlightedCode code={code} lang={lang} lines={lines} />}
             <ButtonGroup className="chat-code-actions" role="group" aria-label={t('code.actions')}>
                 <IconButton
                     icon={copyState === 'copied' ? Check : Copy}

@@ -5,6 +5,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { ChatHostProvider, type ChatHost } from '../../host/host';
 import type { Highlighter } from './highlighter';
+import { forgetDiagramLayouts } from './mermaid';
 import { MermaidBlock } from './MermaidBlock';
 
 const DIAGRAM = 'graph TD\n  A-->B';
@@ -54,6 +55,11 @@ function probeContext() {
     };
 }
 
+/* The text size where an element stands: that of the scope around it, as a thread with a size of its own sets one. */
+function textSizeOf(element: Element): number {
+    return Number(element.closest('[data-text-size]')?.getAttribute('data-text-size') ?? 14);
+}
+
 const GLOBALS = [
     'window',
     'document',
@@ -96,14 +102,14 @@ beforeEach(() => {
     const values: Record<string, unknown> = {
         window: page.window,
         IS_REACT_ACT_ENVIRONMENT: true,
-        getComputedStyle: () => ({
+        getComputedStyle: (element: Element) => ({
             getPropertyValue: (token: string) => {
                 tokenReads++;
 
                 return tokens[token] ?? '';
             },
             fontFamily: 'sans-serif',
-            fontSize: '14px'
+            fontSize: `${textSizeOf(element)}px`
         }),
         requestAnimationFrame: (callback: FrameRequestCallback) => {
             frames.set(nextFrame, callback);
@@ -126,6 +132,7 @@ beforeEach(() => {
 afterEach(async () => {
     await act(async () => root.unmount());
     canvas.prototype.getContext = ownContext;
+    forgetDiagramLayouts();
 
     GLOBALS.forEach((name, index) => {
         const descriptor = previous[index];
@@ -169,10 +176,12 @@ function laidOut(image: string | null): string | null {
     return image?.replace(/^(data:[^,]*,<svg\b[^>]*?style=")[^"]*?(--_bg:)/, '$1$2') ?? null;
 }
 
+const host = { code };
+
 async function drawDiagram(source = DIAGRAM): Promise<void> {
     await act(async () =>
         root.render(
-            <ChatHostProvider host={{ code }}>
+            <ChatHostProvider host={host}>
                 <MermaidBlock code={source} />
             </ChatHostProvider>
         )
@@ -236,4 +245,108 @@ test('a text Pele cannot draw stays its source, with a note under it', async () 
     await drawDiagram('graph TD\n  A-->');
     expect(page.host.querySelector('img')).toBeNull();
     expect(page.host.textContent).toContain('Could not show diagram. Showing its source.');
+});
+
+function drawnImages(): string[] {
+    return [...page.host.querySelectorAll('img')].map((image) => decodeURIComponent(image.getAttribute('src') ?? ''));
+}
+
+test('a diagram that comes back is there at once, as it was drawn', async () => {
+    await drawDiagram();
+    const before = drawnImage();
+    await act(async () => root.render(null));
+
+    // Not awaited: what stands there is what the first paint shows.
+    act(() =>
+        root.render(
+            <ChatHostProvider host={host}>
+                <MermaidBlock code={DIAGRAM} />
+            </ChatHostProvider>
+        )
+    );
+
+    expect(before).not.toBeNull();
+    expect(drawnImage()).toBe(before);
+});
+
+test('a diagram that comes back after the theme changed takes the new colors', async () => {
+    await drawDiagram();
+    await act(async () => root.render(null));
+    tokens['--accent'] = '#00aa55';
+    page.document.documentElement.style.setProperty('--palette-revision', '4');
+    await drawDiagram();
+    expect(drawnImage()).toContain('--pele-accent:#00aa55;');
+});
+
+test('every diagram on the page takes the colors the app switches to', async () => {
+    await act(async () =>
+        root.render(
+            <ChatHostProvider host={host}>
+                <MermaidBlock code={DIAGRAM} />
+                <MermaidBlock code={'graph TD\n  C-->D'} />
+            </ChatHostProvider>
+        )
+    );
+
+    await settle();
+    tokens['--accent'] = '#cc3399';
+    page.document.documentElement.style.setProperty('--palette-revision', '5');
+    await nextPaint();
+    expect(drawnImages()).toHaveLength(2);
+
+    for (const image of drawnImages()) {
+        expect(image).toContain('--pele-accent:#cc3399;');
+    }
+});
+
+test('a diagram is laid out in the text size of where it stands, also after one in another size', async () => {
+    await act(async () =>
+        root.render(
+            <ChatHostProvider host={host}>
+                <div data-text-size="14">
+                    <MermaidBlock code={DIAGRAM} />
+                </div>
+            </ChatHostProvider>
+        )
+    );
+
+    await settle();
+    expect(drawnImage()).toContain('font:14px sans-serif');
+    await act(async () => root.render(null));
+
+    await act(async () =>
+        root.render(
+            <ChatHostProvider host={host}>
+                <div data-text-size="20">
+                    <MermaidBlock code={'graph TD\n  C-->D'} />
+                </div>
+            </ChatHostProvider>
+        )
+    );
+
+    await settle();
+    expect(drawnImage()).toContain('font:20px sans-serif');
+});
+
+test('a diagram that is drawn again by what stands around it does no work of its own', async () => {
+    await drawDiagram();
+    const encode = globalThis.encodeURIComponent;
+    let encoded = 0;
+
+    globalThis.encodeURIComponent = (value) => {
+        encoded += 1;
+
+        return encode(value);
+    };
+
+    try {
+        for (let i = 0; i < 3; i++) {
+            await drawDiagram();
+        }
+    } finally {
+        globalThis.encodeURIComponent = encode;
+    }
+
+    // Writing the image again is the costly part of a render, so none is the bound a reply that streams on under a diagram needs.
+    expect(encoded).toBe(0);
 });

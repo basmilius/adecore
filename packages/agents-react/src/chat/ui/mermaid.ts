@@ -27,6 +27,51 @@ export interface DiagramFont {
     size: number;
 }
 
+export interface DiagramLayout {
+    svg: string;
+    width: number;
+    height: number;
+}
+
+const MAX_LAYOUTS = 64;
+
+/* What a source laid out to in a font. A row that scrolls back in draws from it before its first paint, so it keeps its height. */
+const layouts = new Map<string, DiagramLayout>();
+
+function layoutKey(source: string, font: DiagramFont): string {
+    return `${font.family}\0${font.mono}\0${font.size}\0${source}`;
+}
+
+export function knownLayout(source: string, font: DiagramFont): DiagramLayout | undefined {
+    const key = layoutKey(source, font);
+    const known = layouts.get(key);
+
+    if (known !== undefined) {
+        // A layout that was asked for goes to the end, so the one unused longest falls out first.
+        layouts.delete(key);
+        layouts.set(key, known);
+    }
+
+    return known;
+}
+
+export function rememberLayout(source: string, font: DiagramFont, layout: DiagramLayout): void {
+    const key = layoutKey(source, font);
+    layouts.delete(key);
+    layouts.set(key, layout);
+
+    const oldest = layouts.keys().next();
+
+    if (layouts.size > MAX_LAYOUTS && !oldest.done) {
+        layouts.delete(oldest.value);
+    }
+}
+
+/* Drops every layout kept, so a test draws its own. */
+export function forgetDiagramLayouts(): void {
+    layouts.clear();
+}
+
 /*
  * At the size it was laid out at, since an image has no container to shrink to. No links and no images, and no
  * math or icon resolver, which are the only markup Pele inserts unfiltered. What comes out is drawn as an image as

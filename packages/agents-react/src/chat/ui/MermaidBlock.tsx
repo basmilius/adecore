@@ -1,32 +1,44 @@
 import { IconButton, ScrollArea } from '@adecore/ui';
 import { Code, Workflow } from 'lucide-react';
-import { useContext, useEffect, useId, useRef, useState } from 'react';
+import { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useHostCodeMode } from '../../host/host-hooks';
 import { CodeStreamingContext } from './code-streaming';
 import { CodeBlock } from './CodeBlock';
-import { DIAGRAM_TOKENS, GROUND_TOKEN, renderOptions, svgDataUrl, themedSvg, type DiagramFont } from './mermaid';
+import {
+    DIAGRAM_TOKENS,
+    GROUND_TOKEN,
+    knownLayout,
+    rememberLayout,
+    renderOptions,
+    svgDataUrl,
+    themedSvg,
+    type DiagramFont,
+    type DiagramLayout
+} from './mermaid';
 import { watchTheme } from './theme-watch';
 
-interface LaidOut {
-    svg: string;
-    width: number;
-    height: number;
-}
-
-type Drawing = { state: 'drawing' } | { state: 'drawn'; image: LaidOut } | { state: 'failed' };
+type Drawing = { state: 'drawing' } | { state: 'drawn'; image: DiagramLayout } | { state: 'failed' };
 
 let probeCanvas: HTMLCanvasElement | null = null;
 
 /* A token as an opaque `#rrggbb` over `ground`, so a border with an alpha mixes with the ground and not with what is under the image. */
-function resolveColor(element: HTMLElement, token: string, ground: string): string {
-    probeCanvas ??= document.createElement('canvas');
-    probeCanvas.width = 1;
-    probeCanvas.height = 1;
-    const context = probeCanvas.getContext('2d', { willReadFrequently: true });
-    const value = getComputedStyle(element).getPropertyValue(token).trim();
+function resolveColor(style: CSSStyleDeclaration, token: string, ground: string): string {
+    const value = style.getPropertyValue(token).trim();
 
-    if (context === null || value === '') {
+    if (value === '') {
+        return ground;
+    }
+
+    if (probeCanvas === null) {
+        probeCanvas = document.createElement('canvas');
+        probeCanvas.width = 1;
+        probeCanvas.height = 1;
+    }
+
+    const context = probeCanvas.getContext('2d', { willReadFrequently: true });
+
+    if (context === null) {
         return ground;
     }
 
@@ -46,10 +58,10 @@ interface DiagramLook {
 
 function diagramLook(element: HTMLElement): DiagramLook {
     const style = getComputedStyle(element);
-    const ground = resolveColor(element, GROUND_TOKEN, '#808080');
+    const ground = resolveColor(style, GROUND_TOKEN, '#808080');
 
     const colors = Object.fromEntries(
-        Object.entries(DIAGRAM_TOKENS).map(([name, token]) => [name, token === GROUND_TOKEN ? ground : resolveColor(element, token, ground)])
+        Object.entries(DIAGRAM_TOKENS).map(([name, token]) => [name, token === GROUND_TOKEN ? ground : resolveColor(style, token, ground)])
     );
 
     const font = {
@@ -66,7 +78,7 @@ function keepingSame(next: DiagramLook) {
     return (current: DiagramLook | null) => (current !== null && JSON.stringify(current) === JSON.stringify(next) ? current : next);
 }
 
-async function layOut(id: string, source: string, font: DiagramFont): Promise<LaidOut> {
+async function layOut(id: string, source: string, font: DiagramFont): Promise<DiagramLayout> {
     const { renderAsync } = await import('pele/lazy');
     const { svg, width, height } = await renderAsync(source, renderOptions(font, id));
 
@@ -88,7 +100,8 @@ export function MermaidBlock({ code }: { code: string }) {
     const [drawing, setDrawing] = useState<Drawing>({ state: 'drawing' });
     const [look, setLook] = useState<DiagramLook | null>(null);
 
-    useEffect(() => {
+    // Read before the first paint, and from the element itself: a diagram takes the font and the colors of where it stands.
+    useLayoutEffect(() => {
         const element = frame.current;
 
         if (element !== null) {
@@ -111,16 +124,33 @@ export function MermaidBlock({ code }: { code: string }) {
     const fontMono = look?.font.mono;
     const fontSize = look?.font.size;
 
-    useEffect(() => {
+    // A layout effect, so a diagram laid out before is there on the first paint instead of an empty frame.
+    useLayoutEffect(() => {
         if (streaming || fontFamily === undefined || fontMono === undefined || fontSize === undefined) {
+            return;
+        }
+
+        const font: DiagramFont = { family: fontFamily, mono: fontMono, size: fontSize };
+        const known = knownLayout(code, font);
+
+        if (known !== undefined) {
+            // oxlint-disable-next-line react/set-state-in-effect
+            setDrawing({ state: 'drawn', image: known });
+
             return;
         }
 
         let cancelled = false;
 
         // A diagram already drawn stays until the next one is there, so it does not blink.
-        layOut(id, code, { family: fontFamily, mono: fontMono, size: fontSize }).then(
-            (image) => !cancelled && setDrawing({ state: 'drawn', image }),
+        layOut(id, code, font).then(
+            (image) => {
+                rememberLayout(code, font, image);
+
+                if (!cancelled) {
+                    setDrawing({ state: 'drawn', image });
+                }
+            },
             () => !cancelled && setDrawing({ state: 'failed' })
         );
 
