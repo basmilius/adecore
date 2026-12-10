@@ -1,6 +1,6 @@
 import type { ChatSubagentItem, ChatToolItem, ModelSelection } from '@adecore/agent-contracts';
 import { abortedByMachine } from '@adecore/agent-contracts';
-import { formatElapsedShort } from '@adecore/ui/format';
+import { formatElapsedShort, formatLocale } from '@adecore/ui/format';
 import i18next from 'i18next';
 import type { ChatThreadItem, ChatThreadTurn } from '../../chat-sink';
 import type { CommandLook, ToolLook } from '../../host/host';
@@ -26,6 +26,9 @@ interface TimelineOptions {
     toolLooks?: readonly ToolLook[];
     /* Leaves out the tool lines and their groups, while a settled turn still says how long it worked. */
     hideTools?: boolean;
+    /* Optional locale keys so callers can pass reactive language/locale values directly into cached derivation. */
+    language?: string;
+    locale?: string;
 }
 
 const TOOL_KINDS = new Set<TimelineRow['kind']>(['work', 'work-group', 'work-live']);
@@ -248,8 +251,22 @@ function parentOf(item: ChatThreadItem): string | null {
 // Deeper than the CLI forwards any call; it also ends a chain of rows that would name each other.
 const MAX_NESTING = 8;
 
-function branchOf(item: ChatSubagentItem, options: TimelineOptions, children: Map<string, ChatThreadItem[]>, depth = 0): SubagentBranch {
-    const own = children.get(item.toolUseId) ?? [];
+const EMPTY_ITEMS: readonly ChatThreadItem[] = [];
+
+interface TurnTrace {
+    groupStates: Array<{ id: string; expanded: boolean }>;
+    subagentStates: Array<{ id: string; expanded: boolean }>;
+    subagentChildren: Array<{ toolUseId: string; items: readonly ChatThreadItem[] }>;
+}
+
+function branchOf(item: ChatSubagentItem, options: TimelineOptions, children: Map<string, ChatThreadItem[]>, depth = 0, trace?: TurnTrace): SubagentBranch {
+    const own = children.get(item.toolUseId) ?? EMPTY_ITEMS;
+    const expanded = options.expandedSubagents.has(item.id);
+
+    if (trace !== undefined) {
+        trace.subagentChildren.push({ toolUseId: item.toolUseId, items: own });
+        trace.subagentStates.push({ id: item.id, expanded });
+    }
 
     return {
         id: item.id,
@@ -258,8 +275,10 @@ function branchOf(item: ChatSubagentItem, options: TimelineOptions, children: Ma
         nested:
             depth >= MAX_NESTING
                 ? []
-                : own.filter((child): child is ChatSubagentItem => child.kind === 'subagent').map((child) => branchOf(child, options, children, depth + 1)),
-        expanded: options.expandedSubagents.has(item.id)
+                : own
+                      .filter((child): child is ChatSubagentItem => child.kind === 'subagent')
+                      .map((child) => branchOf(child, options, children, depth + 1, trace)),
+        expanded
     };
 }
 
@@ -316,7 +335,7 @@ function groupChildren(items: ChatThreadItem[]): Map<string, ChatThreadItem[]> {
     return children;
 }
 
-function flushTools(buffer: ChatToolItem[], rows: TimelineRow[], options: TimelineOptions): void {
+function flushTools(buffer: ChatToolItem[], rows: TimelineRow[], options: TimelineOptions, trace?: TurnTrace): void {
     if (buffer.length === 0) {
         return;
     }
@@ -325,6 +344,11 @@ function flushTools(buffer: ChatToolItem[], rows: TimelineRow[], options: Timeli
     const first = tools[0]!;
     const id = `group-${first.id}`;
     const expanded = options.expandedGroups.has(id);
+
+    if (trace !== undefined) {
+        trace.groupStates.push({ id, expanded });
+    }
+
     const looked = lookSummary(tools, options.commandLooks, options.toolLooks);
 
     rows.push(
@@ -344,7 +368,7 @@ function isImageRow(row: TimelineRow): boolean {
     return (row.kind === 'work' || row.kind === 'work-live') && isImageGeneration(row.tool);
 }
 
-function rowsForItems(items: ChatThreadItem[], options: TimelineOptions, children: Map<string, ChatThreadItem[]>): TimelineRow[] {
+function rowsForItems(items: ChatThreadItem[], options: TimelineOptions, children: Map<string, ChatThreadItem[]>, trace?: TurnTrace): TimelineRow[] {
     const rows: TimelineRow[] = [];
     const tools: ChatToolItem[] = [];
 
@@ -357,21 +381,21 @@ function rowsForItems(items: ChatThreadItem[], options: TimelineOptions, childre
         const sent = item.kind === 'tool' ? sentMessageOf(item, options.commandLooks, options.toolLooks) : null;
 
         if (item.kind === 'tool' && sent !== null) {
-            flushTools(tools, rows, options);
+            flushTools(tools, rows, options, trace);
             rows.push({ kind: 'sent', id: item.id, tool: item, sent });
 
             continue;
         }
 
         if (item.kind === 'tool' && item.workflow !== undefined) {
-            flushTools(tools, rows, options);
+            flushTools(tools, rows, options, trace);
             rows.push({ kind: 'workflow', id: item.id, tool: item, workflow: item.workflow });
 
             continue;
         }
 
         if (item.kind === 'tool' && isImageGeneration(item)) {
-            flushTools(tools, rows, options);
+            flushTools(tools, rows, options, trace);
             rows.push({ kind: item.state === 'running' ? 'work-live' : 'work', id: item.id, tool: item });
 
             continue;
@@ -384,17 +408,17 @@ function rowsForItems(items: ChatThreadItem[], options: TimelineOptions, childre
         }
 
         if (report !== null) {
-            flushTools(tools, rows, options);
+            flushTools(tools, rows, options, trace);
             rows.push({ kind: 'report', id: item.id, text: report });
 
             continue;
         }
 
-        flushTools(tools, rows, options);
+        flushTools(tools, rows, options, trace);
 
         switch (item.kind) {
             case 'subagent':
-                rows.push({ kind: 'subagent', ...branchOf(item, options, children) });
+                rows.push({ kind: 'subagent', ...branchOf(item, options, children, 0, trace) });
 
                 break;
             case 'user':
@@ -462,7 +486,7 @@ function rowsForItems(items: ChatThreadItem[], options: TimelineOptions, childre
         }
     }
 
-    flushTools(tools, rows, options);
+    flushTools(tools, rows, options, trace);
 
     return rows;
 }
@@ -635,6 +659,129 @@ function opensUnderItsMessages(turn: ChatThreadTurn, rows: readonly TimelineRow[
     return from.every((id) => senders.has(id));
 }
 
+function deriveActiveChunk(
+    turnId: string,
+    turn: ChatThreadTurn | undefined,
+    chunkItems: ChatThreadItem[],
+    previousSelection: ModelSelection | null,
+    underMessages: boolean,
+    active: boolean,
+    options: TimelineOptions,
+    children: Map<string, ChatThreadItem[]>
+): TimelineRow[] {
+    const rows: TimelineRow[] = [];
+    const conversation = chunkItems.filter((item) => item.kind !== 'turn');
+
+    if (turn?.selection !== undefined && previousSelection !== null && switchesSelection(previousSelection, turn.selection)) {
+        rows.push({ kind: 'selection-switch', id: `switch-${turnId}`, from: previousSelection, to: turn.selection });
+    }
+
+    if (turn?.origin === 'agent' && !underMessages) {
+        rows.push({ kind: 'turn-start', id: `start-${turnId}`, turn, label: agentTurnLabel(turn) });
+    }
+
+    // Without its call, a thought has nothing to stand over and stays where it was thought.
+    const live = shownRows(rowsForItems(conversation, options, children), options);
+    rows.push(...(active ? withLiveThought(live, conversation) : live));
+
+    if (active) {
+        const tool = conversation.findLast((item): item is ChatToolItem => item.kind === 'tool' && item.state === 'running' && parentOf(item) === null);
+
+        rows.push({ kind: 'working', id: `working-${turnId}`, startedAt: turn?.createdAt ?? Date.now(), ...(tool === undefined ? {} : { tool }) });
+    }
+
+    return rows;
+}
+
+function deriveSettledTurn(
+    turnId: string,
+    turn: ChatThreadTurn,
+    chunkItems: ChatThreadItem[],
+    previousSelection: ModelSelection | null,
+    underMessages: boolean,
+    options: TimelineOptions,
+    children: Map<string, ChatThreadItem[]>,
+    trace?: TurnTrace
+): TimelineRow[] {
+    const rows: TimelineRow[] = [];
+    const conversation = chunkItems.filter((item) => item.kind !== 'turn');
+
+    if (turn.selection !== undefined && previousSelection !== null && switchesSelection(previousSelection, turn.selection)) {
+        rows.push({ kind: 'selection-switch', id: `switch-${turnId}`, from: previousSelection, to: turn.selection });
+    }
+
+    if (turn.origin === 'agent' && !underMessages) {
+        // The agent started this one itself, so there is no message of the person to show above it.
+        rows.push({ kind: 'turn-start', id: `start-${turnId}`, turn, label: agentTurnLabel(turn) });
+    }
+
+    // Steering splits the conversation inside a turn. Earlier responses keep their place above it.
+    const lastUser = conversation.findLastIndex((item) => item.kind === 'user');
+    rows.push(...shownRows(rowsForItems(conversation.slice(0, lastUser + 1), options, children, trace), options));
+    const rest = conversation.slice(lastUser + 1);
+    const work = rowsForItems(rest, options, children, trace);
+    // The closing answer stays visible; the work after the last input folds behind the label.
+    // A turn the machine ended mid-call has no closing answer, but what it last said is still the most a person can read of it.
+    const cutShort = turn.state === 'aborted' && abortedByMachine(turn, chunkItems);
+    const lastSaid = cutShort ? work.findLast((row) => row.kind === 'assistant') : undefined;
+    const replies = closingReplies(work);
+    const kept: TimelineRow[] = replies.length === 0 && lastSaid !== undefined ? [lastSaid] : replies;
+    const first = kept.at(0);
+    const last = kept.at(-1);
+    const split = first === undefined ? work.length : work.indexOf(first);
+    const trailing = last === undefined ? new Set<TimelineRow>() : trailingRows(work.slice(work.indexOf(last) + 1));
+
+    // Images and subagents remain a turn's visible result, and a workflow may still be running after its turn ends.
+    // A compaction is never folded away, so a turn that only compacted shows its divider and no fold.
+    const visible = (row: TimelineRow): boolean =>
+        kept.includes(row) ||
+        trailing.has(row) ||
+        isImageRow(row) ||
+        row.kind === 'compaction' ||
+        row.kind === 'subagent' ||
+        (row.kind === 'workflow' && row.tool.state === 'running');
+
+    const hidden = work.filter((row) => !visible(row));
+    const folded = hidden.length;
+    // With the tool lines left out, a turn that only ran tools has nothing behind its fold to open.
+    const expandable = shownRows(hidden, options).length > 0;
+    const expanded = expandable && options.expandedTurns.has(turnId);
+    const shows = (row: TimelineRow): boolean => visible(row) || (expanded && !(options.hideTools === true && isToolLine(row)));
+
+    if (folded > 0) {
+        const tools = rest.filter(
+            (item): item is ChatToolItem => item.kind === 'tool' && parentOf(item) === null && handbackReportOf(item) === null && !isImageGeneration(item)
+        );
+
+        rows.push({
+            kind: 'turn-fold',
+            id: `fold-${turnId}`,
+            turn,
+            label: turnLabel(turn, chunkItems),
+            work: summarizeTurn(tools, options.commandLooks, options.toolLooks),
+            hiddenCount: folded,
+            expanded,
+            expandable
+        });
+    }
+
+    // The fold counts the tool lines it would hide, so a turn of only tools still says how long it worked.
+    rows.push(...work.slice(0, split).filter(shows));
+    const changed = changedFilesRow(turn, conversation);
+
+    if (changed) {
+        rows.push(changed);
+    }
+
+    rows.push(...work.slice(split).filter(shows));
+
+    if (options.forkedTurns?.has(turnId) === true) {
+        rows.push({ kind: 'forks', id: `forks-${turnId}`, turnId });
+    }
+
+    return rows;
+}
+
 /* The whole thread as rows; items without a turn (older records) are shown as they are. */
 export function deriveTimelineRows(items: ChatThreadItem[], options: TimelineOptions): TimelineRow[] {
     const rows: TimelineRow[] = [];
@@ -650,102 +797,25 @@ export function deriveTimelineRows(items: ChatThreadItem[], options: TimelineOpt
 
         const turnId = chunk.turnId;
         const turn = chunk.items.find((item): item is ChatThreadTurn => item.kind === 'turn');
-        const conversation = chunk.items.filter((item) => item.kind !== 'turn');
+        const previousSelection = selection;
+        const switches = turn?.selection !== undefined && previousSelection !== null && switchesSelection(previousSelection, turn.selection);
 
         // A turn without a selection (older ones, or one the CLI started on its own) compares the next with the one before it.
         if (turn?.selection !== undefined) {
-            if (selection !== null && switchesSelection(selection, turn.selection)) {
-                rows.push({ kind: 'selection-switch', id: `switch-${turnId}`, from: selection, to: turn.selection });
-            }
-
             selection = turn.selection;
         }
 
         // A turn a message opened needs no line of its own when that message stands right above it.
-        if (turn?.origin === 'agent' && !opensUnderItsMessages(turn, rows)) {
-            // The agent started this one itself, so there is no message of the person to show above it.
-            rows.push({ kind: 'turn-start', id: `start-${turnId}`, turn, label: agentTurnLabel(turn) });
-        }
-
+        const underMessages = !switches && turn?.origin === 'agent' && opensUnderItsMessages(turn, rows);
         const active = turnId === options.activeTurnId || turn?.state === 'running';
 
         if (!turn || active) {
-            // Without its call, a thought has nothing to stand over and stays where it was thought.
-            const live = shownRows(rowsForItems(conversation, options, children), options);
-            rows.push(...(active ? withLiveThought(live, conversation) : live));
-
-            if (active) {
-                const tool = conversation.findLast((item): item is ChatToolItem => item.kind === 'tool' && item.state === 'running' && parentOf(item) === null);
-
-                rows.push({ kind: 'working', id: `working-${turnId}`, startedAt: turn?.createdAt ?? Date.now(), ...(tool === undefined ? {} : { tool }) });
-            }
+            rows.push(...deriveActiveChunk(turnId, turn, chunk.items, previousSelection, underMessages, active, options, children));
 
             continue;
         }
 
-        // Steering splits the conversation inside a turn. Earlier responses keep their place above it.
-        const lastUser = conversation.findLastIndex((item) => item.kind === 'user');
-        rows.push(...shownRows(rowsForItems(conversation.slice(0, lastUser + 1), options, children), options));
-        const rest = conversation.slice(lastUser + 1);
-        const work = rowsForItems(rest, options, children);
-        // The closing answer stays visible; the work after the last input folds behind the label.
-        // A turn the machine ended mid-call has no closing answer, but what it last said is still the most a person can read of it.
-        const cutShort = turn.state === 'aborted' && abortedByMachine(turn, chunk.items);
-        const lastSaid = cutShort ? work.findLast((row) => row.kind === 'assistant') : undefined;
-        const replies = closingReplies(work);
-        const kept: TimelineRow[] = replies.length === 0 && lastSaid !== undefined ? [lastSaid] : replies;
-        const first = kept.at(0);
-        const last = kept.at(-1);
-        const split = first === undefined ? work.length : work.indexOf(first);
-        const trailing = last === undefined ? new Set<TimelineRow>() : trailingRows(work.slice(work.indexOf(last) + 1));
-
-        // Images and subagents remain a turn's visible result, and a workflow may still be running after its turn ends.
-        // A compaction is never folded away, so a turn that only compacted shows its divider and no fold.
-        const visible = (row: TimelineRow): boolean =>
-            kept.includes(row) ||
-            trailing.has(row) ||
-            isImageRow(row) ||
-            row.kind === 'compaction' ||
-            row.kind === 'subagent' ||
-            (row.kind === 'workflow' && row.tool.state === 'running');
-
-        const hidden = work.filter((row) => !visible(row));
-        const folded = hidden.length;
-        // With the tool lines left out, a turn that only ran tools has nothing behind its fold to open.
-        const expandable = shownRows(hidden, options).length > 0;
-        const expanded = expandable && options.expandedTurns.has(turnId);
-        const shows = (row: TimelineRow): boolean => visible(row) || (expanded && !(options.hideTools === true && isToolLine(row)));
-
-        if (folded > 0) {
-            const tools = rest.filter(
-                (item): item is ChatToolItem => item.kind === 'tool' && parentOf(item) === null && handbackReportOf(item) === null && !isImageGeneration(item)
-            );
-
-            rows.push({
-                kind: 'turn-fold',
-                id: `fold-${turnId}`,
-                turn,
-                label: turnLabel(turn, chunk.items),
-                work: summarizeTurn(tools, options.commandLooks, options.toolLooks),
-                hiddenCount: folded,
-                expanded,
-                expandable
-            });
-        }
-
-        // The fold counts the tool lines it would hide, so a turn of only tools still says how long it worked.
-        rows.push(...work.slice(0, split).filter(shows));
-        const changed = changedFilesRow(turn, conversation);
-
-        if (changed) {
-            rows.push(changed);
-        }
-
-        rows.push(...work.slice(split).filter(shows));
-
-        if (options.forkedTurns?.has(turnId) === true) {
-            rows.push({ kind: 'forks', id: `forks-${turnId}`, turnId });
-        }
+        rows.push(...deriveSettledTurn(turnId, turn, chunk.items, previousSelection, underMessages, options, children));
     }
 
     return rows;
@@ -811,5 +881,218 @@ export function createRowKeeper(): (rows: TimelineRow[]) => TimelineRow[] {
         kept = keepUnchangedRows(kept, rows);
 
         return kept;
+    };
+}
+
+interface CachedTurn {
+    items: readonly ChatThreadItem[];
+    previousSelection: ModelSelection | null;
+    hasSelection: boolean;
+    underMessages: boolean;
+    expandedTurn: boolean;
+    forked: boolean;
+    hideTools: boolean;
+    commandLooks: readonly CommandLook[] | undefined;
+    toolLooks: readonly ToolLook[] | undefined;
+    language: string | undefined;
+    locale: string;
+    groupStates: ReadonlyArray<{ id: string; expanded: boolean }>;
+    subagentStates: ReadonlyArray<{ id: string; expanded: boolean }>;
+    subagentChildren: ReadonlyArray<{ toolUseId: string; items: readonly ChatThreadItem[] }>;
+    rows: TimelineRow[];
+}
+
+function sameItems(left: readonly ChatThreadItem[], right: readonly ChatThreadItem[]): boolean {
+    if (left === right) {
+        return true;
+    }
+
+    if (left.length !== right.length) {
+        return false;
+    }
+
+    for (let i = 0; i < left.length; i++) {
+        if (left[i] !== right[i]) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+function cachedTurnMatches(
+    cached: CachedTurn,
+    chunkItems: readonly ChatThreadItem[],
+    previousSelection: ModelSelection | null,
+    hasSelection: boolean,
+    underMessages: boolean,
+    options: TimelineOptions,
+    children: Map<string, ChatThreadItem[]>,
+    turnId: string,
+    language: string | undefined,
+    locale: string
+): boolean {
+    if (
+        cached.hasSelection !== hasSelection ||
+        (hasSelection && !sameValue(cached.previousSelection, previousSelection)) ||
+        cached.underMessages !== underMessages ||
+        cached.expandedTurn !== options.expandedTurns.has(turnId) ||
+        cached.forked !== (options.forkedTurns?.has(turnId) === true) ||
+        cached.hideTools !== (options.hideTools === true) ||
+        cached.commandLooks !== options.commandLooks ||
+        cached.toolLooks !== options.toolLooks ||
+        cached.language !== language ||
+        cached.locale !== locale ||
+        !sameItems(cached.items, chunkItems)
+    ) {
+        return false;
+    }
+
+    for (const entry of cached.groupStates) {
+        if (options.expandedGroups.has(entry.id) !== entry.expanded) {
+            return false;
+        }
+    }
+
+    for (const entry of cached.subagentStates) {
+        if (options.expandedSubagents.has(entry.id) !== entry.expanded) {
+            return false;
+        }
+    }
+
+    for (const entry of cached.subagentChildren) {
+        if (!sameItems(entry.items, children.get(entry.toolUseId) ?? EMPTY_ITEMS)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+function keepChunkRows(next: TimelineRow[], primary: ReadonlyMap<string, TimelineRow>, fallback?: ReadonlyMap<string, TimelineRow>): TimelineRow[] {
+    if (primary.size === 0 && (fallback === undefined || fallback.size === 0)) {
+        return next;
+    }
+
+    return next.map((row) => {
+        const before = primary.get(row.id) ?? fallback?.get(row.id);
+
+        return before !== undefined && sameValue(before, row) ? before : row;
+    });
+}
+
+/*
+ * Stateful row derivation that caches each settled turn by its inputs and preserves row object
+ * identity across calls, so structural events in a live turn skip recomputing earlier turns.
+ */
+export function createTimelineDeriver(): (items: ChatThreadItem[], options: TimelineOptions) => TimelineRow[] {
+    const turnCache = new Map<string, CachedTurn>();
+    let uncachedById = new Map<string, TimelineRow>();
+    let previousRows: TimelineRow[] = [];
+
+    return (items, options) => {
+        const rows: TimelineRow[] = [];
+        const children = groupChildren(items);
+        const seenTurns = new Set<string>();
+        const nextUncached = new Map<string, TimelineRow>();
+        const language = options.language ?? i18next.language;
+        const locale = options.locale ?? formatLocale();
+        let selection: ModelSelection | null = null;
+
+        for (const chunk of chunksByTurn(items)) {
+            if (chunk.turnId === null) {
+                const kept = keepChunkRows(shownRows(rowsForItems(chunk.items, options, children), options), uncachedById);
+
+                for (const row of kept) {
+                    nextUncached.set(row.id, row);
+                    rows.push(row);
+                }
+
+                continue;
+            }
+
+            const turnId = chunk.turnId;
+            const turn = chunk.items.find((item): item is ChatThreadTurn => item.kind === 'turn');
+            const previousSelection = selection;
+            const switches = turn?.selection !== undefined && previousSelection !== null && switchesSelection(previousSelection, turn.selection);
+
+            if (turn?.selection !== undefined) {
+                selection = turn.selection;
+            }
+
+            const underMessages = !switches && turn?.origin === 'agent' && opensUnderItsMessages(turn, rows);
+            const active = turnId === options.activeTurnId || turn?.state === 'running';
+
+            if (!turn || active) {
+                const prior = turnCache.get(turnId);
+                const priorTurn = prior === undefined ? undefined : new Map(prior.rows.map((row) => [row.id, row]));
+                const kept = keepChunkRows(
+                    deriveActiveChunk(turnId, turn, chunk.items, previousSelection, underMessages, active, options, children),
+                    uncachedById,
+                    priorTurn
+                );
+
+                for (const row of kept) {
+                    nextUncached.set(row.id, row);
+                    rows.push(row);
+                }
+
+                continue;
+            }
+
+            seenTurns.add(turnId);
+            const cached = turnCache.get(turnId);
+            const hasSelection = turn.selection !== undefined;
+
+            if (
+                cached !== undefined &&
+                cachedTurnMatches(cached, chunk.items, previousSelection, hasSelection, underMessages, options, children, turnId, language, locale)
+            ) {
+                rows.push(...cached.rows);
+
+                continue;
+            }
+
+            const trace: TurnTrace = { groupStates: [], subagentStates: [], subagentChildren: [] };
+            const raw = deriveSettledTurn(turnId, turn, chunk.items, previousSelection, underMessages, options, children, trace);
+            const kept =
+                cached === undefined ? keepChunkRows(raw, uncachedById) : keepChunkRows(raw, new Map(cached.rows.map((row) => [row.id, row])), uncachedById);
+
+            turnCache.set(turnId, {
+                items: chunk.items,
+                previousSelection: hasSelection ? previousSelection : null,
+                hasSelection,
+                underMessages,
+                expandedTurn: options.expandedTurns.has(turnId),
+                forked: options.forkedTurns?.has(turnId) === true,
+                hideTools: options.hideTools === true,
+                commandLooks: options.commandLooks,
+                toolLooks: options.toolLooks,
+                language,
+                locale,
+                groupStates: trace.groupStates,
+                subagentStates: trace.subagentStates,
+                subagentChildren: trace.subagentChildren,
+                rows: kept
+            });
+
+            rows.push(...kept);
+        }
+
+        for (const turnId of turnCache.keys()) {
+            if (!seenTurns.has(turnId)) {
+                turnCache.delete(turnId);
+            }
+        }
+
+        uncachedById = nextUncached;
+
+        if (rows.length === previousRows.length && rows.every((row, index) => row === previousRows[index])) {
+            return previousRows;
+        }
+
+        previousRows = rows;
+
+        return rows;
     };
 }

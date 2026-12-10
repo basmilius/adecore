@@ -1,9 +1,21 @@
-import { describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, setSystemTime, test } from 'bun:test';
 import type { ChatSubagentItem, ChatToolItem, ChatTurnItem } from '@adecore/agent-contracts';
 import { notResumedNote } from '@adecore/agent-contracts';
+import i18next from 'i18next';
 import type { ChatThreadItem } from '../../chat-sink';
 import type { CommandLook, ToolLook } from '../../host/host';
-import { agentTurnLabel, deriveTimelineRows, findSubagentBranch, isBlock, keepUnchangedRows, summarizeGroup, summarizeTurn, turnLabel } from './timeline';
+import { AGENTS_LOCALES } from '../../locales';
+import {
+    agentTurnLabel,
+    createTimelineDeriver,
+    deriveTimelineRows,
+    findSubagentBranch,
+    isBlock,
+    keepUnchangedRows,
+    summarizeGroup,
+    summarizeTurn,
+    turnLabel
+} from './timeline';
 
 function tool(id: string, name: string, input: unknown, state: ChatToolItem['state'] = 'done', turnId = 't1'): ChatToolItem {
     return {
@@ -1080,5 +1092,395 @@ describe('the closing answer of a settled turn', () => {
         expect(visible([reply('n1', 'I will read it.'), tool('r1', 'Read', {}), reply('a1', 'Done.', 'final_answer'), reply('n2', 'One more thing.')])).toEqual(
             ['u1', 'fold-t1', 'a1']
         );
+    });
+});
+
+describe('createTimelineDeriver', () => {
+    const subagent: ChatSubagentItem = {
+        id: 'sa1',
+        kind: 'subagent',
+        createdAt: 2000,
+        turnId: 't1',
+        toolUseId: 'tu-sa1',
+        description: 'worker',
+        subagentType: null,
+        prompt: null,
+        background: false,
+        status: 'done',
+        startedAt: 2000,
+        finishedAt: 3000,
+        summary: null,
+        result: null,
+        usage: null,
+        lastTool: null,
+        itemsTruncated: false
+    };
+
+    const first: ChatThreadItem[] = [
+        { id: 't1', kind: 'turn', createdAt: 1000, turnId: 't1', state: 'done', endedAt: 4000, costUsd: 0, selection: { model: 'm1', options: {} } },
+        { id: 'u1', kind: 'user', createdAt: 1000, turnId: 't1', text: 'first' },
+        tool('b1', 'Bash', { command: 'ls' }, 'done', 't1'),
+        subagent,
+        { id: 'a1', kind: 'assistant', createdAt: 4000, turnId: 't1', text: 'Done 1.', streaming: false }
+    ];
+
+    const second: ChatThreadItem[] = [
+        { id: 't2', kind: 'turn', createdAt: 5000, turnId: 't2', state: 'done', endedAt: 8000, costUsd: 0, selection: { model: 'm2', options: {} } },
+        { id: 'u2', kind: 'user', createdAt: 5000, turnId: 't2', text: 'second' },
+        tool('b2', 'Bash', { command: 'pwd' }, 'done', 't2'),
+        { id: 'a2', kind: 'assistant', createdAt: 8000, turnId: 't2', text: 'Done 2.', streaming: false }
+    ];
+
+    test('a settled turn keeps its rows while the turn after it grows', () => {
+        const live: ChatThreadItem[] = [
+            { id: 't3', kind: 'turn', createdAt: 9000, turnId: 't3', state: 'running', endedAt: null, costUsd: 0 },
+            { id: 'u3', kind: 'user', createdAt: 9000, turnId: 't3', text: 'next' },
+            tool('b3', 'Bash', { command: 'ls' }, 'running', 't3')
+        ];
+
+        const derive = createTimelineDeriver();
+        const active = { ...options, activeTurnId: 't3' };
+        const before = derive([...first, ...live], active);
+        const grown = [...first, ...live, tool('b4', 'Bash', { command: 'ls' }, 'running', 't3')];
+        const after = derive(grown, active);
+        const settledRows = before.filter((row) => !row.id.endsWith('3'));
+        expect(settledRows.length).toBeGreaterThan(0);
+        expect(after.slice(0, settledRows.length)).toEqual(settledRows);
+        expect(after.slice(0, settledRows.length).every((row, index) => row === settledRows[index])).toBe(true);
+        expect(after).toEqual(deriveTimelineRows(grown, active));
+    });
+
+    test('a settled turn is derived again when what it shows changes, and the other keeps its rows', () => {
+        const derive = createTimelineDeriver();
+        const thread = [...first, ...second];
+        const initial = derive(thread, options);
+        const firstRows = initial.filter((row) => !row.id.endsWith('2'));
+
+        const opened = { ...options, expandedTurns: new Set(['t2']), forkedTurns: new Set(['t2']) };
+        const withSecondOpen = derive(thread, opened);
+        expect(withSecondOpen).toEqual(deriveTimelineRows(thread, opened));
+        expect(withSecondOpen.slice(0, firstRows.length).every((row, index) => row === firstRows[index])).toBe(true);
+
+        const expandedSubagent = { ...options, expandedSubagents: new Set(['sa1']) };
+        expect(derive(thread, expandedSubagent)).toEqual(deriveTimelineRows(thread, expandedSubagent));
+
+        // A call of the sub-agent that arrives in a later turn still belongs to the row of the settled one.
+        const lateChild: ChatToolItem = { ...tool('late', 'Read', { file_path: 'z.ts' }, 'done', 't2'), parentToolUseId: 'tu-sa1' };
+        expect(derive([...thread, lateChild], options)).toEqual(deriveTimelineRows([...thread, lateChild], options));
+
+        const remodeled = [{ ...first[0]!, selection: { model: 'm2', options: {} } } as ChatThreadItem, ...first.slice(1), ...second];
+        expect(derive(remodeled, options)).toEqual(deriveTimelineRows(remodeled, options));
+    });
+
+    test('preserves unchanged row references when an active turn settles', () => {
+        const running: ChatTurnItem = { id: 't1', kind: 'turn', createdAt: 1000, turnId: 't1', state: 'running', endedAt: null, costUsd: 0 };
+        const user: ChatThreadItem = { id: 'u1', kind: 'user', createdAt: 1000, turnId: 't1', text: 'do it' };
+        const call = tool('r1', 'Read', { file_path: 'a.ts' }, 'done', 't1');
+        const reply: ChatThreadItem = { id: 'a1', kind: 'assistant', createdAt: 4000, turnId: 't1', text: 'Finished.', streaming: false };
+        const settled: ChatTurnItem = { ...running, state: 'done', endedAt: 5000 };
+
+        const derive = createTimelineDeriver();
+        const activeRows = derive([running, user, call, reply], { ...options, activeTurnId: 't1' });
+        const settledRows = derive([settled, user, call, reply], { ...options, activeTurnId: null });
+
+        expect(settledRows.find((row) => row.id === 'u1')).toBe(activeRows.find((row) => row.id === 'u1'));
+        expect(settledRows.find((row) => row.id === 'a1')).toBe(activeRows.find((row) => row.id === 'a1'));
+    });
+});
+
+/* A generator that gives the same numbers for the same seed, so a thread that fails can be derived again. */
+function seeded(seed: number): () => number {
+    let state = seed;
+
+    return () => {
+        state = (state + 0x6d2b79f5) | 0;
+        let mixed = Math.imul(state ^ (state >>> 15), 1 | state);
+        mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed;
+
+        return ((mixed ^ (mixed >>> 14)) >>> 0) / 4294967296;
+    };
+}
+
+type Loose = ChatThreadItem & Record<string, unknown>;
+
+interface DeriverOptions {
+    expandedGroups: Set<string>;
+    expandedTurns: Set<string>;
+    expandedSubagents: Set<string>;
+    forkedTurns: Set<string>;
+    activeTurnId: string | null;
+    hideTools: boolean;
+    language: string;
+}
+
+/*
+ * A thread that changes one step at a time the way a chat does (a turn starts, settles or is taken up again, an
+ * item arrives late, changes or goes, a person opens a fold, the language switches), derived after every step by
+ * one deriver that saw every step before. The first step where it differs from deriving the thread from nothing
+ * is returned as a sentence, or null when none does.
+ */
+async function firstDifference(seed: number, steps: number): Promise<string | null> {
+    const random = seeded(seed);
+    const pick = <T>(list: readonly T[]): T => list[Math.floor(random() * list.length)]!;
+    const chance = (odds: number): boolean => random() < odds;
+    const turnIds: string[] = [];
+    let items: Loose[] = [];
+    let serial = 0;
+    let clock = 1000;
+
+    let deriverOptions: DeriverOptions = {
+        expandedGroups: new Set(),
+        expandedTurns: new Set(),
+        expandedSubagents: new Set(),
+        forkedTurns: new Set(),
+        activeTurnId: null,
+        hideTools: false,
+        language: 'en'
+    };
+
+    const id = (prefix: string): string => `${prefix}${serial++}`;
+
+    const tick = (): number => {
+        clock += 1 + Math.floor(random() * 5000);
+
+        return clock;
+    };
+
+    const call = (turnId: string | null, parent: string | null = null): Loose => {
+        const name = pick(['Read', 'Read', 'Edit', 'Bash', 'Grep', 'Write']);
+        const input =
+            name === 'Bash' ? { command: pick(['ls', 'git status', 'bun test']) } : { file_path: pick(['a.ts', 'b.ts']), old_string: 'x', new_string: 'y' };
+
+        return {
+            ...tool(id('tool'), name, input, pick(['done', 'done', 'error', 'running']), turnId ?? undefined),
+            createdAt: tick(),
+            turnId,
+            parentToolUseId: parent
+        } as Loose;
+    };
+
+    const worker = (turnId: string, parent: string | null = null): Loose => {
+        const workerId = id('sub');
+
+        return {
+            id: workerId,
+            kind: 'subagent',
+            createdAt: tick(),
+            turnId,
+            toolUseId: `tu-${workerId}`,
+            description: 'worker',
+            subagentType: null,
+            prompt: null,
+            background: chance(0.3),
+            status: pick(['done', 'running', 'error']),
+            startedAt: clock,
+            finishedAt: null,
+            summary: null,
+            result: null,
+            usage: null,
+            lastTool: null,
+            itemsTruncated: false,
+            parentToolUseId: parent
+        } as Loose;
+    };
+
+    const body = (turnId: string | null): Loose[] => {
+        const roll = random();
+
+        if (roll < 0.35) {
+            return [call(turnId)];
+        }
+
+        if (roll < 0.55) {
+            return [{ id: id('reply'), kind: 'assistant', createdAt: tick(), turnId, text: pick(['Done.', 'Looking.', '', ' ']), streaming: false } as Loose];
+        }
+
+        if (roll < 0.62) {
+            return [{ id: id('thought'), kind: 'thinking', createdAt: tick(), turnId, text: 'hm' } as Loose];
+        }
+
+        if (roll < 0.72 && turnId !== null) {
+            const parent = worker(turnId);
+            const children = Array.from({ length: Math.floor(random() * 3) }, () =>
+                chance(0.25) ? worker(turnId, parent.toolUseId as string) : call(turnId, parent.toolUseId as string)
+            );
+
+            return [parent, ...children];
+        }
+
+        if (roll < 0.78) {
+            return [{ id: id('user'), kind: 'user', createdAt: tick(), turnId, text: 'steer' } as Loose];
+        }
+
+        if (roll < 0.84) {
+            const message = { from: pick(['n1', 'n2']), title: 'Node', text: 'hello' };
+
+            return [{ id: id('note'), kind: 'note', createdAt: tick(), turnId, level: 'info', text: 'said', message } as Loose];
+        }
+
+        if (roll < 0.92) {
+            const text = pick(['plain', notResumedNote('gone')]);
+
+            return [{ id: id('note'), kind: 'note', createdAt: tick(), turnId, level: pick(['info', 'warning', 'error']), text } as Loose];
+        }
+
+        return [{ id: id('fold'), kind: 'compaction', createdAt: tick(), turnId, preTokens: 1000 } as Loose];
+    };
+
+    const startTurn = (): void => {
+        const turnId = id('turn');
+        const state = pick(['running', 'done', 'done', 'aborted', 'error']);
+        const byAgent = chance(0.3);
+        turnIds.push(turnId);
+
+        const turn = {
+            id: turnId,
+            kind: 'turn',
+            createdAt: tick(),
+            turnId,
+            state,
+            endedAt: state === 'running' ? null : clock + 3000,
+            costUsd: 0,
+            ...(byAgent ? { origin: 'agent' } : {}),
+            ...(byAgent && chance(0.6) ? { messageFrom: chance(0.5) ? ['n1'] : ['n1', 'n2'] } : {}),
+            ...(byAgent && chance(0.3) ? { taskIds: ['task1'], label: 'a task' } : {}),
+            ...(chance(0.6) ? { selection: { model: pick(['m1', 'm2']), options: {} } } : {})
+        } as Loose;
+
+        const opening = byAgent ? [] : [{ id: id('user'), kind: 'user', createdAt: clock, turnId, text: 'go' } as Loose];
+        items = [...items, turn, ...opening, ...Array.from({ length: Math.floor(random() * 6) }, () => body(turnId)).flat()];
+
+        if (state === 'running' && chance(0.8)) {
+            deriverOptions = { ...deriverOptions, activeTurnId: turnId };
+        }
+    };
+
+    const change = (item: Loose, step: number): Loose => {
+        switch (item.kind) {
+            case 'tool':
+                return { ...item, state: pick(['done', 'error', 'running']), output: `out ${step}` } as Loose;
+            case 'assistant':
+            case 'user':
+            case 'thinking':
+                return { ...item, text: pick(['', 'changed', `edit ${step}`]) } as Loose;
+            case 'subagent':
+                return { ...item, status: pick(['done', 'running', 'error']) } as Loose;
+            case 'turn':
+                return (
+                    chance(0.5)
+                        ? { ...item, selection: { model: pick(['m1', 'm2']), options: {} } }
+                        : { ...item, state: pick(['running', 'done', 'aborted', 'error']), label: `label ${step}` }
+                ) as Loose;
+            default:
+                return { ...item };
+        }
+    };
+
+    const toggle = (key: 'expandedGroups' | 'expandedTurns' | 'expandedSubagents' | 'forkedTurns', value: string | undefined): void => {
+        if (value === undefined) {
+            return;
+        }
+
+        const next = new Set(deriverOptions[key]);
+
+        if (!next.delete(value)) {
+            next.add(value);
+        }
+
+        deriverOptions = { ...deriverOptions, [key]: next };
+    };
+
+    const derive = createTimelineDeriver();
+
+    for (let step = 0; step < steps; step++) {
+        const roll = random();
+        const lastTurn = turnIds.at(-1) ?? null;
+
+        if (items.length === 0 || roll < 0.1) {
+            startTurn();
+        } else if (roll < 0.25) {
+            items = [...items, ...body(lastTurn)];
+        } else if (roll < 0.45) {
+            const at = Math.floor(random() * items.length);
+            items = items.map((item, index) => (index === at ? change(item, step) : item));
+        } else if (roll < 0.55) {
+            const turnId = pick(turnIds);
+            const at = chance(0.5) ? items.findLastIndex((item) => item.turnId === turnId) + 1 : items.findIndex((item) => item.turnId === turnId) + 1;
+            items = [...items.slice(0, at), ...body(turnId ?? null), ...items.slice(at)];
+        } else if (roll < 0.62) {
+            const at = Math.floor(random() * items.length);
+            items = items.filter((_, index) => index !== at);
+        } else if (roll < 0.66) {
+            items = items.filter((item) => item.turnId !== lastTurn);
+            turnIds.pop();
+        } else if (roll < 0.7) {
+            const parents = items.filter((item) => item.kind === 'subagent');
+
+            if (parents.length > 0 && lastTurn !== null) {
+                items = [...items, call(lastTurn, pick(parents).toolUseId as string)];
+            }
+        } else if (roll < 0.74) {
+            const at = Math.floor(random() * (items.length + 1));
+            items = [...items.slice(0, at), ...body(null), ...items.slice(at)];
+        } else if (roll < 0.8) {
+            toggle('expandedTurns', pick(turnIds));
+        } else if (roll < 0.86) {
+            const calls = items.filter((item) => item.kind === 'tool');
+            toggle('expandedGroups', calls.length === 0 ? undefined : `group-${pick(calls).id}`);
+        } else if (roll < 0.9) {
+            toggle('expandedSubagents', pick(items.filter((item) => item.kind === 'subagent'))?.id);
+        } else if (roll < 0.93) {
+            toggle('forkedTurns', pick(turnIds));
+        } else if (roll < 0.95) {
+            deriverOptions = { ...deriverOptions, hideTools: !deriverOptions.hideTools };
+        } else if (roll < 0.975) {
+            deriverOptions = { ...deriverOptions, language: deriverOptions.language === 'en' ? 'nl' : 'en' };
+            await i18next.changeLanguage(deriverOptions.language);
+        } else {
+            deriverOptions = { ...deriverOptions, activeTurnId: chance(0.5) ? null : (pick(turnIds) ?? null) };
+        }
+
+        const stepped = derive(items, deriverOptions);
+        const fresh = deriveTimelineRows(items, deriverOptions);
+        const at =
+            stepped.length === fresh.length
+                ? stepped.findIndex((row, index) => !Bun.deepEquals(row, fresh[index], true))
+                : Math.min(stepped.length, fresh.length);
+
+        if (at !== -1) {
+            return `seed ${seed}, step ${step}, row ${at}: ${JSON.stringify(stepped[at])} instead of ${JSON.stringify(fresh[at])}`;
+        }
+    }
+
+    return null;
+}
+
+describe('createTimelineDeriver over a thread that changes step by step', () => {
+    beforeAll(async () => {
+        for (const [namespace, words] of Object.entries(await AGENTS_LOCALES.nl!())) {
+            i18next.addResourceBundle('nl', namespace, words, true, true);
+        }
+
+        // A turn without its turn item starts "now", which has to be the same moment for both derivations.
+        setSystemTime(new Date(2026, 0, 1));
+    });
+
+    afterAll(async () => {
+        setSystemTime();
+        await i18next.changeLanguage('en');
+    });
+
+    test('gives the rows that deriving the thread from nothing gives, after every step', async () => {
+        const differences: string[] = [];
+
+        for (let seed = 1; seed <= 40; seed++) {
+            const difference = await firstDifference(seed, 40);
+
+            if (difference !== null) {
+                differences.push(difference);
+            }
+        }
+
+        expect(differences).toEqual([]);
     });
 });

@@ -936,3 +936,173 @@ test('a retained reading position republishes its jump-to-end state after Activi
         expect(timelineAtEnd('chat')).toBe(false);
     });
 });
+
+test('usage ticks on chat status do not re-render Timeline or MessageActions', async () => {
+    await mounted({ rowHeights: [60, 60, 60, 60, 60, 60, 40], composerHeight: 0 }, 'turn-3', async ({ commits }) => {
+        await act(async () => {
+            useChats.getState().status(KEY, {
+                ...infoOf('turn-3'),
+                usage: { turns: 2, inputTokens: 4200, outputTokens: 900, costUsd: 0.12 }
+            } as unknown as ChatThreadInfo);
+        });
+
+        expect(commits.flat().filter((fiber) => nameOf(fiber) === 'Timeline' || nameOf(fiber) === 'MessageActions')).toEqual([]);
+    });
+});
+
+test('a structural update in the live turn does not re-render an earlier app-card row', async () => {
+    let cardRenders = 0;
+
+    const cards = [
+        {
+            id: 'early-card',
+            at: 15,
+            render: () => {
+                cardRenders += 1;
+
+                return <div data-card="early">Early card</div>;
+            }
+        }
+    ];
+
+    const host: Partial<ChatHost> = {
+        useThreadCards: () => cards
+    };
+
+    await mounted(
+        { rowHeights: [60, 60, 40, 60, 60, 60, 60, 40, 40], composerHeight: 0 },
+        'turn-3',
+        async ({ commits }) => {
+            const initialRenders = cardRenders;
+            expect(initialRenders).toBeGreaterThan(0);
+
+            const tool: ChatThreadItem = {
+                id: 'tool-live',
+                kind: 'tool',
+                createdAt: 35,
+                turnId: 'turn-3',
+                toolUseId: 'tool-live',
+                name: 'Read',
+                input: { file_path: 'a.ts' },
+                output: '',
+                state: 'running',
+                parentToolUseId: null
+            };
+
+            await act(async () => useChats.getState().apply(KEY, { type: 'item', item: tool }));
+
+            const drawnCards = commits
+                .flat()
+                .filter((fiber) => nameOf(fiber) === 'ThreadRow' && (fiber.memoizedProps?.row as { id: string } | undefined)?.id === 'app-card-early-card');
+
+            expect(drawnCards).toEqual([]);
+            expect(cardRenders).toBe(initialRenders);
+        },
+        { host }
+    );
+});
+
+const OLDER_PAGE_ROWS = 20;
+// What the virtualizer takes a row it has not drawn yet to be.
+const UNMEASURED_ROW_PX = 56;
+
+/* The newest page of a thread whose older page is still on the machine: one turn of a tool run and its answer. */
+function newestPage(state: 'running' | 'done', streaming = false): ChatThreadItem[] {
+    const calls: ChatThreadItem[] = Array.from({ length: 4 }, (_, index) => ({
+        id: `call-${index}`,
+        kind: 'tool',
+        createdAt: 102 + index,
+        turnId: 'turn-9',
+        toolUseId: `call-${index}`,
+        name: 'Read',
+        input: { file_path: `file-${index}.ts` },
+        output: '',
+        state: 'done',
+        parentToolUseId: null
+    }));
+
+    return [
+        { id: 'turn-9', kind: 'turn', turnId: 'turn-9', createdAt: 100, state, endedAt: state === 'done' ? 200 : null, costUsd: 0 },
+        { id: 'user-9', kind: 'user', turnId: 'turn-9', createdAt: 101, text: 'Go' },
+        ...calls,
+        { id: 'reply-9', kind: 'assistant', turnId: 'turn-9', createdAt: 150, text: 'Done', streaming }
+    ];
+}
+
+function olderPage(): ChatThreadItem[] {
+    return Array.from({ length: OLDER_PAGE_ROWS }, (_, index) => ({
+        id: `old-${index}`,
+        kind: 'assistant',
+        turnId: null,
+        createdAt: index + 1,
+        text: `Old ${index}`,
+        streaming: false
+    }));
+}
+
+// The running turn draws its message, its tool run, its answer and the line that says it works, each 100 high.
+for (const [what, readingAt] of [
+    ['changed into another row', 150],
+    ['went away', 350]
+] as const) {
+    test(`an older page keeps the reader in place when the row they read ${what} since they last scrolled`, async () => {
+        const layout = { rowHeights: Array(40).fill(100), composerHeight: 0, clampScroll: true };
+
+        await mounted(
+            layout,
+            'turn-9',
+            async ({ page }) => {
+                const scroller = page.host.querySelector('.chat-scroll') as HTMLElement;
+                await act(async () =>
+                    useChats.getState().reset(KEY, infoOf('turn-9'), newestPage('running'), { history: { start: 20, cursor: 'g:20' }, pending: [] })
+                );
+
+                await act(async () => {
+                    scroller.scrollTop = readingAt;
+                    scroller.dispatchEvent(new page.window.Event('scroll', { bubbles: true }));
+                });
+
+                // The turn settles: its tool run folds behind the line of how long it worked, and the working line goes.
+                await act(async () => {
+                    useChats.getState().apply(KEY, { type: 'item', item: newestPage('done')[0]! });
+                    useChats.getState().status(KEY, infoOf(null));
+                });
+
+                expect(scroller.scrollTop).toBe(readingAt);
+                layout.rowHeights.unshift(...Array(OLDER_PAGE_ROWS).fill(100));
+                await act(async () => useChats.getState().prepend(KEY, 'g:20', { items: olderPage(), history: { start: 0, cursor: null } }));
+                expect(scroller.scrollTop).toBe(readingAt + OLDER_PAGE_ROWS * UNMEASURED_ROW_PX);
+            },
+            { items: newestPage('running') }
+        );
+    });
+}
+
+test('an older page that arrives while a reply streams leaves a reader at the end at the end', async () => {
+    const layout = { rowHeights: Array(4).fill(200), composerHeight: 0, clampScroll: true };
+
+    await mounted(
+        layout,
+        'turn-9',
+        async ({ page }) => {
+            const scroller = page.host.querySelector('.chat-scroll') as HTMLElement;
+            const end = (): number => scroller.scrollHeight - scroller.clientHeight;
+            await act(async () =>
+                useChats.getState().reset(KEY, infoOf('turn-9'), newestPage('running', true), { history: { start: 20, cursor: 'g:20' }, pending: [] })
+            );
+
+            await act(async () => {
+                scroller.scrollTop = end();
+                scroller.dispatchEvent(new page.window.Event('scroll', { bubbles: true }));
+            });
+
+            expect(timelineAtEnd('chat')).toBe(true);
+            layout.rowHeights.unshift(...Array(OLDER_PAGE_ROWS).fill(200));
+            await act(async () => useChats.getState().prepend(KEY, 'g:20', { items: olderPage(), history: { start: 0, cursor: null } }));
+            await act(async () => useChats.getState().apply(KEY, { type: 'delta', itemId: 'reply-9', text: ' and more' }));
+            expect(scroller.scrollTop).toBe(end());
+            expect(timelineAtEnd('chat')).toBe(true);
+        },
+        { items: newestPage('running', true) }
+    );
+});
