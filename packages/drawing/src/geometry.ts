@@ -69,56 +69,18 @@ function distanceToSegmentCoords(px: number, py: number, ax: number, ay: number,
     return Math.hypot(px - (ax + along * dx), py - (ay + along * dy));
 }
 
-type OffsetPoint = readonly [number, number] | readonly [number, number, (number | undefined)?];
+type OffsetPoint = readonly [number, number, ...unknown[]];
 
-interface PointBounds {
-    length: number;
-    minX: number;
-    maxX: number;
-    minY: number;
-    maxY: number;
-}
+/*
+ * A distance is rounded on its way, so it can come out a hair under what a box says it is. A box
+ * rules a point out only beyond this share of the size of the numbers, far more than rounding adds.
+ */
+const BOX_SLACK = 1e-9;
 
-const pointBoundsCache = new WeakMap<readonly OffsetPoint[], PointBounds>();
+function beyondBox(point: Point, minX: number, maxX: number, minY: number, maxY: number, reach: number): boolean {
+    const far = reach + BOX_SLACK * (Math.abs(minX) + Math.abs(maxX) + Math.abs(minY) + Math.abs(maxY) + Math.abs(point.x) + Math.abs(point.y) + reach);
 
-function pointBoundsOf(points: readonly OffsetPoint[]): PointBounds {
-    const cached = pointBoundsCache.get(points);
-
-    if (cached !== undefined && cached.length === points.length) {
-        return cached;
-    }
-
-    let minX = Infinity;
-    let maxX = -Infinity;
-    let minY = Infinity;
-    let maxY = -Infinity;
-
-    for (let i = 0; i < points.length; i++) {
-        const point = points[i]!;
-        const px = point[0];
-        const py = point[1];
-
-        if (px < minX) {
-            minX = px;
-        }
-
-        if (px > maxX) {
-            maxX = px;
-        }
-
-        if (py < minY) {
-            minY = py;
-        }
-
-        if (py > maxY) {
-            maxY = py;
-        }
-    }
-
-    const bounds: PointBounds = { length: points.length, minX, maxX, minY, maxY };
-    pointBoundsCache.set(points, bounds);
-
-    return bounds;
+    return minX - point.x > far || point.x - maxX > far || minY - point.y > far || point.y - maxY > far;
 }
 
 export function absolutePoints(element: DrawingElement): Point[] {
@@ -168,6 +130,25 @@ function nearOffsetPolyline(point: Point, originX: number, originY: number, poin
         return Math.hypot(point.x - (originX + only[0]), point.y - (originY + only[1])) <= tolerance;
     }
 
+    let left = Infinity;
+    let right = -Infinity;
+    let top = Infinity;
+    let bottom = -Infinity;
+
+    // Not kept between calls: a caller may move a point in place, and nothing would say so.
+    for (let i = 0; i < points.length; i++) {
+        const offset = points[i]!;
+
+        left = Math.min(left, offset[0]);
+        right = Math.max(right, offset[0]);
+        top = Math.min(top, offset[1]);
+        bottom = Math.max(bottom, offset[1]);
+    }
+
+    if (beyondBox(point, originX + left, originX + right, originY + top, originY + bottom, tolerance)) {
+        return false;
+    }
+
     let prevX = originX + points[0]![0];
     let prevY = originY + points[0]![1];
 
@@ -180,13 +161,7 @@ function nearOffsetPolyline(point: Point, originX: number, originY: number, poin
         const minY = prevY < nextY ? prevY : nextY;
         const maxY = prevY > nextY ? prevY : nextY;
 
-        if (
-            minX - point.x <= tolerance &&
-            point.x - maxX <= tolerance &&
-            minY - point.y <= tolerance &&
-            point.y - maxY <= tolerance &&
-            distanceToSegmentCoords(point.x, point.y, prevX, prevY, nextX, nextY) <= tolerance
-        ) {
+        if (!beyondBox(point, minX, maxX, minY, maxY, tolerance) && distanceToSegmentCoords(point.x, point.y, prevX, prevY, nextX, nextY) <= tolerance) {
             return true;
         }
 
@@ -211,7 +186,7 @@ export function hitsElement(element: DrawingElement, point: Point, tolerance: nu
         const minY = element.h >= 0 ? element.y : element.y + element.h;
         const maxY = element.h >= 0 ? element.y + element.h : element.y;
 
-        if (minX - local.x > reach || local.x - maxX > reach || minY - local.y > reach || local.y - maxY > reach) {
+        if (beyondBox(local, minX, maxX, minY, maxY, reach)) {
             return false;
         }
     }
@@ -262,7 +237,7 @@ export function hitsElement(element: DrawingElement, point: Point, tolerance: nu
             const ny = Math.abs(local.y - cy) / ry;
 
             if (isFilled(element)) {
-                if (nx > 1 || ny > 1) {
+                if (nx > 1 + BOX_SLACK || ny > 1 + BOX_SLACK) {
                     return false;
                 }
 
@@ -270,7 +245,7 @@ export function hitsElement(element: DrawingElement, point: Point, tolerance: nu
             }
 
             const margin = reach / Math.min(rx, ry);
-            const maxDistance = 1 + margin + 1e-9;
+            const maxDistance = (1 + margin) * (1 + BOX_SLACK);
 
             if (nx > maxDistance || ny > maxDistance) {
                 return false;
@@ -281,22 +256,8 @@ export function hitsElement(element: DrawingElement, point: Point, tolerance: nu
             return Math.abs(distance - 1) <= margin;
         }
         case 'line':
-        case 'freehand': {
-            if (element.points.length > 2) {
-                const bounds = pointBoundsOf(element.points);
-
-                if (
-                    element.x + bounds.minX - local.x > reach ||
-                    local.x - (element.x + bounds.maxX) > reach ||
-                    element.y + bounds.minY - local.y > reach ||
-                    local.y - (element.y + bounds.maxY) > reach
-                ) {
-                    return false;
-                }
-            }
-
+        case 'freehand':
             return nearOffsetPolyline(local, element.x, element.y, element.points, reach);
-        }
     }
 }
 

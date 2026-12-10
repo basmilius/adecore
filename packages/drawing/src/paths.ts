@@ -72,24 +72,20 @@ function roundedRectPath(w: number, h: number, radius: number): string {
     return `M ${corner} 0 L ${w - corner} 0 Q ${w} 0 ${w} ${corner} L ${w} ${h - corner} Q ${w} ${h} ${w - corner} ${h} L ${corner} ${h} Q 0 ${h} 0 ${h - corner} L 0 ${corner} Q 0 0 ${corner} 0 Z`;
 }
 
-function round(value: number): number {
-    return Math.round(value * 100) / 100;
-}
-
 function outlineToPath(outline: readonly (readonly number[])[]): string {
     if (outline.length === 0) {
         return '';
     }
 
     const first = outline[0]!;
-    let path = `M ${round(first[0]!)} ${round(first[1]!)}`;
+    let rest = '';
 
     for (let i = 1; i < outline.length; i++) {
         const point = outline[i]!;
-        path += ` L ${round(point[0]!)} ${round(point[1]!)}`;
+        rest += `${i === 1 ? '' : ' '}L ${point[0]} ${point[1]}`;
     }
 
-    return `${path} Z`;
+    return `M ${first[0]} ${first[1]} ${rest} Z`;
 }
 
 function freehandOutline(element: DrawingElement & { kind: 'freehand' }): string {
@@ -123,9 +119,11 @@ function linesToPath(segments: readonly [Point, Point][]): string {
     return segments.map(([from, to]) => `M ${from.x} ${from.y} L ${to.x} ${to.y}`).join(' ');
 }
 
-const pathCache = new WeakMap<DrawingElement, ElementPath[]>();
-
-function computePathsOfElement(element: DrawingElement): ElementPath[] {
+/*
+ * One element as paths in its own frame: the origin is the element's own (x, y), so the painter
+ * translates and turns, and a path can be cached until the element's shape itself changes.
+ */
+export function pathsOfElement(element: DrawingElement): ElementPath[] {
     if (element.kind === 'text') {
         return [];
     }
@@ -195,21 +193,4 @@ function computePathsOfElement(element: DrawingElement): ElementPath[] {
 
     // The head is always solid: a dashed arrow still points at something.
     return heads.length === 0 ? paths : [...paths, { d: linesToPath(heads), role: 'stroke', strokeWidth: element.strokeWidth, dash: null }];
-}
-
-/*
- * One element as paths in its own frame: the origin is the element's own (x, y), so the painter
- * translates and turns, and a path can be cached until the element's shape itself changes.
- */
-export function pathsOfElement(element: DrawingElement): ElementPath[] {
-    const cached = pathCache.get(element);
-
-    if (cached !== undefined) {
-        return cached;
-    }
-
-    const paths = computePathsOfElement(element);
-    pathCache.set(element, paths);
-
-    return paths;
 }

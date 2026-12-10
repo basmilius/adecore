@@ -163,6 +163,11 @@ describe('turning and arrows', () => {
     });
 });
 
+/*
+ * The hit test written out the slow way, with every corner and point as an object and no early way
+ * out. `hitsElement` skips most of that work, and this second copy is what says its shortcuts change
+ * no answer. A change to what counts as a hit is made in both.
+ */
 function referenceDistanceToSegment(point: Point, start: Point, end: Point): number {
     const dx = end.x - start.x;
     const dy = end.y - start.y;
@@ -340,5 +345,42 @@ describe('hit test parity across all element kinds', () => {
                 expect(hitsElement(element, point, 4)).toBe(referenceHitsElement(element, point, 4));
             }
         }
+    });
+
+    test('a point exactly the tolerance away from the end of a line is on it', () => {
+        const element: DrawingElement = {
+            kind: 'line',
+            id: 'edge',
+            x: 10,
+            y: 188,
+            w: 0.001,
+            h: -0.3,
+            ...base,
+            strokeWidth: 4,
+            points: [
+                [-36.98955364525318, -0.02186506928410381],
+                [0.0006916021201759577, 104.80963266454637]
+            ]
+        };
+        const point = { x: 16.000691602120177, y: 292.80963266454637 };
+
+        expect(referenceHitsElement(element, point, 6)).toBe(true);
+        expect(hitsElement(element, point, 6)).toBe(true);
+    });
+
+    test('a line whose end was moved in place is hit at its new end', () => {
+        const points: [number, number][] = [
+            [0, 0],
+            [40, 10],
+            [80, 0]
+        ];
+        const element: DrawingElement = { kind: 'line', id: 'moved', x: 0, y: 0, w: 80, h: 10, ...base, points };
+
+        expect(hitsElement(element, { x: 300, y: 200 }, 4)).toBe(false);
+
+        points[2]![0] = 300;
+        points[2]![1] = 200;
+
+        expect(hitsElement(element, { x: 300, y: 200 }, 4)).toBe(true);
     });
 });

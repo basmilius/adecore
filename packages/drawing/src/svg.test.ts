@@ -93,7 +93,7 @@ describe('paths', () => {
         expect(pathsOfElement(text('t', 'hello', 0, 0))).toEqual([]);
     });
 
-    test('pathsOfElement returns the cached array reference for the same element object', () => {
+    test('an element edited in place gets the paths of its new shape', () => {
         const elements: DrawingElement[] = [
             rect('r'),
             { kind: 'diamond', id: 'd', x: 0, y: 0, w: 80, h: 60, ...base },
@@ -113,44 +113,37 @@ describe('paths', () => {
                     [30, 20]
                 ]
             },
-            note('n', 'sticky'),
-            text('t', 'hello', 0, 0)
+            note('n', 'sticky')
         ];
 
         for (const element of elements) {
-            const first = pathsOfElement(element);
-            const second = pathsOfElement(element);
-            const copy = pathsOfElement({ ...element });
+            const before = pathsOfElement(element);
 
-            expect(second).toBe(first);
-            expect(copy).not.toBe(first);
-            expect(copy).toEqual(first);
+            element.w += 40;
+            element.h += 25;
+
+            if (element.kind === 'line' || element.kind === 'freehand') {
+                const last = element.points.at(-1)!;
+
+                last[0] += 40;
+                last[1] += 25;
+            }
+
+            const after = pathsOfElement(element);
+
+            expect(after).not.toEqual(before);
+            expect(after).toEqual(pathsOfElement(structuredClone(element)));
         }
     });
 
-    test('freehand outlines round coordinates to at most two decimal places', () => {
-        const paths = pathsOfElement({
-            kind: 'freehand',
-            id: 'rounded',
-            x: 0,
-            y: 0,
-            w: 40,
-            h: 25,
-            ...base,
-            points: [
-                [0, 0],
-                [12, 7],
-                [27, 19],
-                [40, 25]
-            ]
-        });
+    test('a caller that changes the paths it got does not change the next answer', () => {
+        const element = rect('r');
+        const first = pathsOfElement(element);
+        const count = first.length;
 
-        const path = paths[0]!.d;
-        const decimals = path.match(/\.\d+/g) ?? [];
+        first.push({ d: 'M 0 0', role: 'stroke', strokeWidth: 1, dash: null });
 
-        expect(path.startsWith('M ')).toBe(true);
-        expect(path.endsWith(' Z')).toBe(true);
-        expect(decimals.every((fraction) => fraction.length <= 3)).toBe(true);
+        expect(pathsOfElement(element)).toHaveLength(count);
     });
 });
 
