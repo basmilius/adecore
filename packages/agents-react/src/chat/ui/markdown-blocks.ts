@@ -74,6 +74,9 @@ const HTML_UNTIL: [RegExp, RegExp][] = [
 
 // A reference or footnote definition may be used anywhere in the text, so a block cannot stand alone.
 const DEFINITION = /^ {0,3}\[[^\]]+\]:/m;
+// A line in the retained prefix that opens a reference label, which a later `]:` in the tail could still close.
+const OPEN_LABEL_LINE = /^ {0,3}\[/m;
+const CLOSES_DEFINITION = /^[^\]]*\]:/;
 // Markdown ends a line at a lone carriage return too, which a split at line feeds would not see.
 const LONE_RETURN = /\r(?!\n|$)/;
 // How much deeper than its opening a closing fence may sit; deeper than that it is a line of code.
@@ -106,12 +109,29 @@ interface MarkdownScan {
     whole: boolean;
 }
 
+function hasOpenLabel(previous: boolean, settled: string): boolean {
+    const lastClose = settled.lastIndexOf(']');
+
+    if (lastClose === -1) {
+        return previous || OPEN_LABEL_LINE.test(settled);
+    }
+
+    const nextLine = settled.indexOf('\n', lastClose);
+
+    if (nextLine === -1) {
+        return false;
+    }
+
+    return OPEN_LABEL_LINE.test(settled.slice(nextLine + 1));
+}
+
 /* The source may be replaced as well as appended; only cuts with a complete, independent context line can survive an append. */
 export function createMarkdownBlockSplitter(): (text: string) => readonly MarkdownBlock[] {
     let previous: string | null = null;
     let offset = 0;
     let retained: MarkdownBlock[] = [];
     let result: MarkdownBlock[] = [];
+    let openLabel = false;
 
     return (text) => {
         if (text === previous) {
@@ -121,14 +141,18 @@ export function createMarkdownBlockSplitter(): (text: string) => readonly Markdo
         if (previous === null || !text.startsWith(previous)) {
             offset = 0;
             retained = [];
+            openLabel = false;
         }
 
-        let scan = scanMarkdownBlocks(text.slice(offset), true);
+        let tail = text.slice(offset);
+        let scan = scanMarkdownBlocks(tail, true);
 
-        // The existing definition guard can match a label that starts before the checkpoint.
-        if (offset > 0 && (scan.whole || DEFINITION.test(text))) {
+        // A label opened before the checkpoint can still close into a definition in the tail.
+        if (offset > 0 && (scan.whole || (openLabel && CLOSES_DEFINITION.test(tail)))) {
             offset = 0;
             retained = [];
+            openLabel = false;
+            tail = text;
             scan = scanMarkdownBlocks(text, true);
         }
 
@@ -137,6 +161,7 @@ export function createMarkdownBlockSplitter(): (text: string) => readonly Markdo
         if (scan.checkpoint !== null) {
             // Retained substrings must not deliberately keep whole earlier reply versions alive.
             const settled = scan.blocks.slice(0, scan.checkpoint.count).map((block) => structuredClone(block));
+            openLabel = hasOpenLabel(openLabel, tail.slice(0, scan.checkpoint.offset));
             retained = [...retained, ...settled];
             offset += scan.checkpoint.offset;
         }

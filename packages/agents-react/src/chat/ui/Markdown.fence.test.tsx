@@ -1,25 +1,25 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { createPage } from '@adecore/editor/testing';
+import * as hastToJsx from 'hast-util-to-jsx-runtime';
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
-import * as reactMarkdown from 'react-markdown';
 import { ChatHostProvider, type ChatHost, type ShellCodeBlockContext } from '../../host/host';
 import type { Referable } from '../../host/references';
 import type { Highlighter } from './highlighter';
 import { splitMarkdownBlocks } from './markdown-blocks';
 import { ReferenceLookupContext } from './reference-lookup';
 
-/* Every block that is parsed goes through react-markdown once, so its calls count the parses a render does. */
+/* Every block that is parsed becomes elements once, so the calls that make them count the parses a render does. */
 let parses = 0;
-const RealMarkdown = reactMarkdown.default;
+const realToJsxRuntime = hastToJsx.toJsxRuntime;
 
-mock.module('react-markdown', () => ({
-    ...reactMarkdown,
-    default: function Markdown(options: Parameters<typeof RealMarkdown>[0]) {
+mock.module('hast-util-to-jsx-runtime', () => ({
+    ...hastToJsx,
+    toJsxRuntime: function toJsxRuntime(...args: Parameters<typeof realToJsxRuntime>) {
         parses++;
 
-        return RealMarkdown(options);
+        return realToJsxRuntime(...args);
     }
 }));
 

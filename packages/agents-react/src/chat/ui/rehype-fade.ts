@@ -1,3 +1,5 @@
+import { CHIP_TAG } from './rehype-chips';
+
 /* Just the part of hast this plugin touches; the package's own types are not a dependency here. */
 interface HastText {
     type: 'text';
@@ -22,8 +24,8 @@ export const FADE_CLASS = 'chat-fade';
 // A reply written out of sight, which appears in one piece rather than a word at a time.
 export const WHOLE_FADE_CLASS = 'chat-fade-whole';
 
-// Code is read as one string by the renderer, so a span inside it would come out as "[object Object]".
-const SKIPPED = new Set(['code', 'pre']);
+// Code is read as one string by the renderer, and chips draw their own content without child fade spans.
+const SKIPPED = new Set(['code', 'pre', CHIP_TAG]);
 
 const WHITESPACE = /^\s+$/;
 

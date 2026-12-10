@@ -20,7 +20,7 @@ import { MermaidBlock } from './MermaidBlock';
 import { NamedChip } from './NamedChip';
 import { ReferenceLookupContext } from './reference-lookup';
 import { ReferenceChip, TokenChip } from './ReferenceChip';
-import { rehypeChips, rehypeNamedReferences, type ChipOptions, type NamedReferenceOptions } from './rehype-chips';
+import { CHIP_TAG, rehypeChips, rehypeNamedReferences, type ChipOptions, type NamedReferenceOptions } from './rehype-chips';
 import { rehypeFadeWords } from './rehype-fade';
 import { remarkHtmlAsText } from './remark-html-as-text';
 
@@ -311,7 +311,7 @@ function replyHeading(level: 1 | 2 | 3 | 4 | 5 | 6) {
 const replyComponents = {
     ...components,
     code: ReplyCode,
-    span: ChipSpan,
+    [CHIP_TAG]: ChipSpan,
     h1: replyHeading(1),
     h2: replyHeading(2),
     h3: replyHeading(3),
@@ -415,7 +415,7 @@ function SkillChip({ name }: { name: string }) {
 
 type ChipSpanProps = ComponentProps<'span'> & ExtraProps & { 'data-chip'?: string; 'data-value'?: string };
 
-/* A span the chip plugins made is a chip; any other, such as a fading word, stays the span it was. */
+/* A chip element the chip plugins emitted, rendered as a styled span chip. */
 function ChipSpan({ children, node: _node, 'data-chip': chip, 'data-value': value, ...rest }: ChipSpanProps) {
     if (chip === undefined || value === undefined) {
         return <span {...rest}>{children}</span>;

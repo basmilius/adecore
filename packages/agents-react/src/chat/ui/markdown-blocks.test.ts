@@ -270,4 +270,41 @@ describe('a streaming markdown splitter', () => {
             expect(split(replacement)).toEqual(splitMarkdownBlocks(replacement));
         }
     });
+
+    test('splits a text edited among its settled blocks as a fresh split does, also when it grew at the end', () => {
+        const base =
+            'Intro paragraph number one is here.\n\nSecond paragraph.\n\nThird paragraph is long enough to pad it.\n\nFourth paragraph is long enough as well.\n\nTail';
+
+        const edits = [
+            base.replace('Second', 'Edited'),
+            base.replace('Second', 'A longer second'),
+            base.replace('Tail', 'Other tail'),
+            `${base.replace('Second', 'Edited')} more`,
+            `${base.replace('Second', 'A longer second')} more`
+        ];
+
+        for (const edited of edits) {
+            const split = createMarkdownBlockSplitter();
+            split(base);
+            expect(split(edited)).toEqual(splitMarkdownBlocks(edited));
+        }
+    });
+
+    test('joins a label opened in a settled block with the definition it closes into later', () => {
+        const split = createMarkdownBlockSplitter();
+        const open = '[note\n\nFirst settled paragraph.\n\nSecond settled paragraph.\n\nTail line\n';
+        expect(split(open)).toEqual(splitMarkdownBlocks(open));
+        const closed = `${open}end]: https://example.com`;
+        expect(split(closed)).toEqual(splitMarkdownBlocks(closed));
+        expect(split(closed)).toHaveLength(1);
+    });
+
+    test('keeps its settled blocks when a later `]:` closes no label', () => {
+        const split = createMarkdownBlockSplitter();
+        const linked = '[link](https://example.com)\n\nSecond paragraph.\n\nTail line\n';
+        expect(split(linked)).toEqual(splitMarkdownBlocks(linked));
+        const harmless = `${linked}not-a-def]: x`;
+        expect(split(harmless)).toEqual(splitMarkdownBlocks(harmless));
+        expect(split(harmless).length).toBeGreaterThan(1);
+    });
 });
