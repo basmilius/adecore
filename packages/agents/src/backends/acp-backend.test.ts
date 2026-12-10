@@ -9,7 +9,7 @@ import { fakeAcpCapture, recordedCapture } from '../testing/fake-acp-capture.ts'
 import { fakeAcpWith, type FakeAcpOptions } from '../testing/fake-acp.ts';
 import { inProcess, type FakeCli } from '../testing/fake-cli.ts';
 import { ManualClock } from '../testing/manual-clock.ts';
-import { createAcpBackend, STOP_DEADLINE_MS, type AcpAgentSpec, type AcpUsageReport } from './acp-backend.ts';
+import { ACP_PROMPT_LIMITS, createAcpBackend, STOP_DEADLINE_MS, type AcpAgentSpec, type AcpUsageReport } from './acp-backend.ts';
 import type { AcpSessionInfo } from './acp-protocol.ts';
 import type { BackendEvent, BackendLaunch, ChatBackend, TurnInput } from './backend.ts';
 
@@ -573,6 +573,56 @@ test('an image goes along as an image block, and one that cannot be read refuses
 
     await fake.backend.dispose();
     rmSync(folder, { recursive: true, force: true });
+});
+
+test('a PDF goes along whole where the agent takes embedded context, and any other file as a link', async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'acp-files-'));
+    const file = (name: string, mime: string, bytes: Buffer): ChatAttachment => {
+        const path = join(folder, name);
+        writeFileSync(path, bytes);
+
+        return { id: name, name, mime, path, size: bytes.length };
+    };
+
+    const pdf = file('spec.pdf', 'application/pdf', Buffer.from('%PDF-1.7'));
+    const sheet = file('data.xlsx', 'application/vnd.ms-excel', Buffer.from([1, 2, 3]));
+    const large = { ...file('large.pdf', 'application/pdf', Buffer.from('%PDF')), size: ACP_PROMPT_LIMITS.pdf + 1 };
+
+    const prompted = async (embeddedContext: boolean): Promise<Array<Record<string, unknown>>> => {
+        const fake = run({ embeddedContext });
+        await fake.backend.start();
+        fake.backend.sendTurn({ ...turn('read these'), attachments: [pdf, sheet, large] });
+        await fake.next('turn.done');
+        await fake.backend.dispose();
+
+        return fake.sent.find((frame) => frame.method === 'session/prompt')?.params?.prompt as Array<Record<string, unknown>>;
+    };
+
+    const link = (attachment: ChatAttachment) => ({
+        type: 'resource_link',
+        uri: pathToFileURL(attachment.path).href,
+        name: attachment.name,
+        size: attachment.size,
+        mimeType: attachment.mime
+    });
+
+    try {
+        const embedded = await prompted(true);
+
+        expect(embedded.slice(1)).toEqual([
+            {
+                type: 'resource',
+                resource: { uri: pathToFileURL(pdf.path).href, mimeType: 'application/pdf', blob: Buffer.from('%PDF-1.7').toString('base64') }
+            },
+            link(sheet),
+            link(large)
+        ]);
+        // Only what the agent has to open itself is also named by its path.
+        expect(embedded[0]?.text).toBe(`read these\n\nAttached files:\n- ${sheet.path} (data.xlsx)\n- ${large.path} (large.pdf)`);
+        expect((await prompted(false)).slice(1)).toEqual([link(pdf), link(sheet), link(large)]);
+    } finally {
+        rmSync(folder, { recursive: true, force: true });
+    }
 });
 
 test('a crash during a turn is the exit, not a second turn end', async () => {

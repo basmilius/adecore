@@ -206,9 +206,22 @@ function opensWake(event: BackendEvent): boolean {
     }
 }
 
-// What a prompt carries of mentioned files; a larger file stays a path the agent opens with its own tools.
-const MAX_EMBEDDED_FILE_BYTES = 256 * 1024;
-const MAX_EMBEDDED_BYTES = 1024 * 1024;
+/* What a prompt carries of files, in bytes. A file over its limit stays a path or a link the agent opens with its own tools. */
+export const ACP_PROMPT_LIMITS = {
+    // The text of one mentioned file, and of every mentioned file of a prompt together.
+    mentionedFile: 256 * 1024,
+    mentionedTotal: 1024 * 1024,
+    // An attached PDF as it is, before base64 makes it a third larger on the agent's stdin.
+    pdf: 8 * 1024 * 1024
+} as const;
+
+const PDF_MIME = 'application/pdf';
+
+function isPdf(attachment: ChatAttachment): boolean {
+    const type = attachment.mime.split(';')[0]!.trim().toLowerCase();
+
+    return type === PDF_MIME || (type === '' && attachment.name.toLowerCase().endsWith('.pdf'));
+}
 
 function nameOf(client: AcpClientInfo): string {
     return client.title ?? client.name;
@@ -699,23 +712,46 @@ class AcpBackend implements ChatBackend {
         }
     }
 
-    private promptBlocks(input: TurnInput): unknown[] {
-        const sendsImages = this.capabilities?.images === true;
-        const images = sendsImages ? input.attachments.filter((attachment) => attachmentImageMime(attachment) !== null) : [];
+    /*
+     * An attachment as the block the agent takes it in: a picture as an image, a PDF whole as a `resource`, and any other
+     * file as a `resource_link`, which every agent has to take. Only what goes as a link is also named by its path.
+     */
+    private attachmentBlock(attachment: ChatAttachment): { block: unknown; linked: boolean } {
+        const imageMime = this.capabilities?.images === true ? attachmentImageMime(attachment) : null;
 
-        const blocks = images.map((attachment) => {
-            let data: string;
-
+        if (imageMime !== null) {
             try {
-                data = readFileSync(attachment.path).toString('base64');
+                return { block: { type: 'image', mimeType: imageMime, data: readFileSync(attachment.path).toString('base64') }, linked: false };
             } catch {
                 throw new Error(`Could not read attached image "${attachment.name}". Attach it again and retry.`);
             }
+        }
 
-            return { type: 'image', mimeType: attachmentImageMime(attachment), data };
-        });
+        const uri = pathToFileURL(attachment.path).href;
 
-        const named: ChatAttachment[] = input.attachments.filter((attachment) => !images.includes(attachment));
+        if (this.capabilities?.embeddedContext === true && isPdf(attachment) && attachment.size <= ACP_PROMPT_LIMITS.pdf) {
+            try {
+                return {
+                    block: { type: 'resource', resource: { uri, mimeType: PDF_MIME, blob: readFileSync(attachment.path).toString('base64') } },
+                    linked: false
+                };
+            } catch {
+                // A PDF that cannot be read goes as the link it would have been over the limit.
+            }
+        }
+
+        const mimeType = attachment.mime.split(';')[0]!.trim();
+
+        return {
+            block: { type: 'resource_link', uri, name: attachment.name, size: attachment.size, ...(mimeType === '' ? {} : { mimeType }) },
+            linked: true
+        };
+    }
+
+    private promptBlocks(input: TurnInput): unknown[] {
+        const attached = input.attachments.map((attachment) => ({ attachment, ...this.attachmentBlock(attachment) }));
+        const blocks = attached.map((entry) => entry.block);
+        const named: ChatAttachment[] = attached.filter((entry) => entry.linked).map((entry) => entry.attachment);
         const parts = [this.contextPending, input.preamble, input.text, attachmentNote(named)].filter((part): part is string => part !== null && part !== '');
         this.contextPending = null;
         const text = parts.join('\n\n');
@@ -744,7 +780,7 @@ class AcpBackend implements ChatBackend {
 
         const folders = [this.launch.cwd, ...(this.launch.folders ?? [])].flatMap((folder) => real(folder) ?? []);
         const blocks: unknown[] = [];
-        let budget = MAX_EMBEDDED_BYTES;
+        let budget: number = ACP_PROMPT_LIMITS.mentionedTotal;
 
         for (const mention of new Set(mentions)) {
             const path = real(resolve(this.launch.cwd, mention));
@@ -758,7 +794,7 @@ class AcpBackend implements ChatBackend {
             try {
                 const stat = statSync(path);
 
-                if (!stat.isFile() || stat.size > MAX_EMBEDDED_FILE_BYTES || stat.size > budget) {
+                if (!stat.isFile() || stat.size > ACP_PROMPT_LIMITS.mentionedFile || stat.size > budget) {
                     continue;
                 }
 

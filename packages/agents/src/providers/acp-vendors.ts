@@ -477,6 +477,9 @@ const ANTIGRAVITY_SPEC: VendorSpec = {
     loginHint: 'Run `agy acp --login` in a terminal on this machine, then send your message again.',
     capabilities: { terminal: true, hooks: true, steer: true },
     steer: 'prompt',
+    // agy names a session once, two seconds into its first turn, and a host's own title would cost an `agy -p` that
+    // stays in the account's conversation list.
+    adoptTitles: true,
     repliesEndOnUsage: true,
     cancelsIdle: true,
     silentPrompts: true,

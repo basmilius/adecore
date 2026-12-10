@@ -354,6 +354,16 @@ test('a subagent agy starts is an ordinary tool row that completes once it is sp
     await run.backend.dispose();
 });
 
+test('the name agy gives its session is the title of the chat', async () => {
+    const frames = agySubagent.frames as AcpTimedFrame[];
+    const run = replay(frames, { ...AGY_TOOLS, adoptTitles: true }, { runtimeMode: 'full-access' }, AGY_HANDSHAKE);
+    await run.backend.start();
+    run.backend.sendTurn(turn('subagent'));
+    await run.player.playTo(at(frames, isPromptAnswer));
+    expect(run.events.filter((event) => event.type === 'title')).toEqual([{ type: 'title', title: 'Invoke Subagent Tool Usage' }]);
+    await run.backend.dispose();
+});
+
 test('a message steered into a running agy prompt goes as a second session/prompt, and both prompts stay one turn whose usage adds up', async () => {
     const frames = agySteer.frames as AcpTimedFrame[];
     const prompts = frames.filter((entry) => entry.frame.method === 'session/prompt');
