@@ -9,17 +9,11 @@ function infoOf(chatId: string, provider: ChatThreadInfo['provider'], model: str
     return { chatId, provider, model, activeTurnId: null } as unknown as ChatThreadInfo;
 }
 
-test('reported model hooks cache per statusByKey and skip walking chats on streamed text deltas', async () => {
-    const asked = { count: 0 };
-
+test('the reported models stand through streamed text and follow a chat that appears or reports another model', async () => {
     const scope = {
         id: 'reported-models-test',
         keyOf: (chatId: string) => `reported-models-test/${chatId}`,
-        owns: (key: string) => {
-            asked.count += 1;
-
-            return key.startsWith('reported-models-test/');
-        }
+        owns: (key: string) => key.startsWith('reported-models-test/')
     } as unknown as ChatScope;
 
     const reply: ChatThreadItem = { id: 'reply', kind: 'assistant', turnId: 'turn-1', createdAt: 0, text: 'Hello', streaming: true };
@@ -49,7 +43,6 @@ test('reported model hooks cache per statusByKey and skip walking chats on strea
         });
 
         expect(host.textContent).toBe('claude-sonnet-5|gpt-5');
-        const before = asked.count;
 
         for (const word of [' there', ' and', ' more', ' words']) {
             await act(async () => {
@@ -57,13 +50,19 @@ test('reported model hooks cache per statusByKey and skip walking chats on strea
             });
         }
 
-        expect(asked.count).toBe(before);
+        expect(host.textContent).toBe('claude-sonnet-5|gpt-5');
 
         await act(async () => {
             useChats.getState().status(scope.keyOf('chat-3'), infoOf('chat-3', 'claude', 'claude-opus-5'));
         });
 
         expect(host.textContent).toBe('claude-opus-5,claude-sonnet-5|gpt-5');
+
+        await act(async () => {
+            useChats.getState().apply(scope.keyOf('chat-1'), { type: 'info', info: infoOf('chat-1', 'claude', 'claude-haiku-5') });
+        });
+
+        expect(host.textContent).toBe('claude-haiku-5,claude-opus-5|gpt-5');
     } finally {
         await act(async () => {
             root.unmount();

@@ -3,7 +3,7 @@ import { Icon, ScrollArea, useNow } from '@adecore/ui';
 import { formatElapsedShort } from '@adecore/ui/format';
 import clsx from 'clsx';
 import { Bot, ChevronDown } from 'lucide-react';
-import { useLayoutEffect, useRef, useState, type ComponentProps } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ChatThreadItem } from '../../../chat-sink';
 import { type SubagentTask } from '../../../host/host';
@@ -23,8 +23,6 @@ import { RunningFor, ToggleLine, WorkLiveRow, WorkRow } from './WorkRows';
 
 // The work of a long-running agent scrolls inside its row instead of pushing the thread away.
 const CHILDREN_MAX_PX = 320;
-// Passing a rehypePlugins array opts out of the global parsed-markdown LRU while text is still growing.
-const STREAMING_REHYPE_PLUGINS: NonNullable<ComponentProps<typeof Markdown>['rehypePlugins']> = [];
 
 /*
  * One step a sub-agent took, inside its parent's row. The thread's own `Row` draws the same kinds,
@@ -52,7 +50,7 @@ function ChildText({ chatId, item: derived }: { chatId: string; item: ChatAssist
 
     return (
         <div className="-mx-1 px-1 pb-2 text-xs text-text-muted select-text">
-            <Markdown text={item.text} rehypePlugins={item.streaming ? STREAMING_REHYPE_PLUGINS : undefined} />
+            <Markdown text={item.text} growing={item.streaming} />
         </div>
     );
 }

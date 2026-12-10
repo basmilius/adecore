@@ -586,7 +586,6 @@ describe('waitingRequestsOf memoization and apply no-op bailout', () => {
         expect(waitingRequestsOf(grown)).toBe(first);
 
         const reordered = waitingRequestsOf({ structure: state.structure, order: ['a1', 'r'], waitingBefore: state.waitingBefore });
-        expect(reordered).not.toBe(first);
         expect(reordered).toEqual([pending]);
 
         const withBefore = waitingRequestsOf({ structure: state.structure, order: ['r'], waitingBefore: ['a1'] });

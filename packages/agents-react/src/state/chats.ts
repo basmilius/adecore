@@ -182,14 +182,19 @@ export function prependPage(state: ChatState, cursor: string, page: Tolerant<Cha
 interface WaitingCacheEntry {
     order: ChatState['order'];
     waitingBefore: ChatState['waitingBefore'];
-    requests: Array<ChatApprovalItem | ChatQuestionItem>;
+    requests: ReadonlyArray<ChatApprovalItem | ChatQuestionItem>;
 }
 
 const waitingCache = new WeakMap<ChatState['structure'], WaitingCacheEntry>();
-const EMPTY_WAITING: Array<ChatApprovalItem | ChatQuestionItem> = [];
+const EMPTY_WAITING: ReadonlyArray<ChatApprovalItem | ChatQuestionItem> = [];
 
-/* The requests that still wait, oldest first: those from before the page this client holds, then the thread's own. */
-export function waitingRequestsOf(chat: Pick<ChatState, 'structure' | 'order' | 'waitingBefore'> | undefined): Array<ChatApprovalItem | ChatQuestionItem> {
+/*
+ * The requests that still wait, oldest first: those from before the page this client holds, then the
+ * thread's own. Every caller of one thread gets the same array until its requests change.
+ */
+export function waitingRequestsOf(
+    chat: Pick<ChatState, 'structure' | 'order' | 'waitingBefore'> | undefined
+): ReadonlyArray<ChatApprovalItem | ChatQuestionItem> {
     if (chat === undefined) {
         return EMPTY_WAITING;
     }

@@ -1,9 +1,9 @@
-import { afterEach, describe, expect, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { ChatAssistantItem } from '@adecore/agent-contracts';
 import { compileUi } from '@adecore/intelligent-ui';
 import { act, Profiler } from 'react';
 import { createRoot } from 'react-dom/client';
-import type { ChatThreadInfo } from '../../../chat-sink';
+import type { ChatThreadEvent, ChatThreadInfo } from '../../../chat-sink';
 import { ChatHostProvider, type ChatHost } from '../../../host/host';
 import { ChatScopeContext, type ChatScope } from '../../../scope';
 import { useChats } from '../../../state/chats';
@@ -33,286 +33,183 @@ const info: ChatThreadInfo = {
     createdAt: 0
 };
 
+const KEY = scope.keyOf('chat');
+const frames = new Map<number, FrameRequestCallback>();
+const realRequest = globalThis.requestAnimationFrame;
+const realCancel = globalThis.cancelAnimationFrame;
+let nextFrame = 1;
+let unmount: (() => Promise<void>) | undefined;
+
 function assistantItem(text: string, streaming: boolean): ChatAssistantItem {
     return { id: 'reply', kind: 'assistant', turnId: 'turn-1', createdAt: 0, text, streaming };
 }
 
-afterEach(() => {
+// Frames run only when a test steps them, so no test waits on the screen's clock.
+beforeEach(() => {
+    globalThis.requestAnimationFrame = (callback) => {
+        frames.set(nextFrame, callback);
+
+        return nextFrame++;
+    };
+
+    globalThis.cancelAnimationFrame = (id) => {
+        frames.delete(id);
+    };
+});
+
+afterEach(async () => {
+    await unmount?.();
+    unmount = undefined;
+    frames.clear();
+    globalThis.requestAnimationFrame = realRequest;
+    globalThis.cancelAnimationFrame = realCancel;
     useChats.getState().forgetWhere((key) => key.startsWith('assistant-stream-test/'));
 });
 
-function installControlledRaf() {
-    const callbacks = new Map<number, FrameRequestCallback>();
-    let nextId = 1;
-    const originalRequest = globalThis.requestAnimationFrame;
-    const originalCancel = globalThis.cancelAnimationFrame;
+async function stepFrame(now: number): Promise<void> {
+    const batch = [...frames.values()];
+    frames.clear();
 
-    globalThis.requestAnimationFrame = (callback: FrameRequestCallback): number => {
-        const id = nextId++;
-        callbacks.set(id, callback);
-
-        return id;
-    };
-
-    globalThis.cancelAnimationFrame = (id: number): void => {
-        callbacks.delete(id);
-    };
-
-    return {
-        step(now: number): void {
-            const batch = [...callbacks.entries()];
-            callbacks.clear();
-
-            for (const [, callback] of batch) {
-                callback(now);
-            }
-        },
-        restore(): void {
-            globalThis.requestAnimationFrame = originalRequest;
-            globalThis.cancelAnimationFrame = originalCancel;
+    await act(async () => {
+        for (const callback of batch) {
+            callback(now);
         }
-    };
+    });
 }
 
-describe('AssistantRow streaming modes', () => {
-    test('words mode does not re-render on store text deltas and reveals text on rAF ticks until settled', async () => {
-        const raf = installControlledRaf();
-        const initial = assistantItem('Hello ', true);
-        useChats.getState().reset(scope.keyOf('chat'), info, [initial]);
+async function apply(event: ChatThreadEvent): Promise<void> {
+    await act(async () => {
+        useChats.getState().apply(KEY, event);
+    });
+}
 
-        let renders = 0;
-        const host: Partial<ChatHost> = { useStreaming: () => 'words' };
-        const container = document.createElement('div');
-        document.body.append(container);
-        const root = createRoot(container);
+async function mountReply(mode: ReturnType<NonNullable<ChatHost['useStreaming']>>, initial: ChatAssistantItem) {
+    useChats.getState().reset(KEY, info, [initial]);
+    const host: Partial<ChatHost> = { useStreaming: () => mode };
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    const drawn = { count: 0 };
 
-        try {
-            await act(async () => {
-                root.render(
-                    <ChatHostProvider host={host}>
-                        <ChatScopeContext.Provider value={scope}>
-                            <Profiler
-                                id="assistant-words"
-                                onRender={() => {
-                                    renders += 1;
-                                }}
-                            >
-                                <AssistantRow chatId="chat" item={initial} />
-                            </Profiler>
-                        </ChatScopeContext.Provider>
-                    </ChatHostProvider>
-                );
-            });
+    unmount = async () => {
+        await act(async () => {
+            root.unmount();
+        });
 
-            expect(container.textContent).toContain('Hello');
-            const afterMount = renders;
+        container.remove();
+    };
 
-            for (const chunk of ['world ', 'from ', 'streaming ', 'text.']) {
-                await act(async () => {
-                    useChats.getState().apply(scope.keyOf('chat'), { type: 'delta', itemId: 'reply', text: chunk });
-                });
-            }
-
-            // Store text deltas update the reveal ref without triggering store-driven renders.
-            expect(renders).toBe(afterMount);
-
-            // Stepping rAF reveals words from the live store text.
-            await act(async () => {
-                raf.step(0);
-                raf.step(100);
-                raf.step(200);
-                raf.step(300);
-                raf.step(400);
-                raf.step(500);
-            });
-
-            expect(container.textContent).toContain('world');
-            expect(container.textContent).toContain('streaming');
-
-            // A rAF tick where the reveal boundary does not move triggers no re-render.
-            const beforeIdleTick = renders;
-
-            await act(async () => {
-                raf.step(505);
-            });
-
-            expect(renders).toBe(beforeIdleTick);
-
-            // Final item wakes AssistantRow, closes the tail, and settles after the fade.
-            const finalText = 'Hello world from streaming text.';
-
-            await act(async () => {
-                useChats.getState().apply(scope.keyOf('chat'), { type: 'item', item: assistantItem(finalText, false) });
-            });
-
-            await act(async () => {
-                raf.step(600);
-                raf.step(700);
-                raf.step(1200);
-            });
-
-            expect(container.textContent).toContain(finalText);
-        } finally {
-            await act(async () => {
-                root.unmount();
-            });
-
-            container.remove();
-            raf.restore();
-        }
+    await act(async () => {
+        root.render(
+            <ChatHostProvider host={host}>
+                <ChatScopeContext.Provider value={scope}>
+                    <Profiler
+                        id="reply"
+                        onRender={() => {
+                            drawn.count += 1;
+                        }}
+                    >
+                        <AssistantRow chatId="chat" item={initial} />
+                    </Profiler>
+                </ChatScopeContext.Provider>
+            </ChatHostProvider>
+        );
     });
 
-    test('words mode wakes immediately when UI blocks arrive mid-stream', async () => {
-        const raf = installControlledRaf();
+    return { container, drawn };
+}
+
+describe('a reply that is being written', () => {
+    test('a word at a time, draws at most once for each delta and its frame, and ends as the whole reply', async () => {
+        const { container, drawn } = await mountReply('words', assistantItem('Hello ', true));
+        const words = Array.from({ length: 20 }, (_, index) => `word${index} `);
+        const mounted = drawn.count;
+        let now = 0;
+
+        expect(container.textContent).toContain('Hello');
+
+        for (const word of words) {
+            await apply({ type: 'delta', itemId: 'reply', text: word });
+            now += 100;
+            await stepFrame(now);
+        }
+
+        // Before, the delta drew the row and the frame drew it again.
+        expect(drawn.count - mounted).toBeLessThanOrEqual(words.length);
+        expect(container.textContent).toContain('word10');
+
+        const whole = `Hello ${words.join('')}and done.`;
+        await apply({ type: 'item', item: assistantItem(whole, false) });
+
+        for (let frame = 0; frame < 20; frame++) {
+            now += 100;
+            await stepFrame(now);
+        }
+
+        expect(container.textContent).toContain(whole);
+        expect(frames.size).toBe(0);
+    });
+
+    test('a word at a time, shows a text that came in as another one before any frame ran', async () => {
+        const { container } = await mountReply('words', assistantItem('alpha beta gamma delta ', true));
+
+        expect(container.textContent).toContain('alpha beta gamma delta');
+
+        await apply({ type: 'item', item: assistantItem('ONE TWO ', true) });
+
+        expect(container.textContent).toContain('ONE TWO');
+        expect(container.textContent).not.toContain('alpha');
+
+        await apply({ type: 'item', item: assistantItem('ONE two', true) });
+
+        expect(container.textContent).toContain('ONE two');
+        expect(container.textContent).not.toContain('TWO');
+    });
+
+    test('a word at a time, shows the UI blocks that arrive while it streams', async () => {
         const text = '```ui\n<Summary>Ready</Summary>\n```';
-        const initial = assistantItem('```ui\n', true);
-        useChats.getState().reset(scope.keyOf('chat'), info, [initial]);
-
-        const host: Partial<ChatHost> = { useStreaming: () => 'words' };
-        const container = document.createElement('div');
-        document.body.append(container);
-        const root = createRoot(container);
-
-        try {
-            await act(async () => {
-                root.render(
-                    <ChatHostProvider host={host}>
-                        <ChatScopeContext.Provider value={scope}>
-                            <AssistantRow chatId="chat" item={initial} />
-                        </ChatScopeContext.Provider>
-                    </ChatHostProvider>
-                );
-            });
-
-            const ui = compileUi(text, { id: 'reply' });
-
-            await act(async () => {
-                useChats.getState().apply(scope.keyOf('chat'), { type: 'delta', itemId: 'reply', text: '<Summary>Ready</Summary>\n```' });
-                useChats.getState().apply(scope.keyOf('chat'), { type: 'delta', itemId: 'reply', text: '', textLength: text.length, ui });
-            });
-
-            expect(container.textContent).toContain('Ready');
-        } finally {
-            await act(async () => {
-                root.unmount();
-            });
-
-            container.remove();
-            raf.restore();
-        }
-    });
-
-    test('whole mode does not re-render on streaming text deltas and shows the reply once settled', async () => {
-        const initial = assistantItem('Start', true);
-        useChats.getState().reset(scope.keyOf('chat'), info, [initial]);
-
-        let renders = 0;
-        const host: Partial<ChatHost> = { useStreaming: () => 'whole' };
-        const container = document.createElement('div');
-        document.body.append(container);
-        const root = createRoot(container);
-
-        try {
-            await act(async () => {
-                root.render(
-                    <ChatHostProvider host={host}>
-                        <ChatScopeContext.Provider value={scope}>
-                            <Profiler
-                                id="assistant-whole"
-                                onRender={() => {
-                                    renders += 1;
-                                }}
-                            >
-                                <AssistantRow chatId="chat" item={initial} />
-                            </Profiler>
-                        </ChatScopeContext.Provider>
-                    </ChatHostProvider>
-                );
-            });
-
-            expect(container.textContent).not.toContain('Start');
-            const afterMount = renders;
-
-            for (let i = 0; i < 10; i++) {
-                await act(async () => {
-                    useChats.getState().apply(scope.keyOf('chat'), { type: 'delta', itemId: 'reply', text: ` token${i}` });
-                });
-            }
-
-            expect(renders).toBe(afterMount);
-
-            await act(async () => {
-                useChats.getState().apply(scope.keyOf('chat'), { type: 'item', item: assistantItem('Complete answer.', false) });
-            });
-
-            expect(renders).toBe(afterMount + 1);
-            expect(container.textContent).toContain('Complete answer.');
-        } finally {
-            await act(async () => {
-                root.unmount();
-            });
-
-            container.remove();
-        }
-    });
-
-    test('blocks mode uses an incremental splitter without rescanning settled prefix lines on tail deltas', async () => {
-        const prefix = 'BLOCKS_PREFIX_MARKER paragraph.\n\n' + Array.from({ length: 25 }, (_, index) => `Settled block ${index}.\n\n`).join('');
-        const initial = assistantItem(prefix + 'Tail line\nword', true);
-        useChats.getState().reset(scope.keyOf('chat'), info, [initial]);
-
-        const host: Partial<ChatHost> = { useStreaming: () => 'blocks' };
-        const container = document.createElement('div');
-        document.body.append(container);
-        const root = createRoot(container);
+        const { container } = await mountReply('words', assistantItem('```ui\n', true));
+        const ui = compileUi(text, { id: 'reply' });
 
         await act(async () => {
-            root.render(
-                <ChatHostProvider host={host}>
-                    <ChatScopeContext.Provider value={scope}>
-                        <AssistantRow chatId="chat" item={initial} />
-                    </ChatScopeContext.Provider>
-                </ChatHostProvider>
-            );
+            useChats.getState().apply(KEY, { type: 'delta', itemId: 'reply', text: '<Summary>Ready</Summary>\n```' });
+            useChats.getState().apply(KEY, { type: 'delta', itemId: 'reply', text: '', textLength: text.length, ui });
         });
 
-        const original = String.prototype.split;
-        let scanned = 0;
+        expect(container.textContent).toContain('Ready');
+    });
 
-        const split = spyOn(String.prototype, 'split').mockImplementation(function (this: string, separator: unknown, limit?: number): string[] {
-            const source = String(this);
+    test('whole, draws nothing while it streams and shows the reply once it is done', async () => {
+        const { container, drawn } = await mountReply('whole', assistantItem('Start', true));
+        const mounted = drawn.count;
 
-            if (separator === '\n' && source.startsWith('BLOCKS_PREFIX_MARKER')) {
-                scanned += source.length;
-            }
+        expect(container.textContent).not.toContain('Start');
 
-            return Reflect.apply(original, this, [separator, limit]) as string[];
-        });
-
-        try {
-            for (const word of [' one', ' two', ' three']) {
-                await act(async () => {
-                    useChats.getState().apply(scope.keyOf('chat'), { type: 'delta', itemId: 'reply', text: word });
-                });
-            }
-
-            expect(container.textContent).toContain('BLOCKS_PREFIX_MARKER paragraph.');
-            expect(container.textContent).not.toContain('word one two three');
-            expect(scanned).toBe(0);
-
-            await act(async () => {
-                useChats.getState().apply(scope.keyOf('chat'), { type: 'delta', itemId: 'reply', text: '\n\nNext paragraph' });
-            });
-
-            expect(container.textContent).toContain('word one two three');
-        } finally {
-            split.mockRestore();
-
-            await act(async () => {
-                root.unmount();
-            });
-
-            container.remove();
+        for (let index = 0; index < 10; index++) {
+            await apply({ type: 'delta', itemId: 'reply', text: ` token${index}` });
         }
+
+        expect(drawn.count - mounted).toBe(0);
+
+        await apply({ type: 'item', item: assistantItem('Complete answer.', false) });
+
+        expect(container.textContent).toContain('Complete answer.');
+    });
+
+    test('a block at a time, holds the paragraph being written back until the next one starts', async () => {
+        const { container } = await mountReply('blocks', assistantItem('First paragraph.\n\nSecond paragraph.\n\nTail line\nword', true));
+
+        for (const word of [' one', ' two', ' three']) {
+            await apply({ type: 'delta', itemId: 'reply', text: word });
+        }
+
+        expect(container.textContent).toContain('First paragraph.');
+        expect(container.textContent).toContain('Second paragraph.');
+        expect(container.textContent).not.toContain('Tail line');
+
+        await apply({ type: 'delta', itemId: 'reply', text: '\n\nNext paragraph' });
+
+        expect(container.textContent).toContain('word one two three');
+        expect(container.textContent).not.toContain('Next paragraph');
     });
 });

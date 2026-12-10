@@ -1,4 +1,4 @@
-import { describe, expect, spyOn, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import type { ChatAssistantItem, ChatSubagentItem, ChatToolItem } from '@adecore/agent-contracts';
 import { parseHTML } from 'linkedom';
 import { createElement } from 'react';
@@ -6,7 +6,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import type { ChatThreadItem } from '../../../chat-sink';
 import { ChatHostProvider } from '../../../host/host';
 import { ChatScopeContext, type ChatScope } from '../../../scope';
-import * as markdownCache from '../markdown-cache';
+import { forgetParsedMarkdown, parseMarkdown } from '../markdown-cache';
 import { SubagentRow } from './SubagentRow';
 
 const scope: ChatScope = {
@@ -65,36 +65,31 @@ describe('SubagentRow', () => {
         expect(render([], true).documentElement.textContent).toContain('Nothing to show yet.');
     });
 
-    test('renders streaming child text uncached so intermediate prefixes do not thrash the markdown cache, and caches once settled', () => {
-        markdownCache.forgetParsedMarkdown();
-        const variants: Array<string | null> = [];
-        const original = markdownCache.parseMarkdown;
-
-        const parseSpy = spyOn(markdownCache, 'parseMarkdown').mockImplementation((variant, options) => {
-            variants.push(variant);
-
-            return original(variant, options);
+    test('a text its agent is still writing pushes no finished reply out of the parsed texts, where a finished one of that size does', () => {
+        const childText = (streaming: boolean): ChatAssistantItem => ({
+            id: 'child-reply',
+            kind: 'assistant',
+            createdAt: 1,
+            turnId: 't1',
+            // More than the cache holds, so keeping it would cost every older text its place.
+            text: 'a'.repeat(600_000),
+            streaming,
+            parentToolUseId: 'agent-call'
         });
 
+        const finished = { children: 'A finished reply.' };
+        forgetParsedMarkdown();
+
         try {
-            const streamingChild = (text: string, streaming: boolean): ChatAssistantItem => ({
-                id: 'child-reply',
-                kind: 'assistant',
-                createdAt: 1,
-                turnId: 't1',
-                text,
-                streaming,
-                parentToolUseId: 'agent-call'
-            });
+            const parsed = parseMarkdown('finished-reply', finished);
 
-            render([streamingChild('Chunk 1', true)], false);
-            render([streamingChild('Chunk 1 and chunk 2', true)], false);
-            render([streamingChild('Chunk 1 and chunk 2 done.', false)], false);
+            render([childText(true)], false);
+            expect(parseMarkdown('finished-reply', finished)).toBe(parsed);
 
-            expect(variants).toEqual([null, null, 'markdown\u0003false\u0003true']);
+            render([childText(false)], false);
+            expect(parseMarkdown('finished-reply', finished)).not.toBe(parsed);
         } finally {
-            parseSpy.mockRestore();
-            markdownCache.forgetParsedMarkdown();
+            forgetParsedMarkdown();
         }
     });
 });

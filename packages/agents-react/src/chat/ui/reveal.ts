@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
 import { useChats, type ChatsById } from '../../state/chats';
-import { createMarkdownBlockSplitter, type MarkdownBlock } from './markdown-blocks';
 
 /* How long a word takes to fade in. `.chat-fade` in styles.css carries the same number. */
 const REVEAL_FADE_MS = 300;
@@ -110,6 +109,17 @@ export function useRevealedText(text: string, streaming: boolean, chatKey?: stri
     });
 
     const [displayed, setDisplayed] = useState(initial.displayed);
+    const [given, setGiven] = useState(text);
+
+    // A frame only draws what grew, so a text replaced by another one would stand on screen until the next frame ran.
+    if (text !== given) {
+        setGiven(text);
+
+        if (active && !text.startsWith(displayed)) {
+            setDisplayed(text.slice(0, displayed.length));
+        }
+    }
+
     const latest = useRef({ text: initial.raw, streaming });
     const position = useRef(initial.raw.length);
     const shownRef = useRef(initial.shown);
@@ -194,66 +204,4 @@ export function useRevealedText(text: string, streaming: boolean, chatKey?: stri
     }
 
     return { text: displayed, active: true };
-}
-
-const BLANK_LINE = /^[ \t]*$/;
-const HEADING_LINE = /^ {0,3}#{1,6}(?:[ \t]|$)/;
-const BOLD_TITLE_LINE = /^ {0,3}\*\*(?:[^*]|\*(?!\*))+\*\*:?[ \t]*$/;
-
-function settledPrefixEnd(text: string, limit: number): number {
-    let cut = limit;
-    let lineEnd = limit;
-
-    while (lineEnd >= 0) {
-        const prevNewline = lineEnd === 0 ? -1 : text.lastIndexOf('\n', lineEnd - 1);
-        const lineStart = prevNewline + 1;
-        const line = text.slice(lineStart, lineEnd);
-
-        if (!BLANK_LINE.test(line)) {
-            let title = HEADING_LINE.test(line);
-
-            if (!title && BOLD_TITLE_LINE.test(line)) {
-                if (lineStart === 0) {
-                    title = true;
-                } else {
-                    const aboveEnd = lineStart - 1;
-                    const aboveNewline = aboveEnd === 0 ? -1 : text.lastIndexOf('\n', aboveEnd - 1);
-                    title = BLANK_LINE.test(text.slice(aboveNewline + 1, aboveEnd));
-                }
-            }
-
-            if (!title) {
-                break;
-            }
-
-            cut = lineStart;
-        }
-
-        if (prevNewline === -1) {
-            break;
-        }
-
-        lineEnd = prevNewline;
-    }
-
-    return cut;
-}
-
-/* Stateful `settledBlocksText` backed by an incremental block splitter so each streaming delta scans only the tail. */
-export function createSettledBlocksReader(): (text: string) => string {
-    let split: ((text: string) => readonly MarkdownBlock[]) | null = null;
-
-    return (text) => {
-        split ??= createMarkdownBlockSplitter();
-        const blocks = split(text);
-
-        if (blocks.length <= 1) {
-            return '';
-        }
-
-        const limit = text.length - blocks[blocks.length - 1]!.text.length;
-        const cut = settledPrefixEnd(text, limit);
-
-        return cut === 0 ? '' : text.slice(0, cut);
-    };
 }

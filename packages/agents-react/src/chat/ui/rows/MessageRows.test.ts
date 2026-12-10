@@ -10,9 +10,8 @@ import { ChatHostProvider, type ChatHost, type CommandLookSent } from '../../../
 import { ChatScopeContext, type ChatScope } from '../../../scope';
 import { useChats } from '../../../state/chats';
 import { useProvidersStore } from '../../../state/providers';
-import { settledBlocksText } from '../markdown-blocks';
+import { createMarkdownBlockSplitter, settledBlocksText } from '../markdown-blocks';
 import { ReplyContext, UiReplyNavigationContext } from '../reply-context';
-import { createSettledBlocksReader } from '../reveal';
 import { AssistantRow, NoteRow, ReplyHeader, SentByAgentRow, SentMessageRow, ThinkingRow, UserRow } from './MessageRows';
 
 const scope: ChatScope = {
@@ -375,7 +374,46 @@ describe('a thought', () => {
     });
 });
 
-describe('createSettledBlocksReader', () => {
+describe('the settled blocks of a reply that grows, read through one splitter as a row does', () => {
+    const pieces = [
+        'word ',
+        'text',
+        '\n',
+        '\n\n',
+        '\r\n',
+        '# Head',
+        '## Sub\n',
+        '**Bold**',
+        '**Bold:**\n',
+        '- item\n',
+        '  cont\n',
+        '1. one\n',
+        '```ts\n',
+        '```\n',
+        '~~~\n',
+        '| a | b |\n',
+        '|---|---|\n',
+        '> quote\n',
+        '[doc]: https://example.com\n',
+        '[doc]',
+        '    code\n',
+        '<div>\n',
+        '---\n',
+        '* a\n',
+        '#',
+        '**'
+    ];
+
+    function seeded(seed: number): () => number {
+        let state = seed;
+
+        return () => {
+            state = (state * 1664525 + 1013904223) >>> 0;
+
+            return state / 0x100000000;
+        };
+    }
+
     const fixtures = [
         'First paragraph.\n\nSecond, still',
         '- one\n\n- two\n\nDone',
@@ -391,20 +429,42 @@ describe('createSettledBlocksReader', () => {
         'First [doc].\n\nSecond.\n\n[doc]: https://example.com'
     ];
 
-    test.each(fixtures)('matches settledBlocksText at every prefix of %j', (text) => {
-        const readSettled = createSettledBlocksReader();
+    test.each(fixtures)('are those of each prefix read on its own, for %j', (text) => {
+        const split = createMarkdownBlockSplitter();
 
         for (let end = 0; end <= text.length; end++) {
             const prefix = text.slice(0, end);
-            expect(readSettled(prefix)).toBe(settledBlocksText(prefix));
+
+            expect(settledBlocksText(prefix, split)).toBe(settledBlocksText(prefix));
         }
     });
 
-    test('handles replacements and truncations cleanly', () => {
-        const readSettled = createSettledBlocksReader();
+    test('are those of the text read on its own, however it grew, was cut or was replaced', () => {
+        const differing: string[] = [];
 
-        for (const text of ['First.\n\nSecond.\n\nTail', 'Other.\n\nDone', 'Only one', 'Intro\n\n## Head\n\nBody\n\nEnd']) {
-            expect(readSettled(text)).toBe(settledBlocksText(text));
+        for (let seed = 1; seed <= 300; seed++) {
+            const next = seeded(seed);
+            const split = createMarkdownBlockSplitter();
+            let text = '';
+
+            for (let step = 0; step < 40; step++) {
+                const roll = next();
+                const piece = pieces[Math.floor(next() * pieces.length)]!;
+
+                if (roll < 0.03) {
+                    text = text.slice(0, Math.floor(next() * text.length));
+                } else if (roll < 0.05) {
+                    text = piece + text;
+                } else {
+                    text += piece.slice(0, 1 + Math.floor(next() * piece.length));
+                }
+
+                if (settledBlocksText(text, split) !== settledBlocksText(text)) {
+                    differing.push(`seed ${seed}: ${JSON.stringify(text)}`);
+                }
+            }
         }
+
+        expect(differing).toEqual([]);
     });
 });
