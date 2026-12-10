@@ -1,6 +1,7 @@
 import type { AgentKind, ProviderCapabilities, ProviderInstall } from '@adecore/agent-contracts';
-import { createAcpBackend, type AcpAgentSpec, type AcpUsageReport } from '../backends/acp-backend.ts';
+import { createAcpBackend, DEFAULT_ACP_CLIENT, type AcpAgentSpec, type AcpUsageReport } from '../backends/acp-backend.ts';
 import type { AcpSessionInfo } from '../backends/acp-protocol.ts';
+import { forkAcpSession } from '../backends/acp-sessions.ts';
 import { askAcpAccount } from './accounts/acp-account.ts';
 import { AcpAgentState, type AcpCatalogStore } from './acp-agent-state.ts';
 import { writeAcpUsage } from './acp-usage-log.ts';
@@ -39,6 +40,9 @@ export interface AcpProviderSpec extends AcpAgentSpec {
     catalog: ModelCatalog;
     // Over `ACP_CAPABILITIES` and what the agent showed it can do, for what the host knows better.
     capabilities?: Partial<ProviderCapabilities>;
+    // True for a host that forks a chat of the agent: through `sessions.fork` where the agent copies a session, else by
+    // handing the new chat the conversation as text. It shows as `capabilities.fork`.
+    forks?: boolean;
     // What a terminal runs to continue one of its sessions; empty where it has none.
     resumeCommand?: string;
     home?: ProviderHome;
@@ -80,7 +84,7 @@ export function createAcpProvider(spec: AcpProviderSpec): ChatProvider {
         adoptModels: spec.adoptModels !== false,
         store: spec.catalogStore ?? null,
         base: ACP_CAPABILITIES,
-        overrides: spec.capabilities ?? {},
+        overrides: { ...spec.capabilities, ...(spec.forks === true ? { fork: true } : {}) },
         now: spec.now ?? Date.now
     });
 
@@ -130,6 +134,17 @@ export function createAcpProvider(spec: AcpProviderSpec): ChatProvider {
                 throw new Error(`${spec.name} is only available as a chat.`);
             }),
         detect: spec.detect ?? ((command, env) => detectCli(command, env)),
+        sessions: {
+            fork: (process, fork) => {
+                const client = spec.client ?? DEFAULT_ACP_CLIENT;
+
+                return forkAcpSession(
+                    { ...process, env: { ...process.env, ...spec.env } },
+                    { name: spec.name, client: { name: client.name, title: client.title ?? client.name, version: client.version } },
+                    fork
+                );
+            }
+        },
         ...(spec.accountProbe === false
             ? {}
             : {

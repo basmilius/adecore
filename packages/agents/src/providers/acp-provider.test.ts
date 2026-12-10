@@ -429,3 +429,56 @@ test('folds the context with a prompt and sends goals as a command where the age
     expect(provider.capabilities).not.toHaveProperty('goals');
     expect(changes).toBe(before + 1);
 });
+
+/* One turn on a fake that copies sessions or not; answers the session the turn ran in. */
+async function sessionWithOneTurn(provider: ReturnType<typeof createAcpProvider>, spawn: BackendLaunch['spawn'], resume: string | null = null) {
+    const events: BackendEvent[] = [];
+    let ended: () => void = () => undefined;
+    const done = new Promise<void>((resolve) => (ended = resolve));
+
+    const backend = provider.createBackend(
+        { ...launchOn(provider, 'fake-small', spawn), resume },
+        {
+            onEvent: (event) => {
+                events.push(event);
+
+                if (event.type === 'turn.done') {
+                    ended();
+                }
+            }
+        }
+    );
+
+    await backend.start();
+    backend.sendTurn({ promptId: 'p1', text: 'history?', preamble: null, attachments: [], mentions: [], skills: [] });
+    await done;
+    await backend.dispose();
+    const session = events.find((event) => event.type === 'session');
+    const said = events.findLast((event) => event.type === 'text.done');
+
+    return { sessionId: session?.type === 'session' ? (session.agentSessionId ?? '') : '', said: said?.type === 'text.done' ? said.text : '' };
+}
+
+test('a host that forks shows it, and an agent with session/fork copies a session while no chat runs it', async () => {
+    const provider = createAcpProvider({ kind: 'example', name: 'Example', command: 'example', catalog, forks: true });
+    expect(provider.capabilities.fork).toBe(true);
+    expect(createAcpProvider({ kind: 'example', name: 'Example', command: 'example', catalog }).capabilities.fork).toBeUndefined();
+    const fake = inProcess(fakeAcpWith({ fork: true, resumeSession: true }));
+    const original = await sessionWithOneTurn(provider, fake.spawn);
+    const process = { command: provider.command, cwd: '/tmp', env: {}, spawn: fake.spawn };
+    const copy = await provider.sessions!.fork(process, { sessionId: original.sessionId, cwd: '/tmp/elsewhere' });
+    expect(copy).not.toBeNull();
+    expect(copy).not.toBe(original.sessionId);
+    // The copy starts with the prompt of the original, which a chat that resumes it goes on after.
+    expect((await sessionWithOneTurn(provider, fake.spawn, copy)).said).toBe('prompts before: 1');
+    expect(await provider.sessions!.fork(process, { sessionId: 'no-such-session', cwd: '/tmp' })).toBeNull();
+});
+
+test('an agent without session/fork is not asked for a copy', async () => {
+    const provider = createAcpProvider({ kind: 'example', name: 'Example', command: 'example', catalog, forks: true });
+    const fake = inProcess(fakeAcp);
+    const original = await sessionWithOneTurn(provider, fake.spawn);
+    expect(
+        await provider.sessions!.fork({ command: provider.command, cwd: '/tmp', env: {}, spawn: fake.spawn }, { sessionId: original.sessionId, cwd: '/tmp' })
+    ).toBeNull();
+});

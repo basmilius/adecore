@@ -24,6 +24,8 @@ export interface AcpVendorOptions {
     readonly launch?: LaunchDecorator;
     // Keeps the models the agent reported across a restart of the host.
     readonly catalogStore?: AcpCatalogStore;
+    // True for a host that forks a chat of the agent, which the provider then shows as `capabilities.fork`.
+    readonly forks?: boolean;
 }
 
 interface CopilotProviderOptions extends AcpVendorOptions {
@@ -89,8 +91,9 @@ function probeWithoutUpdate(command: string, env: Record<string, string | undefi
     return detectCli(command, env, undefined, ['--no-auto-update']);
 }
 
-function hostSpec(options: AcpVendorOptions): Pick<AcpProviderSpec, 'client' | 'catalogStore' | 'launch'> {
+function hostSpec(options: AcpVendorOptions): Pick<AcpProviderSpec, 'client' | 'catalogStore' | 'launch' | 'forks'> {
     return {
+        ...(options.forks === true ? { forks: true } : {}),
         ...(options.client === undefined ? {} : { client: options.client }),
         ...(options.catalogStore === undefined ? {} : { catalogStore: options.catalogStore }),
         ...(options.launch === undefined ? {} : { launch: options.launch })

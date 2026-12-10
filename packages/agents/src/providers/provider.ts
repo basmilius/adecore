@@ -1,4 +1,5 @@
 import type { AgentKind, ProviderCapabilities, ProviderInstall, RuntimeMode } from '@adecore/agent-contracts';
+import type { ProviderSessions } from '../backends/acp-sessions.ts';
 import type { BackendHost, BackendLaunch, ChatBackend } from '../backends/backend.ts';
 import type { CliMcpServer } from '../backends/cli-mcp.ts';
 import type { ProbeResult } from '../backends/limits-probe.ts';
@@ -120,6 +121,8 @@ export interface ChatProvider {
     readonly subagentSource?: SubagentSource;
     /* Set on a CLI that keeps a chat in threads of an app-server, which can then be listed and forked without a chat running. */
     readonly threads?: ProviderThreads;
+    /* Set on a CLI that keeps each chat as a session of its own (an ACP agent), which it may copy without a chat running. */
+    readonly sessions?: ProviderSessions;
     /* How a person installs this CLI and signs it in, for a page that shows it while the CLI is missing. */
     readonly install?: ProviderInstall;
     /* How a terminal starts this CLI; absent on a CLI that only runs as a chat. */
