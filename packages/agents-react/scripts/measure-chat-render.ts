@@ -1,30 +1,21 @@
 /*
- * Deterministic chat rendering performance benchmark for `@adecore/agents-react`.
- * Measures React `<Profiler>` commit counts and durations, fiber-level row re-renders,
- * DOM element counts, and pure JS hot-function CPU time across five heavy workloads.
+ * What `Timeline` and `Composer` render in five chat workloads, on the real components, stores, editor
+ * and highlighter. Layout, frames and timers are stand-ins the script steps by hand, so every count is
+ * the same on each run; the timings move with the machine.
  *
- * Run from the repository root:
- *   bun --conditions=source packages/agents-react/scripts/measure-chat-render.ts
- * Optional flags:
- *   --runs=5 --warmup=1
+ * It prints a report to compare by hand, holds no threshold, takes flags and needs a DOM before React
+ * loads, which is why it is a script and none of the `*.perf.test.ts` gates:
+ *   bun run --cwd packages/agents-react measure:chat --runs=5 --warmup=1
  */
 import type { ChatCheckpointDiff, ProviderCapabilities, ProviderInfo } from '@adecore/agent-contracts';
 import type { EditorEngine } from '@adecore/editor';
-import type { EditorView } from '@codemirror/view';
-import { GlobalRegistrator } from '@happy-dom/global-registrator';
-import i18next from 'i18next';
 import type { ReactNode } from 'react';
-import { initReactI18next } from 'react-i18next';
-import remarkGfm from 'remark-gfm';
 import type { Highlighter } from 'shiki';
-import { compileReactSource } from '../../../scripts/react-compiler.ts';
-import uiLocale from '../../ui/src/locales/en.ts';
 import type { ChatThreadEvent, ChatThreadInfo, ChatThreadItem } from '../src/chat-sink.ts';
+import { ManualResizeObserver, nameOf, renderTracker, type Fiber } from '../src/chat/render-harness.fixture.test.ts';
 import type { ChatHost } from '../src/host/host.ts';
-import { AGENTS_LOCALES } from '../src/locales.ts';
 import type { ChatScope } from '../src/scope.ts';
 
-const GLOBAL_KEY = '__adecoreChatBenchBootstrapped__';
 const VIEWPORT = { width: 800, height: 600 };
 const CHAT_ID = 'bench-chat';
 const SCOPE_ID = 'bench-scope';
@@ -32,106 +23,45 @@ const CHAT_KEY = `${SCOPE_ID}/${CHAT_ID}`;
 const SHIKI_THEME = 'github-light';
 const SHIKI_LANGS = ['typescript', 'tsx', 'javascript', 'json', 'bash', 'css', 'html', 'text'] as const;
 
+// Long enough for every timer a mount leaves behind, such as the virtualizer's 150 ms after a scroll.
+const SETTLE_MS = 1000;
+
 interface CliConfig {
     runs: number;
     warmup: number;
 }
 
 function parseArgs(argv: readonly string[]): CliConfig {
-    let runs = 5;
-    let warmup = 1;
+    const config: CliConfig = { runs: 5, warmup: 1 };
 
     for (const arg of argv) {
-        if (arg.startsWith('--runs=')) {
-            const parsed = Number.parseInt(arg.slice('--runs='.length), 10);
+        const [name, value] = arg.split('=');
+        const parsed = Number.parseInt(value ?? '', 10);
 
-            if (Number.isFinite(parsed) && parsed > 0) {
-                runs = parsed;
-            }
-        } else if (arg.startsWith('--warmup=')) {
-            const parsed = Number.parseInt(arg.slice('--warmup='.length), 10);
-
-            if (Number.isFinite(parsed) && parsed >= 0) {
-                warmup = parsed;
-            }
+        if (name === '--runs' && parsed > 0) {
+            config.runs = parsed;
+        } else if (name === '--warmup' && parsed > 0) {
+            // Never none: the first pass of a process loads what later ones find loaded, so it commits more often than they do.
+            config.warmup = parsed;
         }
     }
 
-    return { runs, warmup };
+    return config;
 }
 
-async function bootstrapEnvironment(): Promise<void> {
-    const globals = globalThis as Record<string, unknown>;
-    const nativeResponse = globalThis.Response;
-    const nativeBlob = globalThis.Blob;
-    const nativeDecompressionStream = globalThis.DecompressionStream;
+// Shiki's WASM loader needs Bun's own streams and `Response.bytes`, which the DOM globals replace.
+const native = { Response: globalThis.Response, Blob: globalThis.Blob, DecompressionStream: globalThis.DecompressionStream };
 
-    if (typeof document === 'undefined') {
-        GlobalRegistrator.register({ url: 'http://localhost/', width: 1200, height: 800 });
-        // Restore Bun web streams and Response.bytes needed by Shiki's inlined WASM loader.
-        globalThis.Response = nativeResponse;
-        globalThis.Blob = nativeBlob;
-        globalThis.DecompressionStream = nativeDecompressionStream;
-    } else if (typeof Response !== 'undefined' && typeof (Response.prototype as { bytes?: unknown }).bytes !== 'function') {
-        Object.defineProperty(Response.prototype, 'bytes', {
-            value: async function (this: Response) {
-                return new Uint8Array(await this.arrayBuffer());
-            },
-            configurable: true
-        });
-    }
+// The compiler and the words of `bun run test`, then the DOM of `bun run test:dom`: source runs as `dist` ships it.
+await import('../../../scripts/test-preload.ts');
+await import('../../../scripts/dom-preload.ts');
+Object.assign(globalThis, native);
 
-    globals.IS_REACT_ACT_ENVIRONMENT = true;
-
-    if (!globals[GLOBAL_KEY]) {
-        globals[GLOBAL_KEY] = true;
-
-        // Match `scripts/test-preload.ts` so source imports run through the React Compiler as `dist` ships.
-        Bun.plugin({
-            name: 'bench-vite-worker',
-            setup(build) {
-                build.onResolve({ filter: /\?worker$/ }, (args) => ({ path: args.path, namespace: 'bench-vite-worker' }));
-                build.onLoad({ filter: /.*/, namespace: 'bench-vite-worker' }, () => ({ contents: 'export default class {}', loader: 'js' }));
-            }
-        });
-
-        Bun.plugin({
-            name: 'bench-react-compiler',
-            setup(build) {
-                build.onLoad(
-                    { filter: /[\\/]packages[\\/](ui|agents-react|editor-react|terminal|charts)[\\/]src[\\/](?!.*\.test\.tsx?$).*\.tsx?$/ },
-                    async (args) => ({
-                        contents: await compileReactSource(await Bun.file(args.path).text(), args.path),
-                        loader: args.path.endsWith('.tsx') ? 'tsx' : 'ts'
-                    })
-                );
-            }
-        });
-    }
-
-    if (!i18next.isInitialized) {
-        const resources: Record<string, object> = { ui: uiLocale, ...(await AGENTS_LOCALES.en!()) };
-
-        await i18next.use(initReactI18next).init({
-            lng: 'en',
-            fallbackLng: 'en',
-            defaultNS: 'ui',
-            initAsync: false,
-            interpolation: { escapeValue: false },
-            resources: { en: resources }
-        });
-    }
-}
-
-await bootstrapEnvironment();
-
-// Dynamic imports run after the React Compiler plugin and DOM globals are active.
-const React = await import('react');
-const { act, createElement, Profiler } = React;
+const { act, createContext, createElement, memo, Profiler, useContext, useSyncExternalStore } = await import('react');
 const { createRoot } = await import('react-dom/client');
 const { createSmartEditorEngine } = await import('@adecore/editor');
 const { diffDocument, parsePatch } = await import('@adecore/merge');
-const { EditorView: CodeMirrorView } = await import('@codemirror/view');
+const { EditorView } = await import('@codemirror/view');
 const { createHighlighter } = await import('shiki/bundle/web');
 const { ChatHostProvider } = await import('../src/host/host.ts');
 const { ChatScopeContext } = await import('../src/scope.ts');
@@ -143,123 +73,114 @@ const { Composer } = await import('../src/chat/ui/Composer.tsx');
 const { codeHighlighter } = await import('../src/chat/ui/highlighter.ts');
 const { ReplyMarkdown } = await import('../src/chat/ui/Markdown.tsx');
 const { createMarkdownBlockSplitter, splitMarkdownBlocks } = await import('../src/chat/ui/markdown-blocks.ts');
-const { forgetParsedMarkdown, parseMarkdown } = await import('../src/chat/ui/markdown-cache.ts');
-const { rehypeFadeWords } = await import('../src/chat/ui/rehype-fade.ts');
+const { forgetParsedMarkdown } = await import('../src/chat/ui/markdown-cache.ts');
 const { Timeline } = await import('../src/chat/ui/Timeline.tsx');
 const { default: UnifiedDiff } = await import('../src/chat/ui/UnifiedDiff.tsx');
-// Preload the lazy diff renderer once so measured runs never time dynamic module loading.
+// Loaded here, so no run times the import of the lazy diff view.
 await import('../src/chat/ui/diff/EditorPatchDiff.tsx');
 
-interface Fiber {
-    type: unknown;
-    stateNode: unknown;
-    memoizedProps: Record<string, unknown> | null;
-    memoizedState: unknown;
-    alternate: Fiber | null;
-    child: Fiber | null;
-    sibling: Fiber | null;
-    return: Fiber | null;
+interface Timer {
+    due: number;
+    every: number | null;
+    run(): void;
 }
 
-interface ProfilerSample {
-    commits: number;
-    actualDurationMs: number;
-    baseDurationMs: number;
-}
-
-class ManualResizeObserver {
-    static readonly all = new Set<ManualResizeObserver>();
-    readonly targets = new Set<Element>();
-    readonly callback: ResizeObserverCallback;
-
-    constructor(callback: ResizeObserverCallback) {
-        this.callback = callback;
-        ManualResizeObserver.all.add(this);
-    }
-
-    observe(target: Element): void {
-        this.targets.add(target);
-    }
-
-    unobserve(target: Element): void {
-        this.targets.delete(target);
-    }
-
-    disconnect(): void {
-        this.targets.clear();
-        ManualResizeObserver.all.delete(this);
-    }
-
-    static resized(target: Element, width: number, height: number): void {
-        const entry = { target, borderBoxSize: [{ inlineSize: width, blockSize: height }] } as unknown as ResizeObserverEntry;
-
-        for (const observer of ManualResizeObserver.all) {
-            if (observer.targets.has(target)) {
-                observer.callback([entry], observer as unknown as ResizeObserver);
-            }
-        }
-    }
-}
-
+/* Frames and timers that run only when the script steps them, so no run depends on how fast the machine is. */
 class ManualClock {
     private nextId = 1;
     private nowMs = 1000;
-    private queue = new Map<number, FrameRequestCallback>();
+    private frames = new Map<number, FrameRequestCallback>();
+    private timers = new Map<number, Timer>();
 
     readonly requestAnimationFrame = (callback: FrameRequestCallback): number => {
         const id = this.nextId++;
-        this.queue.set(id, callback);
+        this.frames.set(id, callback);
 
         return id;
     };
 
     readonly cancelAnimationFrame = (id: number): void => {
-        this.queue.delete(id);
+        this.frames.delete(id);
     };
 
-    step(deltaMs: number): number {
-        this.nowMs += deltaMs;
-        const callbacks = [...this.queue.values()];
-        this.queue.clear();
+    readonly setTimeout = (run: (...args: unknown[]) => void, ms = 0, ...args: unknown[]): number => this.schedule(() => run(...args), ms, null);
 
-        for (const callback of callbacks) {
-            callback(this.nowMs);
-        }
+    readonly setInterval = (run: (...args: unknown[]) => void, ms = 0, ...args: unknown[]): number => this.schedule(() => run(...args), ms, Math.max(1, ms));
 
-        return callbacks.length;
+    readonly clearTimer = (id: number): void => {
+        this.timers.delete(id);
+    };
+
+    private schedule(run: () => void, ms: number, every: number | null): number {
+        const id = this.nextId++;
+        this.timers.set(id, { due: this.nowMs + Math.max(0, ms), every, run });
+
+        return id;
     }
 
-    pendingCount(): number {
-        return this.queue.size;
+    /* Runs the timers that came due in `deltaMs`, in the order of their time, and then one frame. */
+    step(deltaMs: number): void {
+        const end = this.nowMs + deltaMs;
+
+        for (;;) {
+            const next = [...this.timers].filter(([, timer]) => timer.due <= end).sort(([, left], [, right]) => left.due - right.due)[0];
+
+            if (next === undefined) {
+                break;
+            }
+
+            const [id, timer] = next;
+            this.nowMs = Math.max(this.nowMs, timer.due);
+
+            if (timer.every === null) {
+                this.timers.delete(id);
+            } else {
+                timer.due += timer.every;
+            }
+
+            timer.run();
+        }
+
+        this.nowMs = end;
+        const frames = [...this.frames.values()];
+        this.frames.clear();
+
+        for (const frame of frames) {
+            frame(this.nowMs);
+        }
     }
 
     clear(): void {
-        this.queue.clear();
+        this.frames.clear();
+        this.timers.clear();
     }
 }
 
 interface LayoutModel {
     rowHeightAt(index: number): number;
-    totalRowHeight(): number;
     composerHeight: number;
 }
 
+/* Sets a property for the length of a run and hands back what puts the old one in its place. */
+function replaceProperty(target: object, name: string, descriptor: PropertyDescriptor): () => void {
+    const previous = Object.getOwnPropertyDescriptor(target, name);
+    Object.defineProperty(target, name, { ...descriptor, configurable: true });
+
+    return () => {
+        if (previous === undefined) {
+            Reflect.deleteProperty(target, name);
+        } else {
+            Object.defineProperty(target, name, previous);
+        }
+    };
+}
+
+/* The sizes, scrolling, frames and timers a browser would give, which happy-dom has not or runs on the real clock. */
 function installLayoutShims(layout: LayoutModel, clock: ManualClock): () => void {
-    const names = ['ResizeObserver', 'requestAnimationFrame', 'cancelAnimationFrame'] as const;
-    const prevGlobals = names.map((name) => Object.getOwnPropertyDescriptor(globalThis, name));
-    const prevWindow = names.map((name) => Object.getOwnPropertyDescriptor(window, name));
-    const prevDocSelection = Object.getOwnPropertyDescriptor(document, 'getSelection');
-    const prevWinSelection = Object.getOwnPropertyDescriptor(window, 'getSelection');
-    const prevDocHasFocus = Object.getOwnPropertyDescriptor(document, 'hasFocus');
-    const htmlProto = HTMLElement.prototype;
-    const elProto = Element.prototype;
-    const propNames = ['offsetHeight', 'offsetWidth', 'clientHeight', 'clientWidth', 'scrollHeight', 'scrollTop'] as const;
-    const prevHtmlProps = propNames.map((name) => Object.getOwnPropertyDescriptor(htmlProto, name));
-    const prevRect = Object.getOwnPropertyDescriptor(elProto, 'getBoundingClientRect');
     const scrollOffsets = new WeakMap<HTMLElement, number>();
     const pendingScrollEvents = new WeakSet<HTMLElement>();
 
-    // Non-reentrant selection stub so CodeMirror's DOM sync never fires happy-dom's synchronous selectionchange back into EditorView.update.
+    // happy-dom fires `selectionchange` synchronously, which lands in CodeMirror while it is still updating.
     const selection = {
         rangeCount: 0,
         anchorNode: null,
@@ -274,9 +195,7 @@ function installLayoutShims(layout: LayoutModel, clock: ManualClock): () => void
         setBaseAndExtent() {}
     };
 
-    Object.defineProperty(document, 'getSelection', { value: () => selection, configurable: true });
-    Object.defineProperty(window, 'getSelection', { value: () => selection, configurable: true });
-    Object.defineProperty(document, 'hasFocus', { value: () => false, configurable: true });
+    const declaredHeight = (element: HTMLElement | null): number => Number.parseFloat(element?.style.height ?? '') || 0;
 
     const heightOf = (element: HTMLElement): number => {
         const indexAttr = element.getAttribute('data-index');
@@ -285,202 +204,88 @@ function installLayoutShims(layout: LayoutModel, clock: ManualClock): () => void
             return layout.rowHeightAt(Number(indexAttr));
         }
 
-        if (element.firstElementChild?.hasAttribute('data-composer') || element.querySelector?.('.cm-editor') !== null) {
-            return layout.composerHeight;
+        // The thread's frame holds the composer too, so it is asked first: it is as tall as the view, not as the composer.
+        if (element.classList.contains('chat-scroll') || element.parentElement?.classList.contains('chat-column') === true) {
+            return VIEWPORT.height;
         }
 
-        const isViewport = element.classList.contains('chat-scroll') || element.parentElement?.classList.contains('chat-column') === true;
-
-        return isViewport ? VIEWPORT.height : 24;
+        return element.querySelector('.cm-editor') === null ? 24 : layout.composerHeight;
     };
 
-    Object.defineProperties(htmlProto, {
+    const sizes: Record<string, PropertyDescriptor> = {
         offsetHeight: {
             get(this: HTMLElement) {
                 return heightOf(this);
-            },
-            configurable: true
+            }
         },
-        offsetWidth: { get: () => VIEWPORT.width, configurable: true },
-        clientHeight: { get: () => VIEWPORT.height, configurable: true },
-        clientWidth: { get: () => VIEWPORT.width, configurable: true },
+        offsetWidth: { get: () => VIEWPORT.width },
+        clientHeight: { get: () => VIEWPORT.height },
+        clientWidth: { get: () => VIEWPORT.width },
         scrollHeight: {
             get(this: HTMLElement) {
-                if (this.classList.contains('chat-scroll')) {
-                    return layout.totalRowHeight() + layout.composerHeight;
+                if (!this.classList.contains('chat-scroll')) {
+                    return heightOf(this);
                 }
 
-                return heightOf(this);
-            },
-            configurable: true
+                // As a browser has it: the height the virtualizer gave the rows, and the space the thread keeps under them.
+                return declaredHeight(this.querySelector('.chat-thread > .shrink-0')) + declaredHeight(this.querySelector('.chat-thread ~ [aria-hidden]'));
+            }
         },
         scrollTop: {
             get(this: HTMLElement) {
                 return scrollOffsets.get(this) ?? 0;
             },
             set(this: HTMLElement, value: number) {
-                const prev = scrollOffsets.get(this) ?? 0;
+                const before = scrollOffsets.get(this) ?? 0;
                 const max = Math.max(0, this.scrollHeight - this.clientHeight);
                 const next = Math.max(0, Math.min(value, max));
                 scrollOffsets.set(this, next);
 
-                // Notify the virtualizer when Timeline pins scrollTop to the bottom, matching browser scroll dispatch.
-                if (next !== prev && !pendingScrollEvents.has(this)) {
+                // A browser tells the virtualizer of a scroll the thread made itself, such as the pin to its end.
+                if (next !== before && !pendingScrollEvents.has(this)) {
                     pendingScrollEvents.add(this);
                     queueMicrotask(() => {
                         pendingScrollEvents.delete(this);
                         this.dispatchEvent(new Event('scroll'));
                     });
                 }
-            },
-            configurable: true
+            }
         }
-    });
+    };
 
-    Object.defineProperty(elProto, 'getBoundingClientRect', {
-        value(this: Element) {
-            const height = this instanceof HTMLElement ? heightOf(this) : 20;
+    const globals: Record<string, unknown> = {
+        ResizeObserver: ManualResizeObserver,
+        requestAnimationFrame: clock.requestAnimationFrame,
+        cancelAnimationFrame: clock.cancelAnimationFrame,
+        setTimeout: clock.setTimeout,
+        clearTimeout: clock.clearTimer,
+        setInterval: clock.setInterval,
+        clearInterval: clock.clearTimer,
+        getSelection: () => selection
+    };
 
-            return { x: 0, y: 0, top: 0, left: 0, right: VIEWPORT.width, bottom: height, width: VIEWPORT.width, height, toJSON: () => ({}) };
-        },
-        configurable: true
-    });
+    const restores = [
+        ...Object.entries(sizes).map(([name, descriptor]) => replaceProperty(HTMLElement.prototype, name, descriptor)),
+        ...Object.entries(globals).flatMap(([name, value]) => [replaceProperty(globalThis, name, { value }), replaceProperty(window, name, { value })]),
+        replaceProperty(document, 'getSelection', { value: () => selection }),
+        replaceProperty(document, 'hasFocus', { value: () => false }),
+        replaceProperty(Element.prototype, 'getBoundingClientRect', {
+            value(this: Element) {
+                const height = this instanceof HTMLElement ? heightOf(this) : 20;
 
-    Object.defineProperty(globalThis, 'ResizeObserver', { value: ManualResizeObserver, configurable: true });
-    Object.defineProperty(window, 'ResizeObserver', { value: ManualResizeObserver, configurable: true });
-    Object.defineProperty(globalThis, 'requestAnimationFrame', { value: clock.requestAnimationFrame, configurable: true });
-    Object.defineProperty(window, 'requestAnimationFrame', { value: clock.requestAnimationFrame, configurable: true });
-    Object.defineProperty(globalThis, 'cancelAnimationFrame', { value: clock.cancelAnimationFrame, configurable: true });
-    Object.defineProperty(window, 'cancelAnimationFrame', { value: clock.cancelAnimationFrame, configurable: true });
+                return { x: 0, y: 0, top: 0, left: 0, right: VIEWPORT.width, bottom: height, width: VIEWPORT.width, height, toJSON: () => ({}) };
+            }
+        })
+    ];
 
     return () => {
         clock.clear();
         ManualResizeObserver.all.clear();
 
-        propNames.forEach((name, index) => {
-            const descriptor = prevHtmlProps[index];
-
-            if (descriptor === undefined) {
-                Reflect.deleteProperty(htmlProto, name);
-            } else {
-                Object.defineProperty(htmlProto, name, descriptor);
-            }
-        });
-
-        if (prevRect === undefined) {
-            Reflect.deleteProperty(elProto, 'getBoundingClientRect');
-        } else {
-            Object.defineProperty(elProto, 'getBoundingClientRect', prevRect);
-        }
-
-        if (prevDocSelection === undefined) {
-            Reflect.deleteProperty(document, 'getSelection');
-        } else {
-            Object.defineProperty(document, 'getSelection', prevDocSelection);
-        }
-
-        if (prevWinSelection === undefined) {
-            Reflect.deleteProperty(window, 'getSelection');
-        } else {
-            Object.defineProperty(window, 'getSelection', prevWinSelection);
-        }
-
-        if (prevDocHasFocus === undefined) {
-            Reflect.deleteProperty(document, 'hasFocus');
-        } else {
-            Object.defineProperty(document, 'hasFocus', prevDocHasFocus);
-        }
-
-        names.forEach((name, index) => {
-            const gDesc = prevGlobals[index];
-            const wDesc = prevWindow[index];
-
-            if (gDesc === undefined) {
-                Reflect.deleteProperty(globalThis, name);
-            } else {
-                Object.defineProperty(globalThis, name, gDesc);
-            }
-
-            if (wDesc === undefined) {
-                Reflect.deleteProperty(window, name);
-            } else {
-                Object.defineProperty(window, name, wDesc);
-            }
-        });
-    };
-}
-
-function fiberNameOf(fiber: Fiber): string | null {
-    if (typeof fiber.type === 'function') {
-        return (fiber.type as { name?: string }).name ?? null;
-    }
-
-    if (typeof fiber.type === 'object' && fiber.type !== null && 'type' in fiber.type) {
-        const inner = (fiber.type as { type?: unknown }).type;
-
-        if (typeof inner === 'function') {
-            return (inner as { name?: string }).name ?? null;
-        }
-    }
-
-    return null;
-}
-
-function createRenderTracker(container: object) {
-    const key = Object.keys(container).find((name) => name.startsWith('__reactContainer$'))!;
-    const seen = new WeakMap<Fiber, { props: unknown; state: unknown }>();
-    const current = (): Fiber => ((container as Record<string, Fiber>)[key]!.stateNode as { current: Fiber }).current;
-
-    const walk = (fiber: Fiber | null, rendered: Fiber[]): void => {
-        for (let node = fiber; node !== null; node = node.sibling) {
-            if (fiberNameOf(node) !== null) {
-                const before = seen.get(node) ?? (node.alternate === null ? undefined : seen.get(node.alternate));
-
-                if (before !== undefined && (before.props !== node.memoizedProps || before.state !== node.memoizedState)) {
-                    rendered.push(node);
-                }
-
-                const record = { props: node.memoizedProps, state: node.memoizedState };
-                seen.set(node, record);
-
-                if (node.alternate !== null) {
-                    seen.set(node.alternate, record);
-                }
-            }
-
-            walk(node.child, rendered);
+        for (const restore of restores.reverse()) {
+            restore();
         }
     };
-
-    return {
-        snapshot(): void {
-            walk(current(), []);
-        },
-        rendered(): Fiber[] {
-            const list: Fiber[] = [];
-            walk(current(), list);
-
-            return list;
-        }
-    };
-}
-
-function createProfilerBucket() {
-    const bucket: ProfilerSample = { commits: 0, actualDurationMs: 0, baseDurationMs: 0 };
-
-    const onRender = (_id: string, _phase: 'mount' | 'update' | 'nested-update', actualDuration: number, baseDuration: number): void => {
-        bucket.commits += 1;
-        bucket.actualDurationMs += actualDuration;
-        bucket.baseDurationMs += baseDuration;
-    };
-
-    const reset = (): void => {
-        bucket.commits = 0;
-        bucket.actualDurationMs = 0;
-        bucket.baseDurationMs = 0;
-    };
-
-    return { bucket, onRender, reset };
 }
 
 function round(value: number, digits = 3): number {
@@ -500,20 +305,12 @@ function percentile(values: readonly number[], ratio: number): number {
     return sorted[index]!;
 }
 
-function median(values: readonly number[]): number {
-    return percentile(values, 0.5);
-}
+/* How long `run` takes, with what it returned. */
+function timed<T>(run: () => T): { ms: number; value: T } {
+    const started = performance.now();
+    const value = run();
 
-function mean(values: readonly number[]): number {
-    if (values.length === 0) {
-        return 0;
-    }
-
-    return values.reduce((sum, value) => sum + value, 0) / values.length;
-}
-
-function countDomElements(root: Element): number {
-    return root.querySelectorAll('*').length;
+    return { ms: performance.now() - started, value };
 }
 
 const CAPABILITIES: ProviderCapabilities = {
@@ -676,11 +473,7 @@ interface LongThreadFixture {
     items: ChatThreadItem[];
 }
 
-/*
- * Builds a deterministic 150-turn thread (~540 items) with user messages, rich markdown replies,
- * tool-call runs, unified checkpoint diffs, thinking blocks, and subagents.
- * Rich items also appear in the last 12 turns so the virtualized tail viewport mounts them.
- */
+/* The last 12 turns hold every kind of row, as those are the ones the thread draws at its end. */
 function buildLongThread(turnCount = 150): LongThreadFixture {
     const items: ChatThreadItem[] = [];
     let clock = 1_700_000_000_000;
@@ -804,7 +597,6 @@ function buildLongThread(turnCount = 150): LongThreadFixture {
     return { turns: turnCount, items };
 }
 
-/* Builds a ~6 KB markdown reply split into exactly 100 deterministic deltas (~60 chars each). */
 function buildStreamingDeltas(deltaCount = 100): { fullText: string; deltas: string[] } {
     const sections = [
         '## Streaming Pipeline Analysis\n\n',
@@ -889,7 +681,6 @@ function buildStreamingDeltas(deltaCount = 100): { fullText: string; deltas: str
     return { fullText, deltas };
 }
 
-/* Builds a ~15 KB markdown document with 8 fenced code blocks across multiple languages. */
 function buildHeavyMarkdown(): string {
     const blocks: Array<{ title: string; lang: string; code: string }> = [
         {
@@ -1094,7 +885,6 @@ function buildHeavyMarkdown(): string {
     return document;
 }
 
-/* Builds a realistic 400-line unified diff (with full old/new source texts) across multiple hunks. */
 function buildUnifiedDiff400(): {
     change: { path: string; kind: 'update'; diff: string };
     contents: { old: string; new: string };
@@ -1110,7 +900,6 @@ function buildUnifiedDiff400(): {
     let newLineNo = 1;
 
     for (let hunk = 0; hunk < hunkCount; hunk++) {
-        // Unchanged gap between hunks in full file snapshots.
         for (let gap = 0; gap < 8; gap++) {
             const line = `// Section ${hunk} shared context line ${gap}`;
             oldLines.push(line);
@@ -1217,24 +1006,24 @@ function makeLayoutForRows(rowKinds: () => readonly string[], composerHeight: nu
 
             return kind === undefined ? 48 : estimateRowHeight(kind);
         },
-        totalRowHeight() {
-            let total = 0;
-
-            for (const kind of rowKinds()) {
-                total += estimateRowHeight(kind);
-            }
-
-            return total;
-        },
         composerHeight
     };
 }
 
+const COMPOSER_PX = 96;
+const NO_ROWS: readonly string[] = [];
+const EMPTY_SET = new Set<string>();
+const SCOPE = createScope();
+
+function rowsOf(items: ChatThreadItem[], activeTurnId: string | null, expandedGroups: Set<string> = EMPTY_SET) {
+    return deriveTimelineRows(items, { expandedGroups, expandedTurns: EMPTY_SET, expandedSubagents: EMPTY_SET, activeTurnId });
+}
+
 async function createColdCodeHost(sharedShiki: Highlighter, editorEngine?: EditorEngine): Promise<Partial<ChatHost>> {
-    // A fresh loader function creates a fresh TokenCache per measured run while reusing preloaded Shiki grammars.
+    // A new loader gets a token cache of its own, so every run highlights from nothing with the grammars already loaded.
     const loadShiki = async (): Promise<Highlighter> => sharedShiki;
-    const hl = codeHighlighter(loadShiki);
-    await Promise.all([hl.loadTheme(SHIKI_THEME, []), ...SHIKI_LANGS.map((lang) => hl.loadLanguage(lang))]);
+    const highlighter = codeHighlighter(loadShiki);
+    await Promise.all([highlighter.loadTheme(SHIKI_THEME, []), ...SHIKI_LANGS.map((lang) => highlighter.loadLanguage(lang))]);
 
     return {
         code: {
@@ -1247,362 +1036,470 @@ async function createColdCodeHost(sharedShiki: Highlighter, editorEngine?: Edito
     };
 }
 
-function createContainer(): HTMLDivElement {
-    const element = document.createElement('div');
-    document.body.append(element);
+/*
+ * The parent an app draws a chat in: it reads the chat's state and makes a new composer element with
+ * new callbacks every time it renders. The compiler does not run over a script, so nothing it hands
+ * down is kept between renders, which is the most an app asks of `Timeline`.
+ */
+function ChatShell({ focused }: { focused: boolean }): ReactNode {
+    const info = useChats((state) => state.byKey[CHAT_KEY]?.info);
 
-    return element;
-}
-
-function countFibersByName(fibers: readonly Fiber[]): Record<string, number> {
-    const counts: Record<string, number> = {};
-
-    for (const fiber of fibers) {
-        const name = fiberNameOf(fiber);
-
-        if (name !== null) {
-            counts[name] = (counts[name] ?? 0) + 1;
-        }
+    if (info === undefined) {
+        return null;
     }
 
-    return counts;
-}
-
-function countNonTailRowCommits(fibers: readonly Fiber[], tailTurnId: string): number {
-    let count = 0;
-
-    for (const fiber of fibers) {
-        if (fiberNameOf(fiber) !== 'ThreadRow') {
-            continue;
-        }
-
-        const row = fiber.memoizedProps?.row as
-            | { id?: string; turnId?: string; item?: { turnId?: string | null }; tool?: { turnId?: string | null } }
-            | undefined;
-        const rowId = row?.id ?? '';
-        const turnId = row?.turnId ?? row?.item?.turnId ?? row?.tool?.turnId ?? null;
-
-        if (turnId !== tailTurnId && !rowId.includes(tailTurnId)) {
-            count += 1;
-        }
-    }
-
-    return count;
-}
-
-const EMPTY_SET = new Set<string>();
-
-function createComposerNode(info: ChatThreadInfo, focused = false): ReactNode {
-    return createElement(Composer, {
+    const composer = createElement(Composer, {
         chatId: CHAT_ID,
         info,
         focused,
         disabled: false,
         readOnly: false,
         providerFixed: false,
-        onSend: () => undefined,
+        onSend: async () => true,
         onRetarget: async () => undefined
     });
+
+    return createElement(
+        'div',
+        { className: 'chat-column' },
+        createElement(Timeline, { chatId: CHAT_ID, composer: createElement('div', { className: 'relative' }, composer) })
+    );
 }
 
-/* Workload 1: Long Thread Initial Mount (150 turns / ~530 items). */
-async function measureLongThreadMount(sharedShiki: Highlighter, fixture: LongThreadFixture) {
-    forgetParsedMarkdown();
-    writeDraft(CHAT_ID, EMPTY_DRAFT);
-    const host = await createColdCodeHost(sharedShiki);
-    const scope = createScope();
-    const info = createThreadInfo(null, fixture.turns);
-    const derived = deriveTimelineRows(fixture.items, {
-        expandedGroups: EMPTY_SET,
-        expandedTurns: EMPTY_SET,
-        expandedSubagents: EMPTY_SET,
-        activeTurnId: null
-    });
-    const rowKinds = derived.map((row) => row.kind);
+/* What one run of a workload gives: `counts` and `renders` are the same on every run, `timings` are not. */
+interface Sample {
+    counts: Record<string, number>;
+    renders: Record<string, number>;
+    timings: Record<string, number>;
+}
+
+interface Scene {
+    readonly container: HTMLDivElement;
+    readonly clock: ManualClock;
+    commits: number;
+    renderMs: number;
+    mounts: number;
+
+    /** Called for every component that ran again, in the commit it ran in, while its props are still those of that commit. */
+    onRendered: ((fiber: Fiber) => void) | null;
+    mount(tree: ReactNode): Promise<void>;
+
+    /** Runs out every timer the tree has waiting, so none of them fires in what is measured next. */
+    settle(): Promise<void>;
+
+    /** Starts counting from here. */
+    begin(): void;
+
+    /** How often each of `names` ran again since `begin`. A name that is nowhere in the tree fails the run. */
+    rendersOf(names: readonly string[]): Record<string, number>;
+    totalRenders(): number;
+
+    /** The time React spent in the functions of the components called `name`, their children left out. */
+    selfMsOf(name: string): number;
+}
+
+async function withScene<T>(layout: LayoutModel, host: Partial<ChatHost>, run: (scene: Scene) => Promise<T>): Promise<T> {
     const clock = new ManualClock();
-    const restoreShims = installLayoutShims(
-        makeLayoutForRows(() => rowKinds, 96),
-        clock
-    );
-    const container = createContainer();
+    const restoreShims = installLayoutShims(layout, clock);
+    const container = document.createElement('div');
+    document.body.append(container);
     const root = createRoot(container);
-    const profiler = createProfilerBucket();
+    const tracker = renderTracker(container);
+    const renders = new Map<string, number>();
+    const selfMs = new Map<string, number>();
+    const present = new Set<string>();
 
-    try {
-        useProvidersStore.getState().setProviders(SCOPE_ID, [BENCH_PROVIDER]);
-        useChats.getState().reset(CHAT_KEY, info, fixture.items);
+    const onRender = (_id: string, _phase: string, actualDuration: number): void => {
+        const rendered = tracker.rendered();
+        const mounted = tracker.mounted();
+        scene.commits += 1;
+        scene.renderMs += actualDuration;
+        scene.mounts += mounted.length;
 
-        const started = performance.now();
+        for (const fiber of rendered) {
+            const name = nameOf(fiber)!;
+            renders.set(name, (renders.get(name) ?? 0) + 1);
+            scene.onRendered?.(fiber);
+        }
 
-        await act(async () => {
-            root.render(
-                createElement(
-                    ChatHostProvider,
-                    { host },
+        for (const fiber of [...rendered, ...mounted]) {
+            const name = nameOf(fiber)!;
+            present.add(name);
+            selfMs.set(name, (selfMs.get(name) ?? 0) + (fiber.selfBaseDuration ?? 0));
+        }
+    };
+
+    const scene: Scene = {
+        container,
+        clock,
+        commits: 0,
+        renderMs: 0,
+        mounts: 0,
+        onRendered: null,
+        mount: (tree) =>
+            act(async () =>
+                root.render(
                     createElement(
-                        ChatScopeContext.Provider,
-                        { value: scope },
-                        createElement(
-                            'div',
-                            { className: 'chat-column' },
-                            createElement(
-                                Profiler,
-                                { id: 'timeline-mount', onRender: profiler.onRender },
-                                createElement(Timeline, { chatId: CHAT_ID, composer: createComposerNode(info) })
-                            )
-                        )
+                        Profiler,
+                        { id: 'scene', onRender },
+                        createElement(ChatHostProvider, { host }, createElement(ChatScopeContext.Provider, { value: SCOPE }, tree))
                     )
                 )
-            );
-        });
+            ),
+        settle: () => act(async () => clock.step(SETTLE_MS)),
+        begin() {
+            scene.commits = 0;
+            scene.renderMs = 0;
+            scene.mounts = 0;
+            renders.clear();
+            selfMs.clear();
+            present.clear();
 
-        const wallMs = performance.now() - started;
-        const domElements = countDomElements(container);
-        const mountedRows = container.querySelectorAll('[data-index]').length;
+            for (const name of tracker.names()) {
+                present.add(name);
+            }
+        },
+        rendersOf(names) {
+            const known = new Set([...present, ...tracker.names()]);
 
-        // Pure JS CPU measurement of deriveTimelineRows + keepUnchangedRows on the same thread.
-        const deriveStart = performance.now();
-        const freshRows = deriveTimelineRows(fixture.items, {
-            expandedGroups: EMPTY_SET,
-            expandedTurns: EMPTY_SET,
-            expandedSubagents: EMPTY_SET,
-            activeTurnId: null
-        });
-        const deriveTimelineRowsMs = performance.now() - deriveStart;
+            for (const name of names) {
+                if (!known.has(name)) {
+                    throw new Error(
+                        `The benchmark counts "${name}", which is nowhere in the tree it measured. A component that was renamed is renamed here too.`
+                    );
+                }
+            }
 
-        const keepStart = performance.now();
-        keepUnchangedRows(derived, freshRows);
-        const keepUnchangedRowsMs = performance.now() - keepStart;
+            return Object.fromEntries(names.map((name) => [name, renders.get(name) ?? 0]));
+        },
+        totalRenders: () => [...renders.values()].reduce((sum, count) => sum + count, 0),
+        selfMsOf: (name) => selfMs.get(name) ?? 0
+    };
 
-        return {
-            turns: fixture.turns,
-            items: fixture.items.length,
-            derivedRows: derived.length,
-            wallMs,
-            profilerCommits: profiler.bucket.commits,
-            profilerActualDurationMs: profiler.bucket.actualDurationMs,
-            profilerBaseDurationMs: profiler.bucket.baseDurationMs,
-            domElements,
-            mountedRows,
-            deriveTimelineRowsMs,
-            keepUnchangedRowsMs
-        };
+    try {
+        return await run(scene);
     } finally {
         await act(async () => root.unmount());
         container.remove();
-        writeDraft(CHAT_ID, EMPTY_DRAFT);
-        useChats.getState().forget(CHAT_KEY);
-        useProvidersStore.getState().forget(SCOPE_ID);
         restoreShims();
     }
 }
 
-/* Workload 2: Live Streaming Token Burst (100 deltas growing to ~6 KB markdown at the tail of a 150-turn thread). */
-async function measureStreamingTokenBurst(sharedShiki: Highlighter, fixture: LongThreadFixture, stream: { fullText: string; deltas: string[] }) {
+interface Thread {
+    items: ChatThreadItem[];
+    info: ChatThreadInfo;
+    rowKinds(): readonly string[];
+}
+
+/* A scene over a thread in the stores, with nothing parsed, highlighted or drafted before it. */
+async function withThread<T>(sharedShiki: Highlighter, thread: Thread, run: (scene: Scene) => Promise<T>): Promise<T> {
     forgetParsedMarkdown();
     writeDraft(CHAT_ID, EMPTY_DRAFT);
     const host = await createColdCodeHost(sharedShiki);
-    const scope = createScope();
+    useProvidersStore.getState().setProviders(SCOPE_ID, [BENCH_PROVIDER]);
+    useChats.getState().reset(CHAT_KEY, thread.info, thread.items);
+
+    try {
+        return await withScene(makeLayoutForRows(thread.rowKinds, COMPOSER_PX), host, run);
+    } finally {
+        writeDraft(CHAT_ID, EMPTY_DRAFT);
+        useChats.getState().forget(CHAT_KEY);
+        useProvidersStore.getState().forget(SCOPE_ID);
+    }
+}
+
+interface RowProps {
+    id?: string;
+    turnId?: string;
+    item?: { turnId?: string | null };
+    tool?: { turnId?: string | null };
+    tools?: { turnId?: string | null }[];
+    turn?: { turnId?: string | null };
+}
+
+/* Whether a row that ran again belongs to another turn than the one being written. */
+function isRowOutsideTurn(fiber: Fiber, turnId: string): boolean {
+    if (nameOf(fiber) !== 'ThreadRow') {
+        return false;
+    }
+
+    const row = fiber.memoizedProps?.row as RowProps | undefined;
+    const rowTurn = row?.turnId ?? row?.item?.turnId ?? row?.tool?.turnId ?? row?.tools?.[0]?.turnId ?? row?.turn?.turnId ?? null;
+
+    return rowTurn !== turnId && !(row?.id ?? '').includes(turnId);
+}
+
+/*
+ * Holds the tracker to the two cases a comparison of props and state gets wrong, before anything is
+ * measured with it: a `memo` that bails out on a comparator of its own did not run, and a component
+ * that reads a context and holds no state did.
+ */
+async function checkRenderTracker(): Promise<void> {
+    const Shade = createContext(0);
+    const ran = new Set<string>();
+    const tracked = new Set<string>();
+    const values = { count: 0, shade: 0 };
+    const listeners = new Set<() => void>();
+
+    const subscribe = (listener: () => void): (() => void) => {
+        listeners.add(listener);
+
+        return () => listeners.delete(listener);
+    };
+
+    const change = (name: keyof typeof values): void => {
+        values[name] += 1;
+        listeners.forEach((listener) => listener());
+    };
+
+    function ReadsContext() {
+        ran.add('ReadsContext');
+
+        return createElement('i', null, useContext(Shade));
+    }
+
+    const Guarded = memo(
+        function Guarded({ label }: { label: { text: string } }) {
+            ran.add('Guarded');
+
+            return createElement('b', null, label.text);
+        },
+        (before, after) => before.label.text === after.label.text
+    );
+
+    function Counter() {
+        const count = useSyncExternalStore(subscribe, () => values.count);
+        ran.add('Counter');
+
+        return createElement('div', null, count, createElement(Guarded, { label: { text: 'same' } }));
+    }
+
+    const still = [createElement(ReadsContext, { key: 'context' }), createElement(Counter, { key: 'counter' })];
+
+    function Shaded() {
+        const shade = useSyncExternalStore(subscribe, () => values.shade);
+        ran.add('Shaded');
+
+        return createElement(Shade.Provider, { value: shade }, still);
+    }
+
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    const tracker = renderTracker(container);
+
+    const onRender = (): void => {
+        for (const fiber of tracker.rendered()) {
+            tracked.add(nameOf(fiber)!);
+        }
+    };
+
+    const expectRan = async (what: string, name: keyof typeof values, expected: readonly string[]): Promise<void> => {
+        ran.clear();
+        tracked.clear();
+        await act(async () => change(name));
+
+        const called = [...ran].sort().join(', ');
+        const counted = [...tracked].sort().join(', ');
+
+        if (called !== expected.join(', ') || counted !== called) {
+            throw new Error(
+                `The render tracker is off for ${what}: expected ${expected.join(', ')}, the functions that ran were ${called}, it counted ${counted}.`
+            );
+        }
+    };
+
+    try {
+        await act(async () => root.render(createElement(Profiler, { id: 'check', onRender }, createElement(Shaded))));
+        await expectRan('a memo that bails out on its comparator', 'count', ['Counter']);
+        await expectRan('a component that only reads a context', 'shade', ['ReadsContext', 'Shaded']);
+    } finally {
+        await act(async () => root.unmount());
+        container.remove();
+    }
+}
+
+async function measureMount(sharedShiki: Highlighter, fixture: LongThreadFixture): Promise<Sample> {
+    const info = createThreadInfo(null, fixture.turns);
+    const rows = rowsOf(fixture.items, null);
+    const rowKinds = rows.map((row) => row.kind);
+
+    return withThread(sharedShiki, { items: fixture.items, info, rowKinds: () => rowKinds }, async (scene) => {
+        const started = performance.now();
+        await scene.mount(createElement(ChatShell, { focused: false }));
+        const wallMs = performance.now() - started;
+
+        const derive = timed(() => rowsOf(fixture.items, null));
+        const keep = timed(() => keepUnchangedRows(rows, derive.value));
+        scene.rendersOf(['ChatShell', 'Timeline', 'ThreadRow', 'Composer']);
+
+        return {
+            counts: {
+                turns: fixture.turns,
+                items: fixture.items.length,
+                rows: rows.length,
+                rowsDrawn: scene.container.querySelectorAll('[data-index]').length,
+                domElements: scene.container.querySelectorAll('*').length,
+                commits: scene.commits,
+                mounts: scene.mounts
+            },
+            renders: {},
+            timings: { wallMs, renderMs: scene.renderMs, deriveRowsMs: derive.ms, keepRowsMs: keep.ms }
+        };
+    });
+}
+
+async function measureStream(sharedShiki: Highlighter, fixture: LongThreadFixture, stream: { fullText: string; deltas: string[] }): Promise<Sample> {
     const tailTurnId = `turn-${fixture.turns + 1}`;
-    const streamItemId = `reply-${fixture.turns + 1}`;
+    const replyId = `reply-${fixture.turns + 1}`;
     const baseTime = 1_700_005_000_000;
 
-    const initialItems: ChatThreadItem[] = [
+    const items: ChatThreadItem[] = [
         ...fixture.items,
         { id: tailTurnId, kind: 'turn', turnId: tailTurnId, createdAt: baseTime, state: 'running', endedAt: null, costUsd: 0 },
         { id: `user-${fixture.turns + 1}`, kind: 'user', turnId: tailTurnId, createdAt: baseTime + 10, text: 'Summarize the rendering architecture.' },
-        { id: streamItemId, kind: 'assistant', turnId: tailTurnId, createdAt: baseTime + 20, text: '', streaming: true }
+        { id: replyId, kind: 'assistant', turnId: tailTurnId, createdAt: baseTime + 20, text: '', streaming: true }
     ];
 
     const info = createThreadInfo(tailTurnId, fixture.turns + 1);
-    const derived = deriveTimelineRows(initialItems, {
-        expandedGroups: EMPTY_SET,
-        expandedTurns: EMPTY_SET,
-        expandedSubagents: EMPTY_SET,
-        activeTurnId: tailTurnId
-    });
-    const rowKinds = derived.map((row) => row.kind);
-    const clock = new ManualClock();
-    const restoreShims = installLayoutShims(
-        makeLayoutForRows(() => rowKinds, 96),
-        clock
-    );
-    const container = createContainer();
-    const root = createRoot(container);
-    const profiler = createProfilerBucket();
+    const rowKinds = rowsOf(items, tailTurnId).map((row) => row.kind);
 
-    try {
-        useProvidersStore.getState().setProviders(SCOPE_ID, [BENCH_PROVIDER]);
-        useChats.getState().reset(CHAT_KEY, info, initialItems);
+    return withThread(sharedShiki, { items, info, rowKinds: () => rowKinds }, async (scene) => {
+        await scene.mount(createElement(ChatShell, { focused: false }));
+        await scene.settle();
 
-        await act(async () => {
-            root.render(
-                createElement(
-                    ChatHostProvider,
-                    { host },
-                    createElement(
-                        ChatScopeContext.Provider,
-                        { value: scope },
-                        createElement(
-                            'div',
-                            { className: 'chat-column' },
-                            createElement(
-                                Profiler,
-                                { id: 'timeline-stream', onRender: profiler.onRender },
-                                createElement(Timeline, { chatId: CHAT_ID, composer: createComposerNode(info) })
-                            )
-                        )
-                    )
-                )
-            );
-        });
-
-        if (container.querySelector(`[data-item-id="${streamItemId}"]`) === null) {
-            throw new Error(`Streaming benchmark expected tail row ${streamItemId} to be mounted in the viewport.`);
+        if (scene.container.querySelector(`[data-item-id="${replyId}"]`) === null) {
+            throw new Error(`The reply ${replyId} is not drawn, so its words would be measured on nothing.`);
         }
 
-        const tracker = createRenderTracker(container);
-        tracker.snapshot();
-        profiler.reset();
+        let rowsOutsideTurn = 0;
+
+        scene.onRendered = (fiber) => {
+            rowsOutsideTurn += isRowOutsideTurn(fiber, tailTurnId) ? 1 : 0;
+        };
+
+        scene.begin();
 
         const deltaTimes: number[] = [];
-        const allRenderedFibers: Fiber[] = [];
-        const burstStart = performance.now();
+        const started = performance.now();
 
         for (const delta of stream.deltas) {
-            const stepStart = performance.now();
+            const stepStarted = performance.now();
 
             await act(async () => {
-                useChats.getState().apply(CHAT_KEY, { type: 'delta', itemId: streamItemId, text: delta });
-                // Advance the reveal animation clock so useRevealedText reveals incoming tokens into ReplyMarkdown.
-                clock.step(100);
+                useChats.getState().apply(CHAT_KEY, { type: 'delta', itemId: replyId, text: delta });
+                // The words are let in frame by frame (`useRevealedText`), so each delta gets a frame.
+                scene.clock.step(100);
             });
 
-            deltaTimes.push(performance.now() - stepStart);
-            allRenderedFibers.push(...tracker.rendered());
+            deltaTimes.push(performance.now() - stepStarted);
         }
 
-        const totalWallMs = performance.now() - burstStart;
-        const revealedNode = container.querySelector(`[data-item-id="${streamItemId}"]`);
-        const revealedChars = revealedNode?.textContent?.length ?? 0;
+        const wallMs = performance.now() - started;
+        const revealedChars = scene.container.querySelector(`[data-item-id="${replyId}"]`)?.textContent?.length ?? 0;
 
-        if (revealedChars < 3000) {
-            throw new Error(`Streaming benchmark revealed too little text (${revealedChars} chars); reveal loop may be stalled.`);
+        if (revealedChars < stream.fullText.length / 2) {
+            throw new Error(`Only ${revealedChars} characters of the reply were let in, so the frames do not reach it.`);
         }
 
-        const fiberCounts = countFibersByName(allRenderedFibers);
-        const nonTailRowCommits = countNonTailRowCommits(allRenderedFibers, tailTurnId);
+        const byId = Object.fromEntries(items.map((item) => [item.id, item]));
+        let state = { info, items: byId, structure: byId, order: items.map((item) => item.id) };
 
-        // Pure JS hot-function benchmarks over the exact same 100 deltas.
-        const cleanItems = Object.fromEntries(initialItems.map((item) => [item.id, item]));
-        let storeState = {
-            info,
-            items: cleanItems,
-            structure: cleanItems,
-            order: initialItems.map((item) => item.id)
-        };
-
-        const applyStart = performance.now();
-
-        for (const delta of stream.deltas) {
-            storeState = applyEvent(storeState, { type: 'delta', itemId: streamItemId, text: delta });
-        }
-
-        const applyEventTotalMs = performance.now() - applyStart;
-
-        const deriveStart = performance.now();
-        deriveTimelineRows(
-            storeState.order.map((id) => storeState.structure[id]!),
-            {
-                expandedGroups: EMPTY_SET,
-                expandedTurns: EMPTY_SET,
-                expandedSubagents: EMPTY_SET,
-                activeTurnId: tailTurnId
+        const apply = timed(() => {
+            for (const delta of stream.deltas) {
+                state = applyEvent(state, { type: 'delta', itemId: replyId, text: delta });
             }
-        );
-        const deriveTimelineRowsOnceMs = performance.now() - deriveStart;
+        });
 
         const splitter = createMarkdownBlockSplitter();
-        let accumulated = '';
-        let splitMs = 0;
-        let parseMs = 0;
-        const remarkPlugins = [remarkGfm];
-        const rehypePlugins = [rehypeFadeWords];
 
-        for (const delta of stream.deltas) {
-            accumulated += delta;
-            const splitStart = performance.now();
-            const blocks = splitter(accumulated);
-            splitMs += performance.now() - splitStart;
+        const split = timed(() => {
+            let text = '';
 
-            const tailBlock = blocks.at(-1);
-
-            if (tailBlock !== undefined && tailBlock.fence === undefined) {
-                const parseStart = performance.now();
-                parseMarkdown(null, { remarkPlugins, rehypePlugins, children: tailBlock.text });
-                parseMs += performance.now() - parseStart;
+            for (const delta of stream.deltas) {
+                text += delta;
+                splitter(text);
             }
-        }
+        });
 
         return {
-            deltas: stream.deltas.length,
-            totalChars: stream.fullText.length,
-            revealedChars,
-            totalWallMs,
-            deltaP50Ms: percentile(deltaTimes, 0.5),
-            deltaP95Ms: percentile(deltaTimes, 0.95),
-            deltaMeanMs: mean(deltaTimes),
-            profilerCommits: profiler.bucket.commits,
-            profilerActualDurationMs: profiler.bucket.actualDurationMs,
-            profilerBaseDurationMs: profiler.bucket.baseDurationMs,
-            fiberCommits: {
-                total: allRenderedFibers.length,
-                timeline: fiberCounts.Timeline ?? 0,
-                threadRow: fiberCounts.ThreadRow ?? 0,
-                assistantRow: fiberCounts.AssistantRow ?? 0,
-                replyMarkdown: fiberCounts.ReplyMarkdown ?? 0,
-                replyBlock: fiberCounts.ReplyBlock ?? 0,
-                replyFence: fiberCounts.ReplyFence ?? 0,
-                codeBlock: fiberCounts.CodeBlock ?? 0,
-                nonTailRow: nonTailRowCommits
+            counts: {
+                deltas: stream.deltas.length,
+                chars: stream.fullText.length,
+                revealedChars,
+                commits: scene.commits,
+                renders: scene.totalRenders(),
+                mounts: scene.mounts,
+                rowsOutsideTurn
             },
-            hotJs: {
-                applyEventTotalMs,
-                deriveTimelineRowsOnceMs,
-                splitMarkdownBlocksTotalMs: splitMs,
-                parseMarkdownTailTotalMs: parseMs
+            renders: scene.rendersOf(['ChatShell', 'Timeline', 'ThreadRow', 'AssistantRow', 'ReplyMarkdown', 'ReplyBlock', 'ReplyFence', 'CodeBlock']),
+            timings: {
+                wallMs,
+                deltaP50Ms: percentile(deltaTimes, 0.5),
+                deltaP95Ms: percentile(deltaTimes, 0.95),
+                renderMs: scene.renderMs,
+                replyBlockSelfMs: scene.selfMsOf('ReplyBlock'),
+                applyEventMs: apply.ms,
+                splitBlocksMs: split.ms
             }
         };
-    } finally {
-        await act(async () => root.unmount());
-        container.remove();
-        writeDraft(CHAT_ID, EMPTY_DRAFT);
-        useChats.getState().forget(CHAT_KEY);
-        useProvidersStore.getState().forget(SCOPE_ID);
-        restoreShims();
-    }
+    });
 }
 
-/* Workload 3: Tool-Call Streaming Burst (60 updates: 10 tools x [start, 4 output deltas, finish]). */
-async function measureToolCallStreamingBurst(sharedShiki: Highlighter, fixture: LongThreadFixture) {
-    forgetParsedMarkdown();
-    writeDraft(CHAT_ID, EMPTY_DRAFT);
-    const host = await createColdCodeHost(sharedShiki);
-    const scope = createScope();
+function toolEvents(turnId: string, baseTime: number): ChatThreadEvent[] {
+    const events: ChatThreadEvent[] = [];
+    const names = ['Bash', 'Read', 'Grep', 'Edit'] as const;
+
+    for (let index = 0; index < 10; index++) {
+        const id = `live-tool-${index}`;
+        const name = names[index % names.length]!;
+        const createdAt = baseTime + 100 + index * 500;
+
+        const input =
+            name === 'Bash'
+                ? { command: `bun test packages/core/src/suite-${index}.test.ts` }
+                : name === 'Read'
+                  ? { file_path: `packages/core/src/module-${index}.ts` }
+                  : name === 'Grep'
+                    ? { pattern: `handleCase${index}`, path: 'packages/core/src' }
+                    : { file_path: `packages/core/src/module-${index}.ts`, old_string: 'oldValue', new_string: 'newValue' };
+
+        const call = { id, kind: 'tool', turnId, createdAt, toolUseId: id, name, input, parentToolUseId: null } as const;
+
+        events.push({
+            type: 'item',
+            item: { ...call, output: '', state: 'running', progress: { startedAt: createdAt, description: `Running ${name} #${index}`, output: '' } }
+        });
+
+        for (let chunk = 0; chunk < 4; chunk++) {
+            events.push({
+                type: 'delta',
+                itemId: id,
+                text: `[${name} #${index}] step ${chunk + 1}/4: processed ${(chunk + 1) * 25} entries without error\n`
+            });
+        }
+
+        events.push({ type: 'item', item: { ...call, output: `Completed ${name} #${index}: 4/4 steps passed.\n`, state: 'done' } });
+    }
+
+    return events;
+}
+
+async function measureTools(sharedShiki: Highlighter, fixture: LongThreadFixture): Promise<Sample> {
     const tailTurnId = `turn-${fixture.turns + 1}`;
     const baseTime = 1_700_006_000_000;
-    const anchorToolId = 'live-tool-anchor';
+    const anchorId = 'live-tool-anchor';
 
-    const initialItems: ChatThreadItem[] = [
+    const items: ChatThreadItem[] = [
         ...fixture.items,
         { id: tailTurnId, kind: 'turn', turnId: tailTurnId, createdAt: baseTime, state: 'running', endedAt: null, costUsd: 0 },
         { id: `user-${fixture.turns + 1}`, kind: 'user', turnId: tailTurnId, createdAt: baseTime + 10, text: 'Run the test suite and inspect failures.' },
         {
-            id: anchorToolId,
+            id: anchorId,
             kind: 'tool',
             turnId: tailTurnId,
             createdAt: baseTime + 20,
-            toolUseId: anchorToolId,
+            toolUseId: anchorId,
             name: 'Bash',
             input: { command: 'bun run typecheck' },
             output: 'ok\n',
@@ -1612,563 +1509,269 @@ async function measureToolCallStreamingBurst(sharedShiki: Highlighter, fixture: 
     ];
 
     const info = createThreadInfo(tailTurnId, fixture.turns + 1);
-    const expandedGroups = new Set<string>([`group-${anchorToolId}`]);
-    let currentRowKinds = deriveTimelineRows(initialItems, {
-        expandedGroups,
-        expandedTurns: EMPTY_SET,
-        expandedSubagents: EMPTY_SET,
-        activeTurnId: tailTurnId
-    }).map((row) => row.kind);
+    const expandedGroups = new Set([`group-${anchorId}`]);
+    const events = toolEvents(tailTurnId, baseTime);
+    let rowKinds = rowsOf(items, tailTurnId, expandedGroups).map((row) => row.kind);
 
-    const clock = new ManualClock();
-    const restoreShims = installLayoutShims(
-        makeLayoutForRows(() => currentRowKinds, 96),
-        clock
-    );
-    const container = createContainer();
-    const root = createRoot(container);
-    const profiler = createProfilerBucket();
+    return withThread(sharedShiki, { items, info, rowKinds: () => rowKinds }, async (scene) => {
+        await scene.mount(createElement(ChatShell, { focused: false }));
 
-    // Build 60 deterministic updates: 10 tools x (1 start + 4 live output deltas + 1 done).
-    const events: ChatThreadEvent[] = [];
-    const toolNames = ['Bash', 'Read', 'Grep', 'Edit'] as const;
-
-    for (let toolIndex = 0; toolIndex < 10; toolIndex++) {
-        const id = `live-tool-${toolIndex}`;
-        const name = toolNames[toolIndex % toolNames.length]!;
-        const createdAt = baseTime + 100 + toolIndex * 500;
-
-        const input =
-            name === 'Bash'
-                ? { command: `bun test packages/core/src/suite-${toolIndex}.test.ts` }
-                : name === 'Read'
-                  ? { file_path: `packages/core/src/module-${toolIndex}.ts` }
-                  : name === 'Grep'
-                    ? { pattern: `handleCase${toolIndex}`, path: 'packages/core/src' }
-                    : { file_path: `packages/core/src/module-${toolIndex}.ts`, old_string: 'oldValue', new_string: 'newValue' };
-
-        events.push({
-            type: 'item',
-            item: {
-                id,
-                kind: 'tool',
-                turnId: tailTurnId,
-                createdAt,
-                toolUseId: id,
-                name,
-                input,
-                output: '',
-                state: 'running',
-                parentToolUseId: null,
-                progress: { startedAt: createdAt, description: `Running ${name} #${toolIndex}`, output: '' }
-            }
-        });
-
-        for (let chunk = 0; chunk < 4; chunk++) {
-            events.push({
-                type: 'delta',
-                itemId: id,
-                text: `[${name} #${toolIndex}] step ${chunk + 1}/4: processed ${(chunk + 1) * 25} entries without error\n`
-            });
-        }
-
-        events.push({
-            type: 'item',
-            item: {
-                id,
-                kind: 'tool',
-                turnId: tailTurnId,
-                createdAt,
-                toolUseId: id,
-                name,
-                input,
-                output: `Completed ${name} #${toolIndex}: 4/4 steps passed.\n`,
-                state: 'done',
-                parentToolUseId: null
-            }
-        });
-    }
-
-    try {
-        useProvidersStore.getState().setProviders(SCOPE_ID, [BENCH_PROVIDER]);
-        useChats.getState().reset(CHAT_KEY, info, initialItems);
-
-        await act(async () => {
-            root.render(
-                createElement(
-                    ChatHostProvider,
-                    { host },
-                    createElement(
-                        ChatScopeContext.Provider,
-                        { value: scope },
-                        createElement(
-                            'div',
-                            { className: 'chat-column' },
-                            createElement(
-                                Profiler,
-                                { id: 'timeline-tools', onRender: profiler.onRender },
-                                createElement(Timeline, { chatId: CHAT_ID, composer: createComposerNode(info) })
-                            )
-                        )
-                    )
-                )
-            );
-        });
-
-        // Expand the tail tool group so WorkLiveRow and AnsiOutput render live streaming updates.
-        const groupButton = container.querySelector<HTMLButtonElement>(`[data-item-id="group-${anchorToolId}"] button[aria-expanded="false"]`);
+        // Opened, so the calls draw their live output and not one line for the group.
+        const groupButton = scene.container.querySelector<HTMLButtonElement>(`[data-item-id="group-${anchorId}"] button[aria-expanded="false"]`);
 
         if (groupButton === null) {
-            throw new Error(`Tool-call benchmark expected tail group button group-${anchorToolId} to be mounted in the viewport.`);
+            throw new Error(`The group group-${anchorId} is not drawn, so its calls would be measured on nothing.`);
         }
 
-        await act(async () => {
-            groupButton.click();
-        });
+        await act(async () => groupButton.click());
+        await scene.settle();
 
-        const tracker = createRenderTracker(container);
-        tracker.snapshot();
-        profiler.reset();
+        let rowsOutsideTurn = 0;
+
+        scene.onRendered = (fiber) => {
+            rowsOutsideTurn += isRowOutsideTurn(fiber, tailTurnId) ? 1 : 0;
+        };
+
+        scene.begin();
 
         const updateTimes: number[] = [];
-        const allRenderedFibers: Fiber[] = [];
-        const burstStart = performance.now();
+        const started = performance.now();
 
         for (const event of events) {
-            const stepStart = performance.now();
-
-            await act(async () => {
-                useChats.getState().apply(CHAT_KEY, event);
-            });
-
-            updateTimes.push(performance.now() - stepStart);
-            allRenderedFibers.push(...tracker.rendered());
+            const stepStarted = performance.now();
+            await act(async () => useChats.getState().apply(CHAT_KEY, event));
+            updateTimes.push(performance.now() - stepStarted);
 
             const latest = useChats.getState().byKey[CHAT_KEY];
 
             if (event.type === 'item' && latest !== undefined) {
-                currentRowKinds = deriveTimelineRows(
+                rowKinds = rowsOf(
                     latest.order.map((id) => latest.structure[id]!),
-                    {
-                        expandedGroups,
-                        expandedTurns: EMPTY_SET,
-                        expandedSubagents: EMPTY_SET,
-                        activeTurnId: tailTurnId
-                    }
+                    tailTurnId,
+                    expandedGroups
                 ).map((row) => row.kind);
             }
         }
 
-        const totalWallMs = performance.now() - burstStart;
-        const fiberCounts = countFibersByName(allRenderedFibers);
-        const nonTailRowCommits = countNonTailRowCommits(allRenderedFibers, tailTurnId);
-
-        if ((fiberCounts.WorkLiveRow ?? 0) === 0) {
-            throw new Error('Tool-call benchmark expected WorkLiveRow commits while streaming tool outputs.');
-        }
-
-        // Pure JS CPU timing of deriveTimelineRows + keepUnchangedRows across the 20 structural updates.
-        const cleanItems = Object.fromEntries(initialItems.map((item) => [item.id, item]));
-        let simState = {
-            info,
-            items: cleanItems,
-            structure: cleanItems,
-            order: initialItems.map((item) => item.id)
-        };
+        const wallMs = performance.now() - started;
+        const byId = Object.fromEntries(items.map((item) => [item.id, item]));
+        let state = { info, items: byId, structure: byId, order: items.map((item) => item.id) };
         const keeper = createRowKeeper();
-        keeper(
-            deriveTimelineRows(
-                simState.order.map((id) => simState.structure[id]!),
-                { expandedGroups, expandedTurns: EMPTY_SET, expandedSubagents: EMPTY_SET, activeTurnId: tailTurnId }
-            )
-        );
-        let deriveTotalMs = 0;
-        let keepTotalMs = 0;
+        keeper(rowsOf(items, tailTurnId, expandedGroups));
+        let deriveRowsMs = 0;
+        let keepRowsMs = 0;
 
         for (const event of events) {
-            const beforeStructure = simState.structure;
-            simState = applyEvent(simState, event);
+            const before = state.structure;
+            state = applyEvent(state, event);
 
-            if (simState.structure !== beforeStructure) {
-                const ordered = simState.order.map((id) => simState.structure[id]!);
-                const dStart = performance.now();
-                const nextRows = deriveTimelineRows(ordered, {
-                    expandedGroups,
-                    expandedTurns: EMPTY_SET,
-                    expandedSubagents: EMPTY_SET,
-                    activeTurnId: tailTurnId
-                });
-                deriveTotalMs += performance.now() - dStart;
-
-                const kStart = performance.now();
-                keeper(nextRows);
-                keepTotalMs += performance.now() - kStart;
+            // Rows are derived again only when the structure changed, as `Timeline` does.
+            if (state.structure !== before) {
+                const ordered = state.order.map((id) => state.structure[id]!);
+                const derive = timed(() => rowsOf(ordered, tailTurnId, expandedGroups));
+                deriveRowsMs += derive.ms;
+                keepRowsMs += timed(() => keeper(derive.value)).ms;
             }
         }
 
         return {
-            updates: events.length,
-            structuralUpdates: events.filter((event) => event.type === 'item').length,
-            outputDeltas: events.filter((event) => event.type === 'delta').length,
-            totalWallMs,
-            updateP50Ms: percentile(updateTimes, 0.5),
-            updateP95Ms: percentile(updateTimes, 0.95),
-            updateMeanMs: mean(updateTimes),
-            profilerCommits: profiler.bucket.commits,
-            profilerActualDurationMs: profiler.bucket.actualDurationMs,
-            profilerBaseDurationMs: profiler.bucket.baseDurationMs,
-            fiberCommits: {
-                total: allRenderedFibers.length,
-                timeline: fiberCounts.Timeline ?? 0,
-                threadRow: fiberCounts.ThreadRow ?? 0,
-                workGroupRow: fiberCounts.WorkGroupRow ?? 0,
-                workLiveRow: fiberCounts.WorkLiveRow ?? 0,
-                workRow: fiberCounts.WorkRow ?? 0,
-                workingRow: fiberCounts.WorkingRow ?? 0,
-                ansiOutput: fiberCounts.AnsiOutput ?? 0,
-                nonTailRow: nonTailRowCommits
+            counts: {
+                updates: events.length,
+                structuralUpdates: events.filter((event) => event.type === 'item').length,
+                outputDeltas: events.filter((event) => event.type === 'delta').length,
+                commits: scene.commits,
+                renders: scene.totalRenders(),
+                mounts: scene.mounts,
+                rowsOutsideTurn
             },
-            hotJs: {
-                deriveTimelineRowsTotalMs: deriveTotalMs,
-                keepUnchangedRowsTotalMs: keepTotalMs
+            renders: scene.rendersOf(['ChatShell', 'Timeline', 'ThreadRow', 'WorkGroupRow', 'WorkLiveRow', 'WorkingRow', 'AnsiOutput']),
+            timings: {
+                wallMs,
+                updateP50Ms: percentile(updateTimes, 0.5),
+                updateP95Ms: percentile(updateTimes, 0.95),
+                renderMs: scene.renderMs,
+                deriveRowsMs,
+                keepRowsMs
             }
         };
-    } finally {
-        await act(async () => root.unmount());
-        container.remove();
-        writeDraft(CHAT_ID, EMPTY_DRAFT);
-        useChats.getState().forget(CHAT_KEY);
-        useProvidersStore.getState().forget(SCOPE_ID);
-        restoreShims();
-    }
-}
-
-/* Workload 4: Heavy Markdown (15 KB, 8 fenced code blocks) + 400-line UnifiedDiff render. */
-async function measureHeavyMarkdownAndDiff(sharedShiki: Highlighter, heavyMarkdown: string, diffFixture: ReturnType<typeof buildUnifiedDiff400>) {
-    forgetParsedMarkdown();
-    const editorEngine = createSmartEditorEngine({ tokenizer: async () => null });
-    const host = await createColdCodeHost(sharedShiki, editorEngine);
-    const scope = createScope();
-    const clock = new ManualClock();
-    const restoreShims = installLayoutShims(
-        makeLayoutForRows(() => [], 0),
-        clock
-    );
-
-    const mdContainer = createContainer();
-    const mdRoot = createRoot(mdContainer);
-    const mdProfiler = createProfilerBucket();
-
-    const diffContainer = createContainer();
-    const diffRoot = createRoot(diffContainer);
-    const diffProfiler = createProfilerBucket();
-
-    try {
-        const mdStart = performance.now();
-
-        await act(async () => {
-            mdRoot.render(
-                createElement(
-                    ChatHostProvider,
-                    { host },
-                    createElement(
-                        ChatScopeContext.Provider,
-                        { value: scope },
-                        createElement(
-                            Profiler,
-                            { id: 'heavy-markdown', onRender: mdProfiler.onRender },
-                            createElement(ReplyMarkdown, { text: heavyMarkdown, streaming: false })
-                        )
-                    )
-                )
-            );
-        });
-
-        const mdWallMs = performance.now() - mdStart;
-        const mdDomElements = countDomElements(mdContainer);
-        const codeBlockCount = mdContainer.querySelectorAll('.chat-code').length;
-
-        const diffStart = performance.now();
-
-        await act(async () => {
-            diffRoot.render(
-                createElement(
-                    ChatHostProvider,
-                    { host },
-                    createElement(
-                        ChatScopeContext.Provider,
-                        { value: scope },
-                        createElement(
-                            Profiler,
-                            { id: 'heavy-diff', onRender: diffProfiler.onRender },
-                            createElement(UnifiedDiff, { change: diffFixture.change, contents: diffFixture.contents })
-                        )
-                    )
-                )
-            );
-        });
-
-        const diffWallMs = performance.now() - diffStart;
-        const diffDomElements = countDomElements(diffContainer);
-        const diffOmitted = diffContainer.querySelector('[data-diff-omitted]') !== null;
-        const diffUnavailable = diffContainer.querySelector('[data-diff-unavailable]') !== null;
-
-        if (diffOmitted || diffUnavailable) {
-            throw new Error(`UnifiedDiff benchmark failed to render real diff (omitted=${diffOmitted}, unavailable=${diffUnavailable}).`);
-        }
-
-        // Pure JS hot-function CPU times.
-        forgetParsedMarkdown();
-        const splitStart = performance.now();
-        const blocks = splitMarkdownBlocks(heavyMarkdown);
-        const splitMarkdownBlocksMs = performance.now() - splitStart;
-
-        const parseStart = performance.now();
-
-        for (const block of blocks) {
-            if (block.fence === undefined) {
-                parseMarkdown('bench-heavy', { remarkPlugins: [remarkGfm], children: block.text });
-            }
-        }
-
-        const parseMarkdownMs = performance.now() - parseStart;
-
-        const patchStart = performance.now();
-        diffDocument(parsePatch(diffFixture.change.diff), diffFixture.contents, false);
-        const parsePatchAndDiffDocMs = performance.now() - patchStart;
-
-        return {
-            markdown: {
-                bytes: heavyMarkdown.length,
-                codeBlocks: codeBlockCount,
-                wallMs: mdWallMs,
-                profilerCommits: mdProfiler.bucket.commits,
-                profilerActualDurationMs: mdProfiler.bucket.actualDurationMs,
-                profilerBaseDurationMs: mdProfiler.bucket.baseDurationMs,
-                domElements: mdDomElements,
-                hotJs: {
-                    splitMarkdownBlocksMs,
-                    parseMarkdownMs
-                }
-            },
-            unifiedDiff: {
-                diffLines: diffFixture.diffLines,
-                wallMs: diffWallMs,
-                profilerCommits: diffProfiler.bucket.commits,
-                profilerActualDurationMs: diffProfiler.bucket.actualDurationMs,
-                profilerBaseDurationMs: diffProfiler.bucket.baseDurationMs,
-                domElements: diffDomElements,
-                hotJs: {
-                    parsePatchAndDiffDocMs
-                }
-            },
-            totalWallMs: mdWallMs + diffWallMs,
-            totalActualDurationMs: mdProfiler.bucket.actualDurationMs + diffProfiler.bucket.actualDurationMs,
-            totalDomElements: mdDomElements + diffDomElements
-        };
-    } finally {
-        await act(async () => mdRoot.unmount());
-        await act(async () => diffRoot.unmount());
-        mdContainer.remove();
-        diffContainer.remove();
-        restoreShims();
-    }
-}
-
-/* Workload 5: Composer Typing in a Long Thread (50 keystrokes while 150-turn thread is mounted). */
-async function measureComposerTyping(sharedShiki: Highlighter, fixture: LongThreadFixture) {
-    forgetParsedMarkdown();
-    writeDraft(CHAT_ID, EMPTY_DRAFT);
-    const host = await createColdCodeHost(sharedShiki);
-    const scope = createScope();
-    const info = createThreadInfo(null, fixture.turns);
-    const derived = deriveTimelineRows(fixture.items, {
-        expandedGroups: EMPTY_SET,
-        expandedTurns: EMPTY_SET,
-        expandedSubagents: EMPTY_SET,
-        activeTurnId: null
     });
-    const rowKinds = derived.map((row) => row.kind);
-    const clock = new ManualClock();
-    const restoreShims = installLayoutShims(
-        makeLayoutForRows(() => rowKinds, 96),
-        clock
+}
+
+async function measureMarkdown(sharedShiki: Highlighter, markdown: string): Promise<Sample> {
+    forgetParsedMarkdown();
+    const host = await createColdCodeHost(sharedShiki);
+
+    return withScene(
+        makeLayoutForRows(() => NO_ROWS, 0),
+        host,
+        async (scene) => {
+            const started = performance.now();
+            await scene.mount(createElement(ReplyMarkdown, { text: markdown, streaming: false }));
+            const wallMs = performance.now() - started;
+            const split = timed(() => splitMarkdownBlocks(markdown));
+            scene.rendersOf(['ReplyMarkdown', 'ReplyBlock', 'ReplyFence', 'CodeBlock']);
+
+            return {
+                counts: {
+                    chars: markdown.length,
+                    codeBlocks: scene.container.querySelectorAll('.chat-code').length,
+                    domElements: scene.container.querySelectorAll('*').length,
+                    commits: scene.commits,
+                    mounts: scene.mounts
+                },
+                renders: {},
+                timings: { wallMs, renderMs: scene.renderMs, replyBlockSelfMs: scene.selfMsOf('ReplyBlock'), splitBlocksMs: split.ms }
+            };
+        }
     );
-    const container = createContainer();
-    const root = createRoot(container);
-    const composerProfiler = createProfilerBucket();
-    const promptText = 'Please refactor the timeline scroll anchoring fix.';
+}
 
-    try {
-        useProvidersStore.getState().setProviders(SCOPE_ID, [BENCH_PROVIDER]);
-        useChats.getState().reset(CHAT_KEY, info, fixture.items);
+async function measureDiff(sharedShiki: Highlighter, diff: ReturnType<typeof buildUnifiedDiff400>): Promise<Sample> {
+    // No tokenizer: the editor lays the diff out and colors nothing, so this is the cost of the layout alone.
+    const host = await createColdCodeHost(sharedShiki, createSmartEditorEngine({ tokenizer: async () => null }));
 
-        const composerNode: ReactNode = createElement(
-            Profiler,
-            { id: 'composer-typing', onRender: composerProfiler.onRender },
-            createElement(Composer, {
-                chatId: CHAT_ID,
-                info,
-                focused: true,
-                disabled: false,
-                readOnly: false,
-                providerFixed: false,
-                onSend: () => undefined,
-                onRetarget: async () => undefined
-            })
-        );
+    return withScene(
+        makeLayoutForRows(() => NO_ROWS, 0),
+        host,
+        async (scene) => {
+            const started = performance.now();
+            await scene.mount(createElement(UnifiedDiff, { change: diff.change, contents: diff.contents }));
+            const wallMs = performance.now() - started;
 
-        await act(async () => {
-            root.render(
-                createElement(
-                    ChatHostProvider,
-                    { host },
-                    createElement(
-                        ChatScopeContext.Provider,
-                        { value: scope },
-                        createElement('div', { className: 'chat-column' }, createElement(Timeline, { chatId: CHAT_ID, composer: composerNode }))
-                    )
-                )
-            );
-        });
+            for (const state of ['omitted', 'unavailable']) {
+                if (scene.container.querySelector(`[data-diff-${state}]`) !== null) {
+                    throw new Error(`The diff is ${state}, so there is no diff to measure.`);
+                }
+            }
 
-        const contentDom = container.querySelector('.cm-content') as HTMLElement | null;
-        const editorView: EditorView | null = contentDom === null ? null : CodeMirrorView.findFromDOM(contentDom);
+            const document = timed(() => diffDocument(parsePatch(diff.change.diff), diff.contents, false));
+            scene.rendersOf(['UnifiedDiff']);
 
-        if (editorView === null) {
-            throw new Error('Composer typing benchmark could not locate mounted CodeMirror EditorView.');
+            return {
+                counts: { diffLines: diff.diffLines, domElements: scene.container.querySelectorAll('*').length, commits: scene.commits, mounts: scene.mounts },
+                renders: {},
+                timings: { wallMs, renderMs: scene.renderMs, diffDocumentMs: document.ms }
+            };
+        }
+    );
+}
+
+const PROMPT = 'Please refactor the timeline scroll anchoring fix.';
+const PARENT_RENDERS = 5;
+const COMPOSER_TREE = ['ChatShell', 'Timeline', 'ThreadRow', 'Composer', 'ComposerInput'] as const;
+
+async function measureComposer(sharedShiki: Highlighter, fixture: LongThreadFixture): Promise<Sample> {
+    const info = createThreadInfo(null, fixture.turns);
+    const rowKinds = rowsOf(fixture.items, null).map((row) => row.kind);
+
+    return withThread(sharedShiki, { items: fixture.items, info, rowKinds: () => rowKinds }, async (scene) => {
+        await scene.mount(createElement(ChatShell, { focused: true }));
+        await scene.settle();
+
+        const content = scene.container.querySelector<HTMLElement>('.cm-content');
+        const editor = content === null ? null : EditorView.findFromDOM(content);
+
+        if (editor === null) {
+            throw new Error('The composer drew no editor to type in.');
         }
 
-        const tracker = createRenderTracker(container);
-        tracker.snapshot();
-        composerProfiler.reset();
+        scene.begin();
 
-        const keystrokeTimes: number[] = [];
-        const allRenderedFibers: Fiber[] = [];
-        const typingStart = performance.now();
+        const keyTimes: number[] = [];
+        const started = performance.now();
 
-        for (const char of promptText) {
-            const stepStart = performance.now();
+        for (const char of PROMPT) {
+            const stepStarted = performance.now();
 
             await act(async () => {
-                editorView.dispatch(editorView.state.replaceSelection(char), { userEvent: 'input.type' });
-                clock.step(16);
+                editor.dispatch(editor.state.replaceSelection(char), { userEvent: 'input.type' });
+                scene.clock.step(16);
             });
 
-            keystrokeTimes.push(performance.now() - stepStart);
-            allRenderedFibers.push(...tracker.rendered());
+            keyTimes.push(performance.now() - stepStarted);
         }
 
-        const totalWallMs = performance.now() - typingStart;
-        const typedText = editorView.state.doc.toString();
+        const wallMs = performance.now() - started;
 
-        if (typedText !== promptText) {
-            throw new Error(`Composer typing mismatch: expected ${promptText.length} chars, got ${typedText.length}.`);
+        if (editor.state.doc.toString() !== PROMPT) {
+            throw new Error(`The editor holds "${editor.state.doc.toString()}" and not what was typed.`);
         }
 
-        const fiberCounts = countFibersByName(allRenderedFibers);
-        const timelineRerenders = fiberCounts.Timeline ?? 0;
-        const threadRowRerenders = fiberCounts.ThreadRow ?? 0;
+        const typing = { commits: scene.commits, renderMs: scene.renderMs, renders: scene.rendersOf(COMPOSER_TREE) };
+        scene.begin();
+
+        // The parent renders again as it does in an app: on the chat's state, here its usage, which no row draws.
+        for (let step = 1; step <= PARENT_RENDERS; step++) {
+            await act(async () => useChats.getState().status(CHAT_KEY, { ...info, usage: { ...info.usage, contextTokens: 64_200 + step } } as ChatThreadInfo));
+        }
+
+        const parent = scene.rendersOf(COMPOSER_TREE);
 
         return {
-            keystrokes: promptText.length,
-            totalWallMs,
-            keystrokeP50Ms: percentile(keystrokeTimes, 0.5),
-            keystrokeP95Ms: percentile(keystrokeTimes, 0.95),
-            keystrokeMeanMs: mean(keystrokeTimes),
-            composerProfilerCommits: composerProfiler.bucket.commits,
-            composerProfilerActualDurationMs: composerProfiler.bucket.actualDurationMs,
-            composerProfilerBaseDurationMs: composerProfiler.bucket.baseDurationMs,
-            fiberCommits: {
-                total: allRenderedFibers.length,
-                composer: fiberCounts.Composer ?? 0,
-                composerInput: fiberCounts.ComposerInput ?? 0,
-                timeline: timelineRerenders,
-                threadRow: threadRowRerenders,
-                assistantRow: fiberCounts.AssistantRow ?? 0,
-                userRow: fiberCounts.UserRow ?? 0,
-                scrubber: fiberCounts.Scrubber ?? 0
+            counts: { keystrokes: PROMPT.length, typingCommits: typing.commits, parentRenders: PARENT_RENDERS, parentCommits: scene.commits },
+            renders: {
+                ...Object.fromEntries(COMPOSER_TREE.map((name) => [`typing.${name}`, typing.renders[name]!])),
+                ...Object.fromEntries(COMPOSER_TREE.map((name) => [`parent.${name}`, parent[name]!]))
             },
-            timelineRerendered: timelineRerenders > 0 || threadRowRerenders > 0
+            timings: {
+                wallMs,
+                keystrokeP50Ms: percentile(keyTimes, 0.5),
+                keystrokeP95Ms: percentile(keyTimes, 0.95),
+                typingRenderMs: typing.renderMs,
+                parentRenderMs: scene.renderMs
+            }
         };
-    } finally {
-        await act(async () => root.unmount());
-        container.remove();
-        writeDraft(CHAT_ID, EMPTY_DRAFT);
-        useChats.getState().forget(CHAT_KEY);
-        useProvidersStore.getState().forget(SCOPE_ID);
-        restoreShims();
-    }
+    });
 }
 
-async function runSeries<T>(warmup: number, runs: number, fn: () => Promise<T>): Promise<T[]> {
-    for (let i = 0; i < warmup; i++) {
-        await fn();
+/* One sample for the runs of a workload: its counts, which every run has to agree on, and the median of each timing. */
+function summarize(title: string, samples: readonly Sample[]): Sample {
+    const first = samples[0]!;
+
+    for (const sample of samples) {
+        for (const group of ['counts', 'renders'] as const) {
+            for (const [name, value] of Object.entries(first[group])) {
+                if (sample[group][name] !== value) {
+                    throw new Error(`${title}: ${group}.${name} is ${value} in one run and ${sample[group][name]} in another, so it measures the machine.`);
+                }
+            }
+        }
     }
 
-    const results: T[] = [];
+    const timings = Object.fromEntries(
+        Object.keys(first.timings).map((name) => [
+            name,
+            round(
+                percentile(
+                    samples.map((sample) => sample.timings[name]!),
+                    0.5
+                )
+            )
+        ])
+    );
 
-    for (let i = 0; i < runs; i++) {
-        results.push(await fn());
-    }
-
-    return results;
+    return { counts: first.counts, renders: first.renders, timings };
 }
 
-function summarizeTable(report: BenchmarkReport): string {
-    const rows: Array<[string, string, string, string, string]> = [
-        ['Workload', 'Wall (ms)', 'Profiler (ms / commits)', 'Hot JS (ms)', 'DOM / Isolation'],
-        [
-            '1. Long Thread Mount',
-            `${report.workloads.longThreadMount.wallMs}`,
-            `${report.workloads.longThreadMount.profilerActualDurationMs} / ${report.workloads.longThreadMount.profilerCommits}`,
-            `derive ${report.workloads.longThreadMount.hotJs.deriveTimelineRowsMs} | keep ${report.workloads.longThreadMount.hotJs.keepUnchangedRowsMs}`,
-            `${report.workloads.longThreadMount.domElements} els (${report.workloads.longThreadMount.mountedRows}/${report.workloads.longThreadMount.derivedRows} rows)`
-        ],
-        [
-            '2. Stream Burst (100d)',
-            `${report.workloads.streamingTokenBurst.totalWallMs} (p50 ${report.workloads.streamingTokenBurst.deltaP50Ms} / p95 ${report.workloads.streamingTokenBurst.deltaP95Ms})`,
-            `${report.workloads.streamingTokenBurst.profilerActualDurationMs} / ${report.workloads.streamingTokenBurst.profilerCommits}`,
-            `split ${report.workloads.streamingTokenBurst.hotJs.splitMarkdownBlocksTotalMs} | md ${report.workloads.streamingTokenBurst.hotJs.parseMarkdownTailTotalMs}`,
-            `row=${report.workloads.streamingTokenBurst.fiberCommits.assistantRow} nonTail=${report.workloads.streamingTokenBurst.fiberCommits.nonTailRow}`
-        ],
-        [
-            '3. Tool Burst (60u)',
-            `${report.workloads.toolCallStreamingBurst.totalWallMs} (p50 ${report.workloads.toolCallStreamingBurst.updateP50Ms} / p95 ${report.workloads.toolCallStreamingBurst.updateP95Ms})`,
-            `${report.workloads.toolCallStreamingBurst.profilerActualDurationMs} / ${report.workloads.toolCallStreamingBurst.profilerCommits}`,
-            `derive ${report.workloads.toolCallStreamingBurst.hotJs.deriveTimelineRowsTotalMs} | keep ${report.workloads.toolCallStreamingBurst.hotJs.keepUnchangedRowsTotalMs}`,
-            `rows=${report.workloads.toolCallStreamingBurst.fiberCommits.threadRow} live=${report.workloads.toolCallStreamingBurst.fiberCommits.workLiveRow} nonTail=${report.workloads.toolCallStreamingBurst.fiberCommits.nonTailRow}`
-        ],
-        [
-            '4a. Heavy Markdown 15KB',
-            `${report.workloads.heavyMarkdownAndDiff.markdown.wallMs}`,
-            `${report.workloads.heavyMarkdownAndDiff.markdown.profilerActualDurationMs} / ${report.workloads.heavyMarkdownAndDiff.markdown.profilerCommits}`,
-            `split ${report.workloads.heavyMarkdownAndDiff.markdown.hotJs.splitMarkdownBlocksMs} | md ${report.workloads.heavyMarkdownAndDiff.markdown.hotJs.parseMarkdownMs}`,
-            `${report.workloads.heavyMarkdownAndDiff.markdown.domElements} els (${report.workloads.heavyMarkdownAndDiff.markdown.codeBlocks} fences)`
-        ],
-        [
-            '4b. UnifiedDiff 400L',
-            `${report.workloads.heavyMarkdownAndDiff.unifiedDiff.wallMs}`,
-            `${report.workloads.heavyMarkdownAndDiff.unifiedDiff.profilerActualDurationMs} / ${report.workloads.heavyMarkdownAndDiff.unifiedDiff.profilerCommits}`,
-            `diffDoc ${report.workloads.heavyMarkdownAndDiff.unifiedDiff.hotJs.parsePatchAndDiffDocMs}`,
-            `${report.workloads.heavyMarkdownAndDiff.unifiedDiff.domElements} els (${report.workloads.heavyMarkdownAndDiff.unifiedDiff.diffLines} lines)`
-        ],
-        [
-            '5. Composer Typing 50k',
-            `${report.workloads.composerTyping.totalWallMs} (p50 ${report.workloads.composerTyping.keystrokeP50Ms} / p95 ${report.workloads.composerTyping.keystrokeP95Ms})`,
-            `${report.workloads.composerTyping.composerProfilerActualDurationMs} / ${report.workloads.composerTyping.composerProfilerCommits}`,
-            '-',
-            `timeline=${report.workloads.composerTyping.fiberCommits.timeline} rows=${report.workloads.composerTyping.fiberCommits.threadRow} (${report.workloads.composerTyping.timelineRerendered ? 'LEAK' : 'isolated'})`
-        ]
-    ];
+function tableOf(workloads: Record<string, Sample>): string {
+    const line = (label: string, values: Record<string, number>): string[] =>
+        Object.keys(values).length === 0
+            ? []
+            : [
+                  `    ${label.padEnd(20)}${Object.entries(values)
+                      .map(([name, value]) => `${name}=${value}`)
+                      .join('  ')}`
+              ];
 
-    const widths = [0, 1, 2, 3, 4].map((col) => Math.max(...rows.map((row) => row[col]!.length)));
-
-    const formatRow = (row: readonly string[]): string => row.map((cell, col) => cell.padEnd(widths[col]!)).join('  |  ');
-
-    const separator = widths.map((width) => '-'.repeat(width)).join('--+--');
-
-    return [formatRow(rows[0]!), separator, ...rows.slice(1).map(formatRow)].join('\n');
+    return Object.entries(workloads)
+        .flatMap(([title, sample]) => [
+            title,
+            ...line('counts', sample.counts),
+            ...line('renders again', sample.renders),
+            ...line('timings ms (noisy)', sample.timings),
+            ''
+        ])
+        .join('\n');
 }
 
 const config = parseArgs(Bun.argv.slice(2));
@@ -2176,168 +1779,45 @@ const fixture = buildLongThread(150);
 const streamFixture = buildStreamingDeltas(100);
 const heavyMarkdown = buildHeavyMarkdown();
 const diffFixture = buildUnifiedDiff400();
+const sharedShiki = (await createHighlighter({ themes: [SHIKI_THEME], langs: [...SHIKI_LANGS] })) as Highlighter;
 
-const sharedShiki = (await createHighlighter({
-    themes: [SHIKI_THEME],
-    langs: [...SHIKI_LANGS]
-})) as Highlighter;
+const workloads: Record<string, () => Promise<Sample>> = {
+    'Mount of a 150-turn thread, of which it draws rowsDrawn rows': () => measureMount(sharedShiki, fixture),
+    'Reply streamed in 100 deltas': () => measureStream(sharedShiki, fixture, streamFixture),
+    'Tool calls in 60 updates': () => measureTools(sharedShiki, fixture),
+    'Markdown reply of 15 KB': () => measureMarkdown(sharedShiki, heavyMarkdown),
+    'Diff of 400 lines, layout only': () => measureDiff(sharedShiki, diffFixture),
+    'Composer: 50 keystrokes, then 5 renders of its parent': () => measureComposer(sharedShiki, fixture)
+};
 
-// Keep stdout strictly reserved for the final JSON report if a dependency logs DOM lifecycle events.
-const originalConsoleLog = console.log;
+const report: Record<string, Sample> = {};
+
+// Stdout carries the report alone, whatever a dependency logs while it mounts.
+const log = console.log;
 console.log = () => undefined;
 
-let mountSamples: Awaited<ReturnType<typeof measureLongThreadMount>>[];
-let streamSamples: Awaited<ReturnType<typeof measureStreamingTokenBurst>>[];
-let toolSamples: Awaited<ReturnType<typeof measureToolCallStreamingBurst>>[];
-let heavySamples: Awaited<ReturnType<typeof measureHeavyMarkdownAndDiff>>[];
-let typingSamples: Awaited<ReturnType<typeof measureComposerTyping>>[];
-
 try {
-    mountSamples = await runSeries(config.warmup, config.runs, () => measureLongThreadMount(sharedShiki, fixture));
-    streamSamples = await runSeries(config.warmup, config.runs, () => measureStreamingTokenBurst(sharedShiki, fixture, streamFixture));
-    toolSamples = await runSeries(config.warmup, config.runs, () => measureToolCallStreamingBurst(sharedShiki, fixture));
-    heavySamples = await runSeries(config.warmup, config.runs, () => measureHeavyMarkdownAndDiff(sharedShiki, heavyMarkdown, diffFixture));
-    typingSamples = await runSeries(config.warmup, config.runs, () => measureComposerTyping(sharedShiki, fixture));
+    await checkRenderTracker();
+
+    for (const [title, measure] of Object.entries(workloads)) {
+        const samples: Sample[] = [];
+
+        for (let run = 0; run < config.warmup + config.runs; run++) {
+            const sample = await measure();
+
+            if (run >= config.warmup) {
+                samples.push(sample);
+            }
+        }
+
+        report[title] = summarize(title, samples);
+    }
 } finally {
-    console.log = originalConsoleLog;
+    console.log = log;
     sharedShiki.dispose();
 }
 
-const report = {
-    runtime: {
-        bun: Bun.version,
-        platform: process.platform,
-        arch: process.arch
-    },
-    config,
-    workloads: {
-        longThreadMount: {
-            turns: mountSamples[0]!.turns,
-            items: mountSamples[0]!.items,
-            derivedRows: mountSamples[0]!.derivedRows,
-            wallMs: round(median(mountSamples.map((sample) => sample.wallMs))),
-            wallMinMs: round(Math.min(...mountSamples.map((sample) => sample.wallMs))),
-            wallMaxMs: round(Math.max(...mountSamples.map((sample) => sample.wallMs))),
-            profilerCommits: Math.round(median(mountSamples.map((sample) => sample.profilerCommits))),
-            profilerActualDurationMs: round(median(mountSamples.map((sample) => sample.profilerActualDurationMs))),
-            profilerBaseDurationMs: round(median(mountSamples.map((sample) => sample.profilerBaseDurationMs))),
-            domElements: mountSamples[0]!.domElements,
-            mountedRows: mountSamples[0]!.mountedRows,
-            hotJs: {
-                deriveTimelineRowsMs: round(median(mountSamples.map((sample) => sample.deriveTimelineRowsMs))),
-                keepUnchangedRowsMs: round(median(mountSamples.map((sample) => sample.keepUnchangedRowsMs)))
-            }
-        },
-        streamingTokenBurst: {
-            deltas: streamSamples[0]!.deltas,
-            totalChars: streamSamples[0]!.totalChars,
-            revealedChars: streamSamples[0]!.revealedChars,
-            totalWallMs: round(median(streamSamples.map((sample) => sample.totalWallMs))),
-            deltaP50Ms: round(median(streamSamples.map((sample) => sample.deltaP50Ms))),
-            deltaP95Ms: round(median(streamSamples.map((sample) => sample.deltaP95Ms))),
-            deltaMeanMs: round(median(streamSamples.map((sample) => sample.deltaMeanMs))),
-            profilerCommits: Math.round(median(streamSamples.map((sample) => sample.profilerCommits))),
-            profilerActualDurationMs: round(median(streamSamples.map((sample) => sample.profilerActualDurationMs))),
-            profilerBaseDurationMs: round(median(streamSamples.map((sample) => sample.profilerBaseDurationMs))),
-            fiberCommits: {
-                total: Math.round(median(streamSamples.map((sample) => sample.fiberCommits.total))),
-                timeline: Math.round(median(streamSamples.map((sample) => sample.fiberCommits.timeline))),
-                threadRow: Math.round(median(streamSamples.map((sample) => sample.fiberCommits.threadRow))),
-                assistantRow: Math.round(median(streamSamples.map((sample) => sample.fiberCommits.assistantRow))),
-                replyMarkdown: Math.round(median(streamSamples.map((sample) => sample.fiberCommits.replyMarkdown))),
-                replyBlock: Math.round(median(streamSamples.map((sample) => sample.fiberCommits.replyBlock))),
-                replyFence: Math.round(median(streamSamples.map((sample) => sample.fiberCommits.replyFence))),
-                codeBlock: Math.round(median(streamSamples.map((sample) => sample.fiberCommits.codeBlock))),
-                nonTailRow: Math.round(median(streamSamples.map((sample) => sample.fiberCommits.nonTailRow)))
-            },
-            hotJs: {
-                applyEventTotalMs: round(median(streamSamples.map((sample) => sample.hotJs.applyEventTotalMs))),
-                deriveTimelineRowsOnceMs: round(median(streamSamples.map((sample) => sample.hotJs.deriveTimelineRowsOnceMs))),
-                splitMarkdownBlocksTotalMs: round(median(streamSamples.map((sample) => sample.hotJs.splitMarkdownBlocksTotalMs))),
-                parseMarkdownTailTotalMs: round(median(streamSamples.map((sample) => sample.hotJs.parseMarkdownTailTotalMs)))
-            }
-        },
-        toolCallStreamingBurst: {
-            updates: toolSamples[0]!.updates,
-            structuralUpdates: toolSamples[0]!.structuralUpdates,
-            outputDeltas: toolSamples[0]!.outputDeltas,
-            totalWallMs: round(median(toolSamples.map((sample) => sample.totalWallMs))),
-            updateP50Ms: round(median(toolSamples.map((sample) => sample.updateP50Ms))),
-            updateP95Ms: round(median(toolSamples.map((sample) => sample.updateP95Ms))),
-            updateMeanMs: round(median(toolSamples.map((sample) => sample.updateMeanMs))),
-            profilerCommits: Math.round(median(toolSamples.map((sample) => sample.profilerCommits))),
-            profilerActualDurationMs: round(median(toolSamples.map((sample) => sample.profilerActualDurationMs))),
-            profilerBaseDurationMs: round(median(toolSamples.map((sample) => sample.profilerBaseDurationMs))),
-            fiberCommits: {
-                total: Math.round(median(toolSamples.map((sample) => sample.fiberCommits.total))),
-                timeline: Math.round(median(toolSamples.map((sample) => sample.fiberCommits.timeline))),
-                threadRow: Math.round(median(toolSamples.map((sample) => sample.fiberCommits.threadRow))),
-                workGroupRow: Math.round(median(toolSamples.map((sample) => sample.fiberCommits.workGroupRow))),
-                workLiveRow: Math.round(median(toolSamples.map((sample) => sample.fiberCommits.workLiveRow))),
-                workRow: Math.round(median(toolSamples.map((sample) => sample.fiberCommits.workRow))),
-                workingRow: Math.round(median(toolSamples.map((sample) => sample.fiberCommits.workingRow))),
-                ansiOutput: Math.round(median(toolSamples.map((sample) => sample.fiberCommits.ansiOutput))),
-                nonTailRow: Math.round(median(toolSamples.map((sample) => sample.fiberCommits.nonTailRow)))
-            },
-            hotJs: {
-                deriveTimelineRowsTotalMs: round(median(toolSamples.map((sample) => sample.hotJs.deriveTimelineRowsTotalMs))),
-                keepUnchangedRowsTotalMs: round(median(toolSamples.map((sample) => sample.hotJs.keepUnchangedRowsTotalMs)))
-            }
-        },
-        heavyMarkdownAndDiff: {
-            markdown: {
-                bytes: heavySamples[0]!.markdown.bytes,
-                codeBlocks: heavySamples[0]!.markdown.codeBlocks,
-                wallMs: round(median(heavySamples.map((sample) => sample.markdown.wallMs))),
-                profilerCommits: Math.round(median(heavySamples.map((sample) => sample.markdown.profilerCommits))),
-                profilerActualDurationMs: round(median(heavySamples.map((sample) => sample.markdown.profilerActualDurationMs))),
-                profilerBaseDurationMs: round(median(heavySamples.map((sample) => sample.markdown.profilerBaseDurationMs))),
-                domElements: heavySamples[0]!.markdown.domElements,
-                hotJs: {
-                    splitMarkdownBlocksMs: round(median(heavySamples.map((sample) => sample.markdown.hotJs.splitMarkdownBlocksMs))),
-                    parseMarkdownMs: round(median(heavySamples.map((sample) => sample.markdown.hotJs.parseMarkdownMs)))
-                }
-            },
-            unifiedDiff: {
-                diffLines: heavySamples[0]!.unifiedDiff.diffLines,
-                wallMs: round(median(heavySamples.map((sample) => sample.unifiedDiff.wallMs))),
-                profilerCommits: Math.round(median(heavySamples.map((sample) => sample.unifiedDiff.profilerCommits))),
-                profilerActualDurationMs: round(median(heavySamples.map((sample) => sample.unifiedDiff.profilerActualDurationMs))),
-                profilerBaseDurationMs: round(median(heavySamples.map((sample) => sample.unifiedDiff.profilerBaseDurationMs))),
-                domElements: heavySamples[0]!.unifiedDiff.domElements,
-                hotJs: {
-                    parsePatchAndDiffDocMs: round(median(heavySamples.map((sample) => sample.unifiedDiff.hotJs.parsePatchAndDiffDocMs)))
-                }
-            },
-            totalWallMs: round(median(heavySamples.map((sample) => sample.totalWallMs))),
-            totalActualDurationMs: round(median(heavySamples.map((sample) => sample.totalActualDurationMs))),
-            totalDomElements: heavySamples[0]!.totalDomElements
-        },
-        composerTyping: {
-            keystrokes: typingSamples[0]!.keystrokes,
-            totalWallMs: round(median(typingSamples.map((sample) => sample.totalWallMs))),
-            keystrokeP50Ms: round(median(typingSamples.map((sample) => sample.keystrokeP50Ms))),
-            keystrokeP95Ms: round(median(typingSamples.map((sample) => sample.keystrokeP95Ms))),
-            keystrokeMeanMs: round(median(typingSamples.map((sample) => sample.keystrokeMeanMs))),
-            composerProfilerCommits: Math.round(median(typingSamples.map((sample) => sample.composerProfilerCommits))),
-            composerProfilerActualDurationMs: round(median(typingSamples.map((sample) => sample.composerProfilerActualDurationMs))),
-            composerProfilerBaseDurationMs: round(median(typingSamples.map((sample) => sample.composerProfilerBaseDurationMs))),
-            fiberCommits: {
-                total: Math.round(median(typingSamples.map((sample) => sample.fiberCommits.total))),
-                composer: Math.round(median(typingSamples.map((sample) => sample.fiberCommits.composer))),
-                composerInput: Math.round(median(typingSamples.map((sample) => sample.fiberCommits.composerInput))),
-                timeline: Math.round(median(typingSamples.map((sample) => sample.fiberCommits.timeline))),
-                threadRow: Math.round(median(typingSamples.map((sample) => sample.fiberCommits.threadRow))),
-                assistantRow: Math.round(median(typingSamples.map((sample) => sample.fiberCommits.assistantRow))),
-                userRow: Math.round(median(typingSamples.map((sample) => sample.fiberCommits.userRow))),
-                scrubber: Math.round(median(typingSamples.map((sample) => sample.fiberCommits.scrubber)))
-            },
-            timelineRerendered: typingSamples.some((sample) => sample.timelineRerendered)
-        }
-    }
-};
-
-type BenchmarkReport = typeof report;
-
-process.stderr.write(`\n${summarizeTable(report)}\n\n`);
-process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+process.stderr.write(`\n${tableOf(report)}\n`);
+process.stdout.write(
+    `${JSON.stringify({ runtime: { bun: Bun.version, platform: process.platform, arch: process.arch }, config, workloads: report }, null, 2)}\n`
+);
