@@ -18,8 +18,6 @@ let tokens: Record<string, string>;
 let tokenReads: number;
 let frames: Map<number, FrameRequestCallback>;
 let nextFrame: number;
-/* Every box a diagram watches for its text size, with what to call when it resizes. */
-let watched: { target: Element; resized: (entries: { contentRect: { width: number } }[]) => void }[];
 
 const highlighter = {
     getLoadedLanguages: () => ['mermaid'],
@@ -70,7 +68,6 @@ const GLOBALS = [
     'HTMLElement',
     'IS_REACT_ACT_ENVIRONMENT',
     'getComputedStyle',
-    'ResizeObserver',
     'requestAnimationFrame',
     'cancelAnimationFrame'
 ];
@@ -97,7 +94,6 @@ beforeEach(() => {
 
     frames = new Map();
     nextFrame = 1;
-    watched = [];
     page = createPage();
     canvas = page.document.createElement('canvas').constructor as unknown as typeof canvas;
     ownContext = canvas.prototype.getContext;
@@ -115,22 +111,6 @@ beforeEach(() => {
             fontFamily: 'sans-serif',
             fontSize: `${textSizeOf(element)}px`
         }),
-        ResizeObserver: class {
-            readonly resized: (typeof watched)[number]['resized'];
-
-            constructor(resized: (typeof watched)[number]['resized']) {
-                this.resized = resized;
-            }
-
-            observe(target: Element): void {
-                watched.push({ target, resized: this.resized });
-                this.resized([{ contentRect: { width: textSizeOf(target) } }]);
-            }
-
-            disconnect(): void {
-                watched = watched.filter((entry) => entry.resized !== this.resized);
-            }
-        },
         requestAnimationFrame: (callback: FrameRequestCallback) => {
             frames.set(nextFrame, callback);
 
@@ -343,30 +323,6 @@ test('a diagram is laid out in the text size of where it stands, also after one 
             </ChatHostProvider>
         )
     );
-
-    await settle();
-    expect(drawnImage()).toContain('font:20px sans-serif');
-});
-
-test('a diagram is drawn again when the text size around it changes', async () => {
-    await act(async () =>
-        root.render(
-            <ChatHostProvider host={host}>
-                <div data-text-size="14">
-                    <MermaidBlock code={DIAGRAM} />
-                </div>
-            </ChatHostProvider>
-        )
-    );
-
-    await settle();
-    page.host.querySelector('[data-text-size]')?.setAttribute('data-text-size', '20');
-
-    await act(async () => {
-        for (const { target, resized } of watched) {
-            resized([{ contentRect: { width: textSizeOf(target) } }]);
-        }
-    });
 
     await settle();
     expect(drawnImage()).toContain('font:20px sans-serif');

@@ -78,33 +78,6 @@ function keepingSame(next: DiagramLook) {
     return (current: DiagramLook | null) => (current !== null && JSON.stringify(current) === JSON.stringify(next) ? current : next);
 }
 
-/*
- * Calls `changed` when the text size where `ruler` stands changes. An app may set the size of one thread on an
- * element around it, which no attribute of the root tells; a box one em wide follows it.
- */
-function watchTextSize(ruler: HTMLElement, changed: () => void): () => void {
-    if (typeof ResizeObserver === 'undefined') {
-        return () => undefined;
-    }
-
-    let width: number | null = null;
-
-    const observer = new ResizeObserver((entries) => {
-        const next = entries.at(-1)?.contentRect.width ?? null;
-
-        // An observer reports the box it starts with as well, which is the size already read.
-        if (width !== null && next !== width) {
-            changed();
-        }
-
-        width = next;
-    });
-
-    observer.observe(ruler);
-
-    return () => observer.disconnect();
-}
-
 async function layOut(id: string, source: string, font: DiagramFont): Promise<DiagramLayout> {
     const { renderAsync } = await import('pele/lazy');
     const { svg, width, height } = await renderAsync(source, renderOptions(font, id));
@@ -123,7 +96,6 @@ export function MermaidBlock({ code }: { code: string }) {
     const dark = useHostCodeMode() === 'dark';
     const id = `mermaid-${useId().replace(/[^\w-]/g, '')}`;
     const frame = useRef<HTMLDivElement>(null);
-    const ruler = useRef<HTMLSpanElement>(null);
     const [source, setSource] = useState(false);
     const [drawing, setDrawing] = useState<Drawing>({ state: 'drawing' });
     const [look, setLook] = useState<DiagramLook | null>(null);
@@ -145,14 +117,7 @@ export function MermaidBlock({ code }: { code: string }) {
             return;
         }
 
-        const read = (): void => setLook(keepingSame(diagramLook(element)));
-        const stopTheme = watchTheme(element.ownerDocument, read);
-        const stopTextSize = ruler.current === null ? undefined : watchTextSize(ruler.current, read);
-
-        return () => {
-            stopTheme();
-            stopTextSize?.();
-        };
+        return watchTheme(element.ownerDocument, () => setLook(keepingSame(diagramLook(element))));
     }, []);
 
     const fontFamily = look?.font.family;
@@ -210,7 +175,6 @@ export function MermaidBlock({ code }: { code: string }) {
     return (
         // One tree in every state, so the code block keeps the lines it has when the fence closes.
         <div ref={frame}>
-            <span ref={ruler} aria-hidden className="block h-0" style={{ width: '1em' }} />
             <CodeBlock
                 code={code}
                 lang="mermaid"
