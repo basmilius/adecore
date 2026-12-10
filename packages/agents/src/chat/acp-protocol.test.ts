@@ -61,6 +61,7 @@ describe('AcpProtocol', () => {
             additionalDirectories: true,
             closeSession: false,
             deleteSession: false,
+            forkSession: false,
             images: true,
             embeddedContext: true,
             mcp: { http: false, sse: false },

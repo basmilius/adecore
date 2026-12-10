@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url';
 import type { ChatAttachment, RuntimeMode } from '@adecore/agent-contracts';
 import grokInterject from '../chat/fixtures/grok-1.0.70-interject.json';
 import { fakeAcpCapture, recordedCapture } from '../testing/fake-acp-capture.ts';
+import { fakeAcpV2With, type FakeAcpV2Options } from '../testing/fake-acp-v2.ts';
 import { fakeAcpWith, type FakeAcpOptions } from '../testing/fake-acp.ts';
 import { inProcess, type FakeCli } from '../testing/fake-cli.ts';
 import { ManualClock } from '../testing/manual-clock.ts';
@@ -97,9 +98,18 @@ test('a turn opens a session, carries the instructions in front of the first pro
     const fake = run({}, { instructions: 'Be brief.' });
     await fake.backend.start();
     expect(fake.methods()).toEqual(['initialize', 'session/new']);
+    const client = { name: 'agents', title: 'Agents', version: '0.1.0' };
+
+    // The newest version, in the keys of both: an agent of version 1 reads `clientInfo` and `clientCapabilities`.
     expect(fake.sent[0]).toMatchObject({
         jsonrpc: '2.0',
-        params: { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false } }
+        params: {
+            protocolVersion: 2,
+            clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false, subagents: {} },
+            clientInfo: client,
+            info: client,
+            capabilities: {}
+        }
     });
     // Copilot's opt-in events mean nothing to another agent.
     expect(fake.sent[0]?.params).not.toHaveProperty(['clientCapabilities', '_meta']);
@@ -879,5 +889,163 @@ test('an agent that stops in time keeps its process after the deadline passed', 
     clock.advance(STOP_DEADLINE_MS);
     expect(fake.events.some((event) => event.type === 'exit')).toBe(false);
     expect(fake.backend.running).toBe(true);
+    await fake.backend.dispose();
+});
+
+test('an agent that refuses the newer initialize is asked once more for version 1', async () => {
+    const fake = run({ refusesNewer: true });
+    await fake.backend.start();
+    expect(fake.methods()).toEqual(['initialize', 'initialize', 'session/new']);
+    expect(fake.sent[1]?.params).toMatchObject({ protocolVersion: 1 });
+    expect(fake.sent[1]?.params).not.toHaveProperty('info');
+    fake.backend.sendTurn(turn('hello'));
+    expect(await fake.next('turn.done')).toMatchObject({ state: 'done' });
+    await fake.backend.dispose();
+});
+
+function runV2(options: FakeAcpV2Options = {}, overrides: Partial<BackendLaunch> = {}, spec: AcpAgentSpec = SPEC) {
+    return run({}, overrides, spec, fakeAcpV2With(options));
+}
+
+test('a turn over version 2 ends when the session goes idle, with the usage that update carries', async () => {
+    const usage: AcpUsageReport[] = [];
+    const fake = runV2({}, {}, { ...SPEC, onUsage: (report) => usage.push(report) });
+    await fake.backend.start();
+    expect(fake.events[0]).toMatchObject({ type: 'session', model: 'fake-small', effectiveRuntimeMode: 'supervised', permissionMode: 'ask' });
+    fake.backend.sendTurn(turn('hello'));
+    expect(await fake.next('turn.done')).toEqual({ type: 'turn.done', promptId: 'prompt-hello', costUsd: 0, state: 'done' });
+    expect(fake.events.filter((event) => event.type === 'text.done')).toEqual([{ type: 'text.done', ref: 'message-m1', text: 'echo: hello' }]);
+    expect(usage).toEqual([
+        { input: 20, cacheRead: 0, cacheWrite: 0, output: 10, reasoning: 0, sessionId: sessionOf(fake.events), cwd: '/tmp', model: 'fake-small' }
+    ]);
+    await fake.backend.dispose();
+});
+
+test('a message that came in chunks and then whole reads once', async () => {
+    const fake = runV2();
+    await fake.backend.start();
+    fake.backend.sendTurn(turn('streamed'));
+    await fake.next('turn.done');
+    expect(fake.events.filter((event) => event.type === 'text.done')).toEqual([{ type: 'text.done', ref: 'message-m1', text: 'one two' }]);
+    await fake.backend.dispose();
+});
+
+test('a command asked about over version 2 is a call of its own, and what its terminal wrote is its output', async () => {
+    const fake = runV2();
+    await fake.backend.start();
+    fake.backend.sendTurn(turn('run: ls'));
+    const approval = await fake.next('approval.requested');
+    expect(approval).toMatchObject({ ref: 'call-1', toolName: 'Bash', input: { command: 'ls', cwd: '/tmp' }, description: 'Run ls' });
+    expect(fake.backend.respondApproval(approval.requestId, 'allow')).toBe(true);
+    await fake.next('turn.done');
+    expect(fake.events.find((event) => event.type === 'tool.done')).toMatchObject({ ref: 'call-1', output: 'first\nsecond\n', state: 'done' });
+    await fake.backend.dispose();
+});
+
+test('the pieces of a call’s output over version 2 are one text', async () => {
+    const fake = runV2();
+    await fake.backend.start();
+    fake.backend.sendTurn(turn('pieces'));
+    await fake.next('turn.done');
+    expect(fake.events.find((event) => event.type === 'tool.started')).toMatchObject({ name: 'Grep', input: { pattern: 'it' } });
+    expect(fake.events.find((event) => event.type === 'tool.done')).toMatchObject({ output: 'found it', state: 'done' });
+    await fake.backend.dispose();
+});
+
+test('a diff over version 2 shows the files it names with their part of the patch', async () => {
+    const fake = runV2();
+    await fake.backend.start();
+    fake.backend.sendTurn(turn('edit: /tmp/work/notes.md'));
+    await fake.next('turn.done');
+
+    expect(fake.events.find((event) => event.type === 'tool.started')).toMatchObject({
+        name: 'ApplyPatch',
+        input: { summary: '/tmp/work/notes.md', description: 'Edit notes.md' },
+        changes: [{ path: '/tmp/work/notes.md', kind: 'update', diff: '@@ -1,2 +1,2 @@\n one\n-two\n+three\n' }]
+    });
+
+    await fake.backend.dispose();
+});
+
+test('a session over version 2 changes in place, each value sent with its kind', async () => {
+    const fake = runV2();
+    await fake.backend.start();
+    expect(await fake.backend.reconfigure!({ selection: { model: 'fake-large', options: {} }, runtimeMode: 'full-access' })).toBe(true);
+    expect(fake.methods().slice(2)).toEqual(['session/set_config_option', 'session/set_config_option']);
+    expect(fake.sent.at(-1)?.params).toMatchObject({ configId: 'model', value: 'fake-large', type: 'id' });
+    fake.backend.sendTurn(turn('mode?'));
+    await fake.next('turn.done');
+    expect(fake.events.find((event) => event.type === 'text.done')).toMatchObject({ text: 'mode: yolo, model: fake-large' });
+    await fake.backend.dispose();
+});
+
+test('a stop over version 2 ends the turn on the idle the agent answers it with', async () => {
+    const fake = runV2();
+    await fake.backend.start();
+    fake.backend.sendTurn(turn('slow'));
+    await fake.next('quiet.watch');
+    fake.backend.interrupt();
+    expect(await fake.next('turn.done')).toMatchObject({ promptId: 'prompt-slow', state: 'aborted' });
+    await fake.backend.dispose();
+});
+
+test('a sign-in over version 2 goes through auth/login', async () => {
+    const fake = runV2({ authMethod: 'login' }, {}, { ...SPEC, authMethod: 'login' });
+    await fake.backend.start();
+    expect(fake.methods()).toEqual(['initialize', 'session/new', 'auth/login', 'session/new']);
+    await fake.backend.dispose();
+});
+
+test('a plan in the newer form is a to-do row', async () => {
+    const fake = runV2();
+    await fake.backend.start();
+    fake.backend.sendTurn(turn('plan'));
+    await fake.next('turn.done');
+
+    expect(fake.events.find((event) => event.type === 'tool.started')).toMatchObject({
+        name: 'TodoWrite',
+        input: { todos: [{ content: 'Read the code', status: 'completed', activeForm: 'Read the code', priority: 'high' }] }
+    });
+
+    await fake.backend.dispose();
+});
+
+test('a subagent in a session of its own is a row with what it did under it', async () => {
+    const fake = run();
+    await fake.backend.start();
+    fake.backend.sendTurn(turn('delegate'));
+    await fake.next('turn.done');
+    const child = `subagent-${sessionOf(fake.events)}-child`;
+
+    expect(fake.events.filter((event) => 'ref' in event && typeof event.ref === 'string' && event.ref.startsWith(child))).toEqual([
+        { type: 'tool.started', ref: child, name: 'Agent', input: { description: 'Look around' }, parentRef: null },
+        {
+            type: 'tool.started',
+            ref: `${child}:call-1`,
+            name: 'Read',
+            input: { path: 'notes.md', description: 'Read notes.md', file_path: 'notes.md' },
+            parentRef: child
+        },
+        { type: 'tool.done', ref: `${child}:call-1`, output: null, state: 'done' },
+        { type: 'text.done', ref: `${child}:message-1`, text: 'Found it.', parentRef: child },
+        { type: 'tool.done', ref: child, output: 'Found it.', state: 'done' }
+    ]);
+
+    // Only the chat's own session speaks in the thread.
+    expect(fake.events.filter((event) => event.type === 'text.done' && !event.parentRef)).toEqual([{ type: 'text.done', ref: 'message-1', text: 'delegated' }]);
+    await fake.backend.dispose();
+});
+
+test('a subagent’s permission request is answered to its own session', async () => {
+    const fake = run();
+    await fake.backend.start();
+    fake.backend.sendTurn(turn('delegate:ask'));
+    const approval = await fake.next('approval.requested');
+    const child = `subagent-${sessionOf(fake.events)}-child`;
+    expect(approval).toMatchObject({ ref: `${child}:call-1`, toolName: 'Read' });
+    expect(fake.backend.respondApproval(approval.requestId, 'allow')).toBe(true);
+    await fake.next('turn.done');
+    expect(fake.sent.at(-1)).toMatchObject({ result: { outcome: { outcome: 'selected', optionId: 'once' } } });
+    expect(fake.events.find((event) => event.type === 'tool.done' && event.ref === `${child}:call-1`)).toMatchObject({ state: 'done' });
     await fake.backend.dispose();
 });

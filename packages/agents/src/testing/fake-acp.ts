@@ -53,6 +53,10 @@ export interface FakeAcpOptions {
     ignoresCancel?: boolean;
     // Lists its models both as a config option and in the older field, and has no `session/set_config_option`.
     noConfigMethod?: boolean;
+    // Refuses an `initialize` that asks for another version than 1, where an agent should answer with the one it speaks.
+    refusesNewer?: boolean;
+    // Advertises and answers `session/fork`: the new session starts with the prompts of the one it copies.
+    fork?: boolean;
 }
 
 // What agy 1.5.15 answers `authenticate` with where no browser opens (`antigravity-1.5.15-no-browser.json`).
@@ -245,6 +249,64 @@ export function fakeAcpWith(options: FakeAcpOptions): FakeCli {
                 return;
             }
 
+            // A subagent in a session of its own: announced on this one, then heard under its own session id.
+            if (last === 'delegate' || last === 'delegate:ask') {
+                const child = `${sessionId}-child`;
+
+                const childUpdate = (fields: Frame): void => {
+                    send({ method: 'session/update', params: { sessionId: child, update: fields } });
+                };
+
+                const finish = (): void => {
+                    childUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Found it.' } });
+                    update({ sessionUpdate: 'subagent_update', sessionId: child, state: { state: 'idle', stopReason: 'end_turn' } });
+                    say('delegated');
+                    endTurn('end_turn');
+                };
+
+                update({ sessionUpdate: 'subagent_update', sessionId: child, title: 'Look around', state: { state: 'running' } });
+                childUpdate({
+                    sessionUpdate: 'tool_call',
+                    toolCallId: 'call-1',
+                    title: 'Read notes.md',
+                    kind: 'read',
+                    status: 'pending',
+                    rawInput: { path: 'notes.md' }
+                });
+
+                if (last === 'delegate') {
+                    childUpdate({ sessionUpdate: 'tool_call_update', toolCallId: 'call-1', status: 'completed' });
+                    finish();
+
+                    return;
+                }
+
+                const rpcId = serverRequestId++;
+
+                permission = {
+                    rpcId,
+                    onAnswer: (outcome) => {
+                        childUpdate({ sessionUpdate: 'tool_call_update', toolCallId: 'call-1', status: outcome.optionId === 'once' ? 'completed' : 'failed' });
+                        finish();
+                    }
+                };
+
+                send({
+                    id: rpcId,
+                    method: 'session/request_permission',
+                    params: {
+                        sessionId: child,
+                        toolCall: { toolCallId: 'call-1' },
+                        options: [
+                            { optionId: 'once', name: 'Allow once', kind: 'allow_once' },
+                            { optionId: 'no', name: 'Reject', kind: 'reject_once' }
+                        ]
+                    }
+                });
+
+                return;
+            }
+
             if (last === 'plan') {
                 update({
                     sessionUpdate: 'plan',
@@ -374,6 +436,12 @@ export function fakeAcpWith(options: FakeAcpOptions): FakeCli {
 
             switch (frame.method) {
                 case 'initialize':
+                    if (options.refusesNewer === true && params.protocolVersion !== 1) {
+                        refuse(id, -32602, 'Invalid params: protocolVersion');
+
+                        return;
+                    }
+
                     respond(id, {
                         protocolVersion: 1,
                         agentCapabilities: {
@@ -383,7 +451,8 @@ export function fakeAcpWith(options: FakeAcpOptions): FakeCli {
                             sessionCapabilities: {
                                 ...(options.resumeSession ? { resume: {} } : {}),
                                 ...(options.closeSession ? { close: {} } : {}),
-                                ...(options.deleteSession ? { delete: {} } : {})
+                                ...(options.deleteSession ? { delete: {} } : {}),
+                                ...(options.fork ? { fork: {} } : {})
                             }
                         },
                         authMethods: options.authMethod === undefined ? [] : [{ id: options.authMethod, name: 'Sign in' }],
@@ -453,6 +522,27 @@ export function fakeAcpWith(options: FakeAcpOptions): FakeCli {
                     if (options.commandsLater === true) {
                         io.later(listCommands);
                     }
+
+                    return;
+                }
+                case 'session/fork': {
+                    const history = sessionHistory.get(String(params.sessionId));
+
+                    if (options.fork !== true) {
+                        refuse(id, -32601, 'Method not found: session/fork');
+
+                        return;
+                    }
+
+                    if (history === undefined) {
+                        refuse(id, -32002, 'Session not found');
+
+                        return;
+                    }
+
+                    const forked = `${String(params.sessionId)}-fork-${sessionHistory.size}`;
+                    sessionHistory.set(forked, [...history]);
+                    respond(id, { sessionId: forked, ...sessionState() });
 
                     return;
                 }

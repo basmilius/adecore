@@ -84,7 +84,7 @@ function open(options: FakeAcpOptions = {}) {
         await until(() => info?.activeTurnId === null && replies().length > before);
     };
 
-    return { chats, fake, info: () => info, replies, ask };
+    return { chats, fake, info: () => info, items: () => [...items.values()], replies, ask };
 }
 
 test('a chat on an ACP agent changes its model and mode without a new process', async () => {
@@ -97,4 +97,17 @@ test('a chat on an ACP agent changes its model and mode without a new process', 
     expect(chat.replies().at(-1)).toBe('mode: yolo, model: fake-large');
     expect(chat.fake.started).toHaveLength(1);
     expect(chat.info()).toMatchObject({ model: 'fake-large', effectiveRuntimeMode: 'full-access', permissionMode: 'yolo' });
+});
+
+test('a subagent an ACP agent runs in a session of its own is a thread under its row', async () => {
+    const chat = open();
+    await chat.chats.create({ chatId: 'chat-1', cwd: home, provider: 'grok', runtimeMode: 'full-access' });
+    await chat.ask('delegate');
+    const subagent = chat.items().find((item) => item.kind === 'subagent');
+    expect(subagent).toMatchObject({ description: 'Look around', status: 'done', result: 'Found it.', background: false });
+    const under = chat
+        .items()
+        .filter((item) => 'parentToolUseId' in item && item.parentToolUseId === (subagent?.kind === 'subagent' ? subagent.toolUseId : ''));
+    expect(under.map((item) => item.kind)).toEqual(['tool', 'assistant']);
+    expect(chat.replies()).toEqual(['Found it.', 'delegated']);
 });

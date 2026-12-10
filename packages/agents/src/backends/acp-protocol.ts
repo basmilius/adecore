@@ -12,8 +12,6 @@ import type { ApprovalDecision, BackendEvent } from './backend.ts';
  * know is ignored rather than refused, as the protocol asks of a client.
  */
 
-export const ACP_PROTOCOL_VERSION = 1;
-
 // The code an agent answers `session/new` or `session/load` with when it needs `authenticate` first.
 export const ACP_AUTH_REQUIRED = -32000;
 
@@ -34,6 +32,15 @@ const ToolCallSchema = z.looseObject({
 });
 
 const DiffSchema = z.looseObject({ type: z.literal('diff'), path: z.string(), oldText: z.string().nullish(), newText: z.string() });
+
+// A diff as version 2 sends it: the files it touches, and the patch of them where the agent made one.
+const PatchSchema = z.looseObject({
+    type: z.literal('diff'),
+    changes: z.array(z.unknown()),
+    patch: z.looseObject({ format: z.string(), text: z.string() }).nullish()
+});
+
+const PatchChangeSchema = z.looseObject({ operation: z.string(), path: z.string() });
 
 const ToolContentSchema = z.looseObject({ type: z.literal('content'), content: ContentBlockSchema });
 
@@ -282,7 +289,8 @@ const InitializeResponseSchema = z.looseObject({
                     resume: z.unknown().optional(),
                     additionalDirectories: z.unknown().optional(),
                     close: z.unknown().optional(),
-                    delete: z.unknown().optional()
+                    delete: z.unknown().optional(),
+                    fork: z.unknown().optional()
                 })
                 .optional()
         })
@@ -316,6 +324,8 @@ export interface AcpAgentCapabilities {
     closeSession: boolean;
     // Whether the agent takes `session/delete`, which also drops a session from the history it lists.
     deleteSession: boolean;
+    // Whether the agent takes `session/fork`, which copies a session into a new one.
+    forkSession: boolean;
     images: boolean;
     // Whether a prompt may carry a file's text as a `resource` block.
     embeddedContext: boolean;
@@ -343,6 +353,7 @@ export function parseInitialize(result: unknown): AcpAgentCapabilities {
         additionalDirectories: sessions?.additionalDirectories !== undefined && sessions.additionalDirectories !== null,
         closeSession: sessions?.close !== undefined && sessions.close !== null,
         deleteSession: sessions?.delete !== undefined && sessions.delete !== null,
+        forkSession: sessions?.fork !== undefined && sessions.fork !== null,
         images: capabilities?.promptCapabilities?.image === true,
         embeddedContext: capabilities?.promptCapabilities?.embeddedContext === true,
         mcp: { http: capabilities?.mcpCapabilities?.http === true, sse: capabilities?.mcpCapabilities?.sse === true },
@@ -648,6 +659,28 @@ export function unifiedDiff(oldText: string, newText: string): string | null {
 
 type Diff = z.infer<typeof DiffSchema>;
 
+/* The hunks of each file a `git_patch` names, by the path it has there, which is relative to the repository. */
+function patchHunks(text: string): Array<{ path: string; diff: string }> {
+    return text.split(/^(?=diff --git )/m).flatMap((section) => {
+        const lines = section.split('\n');
+        const start = lines.findIndex((line) => line.startsWith('@@'));
+        const named = /^\+\+\+ b\/(.+)$/m.exec(section) ?? /^--- a\/(.+)$/m.exec(section);
+
+        return start < 0 || named === null ? [] : [{ path: named[1]!.trim(), diff: `${lines.slice(start).join('\n').trimEnd()}\n` }];
+    });
+}
+
+/* The files a diff of version 2 changes, each with its part of the patch; a file the patch leaves out has none. */
+export function patchChanges(diff: z.infer<typeof PatchSchema>): ChatFileChange[] {
+    const hunks = diff.patch?.format === 'git_patch' ? patchHunks(diff.patch.text) : [];
+
+    return validItems(PatchChangeSchema, diff.changes).map((change) => ({
+        path: change.path,
+        kind: change.operation === 'add' || change.operation === 'copy' ? 'add' : change.operation === 'delete' ? 'delete' : 'update',
+        diff: hunks.find((hunk) => change.path === hunk.path || change.path.endsWith(`/${hunk.path}`))?.diff ?? ''
+    }));
+}
+
 /*
  * How the agent itself marks a call as a tool of an MCP server, never as a title reads: by the server and the tool
  * (`server`, with `tool` null where the agent names none), or by the `<server>__<tool>` name of Grok's `use_tool`
@@ -666,6 +699,8 @@ interface ToolState {
     mcp: McpMark | null;
     locations: string[];
     diffs: Diff[];
+    // The files of a diff that came as a patch, which has no old and new text to draw an edit from.
+    patches: ChatFileChange[];
     text: string[];
     // What the thread last heard, so an update that changes nothing about the row sends nothing.
     shown: string | null;
@@ -783,13 +818,20 @@ function mcpRow(mark: McpMark, raw: Readonly<Record<string, unknown>>): { name: 
 }
 
 /* The row a tool call becomes: a name the thread has words for where the kind says which, and an input it reads a subject from. */
-export function toolRow(tool: Pick<ToolState, 'title' | 'name' | 'kind' | 'rawInput' | 'locations' | 'diffs'> & { mcp?: McpMark | null }): {
+export function toolRow(
+    tool: Pick<ToolState, 'title' | 'name' | 'kind' | 'rawInput' | 'locations' | 'diffs'> & { mcp?: McpMark | null; patches?: ChatFileChange[] }
+): {
     name: string;
     input: Record<string, unknown>;
     changes?: ChatFileChange[];
 } {
     const description = tool.title;
     const path = tool.locations[0] ?? rawField(tool.rawInput, 'file_path', 'path', 'filePath') ?? null;
+    const patches = tool.patches ?? [];
+
+    if (tool.diffs.length === 0 && patches.length > 0) {
+        return { name: 'ApplyPatch', input: { summary: patches.map((change) => change.path).join(', '), description }, changes: patches };
+    }
 
     if (tool.diffs.length > 0) {
         const paths = new Set(tool.diffs.map((diff) => diff.path));
@@ -883,10 +925,12 @@ export interface AcpPermissionRequest {
 }
 
 /* The files a call touches: its locations, the paths of its diffs and the path its own input names. */
-function pathsOf(tool: Pick<ToolState, 'locations' | 'diffs' | 'rawInput'>): string[] {
-    const named = rawField(tool.rawInput, 'file_path', 'path', 'filePath');
+function pathsOf(tool: Pick<ToolState, 'locations' | 'diffs' | 'patches' | 'rawInput'>): string[] {
+    // The last three are how Antigravity names the file of an edit.
+    const named = rawField(tool.rawInput, 'file_path', 'path', 'filePath', 'TargetFile', 'AbsolutePath', 'Path');
+    const changed = [...tool.diffs, ...tool.patches].map((change) => change.path);
 
-    return [...new Set([...tool.locations, ...tool.diffs.map((diff) => diff.path), ...(named === null ? [] : [named])])];
+    return [...new Set([...tool.locations, ...changed, ...(named === null ? [] : [named])])];
 }
 
 /*
@@ -910,7 +954,7 @@ function mcpServerOf(tool: Pick<ToolState, 'kind' | 'mcp'>, servers: readonly st
 }
 
 /* A permission request as the backend acts on it: the event it raises, and the tool kind a runtime mode may answer it by. */
-interface AcpPermission {
+export interface AcpPermission {
     requestId: string;
     rpcId: number | string;
     kind: string | null;
@@ -1241,6 +1285,9 @@ export class AcpProtocol {
             }
             case 'plan':
                 return this.plan(update);
+            case 'plan_update':
+                // The newer form names the plan and says what it is made of; only a list of entries is a to-do row.
+                return isRecord(update.plan) && update.plan.type === 'items' ? this.plan(update.plan) : [];
             case 'available_commands_update':
                 return [{ type: 'session', agentSessionId: null, model: null, slashCommands: commandNames(update.availableCommands) }];
             case 'current_mode_update':
@@ -1758,6 +1805,7 @@ export class AcpProtocol {
             mcp: null,
             locations: [],
             diffs: [],
+            patches: [],
             text: [],
             shown: null,
             settled: false,
@@ -1784,6 +1832,7 @@ export class AcpProtocol {
 
         if (call.content) {
             tool.diffs = validItems(DiffSchema, call.content);
+            tool.patches = validItems(PatchSchema, call.content).flatMap(patchChanges);
 
             tool.text = validItems(ToolContentSchema, call.content).flatMap((entry) =>
                 entry.content.type === 'text' && entry.content.text ? [entry.content.text] : []
@@ -1792,7 +1841,7 @@ export class AcpProtocol {
 
         this.tools.set(call.toolCallId, tool);
         const events: BackendEvent[] = [];
-        const row = toolRow(tool.refused ? { ...tool, diffs: [] } : tool);
+        const row = toolRow(tool.refused ? { ...tool, diffs: [], patches: [] } : tool);
         const shown = JSON.stringify(row);
 
         if (shown !== tool.shown) {

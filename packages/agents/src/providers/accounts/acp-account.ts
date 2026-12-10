@@ -3,15 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { withDeadline } from '@adecore/utils/async';
 import { DEFAULT_ACP_CLIENT, type AcpClientInfo } from '../../backends/acp-backend.ts';
-import {
-    ACP_AUTH_REQUIRED,
-    ACP_PROTOCOL_VERSION,
-    parseInitialize,
-    parseSessionInfo,
-    sessionIdOf,
-    sessionUpdateOf,
-    type AcpSessionInfo
-} from '../../backends/acp-protocol.ts';
+import { ACP_AUTH_REQUIRED, parseSessionInfo, sessionIdOf, sessionUpdateOf, type AcpSessionInfo } from '../../backends/acp-protocol.ts';
+import { acpInitialize, sessionV1 } from '../../backends/acp-versions.ts';
 import { JsonRpcError, JsonRpcTransport, type JsonRpcFrame } from '../../backends/json-rpc-transport.ts';
 import type { SpawnChatProcess } from '../../chat-process.ts';
 import { definedEnv } from './launch.ts';
@@ -88,22 +81,17 @@ export async function askAcpAccount(probe: AcpAccountProbe): Promise<AccountRead
         transport = started;
 
         const reading = async (): Promise<AccountReading> => {
-            const capabilities = parseInitialize(
-                await started.request('initialize', {
-                    protocolVersion: ACP_PROTOCOL_VERSION,
-                    clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
-                    clientInfo: { name: client.name, title: client.title ?? client.name, version: client.version }
-                })
-            );
-
-            if (capabilities.protocolVersion !== ACP_PROTOCOL_VERSION) {
-                throw new Error(`${probe.name} speaks ACP version ${capabilities.protocolVersion}; only version ${ACP_PROTOCOL_VERSION} is supported`);
-            }
+            const { version, capabilities } = await acpInitialize(started, probe.name, {
+                name: client.name,
+                title: client.title ?? client.name,
+                version: client.version
+            });
 
             let result: unknown;
 
             try {
-                result = await started.request('session/new', { cwd: folder, mcpServers: [] });
+                const answer = await started.request('session/new', { cwd: folder, mcpServers: [] });
+                result = version === 2 ? sessionV1(answer) : answer;
             } catch (error) {
                 if (error instanceof JsonRpcError && error.code === ACP_AUTH_REQUIRED) {
                     return SIGNED_OUT;

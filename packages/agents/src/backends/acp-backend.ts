@@ -8,7 +8,6 @@ import { errorText } from '../error-text.ts';
 import { MODE_ORDER } from '../modes.ts';
 import {
     ACP_AUTH_REQUIRED,
-    ACP_PROTOCOL_VERSION,
     AcpProtocol,
     acpErrorLimit,
     acpStopWords,
@@ -22,7 +21,6 @@ import {
     GROK_SESSION_NOTIFICATION,
     interjectionQueued,
     isReplayed,
-    parseInitialize,
     parseSessionInfo,
     promptUsageOf,
     resolveAcpMode,
@@ -31,11 +29,14 @@ import {
     sessionUpdateOf,
     type AcpAgentCapabilities,
     type AcpModeMap,
+    type AcpPermission,
     type AcpPermissionRequest,
     type AcpQuestion,
     type AcpSessionInfo,
     type AcpTurnUsage
 } from './acp-protocol.ts';
+import { AcpSubagents } from './acp-subagents.ts';
+import { acpInitialize, AcpV2Session, sessionV1, type AcpTurnState } from './acp-versions.ts';
 import type {
     ApprovalDecision,
     BackendChange,
@@ -263,7 +264,9 @@ function mcpNameClash(servers: readonly ChatMcpServer[]): [string, string] | nul
  * One ACP agent process on JSON-RPC over stdio. `start` runs `initialize` and opens the session
  * (new, or the chat's own resumed or loaded), sets the mode and the model, and only then takes a turn.
  * A turn is one `session/prompt` request and ends on its response, or for Copilot on its root agent's
- * `assistant.idle` while the response is still held (`foreground`). The client advertises no file
+ * `assistant.idle` while the response is still held (`foreground`). An agent that answers `initialize`
+ * with version 2 has its frames turned into those of version 1 first (`AcpV2Session`), and its turn
+ * ends when its session goes idle. The client advertises no file
  * system and no terminal, so the agent works with its own tools.
  */
 class AcpBackend implements ChatBackend {
@@ -272,6 +275,9 @@ class AcpBackend implements ChatBackend {
     private readonly spec: AcpAgentSpec;
     private readonly client: AcpClientInfo;
     private readonly protocol: AcpProtocol;
+    private readonly subagents: AcpSubagents;
+    // Set while the agent speaks version 2, whose frames it turns into those of version 1.
+    private v2: AcpV2Session | null = null;
     private transport: JsonRpcTransport | null = null;
     private capabilities: AcpAgentCapabilities | null = null;
     // The launch's MCP servers whose transport the agent takes, which every session request names.
@@ -320,7 +326,8 @@ class AcpBackend implements ChatBackend {
         this.client = spec.client ?? DEFAULT_ACP_CLIENT;
         this.runtimeMode = launch.runtimeMode;
         this.selection = launch.selection;
-        this.protocol = new AcpProtocol(launch.generation, spec.modes ?? {}, acpStopWords(spec.name), spec.adoptTitles === true, launch.now);
+        this.protocol = this.reader();
+        this.subagents = new AcpSubagents(() => this.reader());
 
         if (spec.steer === 'interject') {
             this.steerTurn = (input) => this.interject(input);
@@ -331,6 +338,26 @@ class AcpBackend implements ChatBackend {
         if (spec.daemonFlag !== undefined && spec.cancelsIdle === true) {
             this.stopTask = (taskId) => this.stopDaemon(taskId);
         }
+    }
+
+    /* What reads one session's updates: the chat's own, or one the agent opened for a subagent. */
+    private reader(): AcpProtocol {
+        const protocol = new AcpProtocol(
+            this.launch.generation,
+            this.spec.modes ?? {},
+            acpStopWords(this.spec.name),
+            this.spec.adoptTitles === true,
+            this.launch.now
+        );
+
+        if (this.spec.mcpToolPrefix !== undefined) {
+            protocol.nameMcpTools(
+                this.spec.mcpToolPrefix,
+                this.mcpServers.map((server) => server.name)
+            );
+        }
+
+        return protocol;
     }
 
     get running(): boolean {
@@ -386,22 +413,14 @@ class AcpBackend implements ChatBackend {
     }
 
     private async handshake(transport: JsonRpcTransport): Promise<void> {
-        const capabilities = parseInitialize(
-            await transport.request('initialize', {
-                protocolVersion: ACP_PROTOCOL_VERSION,
-                clientCapabilities: {
-                    fs: { readTextFile: false, writeTextFile: false },
-                    terminal: false,
-                    ...(this.spec.kind === 'copilot' ? { _meta: COPILOT_CLIENT_META } : {})
-                },
-                clientInfo: { name: this.client.name, title: nameOf(this.client), version: this.client.version }
-            })
+        const { version: spoken, capabilities } = await acpInitialize(
+            transport,
+            this.spec.name,
+            { name: this.client.name, title: nameOf(this.client), version: this.client.version },
+            this.spec.kind === 'copilot' ? COPILOT_CLIENT_META : undefined
         );
 
-        if (capabilities.protocolVersion !== ACP_PROTOCOL_VERSION) {
-            throw new Error(`${this.spec.name} speaks ACP version ${capabilities.protocolVersion}; only version ${ACP_PROTOCOL_VERSION} is supported`);
-        }
-
+        this.v2 = spoken === 2 ? new AcpV2Session() : null;
         const floor = this.spec.minVersion;
         const version = capabilities.agent?.version;
 
@@ -434,6 +453,16 @@ class AcpBackend implements ChatBackend {
         for (const params of this.early.splice(0)) {
             this.emitAll(this.protocol.update(this.sessionId, params));
         }
+    }
+
+    /* A response that names a session's options, in the shape of version 1 whichever version the agent speaks. */
+    private shaped(result: unknown): unknown {
+        return this.v2 === null ? result : sessionV1(result);
+    }
+
+    private configRequest(configId: string, value: string): Record<string, unknown> {
+        // Version 2 has options that are no list of values, so a request says which kind of value it carries.
+        return { sessionId: this.sessionId, configId, value, ...(this.v2 === null ? {} : { type: 'id' }) };
     }
 
     private sessionParams(): Record<string, unknown> {
@@ -491,7 +520,7 @@ class AcpBackend implements ChatBackend {
             } else {
                 try {
                     this.replaying = method === 'session/load' ? { marked: false } : null;
-                    const result = await this.authenticated(transport, method, { sessionId: resume, ...this.sessionParams() });
+                    const result = this.shaped(await this.authenticated(transport, method, { sessionId: resume, ...this.sessionParams() }));
                     this.sessionId = resume;
                     this.contextPending = [this.launch.resumeInstructions ?? null, this.launch.resumeNote].filter((part) => part !== null).join('\n\n') || null;
 
@@ -513,7 +542,7 @@ class AcpBackend implements ChatBackend {
             }
         }
 
-        const result = await this.authenticated(transport, 'session/new', this.sessionParams());
+        const result = this.shaped(await this.authenticated(transport, 'session/new', this.sessionParams()));
         const sessionId = sessionIdOf(result);
 
         if (sessionId === null) {
@@ -545,7 +574,7 @@ class AcpBackend implements ChatBackend {
             }
 
             try {
-                await transport.request('authenticate', { methodId }, { timeoutMs: null });
+                await transport.request(this.v2 === null ? 'authenticate' : 'auth/login', { methodId }, { timeoutMs: null });
             } catch (refusal) {
                 // Every code means the sign-in did not happen (agy 1.5.15 answers -32603 where no browser opens), and the
                 // agent's own message says why, so it is shown as it is.
@@ -578,7 +607,7 @@ class AcpBackend implements ChatBackend {
         }
 
         try {
-            return await transport.request('session/set_config_option', { sessionId: this.sessionId, configId: choice.configId, value });
+            return await transport.request('session/set_config_option', this.configRequest(choice.configId, value));
         } catch (error) {
             if (!choice.legacy || !(error instanceof JsonRpcError) || error.code !== METHOD_NOT_FOUND) {
                 throw error;
@@ -636,7 +665,7 @@ class AcpBackend implements ChatBackend {
     private async switchModel(transport: JsonRpcTransport, session: AcpSessionInfo, wanted: string): Promise<void> {
         const models = session.models!;
         const result = await this.setChoice(transport, models, wanted, ['session/set_model', 'modelId']);
-        const after = configStateOf(result);
+        const after = configStateOf(this.shaped(result));
         // An effort a model lists in its own `_meta` is that model's, so the switch brings the new one's.
         const listed = session.thoughtLevel === null || session.thoughtLevel.configId === null;
         models.current = wanted;
@@ -698,7 +727,7 @@ class AcpBackend implements ChatBackend {
             if (level.configId === null) {
                 await transport.request('session/set_model', { sessionId: this.sessionId, modelId: model, _meta: { reasoningEffort: choice.id } });
             } else {
-                await transport.request('session/set_config_option', { sessionId: this.sessionId, configId: level.configId, value: choice.id });
+                await transport.request('session/set_config_option', this.configRequest(level.configId, choice.id));
             }
 
             level.current = choice.id;
@@ -846,6 +875,11 @@ class AcpBackend implements ChatBackend {
 
                 for (const take of turn.steers.splice(0)) {
                     take();
+                }
+
+                // Over version 2 the answer only says the agent took the prompt; the session going idle ends the turn.
+                if (this.v2 !== null) {
+                    return;
                 }
 
                 if (this.endReleased(turn)) {
@@ -1066,7 +1100,7 @@ class AcpBackend implements ChatBackend {
         }
 
         try {
-            for (const cancelled of this.protocol.cancelRequests()) {
+            for (const cancelled of this.cancelRequests()) {
                 transport.respond(cancelled.rpcId, cancelled.result);
                 this.emit({ type: 'request.withdrawn', requestId: cancelled.requestId });
             }
@@ -1110,7 +1144,8 @@ class AcpBackend implements ChatBackend {
         this.daemons.clear();
         this.forgetWake();
         this.forgetCompact();
-        this.protocol.cancelRequests();
+        this.cancelRequests();
+        this.subagents.clear();
 
         this.emit({
             type: 'note',
@@ -1125,7 +1160,7 @@ class AcpBackend implements ChatBackend {
     }
 
     respondApproval(requestId: string, decision: ApprovalDecision): boolean {
-        const answer = this.protocol.answer(requestId, decision);
+        const answer = this.answer(requestId, decision);
 
         if (!answer) {
             return false;
@@ -1163,7 +1198,7 @@ class AcpBackend implements ChatBackend {
             return cancelled !== null && this.respond(requestId, cancelled.rpcId, cancelled.result);
         }
 
-        return this.protocol.hasPermission(requestId) && this.respondApproval(requestId, 'deny');
+        return (this.protocol.hasPermission(requestId) || this.subagents.hasPermission(requestId)) && this.respondApproval(requestId, 'deny');
     }
 
     stop(): void {
@@ -1220,23 +1255,21 @@ class AcpBackend implements ChatBackend {
         }
 
         if (frame.method === 'session/update' && id === null) {
-            if (this.sessionId === '' || this.replaying !== null) {
-                this.holdEarly(frame.params);
+            if (this.v2 === null) {
+                this.sessionUpdate(frame.params);
 
                 return;
             }
 
-            const events = this.protocol.update(this.sessionId, frame.params);
-            this.heard(events);
-            this.emitAll(events);
+            const heard = this.v2.update(frame.params);
 
-            for (const event of events) {
-                if (event.type === 'tool.done' && this.daemons.delete(event.ref)) {
-                    this.emit({ type: 'background.ended', taskId: event.ref });
-                }
+            for (const params of heard.updates) {
+                this.sessionUpdate(params);
             }
 
-            this.watchSilence(events);
+            if (heard.state !== null && heard.sessionId === this.sessionId) {
+                this.turnState(heard.state);
+            }
 
             return;
         }
@@ -1277,8 +1310,9 @@ class AcpBackend implements ChatBackend {
             return;
         }
 
+        const params = this.v2 === null ? frame.params : this.v2.permission(frame.params);
         // Before any runtime mode answers it: a question is never the agent's to allow.
-        const interaction = this.protocol.interaction(id, this.sessionId, frame.params);
+        const interaction = this.protocol.interaction(id, this.sessionId, params);
 
         if (interaction !== null) {
             this.ask(transport, interaction);
@@ -1286,12 +1320,9 @@ class AcpBackend implements ChatBackend {
             return;
         }
 
-        const permission = this.protocol.permission(
-            id,
-            this.sessionId,
-            frame.params,
-            this.mcpServers.map((server) => server.name)
-        );
+        const servers = this.mcpServers.map((server) => server.name);
+        const permission: AcpPermission | null =
+            this.subagents.permission(id, params, servers) ?? this.protocol.permission(id, this.sessionId, params, servers);
 
         if (permission === null) {
             transport.respondError(id, -32602, 'Not a permission request of this session');
@@ -1303,7 +1334,7 @@ class AcpBackend implements ChatBackend {
 
         if (this.prompt?.cancelled) {
             this.emitAll(permission.events.filter((event) => event.type !== 'approval.requested'));
-            const answer = this.protocol.cancelRequests().find((cancelled) => cancelled.requestId === permission.requestId);
+            const answer = this.cancelRequests().find((cancelled) => cancelled.requestId === permission.requestId);
 
             if (answer) {
                 transport.respond(answer.rpcId, answer.result);
@@ -1316,7 +1347,7 @@ class AcpBackend implements ChatBackend {
 
         if (byMode || this.allowsMcpTool(permission.request)) {
             this.emitAll(permission.events.filter((event) => event.type !== 'approval.requested'));
-            const answer = this.protocol.answer(permission.requestId, 'allow');
+            const answer = this.answer(permission.requestId, 'allow');
 
             if (answer) {
                 this.respond(permission.requestId, answer.rpcId, answer.result);
@@ -1326,6 +1357,68 @@ class AcpBackend implements ChatBackend {
         }
 
         this.emitAll(permission.events);
+    }
+
+    /* One update of the chat's session or of a subagent's, as version 1 sends it. */
+    private sessionUpdate(params: unknown): void {
+        if (this.sessionId === '' || this.replaying !== null) {
+            this.holdEarly(params);
+
+            return;
+        }
+
+        const events = this.subagents.update(this.sessionId, params) ?? this.protocol.update(this.sessionId, params);
+        this.heard(events);
+        this.emitAll(events);
+
+        for (const event of events) {
+            if (event.type === 'tool.done' && this.daemons.delete(event.ref)) {
+                this.emit({ type: 'background.ended', taskId: event.ref });
+            }
+        }
+
+        this.watchSilence(events);
+    }
+
+    /*
+     * What the session says it does, over version 2: going idle ends the prompt's turn with the stop reason and the usage
+     * a version 1 answer would carry, and ends a turn the agent opened itself once that reached the thread.
+     */
+    private turnState(state: AcpTurnState): void {
+        const turn = this.prompt;
+
+        if (state.state === 'running') {
+            if (turn === null) {
+                this.woken ??= { spoken: false, tools: new Set() };
+            }
+
+            return;
+        }
+
+        if (turn !== null) {
+            this.report(state.result);
+            this.closePrompt();
+            this.keepDaemons();
+            this.emitAll(this.protocol.finish(state.result, turn.promptId, turn.cancelled));
+
+            return;
+        }
+
+        const woken = this.woken;
+        this.forgetWake();
+
+        if (woken?.spoken === true) {
+            this.emitAll(this.protocol.finish(state.result, undefined));
+        }
+    }
+
+    /* The answer to a permission request, of the chat's own session or of a subagent's. */
+    private answer(requestId: string, decision: ApprovalDecision): { rpcId: number | string; result: unknown; events: BackendEvent[] } | null {
+        return this.subagents.answer(requestId, decision) ?? this.protocol.answer(requestId, decision);
+    }
+
+    private cancelRequests(): Array<{ requestId: string; rpcId: number | string; result: unknown }> {
+        return [...this.protocol.cancelRequests(), ...this.subagents.cancelRequests()];
     }
 
     private ask(transport: JsonRpcTransport, question: AcpQuestion): void {
@@ -1402,6 +1495,15 @@ class AcpBackend implements ChatBackend {
      */
     private heard(events: readonly BackendEvent[]): void {
         if (this.prompt !== null || events.length === 0) {
+            return;
+        }
+
+        // Over version 2 the session says when it goes idle, so no quiet has to stand in for the end of a reply.
+        if (this.v2 !== null) {
+            if (this.woken !== null && events.some(opensWake)) {
+                this.woken.spoken = true;
+            }
+
             return;
         }
 
@@ -1609,7 +1711,8 @@ class AcpBackend implements ChatBackend {
         this.forgetWake();
         // The exit tells the thread the compact will not come.
         this.forgetCompact();
-        this.protocol.cancelRequests();
+        this.cancelRequests();
+        this.subagents.clear();
         this.emit({ type: 'exit', exitCode, ...(stderr === null ? {} : { stderr }) });
     }
 
