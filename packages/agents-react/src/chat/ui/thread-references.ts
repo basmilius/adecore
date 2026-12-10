@@ -18,7 +18,10 @@ export interface ProvidedReferenceLookup {
     readonly current: RefObject<ReferenceLookup>;
 }
 
-/* Lifted once per thread, so rows inside a timeline share one lookup and one set of store reads. */
+/*
+ * Lifted once per thread, so the rows of a timeline share one lookup and one read of the thread's `#` references.
+ * A row still reads the host's referables and skills itself, which is what draws it again on a rename.
+ */
 export const ThreadReferenceContext = createContext<ProvidedReferenceLookup | null>(null);
 
 /*
@@ -63,10 +66,10 @@ function sameSteps(left: readonly ReferenceStep[] | undefined, right: readonly R
     }
 
     for (let i = 0; i < left.length; i++) {
-        const a = left[i]!;
-        const b = right[i]!;
+        const before = left[i]!;
+        const after = right[i]!;
 
-        if (a !== b && (a.id !== b.id || a.name !== b.name || a.kind !== b.kind)) {
+        if (before !== after && (before.id !== after.id || before.name !== after.name || before.kind !== after.kind)) {
             return false;
         }
     }
@@ -84,24 +87,24 @@ function sameReferables(left: readonly Referable[], right: readonly Referable[])
     }
 
     for (let i = 0; i < left.length; i++) {
-        const a = left[i]!;
-        const b = right[i]!;
+        const before = left[i]!;
+        const after = right[i]!;
 
-        if (a === b) {
+        if (before === after) {
             continue;
         }
 
         if (
-            a.id !== b.id ||
-            a.name !== b.name ||
-            a.kind !== b.kind ||
-            a.detail !== b.detail ||
-            a.group !== b.group ||
-            a.read !== b.read ||
-            a.section?.id !== b.section?.id ||
-            a.section?.name !== b.section?.name ||
-            a.section?.current !== b.section?.current ||
-            !sameSteps(a.trail, b.trail)
+            before.id !== after.id ||
+            before.name !== after.name ||
+            before.kind !== after.kind ||
+            before.detail !== after.detail ||
+            before.group !== after.group ||
+            before.read !== after.read ||
+            before.section?.id !== after.section?.id ||
+            before.section?.name !== after.section?.name ||
+            before.section?.current !== after.section?.current ||
+            !sameSteps(before.trail, after.trail)
         ) {
             return false;
         }

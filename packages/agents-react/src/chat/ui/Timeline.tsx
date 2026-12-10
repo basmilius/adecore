@@ -220,7 +220,7 @@ const ThreadRow = memo(function ThreadRow({ row, previous, index, top, measure, 
     );
 });
 
-/* Provides the reference lookup once per thread so rows do not subscribe individually and Timeline skips referable re-renders. */
+/* Its own component, so a referable that changes draws the rows that show it and not the whole `Timeline`. */
 function ThreadReferences({ scopeId, chatId, children }: { scopeId: string; chatId: string; children: ReactNode }) {
     const lookup = useThreadReferenceLookup(scopeId, chatId);
     const current = useRef(lookup);
@@ -605,25 +605,25 @@ export function Timeline({
         const moved = head !== headRef.current;
         headRef.current = head;
 
-        if (!moved) {
-            return;
-        }
-
         const element = scrollRef.current;
+
+        if (element === null || followRef.current) {
+            return;
+        }
+
         const anchor = anchorRef.current;
+        const index = moved && anchor !== null ? rows.findIndex((row) => row.id === anchor.id) : -1;
 
-        if (element === null || anchor === null || followRef.current) {
+        if (anchor !== null && index !== -1) {
+            virtualizer.getTotalSize();
+            element.scrollTop = virtualizer.measurementsCache[index]!.start - anchor.offset;
+
             return;
         }
 
-        const index = rows.findIndex((row) => row.id === anchor.id);
-
-        if (index === -1) {
-            return;
-        }
-
-        virtualizer.getTotalSize();
-        element.scrollTop = virtualizer.measurementsCache[index]!.start - anchor.offset;
+        // The rows changed under a reader who did not scroll, so the row they read may be another one now, or gone.
+        const row = virtualizer.getVirtualItemForOffset(element.scrollTop);
+        anchorRef.current = row === undefined ? null : { id: String(row.key), offset: row.start - element.scrollTop };
     }, [head, rows, virtualizer]);
 
     // Close to the top, the page before goes in; again after each page that left too little above the reader.

@@ -8,7 +8,6 @@ import { ChatScopeContext, type ChatScope } from '../../scope';
 import { useChats } from '../../state/chats';
 import { jumpToTimelineItem, timelineAtEnd } from '../timeline-scroll';
 import { Timeline } from './Timeline';
-import { createRowKeyGetter } from './timeline-virtualizer';
 
 const scope: ChatScope = {
     id: 'render-test',
@@ -1080,27 +1079,107 @@ test('a structural update in the live turn does not re-render an earlier app-car
     );
 });
 
-test('createRowKeyGetter keeps its function identity while row ids stay the same and updates when any id changes', () => {
-    const resolve = createRowKeyGetter();
-    const row = (id: string) => ({ kind: 'note' as const, id, level: 'info' as const, text: id });
+const OLDER_PAGE_ROWS = 20;
+// What the virtualizer takes a row it has not drawn yet to be.
+const UNMEASURED_ROW_PX = 56;
 
-    const first = [row('a'), row('b'), row('c')];
-    const getFirst = resolve(first);
-    expect(getFirst(1)).toBe('b');
+/* The newest page of a thread whose older page is still on the machine: one turn of a tool run and its answer. */
+function newestPage(state: 'running' | 'done', streaming = false): ChatThreadItem[] {
+    const calls: ChatThreadItem[] = Array.from({ length: 4 }, (_, index) => ({
+        id: `call-${index}`,
+        kind: 'tool',
+        createdAt: 102 + index,
+        turnId: 'turn-9',
+        toolUseId: `call-${index}`,
+        name: 'Read',
+        input: { file_path: `file-${index}.ts` },
+        output: '',
+        state: 'done',
+        parentToolUseId: null
+    }));
 
-    // Same ids with fresh row objects (content update only) keeps the exact same getter reference.
-    const sameIds = [row('a'), { ...row('b'), text: 'updated' }, row('c')];
-    expect(resolve(sameIds)).toBe(getFirst);
+    return [
+        { id: 'turn-9', kind: 'turn', turnId: 'turn-9', createdAt: 100, state, endedAt: state === 'done' ? 200 : null, costUsd: 0 },
+        { id: 'user-9', kind: 'user', turnId: 'turn-9', createdAt: 101, text: 'Go' },
+        ...calls,
+        { id: 'reply-9', kind: 'assistant', turnId: 'turn-9', createdAt: 150, text: 'Done', streaming }
+    ];
+}
 
-    // Same length with a replaced id returns a new getter so virtualizer measurements invalidate.
-    const replacedId = [row('a'), row('d'), row('c')];
-    const getReplaced = resolve(replacedId);
-    expect(getReplaced).not.toBe(getFirst);
-    expect(getReplaced(1)).toBe('d');
+function olderPage(): ChatThreadItem[] {
+    return Array.from({ length: OLDER_PAGE_ROWS }, (_, index) => ({
+        id: `old-${index}`,
+        kind: 'assistant',
+        turnId: null,
+        createdAt: index + 1,
+        text: `Old ${index}`,
+        streaming: false
+    }));
+}
 
-    // Different length also returns a new getter.
-    const grown = [...replacedId, row('e')];
-    const getGrown = resolve(grown);
-    expect(getGrown).not.toBe(getReplaced);
-    expect(getGrown(3)).toBe('e');
+// The running turn draws its message, its tool run, its answer and the line that says it works, each 100 high.
+for (const [what, readingAt] of [
+    ['changed into another row', 150],
+    ['went away', 350]
+] as const) {
+    test(`an older page keeps the reader in place when the row they read ${what} since they last scrolled`, async () => {
+        const layout = { rowHeights: Array(40).fill(100), composerHeight: 0, clampScroll: true };
+
+        await mounted(
+            layout,
+            'turn-9',
+            async ({ page }) => {
+                const scroller = page.host.querySelector('.chat-scroll') as HTMLElement;
+                await act(async () =>
+                    useChats.getState().reset(KEY, infoOf('turn-9'), newestPage('running'), { history: { start: 20, cursor: 'g:20' }, pending: [] })
+                );
+
+                await act(async () => {
+                    scroller.scrollTop = readingAt;
+                    scroller.dispatchEvent(new page.window.Event('scroll', { bubbles: true }));
+                });
+
+                // The turn settles: its tool run folds behind the line of how long it worked, and the working line goes.
+                await act(async () => {
+                    useChats.getState().apply(KEY, { type: 'item', item: newestPage('done')[0]! });
+                    useChats.getState().status(KEY, infoOf(null));
+                });
+
+                expect(scroller.scrollTop).toBe(readingAt);
+                layout.rowHeights.unshift(...Array(OLDER_PAGE_ROWS).fill(100));
+                await act(async () => useChats.getState().prepend(KEY, 'g:20', { items: olderPage(), history: { start: 0, cursor: null } }));
+                expect(scroller.scrollTop).toBe(readingAt + OLDER_PAGE_ROWS * UNMEASURED_ROW_PX);
+            },
+            { items: newestPage('running') }
+        );
+    });
+}
+
+test('an older page that arrives while a reply streams leaves a reader at the end at the end', async () => {
+    const layout = { rowHeights: Array(4).fill(200), composerHeight: 0, clampScroll: true };
+
+    await mounted(
+        layout,
+        'turn-9',
+        async ({ page }) => {
+            const scroller = page.host.querySelector('.chat-scroll') as HTMLElement;
+            const end = (): number => scroller.scrollHeight - scroller.clientHeight;
+            await act(async () =>
+                useChats.getState().reset(KEY, infoOf('turn-9'), newestPage('running', true), { history: { start: 20, cursor: 'g:20' }, pending: [] })
+            );
+
+            await act(async () => {
+                scroller.scrollTop = end();
+                scroller.dispatchEvent(new page.window.Event('scroll', { bubbles: true }));
+            });
+
+            expect(timelineAtEnd('chat')).toBe(true);
+            layout.rowHeights.unshift(...Array(OLDER_PAGE_ROWS).fill(200));
+            await act(async () => useChats.getState().prepend(KEY, 'g:20', { items: olderPage(), history: { start: 0, cursor: null } }));
+            await act(async () => useChats.getState().apply(KEY, { type: 'delta', itemId: 'reply-9', text: ' and more' }));
+            expect(scroller.scrollTop).toBe(end());
+            expect(timelineAtEnd('chat')).toBe(true);
+        },
+        { items: newestPage('running', true) }
+    );
 });

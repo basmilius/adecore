@@ -33,7 +33,7 @@ export interface TimelineVirtualizerSnapshot {
  * returning a new function whenever any id is added, removed, reordered or replaced so the
  * virtualizer invalidates and rebuilds its measurement cache.
  */
-export function createRowKeyGetter(): (rows: readonly TimelineRow[]) => (index: number) => string {
+function createRowKeyGetter(): (rows: readonly TimelineRow[]) => (index: number) => string {
     let currentRows: readonly TimelineRow[] = [];
     let currentIds: string[] = [];
     let getter = (index: number): string => currentRows[index]!.id;
