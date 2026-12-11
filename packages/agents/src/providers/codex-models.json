@@ -1,6 +1,6 @@
 {
-  "updatedAt": "2026-12-11T19:34:18.731Z",
-  "defaultModel": "gpt-6.2-astra",
+  "updatedAt": "2026-12-11T19:36:57.387Z",
+  "defaultModel": "gpt-6.3-astra",
   "profiles": {
     "ultra": {
       "options": [
@@ -173,8 +173,8 @@
     }
   },
   "models": [
-    { "slug": "gpt-6.3-astra", "name": "GPT-6.3 Astra", "badge": "new", "profile": "ultra-low", "minCliVersion": "0.177.0" },
-    { "slug": "gpt-6.2-astra", "name": "GPT-6.2 Astra", "profile": "ultra-low", "aliases": ["astra"] },
+    { "slug": "gpt-6.3-astra", "name": "GPT-6.3 Astra", "badge": "new", "profile": "ultra-low", "aliases": ["astra"], "minCliVersion": "0.177.0" },
+    { "slug": "gpt-6.2-astra", "name": "GPT-6.2 Astra", "profile": "ultra-low", "legacy": true },
     { "slug": "gpt-6.2-sol", "name": "GPT-6.2 Sol", "badge": "new", "profile": "ultra-low-500k", "aliases": ["sol"] },
     { "slug": "gpt-6-astra", "name": "GPT-6 Astra", "profile": "ultra", "aliases": ["gpt-6"], "legacy": true },
     { "slug": "gpt-6.1-sol", "name": "GPT-6.1 Sol", "profile": "max-500k", "legacy": true },
