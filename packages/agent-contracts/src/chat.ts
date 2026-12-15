@@ -8,6 +8,9 @@ import { ChatVisualsSchema } from './visual.ts';
 import { lossyItems, openUnion, openValues } from './wire-stamps.ts';
 import { WorktreeSchema } from './worktree.ts';
 
+export { type ChatImageTokenRange, imageToken, isChatImage, numberedImages, imageTokenRanges, mentionOrder } from './chat-images.ts';
+export { type ChatImageCase, CHAT_IMAGE_CASES } from './chat-images.cases.ts';
+
 // The client picks the id (its node id), like a terminal session.
 export const ChatIdSchema = z.string().min(1);
 export type ChatId = z.infer<typeof ChatIdSchema>;

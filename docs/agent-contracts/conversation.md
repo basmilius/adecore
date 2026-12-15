@@ -95,6 +95,21 @@ The limits count decoded bytes. The port enforces no frame size, so the transpor
 
 `attachmentBytes(data)` is the decoded size of base64. `attachmentImageMime({ name, mime })` returns `image/png`, `image/jpeg`, `image/webp`, `image/gif` or `null`. It trusts the declared type and checks the extension only for an empty or generic binary type. It never reads the bytes.
 
+### Pictures named in the text
+
+A person can name an attached picture at its place in the sentence. On the wire that place is the readable label `[Image #N]` in the user text, where N counts the pictures among the message's attachments in their order. No field carries the link, so a reader that does not know the label sees a plain sentence and the pictures as before.
+
+```ts
+imageToken(2); // '[Image #2]'
+numberedImages(attachments); // the pictures, in the order the label counts them
+imageTokenRanges(text, numberedImages(attachments).length); // [{ from, to, n }]
+mentionOrder(mentionedInReadingOrder, all); // first mentions, then the rest
+```
+
+`isChatImage({ mime })` is true for every `image/*` type, HEIC and SVG included, even where a provider takes no image block for it. `imageTokenRanges(text, imageCount)` returns every whole label (`ChatImageTokenRange`, UTF-16 offsets) whose number names one of the pictures and that stands outside a fenced code block, an inline code span and a quoted line. Anything else, such as `[Image #3]` beside two pictures, stays text: a mismatch never refuses a message. `mentionOrder(mentioned, all)` gives the order in which a draft hands its pictures to the wire: the first mention of each in reading order, then the ones the text never names, so the label's number is the place in that list.
+
+`CHAT_IMAGE_CASES` is the table of `ChatImageCase` examples every reader of the label must agree on, for a client that mirrors the rule in another language.
+
 ## Approvals and questions
 
 ```ts

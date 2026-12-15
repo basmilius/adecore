@@ -292,6 +292,8 @@ export {
     chatActivity,
     type ChatActivity
 } from './chat.ts';
+export { type ChatImageTokenRange, imageToken, isChatImage, numberedImages, imageTokenRanges, mentionOrder } from './chat.ts';
+export { type ChatImageCase, CHAT_IMAGE_CASES } from './chat.ts';
 export {
     ErrorSchema,
     type WireError,
