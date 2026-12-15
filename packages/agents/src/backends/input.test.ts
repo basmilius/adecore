@@ -33,9 +33,51 @@ describe('buildUserMessage', () => {
             { type: 'text', text: 'Attached files:\n- /home/x/.ruimte/attachments/chat-1/a1.png (shot.png)' }
         ] as never);
     });
+
+    test('a valid label numbers every image path in attachment order, keeping file names on one line', () => {
+        const text = 'Compare [Image #2] to [Image #1] and [Image #2]';
+        const attachments = [
+            { ...png, name: 'shot\r\n1.png' },
+            { ...png, id: 'pdf', name: 'spec\u2028file.pdf', mime: 'application/pdf', path: '/spec.pdf' },
+            { ...png, id: 'b', path: '/b.png' },
+            { ...png, id: 'c', path: '/c.png' }
+        ];
+
+        expect(buildUserMessage({ text, attachments }).message).toEqual({
+            role: 'user',
+            content: [
+                {
+                    type: 'text',
+                    text: `${text}\n\nAttached files:\n- [Image #1] ${png.path} (shot 1.png)\n- /spec.pdf (spec file.pdf)\n- [Image #2] /b.png (shot.png)\n- [Image #3] /c.png (shot.png)`
+                }
+            ]
+        });
+    });
+
+    test('a prefix, quoted or literal labels and out-of-range numbers leave the original note intact', () => {
+        const text = '> [Image #1]\n`[Image #1]`\n~~~\n[Image #1]\n~~~\n[Image #2]';
+        const prefix = 'Earlier [Image #1]\n\n';
+        const frame = buildUserMessage({ text, prefix, attachments: [{ ...png, name: 'shot\n1.png' }] });
+        expect(frame.message).toEqual({
+            role: 'user',
+            content: [{ type: 'text', text: `${prefix}${text}\n\nAttached files:\n- ${png.path} (shot\n1.png)` }]
+        });
+    });
 });
 
 describe('skill dispatch', () => {
+    test('a label in the skill arguments names the path in front of the invocation', () => {
+        const frame = buildUserMessage({ text: '$review [Image #1]', skills: ['review'], attachments: [png] });
+
+        expect(frame.message).toEqual({
+            role: 'user',
+            content: [
+                { type: 'text', text: `Attached files:\n- [Image #1] ${png.path} (shot.png)` },
+                { type: 'text', text: '/review [Image #1]' }
+            ]
+        });
+    });
+
     test('a prompt that opens with a skill invokes it with the rest as arguments', () => {
         const frame = buildUserMessage({ text: '$unslop the notes', skills: ['unslop'] });
         expect((frame.message as { content: unknown[] }).content).toEqual([{ type: 'text', text: '/unslop the notes' }]);

@@ -525,6 +525,27 @@ describe('the Claude backend', () => {
         await backend.dispose();
     });
 
+    test('Claude receives labeled paths as text on both the initial turn and a steer', async () => {
+        const script = scripted();
+        const run = open(script.cli);
+        const photo = { id: 'a', name: 'photo.heic', mime: 'image/heic', size: 12, path: '/a.heic' };
+        const shot = { id: 'b', name: 'shot.png', mime: 'image/png', size: 8, path: '/b.png' };
+        await run.backend.start();
+        run.backend.sendTurn({ ...turn('Look at [Image #2]', 'original'), attachments: [photo, shot] });
+        const sending = run.backend.steerTurn({ ...turn('Now [Image #1]', 'steer'), attachments: [photo] });
+        await until(() => script.users().length === 2);
+        expect(script.lines.filter((line) => line.type === 'user').map((line) => line.message)).toEqual([
+            {
+                role: 'user',
+                content: [{ type: 'text', text: 'Look at [Image #2]\n\nAttached files:\n- [Image #1] /a.heic (photo.heic)\n- [Image #2] /b.png (shot.png)' }]
+            },
+            { role: 'user', content: [{ type: 'text', text: 'Now [Image #1]\n\nAttached files:\n- [Image #1] /a.heic (photo.heic)' }] }
+        ]);
+        script.out({ type: 'user', uuid: 'steer', parent_tool_use_id: null, message: { role: 'user', content: [] } });
+        expect(await sending).toBe(true);
+        await run.backend.dispose();
+    });
+
     test('acknowledges a steer once the CLI replays it, without replacing the original prompt', async () => {
         const script = scripted();
         const run = open(script.cli);

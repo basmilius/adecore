@@ -1,4 +1,4 @@
-import type { ChatAttachment } from '@adecore/agent-contracts';
+import { imageToken, imageTokenRanges, isChatImage, numberedImages, type ChatAttachment } from '@adecore/agent-contracts';
 
 interface UserMessageInput {
     promptId?: string;
@@ -240,8 +240,18 @@ export function splitSkillPrompt(text: string, skills: string[]): { lead: string
 }
 
 /* Paths stay in the prompt so the agent can also edit or copy the original attachments. */
-export function attachmentNote(attachments: ChatAttachment[]): string {
-    return attachments.length === 0 ? '' : `Attached files:\n${attachments.map((attachment) => `- ${attachment.path} (${attachment.name})`).join('\n')}`;
+export function attachmentNote(attachments: ChatAttachment[], text = ''): string {
+    const labeled = imageTokenRanges(text, numberedImages(attachments).length).length > 0;
+    let imageNumber = 0;
+    const lines = attachments.map((attachment) => {
+        const label = labeled && isChatImage(attachment) ? `${imageToken(++imageNumber)} ` : '';
+        // A file name must not be able to start another line in the list of labels.
+        const name = labeled ? attachment.name.replace(/[\r\n\u0085\u2028\u2029]+/g, ' ') : attachment.name;
+
+        return `- ${label}${attachment.path} (${name})`;
+    });
+
+    return lines.length === 0 ? '' : `Attached files:\n${lines.join('\n')}`;
 }
 
 /*
@@ -252,7 +262,7 @@ export function attachmentNote(attachments: ChatAttachment[]): string {
 export function buildUserMessage({ text, attachments = [], prefix = '', skills = [], promptId }: UserMessageInput): Record<string, unknown> {
     const content: unknown[] = [];
     const { lead, invocation } = splitSkillPrompt(text, skills);
-    const note = attachmentNote(attachments);
+    const note = attachmentNote(attachments, text);
     // The prefix must be the first thing the model reads, so it joins the leading block.
     const prompt = [`${prefix}${lead}`.trimEnd(), note].filter((part) => part.trim() !== '').join('\n\n');
 
