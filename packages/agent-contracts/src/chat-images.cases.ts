@@ -95,6 +95,12 @@ export const CHAT_IMAGE_CASES: ChatImageCase[] = [
         expected: []
     },
     {
+        name: 'a fence closed on a CRLF line',
+        text: '~~~\r\ncode\r\n~~~\r\n[Image #1]',
+        attachments: [png('a.png')],
+        expected: [{ from: 16, to: 26, n: 1, attachment: 0 }]
+    },
+    {
         name: 'no pictures, no labels',
         text: 'see [Image #1]',
         attachments: [{ name: 'notes.txt', mime: 'text/plain' }],
