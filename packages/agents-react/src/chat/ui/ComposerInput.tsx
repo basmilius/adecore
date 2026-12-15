@@ -324,7 +324,7 @@ export function ComposerInput({
 
                 return true;
             },
-            posAt: (x, y) => viewRef.current?.posAtCoords({ x, y }) ?? null
+            posAt: (x, y) => (Number.isFinite(x) && Number.isFinite(y) ? (viewRef.current?.posAtCoords({ x, y }) ?? null) : null)
         }),
         []
     );

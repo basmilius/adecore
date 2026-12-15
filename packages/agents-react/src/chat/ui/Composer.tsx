@@ -166,6 +166,7 @@ export function Composer({
         hold,
         inputRef,
         setNotice: notice.setNotice,
+        reading: files.reading,
         onSend: (text, extras) => {
             // Saving an edit writes the queued message anew where it stands, and sends nothing.
             if (queueEdit !== null && queueEdit.editingId !== null) {
@@ -272,7 +273,8 @@ export function Composer({
         suggestion,
         toggleStash,
         submit,
-        cancelEdit: () => queueEdit?.cancel() ?? false
+        cancelEdit: () => queueEdit?.cancel() ?? false,
+        cancelImport: files.cancelImport
     });
 
     const pointSurface = (event: PointerEvent<HTMLDivElement>) => {

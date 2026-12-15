@@ -35,6 +35,8 @@ interface SubmitInput {
     hold: ComposerPromptHold;
     inputRef: RefObject<ComposerInputHandle | null>;
     setNotice(notice: string, tone?: NoticeTone): void;
+    /* How many files are still being read; a send waits until they are in the draft. */
+    reading: number;
     onSend(text: string, extras: ChatSendExtras): void | Promise<boolean>;
 }
 
@@ -52,12 +54,15 @@ export function useComposerSubmit({
     hold,
     inputRef,
     setNotice,
+    reading,
     onSend
 }: SubmitInput) {
     const { t } = useTranslation('agent-chat');
     const host = useChatHost();
     const scope = useChatScope();
     const { draft, setDraft } = box;
+    // The send a person asked for while files were still being read, which goes once they are in.
+    const waiting = useRef<ComposerSend | null>(null);
 
     /* Opens the host's new chat once the host took the message; a host that answers nothing took it. */
     const afterSend = (sent: void | Promise<boolean>, andNew: boolean): void => {
@@ -81,6 +86,12 @@ export function useComposerSubmit({
         const delivery = steerable && (alternate ? sendDelivery === 'queue' : sendDelivery === 'steer') ? 'steer' : 'queue';
         const { text, quote, quoteSource } = draft;
         const trimmed = text.trim();
+
+        if (reading > 0) {
+            waiting.current = how;
+
+            return;
+        }
 
         if (isEmptyDraft(draft) || !writable || guard.tooLong) {
             return;
@@ -152,6 +163,16 @@ export function useComposerSubmit({
     });
 
     useEffect(() => registerComposerSender(scope.keyOf(chatId), (how) => submitRef.current(how)), [scope, chatId]);
+
+    // After the effect above, so the send that waited reads the draft with its files in.
+    useEffect(() => {
+        const how = waiting.current;
+
+        if (reading === 0 && how !== null) {
+            waiting.current = null;
+            submitRef.current(how);
+        }
+    }, [reading]);
 
     /*
      * A stashed prompt comes back as text, mentions, skills and the chats this project still has; its

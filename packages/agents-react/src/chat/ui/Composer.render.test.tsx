@@ -32,6 +32,7 @@ import { EMPTY_DRAFT, readDraft, writeDraft } from '../drafts';
 import { readChatPreferences, rememberChatPreferences } from '../preferences';
 import { useStash, type StashedPrompt } from '../stash';
 import { Composer } from './Composer';
+import { pillsOf } from './composer/image-field';
 
 const SCOPE_ID = 'composer-test';
 const CHAT = 'chat';
@@ -1523,7 +1524,9 @@ describe('the queue', () => {
             await ticks();
         });
 
-        expect(composer.text()).toBe('Later');
+        // The picture keeps the pill it got where it was dropped, under the message that came back above it.
+        expect(composer.text()).toBe('Later\n\n[image] ');
+        expect(pillsOf(composer.view().state).map((pill) => [pill.upload.name, pill.n])).toEqual([['shot.png', 1]]);
         expect(composer.byLabel('Remove shot.png')).not.toBeNull();
     });
 });
