@@ -15,12 +15,12 @@ import { CodeBlock } from './CodeBlock';
 import { DisplayImage } from './DisplayImage';
 import { useFileLinkCwd, useFileLinkScopeId, useFileLinkTarget, useOpenFileLink } from './file-links';
 import { createMarkdownBlockSplitter } from './markdown-blocks';
-import { parseMarkdown } from './markdown-cache';
+import { messageVariant, parseMarkdown } from './markdown-cache';
 import { MermaidBlock } from './MermaidBlock';
 import { NamedChip } from './NamedChip';
 import { ReferenceLookupContext } from './reference-lookup';
 import { ReferenceChip, TokenChip } from './ReferenceChip';
-import { CHIP_TAG, rehypeChips, rehypeNamedReferences, type ChipOptions, type NamedReferenceOptions } from './rehype-chips';
+import { CHIP_TAG, rehypeChips, rehypeNamedReferences, remarkImageChips, type ChipOptions, type NamedReferenceOptions } from './rehype-chips';
 import { rehypeFadeWords } from './rehype-fade';
 import { remarkHtmlAsText } from './remark-html-as-text';
 
@@ -413,12 +413,27 @@ function SkillChip({ name }: { name: string }) {
     );
 }
 
+interface MessagePicture {
+    id: string;
+    pill: ReactNode;
+}
+
+const MessagePictures = createContext<readonly MessagePicture[]>([]);
+
+function PictureChip({ n, children }: { n: number; children: ReactNode }) {
+    return useContext(MessagePictures)[n - 1]?.pill ?? children;
+}
+
 type ChipSpanProps = ComponentProps<'span'> & ExtraProps & { 'data-chip'?: string; 'data-value'?: string };
 
 /* A chip element the chip plugins emitted, rendered as a styled span chip. */
 function ChipSpan({ children, node: _node, 'data-chip': chip, 'data-value': value, ...rest }: ChipSpanProps) {
     if (chip === undefined || value === undefined) {
         return <span {...rest}>{children}</span>;
+    }
+
+    if (chip === 'image') {
+        return <PictureChip n={Number(value)}>{children}</PictureChip>;
     }
 
     return <Chip kind={chip} value={value} />;
@@ -566,24 +581,29 @@ export const MessageMarkdown = memo(function MessageMarkdown({
     text,
     mentions,
     skills,
-    references
+    references,
+    pictures
 }: {
     text: string;
     mentions?: string[];
     skills?: string[];
     references?: readonly ReferenceToken[];
+    pictures?: readonly MessagePicture[];
 }) {
     const chips: ChipOptions = { mentions, skills, references };
     const rehypePlugins: [typeof rehypeChips, ChipOptions][] = [[rehypeChips, chips]];
 
+    const remarkPlugins: Options['remarkPlugins'] =
+        pictures === undefined ? MESSAGE_PLUGINS : [remarkGfm, remarkHtmlAsText, [remarkImageChips, { imageCount: pictures.length }], remarkBreaks];
+    const variant = messageVariant(
+        chips,
+        pictures?.map((picture) => picture.id)
+    );
+    const message = parseMarkdown(variant, { remarkPlugins, rehypePlugins, components: replyComponents, children: text });
+
     return (
         <div className="chat-markdown prose prose-sm max-w-none text-sm">
-            {parseMarkdown(`message\u0003${JSON.stringify(chips)}`, {
-                remarkPlugins: MESSAGE_PLUGINS,
-                rehypePlugins,
-                components: replyComponents,
-                children: text
-            })}
+            {pictures === undefined ? message : <MessagePictures value={pictures}>{message}</MessagePictures>}
         </div>
     );
 });

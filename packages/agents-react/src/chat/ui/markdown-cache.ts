@@ -5,6 +5,13 @@ import { Fragment, jsx, jsxs } from 'react/jsx-runtime';
 import remarkParse from 'remark-parse';
 import remarkRehype from 'remark-rehype';
 import { unified, type PluggableList } from 'unified';
+import type { ChipOptions } from './rehype-chips';
+
+// Only the ordered attachment ids describe the picture bindings. The URL and which one is
+// highlighted are live values the chip reads from its message when React draws it.
+export function messageVariant(chips: ChipOptions, imageIds?: readonly string[]): string {
+    return `message\u0003${JSON.stringify({ ...chips, imageIds })}`;
+}
 
 // What the cache may hold, counted in the characters of its keys, which hold the text. A parsed tree
 // takes some tens of bytes per character, so this keeps it to a few tens of megabytes.

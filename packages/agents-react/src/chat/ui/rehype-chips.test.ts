@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'bun:test';
+import { CHAT_IMAGE_CASES, imageToken, numberedImages } from '@adecore/agent-contracts';
 import { isValidElement, type ReactElement, type ReactNode } from 'react';
 import ReactMarkdown from 'react-markdown';
-import { CHIP_TAG, rehypeChips, type ChipOptions } from './rehype-chips';
+import remarkBreaks from 'remark-breaks';
+import { CHIP_TAG, rehypeChips, remarkImageChips, type ChipOptions } from './rehype-chips';
 
 interface Rendered {
     type: string;
@@ -55,5 +57,29 @@ describe('rehypeChips', () => {
     test('draws nothing for a token nobody picked', () => {
         expect(chips('Open @src/b.ts', { mentions: ['src/a.ts'] })).toEqual([]);
         expect(chips('Open @src/a.ts', {})).toEqual([]);
+    });
+});
+
+describe('pictures in a message', () => {
+    test.each(CHAT_IMAGE_CASES.map((entry) => [entry.name, entry] as const))('%s', (_name, entry) => {
+        const imageCount = numberedImages(entry.attachments).length;
+        const elements = elementsOf(ReactMarkdown({ children: entry.text, remarkPlugins: [[remarkImageChips, { imageCount }], remarkBreaks] }));
+        const pictures = elements.filter((element) => element.type === CHIP_TAG);
+
+        expect(pictures.map(({ props }) => [props['data-chip'], props['data-value'], props.children])).toEqual(
+            entry.expected.map(({ n }) => ['image', String(n), imageToken(n)])
+        );
+    });
+
+    test('keeps the original offsets through entities, emphasis and neighboring chips', () => {
+        const elements = elementsOf(
+            ReactMarkdown({
+                children: 'A &amp; B [Image #1][Image #2] **[Image #1]** @file',
+                remarkPlugins: [[remarkImageChips, { imageCount: 2 }], remarkBreaks],
+                rehypePlugins: [[rehypeChips, { mentions: ['file'] }]]
+            })
+        );
+
+        expect(elements.filter((element) => element.type === CHIP_TAG).map(({ props }) => props['data-value'])).toEqual(['1', '2', '1', 'file']);
     });
 });
