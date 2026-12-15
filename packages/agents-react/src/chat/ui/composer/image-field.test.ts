@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { CHAT_ATTACHMENTS_MAX_COUNT } from '@adecore/agent-contracts';
 import { EditorSelection, Transaction, type TransactionSpec } from '@codemirror/state';
 import { IMAGE_PLACEHOLDER, toWire, uploadKey, type ImageRef } from '../../image-refs';
-import { Draft, parse, upload } from './image-draft.fixture.test';
+import { Draft, parse, stateWith, upload } from './image-draft.fixture.test';
 import {
     addImages,
     changeImages,
@@ -15,6 +15,7 @@ import {
     setImages,
     syncFromOutside
 } from './image-field';
+import { insertAtPlaceHeld } from './insert';
 
 describe('a pill and its picture leave and come back together', () => {
     test('deleting the pill takes the picture, and one undo brings back both, the same upload', () => {
@@ -359,6 +360,45 @@ describe('a pill dragged to another place', () => {
     });
 });
 
+describe('a selection with a pill and typed text that reads like one, dragged to another place', () => {
+    test('keeps the pill a pill and the typed text typed, and the picture stays', () => {
+        const a = upload('a.png');
+        const draft = new Draft('{a} [image] then', { a });
+        const end = draft.state.doc.length;
+
+        draft.apply({
+            changes: [
+                { from: 0, to: 15 },
+                { from: end, insert: ' [image] [image]' }
+            ],
+            userEvent: 'move.drop'
+        });
+
+        expect(draft.read()).toBe(' then {a1} [image]');
+        expect(draft.files()).toEqual(['a.png']);
+
+        draft.undo();
+        expect(draft.read()).toBe('{a1} [image] then');
+    });
+
+    test('with the typed text first, the pill is still the second one', () => {
+        const a = upload('a.png');
+        const draft = new Draft('[image] {a} then', { a });
+        const end = draft.state.doc.length;
+
+        draft.apply({
+            changes: [
+                { from: 0, to: 15 },
+                { from: end, insert: ' [image] [image]' }
+            ],
+            userEvent: 'move.drop'
+        });
+
+        expect(draft.read()).toBe(' then [image] {a1}');
+        expect(draft.files()).toEqual(['a.png']);
+    });
+});
+
 describe('a pill in code or a quote', () => {
     test('keeps its picture, is not drawn as a pill and is no mention for the numbers', () => {
         const a = upload('a.png');
@@ -460,17 +500,75 @@ describe('a place held for files still being read', () => {
         expect(held(draft)).toEqual([]);
     });
 
-    test('goes when the draft is replaced, and when it is let go of', () => {
+    test('goes when it is let go of, and when the draft is another one, never for a draft that only got more in it', () => {
+        const more = upload('more.png');
         const draft = new Draft('one', {});
         draft.apply({ effects: [reserveImport.of({ id: 'r1', from: 3, to: 3 }), reserveImport.of({ id: 'r2', from: 0, to: 0 })], annotations: quiet });
         draft.apply({ effects: releaseImport.of('r1'), annotations: quiet });
         expect(held(draft)).toEqual([['r2', 0, 0]]);
 
-        // Text set from outside around a place leaves it, an emptied draft takes it.
-        draft.apply({ effects: setImages.of({ uploads: [], refs: null, fresh: true }), annotations: [externalChange.of(true), quiet] });
+        // A message that came back above the draft, with files of its own.
+        draft.apply(syncFromOutside(draft.state, { text: 'back\n\none', attachments: [more], refs: [] })!.spec);
         expect(held(draft)).toEqual([['r2', 0, 0]]);
-        draft.apply(syncFromOutside(draft.state, { text: '', attachments: [], refs: null })!.spec);
+
+        draft.apply(syncFromOutside(draft.state, { text: 'OTHER', attachments: [], refs: null }, true)!.spec);
         expect(held(draft)).toEqual([]);
+    });
+
+    test('over a selection replaces it only while it is as it was: typed over, the place is where it began and what was typed stays', () => {
+        const a = upload('a.png');
+        const draft = new Draft('X OLD Y', {});
+        draft.uploads.a = a;
+        draft.apply({ effects: reserveImport.of({ id: 'r1', from: 2, to: 5 }), annotations: quiet });
+        draft.apply({ changes: { from: 2, to: 5, insert: 'NEW' }, userEvent: 'input.type' });
+        expect(held(draft)).toEqual([['r1', 2, 2]]);
+
+        draft.apply(insertAtPlaceHeld(draft.state, 'r1', [a])!);
+        expect(draft.read()).toBe('X {a1} NEW Y');
+    });
+
+    test('over a selection that a person edited inside replaces nothing either', () => {
+        const draft = new Draft('X OLD Y', {});
+        draft.apply({ effects: reserveImport.of({ id: 'r1', from: 2, to: 5 }), annotations: quiet });
+        draft.type(3, '-');
+        expect(held(draft)).toEqual([['r1', 2, 2]]);
+    });
+
+    test('over a selection still replaces it after text was typed elsewhere', () => {
+        const a = upload('a.png');
+        const draft = new Draft('X OLD Y', {});
+        draft.uploads.a = a;
+        draft.apply({ effects: reserveImport.of({ id: 'r1', from: 2, to: 5 }), annotations: quiet });
+        draft.type(0, 'Now ');
+        draft.type(draft.state.doc.length, '!');
+        draft.apply(insertAtPlaceHeld(draft.state, 'r1', [a])!);
+        expect(draft.read()).toBe('Now X {a1} Y!');
+    });
+
+    test('two held at one spot take their files in the order they were pasted', () => {
+        const first = upload('first.png');
+        const second = upload('second.png');
+        const draft = new Draft('see ', {});
+        Object.assign(draft.uploads, { first, second });
+        draft.apply({ effects: reserveImport.of({ id: 'r1', from: 4, to: 4 }), annotations: quiet });
+        draft.apply({ effects: reserveImport.of({ id: 'r2', from: 4, to: 4 }), annotations: quiet });
+        draft.apply(insertAtPlaceHeld(draft.state, 'r1', [first])!);
+        draft.apply(insertAtPlaceHeld(draft.state, 'r2', [second])!);
+
+        expect(draft.read()).toBe('see {first1} {second2} ');
+    });
+
+    test('one held later at another spot stays where it is when an earlier one takes its files', () => {
+        const first = upload('first.png');
+        const second = upload('second.png');
+        const draft = new Draft('a  b ', {});
+        Object.assign(draft.uploads, { first, second });
+        draft.apply({ effects: reserveImport.of({ id: 'r1', from: 5, to: 5 }), annotations: quiet });
+        draft.apply({ effects: reserveImport.of({ id: 'r2', from: 2, to: 2 }), annotations: quiet });
+        draft.apply(insertAtPlaceHeld(draft.state, 'r1', [first])!);
+        draft.apply(insertAtPlaceHeld(draft.state, 'r2', [second])!);
+
+        expect(draft.read()).toBe('a {second1} b {first2} ');
     });
 });
 
@@ -577,5 +675,51 @@ describe('what a step did, for the notice', () => {
             stillNamed: [],
             by: 'file'
         });
+    });
+});
+
+describe('what an editor keeps of the uploads it started on', () => {
+    /* Whether `target` can still be reached from `root`, through anything the editor state holds. */
+    const reaches = (root: unknown, target: object): boolean => {
+        const seen = new Set<unknown>();
+        const queue: unknown[] = [root];
+
+        while (queue.length > 0) {
+            const value = queue.pop();
+
+            if (value === target) {
+                return true;
+            }
+
+            if ((typeof value !== 'object' && typeof value !== 'function') || value === null || seen.has(value)) {
+                continue;
+            }
+
+            seen.add(value);
+
+            for (const key of Reflect.ownKeys(value)) {
+                const described = Object.getOwnPropertyDescriptor(value, key);
+
+                if (described !== undefined && 'value' in described) {
+                    queue.push(described.value);
+                }
+            }
+
+            if (value instanceof Map || value instanceof Set) {
+                queue.push(...value.values(), ...(value instanceof Map ? value.keys() : []));
+            }
+        }
+
+        return false;
+    };
+
+    test('nothing, once the draft they were in was sent', () => {
+        const a = upload('a.png');
+        const { text, refs } = parse('see {a}', { a });
+        const opened = stateWith(text, [a], refs);
+        expect(reaches(opened, a)).toBe(true);
+
+        const sent = opened.update(syncFromOutside(opened, { text: '', attachments: [], refs: null }, true)!.spec).state;
+        expect(reaches(sent, a)).toBe(false);
     });
 });

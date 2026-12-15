@@ -5,10 +5,10 @@
 
 import type { ChatAttachmentUpload } from '@adecore/agent-contracts';
 import { redo, undo } from '@codemirror/commands';
-import { EditorState, type Extension, type Transaction, type TransactionSpec } from '@codemirror/state';
+import { EditorState, Transaction, type Extension, type TransactionSpec } from '@codemirror/state';
 import { IMAGE_PLACEHOLDER, uploadKey, type ImageRef } from '../../image-refs';
 import { composerEditorExtensions } from './editor';
-import { imageDraftStartingOn, imagesOf, pillsOf } from './image-field';
+import { externalChange, imagesOf, pillsOf, setImages } from './image-field';
 
 export const upload = (name: string, mime = 'image/png'): ChatAttachmentUpload => ({ name, mime, data: 'AAAA' });
 
@@ -28,6 +28,16 @@ export function parse(template: string, uploads: Record<string, ChatAttachmentUp
     return { text: text + template.slice(cursor), refs };
 }
 
+/* A composer editor's state that holds these files and ranges, the way a draft read from storage reaches it. */
+export function stateWith(doc: string, uploads: readonly ChatAttachmentUpload[], refs: readonly ImageRef[], extensions: Extension = []): EditorState {
+    const state = EditorState.create({ doc, extensions: [composerEditorExtensions(), extensions] });
+
+    return state.update({
+        effects: setImages.of({ uploads, refs, fresh: true, replaced: true }),
+        annotations: [externalChange.of(true), Transaction.addToHistory.of(false)]
+    }).state;
+}
+
 /* An editor without a view: the state, and the commands of the history run on it. */
 export class Draft {
     state: EditorState;
@@ -36,10 +46,7 @@ export class Draft {
     constructor(template: string, uploads: Record<string, ChatAttachmentUpload>, loose: ChatAttachmentUpload[] = [], extensions: Extension = []) {
         const { text, refs } = parse(template, uploads);
         this.uploads = uploads;
-        this.state = EditorState.create({
-            doc: text,
-            extensions: [composerEditorExtensions(), imageDraftStartingOn([...Object.values(uploads), ...loose], refs), extensions]
-        });
+        this.state = stateWith(text, [...Object.values(uploads), ...loose], refs, extensions);
     }
 
     apply(spec: TransactionSpec): this {

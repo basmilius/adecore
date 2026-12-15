@@ -61,10 +61,16 @@ function mapRefList(refs: readonly ImageRef[], changes: ChangeDesc): ImageRef[] 
 /*
  * The state as it comes in from the draft: all of its files, and its ranges when the draft set them
  * itself. `refs` is null when only the files changed, so the ranges the editor holds stay. `fresh`
- * says the draft was replaced rather than added to, which lets go of everything an undo held. A place
- * held for a file still being read goes only when files were taken away or nothing is left.
+ * lets go of everything an undo held. `replaced` says this is another draft than the one before, not
+ * the same one with more in it: the places held for files still being read belonged to that one and
+ * go with it, so a file read late never lands in a message it was not pasted into.
  */
-export const setImages = StateEffect.define<{ uploads: readonly ChatAttachmentUpload[]; refs: readonly ImageRef[] | null; fresh: boolean }>();
+export const setImages = StateEffect.define<{
+    uploads: readonly ChatAttachmentUpload[];
+    refs: readonly ImageRef[] | null;
+    fresh: boolean;
+    replaced?: boolean;
+}>();
 
 /* A person's own addition: files, and the ranges that name them, in the document as the transaction leaves it. */
 export const addImages = StateEffect.define<{ uploads: readonly ChatAttachmentUpload[]; refs: readonly ImageRef[] }>({
@@ -92,14 +98,36 @@ export const reserveImport = StateEffect.define<PendingImport>({
 /* Lets go of the place held under an id, or of every place for null. */
 export const releaseImport = StateEffect.define<string | null>();
 
-function mapPending(pending: PendingImport, changes: ChangeDesc): PendingImport | null {
+/*
+ * A held place after a change. It stays before what is typed at it, so the files land where the caret
+ * was. `behind` is for a place held later at the spot where an earlier one just took its files: that
+ * one goes behind them, so two pastes in a row keep their order. A place over a selection only
+ * replaces that selection while it is as it was: once a person changed it, the place is the point
+ * where it began and replaces nothing.
+ */
+function mapPending(pending: PendingImport, changes: ChangeDesc, behind = false): PendingImport | null {
+    if (behind) {
+        const at = changes.mapPos(pending.from, 1);
+
+        return { ...pending, from: at, to: at };
+    }
+
     const from = changes.mapPos(pending.from, -1, MapMode.TrackDel);
-    const to = pending.to === pending.from ? from : changes.mapPos(pending.to, -1, MapMode.TrackDel);
 
     // Text deleted around the place took the place with it.
-    if (from === null || to === null) {
+    if (from === null) {
         return null;
     }
+
+    let touched = false;
+
+    if (pending.to > pending.from) {
+        changes.iterChangedRanges((fromA, toA) => {
+            touched ||= fromA < pending.to && toA > pending.from;
+        });
+    }
+
+    const to = pending.to === pending.from || touched ? from : changes.mapPos(pending.to, -1);
 
     return from === pending.from && to === pending.to ? pending : { ...pending, from, to: Math.max(from, to) };
 }
@@ -153,31 +181,23 @@ function touchedPlaceholders(doc: Text, changes: ChangeDesc, side: 'old' | 'new'
 }
 
 /*
- * A selection dragged to another place in the text is one change that deletes and inserts. The pills
- * in it are the placeholders it inserted, in the order it took them out.
+ * A selection dragged to another place in the text is one change that deletes and inserts the same
+ * text. Each placeholder it put in is what the placeholder at the same place in what it took out was:
+ * a pill of its picture, or text a person typed that only reads like one.
  */
 function movedRefs(before: readonly ImageRef[], after: readonly ImageRef[], tr: Transaction): readonly ImageRef[] {
-    const lost = before.filter((ref) => mapRef(ref, tr.changes) === null);
+    const was = touchedPlaceholders(tr.startState.doc, tr.changes, 'old').map((from) => before.find((ref) => ref.from === from)?.key ?? null);
+    const now = touchedPlaceholders(tr.newDoc, tr.changes, 'new');
 
-    if (lost.length === 0) {
+    if (was.length !== now.length || !was.some((key) => key !== null)) {
         return after;
     }
 
-    const landed: number[] = [];
+    const landed = now.flatMap((from, index) =>
+        was[index] === null || after.some((ref) => ref.from === from) ? [] : [{ from, to: from + IMAGE_PLACEHOLDER.length, key: was[index]! }]
+    );
 
-    tr.changes.iterChanges((_fromA, _toA, fromB, _toB, inserted) => {
-        const text = inserted.toString();
-
-        for (let at = text.indexOf(IMAGE_PLACEHOLDER); at >= 0; at = text.indexOf(IMAGE_PLACEHOLDER, at + IMAGE_PLACEHOLDER.length)) {
-            landed.push(fromB + at);
-        }
-    });
-
-    if (landed.length !== lost.length) {
-        return after;
-    }
-
-    return [...after, ...landed.map((from, index) => ({ from, to: from + IMAGE_PLACEHOLDER.length, key: lost[index]!.key }))].sort((a, b) => a.from - b.from);
+    return landed.length === 0 ? after : [...after, ...landed].sort((a, b) => a.from - b.from);
 }
 
 function sameItems<T>(a: readonly T[], b: readonly T[]): boolean {
@@ -236,7 +256,15 @@ function nextImages(value: ImageDraftState, tr: Transaction): ImageDraftState {
         }
 
         if (pending.length > 0) {
-            const mapped = pending.flatMap((entry) => mapPending(entry, tr.changes) ?? []);
+            // The places whose files this very change puts in.
+            const taken = pending.filter((entry) => tr.effects.some((effect) => effect.is(releaseImport) && effect.value === entry.id));
+
+            const mapped = pending.flatMap((entry, index) => {
+                const behind = taken.some((first) => pending.indexOf(first) < index && entry.from >= first.from && entry.from <= first.to);
+
+                return mapPending(entry, tr.changes, behind) ?? [];
+            });
+
             pending = sameItems(mapped, pending) ? pending : mapped;
         }
     }
@@ -252,7 +280,7 @@ function nextImages(value: ImageDraftState, tr: Transaction): ImageDraftState {
                 bin = null;
             }
 
-            if (value.uploads.some((upload) => !uploads.includes(upload)) || (doc.length === 0 && uploads.length === 0)) {
+            if (effect.value.replaced === true) {
                 pending = [];
             }
         } else if (effect.is(addImages)) {
@@ -415,11 +443,6 @@ export function imageDraftExtension(): Extension {
     return [imageDraft, undoable, ownStep, wholePills];
 }
 
-/* The same field, starting on a draft read from storage. */
-export function imageDraftStartingOn(uploads: readonly ChatAttachmentUpload[], refs: readonly ImageRef[]): Extension {
-    return imageDraft.init((state) => ({ ...EMPTY, uploads, refs: standing(refs, state.doc, uploads) }));
-}
-
 export function imagesOf(state: EditorState): ImageDraftState {
     return state.field(imageDraft, false) ?? EMPTY;
 }
@@ -466,9 +489,10 @@ function changedSpan(from: string, to: string): ChangeSpec | null {
  * The transaction that brings the editor in line with a draft set from outside, or null when it is.
  * It is no step of the history. `fresh` says the draft was replaced, not added to: its files were
  * taken away, its ranges were set, or nothing is left. The history starts anew then, so no undo
- * reaches back into the draft that was there.
+ * reaches back into the draft that was there. `replaced` is for whoever knows it is another draft
+ * altogether, which also lets go of the places held for files that were being read into the old one.
  */
-export function syncFromOutside(state: EditorState, draft: OutsideDraft): { spec: TransactionSpec; fresh: boolean } | null {
+export function syncFromOutside(state: EditorState, draft: OutsideDraft, replaced = false): { spec: TransactionSpec; fresh: boolean } | null {
     const current = imagesOf(state);
     const doc = state.doc.toString();
     const changes = changedSpan(doc, draft.text);
@@ -476,7 +500,7 @@ export function syncFromOutside(state: EditorState, draft: OutsideDraft): { spec
     const emptied = draft.text === '' && draft.attachments.length === 0 && (doc !== '' || current.uploads.length > 0);
     // Ranges handed in that the editor already holds over the same text set nothing.
     const refs = draft.refs !== null && changes === null && sameRefs(draft.refs, current.refs) ? null : draft.refs;
-    const fresh = emptied || refs !== null || current.uploads.some((upload) => !draft.attachments.includes(upload));
+    const fresh = replaced || emptied || refs !== null || current.uploads.some((upload) => !draft.attachments.includes(upload));
 
     if (changes === null && !files && !fresh) {
         return null;
@@ -485,7 +509,7 @@ export function syncFromOutside(state: EditorState, draft: OutsideDraft): { spec
     return {
         spec: {
             ...(changes === null ? {} : { changes, selection: { anchor: draft.text.length } }),
-            effects: files || fresh ? setImages.of({ uploads: draft.attachments, refs, fresh }) : [],
+            effects: files || fresh ? setImages.of({ uploads: draft.attachments, refs, fresh, replaced }) : [],
             annotations: [externalChange.of(true), Transaction.addToHistory.of(false)]
         },
         fresh

@@ -5,7 +5,7 @@ import { EditorView, type DecorationSet, type WidgetType } from '@codemirror/vie
 import { IMAGE_PLACEHOLDER, uploadKey, type ImageRef } from '../../image-refs';
 import { chipDecorations } from './chips';
 import { composerEditorExtensions, markdownLanguage } from './editor';
-import { imageDraftStartingOn } from './image-field';
+import { stateWith } from './image-draft.fixture.test';
 
 function chipsOf(state: EditorState): string[] {
     const found: string[] = [];
@@ -90,14 +90,7 @@ describe('the pill of a picture', () => {
     }
 
     const stateOf = (doc: string, files: ChatAttachmentUpload[], refs: ImageRef[], lit: string | null = null): EditorState =>
-        EditorState.create({
-            doc,
-            extensions: [
-                composerEditorExtensions(),
-                imageDraftStartingOn(files, refs),
-                chipDecorations({ mentions: ['image'], skills: [], images: { lit, onLit: () => undefined } })
-            ]
-        });
+        stateWith(doc, files, refs, chipDecorations({ mentions: ['image'], skills: [], images: { lit, onLit: () => undefined } }));
 
     const widgetsOf = (state: EditorState): Drawn[] => {
         const found: Drawn[] = [];
@@ -201,10 +194,7 @@ describe('the pill of a picture', () => {
     test('no token reaches into it', () => {
         const a = upload('a.png');
         // A mention named like the placeholder would otherwise claim the characters under the pill.
-        const state = EditorState.create({
-            doc: '@[image] and @image',
-            extensions: [composerEditorExtensions(), imageDraftStartingOn([a], [pill(1, a)]), chipDecorations({ mentions: ['[image]', 'image'], skills: [] })]
-        });
+        const state = stateWith('@[image] and @image', [a], [pill(1, a)], chipDecorations({ mentions: ['[image]', 'image'], skills: [] }));
 
         expect(chipsOf(state).sort()).toEqual(['@image', '[image]']);
     });

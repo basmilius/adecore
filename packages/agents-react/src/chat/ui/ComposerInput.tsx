@@ -6,7 +6,7 @@ import { useImperativeHandle, useLayoutEffect, useRef, useState, type Ref, type 
 import { useChatHost } from '../../host/host';
 import type { DraftImages } from '../image-refs';
 import { composerEditorExtensions, externalChange, restartHistory } from './composer/editor';
-import { holdsImages, imageDraftStartingOn, imagesChange, imagesOf, NOTHING_CHANGED, syncFromOutside, type ImagesChange } from './composer/image-field';
+import { holdsImages, imagesChange, imagesOf, NOTHING_CHANGED, syncFromOutside, type ImagesChange } from './composer/image-field';
 import { insertAtSelection, insertSigil } from './composer/insert';
 
 export interface ComposerInputHandle {
@@ -161,7 +161,7 @@ export function ComposerInput({
             return;
         }
 
-        const { value: initial, images: held } = latest.current;
+        const initial = latest.current.value;
         const previous = retained.current;
         const resume =
             previous !== null && previous.extensions === dictation.composer?.extensions && previous.state.doc.toString() === initial ? previous.state : null;
@@ -175,7 +175,6 @@ export function ComposerInput({
                     selection: { anchor: initial.length },
                     extensions: [
                         composerEditorExtensions(),
-                        imageDraftStartingOn(held.attachments, held.refs),
                         dictation.composer?.extensions ?? [],
                         compartments.attributes.of([]),
                         compartments.editable.of([]),
@@ -240,8 +239,10 @@ export function ComposerInput({
         setScroller(view.scrollDOM);
         retained.current = null;
 
+        // A new editor holds the text and no file yet. The files reach it below as a change of their own rather than
+        // as part of its configuration, which would keep every upload it started on for as long as the editor lives.
         if (resume === null) {
-            reported.current = { text: initial, attachments: held.attachments, refs: held.refs };
+            reported.current = { text: initial, attachments: NO_IMAGES.attachments, refs: NO_IMAGES.refs };
         }
 
         // A state kept through a hidden stretch, or a draft read from storage, may hold other ranges than it was handed.
