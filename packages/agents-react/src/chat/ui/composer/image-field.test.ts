@@ -4,7 +4,19 @@ import { redo, undo } from '@codemirror/commands';
 import { EditorSelection, EditorState, Transaction, type TransactionSpec } from '@codemirror/state';
 import { IMAGE_PLACEHOLDER, toWire, uploadKey, type ImageRef } from '../../image-refs';
 import { composerEditorExtensions } from './editor';
-import { addImages, changeImages, externalChange, imageDraftStartingOn, imagesOf, pillsOf, releaseImport, reserveImport, setImages } from './image-field';
+import {
+    addImages,
+    changeImages,
+    externalChange,
+    imageDraftStartingOn,
+    imagesChange,
+    imagesOf,
+    pillsOf,
+    releaseImport,
+    reserveImport,
+    setImages,
+    syncFromOutside
+} from './image-field';
 
 const upload = (name: string, mime = 'image/png'): ChatAttachmentUpload => ({ name, mime, data: 'AAAA' });
 
@@ -515,7 +527,116 @@ describe('a place held for files still being read', () => {
         draft.apply({ effects: releaseImport.of('r1'), annotations: quiet });
         expect(held(draft)).toEqual([['r2', 0, 0]]);
 
+        // Text set from outside around a place leaves it, an emptied draft takes it.
         draft.apply({ effects: setImages.of({ uploads: [], refs: null, fresh: true }), annotations: [externalChange.of(true), quiet] });
+        expect(held(draft)).toEqual([['r2', 0, 0]]);
+        draft.apply(syncFromOutside(draft.state, { text: '', attachments: [], refs: null })!.spec);
         expect(held(draft)).toEqual([]);
+    });
+});
+
+describe('a draft set from outside', () => {
+    const a = upload('a.png');
+    const b = upload('b.png');
+
+    test('changes only the span that differs, so the pills around it stand', () => {
+        const draft = new Draft('see {a} and @fi then {b}', { a, b });
+        const text = draft.state.doc.toString().replace('@fi', '@file.ts ');
+        const synced = syncFromOutside(draft.state, { text, attachments: [a, b], refs: null })!;
+
+        draft.apply(synced.spec);
+        expect(synced.fresh).toBe(false);
+        expect(draft.read()).toBe('see {a1} and @file.ts  then {b2}');
+        expect(draft.state.selection.main.head).toBe(text.length);
+    });
+
+    test('is in line when nothing differs', () => {
+        const draft = new Draft('see {a}', { a });
+        expect(syncFromOutside(draft.state, { text: draft.state.doc.toString(), attachments: [a], refs: null })).toBeNull();
+    });
+
+    test('a file added is no new draft, a file taken away is', () => {
+        const draft = new Draft('see {a}', { a });
+        const added = syncFromOutside(draft.state, { text: 'see [image]', attachments: [a, b], refs: null })!;
+        expect(added.fresh).toBe(false);
+        draft.apply(added.spec);
+        expect(draft.files()).toEqual(['a.png', 'b.png']);
+
+        const taken = syncFromOutside(draft.state, { text: 'see [image]', attachments: [b], refs: null })!;
+        expect(taken.fresh).toBe(true);
+        draft.apply(taken.spec);
+        expect(draft.read()).toBe('see [image]');
+    });
+
+    test('another text with the same keys elsewhere sets the ranges it brings', () => {
+        const draft = new Draft('see {a}', { a });
+        const next = parse('{a} was seen, {a} again', { a });
+        const synced = syncFromOutside(draft.state, { text: next.text, attachments: [a], refs: next.refs })!;
+
+        draft.apply(synced.spec);
+        expect(synced.fresh).toBe(true);
+        expect(draft.read()).toBe('{a1} was seen, {a1} again');
+    });
+
+    test('the same text with other ranges sets them without a change of the text', () => {
+        const draft = new Draft('[image] and {a}', { a });
+        const before = draft.state.doc;
+        const synced = syncFromOutside(draft.state, { text: before.toString(), attachments: [a], refs: [{ from: 0, to: 7, key: uploadKey(a) }] })!;
+
+        draft.apply(synced.spec);
+        expect(draft.state.doc).toBe(before);
+        expect(draft.read()).toBe('{a1} and [image]');
+    });
+
+    test('an emptied draft lets go of what an undo held', () => {
+        const draft = new Draft('see {a}', { a });
+        draft.remove(4, 11);
+        const synced = syncFromOutside(draft.state, { text: '', attachments: [], refs: null })!;
+
+        draft.apply(synced.spec);
+        expect(synced.fresh).toBe(true);
+        expect(imagesOf(draft.state).bin).toEqual([]);
+    });
+});
+
+describe('what a step did, for the notice', () => {
+    const a = upload('a.png');
+    const b = upload('b.png');
+
+    const step = (draft: Draft, spec: TransactionSpec) => {
+        const tr = draft.state.update(spec);
+        const change = imagesChange(draft.state, tr.state, [tr]);
+        draft.state = tr.state;
+
+        return {
+            ...change,
+            removed: change.removed.map((entry) => [entry.upload.name, entry.n, entry.places]),
+            stillNamed: change.stillNamed.map((entry) => [entry.upload.name, entry.n, entry.left])
+        };
+    };
+
+    test('the last pill of a picture takes it, under the number it had', () => {
+        const draft = new Draft('{a} and {b}', { a, b });
+        expect(step(draft, { changes: { from: draft.at(1).from, to: draft.at(1).to }, userEvent: 'delete.backward' })).toEqual({
+            removed: [['b.png', 2, 1]],
+            stillNamed: [],
+            by: 'edit'
+        });
+    });
+
+    test('one of two pills leaves the picture named once', () => {
+        const draft = new Draft('{a} and {a}', { a });
+        expect(step(draft, { changes: { from: 0, to: 7 }, userEvent: 'delete.backward' })).toEqual({ removed: [], stillNamed: [['a.png', 1, 1]], by: 'edit' });
+    });
+
+    test('a file taken out by its own control says so, and one nothing named has no number', () => {
+        const pdf = upload('spec.pdf', 'application/pdf');
+        const draft = new Draft('text', {}, [pdf]);
+
+        expect(step(draft, { effects: changeImages.of({ restore: [], revive: [], remove: [uploadKey(pdf)] }), userEvent: 'delete.attachment' })).toEqual({
+            removed: [['spec.pdf', null, 0]],
+            stillNamed: [],
+            by: 'file'
+        });
     });
 });

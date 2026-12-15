@@ -9,11 +9,13 @@ import {
     StateField,
     type ChangeDesc,
     type Extension,
+    Transaction,
+    type ChangeSpec,
     type Text,
-    type Transaction
+    type TransactionSpec
 } from '@codemirror/state';
 import { uploadBytes } from '../../attachments';
-import { draftPills, IMAGE_PLACEHOLDER, uploadKey, validImageRefs, type DraftPill, type ImageRef } from '../../image-refs';
+import { draftPills, IMAGE_PLACEHOLDER, imageNumbers, uploadKey, validImageRefs, type DraftImages, type DraftPill, type ImageRef } from '../../image-refs';
 
 /* Marks a transaction that brings the editor in line with a value set from outside, so it is not reported back. */
 export const externalChange = Annotation.define<boolean>();
@@ -59,7 +61,8 @@ function mapRefList(refs: readonly ImageRef[], changes: ChangeDesc): ImageRef[] 
 /*
  * The state as it comes in from the draft: all of its files, and its ranges when the draft set them
  * itself. `refs` is null when only the files changed, so the ranges the editor holds stay. `fresh`
- * says the draft was replaced rather than added to, which lets go of everything an undo held.
+ * says the draft was replaced rather than added to, which lets go of everything an undo held. A place
+ * held for a file still being read goes only when files were taken away or nothing is left.
  */
 export const setImages = StateEffect.define<{ uploads: readonly ChatAttachmentUpload[]; refs: readonly ImageRef[] | null; fresh: boolean }>();
 
@@ -247,6 +250,9 @@ function nextImages(value: ImageDraftState, tr: Transaction): ImageDraftState {
 
             if (effect.value.fresh) {
                 bin = null;
+            }
+
+            if (value.uploads.some((upload) => !uploads.includes(upload)) || (doc.length === 0 && uploads.length === 0)) {
                 pending = [];
             }
         } else if (effect.is(addImages)) {
@@ -396,4 +402,109 @@ export function pillsOf(state: EditorState): DraftPill[] {
     const { refs, uploads } = imagesOf(state);
 
     return refs.length === 0 ? [] : draftPills(state.doc.toString(), refs, uploads);
+}
+
+/* A draft as it is set from outside the editor. `refs` is null unless the draft set them itself. */
+interface OutsideDraft {
+    text: string;
+    attachments: readonly ChatAttachmentUpload[];
+    refs: readonly ImageRef[] | null;
+}
+
+/* The one span that differs, so everything before and after it keeps its place and the ranges there stand. */
+function changedSpan(from: string, to: string): ChangeSpec | null {
+    if (from === to) {
+        return null;
+    }
+
+    const shared = Math.min(from.length, to.length);
+    let start = 0;
+
+    while (start < shared && from.charCodeAt(start) === to.charCodeAt(start)) {
+        start++;
+    }
+
+    let endFrom = from.length;
+    let endTo = to.length;
+
+    while (endFrom > start && endTo > start && from.charCodeAt(endFrom - 1) === to.charCodeAt(endTo - 1)) {
+        endFrom--;
+        endTo--;
+    }
+
+    return { from: start, to: endFrom, insert: to.slice(start, endTo) };
+}
+
+/*
+ * The transaction that brings the editor in line with a draft set from outside, or null when it is.
+ * It is no step of the history. `fresh` says the draft was replaced, not added to: its files were
+ * taken away, its ranges were set, or nothing is left. The history starts anew then, so no undo
+ * reaches back into the draft that was there.
+ */
+export function syncFromOutside(state: EditorState, draft: OutsideDraft): { spec: TransactionSpec; fresh: boolean } | null {
+    const current = imagesOf(state);
+    const doc = state.doc.toString();
+    const changes = changedSpan(doc, draft.text);
+    const files = !sameItems(current.uploads, draft.attachments);
+    const emptied = draft.text === '' && draft.attachments.length === 0 && (doc !== '' || current.uploads.length > 0);
+    // Ranges handed in that the editor already holds over the same text set nothing.
+    const refs = draft.refs !== null && changes === null && sameRefs(draft.refs, current.refs) ? null : draft.refs;
+    const fresh = emptied || refs !== null || current.uploads.some((upload) => !draft.attachments.includes(upload));
+
+    if (changes === null && !files && !fresh) {
+        return null;
+    }
+
+    return {
+        spec: {
+            ...(changes === null ? {} : { changes, selection: { anchor: draft.text.length } }),
+            effects: files || fresh ? setImages.of({ uploads: draft.attachments, refs, fresh }) : [],
+            annotations: [externalChange.of(true), Transaction.addToHistory.of(false)]
+        },
+        fresh
+    };
+}
+
+/* Whether the editor holds the files and ranges a draft says it does. */
+export function holdsImages(state: EditorState, images: DraftImages): boolean {
+    const current = imagesOf(state);
+
+    return sameItems(current.uploads, images.attachments) && sameRefs(current.refs, images.refs);
+}
+
+export interface ImagesChange {
+    /* The files that left, with the number each had and how many places in the text named it. */
+    removed: ReadonlyArray<{ upload: ChatAttachmentUpload; n: number | null; places: number }>;
+    /* The pictures that lost a place in the text and are still named in others. */
+    stillNamed: ReadonlyArray<{ upload: ChatAttachmentUpload; n: number; left: number }>;
+    /* A person's own edit of the text, a file taken out by its own control, an undo or redo, or a draft set from outside. */
+    by: 'edit' | 'file' | 'history' | 'outside';
+}
+
+export const NOTHING_CHANGED: ImagesChange = { removed: [], stillNamed: [], by: 'outside' };
+
+/* What a step did to the files and pills of a draft, for whoever tells the person about it. */
+export function imagesChange(before: EditorState, after: EditorState, transactions: readonly Transaction[]): ImagesChange {
+    const start = imagesOf(before);
+    const end = imagesOf(after);
+    const numbers = imageNumbers(before.doc.toString(), start.refs, start.uploads);
+    const places = (refs: readonly ImageRef[], upload: ChatAttachmentUpload): number => refs.filter((ref) => ref.key === uploadKey(upload)).length;
+
+    const by = transactions.some((tr) => tr.isUserEvent('undo') || tr.isUserEvent('redo'))
+        ? 'history'
+        : transactions.some((tr) => tr.isUserEvent('delete.attachment'))
+          ? 'file'
+          : 'edit';
+
+    return {
+        removed: start.uploads
+            .filter((upload) => !end.uploads.includes(upload))
+            .map((upload) => ({ upload, n: numbers.get(uploadKey(upload)) ?? null, places: places(start.refs, upload) })),
+        stillNamed: end.uploads.flatMap((upload) => {
+            const left = places(end.refs, upload);
+
+            return left > 0 && left < places(start.refs, upload) ? [{ upload, n: numbers.get(uploadKey(upload))!, left }] : [];
+        }),
+        by
+    };
 }

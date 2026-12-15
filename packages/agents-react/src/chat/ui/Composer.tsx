@@ -13,6 +13,7 @@ import { useChatScope } from '../../scope';
 import { useProviders } from '../../state/providers';
 import { isEmptyDraft } from '../drafts';
 import { PROMPT_MAX_CHARS, promptGuard } from '../guards';
+import type { ImageRef } from '../image-refs';
 import { canSteer } from '../logic/steer';
 import { useChatPreferences } from '../preferences';
 import { withQuote } from '../quote';
@@ -71,6 +72,8 @@ interface ComposerProps {
     /* Another provider's model was picked before the first message; whatever holds the chat has to follow. */
     onRetarget(provider: AgentKind, selection: ModelSelection): Promise<void>;
 }
+
+const NO_IMAGE_REFS: readonly ImageRef[] = [];
 
 function sendLabelKey(busy: boolean, steerable: boolean, delivery: 'queue' | 'steer'): string {
     if (!busy) {
@@ -358,6 +361,7 @@ export function Composer({
                             dictationToolbar={dictationToolbar}
                             className="composer-input select-text text-sm leading-normal text-text"
                             value={draft.text}
+                            images={{ attachments: draft.attachments, refs: draft.imageRefs ?? NO_IMAGE_REFS }}
                             placeholder={placeholder}
                             disabled={!writable}
                             tabbable={focused}
@@ -370,6 +374,7 @@ export function Composer({
                                 menus.trackTriggers(value, selection, state);
                                 history.edited(value);
                             }}
+                            onImagesChange={box.setImages}
                             onSelectionChange={menus.trackTriggers}
                             onBlur={() => {
                                 menus.close();

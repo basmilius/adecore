@@ -1,19 +1,30 @@
 import { useOverlayScrollbars } from '@adecore/ui';
-import { Compartment, EditorState, Prec, Transaction, type Extension } from '@codemirror/state';
+import { undo } from '@codemirror/commands';
+import { Compartment, EditorState, Prec, type Extension, type TransactionSpec } from '@codemirror/state';
 import { EditorView, placeholder as placeholderText } from '@codemirror/view';
-import { useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react';
+import { useImperativeHandle, useLayoutEffect, useRef, useState, type Ref, type RefObject } from 'react';
 import { useChatHost } from '../../host/host';
-import { composerEditorExtensions, externalChange } from './composer/editor';
+import type { DraftImages } from '../image-refs';
+import { composerEditorExtensions, externalChange, restartHistory } from './composer/editor';
+import { holdsImages, imageDraftStartingOn, imagesChange, imagesOf, NOTHING_CHANGED, syncFromOutside, type ImagesChange } from './composer/image-field';
 import { insertAtSelection, insertSigil } from './composer/insert';
 
 export interface ComposerInputHandle {
     focus(): void;
     /* Puts the caret at `pos`, clamped to the text, and gives the editor the focus. */
     setCaret(pos: number): void;
-    /* Types text in over the selection (`insertAtSelection`) and gives the editor the focus. */
-    insert(text: string): void;
+    /* Types text in over the selection, or at `at` (`insertAtSelection`), and gives the editor the focus. */
+    insert(text: string, at?: number): void;
     /* Types a sigil at the caret (`insertSigil`), which opens its picker, and gives the editor the focus. */
     insertSigil(sigil: string): void;
+    /* The editor's own undo, the one its keys run. False when there was nothing to undo. */
+    undo(): boolean;
+    /* The editor's state as it stands, for what reads more than the text; null before it is on screen. */
+    state(): EditorState | null;
+    /* Runs a change made from the state as it stands; null changes nothing. False when nothing ran. */
+    edit(change: (state: EditorState) => TransactionSpec | null): boolean;
+    /* The place in the text under a point of the window, such as where something was dropped; null outside the text. */
+    posAt(x: number, y: number): number | null;
 }
 
 interface InputSelection {
@@ -34,7 +45,15 @@ interface ComposerInputProps {
     extensions?: Extension;
     /* Attributes for the editable element, such as its label and the option a menu points at; keep the reference stable. */
     aria?: Readonly<Record<string, string>>;
+    /*
+     * The files of the draft and where its text names a picture. The editor is where both live, so hand
+     * back what `onImagesChange` reported and keep each list's reference while it did not change. A new
+     * list of ranges is a draft set from outside. Without it the editor holds no file.
+     */
+    images?: DraftImages;
     onChange(text: string, selection: InputSelection, state: EditorState): void;
+    /* The files or the ranges changed in the editor, with what the step that changed them took out. */
+    onImagesChange?(images: DraftImages, change: ImagesChange): void;
     onSelectionChange?(text: string, selection: InputSelection, state: EditorState): void;
     onBlur?(): void;
     /* An IME composition starts or ends; the text it builds is not in the document until it ends. */
@@ -51,6 +70,45 @@ const NO_EXTENSIONS: Extension = [];
 
 const NO_ARIA: Readonly<Record<string, string>> = {};
 
+const NO_IMAGES: DraftImages = { attachments: [], refs: [] };
+
+interface Reported extends DraftImages {
+    text: string;
+}
+
+/*
+ * Brings the editor in line with a draft set from outside, as one change outside its history. The
+ * editor then holds the ranges that stand in the new text, which may be fewer than it was handed or
+ * moved, and it says so: the draft is a picture of the editor, never a second place they are kept.
+ */
+function reconcile(
+    view: EditorView,
+    draft: { value: string; images: DraftImages; handlers: Pick<ComposerInputProps, 'onImagesChange'> },
+    reported: RefObject<Reported>
+): void {
+    const { value: text, images } = draft;
+    const last = reported.current;
+
+    if (text !== last.text || images.attachments !== last.attachments || images.refs !== last.refs) {
+        const synced = syncFromOutside(view.state, { text, attachments: images.attachments, refs: images.refs === last.refs ? null : images.refs });
+        reported.current = { text, attachments: images.attachments, refs: images.refs };
+
+        if (synced !== null) {
+            view.dispatch(synced.spec);
+
+            if (synced.fresh) {
+                restartHistory(view);
+            }
+        }
+    }
+
+    if (!holdsImages(view.state, reported.current)) {
+        const now = imagesOf(view.state);
+        reported.current = { ...reported.current, attachments: now.uploads, refs: now.refs };
+        draft.handlers.onImagesChange?.({ attachments: now.uploads, refs: now.refs }, NOTHING_CHANGED);
+    }
+}
+
 /*
  * A multi-line text field on CodeMirror, controlled by a plain string. The editor draws the text
  * itself, so a decoration may change a font or add padding without walking the caret off its
@@ -66,6 +124,7 @@ export function ComposerInput({
     dictationToolbar,
     extensions = NO_EXTENSIONS,
     aria = NO_ARIA,
+    images = NO_IMAGES,
     ...handlers
 }: ComposerInputProps) {
     const { dictation } = useChatHost();
@@ -84,12 +143,12 @@ export function ComposerInput({
         extensions: new Compartment()
     }));
 
-    const latest = useRef({ value, handlers });
+    const latest = useRef({ value, images, handlers });
     // What the editor last reported. The parent handing that back is catching up, not setting a value of its own.
-    const reported = useRef(value);
+    const reported = useRef<Reported>({ text: value, attachments: images.attachments, refs: images.refs });
 
     useLayoutEffect(() => {
-        latest.current = { value, handlers };
+        latest.current = { value, images, handlers };
     });
 
     useLayoutEffect(() => {
@@ -99,7 +158,7 @@ export function ComposerInput({
             return;
         }
 
-        const initial = latest.current.value;
+        const { value: initial, images: held } = latest.current;
         const previous = retained.current;
         const resume =
             previous !== null && previous.extensions === dictation.composer?.extensions && previous.state.doc.toString() === initial ? previous.state : null;
@@ -113,6 +172,7 @@ export function ComposerInput({
                     selection: { anchor: initial.length },
                     extensions: [
                         composerEditorExtensions(),
+                        imageDraftStartingOn(held.attachments, held.refs),
                         dictation.composer?.extensions ?? [],
                         compartments.attributes.of([]),
                         compartments.editable.of([]),
@@ -143,7 +203,11 @@ export function ComposerInput({
                                 current.onBlur?.();
                             }
 
-                            if ((!update.docChanged && !update.selectionSet) || update.transactions.some((tr) => tr.annotation(externalChange))) {
+                            const before = imagesOf(update.startState);
+                            const now = imagesOf(update.state);
+                            const files = before.uploads !== now.uploads || before.refs !== now.refs;
+
+                            if ((!update.docChanged && !update.selectionSet && !files) || update.transactions.some((tr) => tr.annotation(externalChange))) {
                                 return;
                             }
 
@@ -151,10 +215,18 @@ export function ComposerInput({
                             const { from, to } = update.state.selection.main;
 
                             if (update.docChanged) {
-                                reported.current = text;
+                                reported.current = { ...reported.current, text };
                                 current.onChange(text, { from, to }, update.state);
-                            } else {
+                            } else if (update.selectionSet) {
                                 current.onSelectionChange?.(text, { from, to }, update.state);
+                            }
+
+                            if (files) {
+                                reported.current = { ...reported.current, attachments: now.uploads, refs: now.refs };
+                                current.onImagesChange?.(
+                                    { attachments: now.uploads, refs: now.refs },
+                                    imagesChange(update.startState, update.state, update.transactions)
+                                );
                             }
                         })
                     ]
@@ -164,6 +236,13 @@ export function ComposerInput({
         viewRef.current = view;
         setScroller(view.scrollDOM);
         retained.current = null;
+
+        if (resume === null) {
+            reported.current = { text: initial, attachments: held.attachments, refs: held.refs };
+        }
+
+        // A state kept through a hidden stretch, or a draft read from storage, may hold other ranges than it was handed.
+        reconcile(view, latest.current, reported);
 
         return () => {
             retained.current = { state: view.state, extensions: dictation.composer?.extensions };
@@ -188,23 +267,10 @@ export function ComposerInput({
     useLayoutEffect(() => {
         const view = viewRef.current;
 
-        if (!view || value === reported.current) {
-            return;
+        if (view) {
+            reconcile(view, { value, images, handlers: latest.current.handlers }, reported);
         }
-
-        reported.current = value;
-        const doc = view.state.doc.toString();
-
-        if (value === doc) {
-            return;
-        }
-
-        view.dispatch({
-            changes: { from: 0, to: doc.length, insert: value },
-            selection: { anchor: value.length },
-            annotations: [externalChange.of(true), Transaction.addToHistory.of(false)]
-        });
-    }, [value]);
+    }, [value, images]);
 
     useImperativeHandle(
         ref,
@@ -220,14 +286,14 @@ export function ComposerInput({
                 view.dispatch({ selection: { anchor: Math.min(pos, view.state.doc.length) }, scrollIntoView: true });
                 view.focus();
             },
-            insert: (text: string) => {
+            insert: (text: string, at?: number) => {
                 const view = viewRef.current;
 
                 if (!view) {
                     return;
                 }
 
-                view.dispatch(insertAtSelection(view.state, text));
+                view.dispatch(insertAtSelection(view.state, text, at));
                 view.focus();
             },
             insertSigil: (sigil: string) => {
@@ -239,7 +305,26 @@ export function ComposerInput({
 
                 view.focus();
                 view.dispatch(insertSigil(view.state, sigil));
-            }
+            },
+            undo: () => {
+                const view = viewRef.current;
+
+                return view !== null && undo(view);
+            },
+            state: () => viewRef.current?.state ?? null,
+            edit: (change) => {
+                const view = viewRef.current;
+                const spec = view ? change(view.state) : null;
+
+                if (!view || spec === null) {
+                    return false;
+                }
+
+                view.dispatch(spec);
+
+                return true;
+            },
+            posAt: (x, y) => viewRef.current?.posAtCoords({ x, y }) ?? null
         }),
         []
     );

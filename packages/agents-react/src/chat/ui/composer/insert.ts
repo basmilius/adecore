@@ -5,15 +5,17 @@ function isSpace(text: string): boolean {
 }
 
 /*
- * Text an app puts in the draft, over the selection, as if it were typed there. A space keeps it apart
- * from a word it would touch, and one after it at the end of the text lets the person type on.
+ * Text an app puts in the draft, over the selection or at `at`, as if it were typed there. A space
+ * keeps it apart from a word it would touch, and one after it at the end of the text lets the person
+ * type on.
  */
-export function insertAtSelection(state: EditorState, text: string): TransactionSpec {
+export function insertAtSelection(state: EditorState, text: string, at?: number): TransactionSpec {
     if (text === '') {
         return {};
     }
 
-    const { from, to } = state.selection.main;
+    const place = at === undefined ? null : Math.max(0, Math.min(at, state.doc.length));
+    const { from, to } = place === null ? state.selection.main : { from: place, to: place };
     const before = state.doc.sliceString(Math.max(0, from - 1), from);
     const after = state.doc.sliceString(to, to + 1);
     const lead = before !== '' && !isSpace(before) && !isSpace(text) ? ' ' : '';

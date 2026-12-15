@@ -1,5 +1,6 @@
 import { useContext, useEffect, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react';
 import { EMPTY_DRAFT, joinDraftText, readDraft, takeDraftOffers, writeDraft, type ChatDraft } from '../../drafts';
+import type { DraftImages } from '../../image-refs';
 import type { ComposerInputHandle } from '../ComposerInput';
 import { QuoteTakerContext } from '../quote-selection';
 
@@ -10,6 +11,8 @@ export interface ComposerDraft {
     latest: RefObject<ChatDraft>;
     /* The mentions and skills default to the draft's own as last rendered. */
     setText(next: string, mentions?: string[], skills?: string[]): void;
+    /* Takes over the files and ranges the editor reports; they live there, and the draft keeps a picture of them. */
+    setImages(images: DraftImages): void;
     clear(): void;
     removeQuote(): void;
     removeAttachment(index: number): void;
@@ -48,6 +51,11 @@ export function useComposerDraft(chatId: string, inputRef: RefObject<ComposerInp
         setDraft((current) => ({ ...current, text: next, mentions, skills: chosen }));
     };
 
+    // The lists themselves, not copies: the editor knows a list it reported when it gets it back.
+    const setImages = (images: DraftImages): void => {
+        setDraft((current) => ({ ...current, attachments: images.attachments as ChatDraft['attachments'], imageRefs: images.refs as ChatDraft['imageRefs'] }));
+    };
+
     const clear = (): void => {
         setDraft(EMPTY_DRAFT);
     };
@@ -61,5 +69,5 @@ export function useComposerDraft(chatId: string, inputRef: RefObject<ComposerInp
         setDraft((current) => ({ ...current, attachments: current.attachments.filter((_, i) => i !== index) }));
     };
 
-    return { draft, setDraft, latest, setText, clear, removeQuote, removeAttachment };
+    return { draft, setDraft, latest, setText, setImages, clear, removeQuote, removeAttachment };
 }
