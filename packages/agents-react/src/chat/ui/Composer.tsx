@@ -15,6 +15,7 @@ import { isEmptyDraft } from '../drafts';
 import { PROMPT_MAX_CHARS, promptGuard } from '../guards';
 import type { ImageRef } from '../image-refs';
 import { canSteer } from '../logic/steer';
+import { withoutRanges } from '../mentions';
 import { useChatPreferences } from '../preferences';
 import { withQuote } from '../quote';
 import { dismissResumeCompaction } from '../resume-compaction-dismissals';
@@ -26,6 +27,7 @@ import { ComposerControls } from './composer/ComposerControls';
 import { ComposerMenu } from './composer/ComposerMenu';
 import { ComposerStatusLine } from './composer/ComposerStatusLine';
 import { DraftAttachments, DraftQuote } from './composer/DraftParts';
+import { imagesOf } from './composer/image-field';
 import { composerKeyHandler } from './composer/key-handler';
 import { useHintedPlaceholder } from './composer/placeholder';
 import { QueuedMessages } from './composer/QueuedMessages';
@@ -112,6 +114,8 @@ export function Composer({
     const busy = info.activeTurnId !== null;
     const inputRef = useRef<ComposerInputHandle>(null);
     const [dictationToolbar, setDictationToolbar] = useState<HTMLDivElement | null>(null);
+    // The picture under the pointer or the focus, by its key: its thumbnail and its pills light up together.
+    const [lit, setLit] = useState<string | null>(null);
     const hold = usePromptHold();
     const box = useComposerDraft(chatId, inputRef);
     const { draft } = box;
@@ -233,7 +237,8 @@ export function Composer({
             references: menus.referenceChips,
             referenceIcon: host.ReferenceIcon,
             named: menus.namedLook,
-            hostSkills: menus.hostSkills
+            hostSkills: menus.hostSkills,
+            images: { lit, onLit: setLit }
         }),
         LEAVE_DROPS_TO_THE_CARD
     ];
@@ -371,11 +376,11 @@ export function Composer({
                                 hold.noteInput();
                                 box.setText(value);
                                 menus.setMenuIndex(0);
-                                menus.trackTriggers(value, selection, state);
+                                menus.trackTriggers(withoutRanges(value, imagesOf(state).refs), selection, state);
                                 history.edited(value);
                             }}
                             onImagesChange={box.setImages}
-                            onSelectionChange={menus.trackTriggers}
+                            onSelectionChange={(value, selection, state) => menus.trackTriggers(withoutRanges(value, imagesOf(state).refs), selection, state)}
                             onBlur={() => {
                                 menus.close();
                                 hold.release('blur');

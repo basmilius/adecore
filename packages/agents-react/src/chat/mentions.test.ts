@@ -23,7 +23,8 @@ import {
     presentMentions,
     presentReferences,
     presentSkills,
-    tokenizeChips
+    tokenizeChips,
+    withoutRanges
 } from './mentions';
 
 describe('findMentionQuery', () => {
@@ -467,5 +468,41 @@ describe('the chips of a copy', () => {
         expect(readClipboardChips(transfer({ 'text/plain': 'one', [CHIPS_CLIPBOARD_TYPE]: '{"text":"one","mentions":[1],"skills":[]}' }))).toBeNull();
         expect(readClipboardChips(transfer({ 'text/plain': 'one' }))).toBeNull();
         expect(readClipboardChips(transfer({ 'text/plain': 'a\r\nb', [CHIPS_CLIPBOARD_TYPE]: JSON.stringify({ ...chips, text: 'a\nb' }) }))?.text).toBe('a\nb');
+    });
+});
+
+describe('a picker never reads over a pill', () => {
+    const pill = (text: string): Array<{ from: number; to: number }> => {
+        const from = text.indexOf('[image]');
+
+        return [{ from, to: from + 7 }];
+    };
+
+    test('the text keeps its length, so every place after the pill is where it was', () => {
+        const text = 'see [image] here';
+        expect(withoutRanges(text, pill(text))).toBe('see         here');
+        expect(withoutRanges(text, [])).toBe(text);
+    });
+
+    test('a sigil before a pill opens no query that runs through it', () => {
+        const text = 'open @src[image]more';
+        expect(findMentionQuery(text, text.length)).toEqual({ start: 5, query: 'src[image]more' });
+        expect(findMentionQuery(withoutRanges(text, pill(text)), text.length)).toBeNull();
+    });
+
+    test('a sigil typed after a pill opens its picker as after a space', () => {
+        const text = '[image]@';
+        expect(findMentionQuery(text, text.length)).toBeNull();
+        expect(findMentionQuery(withoutRanges(text, pill(text)), text.length)).toEqual({ start: 7, query: '' });
+    });
+
+    test('ranges that overlap or run past the text are left as they are', () => {
+        expect(
+            withoutRanges('abcdef', [
+                { from: 1, to: 3 },
+                { from: 2, to: 4 },
+                { from: 5, to: 9 }
+            ])
+        ).toBe('a  def');
     });
 });
