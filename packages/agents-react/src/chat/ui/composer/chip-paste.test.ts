@@ -1,10 +1,13 @@
 import { describe, expect, test } from 'bun:test';
-import { EditorSelection } from '@codemirror/state';
+import { CHAT_ATTACHMENTS_MAX_COUNT } from '@adecore/agent-contracts';
+import { EditorSelection, EditorState } from '@codemirror/state';
+import type { EditorView } from '@codemirror/view';
 import { EMPTY_DRAFT } from '../../drafts';
 import { uploadKey } from '../../image-refs';
 import { CHIPS_CLIPBOARD_TYPE } from '../../mentions';
 import {
     copiedFromEditor,
+    copyWithChipsFromEditor,
     IMAGE_PILLS_CLIPBOARD_TYPE,
     mayHoldChips,
     pastedChipsIn,
@@ -15,6 +18,7 @@ import {
     type PasteChoices
 } from './chip-paste';
 import { Draft, upload } from './image-draft.fixture.test';
+import { addImages } from './image-field';
 
 const choices: PasteChoices = {
     skills: ['review'],
@@ -165,14 +169,93 @@ describe('pills on the clipboard', () => {
         expect(data.getData('text/plain')).toBe('see [Image #1]');
     });
 
-    test('a copy from another window is not trusted, whatever keys it carries', () => {
+    test('a copy from another window is not trusted, whatever it carries', () => {
         const a = upload('a.png');
         const draft = new Draft('see {a}', { a });
         const data = copy(draft, 0, 11);
-        const foreign = JSON.parse(data.getData(IMAGE_PILLS_CLIPBOARD_TYPE));
 
-        data.setData(IMAGE_PILLS_CLIPBOARD_TYPE, JSON.stringify({ ...foreign, origin: 'another-window' }));
+        data.setData(IMAGE_PILLS_CLIPBOARD_TYPE, 'another-window:1');
         expect(readClipboardPills(data)).toBeNull();
+        data.setData(IMAGE_PILLS_CLIPBOARD_TYPE, JSON.stringify({ text: 'see [Image #1]', pills: [{ from: 4, to: 14, key: uploadKey(a) }] }));
+        expect(readClipboardPills(data)).toBeNull();
+    });
+
+    test('the clipboard carries a token for the copy, never a key of an upload or a range', () => {
+        const a = upload('a.png');
+        const data = copy(new Draft('see {a}', { a }), 0, 11);
+        const carried = [...data.items.values()].join('\n');
+
+        expect(carried).not.toContain(uploadKey(a));
+        expect(carried).not.toContain('"from"');
+        expect(data.getData('text/plain')).toBe('see [Image #1]');
+    });
+
+    test('a label a person typed before a pill keeps being text, and the pill is the pill', () => {
+        const a = upload('a.png');
+        const draft = new Draft('typed [Image #1] vs {a}', { a });
+        draft.apply({ selection: EditorSelection.single(0, draft.state.doc.length) });
+        const copied = copiedFromEditor(draft.state, NO_CHIPS, [])!;
+
+        expect(copied.pills).toEqual({ text: 'typed [Image #1] vs [Image #1]', pills: [{ from: 20, to: 30, key: uploadKey(a) }] });
+
+        const data = clipboard();
+        writeClipboardPills(data, copied.pills);
+        draft.apply({ selection: { anchor: draft.state.doc.length } });
+        draft.type(draft.state.doc.length, ' | ');
+        draft.apply({ selection: { anchor: draft.state.doc.length } });
+        draft.apply(pastePills(draft.state, readClipboardPills(data)!)!);
+        expect(draft.read()).toBe('typed [Image #1] vs {a1} | typed [Image #1] vs {a1}');
+    });
+
+    test('labels longer than the placeholder move the pills after them by as much', () => {
+        const files = Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`p${i}`, upload(`p${i}.png`)]));
+        const draft = new Draft(
+            Object.keys(files)
+                .map((name) => `{${name}}`)
+                .join(' '),
+            files
+        );
+        draft.apply({ selection: EditorSelection.single(0, draft.state.doc.length) });
+        const { pills } = copiedFromEditor(draft.state, NO_CHIPS, [])!;
+
+        expect(pills.pills.map((pill) => pills.text.slice(pill.from, pill.to))).toEqual(Array.from({ length: 10 }, (_, i) => `[Image #${i + 1}]`));
+    });
+
+    test('a picture a cut took does not come back past the limit of a message', () => {
+        const a = upload('a.png');
+        const draft = new Draft('{a} text', { a });
+        const data = copy(draft, 0, draft.at(0).to);
+        draft.remove(0, draft.at(0).to);
+
+        const more = Array.from({ length: CHAT_ATTACHMENTS_MAX_COUNT }, (_, i) => upload(`more-${i}.pdf`, 'application/pdf'));
+        draft.apply({ effects: addImages.of({ uploads: more, refs: [] }) });
+
+        expect(pastePills(draft.state, readClipboardPills(data)!)).toBeNull();
+        expect(draft.files()).toHaveLength(CHAT_ATTACHMENTS_MAX_COUNT);
+    });
+
+    test('a cut on a draft that cannot be written to copies and takes nothing out', () => {
+        const a = upload('a.png');
+        const draft = new Draft('see {a}', { a }, [], EditorState.readOnly.of(true));
+        draft.apply({ selection: EditorSelection.single(0, draft.state.doc.length) });
+        const data = clipboard();
+        const dispatched: unknown[] = [];
+        const view = { state: draft.state, dispatch: (spec: unknown) => void dispatched.push(spec) } as unknown as EditorView;
+        const event = { type: 'cut', clipboardData: data, preventDefault: () => undefined } as unknown as ClipboardEvent;
+
+        expect(copyWithChipsFromEditor(event, view, NO_CHIPS, [])).toBe(true);
+        expect(data.getData('text/plain')).toBe('see [Image #1]');
+        expect(dispatched).toEqual([]);
+
+        const writable = new Draft('see {a}', { a });
+        writable.apply({ selection: EditorSelection.single(0, writable.state.doc.length) });
+        copyWithChipsFromEditor(
+            event,
+            { state: writable.state, dispatch: (spec: unknown) => void dispatched.push(spec) } as unknown as EditorView,
+            NO_CHIPS,
+            []
+        );
+        expect(dispatched).toHaveLength(1);
     });
 
     test('pills whose plain text was changed on the way are not trusted', () => {

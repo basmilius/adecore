@@ -2,6 +2,7 @@ import { imageToken, numberedImages } from '@adecore/agent-contracts';
 import type { EditorState, TransactionSpec } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
 import type { Referable } from '../../../host/references';
+import { checkAttachmentLimits, uploadBytes } from '../../attachments';
 import type { ChatDraft } from '../../drafts';
 import { IMAGE_PLACEHOLDER, uploadKey, type ImageRef } from '../../image-refs';
 import {
@@ -122,30 +123,51 @@ export interface ClipboardPills {
 
 let page: string | null = null;
 
-// A key is only a counter of this page, so a copy from another window could carry the same one for another picture.
+// A token is only good in the page that made it: another window has a memory of its own.
 function pageOrigin(): string {
     page ??= `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 
     return page;
 }
 
-/* What a thumbnail dragged out of the strip carries: the key of its picture, which only the draft it came from knows. */
+// As many copies as anyone pastes back from; the oldest makes room.
+const REMEMBERED = 8;
+const remembered = new Map<string, unknown>();
+let tokens = 0;
+
+/*
+ * What a copy or a drag of pills stands for stays in this page's memory, and the clipboard carries
+ * only a token for it. No key of an upload and no range leaves the page that way, and a token from
+ * another window finds nothing here.
+ */
+function remember(value: unknown): string {
+    tokens += 1;
+    const token = `${pageOrigin()}:${tokens}`;
+    remembered.set(token, value);
+
+    for (const oldest of remembered.keys()) {
+        if (remembered.size <= REMEMBERED) {
+            break;
+        }
+
+        remembered.delete(oldest);
+    }
+
+    return token;
+}
+
+/* What a thumbnail dragged out of the strip carries: a token for the key of its picture, which only the draft it came from knows. */
 export const IMAGE_PILL_DRAG_TYPE = 'application/x-adecore-image-pill';
 
 export function writeImagePillDrag(data: Pick<DataTransfer, 'setData'>, key: string): void {
-    data.setData(IMAGE_PILL_DRAG_TYPE, JSON.stringify({ origin: pageOrigin(), key }));
+    data.setData(IMAGE_PILL_DRAG_TYPE, remember(key));
 }
 
-/* The key a drag carries, or null when it carries none or comes from another window. */
+/* The key a drag stands for, or null when it carries none or comes from another window. */
 export function readImagePillDrag(data: Pick<DataTransfer, 'getData'>): string | null {
-    try {
-        const parsed: unknown = JSON.parse(data.getData(IMAGE_PILL_DRAG_TYPE) || 'null');
-        const { origin, key } = (typeof parsed === 'object' && parsed !== null ? parsed : {}) as Record<string, unknown>;
+    const key = remembered.get(data.getData(IMAGE_PILL_DRAG_TYPE));
 
-        return origin === pageOrigin() && typeof key === 'string' ? key : null;
-    } catch {
-        return null;
-    }
+    return typeof key === 'string' ? key : null;
 }
 
 /*
@@ -178,14 +200,16 @@ export function copiedFromEditor(
     }
 
     const pills: ImageRef[] = [];
-    let cursor = 0;
+    let grown = 0;
 
-    // Each label where it stands in the text as copied, found again from where the pills stood before.
+    // Each label stands where its pill stood, moved by how much the labels before it are longer than the placeholders they replaced.
+    // Never searched for in the text: a label a person typed reads the same.
     for (const pill of held) {
-        const label = imageToken(pill.n);
-        const at = text.indexOf(label, cursor);
-        pills.push({ from: at, to: at + label.length, key: pill.key });
-        cursor = pills.at(-1)!.to;
+        const length = imageToken(pill.n).length;
+        const at = pill.from - from + grown;
+
+        pills.push({ from: at, to: at + length, key: pill.key });
+        grown += length - (pill.to - pill.from);
     }
 
     return { chips, pills: { text, pills } };
@@ -195,7 +219,7 @@ export function writeClipboardPills(data: Pick<DataTransfer, 'setData'>, pills: 
     data.setData('text/plain', pills.text);
 
     if (pills.pills.length > 0) {
-        data.setData(IMAGE_PILLS_CLIPBOARD_TYPE, JSON.stringify({ origin: pageOrigin(), ...pills }));
+        data.setData(IMAGE_PILLS_CLIPBOARD_TYPE, remember(pills));
     }
 }
 
@@ -205,55 +229,34 @@ export function writeClipboardPills(data: Pick<DataTransfer, 'setData'>, pills: 
  * is for the draft to say.
  */
 export function readClipboardPills(data: Pick<DataTransfer, 'getData'>): ClipboardPills | null {
-    const raw = data.getData(IMAGE_PILLS_CLIPBOARD_TYPE);
-
-    if (raw === '') {
-        return null;
-    }
-
-    let parsed: unknown;
-
-    try {
-        parsed = JSON.parse(raw);
-    } catch {
-        return null;
-    }
-
-    if (typeof parsed !== 'object' || parsed === null) {
-        return null;
-    }
-
-    const { origin, text, pills } = parsed as Record<string, unknown>;
+    const copy = remembered.get(data.getData(IMAGE_PILLS_CLIPBOARD_TYPE)) as ClipboardPills | string | undefined;
     const plain = data.getData('text/plain').replace(/\r\n/g, '\n');
 
-    if (origin !== pageOrigin() || typeof text !== 'string' || text.replace(/\r\n/g, '\n') !== plain || !Array.isArray(pills)) {
+    if (copy === undefined || typeof copy === 'string' || copy.text.replace(/\r\n/g, '\n') !== plain) {
         return null;
     }
 
-    const valid = pills.filter(
-        (pill): pill is ImageRef =>
-            typeof pill === 'object' &&
-            pill !== null &&
-            typeof pill.from === 'number' &&
-            typeof pill.to === 'number' &&
-            typeof pill.key === 'string' &&
-            pill.from >= 0 &&
-            pill.from < pill.to &&
-            pill.to <= plain.length
-    );
-
-    return valid.length === 0 ? null : { text: plain, pills: valid.map(({ from, to, key }) => ({ from, to, key })).sort((a, b) => a.from - b.from) };
+    return { text: plain, pills: [...copy.pills].sort((a, b) => a.from - b.from) };
 }
 
 /*
  * A paste of copied pills into the draft they came from: each label whose picture the draft holds, or
  * held until a cut took it, is a pill of that picture again, so a copy names it twice and a cut moves
- * it. A label whose picture is gone stays the text it is. Null when no label is a pill here.
+ * it. A label whose picture is gone, or no longer fits, stays the text it is. Null when no label is a pill here.
  */
 export function pastePills(state: EditorState, clip: ClipboardPills): TransactionSpec | null {
     const { uploads, bin } = imagesOf(state);
     const held = new Set(numberedImages(uploads).map(uploadKey));
-    const binned = new Set(numberedImages(bin).map(uploadKey));
+    const wanted = numberedImages(bin).filter((upload) => clip.pills.some((pill) => pill.key === uploadKey(upload)));
+
+    // A picture a cut took only comes back while the draft has room for it; past that its label stays the text it is.
+    const fits = checkAttachmentLimits(
+        uploads.length,
+        wanted.map((upload) => ({ name: upload.name, mime: upload.mime, bytes: uploadBytes(upload), upload })),
+        uploads.reduce((bytes, upload) => bytes + uploadBytes(upload), 0)
+    ).accepted;
+
+    const binned = new Set(fits.map((entry) => uploadKey(entry.upload)));
     const { from, to } = state.selection.main;
     const refs: ImageRef[] = [];
     const restore: Array<{ key: string; index: number }> = [];
@@ -310,7 +313,8 @@ export function copyWithChipsFromEditor(
     writeClipboardPills(event.clipboardData, copied.pills);
     event.preventDefault();
 
-    if (event.type === 'cut') {
+    // A draft that cannot be written to still copies; a cut takes nothing out of it.
+    if (event.type === 'cut' && !view.state.readOnly) {
         const { from, to } = view.state.selection.main;
         view.dispatch({ changes: { from, to }, scrollIntoView: true, userEvent: 'delete.cut' });
     }

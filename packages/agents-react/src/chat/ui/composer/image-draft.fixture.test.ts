@@ -5,7 +5,7 @@
 
 import type { ChatAttachmentUpload } from '@adecore/agent-contracts';
 import { redo, undo } from '@codemirror/commands';
-import { EditorState, type Transaction, type TransactionSpec } from '@codemirror/state';
+import { EditorState, type Extension, type Transaction, type TransactionSpec } from '@codemirror/state';
 import { IMAGE_PLACEHOLDER, uploadKey, type ImageRef } from '../../image-refs';
 import { composerEditorExtensions } from './editor';
 import { imageDraftStartingOn, imagesOf, pillsOf } from './image-field';
@@ -33,12 +33,12 @@ export class Draft {
     state: EditorState;
     readonly uploads: Record<string, ChatAttachmentUpload>;
 
-    constructor(template: string, uploads: Record<string, ChatAttachmentUpload>, loose: ChatAttachmentUpload[] = []) {
+    constructor(template: string, uploads: Record<string, ChatAttachmentUpload>, loose: ChatAttachmentUpload[] = [], extensions: Extension = []) {
         const { text, refs } = parse(template, uploads);
         this.uploads = uploads;
         this.state = EditorState.create({
             doc: text,
-            extensions: [composerEditorExtensions(), imageDraftStartingOn([...Object.values(uploads), ...loose], refs)]
+            extensions: [composerEditorExtensions(), imageDraftStartingOn([...Object.values(uploads), ...loose], refs), extensions]
         });
     }
 
