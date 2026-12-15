@@ -1,0 +1,521 @@
+import { describe, expect, test } from 'bun:test';
+import { CHAT_ATTACHMENTS_MAX_COUNT, type ChatAttachmentUpload } from '@adecore/agent-contracts';
+import { redo, undo } from '@codemirror/commands';
+import { EditorSelection, EditorState, Transaction, type TransactionSpec } from '@codemirror/state';
+import { IMAGE_PLACEHOLDER, toWire, uploadKey, type ImageRef } from '../../image-refs';
+import { composerEditorExtensions } from './editor';
+import { addImages, changeImages, externalChange, imageDraftStartingOn, imagesOf, pillsOf, releaseImport, reserveImport, setImages } from './image-field';
+
+const upload = (name: string, mime = 'image/png'): ChatAttachmentUpload => ({ name, mime, data: 'AAAA' });
+
+/* A draft written the way a person reads it: `{a}` is a pill of the upload under that letter. */
+function parse(template: string, uploads: Record<string, ChatAttachmentUpload>): { text: string; refs: ImageRef[] } {
+    const refs: ImageRef[] = [];
+    let text = '';
+    let cursor = 0;
+
+    for (const match of template.matchAll(/\{(\w+)\}/g)) {
+        text += template.slice(cursor, match.index);
+        refs.push({ from: text.length, to: text.length + IMAGE_PLACEHOLDER.length, key: uploadKey(uploads[match[1]!]!) });
+        text += IMAGE_PLACEHOLDER;
+        cursor = match.index + match[0].length;
+    }
+
+    return { text: text + template.slice(cursor), refs };
+}
+
+/* An editor without a view: the state, and the commands of the history run on it. */
+class Draft {
+    state: EditorState;
+    readonly uploads: Record<string, ChatAttachmentUpload>;
+
+    constructor(template: string, uploads: Record<string, ChatAttachmentUpload>, loose: ChatAttachmentUpload[] = []) {
+        const { text, refs } = parse(template, uploads);
+        this.uploads = uploads;
+        this.state = EditorState.create({
+            doc: text,
+            extensions: [composerEditorExtensions(), imageDraftStartingOn([...Object.values(uploads), ...loose], refs)]
+        });
+    }
+
+    apply(spec: TransactionSpec): this {
+        this.state = this.state.update(spec).state;
+
+        return this;
+    }
+
+    /* Deletes what a person would with the selection on `from` to `to`. */
+    remove(from: number, to: number): this {
+        return this.apply({ changes: { from, to }, userEvent: 'delete' });
+    }
+
+    type(at: number, text: string): this {
+        return this.apply({ changes: { from: at, insert: text }, userEvent: 'input.type' });
+    }
+
+    undo(): boolean {
+        return undo({ state: this.state, dispatch: (tr: Transaction) => void (this.state = tr.state) });
+    }
+
+    redo(): boolean {
+        return redo({ state: this.state, dispatch: (tr: Transaction) => void (this.state = tr.state) });
+    }
+
+    /* The draft as a person reads it, each pill under the letter of its upload and its number. */
+    read(): string {
+        const names = new Map(Object.entries(this.uploads).map(([name, file]) => [uploadKey(file), name]));
+        const text = this.state.doc.toString();
+        let out = '';
+        let cursor = 0;
+
+        for (const pill of pillsOf(this.state)) {
+            out += `${text.slice(cursor, pill.from)}{${names.get(pill.key)}${pill.n}}`;
+            cursor = pill.to;
+        }
+
+        return out + text.slice(cursor);
+    }
+
+    files(): string[] {
+        return imagesOf(this.state).uploads.map((file) => file.name);
+    }
+
+    at(pill: number): ImageRef {
+        return imagesOf(this.state).refs[pill]!;
+    }
+}
+
+describe('a pill and its picture leave and come back together', () => {
+    test('deleting the pill takes the picture, and one undo brings back both, the same upload', () => {
+        const a = upload('a.png');
+        const draft = new Draft('see {a} here', { a });
+        const pill = draft.at(0);
+
+        draft.remove(pill.from, pill.to);
+        expect(draft.read()).toBe('see  here');
+        expect(draft.files()).toEqual([]);
+
+        expect(draft.undo()).toBe(true);
+        expect(draft.read()).toBe('see {a1} here');
+        expect(imagesOf(draft.state).uploads[0]).toBe(a);
+
+        expect(draft.redo()).toBe(true);
+        expect(draft.read()).toBe('see  here');
+        expect(draft.files()).toEqual([]);
+
+        expect(draft.undo()).toBe(true);
+        expect(draft.read()).toBe('see {a1} here');
+        expect(draft.undo()).toBe(false);
+    });
+
+    test('a picture named twice goes only with its last pill', () => {
+        const a = upload('a.png');
+        const b = upload('b.png');
+        const draft = new Draft('{a} and {b} and {a}', { a, b });
+
+        draft.remove(draft.at(0).from, draft.at(0).to);
+        expect(draft.read()).toBe(' and {b1} and {a2}');
+        expect(draft.files()).toEqual(['a.png', 'b.png']);
+
+        draft.remove(draft.at(1).from, draft.at(1).to);
+        expect(draft.read()).toBe(' and {b1} and ');
+        expect(draft.files()).toEqual(['b.png']);
+
+        draft.undo();
+        expect(draft.read()).toBe(' and {b1} and {a2}');
+        expect(draft.files()).toEqual(['a.png', 'b.png']);
+        draft.undo();
+        expect(draft.read()).toBe('{a1} and {b2} and {a1}');
+    });
+
+    test('a selection over several pills takes each picture it held the last mention of', () => {
+        const a = upload('a.png');
+        const b = upload('b.png');
+        const c = upload('c.png');
+        const draft = new Draft('{a} {b} {c} and {a}', { a, b, c });
+
+        draft.remove(0, draft.at(2).to);
+        expect(draft.read()).toBe(' and {a1}');
+        expect(draft.files()).toEqual(['a.png']);
+
+        draft.undo();
+        expect(draft.read()).toBe('{a1} {b2} {c3} and {a1}');
+        expect(draft.files()).toEqual(['a.png', 'b.png', 'c.png']);
+    });
+
+    test('typing over a selection with a pill in it takes the picture in the same step', () => {
+        const a = upload('a.png');
+        const draft = new Draft('see {a} here', { a });
+
+        draft.apply({ changes: { from: 0, to: draft.state.doc.length, insert: 'new' }, userEvent: 'input.type' });
+        expect(draft.read()).toBe('new');
+        expect(draft.files()).toEqual([]);
+        draft.undo();
+        expect(draft.read()).toBe('see {a1} here');
+        expect(draft.files()).toEqual(['a.png']);
+    });
+
+    test('a change inside the placeholder unmakes the pill and leaves the rest as text', () => {
+        const a = upload('a.png');
+        const draft = new Draft('see {a}', { a });
+
+        draft.remove(draft.at(0).from + 1, draft.at(0).from + 2);
+        expect(draft.read()).toBe('see [mage]');
+        expect(draft.files()).toEqual([]);
+    });
+});
+
+describe('an undo after the text changed from outside', () => {
+    test('still finds the place of the pill it brings back', () => {
+        const a = upload('a.png');
+        const draft = new Draft('one {a} two', { a });
+        const pill = draft.at(0);
+
+        draft.remove(pill.from, pill.to);
+        // A pick from a menu or an offered text reaches the editor outside its history.
+        draft.apply({
+            changes: { from: 0, insert: 'A much longer opening line. ' },
+            annotations: [externalChange.of(true), Transaction.addToHistory.of(false)]
+        });
+        draft.apply({
+            changes: { from: draft.state.doc.length, insert: ' and an ending' },
+            annotations: [externalChange.of(true), Transaction.addToHistory.of(false)]
+        });
+
+        expect(draft.undo()).toBe(true);
+        expect(draft.read()).toBe('A much longer opening line. one {a1} two and an ending');
+        expect(draft.files()).toEqual(['a.png']);
+    });
+
+    test('two pills taken out in two steps each come back in their own', () => {
+        const a = upload('a.png');
+        const b = upload('b.png');
+        const draft = new Draft('{a}{b}', { a, b });
+
+        draft.remove(draft.at(1).from, draft.at(1).to);
+        draft.apply({ selection: { anchor: 0 } });
+        draft.remove(draft.at(0).from, draft.at(0).to);
+        expect(draft.read()).toBe('');
+
+        draft.undo();
+        expect(draft.read()).toBe('{a1}');
+        draft.undo();
+        expect(draft.read()).toBe('{a1}{b2}');
+    });
+});
+
+describe('a picture nothing names', () => {
+    const edits: Array<{ name: string; run(draft: Draft): void }> = [
+        { name: 'typing', run: (draft) => void draft.type(0, 'Look, ') },
+        { name: 'deleting all the text', run: (draft) => void draft.remove(0, draft.state.doc.length) },
+        { name: 'deleting the pill of another picture', run: (draft) => void draft.remove(draft.at(0).from, draft.at(0).to) },
+        { name: 'typing the placeholder by hand', run: (draft) => void draft.type(0, `${IMAGE_PLACEHOLDER} `) },
+        {
+            name: 'an undo and a redo',
+            run: (draft) => {
+                draft.type(0, 'x');
+                draft.undo();
+                draft.redo();
+            }
+        }
+    ];
+
+    for (const edit of edits) {
+        test(`stays through ${edit.name}`, () => {
+            const a = upload('a.png');
+            const loose = upload('loose.png');
+            const pdf = upload('spec.pdf', 'application/pdf');
+            const draft = new Draft('see {a} here', { a }, [loose, pdf]);
+
+            edit.run(draft);
+            expect(draft.files()).toContain('loose.png');
+            expect(draft.files()).toContain('spec.pdf');
+        });
+    }
+
+    test('typed text that reads like the placeholder is never a pill', () => {
+        const a = upload('a.png');
+        const draft = new Draft('', {}, [a]);
+        draft.type(0, `see ${IMAGE_PLACEHOLDER}`);
+        expect(pillsOf(draft.state)).toEqual([]);
+        expect(toWire({ text: draft.state.doc.toString(), attachments: [a], imageRefs: imagesOf(draft.state).refs })).toEqual({
+            text: 'see [image]',
+            attachments: [a]
+        });
+    });
+});
+
+describe('numbers', () => {
+    test('a pill put in before the others renumbers them without a change to their text', () => {
+        const a = upload('a.png');
+        const b = upload('b.png');
+        const c = upload('c.png');
+        const draft = new Draft('compare {a} with {b}', { a, b });
+        const before = draft.state.doc.toString();
+        draft.uploads.c = c;
+
+        draft.apply({
+            changes: { from: 0, insert: `${IMAGE_PLACEHOLDER} ` },
+            effects: addImages.of({ uploads: [c], refs: [{ from: 0, to: IMAGE_PLACEHOLDER.length, key: uploadKey(c) }] }),
+            userEvent: 'input.paste'
+        });
+
+        expect(draft.read()).toBe('{c1} compare {a2} with {b3}');
+        expect(draft.state.doc.toString().slice(IMAGE_PLACEHOLDER.length + 1)).toBe(before);
+
+        draft.undo();
+        expect(draft.read()).toBe('compare {a1} with {b2}');
+        // The picture came with the pill, so it leaves with it.
+        expect(draft.files()).toEqual(['a.png', 'b.png']);
+        draft.redo();
+        expect(draft.read()).toBe('{c1} compare {a2} with {b3}');
+        expect(draft.files()).toEqual(['a.png', 'b.png', 'c.png']);
+    });
+
+    test('ranges move with text typed before, between and after them', () => {
+        const a = upload('a.png');
+        const b = upload('b.png');
+        const draft = new Draft('{a}{b}', { a, b });
+
+        draft.type(0, 'x').type(draft.at(0).to, 'y').type(draft.state.doc.length, 'z');
+        expect(draft.read()).toBe('x{a1}y{b2}z');
+    });
+});
+
+describe('the bin an undo reads from', () => {
+    test('holds no more than a draft may, and a range whose upload it let go of comes back as text', () => {
+        const first = upload('first.png');
+        const draft = new Draft('{first} ', { first });
+        draft.remove(0, IMAGE_PLACEHOLDER.length);
+
+        for (let i = 0; i < CHAT_ATTACHMENTS_MAX_COUNT; i++) {
+            const more = upload(`more-${i}.png`);
+            const at = draft.state.doc.length;
+
+            draft.apply({
+                changes: { from: at, insert: IMAGE_PLACEHOLDER },
+                effects: addImages.of({ uploads: [more], refs: [{ from: at, to: at + IMAGE_PLACEHOLDER.length, key: uploadKey(more) }] }),
+                annotations: Transaction.addToHistory.of(false)
+            });
+
+            draft.apply({ changes: { from: at, to: at + IMAGE_PLACEHOLDER.length }, annotations: Transaction.addToHistory.of(false) });
+        }
+
+        expect(imagesOf(draft.state).bin.length).toBe(CHAT_ATTACHMENTS_MAX_COUNT);
+        expect(imagesOf(draft.state).bin).not.toContain(first);
+
+        draft.undo();
+        expect(draft.state.doc.toString()).toBe('[image] ');
+        expect(pillsOf(draft.state)).toEqual([]);
+        expect(draft.files()).toEqual([]);
+    });
+
+    test('is emptied when the draft is replaced from outside', () => {
+        const a = upload('a.png');
+        const draft = new Draft('{a}', { a });
+        draft.remove(0, IMAGE_PLACEHOLDER.length);
+        expect(imagesOf(draft.state).bin).toEqual([a]);
+
+        draft.apply({ effects: setImages.of({ uploads: [], refs: [], fresh: true }), annotations: externalChange.of(true) });
+        expect(imagesOf(draft.state).bin).toEqual([]);
+    });
+});
+
+describe('a change from outside the editor', () => {
+    test('never takes a picture with the pill it replaces', () => {
+        const a = upload('a.png');
+        const draft = new Draft('see {a}', { a });
+
+        draft.apply({
+            changes: { from: 0, to: draft.state.doc.length, insert: 'A recalled prompt with [Image #1]' },
+            annotations: [externalChange.of(true), Transaction.addToHistory.of(false)]
+        });
+
+        expect(draft.read()).toBe('A recalled prompt with [Image #1]');
+        expect(draft.files()).toEqual(['a.png']);
+    });
+
+    test('keeps the ranges around text put in beside them', () => {
+        const a = upload('a.png');
+        const draft = new Draft('see {a}', { a });
+        const end = draft.state.doc.length;
+
+        draft.apply({
+            changes: { from: end, insert: '\n\nAn offer with [Image #1]' },
+            annotations: [externalChange.of(true), Transaction.addToHistory.of(false)]
+        });
+        expect(draft.read()).toBe('see {a1}\n\nAn offer with [Image #1]');
+    });
+
+    test('sets files without touching the ranges, and drops the ranges of a file it took', () => {
+        const a = upload('a.png');
+        const b = upload('b.png');
+        const draft = new Draft('{a} {b}', { a, b });
+        const refs = imagesOf(draft.state).refs;
+        const more = upload('more.png');
+
+        draft.apply({ effects: setImages.of({ uploads: [a, b, more], refs: null, fresh: false }), annotations: externalChange.of(true) });
+        expect(imagesOf(draft.state).refs).toBe(refs);
+        expect(draft.files()).toEqual(['a.png', 'b.png', 'more.png']);
+
+        draft.apply({ effects: setImages.of({ uploads: [b, more], refs: null, fresh: true }), annotations: externalChange.of(true) });
+        expect(draft.read()).toBe('[image] {b1}');
+    });
+
+    test('sets ranges the draft made itself, and only the ones that stand', () => {
+        const a = upload('a.png');
+        const draft = new Draft('[image] and [image]', {}, [a]);
+        const given: ImageRef[] = [
+            { from: 0, to: 7, key: uploadKey(a) },
+            { from: 12, to: 19, key: 'no-such-upload' }
+        ];
+
+        draft.apply({ effects: setImages.of({ uploads: [a], refs: given, fresh: true }), annotations: externalChange.of(true) });
+        expect(imagesOf(draft.state).refs).toEqual([given[0]!]);
+    });
+});
+
+describe('a selection never ends inside a pill', () => {
+    const a = upload('a.png');
+
+    test('a caret set inside one steps to its end', () => {
+        const draft = new Draft('see {a} here', { a });
+        draft.apply({ selection: { anchor: draft.at(0).from + 3 } });
+        expect(draft.state.selection.main.head).toBe(draft.at(0).to);
+    });
+
+    test('half a pill selected is the whole pill, in either direction', () => {
+        const draft = new Draft('see {a} here', { a });
+        const pill = draft.at(0);
+
+        draft.apply({ selection: EditorSelection.range(1, pill.from + 2) });
+        expect([draft.state.selection.main.anchor, draft.state.selection.main.head]).toEqual([1, pill.to]);
+
+        draft.apply({ selection: EditorSelection.range(draft.state.doc.length, pill.from + 2) });
+        expect([draft.state.selection.main.anchor, draft.state.selection.main.head]).toEqual([draft.state.doc.length, pill.from]);
+    });
+
+    test('a caret beside a pill stays where it is', () => {
+        const draft = new Draft('see {a} here', { a });
+        draft.apply({ selection: { anchor: draft.at(0).from } });
+        expect(draft.state.selection.main.head).toBe(draft.at(0).from);
+    });
+});
+
+describe('a pill dragged to another place', () => {
+    test('is still a pill of the same picture, and an undo puts it back', () => {
+        const a = upload('a.png');
+        const b = upload('b.png');
+        const draft = new Draft('{a} before {b} after', { a, b });
+        const pill = draft.at(0);
+        const end = draft.state.doc.length;
+
+        draft.apply({
+            changes: [
+                { from: pill.from, to: pill.to },
+                { from: end, insert: ` ${IMAGE_PLACEHOLDER}` }
+            ],
+            userEvent: 'move.drop'
+        });
+
+        expect(draft.read()).toBe(' before {b1} after {a2}');
+        expect(draft.files()).toEqual(['a.png', 'b.png']);
+
+        draft.undo();
+        expect(draft.read()).toBe('{a1} before {b2} after');
+        draft.redo();
+        expect(draft.read()).toBe(' before {b1} after {a2}');
+    });
+});
+
+describe('a pill in code or a quote', () => {
+    test('keeps its picture and its number, and is not drawn as a pill', () => {
+        const a = upload('a.png');
+        const b = upload('b.png');
+        const draft = new Draft('> {a}\n\nsee {b}', { a, b });
+
+        expect(pillsOf(draft.state).map((pill) => [pill.n, pill.pill])).toEqual([
+            [1, false],
+            [2, true]
+        ]);
+    });
+});
+
+describe('a change by key', () => {
+    test('takes a picture out with every range that names it, as one step', () => {
+        const a = upload('a.png');
+        const b = upload('b.png');
+        const draft = new Draft('{a} and {b} and {a}', { a, b });
+        const [first, , last] = imagesOf(draft.state).refs;
+
+        draft.apply({
+            changes: [
+                { from: first!.from, to: first!.to },
+                { from: last!.from, to: last!.to }
+            ],
+            effects: changeImages.of({ restore: [], revive: [], remove: [uploadKey(a)] }),
+            userEvent: 'delete.attachment'
+        });
+
+        expect(draft.read()).toBe(' and {b1} and ');
+        expect(draft.files()).toEqual(['b.png']);
+
+        draft.undo();
+        expect(draft.read()).toBe('{a1} and {b2} and {a1}');
+        expect(draft.files()).toEqual(['a.png', 'b.png']);
+        expect(imagesOf(draft.state).uploads[0]).toBe(a);
+    });
+
+    test('takes a file that is no picture out and an undo puts it back in its place', () => {
+        const a = upload('a.png');
+        const pdf = upload('spec.pdf', 'application/pdf');
+        const draft = new Draft('see nothing', {}, [pdf, a]);
+
+        draft.apply({ effects: changeImages.of({ restore: [], revive: [], remove: [uploadKey(pdf)] }), userEvent: 'delete.attachment' });
+        expect(draft.files()).toEqual(['a.png']);
+        draft.undo();
+        expect(draft.files()).toEqual(['spec.pdf', 'a.png']);
+    });
+});
+
+describe('a place held for files still being read', () => {
+    const held = (draft: Draft) => imagesOf(draft.state).pending.map((entry) => [entry.id, entry.from, entry.to]);
+    const quiet = Transaction.addToHistory.of(false);
+
+    test('moves with the text, is no text and no step of the history', () => {
+        const draft = new Draft('one two', {});
+        draft.apply({ effects: reserveImport.of({ id: 'r1', from: 4, to: 4 }), annotations: quiet });
+        draft.type(0, 'zero ');
+
+        expect(held(draft)).toEqual([['r1', 9, 9]]);
+        expect(draft.state.doc.toString()).toBe('zero one two');
+
+        draft.undo();
+        expect(draft.state.doc.toString()).toBe('one two');
+        expect(held(draft)).toEqual([['r1', 4, 4]]);
+    });
+
+    test('stays before what is typed at it', () => {
+        const draft = new Draft('one two', {});
+        draft.apply({ effects: reserveImport.of({ id: 'r1', from: 4, to: 4 }), annotations: quiet });
+        draft.type(4, 'and ');
+        expect(held(draft)).toEqual([['r1', 4, 4]]);
+    });
+
+    test('goes when the text around it is deleted', () => {
+        const draft = new Draft('one two three', {});
+        draft.apply({ effects: reserveImport.of({ id: 'r1', from: 5, to: 5 }), annotations: quiet });
+        draft.remove(2, 9);
+        expect(held(draft)).toEqual([]);
+    });
+
+    test('goes when the draft is replaced, and when it is let go of', () => {
+        const draft = new Draft('one', {});
+        draft.apply({ effects: [reserveImport.of({ id: 'r1', from: 3, to: 3 }), reserveImport.of({ id: 'r2', from: 0, to: 0 })], annotations: quiet });
+        draft.apply({ effects: releaseImport.of('r1'), annotations: quiet });
+        expect(held(draft)).toEqual([['r2', 0, 0]]);
+
+        draft.apply({ effects: setImages.of({ uploads: [], refs: null, fresh: true }), annotations: [externalChange.of(true), quiet] });
+        expect(held(draft)).toEqual([]);
+    });
+});

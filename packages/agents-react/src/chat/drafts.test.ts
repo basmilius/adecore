@@ -1,6 +1,7 @@
-import { describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, test } from 'bun:test';
 import { CHAT_ATTACHMENTS_MAX_COUNT } from '@adecore/agent-contracts';
 import { EMPTY_DRAFT, joinDraftText, offerDraft, readDraft, takeBackIntoDraft, takeDraftOffers, writeDraft } from './drafts';
+import { fromWire, IMAGE_PLACEHOLDER, toWire, uploadKey, type ImageRef } from './image-refs';
 
 describe('text offered to a chat prompt', () => {
     test('goes under what was typed, never over it', () => {
@@ -87,4 +88,134 @@ test('the views and nodes picked with # survive a write and a read', () => {
     writeDraft('chat-references', { ...EMPTY_DRAFT, text: 'Draw a sun in #Sketch', references: ['view-sketch'] });
     expect(readDraft('chat-references').references).toEqual(['view-sketch']);
     writeDraft('chat-references', EMPTY_DRAFT);
+});
+
+describe('pictures named in the text', () => {
+    const picture = (name: string) => ({ name, mime: 'image/png', data: 'aGVsbG8=' });
+
+    /* A draft whose text names each of `files` once, in order, with `between` after each. */
+    const naming = (files: ReturnType<typeof picture>[], between = ' ') => {
+        const imageRefs: ImageRef[] = [];
+        let text = '';
+
+        for (const file of files) {
+            imageRefs.push({ from: text.length, to: text.length + IMAGE_PLACEHOLDER.length, key: uploadKey(file) });
+            text += `${IMAGE_PLACEHOLDER}${between}`;
+        }
+
+        return { ...EMPTY_DRAFT, text: text.trimEnd(), attachments: files, imageRefs };
+    };
+
+    /* Browser storage for the length of a test; `quota` is the longest value it takes. */
+    const withStorage = (quota = Infinity): Map<string, string> => {
+        const items = new Map<string, string>();
+        const own = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+
+        Object.defineProperty(globalThis, 'localStorage', {
+            configurable: true,
+            value: {
+                getItem: (key: string) => items.get(key) ?? null,
+                setItem: (key: string, value: string) => {
+                    if (value.length > quota) {
+                        throw new Error('QuotaExceededError');
+                    }
+
+                    items.set(key, value);
+                }
+            }
+        });
+
+        restore.push(() => {
+            if (own === undefined) {
+                Reflect.deleteProperty(globalThis, 'localStorage');
+            } else {
+                Object.defineProperty(globalThis, 'localStorage', own);
+            }
+        });
+
+        return items;
+    };
+
+    const restore: Array<() => void> = [];
+
+    afterEach(() => {
+        writeDraft('chat-images', EMPTY_DRAFT);
+
+        for (const undo of restore.splice(0)) {
+            undo();
+        }
+    });
+
+    test('a stored draft keeps its pills on the uploads it reads back, and no key', () => {
+        const items = withStorage();
+        const a = picture('a.png');
+        const b = picture('a.png');
+        const draft = naming([b, a]);
+        writeDraft('chat-images', { ...draft, attachments: [a, b] });
+
+        const stored = [...items.values()].join();
+        expect(stored).not.toContain(uploadKey(a));
+        expect(stored).not.toContain(uploadKey(b));
+
+        const read = readDraft('chat-images');
+        expect(read.attachments).not.toBe(draft.attachments);
+        expect(read.imageRefs?.map((ref) => ref.key)).toEqual([uploadKey(read.attachments[1]!), uploadKey(read.attachments[0]!)]);
+        expect(toWire(read).text).toBe('[Image #1] [Image #2]');
+        expect(toWire(read).attachments).toEqual([b, a]);
+    });
+
+    test('a draft stored without its files keeps the labels a person can read, never a key or a range', () => {
+        const a = picture('a.png');
+        const b = picture('b.png');
+        const draft = naming([b, a]);
+        // Room for the text, not for the files.
+        const items = withStorage(JSON.stringify({ 'chat-images': { ...draft, attachments: [] } }).length + 40);
+        writeDraft('chat-images', { ...draft, attachments: [a, b] });
+
+        const stored = [...items.values()].join();
+        expect(stored).toContain('[Image #1] [Image #2]');
+        expect(stored).not.toContain(IMAGE_PLACEHOLDER);
+        expect(stored).not.toContain('imageRefs');
+        expect(readDraft('chat-images')).toMatchObject({ text: '[Image #1] [Image #2]', attachments: [] });
+        expect(readDraft('chat-images').imageRefs).toBeUndefined();
+    });
+
+    test('text offered to a chat without a composer goes under the text and leaves its pills standing', () => {
+        withStorage();
+        const a = picture('a.png');
+        writeDraft('chat-images', naming([a]));
+        offerDraft('chat-images', 'Compare with [Image #1]');
+
+        const read = readDraft('chat-images');
+        expect(read.text).toBe('[image]\n\nCompare with [Image #1]');
+        expect(read.imageRefs).toEqual([{ from: 0, to: 7, key: uploadKey(read.attachments[0]!) }]);
+    });
+
+    test('two messages that each name an "image 1" read 1 and 2 once joined', () => {
+        const first = picture('first.png');
+        const second = picture('second.png');
+        const current = { ...naming([second]), text: 'and [image]', imageRefs: [{ from: 4, to: 11, key: uploadKey(second) }] };
+        const taken = fromWire('see [Image #1]\n', [first]);
+        const merged = takeBackIntoDraft(current, { ...EMPTY_DRAFT, ...taken, attachments: [first] }).draft;
+
+        expect(merged.text).toBe('see [image]\n\nand [image]');
+        expect(merged.imageRefs?.map((ref) => ref.key)).toEqual([uploadKey(first), uploadKey(second)]);
+        expect(toWire(merged)).toEqual({ text: 'see [Image #1]\n\nand [Image #2]', attachments: [first, second] });
+    });
+
+    test('a message taken into an empty composer keeps its pills where they were', () => {
+        const a = picture('a.png');
+        const taken = fromWire('see [Image #1]', [a]);
+        expect(takeBackIntoDraft({ ...EMPTY_DRAFT, text: '  ' }, { ...EMPTY_DRAFT, ...taken, attachments: [a] }).draft.imageRefs).toEqual(taken.imageRefs);
+    });
+
+    test('a pill whose file did not fit is left as the text it covers', () => {
+        const held = Array.from({ length: CHAT_ATTACHMENTS_MAX_COUNT }, (_, i) => picture(`held-${i}.png`));
+        const over = picture('over.png');
+        const merged = takeBackIntoDraft({ ...EMPTY_DRAFT, attachments: held }, naming([over]));
+
+        expect(merged.rejected.map((entry) => entry.name)).toEqual(['over.png']);
+        expect(merged.draft.imageRefs).toBeUndefined();
+        expect(toWire(merged.draft).text).toBe('[image]');
+    });
 });

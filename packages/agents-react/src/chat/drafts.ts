@@ -2,6 +2,7 @@ import type { ChatAttachmentUpload } from '@adecore/agent-contracts';
 import { persistedJson } from '../persisted-json';
 import { chatStorageKey, chatStorageLegacyKeys, createChatStore } from '../storage';
 import { checkAttachmentLimits, uploadBytes } from './attachments';
+import { restoredImageRefs, shiftImageRefs, storedImageRefs, toWire, validImageRefs, type ImageRef, type StoredImageRef } from './image-refs';
 
 const storageKey = (): string => chatStorageKey('drafts');
 
@@ -20,6 +21,12 @@ export interface ChatDraft {
     references: string[];
     /* The name each pick was spelled with in the text, by id, so a chip outlives a rename; a pick without one takes the name it has now. */
     referenceNames?: Record<string, string>;
+    /*
+     * Where the text names an attached picture: ranges over `IMAGE_PLACEHOLDER`, each with the key of its
+     * upload (`uploadKey`). They belong to this text and these uploads, so whatever writes another text
+     * leaves them out; none means every picture is loose. They never leave the composer (`toWire`).
+     */
+    imageRefs?: ImageRef[];
 }
 
 export const EMPTY_DRAFT: ChatDraft = { text: '', mentions: [], skills: [], chats: [], attachments: [], quote: '', quoteSource: null, references: [] };
@@ -35,6 +42,8 @@ type DraftRecord = {
     quoteSource?: string;
     references?: string[];
     referenceNames?: Record<string, string>;
+    // Only beside the files they point into; a record without files holds the wire's labels in its text.
+    imageRefs?: StoredImageRef[];
 };
 
 const storage = persistedJson<Record<string, DraftRecord>>(
@@ -71,19 +80,25 @@ function trackDraft(chatId: string, held: boolean): void {
 export function readDraft(chatId: string): ChatDraft {
     const record = storage.read()[chatId];
 
-    return record
-        ? {
-              text: record.text,
-              mentions: record.mentions ?? [],
-              skills: record.skills ?? [],
-              chats: record.chats ?? [],
-              attachments: record.attachments ?? [],
-              quote: record.quote ?? '',
-              quoteSource: record.quoteSource ?? null,
-              references: record.references ?? [],
-              ...(record.referenceNames === undefined ? {} : { referenceNames: record.referenceNames })
-          }
-        : EMPTY_DRAFT;
+    if (!record) {
+        return EMPTY_DRAFT;
+    }
+
+    const attachments = record.attachments ?? [];
+    const imageRefs = restoredImageRefs(record.text, record.imageRefs, attachments);
+
+    return {
+        text: record.text,
+        mentions: record.mentions ?? [],
+        skills: record.skills ?? [],
+        chats: record.chats ?? [],
+        attachments,
+        quote: record.quote ?? '',
+        quoteSource: record.quoteSource ?? null,
+        references: record.references ?? [],
+        ...(record.referenceNames === undefined ? {} : { referenceNames: record.referenceNames }),
+        ...(imageRefs.length === 0 ? {} : { imageRefs })
+    };
 }
 
 export function writeDraft(chatId: string, draft: ChatDraft): void {
@@ -109,12 +124,16 @@ export function writeDraft(chatId: string, draft: ChatDraft): void {
 }
 
 function recordOf(draft: ChatDraft, withFiles: boolean): DraftRecord {
+    const imageRefs = withFiles ? storedImageRefs(draft) : [];
+
     return {
-        text: draft.text,
+        // Without its files a pill has nothing to point at, so the text keeps the label a person can read.
+        text: withFiles ? draft.text : toWire(draft).text,
         mentions: draft.mentions,
         skills: draft.skills,
         chats: draft.chats,
         ...(withFiles ? { attachments: draft.attachments } : {}),
+        ...(imageRefs.length === 0 ? {} : { imageRefs }),
         quote: draft.quote,
         ...(draft.quoteSource === null ? {} : { quoteSource: draft.quoteSource }),
         references: draft.references,
@@ -138,7 +157,10 @@ function union(first: readonly string[], second: readonly string[]): string[] {
 /*
  * A queued message taken back to edit goes above what was typed since. Its files join the draft's as
  * far as the limits let them, and the rest come back rejected, the way a dropped file would. A quote
- * it was sent with is part of its text; the draft keeps the one it holds.
+ * it was sent with is part of its text; the draft keeps the one it holds. Both sides keep the pictures
+ * their text names: the ranges of what was typed move down with it, and since a number is only the
+ * place of a first mention, two messages that each name an "image 1" read 1 and 2 once joined. A
+ * range on a file that did not fit is left as the text it covers.
  */
 export function takeBackIntoDraft(
     current: ChatDraft,
@@ -150,17 +172,28 @@ export function takeBackIntoDraft(
         current.attachments.reduce((bytes, upload) => bytes + uploadBytes(upload), 0)
     );
 
+    const alone = current.text.trim() === '';
+    const text = alone ? taken.text : joinDraftText(taken.text, current.text);
+    const attachments = [...checked.accepted.map((entry) => entry.upload), ...current.attachments];
+
+    const imageRefs = validImageRefs(
+        text,
+        [...(taken.imageRefs ?? []), ...(alone ? [] : shiftImageRefs(current.imageRefs ?? [], text.length - current.text.length))],
+        attachments
+    );
+
     return {
         draft: {
-            text: current.text.trim() === '' ? taken.text : joinDraftText(taken.text, current.text),
+            text,
             mentions: union(taken.mentions, current.mentions),
             skills: union(taken.skills, current.skills),
             chats: union(taken.chats, current.chats),
-            attachments: [...checked.accepted.map((entry) => entry.upload), ...current.attachments],
+            attachments,
             quote: current.quote,
             quoteSource: current.quoteSource,
             references: union(taken.references, current.references),
-            ...namesOf(current)
+            ...namesOf(current),
+            ...(imageRefs.length === 0 ? {} : { imageRefs })
         },
         rejected: checked.rejected
     };
@@ -195,5 +228,6 @@ export function offerDraft(chatId: string, text: string): void {
     }
 
     const current = readDraft(chatId);
+    // Appended, so the ranges of what was there still stand; a label in the offered text names nothing here.
     writeDraft(chatId, { ...current, text: joinDraftText(current.text, text) });
 }
