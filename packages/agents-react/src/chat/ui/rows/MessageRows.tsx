@@ -11,9 +11,9 @@ import type {
     ChatUserItem,
     ModelSelection
 } from '@adecore/agent-contracts';
-import { WAITING_NOTE_PREFIX } from '@adecore/agent-contracts';
+import { imageTokenRanges, numberedImages, WAITING_NOTE_PREFIX } from '@adecore/agent-contracts';
 import { Button, Icon, IconButton, MiddleTruncate, Tooltip, useTickingText } from '@adecore/ui';
-import { formatAgo, formatElapsedShort, formatMoment, formatTokens } from '@adecore/ui/format';
+import { formatAgo, formatElapsedShort, formatMoment, formatNumber, formatTokens } from '@adecore/ui/format';
 import clsx from 'clsx';
 import {
     ArrowUpRight,
@@ -60,6 +60,7 @@ import { REFERENCE_TONE, TOKEN_IN_MESSAGE } from '../chips';
 import { FadingWords } from '../FadingWords';
 import { useOpenForFind } from '../find-reveal';
 import { ROW_GUTTER } from '../icons';
+import { ImageChip } from '../ImageChip';
 import { ImageGroup, ImageThumb } from '../ImageView';
 import { UiReply } from '../intelligent-ui/UiReply';
 import { Markdown, MessageMarkdown, ReplyMarkdown } from '../Markdown';
@@ -163,15 +164,109 @@ function AttachmentLink({ chatId, attachment }: { chatId: string; attachment: Ch
     );
 }
 
-function AttachmentThumb({ chatId, attachment }: { chatId: string; attachment: ChatAttachment }) {
+function useAttachmentThumb(chatId: string, attachment: ChatAttachment) {
     const { id } = useChatScope();
     const source = useHostAttachmentUrl(id, chatId, attachment.id);
     const menu = useAttachmentMenu(chatId, attachment);
+    const thumb = <ImageThumb source={source} alt={attachment.name} className="max-h-32 max-w-48 object-cover" menu={menu} />;
 
-    return <ImageThumb source={source} alt={attachment.name} className="max-h-32 max-w-48 object-cover" menu={menu} />;
+    return { thumb, url: source.url };
 }
 
-export function UserRow({ chatId, item }: { chatId: string; item: ChatUserItem }) {
+function AttachmentThumb({ chatId, attachment }: { chatId: string; attachment: ChatAttachment }) {
+    return useAttachmentThumb(chatId, attachment).thumb;
+}
+
+interface UserRowProps {
+    chatId: string;
+    item: ChatUserItem;
+}
+
+interface Picture {
+    id: string;
+    thumb: ReactNode;
+    pill: ReactNode;
+}
+
+/*
+ * One component per picture gives the strip and every occurrence in the text one host hook,
+ * even when a URL arrives late. Each passes the pair on until the message has all of them.
+ */
+function MessagePicture({
+    chatId,
+    item,
+    images,
+    pictures,
+    counts
+}: UserRowProps & {
+    images: ChatAttachment[];
+    pictures: Picture[];
+    counts: number[];
+}) {
+    const { t } = useTranslation('agent-chat');
+    const attachment = images[pictures.length]!;
+    const n = pictures.length + 1;
+    const count = counts[n - 1]!;
+    const { thumb, url } = useAttachmentThumb(chatId, attachment);
+    const strip = useRef<HTMLDivElement>(null);
+    const [hovered, setHovered] = useState(false);
+    const [focused, setFocused] = useState(false);
+    const lit = hovered || focused;
+    const highlight = {
+        onMouseEnter: () => setHovered(true),
+        onMouseLeave: () => setHovered(false),
+        onFocus: () => setFocused(true),
+        onBlur: () => setFocused(false)
+    };
+    // Use the group's own button so the arrows walk the strip once, even for repeated pills.
+    const open = () => strip.current?.querySelector('button')?.click();
+    const picture: Picture = {
+        id: attachment.id,
+        thumb: (
+            <div
+                key={attachment.id}
+                ref={strip}
+                {...highlight}
+                data-image-number={n}
+                data-lit={lit ? '' : undefined}
+                className={clsx('relative self-start rounded-lg', lit && 'outline-2 outline-accent-on-surface')}
+            >
+                {thumb}
+                <span className="pointer-events-none absolute bottom-1 left-1 rounded bg-surface-raised/90 px-1 text-xs font-medium text-text tabular-nums select-none">
+                    {formatNumber(n)}
+                </span>
+                {count > 1 && (
+                    <span className="pointer-events-none absolute right-1 bottom-1 rounded bg-accent px-1 text-xs font-medium text-accent-text tabular-nums select-none">
+                        {t('attachments.image.times', { count })}
+                    </span>
+                )}
+            </div>
+        ),
+        pill: <ImageChip {...highlight} n={n} url={url} name={attachment.name} place="message" lit={lit} onOpen={url === null ? undefined : open} />
+    };
+    const ready = [...pictures, picture];
+
+    return n === images.length ? (
+        <UserMessage chatId={chatId} item={item} pictures={ready} />
+    ) : (
+        <MessagePicture chatId={chatId} item={item} images={images} counts={counts} pictures={ready} />
+    );
+}
+
+export function UserRow({ chatId, item }: UserRowProps) {
+    const images = numberedImages(item.attachments ?? []);
+    const ranges = imageTokenRanges(item.text, images.length);
+
+    if (ranges.length === 0) {
+        return <UserMessage chatId={chatId} item={item} />;
+    }
+
+    const counts = images.map((_, index) => ranges.filter(({ n }) => n === index + 1).length);
+
+    return <MessagePicture chatId={chatId} item={item} images={images} counts={counts} pictures={[]} />;
+}
+
+function UserMessage({ chatId, item, pictures }: UserRowProps & { pictures?: Picture[] }) {
     const { t } = useTranslation('agent-chat');
     const [open, setOpen] = useState(false);
     const long = item.text.split('\n').length > USER_FOLD_LINES || item.text.length > USER_FOLD_CHARS;
@@ -203,12 +298,14 @@ export function UserRow({ chatId, item }: { chatId: string; item: ChatUserItem }
                 {attachments.length > 0 && (
                     <div className="mb-1.5 flex max-w-[80%] flex-wrap justify-end gap-1.5">
                         <ImageGroup>
-                            {attachments.map((attachment) =>
-                                isImageAttachment(attachment.mime) ? (
-                                    <AttachmentThumb key={attachment.id} chatId={chatId} attachment={attachment} />
-                                ) : (
-                                    <AttachmentLink key={attachment.id} chatId={chatId} attachment={attachment} />
-                                )
+                            {attachments.map(
+                                (attachment) =>
+                                    pictures?.find((picture) => picture.id === attachment.id)?.thumb ??
+                                    (isImageAttachment(attachment.mime) ? (
+                                        <AttachmentThumb key={attachment.id} chatId={chatId} attachment={attachment} />
+                                    ) : (
+                                        <AttachmentLink key={attachment.id} chatId={chatId} attachment={attachment} />
+                                    ))
                             )}
                         </ImageGroup>
                     </div>
@@ -245,11 +342,17 @@ export function UserRow({ chatId, item }: { chatId: string; item: ChatUserItem }
                                     </Tooltip>
                                     {missing && <div className="mb-2 text-xs text-text-faint">{t('rows.user.quoteGone')}</div>}
                                     {quoted.rest !== '' && (
-                                        <MessageMarkdown text={quoted.rest} mentions={item.mentions} skills={item.skills} references={references} />
+                                        <MessageMarkdown
+                                            text={quoted.rest}
+                                            mentions={item.mentions}
+                                            skills={item.skills}
+                                            references={references}
+                                            pictures={pictures}
+                                        />
                                     )}
                                 </>
                             ) : (
-                                <MessageMarkdown text={item.text} mentions={item.mentions} skills={item.skills} references={references} />
+                                <MessageMarkdown text={item.text} mentions={item.mentions} skills={item.skills} references={references} pictures={pictures} />
                             )}
                         </div>
                         {long && (
