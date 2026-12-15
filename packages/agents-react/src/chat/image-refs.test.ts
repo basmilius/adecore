@@ -234,27 +234,51 @@ describe('a pill in code or a quote', () => {
     const a = upload('a.png');
     const b = upload('b.png');
 
-    const cases: Array<{ name: string; template: string; pills: boolean[] }> = [
-        { name: 'in a sentence', template: 'see {a} and {b}', pills: [true, true] },
-        { name: 'in inline code', template: 'type `{a}` or see {b}', pills: [false, true] },
-        { name: 'in a fenced block', template: '```\n{a}\n```\n{b}', pills: [false, true] },
-        { name: 'on a quoted line', template: '> {a}\n{b}', pills: [false, true] }
+    const cases: Array<{ name: string; template: string; inSentence: boolean }> = [
+        { name: 'in a sentence', template: 'see {a} and {b}', inSentence: true },
+        { name: 'in inline code', template: 'type `{a}` or see {b}', inSentence: false },
+        { name: 'in a fenced block', template: '```\n{a}\n```\n{b}', inSentence: false },
+        { name: 'on a quoted line', template: '> {a}\n{b}', inSentence: false }
     ];
 
     for (const entry of cases) {
-        test(`${entry.name} is text, and the picture stays`, () => {
+        test(`${entry.name} ${entry.inSentence ? 'names its picture' : 'is text that names nothing, and the picture stays'}`, () => {
             const draft = draftOf(entry.template, { a, b });
             const pills = draftPills(draft.text, draft.imageRefs, draft.attachments);
             const wire = toWire(draft);
+            // A label the wire reads as text is no mention, so the picture it stands for counts after the one the sentence names.
+            const [first, second] = entry.inSentence ? [a, b] : [b, a];
 
-            expect(pills.map((pill) => pill.pill)).toEqual(entry.pills);
-            expect(pills.map((pill) => pill.n)).toEqual([1, 2]);
-            expect(wire.attachments).toEqual([a, b]);
-            expect(wire.text).toBe(entry.template.replace('{a}', '[Image #1]').replace('{b}', '[Image #2]'));
-            // What the draft drew as a pill is what comes back as one.
-            expect(fromWire(wire.text, wire.attachments).imageRefs.length).toBe(entry.pills.filter(Boolean).length);
+            expect(pills.map((pill) => pill.pill)).toEqual([entry.inSentence, true]);
+            expect(pills.map((pill) => pill.n)).toEqual(entry.inSentence ? [1, 2] : [2, 1]);
+            expect(wire.attachments).toEqual([first, second]);
+            expect(wire.text).toBe(
+                entry.template.replace('{a}', entry.inSentence ? '[Image #1]' : '[Image #2]').replace('{b}', entry.inSentence ? '[Image #2]' : '[Image #1]')
+            );
+            expect(imageMentions(draft.text, draft.imageRefs, draft.attachments).get(uploadKey(a))).toBe(entry.inSentence ? 1 : undefined);
+            expect(draftFiles(draft.text, draft.imageRefs, draft.attachments).map((file) => [file.upload.name, file.n, file.times])).toEqual([
+                [first.name, 1, 1],
+                [second.name, 2, entry.inSentence ? 1 : 0]
+            ]);
         });
     }
+
+    test('a quoted picture before a named one keeps its number and its place there and back and out again', () => {
+        const draft = draftOf('> {a}\nsee {b}', { a, b });
+        const wire = toWire(draft);
+
+        // The shared reader draws only the second label, so that one is the first picture of the message.
+        expect(wire).toEqual({ text: '> [Image #2]\nsee [Image #1]', attachments: [b, a] });
+
+        const back = fromWire(wire.text, wire.attachments);
+        expect(back.imageRefs.map((ref) => ref.key)).toEqual([uploadKey(b)]);
+        expect(toWire({ ...back, attachments: wire.attachments })).toEqual(wire);
+    });
+
+    test('a draft whose only pill stands in code sends its files in the order it holds them', () => {
+        const draft = draftOf('`{b}`', { a, b });
+        expect(toWire(draft)).toEqual({ text: '`[Image #2]`', attachments: [a, b] });
+    });
 });
 
 describe('a stored draft', () => {

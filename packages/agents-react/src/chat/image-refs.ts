@@ -38,6 +38,12 @@ export interface DraftPill extends ImageRef {
 interface NamedImages {
     /* The ranges that hold, in reading order. */
     refs: ImageRef[];
+    /*
+     * The ranges among them that name a picture: the ones outside code and quotes, where the wire's
+     * reader draws the label as a picture. A range in code or a quote keeps its file and is sent as
+     * the label, but it is text to everyone who reads the message, so it is no mention here either.
+     */
+    named: ImageRef[];
     uploads: Map<string, ChatAttachmentUpload>;
     /* The pictures in the order the label counts them: by first mention, then the ones the text never names. */
     images: ChatAttachmentUpload[];
@@ -86,12 +92,16 @@ export function validImageRefs(text: string, refs: readonly ImageRef[], attachme
 function namedImages(text: string, refs: readonly ImageRef[], attachments: readonly ChatAttachmentUpload[]): NamedImages {
     const valid = validImageRefs(text, refs, attachments);
     const uploads = new Map(attachments.map((upload) => [uploadKey(upload), upload]));
+    // Where a label stands decides whether it is a picture, not its number: every range as one label, read by the wire's own reader.
+    const probe = labeled(text, valid, () => 1);
+    const drawn = new Set(valid.length === 0 ? [] : imageTokenRanges(probe.text, 1).map((range) => range.from));
+    const named = valid.filter((_, index) => drawn.has(probe.starts[index]!));
     const images = mentionOrder(
-        valid.map((ref) => uploads.get(ref.key)!),
+        named.map((ref) => uploads.get(ref.key)!),
         numberedImages(attachments)
     );
 
-    return { refs: valid, uploads, images, numbers: new Map(images.map((upload, index) => [uploadKey(upload), index + 1])) };
+    return { refs: valid, named, uploads, images, numbers: new Map(images.map((upload, index) => [uploadKey(upload), index + 1])) };
 }
 
 /* The number of each picture of a draft, by its key: the place of its first mention, then the pictures the text never names. */
@@ -99,18 +109,18 @@ export function imageNumbers(text: string, refs: readonly ImageRef[], attachment
     return namedImages(text, refs, attachments).numbers;
 }
 
-/* How often the text names each picture, by its key; a picture it never names is absent. */
+/* How often the text names each picture, by its key; a picture it never names is absent. A range in code or a quote names none. */
 export function imageMentions(text: string, refs: readonly ImageRef[], attachments: readonly ChatAttachmentUpload[]): Map<string, number> {
     const counts = new Map<string, number>();
 
-    for (const ref of validImageRefs(text, refs, attachments)) {
+    for (const ref of namedImages(text, refs, attachments).named) {
         counts.set(ref.key, (counts.get(ref.key) ?? 0) + 1);
     }
 
     return counts;
 }
 
-function labeled(text: string, refs: readonly ImageRef[], numbers: ReadonlyMap<string, number>): { text: string; starts: number[] } {
+function labeled(text: string, refs: readonly ImageRef[], numberOf: (key: string) => number): { text: string; starts: number[] } {
     const starts: number[] = [];
     let out = '';
     let cursor = 0;
@@ -118,7 +128,7 @@ function labeled(text: string, refs: readonly ImageRef[], numbers: ReadonlyMap<s
     for (const ref of refs) {
         out += text.slice(cursor, ref.from);
         starts.push(out.length);
-        out += imageToken(numbers.get(ref.key)!);
+        out += imageToken(numberOf(ref.key));
         cursor = ref.to;
     }
 
@@ -127,7 +137,7 @@ function labeled(text: string, refs: readonly ImageRef[], numbers: ReadonlyMap<s
 
 /* The files in the order the wire takes them: the named pictures by first mention, then every other file as the draft holds it. */
 function wireOrder(named: NamedImages, attachments: readonly ChatAttachmentUpload[]): ChatAttachmentUpload[] {
-    const mentioned = named.images.slice(0, new Set(named.refs.map((ref) => ref.key)).size);
+    const mentioned = named.images.slice(0, new Set(named.named.map((ref) => ref.key)).size);
 
     return [...mentioned, ...attachments.filter((upload) => !mentioned.includes(upload))];
 }
@@ -135,8 +145,9 @@ function wireOrder(named: NamedImages, attachments: readonly ChatAttachmentUploa
 /*
  * The one way out of the composer: every range becomes the wire's label for its picture, and the
  * named pictures go first in the order of their first mention, so the N-th picture of the message is
- * the one `[Image #N]` names. A draft that names none leaves exactly as it is. No key or range is in
- * what this returns.
+ * the one `[Image #N]` names. Only a range outside code and quotes names one, as only there the label
+ * is read as a picture; that keeps the order the same when the message comes back in. A draft without
+ * a range leaves exactly as it is. No key or range is in what this returns.
  */
 export function toWire(draft: { text: string; attachments: readonly ChatAttachmentUpload[]; imageRefs?: readonly ImageRef[] }): {
     text: string;
@@ -148,7 +159,7 @@ export function toWire(draft: { text: string; attachments: readonly ChatAttachme
         return { text: draft.text, attachments: draft.attachments as ChatAttachmentUpload[] };
     }
 
-    return { text: labeled(draft.text, named.refs, named.numbers).text, attachments: wireOrder(named, draft.attachments) };
+    return { text: labeled(draft.text, named.refs, (key) => named.numbers.get(key)!).text, attachments: wireOrder(named, draft.attachments) };
 }
 
 /* The files of a draft in the order `toWire` hands them over, which is the order its strip shows them in. */
@@ -182,8 +193,9 @@ export function fromWire(text: string, attachments: readonly ChatAttachmentUploa
 
 /*
  * The ranges of a draft with what each draws: its picture, its number, and whether the label would be
- * a picture once sent. The wire's own reader decides that, on the text as it would leave, so the draft
- * never shows a pill the transcript would draw as text.
+ * a picture once sent. The wire's own reader decides that, so the draft never shows a pill the
+ * transcript would draw as text. A range that is none counts as no mention: its picture is numbered
+ * with the ones the text never names, which is the number its label is sent with.
  */
 export function draftPills(text: string, refs: readonly ImageRef[], attachments: readonly ChatAttachmentUpload[]): DraftPill[] {
     const named = namedImages(text, refs, attachments);
@@ -192,15 +204,7 @@ export function draftPills(text: string, refs: readonly ImageRef[], attachments:
         return [];
     }
 
-    const wire = labeled(text, named.refs, named.numbers);
-    const drawn = new Set(imageTokenRanges(wire.text, named.images.length).map((range) => range.from));
-
-    return named.refs.map((ref, index) => ({
-        ...ref,
-        upload: named.uploads.get(ref.key)!,
-        n: named.numbers.get(ref.key)!,
-        pill: drawn.has(wire.starts[index]!)
-    }));
+    return named.refs.map((ref) => ({ ...ref, upload: named.uploads.get(ref.key)!, n: named.numbers.get(ref.key)!, pill: named.named.includes(ref) }));
 }
 
 /* A file of a draft as its strip shows it. */
@@ -221,7 +225,7 @@ export function draftFiles(text: string, refs: readonly ImageRef[], attachments:
     return ordered.map((upload) => {
         const key = uploadKey(upload);
 
-        return { upload, key, n: named.numbers.get(key) ?? null, times: named.refs.filter((ref) => ref.key === key).length };
+        return { upload, key, n: named.numbers.get(key) ?? null, times: named.named.filter((ref) => ref.key === key).length };
     });
 }
 

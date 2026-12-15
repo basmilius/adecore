@@ -293,11 +293,20 @@ function nextImages(value: ImageDraftState, tr: Transaction): ImageDraftState {
 
     // A person's own edit that takes away the last mention of a picture takes the picture with it. A picture nothing named stays through any edit.
     if (!fromHistory && tr.annotation(externalChange) !== true && refs !== value.refs) {
-        const before = mentioned(value.refs);
         const after = mentioned(refs);
-        const kept = uploads.filter((upload) => !before.has(uploadKey(upload)) || after.has(uploadKey(upload)));
+        const left = uploads.filter((upload) => mentioned(value.refs).has(uploadKey(upload)) && !after.has(uploadKey(upload)));
 
-        uploads = kept.length === uploads.length ? uploads : kept;
+        if (left.length > 0) {
+            // In code or a quote a range is the label as text and no mention, so the picture it stood for was loose already and stays.
+            const named = new Set(
+                draftPills(tr.startState.doc.toString(), value.refs, value.uploads)
+                    .filter((pill) => pill.pill)
+                    .map((pill) => pill.key)
+            );
+
+            const gone = left.filter((upload) => named.has(uploadKey(upload)));
+            uploads = gone.length === 0 ? uploads : uploads.filter((upload) => !gone.includes(upload));
+        }
     }
 
     bin = bin === null ? [] : binned(bin, value.uploads, uploads);

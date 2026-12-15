@@ -188,7 +188,8 @@ describe('the pill of a picture', () => {
             }
         }
 
-        expect(holder.textContent).toBe('[Image #1]');
+        // The quoted picture is no mention, so it counts after the one the sentence names.
+        expect(holder.textContent).toBe('[Image #2]');
         expect(drawn[0]!.widget.key).toBeUndefined();
         expect(drawn[1]!.widget.key).toBe(uploadKey(b));
         expect(atomsOf(state)).toEqual([

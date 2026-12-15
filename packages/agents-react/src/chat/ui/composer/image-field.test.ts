@@ -360,15 +360,35 @@ describe('a pill dragged to another place', () => {
 });
 
 describe('a pill in code or a quote', () => {
-    test('keeps its picture and its number, and is not drawn as a pill', () => {
+    test('keeps its picture, is not drawn as a pill and is no mention for the numbers', () => {
         const a = upload('a.png');
         const b = upload('b.png');
         const draft = new Draft('> {a}\n\nsee {b}', { a, b });
 
-        expect(pillsOf(draft.state).map((pill) => [pill.n, pill.pill])).toEqual([
-            [1, false],
-            [2, true]
+        expect(pillsOf(draft.state).map((pill) => [pill.upload.name, pill.n, pill.pill])).toEqual([
+            ['a.png', 2, false],
+            ['b.png', 1, true]
         ]);
+    });
+});
+
+describe('a label in code or a quote that is deleted', () => {
+    test('leaves its picture, which it never named', () => {
+        const a = upload('a.png');
+        const draft = new Draft('`{a}` and text', { a });
+
+        draft.remove(draft.at(0).from, draft.at(0).to);
+        expect(draft.state.doc.toString()).toBe('`` and text');
+        expect(draft.files()).toEqual(['a.png']);
+    });
+
+    test('a fence typed around the only pill of a picture keeps the picture', () => {
+        const a = upload('a.png');
+        const draft = new Draft('{a}', { a });
+
+        draft.type(0, '```\n');
+        expect(pillsOf(draft.state).map((pill) => pill.pill)).toEqual([false]);
+        expect(draft.files()).toEqual(['a.png']);
     });
 });
 
