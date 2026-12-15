@@ -3,6 +3,7 @@ import { persistedJson } from '../persisted-json';
 import { chatStorageKey, chatStorageLegacyKeys, createChatStore } from '../storage';
 import { checkAttachmentLimits, uploadBytes } from './attachments';
 import { restoredImageRefs, shiftImageRefs, storedImageRefs, toWire, validImageRefs, type ImageRef, type StoredImageRef } from './image-refs';
+import { withQuote } from './quote';
 
 const storageKey = (): string => chatStorageKey('drafts');
 
@@ -197,6 +198,25 @@ export function takeBackIntoDraft(
         },
         rejected: checked.rejected
     };
+}
+
+/*
+ * A message the host did not take goes back as the draft it was, pills and files included, above what
+ * was typed since. Its quote is the draft's quote again, unless another one was picked meanwhile:
+ * then it stays with its text as the blockquote it was sent as. Files that no longer fit beside the
+ * ones added since come back rejected, and the caller keeps the message apart rather than lose them.
+ */
+export function giveBackUnsent(current: ChatDraft, unsent: ChatDraft): { draft: ChatDraft; rejected: Array<{ name: string; reason: string }> } {
+    const ownQuote = current.quote === '';
+    const text = ownQuote ? unsent.text : withQuote(unsent.quote, unsent.text);
+
+    const merged = takeBackIntoDraft(current, {
+        ...unsent,
+        text,
+        ...(unsent.imageRefs === undefined ? {} : { imageRefs: shiftImageRefs(unsent.imageRefs, text.length - unsent.text.length) })
+    });
+
+    return ownQuote ? { draft: { ...merged.draft, quote: unsent.quote, quoteSource: unsent.quoteSource }, rejected: merged.rejected } : merged;
 }
 
 type DraftTaker = (text: string) => void;

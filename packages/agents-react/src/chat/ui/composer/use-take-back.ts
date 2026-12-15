@@ -7,6 +7,7 @@ import { errorCode, errorMessage } from '../../../transport';
 import { useChatActions } from '../../actions';
 import { readStoredAttachments } from '../../attachments';
 import { takeBackIntoDraft, type ChatDraft } from '../../drafts';
+import { fromWire } from '../../image-refs';
 import type { ComposerDraft } from './use-composer-draft';
 
 interface TakeBackInput {
@@ -67,8 +68,9 @@ export function useTakeBack({ chatId, draft: { latest, setDraft }, setNotice, on
                 return;
             }
 
+            // The labels of the message become pills of its own files again, whatever the draft already names.
             const taken: Omit<ChatDraft, 'quote' | 'quoteSource'> = {
-                text: message.text,
+                ...fromWire(message.text, uploads),
                 mentions: message.mentions ?? [],
                 skills: message.skills ?? [],
                 chats: message.chats ?? [],

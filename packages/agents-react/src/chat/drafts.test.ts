@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { CHAT_ATTACHMENTS_MAX_COUNT } from '@adecore/agent-contracts';
-import { EMPTY_DRAFT, joinDraftText, offerDraft, readDraft, takeBackIntoDraft, takeDraftOffers, writeDraft } from './drafts';
+import { EMPTY_DRAFT, giveBackUnsent, joinDraftText, offerDraft, readDraft, takeBackIntoDraft, takeDraftOffers, writeDraft } from './drafts';
 import { fromWire, IMAGE_PLACEHOLDER, toWire, uploadKey, type ImageRef } from './image-refs';
 
 describe('text offered to a chat prompt', () => {
@@ -217,5 +217,42 @@ describe('pictures named in the text', () => {
         expect(merged.rejected.map((entry) => entry.name)).toEqual(['over.png']);
         expect(merged.draft.imageRefs).toBeUndefined();
         expect(toWire(merged.draft).text).toBe('[image]');
+    });
+
+    describe('a message the host did not take', () => {
+        test('comes back as the draft it was, above what was typed since', () => {
+            const a = picture('a.png');
+            const b = picture('b.png');
+            const unsent = {
+                ...naming([a]),
+                text: 'sent [image]',
+                imageRefs: [{ from: 5, to: 12, key: uploadKey(a) }],
+                quote: 'Quoted.',
+                quoteSource: 'answer-1'
+            };
+            const since = { ...naming([b]), text: 'since [image]', imageRefs: [{ from: 6, to: 13, key: uploadKey(b) }] };
+            const back = giveBackUnsent(since, unsent);
+
+            expect(back.rejected).toEqual([]);
+            expect(back.draft).toMatchObject({ text: 'sent [image]\n\nsince [image]', quote: 'Quoted.', quoteSource: 'answer-1', attachments: [a, b] });
+            expect(toWire(back.draft).text).toBe('sent [Image #1]\n\nsince [Image #2]');
+        });
+
+        test('keeps its quote as the blockquote it was sent with when another one was picked meanwhile', () => {
+            const a = picture('a.png');
+            const unsent = { ...naming([a]), text: 'see [image]', imageRefs: [{ from: 4, to: 11, key: uploadKey(a) }], quote: 'Old.', quoteSource: 'answer-1' };
+            const back = giveBackUnsent({ ...EMPTY_DRAFT, text: 'typed', quote: 'New.', quoteSource: 'answer-2' }, unsent).draft;
+
+            expect(back).toMatchObject({ text: '> Old.\n\nsee [image]\n\ntyped', quote: 'New.', quoteSource: 'answer-2' });
+            // The pill moved down with its text, under the quote.
+            expect(toWire(back).text).toBe('> Old.\n\nsee [Image #1]\n\ntyped');
+        });
+
+        test('names the files that no longer fit rather than drop them unseen', () => {
+            const eight = Array.from({ length: CHAT_ATTACHMENTS_MAX_COUNT }, (_, i) => picture(`sent-${i}.png`));
+            const back = giveBackUnsent({ ...EMPTY_DRAFT, attachments: [picture('added.png')] }, naming(eight));
+
+            expect(back.rejected.map((entry) => entry.name)).toEqual([`sent-${CHAT_ATTACHMENTS_MAX_COUNT - 1}.png`]);
+        });
     });
 });

@@ -1,12 +1,13 @@
-import { useEffect, useRef, type RefObject } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ChatSendExtras } from '../../../chat-client';
 import { useChatHost } from '../../../host/host';
 import { useChatScope } from '../../../scope';
 import { checkAttachmentLimits, uploadBytes } from '../../attachments';
 import { registerComposerSender, type ComposerSend } from '../../composer-send';
-import { isEmptyDraft } from '../../drafts';
+import { giveBackUnsent, isEmptyDraft, type ChatDraft } from '../../drafts';
 import type { PromptGuard } from '../../guards';
+import { toWire } from '../../image-refs';
 import { CONTINUE_PROMPT } from '../../logic/continue-after-stop';
 import { presentMentions, presentReferences, presentSkills } from '../../mentions';
 import { withQuote } from '../../quote';
@@ -81,11 +82,61 @@ export function useComposerSubmit({
             .catch(() => undefined);
     };
 
+    // Messages the host did not take whose files no longer fit in the box, oldest first. Each waits here until a person puts it back.
+    const [held, setHeld] = useState<Array<{ draft: ChatDraft; said: string }>>([]);
+
+    /*
+     * Puts a message the host did not take back in the box, as the draft it was. When its files no
+     * longer fit beside the ones added since, it is kept apart instead and offered until it fits: a
+     * refused send never loses a file, and never goes out again by itself.
+     */
+    const giveBack = (unsent: ChatDraft, asked = false): void => {
+        const rejected = giveBackUnsent(box.latest.current, unsent).rejected;
+
+        if (rejected.length > 0) {
+            // First that it was not sent; once a person asked for it back, what stands in the way.
+            const said = asked ? t('attachments.image.composer.restoreDoesNotFit', { count: rejected.length }) : t('attachments.image.composer.notSentHeld');
+
+            setHeld((current) => [...current.filter((entry) => entry.draft !== unsent), { draft: unsent, said }]);
+
+            return;
+        }
+
+        setHeld((current) => current.filter((entry) => entry.draft !== unsent));
+        setDraft((current) => giveBackUnsent(current, unsent).draft);
+        setNotice(t('attachments.image.composer.notSent'), 'error');
+        inputRef.current?.focus();
+    };
+
+    const waitingToReturn = held[0];
+    /* The oldest message that waits to be put back, with what to say about it; null when none does. */
+    const unsent = waitingToReturn === undefined ? null : { said: waitingToReturn.said, restore: () => giveBack(waitingToReturn.draft, true) };
+
+    /* Hands a message to the host and empties the box. What was in it is held until the host says it took it. */
+    const send = (text: string, extras: ChatSendExtras, andNew: boolean): void => {
+        const unsent = draft;
+        const sent = onSend(text, extras);
+
+        afterSend(sent, andNew);
+        box.clear();
+
+        void Promise.resolve(sent).then(
+            (taken) => {
+                if (taken === false) {
+                    giveBack(unsent);
+                }
+            },
+            () => giveBack(unsent)
+        );
+    };
+
     const submit = (how: ComposerSend = 'default'): void => {
         const alternate = how === 'alternate';
         const delivery = steerable && (alternate ? sendDelivery === 'queue' : sendDelivery === 'steer') ? 'steer' : 'queue';
-        const { text, quote, quoteSource } = draft;
-        const trimmed = text.trim();
+        const { quote, quoteSource } = draft;
+        // The one way out: pills leave as the wire's labels, with the pictures they name first.
+        const wire = toWire(draft);
+        const trimmed = wire.text.trim();
 
         if (reading > 0) {
             waiting.current = how;
@@ -129,8 +180,7 @@ export function useComposerSubmit({
         scrollTimelineToEnd(chatId, 'instant');
 
         if (commandQuery !== null && chosen && !chosen.local) {
-            afterSend(onSend(`/${chosen.name}`, {}), how === 'and-new');
-            box.clear();
+            send(`/${chosen.name}`, {}, how === 'and-new');
 
             return;
         }
@@ -139,18 +189,20 @@ export function useComposerSubmit({
         // A machine without `viewReferences` drops the field, so only the chats it does know reach it.
         const references = menus.referables.chatsOnly ? [] : presentReferences(trimmed, draft.references, menus.referenceChips);
 
-        const sent = onSend(withQuote(quote, trimmed), {
-            delivery,
-            mentions: presentMentions(trimmed, draft.mentions),
-            skills: presentSkills(trimmed, draft.skills),
-            chats,
-            quoteSource: quote !== '' && quoteSource !== null ? { itemId: quoteSource } : undefined,
-            attachments: draft.attachments,
-            references: references.length > 0 ? references : undefined
-        });
+        send(
+            withQuote(quote, trimmed),
+            {
+                delivery,
+                mentions: presentMentions(trimmed, draft.mentions),
+                skills: presentSkills(trimmed, draft.skills),
+                chats,
+                quoteSource: quote !== '' && quoteSource !== null ? { itemId: quoteSource } : undefined,
+                attachments: wire.attachments,
+                references: references.length > 0 ? references : undefined
+            },
+            how === 'and-new'
+        );
 
-        afterSend(sent, how === 'and-new');
-        box.clear();
         menus.close();
         history.forget();
     };
@@ -235,5 +287,5 @@ export function useComposerSubmit({
         }
     };
 
-    return { submit, continueTurn, restoreStashed, toggleStash };
+    return { submit, continueTurn, restoreStashed, toggleStash, unsent };
 }

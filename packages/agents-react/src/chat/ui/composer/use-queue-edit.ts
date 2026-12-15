@@ -8,6 +8,7 @@ import { useChatScope } from '../../../scope';
 import { errorMessage } from '../../../transport';
 import { useChatActions } from '../../actions';
 import { isEmptyDraft, takeBackIntoDraft, type ChatDraft } from '../../drafts';
+import { fromWire } from '../../image-refs';
 import type { ComposerDraft } from './use-composer-draft';
 import { useQueuedFiles } from './use-take-back';
 
@@ -70,7 +71,7 @@ export function useQueueEdit({ chatId, draft: { latest, setDraft }, onStarted }:
             // Going from one queued message to another keeps what the composer held before the first.
             setEditing({ messageId: message.id, before: editing?.before ?? latest.current });
             setDraft({
-                text: message.text,
+                ...fromWire(message.text, uploads),
                 mentions: message.mentions ?? [],
                 skills: message.skills ?? [],
                 chats: message.chats ?? [],
@@ -113,8 +114,9 @@ export function useQueueEdit({ chatId, draft: { latest, setDraft }, onStarted }:
             references: extras.references ?? []
         };
 
-        // The new text stays in the draft when it could not be saved, above what the composer held before.
-        const keep = (): void => setDraft((current) => takeBackIntoDraft(restore(before)(current), edit).draft);
+        // The new text stays in the draft when it could not be saved, above what the composer held before, with its pills on its own files.
+        const keep = (): void =>
+            setDraft((current) => takeBackIntoDraft(restore(before)(current), { ...edit, ...fromWire(edit.text, edit.attachments) }).draft);
 
         setEditing(null);
 

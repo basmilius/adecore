@@ -88,6 +88,7 @@ function reconcile(
 ): void {
     const { value: text, images } = draft;
     const last = reported.current;
+    let replaced = false;
 
     if (text !== last.text || images.attachments !== last.attachments || images.refs !== last.refs) {
         const synced = syncFromOutside(view.state, { text, attachments: images.attachments, refs: images.refs === last.refs ? null : images.refs });
@@ -98,11 +99,13 @@ function reconcile(
 
             if (synced.fresh) {
                 restartHistory(view);
+                replaced = true;
             }
         }
     }
 
-    if (!holdsImages(view.state, reported.current)) {
+    // Also for a draft that was replaced by one the editor holds as given: whoever offered to undo a step of the old one hears it is gone.
+    if (replaced || !holdsImages(view.state, reported.current)) {
         const now = imagesOf(view.state);
         reported.current = { ...reported.current, attachments: now.uploads, refs: now.refs };
         draft.handlers.onImagesChange?.({ attachments: now.uploads, refs: now.refs }, NOTHING_CHANGED);

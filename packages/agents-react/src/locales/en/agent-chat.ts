@@ -26,7 +26,18 @@ export default {
             removed: 'Removed image {{n}}',
             removedNamed_one: 'Removed image {{n}} and its place in the text',
             removedNamed_other: 'Removed image {{n}} and its {{count}} places in the text',
-            undo: 'Undo'
+            undo: 'Undo',
+            composer: {
+                removedMany: 'Removed {{count}} images',
+                removedFile: 'Removed {{name}}',
+                stillNamed_one: 'Image {{n}} is still named once in the text',
+                stillNamed_other: 'Image {{n}} is still named {{count}} times in the text',
+                notSent: 'Not sent. Your message is back in the box.',
+                notSentHeld: 'Not sent. Its files do not fit beside the ones added since.',
+                restore: 'Put back',
+                restoreDoesNotFit_one: 'Take 1 file out first to put the message back',
+                restoreDoesNotFit_other: 'Take {{count}} files out first to put the message back'
+            }
         }
     },
     references: {

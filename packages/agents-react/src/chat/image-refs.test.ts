@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { CHAT_IMAGE_CASES, type ChatAttachmentUpload } from '@adecore/agent-contracts';
 import {
     attachmentsInWireOrder,
+    draftFiles,
     draftPills,
     fromWire,
     IMAGE_PLACEHOLDER,
@@ -284,4 +285,34 @@ describe('a stored draft', () => {
 
 test('ranges move with the text put before them', () => {
     expect(shiftImageRefs([{ from: 1, to: 8, key: 'k' }], 5)).toEqual([{ from: 6, to: 13, key: 'k' }]);
+});
+
+describe('the strip of a draft', () => {
+    const a = upload('a.png');
+    const b = upload('b.png');
+    const c = upload('c.png');
+    const pdf = upload('spec.pdf', 'application/pdf');
+
+    test('shows the files in the order they are sent, each picture with its number and how often it is named', () => {
+        const draft = draftOf('{c} then {a} and {c}', { a, b, c }, [pdf]);
+
+        expect(draftFiles(draft.text, draft.imageRefs, draft.attachments).map((file) => [file.upload.name, file.n, file.times])).toEqual([
+            ['c.png', 1, 2],
+            ['a.png', 2, 1],
+            ['b.png', 3, 0],
+            ['spec.pdf', null, 0]
+        ]);
+    });
+
+    test('a draft that names nothing keeps the order its files were added in', () => {
+        expect(draftFiles('text', [], [pdf, b, a]).map((file) => [file.upload.name, file.n])).toEqual([
+            ['spec.pdf', null],
+            ['b.png', 1],
+            ['a.png', 2]
+        ]);
+    });
+
+    test('each file is found by the key of its upload', () => {
+        expect(draftFiles('', [], [a, pdf]).map((file) => file.key)).toEqual([uploadKey(a), uploadKey(pdf)]);
+    });
 });

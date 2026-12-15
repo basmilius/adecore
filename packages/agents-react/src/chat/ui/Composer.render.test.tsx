@@ -12,7 +12,7 @@ import type {
 } from '@adecore/agent-contracts';
 import { createPage } from '@adecore/editor/testing';
 import { Menu } from '@adecore/ui';
-import { undo } from '@codemirror/commands';
+import { redo, undo } from '@codemirror/commands';
 import { EditorView } from '@codemirror/view';
 import { GitBranch, Server } from 'lucide-react';
 import { Activity, act, Children, isValidElement, type ReactElement, type ReactNode } from 'react';
@@ -28,11 +28,11 @@ import { useProvidersStore } from '../../state/providers';
 import { useUsageStore } from '../../state/usage';
 import { ChatTransportError } from '../../transport';
 import { stepEffortFromComposer } from '../composer-effort';
-import { EMPTY_DRAFT, readDraft, writeDraft } from '../drafts';
+import { EMPTY_DRAFT, offerDraft, readDraft, writeDraft } from '../drafts';
 import { readChatPreferences, rememberChatPreferences } from '../preferences';
 import { useStash, type StashedPrompt } from '../stash';
 import { Composer } from './Composer';
-import { pillsOf } from './composer/image-field';
+import { imagesOf, pillsOf } from './composer/image-field';
 
 const SCOPE_ID = 'composer-test';
 const CHAT = 'chat';
@@ -1865,4 +1865,706 @@ test('a retained composer restores its caret and undo history after Activity rev
         expect(undo(composer.view())).toBe(true);
     });
     expect(composer.text()).toBe('');
+});
+
+describe('pictures named in the text', () => {
+    const picture = (name: string, type = 'image/png'): File => new File(['image'], name, { type });
+
+    const paste = (composer: Mounted, ...files: File[]): Promise<void> =>
+        composer.fire(composer.view().contentDOM, 'paste', { clipboardData: { files, getData: () => '' } });
+
+    /* The draft as a person reads it: each pill by the name of its file and its number. */
+    const read = (composer: Mounted): string => {
+        const text = composer.text();
+        let out = '';
+        let cursor = 0;
+
+        for (const pill of pillsOf(composer.view().state)) {
+            out += `${text.slice(cursor, pill.from)}{${pill.upload.name} ${pill.n}}`;
+            cursor = pill.to;
+        }
+
+        return out + text.slice(cursor);
+    };
+
+    /* The thumbnails of the strip in order, each with what its badges say: its number, and how often it is named past once. */
+    const strip = (composer: Mounted): string[][] =>
+        [...composer.page.host.querySelectorAll('[draggable="true"][data-image-key]')].map((thumb) =>
+            [...thumb.querySelectorAll('span[aria-hidden]')].map((badge) => badge.textContent ?? '')
+        );
+
+    const files = (composer: Mounted): string[] => imagesOf(composer.view().state).uploads.map((file) => file.name);
+    const notice = (composer: Mounted): string | null => composer.page.host.querySelector('[role="status"] > span, [role="alert"] > span')?.textContent ?? null;
+    /* Every line under the box, for when a message that waits to be put back stands beside a notice. */
+    const notices = (composer: Mounted): string[] =>
+        [...composer.page.host.querySelectorAll('[role="status"] > span, [role="alert"] > span')].map((line) => line.textContent ?? '');
+    const button = (composer: Mounted, label: string): HTMLButtonElement | undefined =>
+        [...composer.page.host.querySelectorAll('button')].find((entry) => entry.textContent?.startsWith(label));
+
+    const edit = (composer: Mounted, spec: Parameters<EditorView['dispatch']>[0]): Promise<void> => act(async () => composer.view().dispatch(spec));
+
+    /* Deletes a pill the way Backspace behind it does. */
+    const backspace = (composer: Mounted, pill: number): Promise<void> => {
+        const { from, to } = pillsOf(composer.view().state)[pill]!;
+
+        return edit(composer, { changes: { from, to }, selection: { anchor: from }, userEvent: 'delete.backward' });
+    };
+
+    /* File reads that wait until the test lets each one finish or fail. */
+    const holdReads = (): Array<{ finish(): void; fail(): void }> => {
+        const readers: Array<{ finish(): void; fail(): void }> = [];
+
+        class HeldReader {
+            result: string | null = null;
+            error: Error | null = null;
+            onload: (() => void) | null = null;
+            onerror: (() => void) | null = null;
+
+            readAsDataURL(file: File): void {
+                readers.push({
+                    finish: () => {
+                        this.result = `data:${file.type};base64,${btoa('image')}`;
+                        this.onload?.();
+                    },
+                    fail: () => {
+                        this.error = new Error('unreadable');
+                        this.onerror?.();
+                    }
+                });
+            }
+        }
+
+        const own = Object.getOwnPropertyDescriptor(globalThis, 'FileReader');
+        Object.defineProperty(globalThis, 'FileReader', { value: HeldReader, configurable: true });
+
+        cleanups.push(() => {
+            if (own === undefined) {
+                Reflect.deleteProperty(globalThis, 'FileReader');
+            } else {
+                Object.defineProperty(globalThis, 'FileReader', own);
+            }
+        });
+
+        return readers;
+    };
+
+    /* Browser storage for the length of a test, so a draft keeps its files across a composer. */
+    const withStorage = (): void => {
+        const items = new Map<string, string>();
+        const own = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+
+        Object.defineProperty(globalThis, 'localStorage', {
+            configurable: true,
+            value: { getItem: (key: string) => items.get(key) ?? null, setItem: (key: string, value: string) => void items.set(key, value) }
+        });
+
+        cleanups.push(() => {
+            if (own === undefined) {
+                Reflect.deleteProperty(globalThis, 'localStorage');
+            } else {
+                Object.defineProperty(globalThis, 'localStorage', own);
+            }
+        });
+    };
+
+    describe('putting one in', () => {
+        test('a pasted picture gets a pill where the caret is and a thumbnail under its number', async () => {
+            const composer = await mount();
+            await composer.type('like  and that');
+            await composer.caret(5);
+            await paste(composer, picture('shot.png'));
+            await settle();
+
+            expect(read(composer)).toBe('like {shot.png 1} and that');
+            expect(strip(composer)).toEqual([['1']]);
+            expect(composer.byLabel('Remove shot.png')).not.toBeNull();
+        });
+
+        test('three pictures in one paste are three pills in the order they came', async () => {
+            const composer = await mount();
+            await composer.type('compare');
+            await paste(composer, picture('a.png'), picture('b.png'), picture('c.png'));
+            await settle();
+
+            expect(read(composer)).toBe('compare {a.png 1} {b.png 2} {c.png 3} ');
+            expect(strip(composer)).toEqual([['1'], ['2'], ['3']]);
+        });
+
+        test('a pill pasted before the others renumbers them, and the strip follows the sentence', async () => {
+            const composer = await mount();
+            await paste(composer, picture('first.png'));
+            await settle();
+            await composer.caret(0);
+            await paste(composer, picture('second.png'));
+            await settle();
+
+            expect(read(composer)).toBe('{second.png 1} {first.png 2} ');
+            expect(files(composer)).toEqual(['first.png', 'second.png']);
+            expect(
+                [...composer.page.host.querySelectorAll('[draggable="true"][data-image-key] img, [draggable="true"][data-image-key] [role="img"]')].length
+            ).toBe(2);
+        });
+
+        test('a dropped picture goes where it was let go of in the text', async () => {
+            const composer = await mount();
+            await composer.type('before after');
+            composer.view().posAtCoords = (() => 7) as EditorView['posAtCoords'];
+            const card = composer.page.host.querySelector('[data-takes-drop="all"]')!;
+
+            await composer.fire(card, 'drop', {
+                clientX: 40,
+                clientY: 12,
+                dataTransfer: { types: ['Files'], files: [picture('drop.png')], getData: () => '' }
+            });
+
+            await settle();
+            expect(read(composer)).toBe('before {drop.png 1} after');
+        });
+
+        test('a picture from the file picker goes to the caret the editor kept, in the middle of the sentence', async () => {
+            const composer = await mount();
+            await composer.type('see  here');
+            await composer.caret(4);
+
+            await act(async () => {
+                (composer.propsOf('ComposerControls')!.onFiles as (picked: File[]) => void)([picture('picked.png')]);
+            });
+
+            await settle();
+            expect(read(composer)).toBe('see {picked.png 1} here');
+        });
+
+        test('a file that is no picture joins the strip without a word in the text', async () => {
+            const composer = await mount();
+            await composer.type('read this');
+            await paste(composer, picture('notes.txt', 'text/plain'));
+            await settle();
+
+            expect(composer.text()).toBe('read this');
+            expect(files(composer)).toEqual(['notes.txt']);
+            expect(strip(composer)).toEqual([]);
+        });
+
+        test('a read that fails leaves what was selected and says so', async () => {
+            const readers = holdReads();
+            const composer = await mount();
+            await composer.type('keep THIS here');
+            await edit(composer, { selection: { anchor: 5, head: 9 } });
+            await paste(composer, picture('broken.png'));
+            expect(composer.text()).toBe('keep THIS here');
+
+            await act(async () => readers[0]!.fail());
+            await settle();
+
+            expect(composer.text()).toBe('keep THIS here');
+            expect(files(composer)).toEqual([]);
+            expect(notice(composer)).toBe('Could not read that file');
+        });
+
+        test('the undo key while a paste is still being read takes back only that paste, and the late read is dropped', async () => {
+            const readers = holdReads();
+            const composer = await mount();
+            await composer.type('typed before');
+            await paste(composer, picture('late.png'));
+            await composer.press('z', { metaKey: true });
+            expect(composer.text()).toBe('typed before');
+
+            await act(async () => readers[0]!.finish());
+            await settle();
+
+            expect(composer.text()).toBe('typed before');
+            expect(files(composer)).toEqual([]);
+            // With nothing being read, the same key is the editor's own undo again.
+            await act(async () => void undo(composer.view()));
+            expect(composer.text()).toBe('');
+        });
+
+        test('a send waits for a picture that is still being read, and goes once it is in', async () => {
+            const readers = holdReads();
+            const composer = await mount();
+            await composer.type('look at');
+            await paste(composer, picture('slow.png'));
+            await composer.press('Enter');
+            expect(composer.sent).toEqual([]);
+
+            await act(async () => readers[0]!.finish());
+            await settle();
+
+            expect(composer.sent.map((entry) => [entry.text, entry.extras.attachments?.map((file) => file.name)])).toEqual([
+                ['look at [Image #1]', ['slow.png']]
+            ]);
+        });
+
+        test('files being read count toward the limit of a message', async () => {
+            const readers = holdReads();
+            const composer = await mount();
+            await paste(composer, ...Array.from({ length: 8 }, (_, i) => picture(`held-${i}.png`)));
+            await paste(composer, picture('one-too-many.png'));
+
+            expect(notice(composer)).toBe('one-too-many.png: At most 8 files per message');
+            expect(readers.length).toBe(8);
+        });
+    });
+
+    describe('naming one once more', () => {
+        test('the button on its thumbnail puts another pill at the caret, and the thumbnail says twice', async () => {
+            const composer = await mount();
+            await paste(composer, picture('a.png'));
+            await settle();
+            await composer.type('and again');
+            await composer.click(composer.byLabel('Name in the text')!);
+
+            expect(read(composer)).toBe('{a.png 1} and again {a.png 1} ');
+            expect(strip(composer)).toEqual([['1', '2×']]);
+            expect(files(composer)).toEqual(['a.png']);
+        });
+
+        test('its thumbnail dragged into the text names it where it was let go of', async () => {
+            const composer = await mount();
+            await paste(composer, picture('a.png'));
+            await settle();
+            await composer.type('then here');
+            const data = new Map<string, string>();
+            const transfer = {
+                types: [] as string[],
+                files: [],
+                setData: (type: string, value: string) => void data.set(type, value),
+                getData: (type: string) => data.get(type) ?? '',
+                effectAllowed: ''
+            };
+
+            await composer.fire(composer.page.host.querySelector('[draggable="true"][data-image-key]')!, 'dragstart', { dataTransfer: transfer });
+            transfer.types = [...data.keys()];
+            composer.view().posAtCoords = (() => composer.text().length) as EditorView['posAtCoords'];
+            await composer.fire(composer.page.host.querySelector('[data-takes-drop="all"]')!, 'drop', { clientX: 1, clientY: 1, dataTransfer: transfer });
+
+            expect(read(composer)).toBe('{a.png 1} then here {a.png 1} ');
+        });
+
+        test('a copy of its pill reads as the label outside the draft and is the same picture inside it', async () => {
+            const composer = await mount();
+            await composer.type('see ');
+            await paste(composer, picture('a.png'));
+            await settle();
+            const pill = pillsOf(composer.view().state)[0]!;
+            const data = new Map<string, string>();
+            const clipboardData = {
+                files: [],
+                setData: (type: string, value: string) => void data.set(type, value),
+                getData: (type: string) => data.get(type) ?? ''
+            };
+
+            await edit(composer, { selection: { anchor: 0, head: pill.to } });
+            await composer.fire(composer.view().contentDOM, 'copy', { clipboardData });
+            expect(data.get('text/plain')).toBe('see [Image #1]');
+
+            await composer.caret(composer.text().length);
+            await composer.fire(composer.view().contentDOM, 'paste', { clipboardData });
+
+            expect(read(composer)).toBe('see {a.png 1} see {a.png 1}');
+            expect(strip(composer)).toEqual([['1', '2×']]);
+        });
+    });
+
+    describe('taking one out', () => {
+        test('the pill deleted takes the picture, a notice offers the way back, and its button brings both back', async () => {
+            const composer = await mount();
+            await composer.type('like ');
+            await paste(composer, picture('a.png'), picture('b.png'));
+            await settle();
+            await backspace(composer, 1);
+
+            expect(read(composer)).toBe('like {a.png 1}  ');
+            expect(files(composer)).toEqual(['a.png']);
+            expect(notice(composer)).toBe('Removed image 2');
+
+            await composer.click(button(composer, 'Undo')!);
+            expect(read(composer)).toBe('like {a.png 1} {b.png 2} ');
+            expect(strip(composer)).toEqual([['1'], ['2']]);
+            expect(button(composer, 'Undo')).toBeUndefined();
+        });
+
+        test('the editor undo key is the same step as the button, and a redo takes it out again', async () => {
+            const composer = await mount();
+            await paste(composer, picture('a.png'));
+            await settle();
+            await backspace(composer, 0);
+            expect(files(composer)).toEqual([]);
+
+            await act(async () => void undo(composer.view()));
+            expect(read(composer)).toBe('{a.png 1} ');
+            expect(button(composer, 'Undo')).toBeUndefined();
+
+            await act(async () => void redo(composer.view()));
+            expect(files(composer)).toEqual([]);
+        });
+
+        test('one pill of two leaves the picture and says how often it is still named', async () => {
+            const composer = await mount();
+            await paste(composer, picture('a.png'));
+            await settle();
+            await composer.click(composer.byLabel('Name in the text')!);
+            await backspace(composer, 1);
+
+            expect(files(composer)).toEqual(['a.png']);
+            expect(strip(composer)).toEqual([['1']]);
+            expect(notice(composer)).toBe('Image 1 is still named once in the text');
+            expect(button(composer, 'Undo')).toBeUndefined();
+        });
+
+        test('the cross on a thumbnail named twice takes both pills in one step, and an undo brings both back', async () => {
+            const composer = await mount();
+            await composer.type('compare ');
+            await paste(composer, picture('a.png'));
+            await settle();
+            await composer.type('with ');
+            await composer.click(composer.byLabel('Name in the text')!);
+            expect(read(composer)).toBe('compare {a.png 1} with {a.png 1} ');
+
+            await composer.click(composer.byLabel('Remove a.png')!);
+            expect(composer.text()).toBe('compare with ');
+            expect(files(composer)).toEqual([]);
+            expect(strip(composer)).toEqual([]);
+            expect(notice(composer)).toBe('Removed image 1 and its 2 places in the text');
+
+            await composer.click(button(composer, 'Undo')!);
+            expect(read(composer)).toBe('compare {a.png 1} with {a.png 1} ');
+            expect(strip(composer)).toEqual([['1', '2×']]);
+        });
+
+        test('the next edit closes the offer to undo', async () => {
+            const composer = await mount();
+            await paste(composer, picture('a.png'));
+            await settle();
+            await backspace(composer, 0);
+            expect(button(composer, 'Undo')).toBeDefined();
+
+            await composer.type('on');
+            expect(button(composer, 'Undo')).toBeUndefined();
+        });
+
+        test('a file that is no picture leaves by its cross and comes back by the same undo', async () => {
+            const composer = await mount();
+            await paste(composer, picture('notes.txt', 'text/plain'));
+            await settle();
+            await composer.click(composer.byLabel('Remove notes.txt')!);
+
+            expect(files(composer)).toEqual([]);
+            expect(notice(composer)).toBe('Removed notes.txt');
+            await composer.click(button(composer, 'Undo')!);
+            expect(files(composer)).toEqual(['notes.txt']);
+        });
+    });
+
+    describe('the pointer on one', () => {
+        test('on a thumbnail lights its pills, and off it they go dark again', async () => {
+            const composer = await mount();
+            await paste(composer, picture('a.png'), picture('b.png'));
+            await settle();
+            const [first] = composer.page.host.querySelectorAll('[draggable="true"][data-image-key]');
+            const lit = (): number => composer.view().contentDOM.querySelectorAll('[data-chip="image"][data-lit]').length;
+
+            await composer.fire(first!, 'mouseover', { relatedTarget: null });
+            await settle();
+            expect(lit()).toBe(1);
+
+            await composer.fire(first!, 'mouseout', { relatedTarget: null });
+            await settle();
+            expect(lit()).toBe(0);
+        });
+    });
+
+    describe('what leaves', () => {
+        test('pills go out as labels with the named pictures first, and no key or placeholder with them', async () => {
+            const composer = await mount();
+            await paste(composer, picture('first.png'), picture('notes.txt', 'text/plain'));
+            await settle();
+            await composer.caret(0);
+            await paste(composer, picture('second.png'));
+            await settle();
+            await composer.caret(composer.text().length);
+            await composer.type('done ');
+            const keys = imagesOf(composer.view().state).refs.map((ref) => ref.key);
+            await composer.press('Enter');
+
+            expect(composer.sent[0]!.text).toBe('[Image #1] [Image #2] done');
+            expect(composer.sent[0]!.extras.attachments?.map((file) => file.name)).toEqual(['second.png', 'first.png', 'notes.txt']);
+
+            const sent = JSON.stringify(composer.sent);
+            expect(sent).not.toContain('[image]');
+            expect(Object.keys(composer.sent[0]!.extras).sort()).toEqual([
+                'attachments',
+                'chats',
+                'delivery',
+                'mentions',
+                'quoteSource',
+                'references',
+                'skills'
+            ]);
+            expect(composer.sent[0]!.extras.attachments?.every((file) => Object.keys(file).sort().join() === 'data,mime,name')).toBe(true);
+
+            for (const key of keys) {
+                expect(sent).not.toContain(key);
+            }
+        });
+
+        test('a draft put on the shelf keeps the labels a person can read', async () => {
+            useStash.getState();
+            useStash.setState({ prompts: [] });
+            cleanups.push(() => useStash.setState({ prompts: [] }));
+            const composer = await mount();
+            await composer.type('see ');
+            await paste(composer, picture('a.png'));
+            await settle();
+            await composer.press('s', { metaKey: true, code: 'KeyS' });
+
+            expect(useStash.getState().prompts.map((prompt) => [prompt.text, prompt.attachments.map((file) => file.name)])).toEqual([
+                ['see [Image #1] ', ['a.png']]
+            ]);
+            expect(composer.text()).toBe('');
+        });
+    });
+
+    describe('text that comes from outside the editor', () => {
+        test('an offered text goes under the draft, leaves its pills, and a label in it is only text', async () => {
+            const composer = await mount();
+            await composer.type('see ');
+            await paste(composer, picture('a.png'));
+            await settle();
+            await act(async () => offerDraft(CHAT, 'Compare with [Image #1]'));
+
+            expect(read(composer)).toBe('see {a.png 1}\n\nCompare with [Image #1]');
+            expect(strip(composer)).toEqual([['1']]);
+        });
+
+        test('a stashed prompt put back names nothing, and the picture the draft held stays loose', async () => {
+            const composer = await mount();
+            await paste(composer, picture('a.png'));
+            await settle();
+
+            await act(async () => {
+                (composer.propsOf('ComposerControls')!.onRestore as (prompt: StashedPrompt) => void)({
+                    id: 'stash-1',
+                    text: 'Earlier: [Image #1]',
+                    mentions: [],
+                    skills: [],
+                    chats: [],
+                    attachments: [],
+                    createdAt: 1,
+                    references: []
+                });
+            });
+
+            expect(read(composer)).toBe('Earlier: [Image #1]');
+            expect(files(composer)).toEqual(['a.png']);
+            expect(strip(composer)).toEqual([['1']]);
+            expect(readDraft(CHAT).imageRefs ?? []).toEqual([]);
+        });
+
+        test('a recalled prompt names nothing either', async () => {
+            const items = [{ id: 'one', kind: 'user', turnId: 'turn-1', createdAt: 1, text: 'What is on [Image #1]?' }] as ChatThreadItem[];
+            const composer = await mount({ items });
+            await composer.press('ArrowUp');
+
+            expect(read(composer)).toBe('What is on [Image #1]?');
+            expect(pillsOf(composer.view().state)).toEqual([]);
+        });
+
+        test('a pick from a menu changes the text around a pill and leaves the pill', async () => {
+            const searchFiles = async (): Promise<string[]> => ['src/app.ts'];
+            const composer = await mount({ host: { searchFiles } });
+            await paste(composer, picture('a.png'));
+            await settle();
+            await composer.type('in @');
+            await settle();
+            await composer.press('Enter');
+
+            expect(read(composer)).toBe('{a.png 1} in @src/app.ts ');
+        });
+
+        test('a draft read from storage draws its pills on the files it kept, and a composer that opens on it sends the same', async () => {
+            withStorage();
+            const composer = await mount();
+            await composer.type('see ');
+            await paste(composer, picture('kept.png'));
+            await settle();
+            await composer.remount();
+
+            expect(read(composer)).toBe('see {kept.png 1} ');
+            expect(strip(composer)).toEqual([['1']]);
+            await composer.press('Enter');
+            expect(composer.sent[0]!.text).toBe('see [Image #1]');
+        });
+
+        test('a queued message taken back names its own pictures, and two that each said image 1 read 1 and 2', async () => {
+            const queued = infoOf({
+                activeTurnId: 'turn-1',
+                status: 'running',
+                running: true,
+                queue: [
+                    {
+                        id: 'queued',
+                        text: 'first [Image #1]',
+                        attachments: [{ id: 'att-1', name: 'queued.png', mime: 'image/png', size: 5, path: '/tmp/queued.png' }],
+                        createdAt: 1
+                    }
+                ]
+            } as Partial<ChatThreadInfo>);
+
+            const attachments = { useUrl: () => null, read: async () => new Blob(['image'], { type: 'image/png' }) } as unknown as ChatHost['attachments'];
+            const composer = await mount({ info: queued, host: { attachments } });
+            await composer.type('then ');
+            await paste(composer, picture('typed.png'));
+            await settle();
+            expect(read(composer)).toBe('then {typed.png 1} ');
+
+            await composer.click(composer.byLabel('Edit')!);
+            await settle();
+
+            expect(read(composer)).toBe('first {queued.png 1}\n\nthen {typed.png 2} ');
+            await composer.press('Enter');
+            expect(composer.sent[0]!.text).toBe('first [Image #1]\n\nthen [Image #2]');
+            expect(composer.sent[0]!.extras.attachments?.map((file) => file.name)).toEqual(['queued.png', 'typed.png']);
+        });
+    });
+
+    describe('a queued message changed where it stands', () => {
+        test('opens with its own pictures as pills, and goes back as labels with them', async () => {
+            const queued = infoOf({
+                activeTurnId: 'turn-1',
+                status: 'running',
+                running: true,
+                queue: [
+                    {
+                        id: 'queued',
+                        text: 'see [Image #2] before [Image #1]',
+                        attachments: [
+                            { id: 'att-1', name: 'one.png', mime: 'image/png', size: 5, path: '/tmp/one.png' },
+                            { id: 'att-2', name: 'two.png', mime: 'image/png', size: 5, path: '/tmp/two.png' }
+                        ],
+                        createdAt: 1
+                    }
+                ]
+            } as Partial<ChatThreadInfo>);
+
+            const edits: unknown[][] = [];
+            const editQueued = async (...args: unknown[]): Promise<ChatQueuedMessage | null> => {
+                edits.push(args);
+
+                return { id: 'queued', text: 'saved', createdAt: 1 };
+            };
+
+            const attachments = { useUrl: () => null, read: async () => new Blob(['image'], { type: 'image/png' }) } as unknown as ChatHost['attachments'];
+            const composer = await mount({
+                info: queued,
+                actions: { editQueued },
+                host: { attachments, useCanEditQueued: () => true, notify: () => undefined }
+            });
+            await composer.type('typed before');
+            await composer.click(composer.byLabel('Edit')!);
+            await settle();
+
+            expect(read(composer)).toBe('see {two.png 1} before {one.png 2}');
+            expect(strip(composer)).toEqual([['1'], ['2']]);
+
+            await composer.press('Enter');
+            await settle();
+
+            const [, , edit] = edits[0] as [string, string, { text: string; attachments: Array<{ name: string }> }];
+            expect(edit.text).toBe('see [Image #1] before [Image #2]');
+            expect(edit.attachments.map((file) => file.name)).toEqual(['two.png', 'one.png']);
+            expect(composer.text()).toBe('typed before');
+            expect(strip(composer)).toEqual([]);
+        });
+    });
+
+    describe('a send the host did not take', () => {
+        test('puts the text, the pills and the pictures back, and sends nothing again', async () => {
+            const composer = await mount({ onSend: async () => false });
+            await composer.type('like ');
+            await paste(composer, picture('a.png'), picture('b.png'));
+            await settle();
+            await composer.press('Enter');
+            await settle();
+
+            expect(read(composer)).toBe('like {a.png 1} {b.png 2} ');
+            expect(strip(composer)).toEqual([['1'], ['2']]);
+            expect(notice(composer)).toBe('Not sent. Your message is back in the box.');
+            expect(composer.sent.length).toBe(1);
+        });
+
+        test('a send that fails with an error does the same', async () => {
+            const composer = await mount({ onSend: () => Promise.reject(new Error('offline')) });
+            await composer.type('keep me');
+            await composer.press('Enter');
+            await settle();
+
+            expect(composer.text()).toBe('keep me');
+        });
+
+        test('what was typed while it was on its way stays, under the message that came back', async () => {
+            let answer: (taken: boolean) => void = () => undefined;
+            const composer = await mount({ onSend: () => new Promise<boolean>((resolve) => (answer = resolve)) });
+            await composer.type('sent ');
+            await paste(composer, picture('a.png'));
+            await settle();
+            await composer.press('Enter');
+            expect(composer.text()).toBe('');
+
+            await composer.type('typed since ');
+            await paste(composer, picture('b.png'));
+            await settle();
+            await act(async () => answer(false));
+            await settle();
+
+            expect(read(composer)).toBe('sent {a.png 1}\n\ntyped since {b.png 2} ');
+        });
+
+        test('a send the host took leaves the box as it is', async () => {
+            const composer = await mount({ onSend: async () => true });
+            await composer.type('gone');
+            await composer.press('Enter');
+            await settle();
+
+            expect(composer.text()).toBe('');
+            expect(notice(composer)).toBeNull();
+        });
+
+        test('eight files that no longer fit beside one added since are kept apart and offered until they fit', async () => {
+            let answer: (taken: boolean) => void = () => undefined;
+            const composer = await mount({ onSend: () => new Promise<boolean>((resolve) => (answer = resolve)) });
+            const eight = Array.from({ length: 8 }, (_, i) => picture(`sent-${i}.png`));
+            await paste(composer, ...eight);
+            await settle();
+            await composer.press('Enter');
+            expect(composer.text()).toBe('');
+
+            await composer.type('meanwhile ');
+            await paste(composer, picture('added.png'));
+            await settle();
+            await act(async () => answer(false));
+            await settle();
+
+            // Nothing was merged and nothing was lost: the draft is what was typed since, and the message waits.
+            expect(read(composer)).toBe('meanwhile {added.png 1} ');
+            expect(notice(composer)).toBe('Not sent. Its files do not fit beside the ones added since.');
+
+            await composer.click(button(composer, 'Put back')!);
+            expect(notice(composer)).toBe('Take 1 file out first to put the message back');
+            expect(files(composer)).toEqual(['added.png']);
+
+            // The offer stands through whatever else the box has to say.
+            await composer.click(composer.byLabel('Remove added.png')!);
+            expect(notices(composer)).toEqual(['Take 1 file out first to put the message back', 'Removed image 1 and its place in the text']);
+            await composer.click(button(composer, 'Put back')!);
+            await settle();
+
+            expect(notices(composer)).toEqual(['Not sent. Your message is back in the box.']);
+
+            expect(files(composer)).toEqual(eight.map((file) => file.name));
+            expect(pillsOf(composer.view().state).map((pill) => pill.n)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+            expect(composer.text().endsWith('\n\nmeanwhile ')).toBe(true);
+            expect(composer.sent.length).toBe(1);
+        });
+    });
 });

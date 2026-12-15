@@ -1,5 +1,5 @@
 import type { AgentKind, ModelSelection } from '@adecore/agent-contracts';
-import { Icon, PromptDialog, Surface, Tooltip } from '@adecore/ui';
+import { Button, Icon, Kbd, PromptDialog, Surface, Tooltip } from '@adecore/ui';
 import { formatNumber } from '@adecore/ui/format';
 import clsx from 'clsx';
 import { ChevronDown } from 'lucide-react';
@@ -13,7 +13,7 @@ import { useChatScope } from '../../scope';
 import { useProviders } from '../../state/providers';
 import { isEmptyDraft } from '../drafts';
 import { PROMPT_MAX_CHARS, promptGuard } from '../guards';
-import type { ImageRef } from '../image-refs';
+import { draftFiles, toWire, type DraftImages, type ImageRef } from '../image-refs';
 import { canSteer } from '../logic/steer';
 import { withoutRanges } from '../mentions';
 import { useChatPreferences } from '../preferences';
@@ -27,7 +27,7 @@ import { ComposerControls } from './composer/ComposerControls';
 import { ComposerMenu } from './composer/ComposerMenu';
 import { ComposerStatusLine } from './composer/ComposerStatusLine';
 import { DraftAttachments, DraftQuote } from './composer/DraftParts';
-import { imagesOf } from './composer/image-field';
+import { imagesOf, type ImagesChange } from './composer/image-field';
 import { composerKeyHandler } from './composer/key-handler';
 import { useHintedPlaceholder } from './composer/placeholder';
 import { QueuedMessages } from './composer/QueuedMessages';
@@ -40,7 +40,7 @@ import { useComposerSubmit } from './composer/use-composer-submit';
 import { useContinuableTurn } from './composer/use-continuable-turn';
 import { LEAVE_DROPS_TO_THE_CARD, useDraftFiles } from './composer/use-draft-files';
 import { useEffortStepper } from './composer/use-effort-stepper';
-import { useNotice } from './composer/use-notice';
+import { imagesChangeNotice, UNDO_SHORTCUT, useNotice } from './composer/use-notice';
 import { usePendingRequests } from './composer/use-pending-requests';
 import { usePromptHistory } from './composer/use-prompt-history';
 import { usePromptHold } from './composer/use-prompt-hold';
@@ -146,14 +146,15 @@ export function Composer({
         setNotice: notice.setNotice
     });
 
-    const guard = promptGuard(withQuote(draft.quote, draft.text));
+    // Counted as it leaves: a pill is longer on the wire than the placeholder it stands on here.
+    const guard = promptGuard(withQuote(draft.quote, toWire(draft).text));
     const continuable = useContinuableTurn(chatId, info);
     // The stopped turn something went out for, since the chat takes a moment to answer and Continue must not stand there meanwhile.
     const [sentFor, setSentFor] = useState<string | null>(null);
     const extraPrompts = useHostExtraPrompts(scope.id, chatId);
     const statusItems = useHostComposerStatus(scope.id, chatId);
 
-    const { submit, continueTurn, restoreStashed, toggleStash } = useComposerSubmit({
+    const { submit, continueTurn, restoreStashed, toggleStash, unsent } = useComposerSubmit({
         chatId,
         writable,
         guard,
@@ -185,11 +186,8 @@ export function Composer({
                         setSentFor(null);
                     }
                 },
-                (error: unknown) => {
-                    setSentFor(null);
-
-                    throw error;
-                }
+                // The caller has the promise itself and answers its failure; this branch of it only puts Continue back.
+                () => setSentFor(null)
             );
 
             return sent;
@@ -251,6 +249,36 @@ export function Composer({
         () => true
     );
 
+    /* The editor reports its files and pills; a step that took some out says so, with the way back. */
+    const onImagesChange = (images: DraftImages, change: ImagesChange): void => {
+        box.setImages(images);
+        const said = change.by === 'edit' || change.by === 'file' ? imagesChangeNotice(change, t) : null;
+
+        if (said === null) {
+            // An undo, a redo or another draft: what a notice offered to take back is no longer what it was.
+            notice.dismissAction();
+
+            return;
+        }
+
+        notice.setNotice(
+            said.text,
+            'info',
+            said.undoable
+                ? {
+                      label: t('attachments.image.undo'),
+                      kbd: UNDO_SHORTCUT,
+                      // The same undo the key runs, so the button and the key are one step in one history.
+                      run: () => {
+                          inputRef.current?.undo();
+                          inputRef.current?.focus();
+                      }
+                  }
+                : undefined
+        );
+    };
+
+    const strip = draftFiles(draft.text, draft.imageRefs ?? NO_IMAGE_REFS, draft.attachments);
     const queue = info.queue ?? [];
     const heldTask = info.queueHeld?.task;
     const held = info.queueHeld === undefined ? undefined : { task: (info.background ?? []).find((task) => task.id === heldTask) ?? null };
@@ -362,7 +390,9 @@ export function Composer({
                                 onSourceGone={() => notice.setNotice(t('rows.user.quoteGone'), 'info')}
                             />
                         )}
-                        {draft.attachments.length > 0 && <DraftAttachments attachments={draft.attachments} onRemove={box.removeAttachment} />}
+                        {strip.length > 0 && (
+                            <DraftAttachments files={strip} lit={lit} onLit={setLit} onRemove={box.removeAttachment} onName={files.nameImage} />
+                        )}
                         <ComposerInput
                             ref={inputRef}
                             dictationToolbar={dictationToolbar}
@@ -376,12 +406,14 @@ export function Composer({
                             aria={menus.inputAria}
                             onChange={(value, selection, state) => {
                                 hold.noteInput();
+                                // The next edit closes an offer to undo the one before it.
+                                notice.dismissAction();
                                 box.setText(value);
                                 menus.setMenuIndex(0);
                                 menus.trackTriggers(withoutRanges(value, imagesOf(state).refs), selection, state);
                                 history.edited(value);
                             }}
-                            onImagesChange={box.setImages}
+                            onImagesChange={onImagesChange}
                             onSelectionChange={(value, selection, state) => menus.trackTriggers(withoutRanges(value, imagesOf(state).refs), selection, state)}
                             onBlur={() => {
                                 menus.close();
@@ -392,12 +424,29 @@ export function Composer({
                             onPaste={files.onPaste}
                             onCopy={files.onCopy}
                         />
+                        {unsent && (
+                            <div className="flex items-center gap-2 px-5 pb-1 text-xs text-status-error @max-md/composer:px-3.5" role="alert">
+                                <span className="min-w-0">{unsent.said}</span>
+                                <Button size="xs" onClick={unsent.restore}>
+                                    {t('attachments.image.composer.restore')}
+                                </Button>
+                            </div>
+                        )}
                         {notice.notice && (
                             <div
-                                className={clsx('px-5 pb-1 text-xs @max-md/composer:px-3.5', notice.tone === 'error' ? 'text-status-error' : 'text-text-muted')}
+                                className={clsx(
+                                    'flex items-center gap-2 px-5 pb-1 text-xs @max-md/composer:px-3.5',
+                                    notice.tone === 'error' ? 'text-status-error' : 'text-text-muted'
+                                )}
                                 role={notice.tone === 'error' ? 'alert' : 'status'}
                             >
-                                {notice.notice}
+                                <span className="min-w-0">{notice.notice}</span>
+                                {notice.action && (
+                                    <Button size="xs" onClick={notice.action.run}>
+                                        {notice.action.label}
+                                        {notice.action.kbd && <Kbd shortcut={notice.action.kbd} variant="inline" />}
+                                    </Button>
+                                )}
                             </div>
                         )}
                         {guard.visible && (

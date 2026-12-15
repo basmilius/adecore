@@ -203,6 +203,28 @@ export function draftPills(text: string, refs: readonly ImageRef[], attachments:
     }));
 }
 
+/* A file of a draft as its strip shows it. */
+export interface DraftFile {
+    upload: ChatAttachmentUpload;
+    key: string;
+    /* The number a picture has in the text; null for a file that is no picture. */
+    n: number | null;
+    /* How many places in the text name it. */
+    times: number;
+}
+
+/* The files of a draft in the order they are sent in, each picture with its number and how often the text names it. */
+export function draftFiles(text: string, refs: readonly ImageRef[], attachments: readonly ChatAttachmentUpload[]): DraftFile[] {
+    const named = namedImages(text, refs, attachments);
+    const ordered = named.refs.length === 0 ? attachments : wireOrder(named, attachments);
+
+    return ordered.map((upload) => {
+        const key = uploadKey(upload);
+
+        return { upload, key, n: named.numbers.get(key) ?? null, times: named.refs.filter((ref) => ref.key === key).length };
+    });
+}
+
 export function shiftImageRefs(refs: readonly ImageRef[], by: number): ImageRef[] {
     return by === 0 ? [...refs] : refs.map((ref) => ({ ...ref, from: ref.from + by, to: ref.to + by }));
 }

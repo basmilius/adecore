@@ -1,5 +1,5 @@
 import { CHAT_ATTACHMENTS_MAX_BYTES, CHAT_ATTACHMENTS_MAX_COUNT, type ChatAttachmentUpload } from '@adecore/agent-contracts';
-import { invertedEffects } from '@codemirror/commands';
+import { invertedEffects, isolateHistory } from '@codemirror/commands';
 import {
     Annotation,
     EditorSelection,
@@ -341,6 +341,24 @@ const undoable = invertedEffects.of((tr) => {
     return remove.length === 0 && restore.length === 0 && revive.length === 0 ? [] : [changeImages.of({ restore, revive, remove })];
 });
 
+/*
+ * A step that adds or takes a file or a pill stands alone in the history. The editor would otherwise
+ * join it with the typing or the delete beside it, and what an undo then puts back would no longer be
+ * the text this one step took, which is how its pills are found again.
+ */
+const ownStep = EditorState.transactionExtender.of((tr) => {
+    const start = tr.startState.field(imageDraft, false);
+
+    if (start === undefined || tr.annotation(Transaction.addToHistory) === false || (!tr.docChanged && tr.effects.length === 0)) {
+        return null;
+    }
+
+    const end = nextImages(start, tr);
+    const same = end.uploads === start.uploads && end.refs.length === start.refs.length && end.refs.every((ref, index) => ref.key === start.refs[index]!.key);
+
+    return same ? null : { annotations: isolateHistory.of('full') };
+});
+
 /* A selection never ends inside a pill: a caret steps to its end, and a range takes the whole of it. */
 const wholePills = EditorState.transactionFilter.of((tr) => {
     const start = tr.startState.field(imageDraft, false);
@@ -385,7 +403,7 @@ const wholePills = EditorState.transactionFilter.of((tr) => {
 
 /* The field with a draft's files and ranges, the history's side of it and the rule that keeps a pill whole. */
 export function imageDraftExtension(): Extension {
-    return [imageDraft, undoable, wholePills];
+    return [imageDraft, undoable, ownStep, wholePills];
 }
 
 /* The same field, starting on a draft read from storage. */

@@ -1,11 +1,13 @@
-import type { ChatAttachmentUpload } from '@adecore/agent-contracts';
 import { ContextMenu, Icon, IconButton, Tooltip } from '@adecore/ui';
-import { CornerLeftUp, Paperclip, X } from 'lucide-react';
+import { CornerLeftUp, Paperclip, TextCursorInput, X } from 'lucide-react';
+import type { DragEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useChatScope } from '../../../scope';
-import { formatBytes, isImageAttachment, uploadBytes } from '../../attachments';
+import { formatBytes, uploadBytes } from '../../attachments';
+import type { DraftFile } from '../../image-refs';
 import { jumpToTimelineItem } from '../../timeline-scroll';
 import { UploadThumb } from '../UploadThumb';
+import { writeImagePillDrag } from './chip-paste';
 
 const ROW = 'px-5 pt-4 @max-md/composer:px-3.5 @max-md/composer:pt-3';
 
@@ -66,36 +68,102 @@ function RemoveItem({ onRemove }: { onRemove(): void }) {
     );
 }
 
-/* The files the message carries: an image as a thumbnail, anything else by its name and size. */
-export function DraftAttachments({ attachments, onRemove }: { attachments: readonly ChatAttachmentUpload[]; onRemove(index: number): void }) {
+interface DraftAttachmentsProps {
+    files: readonly DraftFile[];
+    /* The picture whose pills are under the pointer or the focus, by its key. */
+    lit: string | null;
+    /* The pointer or the focus is on a picture, or left it. */
+    onLit(key: string | null): void;
+    onRemove(key: string): void;
+    /* Names a picture once more, at the caret. */
+    onName(key: string): void;
+}
+
+const BADGE = 'pointer-events-none absolute bottom-1 rounded-sm px-1 text-xs font-medium tabular-nums';
+
+/*
+ * The files the message carries: a picture as a thumbnail under the number its pills have, anything
+ * else by its name and size. A thumbnail and its pills light up together, and dragging one into the
+ * text names its picture once more.
+ */
+export function DraftAttachments({ files, lit, onLit, onRemove, onName }: DraftAttachmentsProps) {
     const { t } = useTranslation('agent-chat');
 
     return (
         <div className={`flex flex-wrap gap-2 ${ROW}`}>
-            {attachments.map((attachment, index) => (
-                <ContextMenu.Root key={`${attachment.name}-${index}`}>
-                    <ContextMenu.Trigger className="group/thumb relative">
-                        {isImageAttachment(attachment.mime) ? (
-                            <UploadThumb upload={attachment} />
-                        ) : (
+            {files.map(({ upload, key, n, times }) => (
+                <ContextMenu.Root key={key}>
+                    <ContextMenu.Trigger
+                        className="group/thumb relative"
+                        {...(n === null
+                            ? {}
+                            : {
+                                  draggable: true,
+                                  'data-image-key': key,
+                                  onDragStart: (e: DragEvent<HTMLElement>) => {
+                                      writeImagePillDrag(e.dataTransfer, key);
+                                      e.dataTransfer.effectAllowed = 'copy';
+                                  },
+                                  onMouseEnter: () => onLit(key),
+                                  onMouseLeave: () => onLit(null),
+                                  onFocus: () => onLit(key),
+                                  onBlur: () => onLit(null)
+                              })}
+                    >
+                        {n === null ? (
                             <span className="flex h-14 w-36 flex-col justify-center gap-0.5 rounded-lg border border-border bg-surface-sunken px-2.5">
                                 <span className="flex items-center gap-1.5 text-xs text-text">
                                     <Icon icon={Paperclip} size={12} className="shrink-0 text-text-faint" />
-                                    <span className="truncate">{attachment.name}</span>
+                                    <span className="truncate">{upload.name}</span>
                                 </span>
-                                <span className="pl-5 text-xs text-text-faint">{formatBytes(uploadBytes(attachment))}</span>
+                                <span className="pl-5 text-xs text-text-faint">{formatBytes(uploadBytes(upload))}</span>
                             </span>
+                        ) : (
+                            <Tooltip
+                                label={`${t('attachments.image.label', { n })}: ${times === 0 ? t('attachments.image.unnamed') : t('attachments.image.named', { count: times })}`}
+                            >
+                                <span className="block">
+                                    <UploadThumb upload={upload} lit={lit === key} />
+                                    <span aria-hidden className={`${BADGE} left-1 bg-surface-raised text-text`}>
+                                        {n}
+                                    </span>
+                                    {times > 1 && (
+                                        <span aria-hidden className={`${BADGE} right-1 bg-accent text-accent-text`}>
+                                            {t('attachments.image.times', { count: times })}
+                                        </span>
+                                    )}
+                                </span>
+                            </Tooltip>
+                        )}
+                        {n !== null && (
+                            <IconButton
+                                icon={TextCursorInput}
+                                size="2xs"
+                                label={t('attachments.image.mention')}
+                                className="absolute -top-1.5 -left-1.5 border border-border bg-surface-raised opacity-0 transition-opacity group-hover/thumb:opacity-100 focus-visible:opacity-100"
+                                // The editor keeps the caret it has; the press would otherwise take the focus first.
+                                onMouseDown={(e) => e.preventDefault()}
+                                onClick={() => onName(key)}
+                            />
                         )}
                         <IconButton
                             icon={X}
                             size="2xs"
-                            label={t('composer.removeAttachment', { name: attachment.name })}
+                            label={t('composer.removeAttachment', { name: upload.name })}
                             className="absolute -top-1.5 -right-1.5 border border-border bg-surface-raised opacity-0 transition-opacity group-hover/thumb:opacity-100 focus-visible:opacity-100"
-                            onClick={() => onRemove(index)}
+                            onClick={() => onRemove(key)}
                         />
                     </ContextMenu.Trigger>
                     <ContextMenu.Popup>
-                        <RemoveItem onRemove={() => onRemove(index)} />
+                        {n !== null && (
+                            <>
+                                <ContextMenu.Item onClick={() => onName(key)}>
+                                    <Icon icon={TextCursorInput} size={14} /> {t('attachments.image.mention')}
+                                </ContextMenu.Item>
+                                <ContextMenu.Separator />
+                            </>
+                        )}
+                        <RemoveItem onRemove={() => onRemove(key)} />
                     </ContextMenu.Popup>
                 </ContextMenu.Root>
             ))}

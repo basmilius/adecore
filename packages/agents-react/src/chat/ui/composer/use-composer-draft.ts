@@ -3,6 +3,7 @@ import { EMPTY_DRAFT, joinDraftText, readDraft, takeDraftOffers, writeDraft, typ
 import type { DraftImages } from '../../image-refs';
 import type { ComposerInputHandle } from '../ComposerInput';
 import { QuoteTakerContext } from '../quote-selection';
+import { removeFile } from './insert';
 
 export interface ComposerDraft {
     draft: ChatDraft;
@@ -15,7 +16,8 @@ export interface ComposerDraft {
     setImages(images: DraftImages): void;
     clear(): void;
     removeQuote(): void;
-    removeAttachment(index: number): void;
+    /* Takes a file out with every pill that names it, by the key of its upload, as a step the editor can undo. */
+    removeAttachment(key: string): void;
 }
 
 /* The chat's unsent prompt, kept in storage as it changes and open to text and quotes handed in from outside. */
@@ -65,8 +67,8 @@ export function useComposerDraft(chatId: string, inputRef: RefObject<ComposerInp
         inputRef.current?.focus();
     };
 
-    const removeAttachment = (index: number): void => {
-        setDraft((current) => ({ ...current, attachments: current.attachments.filter((_, i) => i !== index) }));
+    const removeAttachment = (key: string): void => {
+        inputRef.current?.edit((state) => removeFile(state, key));
     };
 
     return { draft, setDraft, latest, setText, setImages, clear, removeQuote, removeAttachment };
