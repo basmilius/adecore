@@ -32,6 +32,14 @@ export const TOKEN_ICON_BOX = 'mr-1 inline-block align-[calc(0.5cap-7px)]';
 /* The same middle for the 12px mark the composer draws, in a box whose bottom edge is its baseline. */
 export const TOKEN_ICON_IN_EDITOR = 'mr-1 inline-block align-[calc(0.5cap-6px)]';
 
+/* A picture's own small thumbnail in place of the mark, 12px in the editor's pill and 14px in a message's. */
+export const IMAGE_CHIP_THUMB = 'rounded-sm object-cover';
+export const IMAGE_CHIP_THUMB_IN_EDITOR = 'size-3';
+export const IMAGE_CHIP_THUMB_IN_MESSAGE = 'size-3.5';
+
+/* A picture's pill while its thumbnail in the strip, or another pill of it, is hovered or focused. */
+export const IMAGE_CHIP_LIT = 'bg-accent-soft text-accent shadow-[inset_0_0_0_1px_var(--accent)]';
+
 /* The same pill in the transcript: a real inline box a shade smaller than the text around it, with
    the icon in place of the sigil. */
 export const CHIP_IN_MESSAGE = 'inline-flex h-5 max-w-full items-center gap-1 rounded-md px-1.5 align-[-3px] text-xs/none font-medium';

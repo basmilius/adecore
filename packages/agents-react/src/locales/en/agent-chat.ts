@@ -14,7 +14,20 @@ export default {
             tooHeavy: 'At most {{size}} in total per message'
         },
         unreadable: 'Could not read {{name}}',
-        unreadableThumbnail: 'Could not read the thumbnail'
+        unreadableThumbnail: 'Could not read the thumbnail',
+        image: {
+            label: 'image {{n}}',
+            named_one: 'Named once in the text',
+            named_other: 'Named {{count}} times in the text',
+            times: '{{count}}×',
+            unnamed: 'Not named in the text',
+            mention: 'Name in the text',
+            open: 'Open image {{n}}',
+            removed: 'Removed image {{n}}',
+            removedNamed_one: 'Removed image {{n}} and its place in the text',
+            removedNamed_other: 'Removed image {{n}} and its {{count}} places in the text',
+            undo: 'Undo'
+        }
     },
     references: {
         gone: 'Not in this project',

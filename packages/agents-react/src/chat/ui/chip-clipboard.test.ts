@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { ChatAssistantItem, ChatUserItem } from '@adecore/agent-contracts';
 import type { Referables } from '../../host/references';
-import { rowClipboardChips } from './chip-clipboard';
+import { rowClipboardChips, withImageLabels } from './chip-clipboard';
 
 const items: Referables['items'] = [{ id: 'view-sketch', name: 'Sketch', kind: 'drawing', group: 'views' }];
 
@@ -38,5 +38,20 @@ describe('rowClipboardChips', () => {
             skills: [],
             references: []
         });
+    });
+});
+
+describe('withImageLabels', () => {
+    test('each pill copies as the label of its number', () => {
+        expect(
+            withImageLabels('see [image] and [image]!', [
+                { from: 16, to: 23, n: 1 },
+                { from: 4, to: 11, n: 2 }
+            ])
+        ).toBe('see [Image #2] and [Image #1]!');
+    });
+
+    test('a text without pills stays as it is', () => {
+        expect(withImageLabels('plain', [])).toBe('plain');
     });
 });

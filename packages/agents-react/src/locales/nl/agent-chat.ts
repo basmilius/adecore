@@ -14,7 +14,20 @@ export default {
             tooHeavy: 'Hoogstens {{size}} in totaal per bericht'
         },
         unreadable: 'Kon {{name}} niet lezen',
-        unreadableThumbnail: 'Kon de miniatuur niet lezen'
+        unreadableThumbnail: 'Kon de miniatuur niet lezen',
+        image: {
+            label: 'afbeelding {{n}}',
+            named_one: 'Eén keer genoemd in de tekst',
+            named_other: '{{count}} keer genoemd in de tekst',
+            times: '{{count}}×',
+            unnamed: 'Niet genoemd in de tekst',
+            mention: 'Noem in de zin',
+            open: 'Afbeelding {{n}} openen',
+            removed: 'Afbeelding {{n}} weggehaald',
+            removedNamed_one: 'Afbeelding {{n}} en de plek in de tekst weggehaald',
+            removedNamed_other: 'Afbeelding {{n}} en de {{count}} plekken in de tekst weggehaald',
+            undo: 'Ongedaan maken'
+        }
     },
     references: {
         gone: 'Niet in dit project',
