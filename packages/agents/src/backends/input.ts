@@ -239,17 +239,36 @@ export function splitSkillPrompt(text: string, skills: string[]): { lead: string
     return { lead: lead.replace(/^(?:[ \t]*\n)+/, '').trimEnd(), invocation: `/${last.name}` };
 }
 
-/* Paths stay in the prompt so the agent can also edit or copy the original attachments. */
-export function attachmentNote(attachments: ChatAttachment[], text = ''): string {
+/* ACP sends one block per attachment and needs a path only for files sent as links. */
+export function attachmentNote(attachments: ChatAttachment[], text: string, acpBlocks?: readonly { type: string }[]): string {
     const labeled = imageTokenRanges(text, numberedImages(attachments).length).length > 0;
+    const lines: string[] = [];
     let imageNumber = 0;
-    const lines = attachments.map((attachment) => {
+    let imageBlock = 0;
+
+    for (const [index, attachment] of attachments.entries()) {
         const label = labeled && isChatImage(attachment) ? `${imageToken(++imageNumber)} ` : '';
+        const block = acpBlocks?.[index];
+
+        // A picture sent as a link (for example HEIC) counts for the label but has no image block.
+        if (block?.type === 'image') {
+            imageBlock++;
+
+            if (label !== '') {
+                lines.push(`- ${label}= image block ${imageBlock}`);
+            }
+
+            continue;
+        }
+
+        if (block?.type === 'resource') {
+            continue;
+        }
+
         // A file name must not be able to start another line in the list of labels.
         const name = labeled ? attachment.name.replace(/[\r\n\u0085\u2028\u2029]+/g, ' ') : attachment.name;
-
-        return `- ${label}${attachment.path} (${name})`;
-    });
+        lines.push(`- ${label}${attachment.path} (${name})`);
+    }
 
     return lines.length === 0 ? '' : `Attached files:\n${lines.join('\n')}`;
 }
