@@ -3,7 +3,7 @@ import { isValidElement, type ReactElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { forgetParsedMarkdown, parseMarkdown } from './markdown-cache';
+import { forgetParsedMarkdown, messageVariant, parseMarkdown } from './markdown-cache';
 import { CHIP_TAG, rehypeNamedReferences } from './rehype-chips';
 import { FADE_CLASS, rehypeFadeWords } from './rehype-fade';
 
@@ -32,6 +32,17 @@ async function installedUrlAttributes(): Promise<Record<string, readonly string[
 }
 
 describe('parseMarkdown', () => {
+    test('reuses a message only with the same ordered picture bindings', () => {
+        const options = { children: 'See [Image #1]' };
+        const draw = (ids?: string[]) => parseMarkdown(messageVariant({}, ids), options);
+        const first = draw(['one', 'two']);
+
+        expect(draw(['one', 'two'])).toBe(first);
+        expect(draw(['two', 'one'])).not.toBe(first);
+        expect(draw(['other', 'two'])).not.toBe(first);
+        expect(draw()).not.toBe(first);
+    });
+
     test('sanitizes unsafe URL protocols and preserves safe URLs', () => {
         const element = parseMarkdown(null, {
             remarkPlugins: [remarkGfm],

@@ -1,3 +1,4 @@
+import { imageTokenRanges } from '@adecore/agent-contracts';
 import { chipText, namedChipValue, tokenizeChips, tokenizeNamedReferences, type ChipSegment, type ReferenceToken } from '../mentions';
 
 /* Just the part of hast this plugin touches; the package's own types are not a dependency here. */
@@ -50,14 +51,90 @@ function valueOf(segment: Exclude<ChipSegment, { kind: 'text' }>): string {
 // What every named chip starts with, so a text without one skips the walk.
 const NAMED_CHIP_HINT = /@(model|account):/;
 
+// Dedicated tag so the renderer maps chips directly without wrapping every ordinary span.
+export const CHIP_TAG = 'chat-chip';
+
 // Inline code overrules a chip: `@a.ts` between backticks is code, not a mention.
-const SKIPPED = new Set(['code', 'pre']);
+const SKIPPED = new Set(['code', 'pre', CHIP_TAG]);
 
 // A link already leads somewhere of its own.
 const SKIPPED_IN_REPLIES = new Set(['code', 'pre', 'a']);
 
-// Dedicated tag so the renderer maps chips directly without wrapping every ordinary span.
-export const CHIP_TAG = 'chat-chip';
+interface MarkdownNode {
+    type: string;
+    value?: string;
+    children?: MarkdownNode[];
+    position?: { start: { offset?: number }; end: { offset?: number } };
+    data?: { hName: string; hProperties: Record<string, string> };
+}
+
+/*
+ * Before remark-breaks drops source offsets. A quoted line and the unquoted line after it can
+ * share a single Markdown text node. Only the original text tells us which label is a picture.
+ */
+export function remarkImageChips({ imageCount }: { imageCount: number }) {
+    return (tree: MarkdownNode, file: { value: unknown }) => {
+        const source = String(file.value);
+        const ranges = new Map(imageTokenRanges(source, imageCount).map((range) => [range.from, range.n]));
+
+        const splitImages = (node: MarkdownNode): MarkdownNode[] => {
+            if (node.children !== undefined && node.type !== 'link' && node.type !== 'linkReference') {
+                node.children = node.children.flatMap(splitImages);
+            }
+
+            const start = node.position?.start.offset;
+            const end = node.position?.end.offset;
+            const text = node.value;
+
+            if (node.type !== 'text' || start === undefined || end === undefined || !text?.includes('[Image #')) {
+                return [node];
+            }
+
+            // Entities and escapes can shorten the text before a label. Match the literal labels
+            // in order, leaving the node alone if decoding introduced another one.
+            const labels = /\[Image #\d+\]/g;
+            const written = [...source.slice(start, end).matchAll(labels)];
+            const shown = [...text.matchAll(labels)];
+
+            if (written.length !== shown.length) {
+                return [node];
+            }
+
+            const parts: MarkdownNode[] = [];
+            let cursor = 0;
+
+            for (const [index, match] of shown.entries()) {
+                const original = written[index]!;
+                const n = ranges.get(start + original.index);
+
+                if (n === undefined || original[0] !== match[0]) {
+                    continue;
+                }
+
+                if (cursor < match.index) {
+                    parts.push({ type: 'text', value: text.slice(cursor, match.index) });
+                }
+
+                parts.push({
+                    type: 'text',
+                    value: match[0],
+                    data: { hName: CHIP_TAG, hProperties: { dataChip: 'image', dataValue: String(n) } }
+                });
+                cursor = match.index + match[0].length;
+            }
+
+            if (cursor < text.length) {
+                parts.push({ type: 'text', value: text.slice(cursor) });
+            }
+
+            return parts;
+        };
+
+        if (ranges.size > 0) {
+            splitImages(tree);
+        }
+    };
+}
 
 /* A chip as an element: the renderer reads `data-chip` and `data-value` (a reference's id), the text keeps the sigil. */
 function chipElement(segment: Exclude<ChipSegment, { kind: 'text' }>): HastElement {
