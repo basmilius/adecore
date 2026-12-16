@@ -740,6 +740,35 @@ describe('a draft set from outside', () => {
         expect(draft.state.selection.main.head).toBe(text.length);
     });
 
+    test('with the line ends of another machine lands as the editor holds it, the caret at its end', () => {
+        const draft = new Draft('', {});
+        // Counted over the text as given, where the pill stands one further than in the editor.
+        const synced = syncFromOutside(draft.state, { text: 'a\r\n[image]', attachments: [a], refs: [{ from: 3, to: 10, key: uploadKey(a) }] })!;
+
+        draft.uploads.a = a;
+        draft.apply(synced.spec);
+        expect(draft.read()).toBe('a\n{a1}');
+        expect(draft.state.selection.main.head).toBe(9);
+        expect(draft.state.doc.length).toBe(9);
+    });
+
+    test('with other line ends on every line keeps each pill on its file', () => {
+        const draft = new Draft('', {});
+        const text = '[image]\r\nthen\r\n\r\n[image]\rand [image]';
+        const refs = [
+            { from: 0, to: 7, key: uploadKey(a) },
+            { from: 17, to: 24, key: uploadKey(b) },
+            { from: 29, to: 36, key: uploadKey(a) }
+        ];
+
+        draft.uploads.a = a;
+        draft.uploads.b = b;
+        draft.apply(syncFromOutside(draft.state, { text, attachments: [a, b], refs })!.spec);
+        expect(draft.read()).toBe('{a1}\nthen\n\n{b2}\nand {a1}');
+        // In line from here on: the same draft handed in again changes nothing.
+        expect(syncFromOutside(draft.state, { text, attachments: [a, b], refs: null })).toBeNull();
+    });
+
     test('is in line when nothing differs', () => {
         const draft = new Draft('see {a}', { a });
         expect(syncFromOutside(draft.state, { text: draft.state.doc.toString(), attachments: [a], refs: null })).toBeNull();

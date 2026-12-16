@@ -16,7 +16,18 @@ import {
     type TransactionSpec
 } from '@codemirror/state';
 import { uploadBytes } from '../../attachments';
-import { draftPills, imageNumbers, kindOf, PLACEHOLDERS, uploadKey, validImageRefs, type DraftImages, type DraftPill, type ImageRef } from '../../image-refs';
+import {
+    draftPills,
+    imageNumbers,
+    kindOf,
+    PLACEHOLDERS,
+    uploadKey,
+    validImageRefs,
+    withLineFeeds,
+    type DraftImages,
+    type DraftPill,
+    type ImageRef
+} from '../../image-refs';
 
 /* Marks a transaction that brings the editor in line with a value set from outside, so it is not reported back. */
 export const externalChange = Annotation.define<boolean>();
@@ -520,11 +531,14 @@ function changedSpan(from: string, to: string): ChangeSpec | null {
 export function syncFromOutside(state: EditorState, draft: OutsideDraft, replaced = false): { spec: TransactionSpec; fresh: boolean } | null {
     const current = imagesOf(state);
     const doc = state.doc.toString();
-    const changes = changedSpan(doc, draft.text);
+    // The editor reads every line end as a line feed, so the text and its ranges are brought to that before either is compared or set.
+    const outside = withLineFeeds(draft.text, draft.refs ?? []);
+    const span = changedSpan(doc, outside.text);
+    const changes = span === null ? null : state.changes(span);
     const files = !sameItems(current.uploads, draft.attachments);
-    const emptied = draft.text === '' && draft.attachments.length === 0 && (doc !== '' || current.uploads.length > 0);
+    const emptied = outside.text === '' && draft.attachments.length === 0 && (doc !== '' || current.uploads.length > 0);
     // Ranges handed in that the editor already holds over the same text set nothing.
-    const refs = draft.refs !== null && changes === null && sameRefs(draft.refs, current.refs) ? null : draft.refs;
+    const refs = draft.refs === null || (changes === null && sameRefs(outside.refs, current.refs)) ? null : outside.refs;
     const fresh = replaced || emptied || refs !== null || current.uploads.some((upload) => !draft.attachments.includes(upload));
 
     if (changes === null && !files && !fresh) {
@@ -533,7 +547,8 @@ export function syncFromOutside(state: EditorState, draft: OutsideDraft, replace
 
     return {
         spec: {
-            ...(changes === null ? {} : { changes, selection: { anchor: draft.text.length } }),
+            // The end of the document the change leaves, never the length of a text counted somewhere else.
+            ...(changes === null ? {} : { changes, selection: { anchor: changes.newLength } }),
             effects: files || fresh ? setImages.of({ uploads: draft.attachments, refs, fresh, replaced }) : [],
             annotations: [externalChange.of(true), Transaction.addToHistory.of(false)]
         },

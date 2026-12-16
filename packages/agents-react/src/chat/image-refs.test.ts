@@ -17,6 +17,7 @@ import {
     toWire,
     uploadKey,
     validImageRefs,
+    withLineFeeds,
     type ImageRef
 } from './image-refs';
 
@@ -229,8 +230,9 @@ describe('what comes back in', () => {
                 entry.expected.map((label) => (label.kind === 'image' ? IMAGE_PLACEHOLDER : FILE_PLACEHOLDER))
             );
 
+            // The text comes in with line feeds alone, so a line end of two characters counts one here.
             expect(back.text.length - back.imageRefs.reduce((sum, ref) => sum + ref.to - ref.from, 0)).toBe(
-                entry.text.length - entry.expected.reduce((sum, label) => sum + label.to - label.from, 0)
+                entry.text.replaceAll('\r\n', '\n').length - entry.expected.reduce((sum, label) => sum + label.to - label.from, 0)
             );
         });
     }
@@ -486,5 +488,54 @@ describe('the strip of a draft', () => {
 
     test('each file is found by the key of its upload', () => {
         expect(draftFiles('', [], [a, pdf]).map((file) => file.key)).toEqual([uploadKey(a), uploadKey(pdf)]);
+    });
+});
+
+describe('a message with the line ends of another machine', () => {
+    const a = upload('a.png');
+    const spec = upload('spec.pdf', 'application/pdf');
+
+    test('comes in with line feeds alone, each pill over its own placeholder', () => {
+        // The proof of the review: the range once stood at 3 to 10, past the nine characters the editor holds.
+        const back = fromWire('a\r\n[Image #1]', [a]);
+
+        expect(back).toEqual({ text: 'a\n[image]', imageRefs: [{ from: 2, to: 9, key: uploadKey(a) }] });
+        expect(validImageRefs(back.text, back.imageRefs, [a])).toEqual(back.imageRefs);
+    });
+
+    test('over several lines and both kinds, there and back', () => {
+        const back = fromWire('see [Image #1]\r\n\r\nand [File #1]\rthen\r\n[Image #1] again', [a, spec]);
+
+        expect(back.text).toBe('see [image]\n\nand [file]\nthen\n[image] again');
+        expect(back.imageRefs.map((ref) => back.text.slice(ref.from, ref.to))).toEqual(['[image]', '[file]', '[image]']);
+        expect(toWire({ ...back, attachments: [a, spec] })).toEqual({
+            text: 'see [Image #1]\n\nand [File #1]\nthen\n[Image #1] again',
+            attachments: [a, spec]
+        });
+    });
+
+    test('ranges counted over such a text move with the characters that go', () => {
+        const text = 'one\r\n[image]\r\ntwo\r[file] [image]';
+        const refs = [
+            { from: 5, to: 12, key: 'k1' },
+            { from: 18, to: 24, key: 'k2' },
+            { from: 25, to: 32, key: 'k3' }
+        ];
+        const moved = withLineFeeds(text, refs);
+
+        expect(moved.text).toBe('one\n[image]\ntwo\n[file] [image]');
+        expect(moved.refs.map((ref) => [moved.text.slice(ref.from, ref.to), ref.key])).toEqual([
+            ['[image]', 'k1'],
+            ['[file]', 'k2'],
+            ['[image]', 'k3']
+        ]);
+    });
+
+    test('a text with line feeds alone is handed back as it is', () => {
+        const refs = [{ from: 2, to: 9, key: 'k1' }];
+        const same = withLineFeeds('a\n[image]', refs);
+
+        expect(same.refs).toBe(refs);
+        expect(same.text).toBe('a\n[image]');
     });
 });

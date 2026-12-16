@@ -1,7 +1,17 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type Dispatch, type RefObject, type SetStateAction } from 'react';
 import { flushSync } from 'react-dom';
 import { useChatScope } from '../../../scope';
-import { EMPTY_DRAFT, giveBackUnsent, joinDraftText, readDraft, takeDraftOffers, writeDraft, type ChatDraft, type ReservedRoom } from '../../drafts';
+import {
+    draftWithLineFeeds,
+    EMPTY_DRAFT,
+    giveBackUnsent,
+    joinDraftText,
+    readDraft,
+    takeDraftOffers,
+    writeDraft,
+    type ChatDraft,
+    type ReservedRoom
+} from '../../drafts';
 import type { DraftImages } from '../../image-refs';
 import { closeQueuedEdit, noteQueuedEdit, openQueuedEdit, queuedEditOf, queuedEditStamp } from '../../queued-edit';
 import {
@@ -149,25 +159,38 @@ function given(state: DraftState, ticket: number, message: ChatDraft, kind: Retu
     };
 }
 
+/*
+ * The entrance of the box: whatever draft a step leaves holds line feeds alone, as the editor does,
+ * so its ranges and the selection the editor is given stand inside the text it draws.
+ */
+function entered(state: DraftState): DraftState {
+    const draft = draftWithLineFeeds(state.draft);
+
+    return draft === state.draft ? state : { ...state, draft };
+}
+
 /* The chat's unsent prompt, kept in storage as it changes and open to text, quotes and messages handed in from outside. */
 export function useComposerDraft(chatId: string, inputRef: RefObject<ComposerInputHandle | null>): ComposerDraft {
     const scope = useChatScope();
     const key = scope.keyOf(chatId);
 
-    const [state, setState] = useState<DraftState>(() => {
+    const [state, setEntered] = useState<DraftState>(() => {
         const own = readDraft(chatId);
         // A queued message the last composer of this chat left open is open again, over the draft storage kept under it.
         const open = queuedEditOf(key);
 
-        return {
+        return entered({
             draft: open?.now ?? own,
             generation: 0,
             version: 0,
             editing: open === undefined ? null : { messageId: open.messageId, before: own },
             answered: [],
             returned: 0
-        };
+        });
     });
+
+    // The one way a draft gets into the box, from wherever it comes.
+    const setState = (next: (current: DraftState) => DraftState): void => setEntered((current) => entered(next(current)));
 
     const { draft, editing } = state;
     const latest = useRef(draft);

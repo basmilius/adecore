@@ -2,7 +2,7 @@ import type { ChatAttachmentUpload } from '@adecore/agent-contracts';
 import { persistedJson } from '../persisted-json';
 import { chatStorageKey, chatStorageLegacyKeys, createChatStore } from '../storage';
 import { checkAttachmentLimits, uploadBytes } from './attachments';
-import { restoredImageRefs, shiftImageRefs, storedImageRefs, toWire, validImageRefs, type ImageRef, type StoredImageRef } from './image-refs';
+import { restoredImageRefs, shiftImageRefs, storedImageRefs, toWire, validImageRefs, withLineFeeds, type ImageRef, type StoredImageRef } from './image-refs';
 import { withQuote } from './quote';
 
 const storageKey = (): string => chatStorageKey('drafts');
@@ -54,6 +54,22 @@ const storage = persistedJson<Record<string, DraftRecord>>(
     {},
     () => chatStorageLegacyKeys('drafts')
 );
+
+/*
+ * A draft as the composer holds it: line feeds alone, and its ranges where the editor draws them.
+ * Text can reach a draft from anywhere (storage, an offer, a message that came back), and the editor
+ * reads every line end as a line feed, so a draft that kept another would name its files beside
+ * their pills. The draft itself when there is nothing to change.
+ */
+export function draftWithLineFeeds(draft: ChatDraft): ChatDraft {
+    if (!draft.text.includes('\r')) {
+        return draft;
+    }
+
+    const { text, refs } = withLineFeeds(draft.text, draft.imageRefs ?? []);
+
+    return { ...draft, text, ...(draft.imageRefs === undefined ? {} : { imageRefs: [...refs] }) };
+}
 
 export function isEmptyDraft(draft: ChatDraft): boolean {
     return draft.text.trim() === '' && draft.attachments.length === 0 && draft.quote === '';

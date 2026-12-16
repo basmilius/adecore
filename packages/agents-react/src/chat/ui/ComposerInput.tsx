@@ -4,7 +4,7 @@ import { Compartment, EditorState, Prec, type Extension, type TransactionSpec } 
 import { EditorView, placeholder as placeholderText } from '@codemirror/view';
 import { useImperativeHandle, useLayoutEffect, useRef, useState, type Ref, type RefObject } from 'react';
 import { useChatHost } from '../../host/host';
-import type { DraftImages } from '../image-refs';
+import { withLineFeeds, type DraftImages } from '../image-refs';
 import { composerEditorExtensions, externalChange, restartHistory } from './composer/editor';
 import { holdsImages, imagesChange, imagesOf, NOTHING_CHANGED, syncFromOutside, type ImagesChange } from './composer/image-field';
 import { insertAtSelection, insertSigil } from './composer/insert';
@@ -35,7 +35,6 @@ interface InputSelection {
 interface ComposerInputProps {
     ref?: Ref<ComposerInputHandle>;
     dictationToolbar?: HTMLElement | null;
-    value: string;
     /* An element for a placeholder with markup of its own; keep its reference stable, as with `extensions`. */
     placeholder: string | HTMLElement;
     disabled: boolean;
@@ -45,6 +44,12 @@ interface ComposerInputProps {
     extensions?: Extension;
     /* Attributes for the editable element, such as its label and the option a menu points at; keep the reference stable. */
     aria?: Readonly<Record<string, string>>;
+    /*
+     * The text of the draft. The editor holds every line end as a line feed: a text with another kind
+     * is drawn with line feeds and reported that way from the first change on, and the ranges handed
+     * in beside it are read as counted over the text as given.
+     */
+    value: string;
     /*
      * The files of the draft and where its text names a picture. The editor is where both live, so hand
      * back what `onImagesChange` reported and keep each list's reference while it did not change. A new
@@ -172,7 +177,8 @@ export function ComposerInput({
             return;
         }
 
-        const initial = latest.current.value;
+        // As the editor will hold it: it reads every line end as a line feed, and the caret goes at the end of that text.
+        const initial = withLineFeeds(latest.current.value).text;
         const previous = retained.current;
         const resume =
             previous !== null && previous.extensions === dictation.composer?.extensions && previous.state.doc.toString() === initial ? previous.state : null;
@@ -253,7 +259,7 @@ export function ComposerInput({
         // A new editor holds the text and no file yet. The files reach it below as a change of their own rather than
         // as part of its configuration, which would keep every upload it started on for as long as the editor lives.
         if (resume === null) {
-            reported.current = { text: initial, attachments: NO_IMAGES.attachments, refs: NO_IMAGES.refs, draftId: latest.current.draftId };
+            reported.current = { text: latest.current.value, attachments: NO_IMAGES.attachments, refs: NO_IMAGES.refs, draftId: latest.current.draftId };
         }
 
         // A state kept through a hidden stretch, or a draft read from storage, may hold other ranges than it was handed.

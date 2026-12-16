@@ -1,6 +1,17 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { CHAT_ATTACHMENTS_MAX_COUNT } from '@adecore/agent-contracts';
-import { EMPTY_DRAFT, giveBackUnsent, joinDraftText, offerDraft, outgoingText, readDraft, takeBackIntoDraft, takeDraftOffers, writeDraft } from './drafts';
+import {
+    draftWithLineFeeds,
+    EMPTY_DRAFT,
+    giveBackUnsent,
+    joinDraftText,
+    offerDraft,
+    outgoingText,
+    readDraft,
+    takeBackIntoDraft,
+    takeDraftOffers,
+    writeDraft
+} from './drafts';
 import { FILE_PLACEHOLDER, fromWire, IMAGE_PLACEHOLDER, toWire, uploadKey, type ImageRef } from './image-refs';
 
 describe('text offered to a chat prompt', () => {
@@ -343,5 +354,30 @@ describe('pictures named in the text', () => {
 
             expect(back.rejected.map((entry) => entry.name)).toEqual([`sent-${CHAT_ATTACHMENTS_MAX_COUNT - 1}.png`]);
         });
+    });
+});
+
+describe('a draft as the composer holds it', () => {
+    const picture = { name: 'a.png', mime: 'image/png', data: 'AAAA' };
+
+    test('holds line feeds alone, with every range over its placeholder', () => {
+        const stored = {
+            ...EMPTY_DRAFT,
+            text: 'one\r\n[image]\r\ntwo',
+            attachments: [picture],
+            imageRefs: [{ from: 5, to: 12, key: uploadKey(picture) }]
+        };
+        const held = draftWithLineFeeds(stored);
+
+        expect(held.text).toBe('one\n[image]\ntwo');
+        expect(held.imageRefs).toEqual([{ from: 4, to: 11, key: uploadKey(picture) }]);
+        expect(toWire(held)).toEqual({ text: 'one\n[Image #1]\ntwo', attachments: [picture] });
+    });
+
+    test('is the draft itself when its text holds no other line end', () => {
+        const draft = { ...EMPTY_DRAFT, text: 'one\ntwo' };
+
+        expect(draftWithLineFeeds(draft)).toBe(draft);
+        expect(draftWithLineFeeds({ ...EMPTY_DRAFT, text: 'one\rtwo' })).toEqual({ ...EMPTY_DRAFT, text: 'one\ntwo' });
     });
 });

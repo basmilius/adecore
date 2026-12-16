@@ -101,6 +101,38 @@ export function uploadKey(upload: ChatAttachmentUpload): string {
     return key;
 }
 
+/*
+ * A text as the editor holds it, where every line end is one line feed, with its ranges moved along.
+ * A message can come back with the line ends of another machine, and a range counted over those
+ * would stand past the text the editor draws. The same objects when the text holds no other line end.
+ */
+export function withLineFeeds<T extends { from: number; to: number }>(text: string, refs: readonly T[] = []): { text: string; refs: readonly T[] } {
+    if (!text.includes('\r')) {
+        return { text, refs };
+    }
+
+    // Where a carriage return goes with the line feed after it; one that stands alone becomes a line feed in its place.
+    const dropped: number[] = [];
+
+    for (let at = text.indexOf('\r\n'); at >= 0; at = text.indexOf('\r\n', at + 2)) {
+        dropped.push(at);
+    }
+
+    let before = 0;
+
+    const moved = [...refs]
+        .sort((a, b) => a.from - b.from)
+        .map((ref) => {
+            while (before < dropped.length && dropped[before]! < ref.from) {
+                before++;
+            }
+
+            return before === 0 ? ref : { ...ref, from: ref.from - before, to: ref.to - before };
+        });
+
+    return { text: text.replace(/\r\n?/g, '\n'), refs: moved };
+}
+
 /* The ranges that still stand: over the placeholder of its kind, on a file the draft holds, in reading order and apart. */
 export function validImageRefs(text: string, refs: readonly ImageRef[], attachments: readonly ChatAttachmentUpload[]): ImageRef[] {
     if (refs.length === 0) {
@@ -210,9 +242,11 @@ export function attachmentsInWireOrder(text: string, refs: readonly ImageRef[], 
  * The one way in, for a message that comes with its own files: one taken back from the queue, opened
  * to edit, or refused by the host. Every label the wire would draw as a pill becomes a range on
  * the upload it counts to. Text from anywhere else (an offer, the stash, the prompt history) never
- * goes through here, so a label in it stays text beside whatever the draft already holds.
+ * goes through here, so a label in it stays text beside whatever the draft already holds. The text
+ * comes out with line feeds alone, as the editor holds it, so every range stands where it draws.
  */
-export function fromWire(text: string, attachments: readonly ChatAttachmentUpload[]): { text: string; imageRefs: ImageRef[] } {
+export function fromWire(wire: string, attachments: readonly ChatAttachmentUpload[]): { text: string; imageRefs: ImageRef[] } {
+    const text = withLineFeeds(wire).text;
     const images = numberedImages(attachments);
     const files = numberedFiles(attachments);
     const imageRefs: ImageRef[] = [];
