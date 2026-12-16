@@ -28,6 +28,7 @@ import { useProvidersStore } from '../../state/providers';
 import { useUsageStore } from '../../state/usage';
 import { ChatTransportError } from '../../transport';
 import { stepEffortFromComposer } from '../composer-effort';
+import type { ChatSendAnswer } from '../composer-send';
 import { EMPTY_DRAFT, offerDraft, readDraft, writeDraft } from '../drafts';
 import { readChatPreferences, rememberChatPreferences } from '../preferences';
 import { closeQueuedEdit } from '../queued-edit';
@@ -108,7 +109,7 @@ interface Options {
     /* The accounts of the machine and what their plans have left, for the limit bar. */
     accounts?: ProviderAccounts;
     limits?: UsageLimitsSnapshot;
-    onSend?: (text: string, extras: ChatSendExtras) => void | Promise<boolean>;
+    onSend?: (text: string, extras: ChatSendExtras) => void | Promise<ChatSendAnswer>;
 }
 
 interface Modifiers {
@@ -2616,13 +2617,34 @@ describe('pictures named in the text', () => {
             expect(composer.sent.length).toBe(1);
         });
 
-        test('a send that fails with an error does the same', async () => {
-            const composer = await mount({ onSend: () => Promise.reject(new Error('offline')) });
+        test.each(['not-connected', 'invalid-request'])('a send that fails as %s did not arrive, and does the same', async (code) => {
+            const composer = await mount({ onSend: () => Promise.reject(new ChatTransportError(code, 'refused')) });
             await composer.type('keep me');
             await composer.press('Enter');
             await settle();
 
             expect(composer.text()).toBe('keep me');
+            expect(notice(composer)).toBe('Not sent. Your message is back in the box.');
+        });
+
+        test('the outcome by name does what the older answer does: refused comes back', async () => {
+            const composer = await mount({ onSend: async () => 'refused' as const });
+            await composer.type('keep me');
+            await composer.press('Enter');
+            await settle();
+
+            expect(composer.text()).toBe('keep me');
+            expect(notice(composer)).toBe('Not sent. Your message is back in the box.');
+        });
+
+        test('the outcome by name does what the older answer does: sent leaves the box empty', async () => {
+            const composer = await mount({ onSend: async () => 'sent' as const });
+            await composer.type('gone');
+            await composer.press('Enter');
+            await settle();
+
+            expect(composer.text()).toBe('');
+            expect(notices(composer)).toEqual([]);
         });
 
         test('what was typed while it was on its way stays, under the message that came back', async () => {
@@ -2692,6 +2714,129 @@ describe('pictures named in the text', () => {
     });
 
     /* A queue with one message that waits, on a machine that changes a queued message where it stands. */
+    describe('a send whose answer never came', () => {
+        const MAYBE_SENT = 'The answer never came, so this message may have been sent. Check the conversation before you put it back.';
+        const MAYBE_QUEUED = 'The answer never came, so this message may still be in the queue. Check the queue before you put it back.';
+
+        const lost: Array<[string, Options['onSend']]> = [
+            ['the host says so', async () => 'uncertain' as const],
+            ['the link dropped before the answer', () => Promise.reject(new ChatTransportError('disconnected', 'The link closed before the answer came'))],
+            ['it failed without saying how', () => Promise.reject(new Error('timeout'))]
+        ];
+
+        for (const [name, onSend] of lost) {
+            test(`waits beside an empty box when ${name}, and is neither called unsent nor sent again`, async () => {
+                const composer = await mount({ onSend });
+                await composer.type('like ');
+                await paste(composer, picture('a.png'), picture('report.pdf', 'application/pdf'));
+                await settle();
+                await composer.press('Enter');
+                await settle();
+
+                // The machine may hold the message already: the box stays empty, so Enter sends nothing a second time.
+                expect(composer.text()).toBe('');
+                expect(files(composer)).toEqual([]);
+                expect(notices(composer)).toEqual([MAYBE_SENT]);
+                await composer.press('Enter');
+                await settle();
+                expect(composer.sent).toHaveLength(1);
+
+                // The copy is whole, and only a person brings it back.
+                await composer.click(button(composer, 'Put back')!);
+                await settle();
+                expect(read(composer)).toBe('like {a.png 1} {report.pdf 1} ');
+                expect(files(composer)).toEqual(['a.png', 'report.pdf']);
+                expect(notices(composer)).toEqual([]);
+                expect(composer.sent).toHaveLength(1);
+            });
+        }
+
+        test('stays beside the box through what was typed since, which it joins once a person asks', async () => {
+            let answer: (outcome: 'uncertain') => void = () => undefined;
+            const composer = await mount({ onSend: () => new Promise<'uncertain'>((resolve) => (answer = resolve)) });
+            await composer.type('first');
+            await composer.press('Enter');
+            await composer.type('typed since');
+            await act(async () => answer('uncertain'));
+            await settle();
+
+            expect(composer.text()).toBe('typed since');
+            expect(notices(composer)).toEqual([MAYBE_SENT]);
+
+            await composer.click(button(composer, 'Put back')!);
+            await settle();
+            expect(composer.text()).toBe('first\n\ntyped since');
+        });
+
+        test('waits for the next composer of the chat when the one that sent it is gone', async () => {
+            let answer: (outcome: 'uncertain') => void = () => undefined;
+            const composer = await mount({ onSend: () => new Promise<'uncertain'>((resolve) => (answer = resolve)) });
+            await composer.type('first');
+            await composer.press('Enter');
+            await composer.remount(() => answer('uncertain'));
+            await settle();
+
+            expect(composer.text()).toBe('');
+            expect(notices(composer)).toEqual([MAYBE_SENT]);
+        });
+
+        const queuedInfo = infoOf({
+            activeTurnId: 'turn-1',
+            status: 'running',
+            running: true,
+            queue: [{ id: 'queued', text: 'Later [Image #1]', createdAt: 1 }]
+        } as Partial<ChatThreadInfo>);
+
+        test('a message taken out of the queue without an answer is kept beside the box, since the machine may have let go of it', async () => {
+            const unqueue = (): Promise<void> => Promise.reject(new ChatTransportError('disconnected', 'The link closed before the answer came'));
+            const composer = await mount({ info: queuedInfo, actions: { unqueue }, host: { notify: () => undefined } });
+            await composer.type('Typed');
+            await composer.click(composer.byLabel('Edit')!);
+            await settle();
+
+            expect(composer.text()).toBe('Typed');
+            expect(notices(composer)).toEqual([MAYBE_QUEUED]);
+
+            await composer.click(button(composer, 'Put back')!);
+            await settle();
+            expect(composer.text()).toBe('Later [Image #1]\n\nTyped');
+        });
+
+        test('a message the machine refuses to take out of the queue stays there, and nothing waits beside the box', async () => {
+            const said: ChatToast[] = [];
+            const unqueue = (): Promise<void> => Promise.reject(new ChatTransportError('forbidden', 'Not yours'));
+            const composer = await mount({ info: queuedInfo, actions: { unqueue }, host: { notify: (toast) => void said.push(toast) } });
+            await composer.click(composer.byLabel('Edit')!);
+            await settle();
+
+            expect(composer.text()).toBe('');
+            expect(notices(composer)).toEqual([]);
+            expect(said).toHaveLength(1);
+        });
+
+        test('a change to a queued message that got no answer waits beside the box, where sending it would queue it twice', async () => {
+            const { edits, options } = editingInPlace(new ChatTransportError('disconnected', 'The link closed before the answer came'));
+            const composer = await mount(options);
+            await composer.type('before');
+            await composer.click(composer.byLabel('Edit')!);
+            await settle();
+            await composer.caret(composer.text().length);
+            await composer.type(' changed');
+            await composer.press('Enter');
+            await settle();
+
+            // What the box held before is back; the change may be saved on the machine, so it waits and is not in the box.
+            expect(edits).toHaveLength(1);
+            expect(composer.text()).toBe('before');
+            expect(notices(composer)).toEqual([MAYBE_QUEUED]);
+            expect(composer.sent).toHaveLength(0);
+
+            await composer.click(button(composer, 'Put back')!);
+            await settle();
+            expect(composer.text()).toBe('OTHER changed\n\nbefore');
+        });
+    });
+
     const editingInPlace = (answer: ChatQueuedMessage | null | Error, text = 'OTHER') => {
         const edits: unknown[][] = [];
 
@@ -2929,7 +3074,9 @@ describe('pictures named in the text', () => {
         const editQueued = (...args: unknown[]): Promise<ChatQueuedMessage | null> => {
             edits.push(args);
 
-            return new Promise((resolve, reject) => void answers.push({ saved: resolve, failed: () => reject(new Error('offline')) }));
+            return new Promise(
+                (resolve, reject) => void answers.push({ saved: resolve, failed: () => reject(new ChatTransportError('not-connected', 'offline')) })
+            );
         };
 
         const info = infoOf({

@@ -52,6 +52,8 @@ export default {
                 notSentWaits: 'Niet verstuurd. Je bericht wacht hier tot je het terugzet.',
                 heldWaits: 'Dit bericht wacht hier tot je het terugzet.',
                 heldWhileEditing: 'Een bericht wacht hier tot je klaar bent met het bericht uit de wachtrij.',
+                maybeSent: 'Het antwoord bleef uit, dus dit bericht is mogelijk al verstuurd. Kijk in het gesprek voordat je het terugzet.',
+                maybeQueued: 'Het antwoord bleef uit, dus dit bericht staat mogelijk nog in de wachtrij. Kijk in de wachtrij voordat je het terugzet.',
                 queuedNotSavable: 'Een bericht uit de wachtrij kan nu niet worden opgeslagen. Je wijziging blijft hier staan.',
                 placeGone_one: 'De afbeelding is niet toegevoegd: de plek in de tekst is weg',
                 placeGone_other: '{{count}} afbeeldingen zijn niet toegevoegd: de plek in de tekst is weg',

@@ -6,6 +6,7 @@ import { useChatScope } from '../../../scope';
 import { errorCode, errorMessage } from '../../../transport';
 import { useChatActions } from '../../actions';
 import { readStoredAttachments } from '../../attachments';
+import { failedSendOutcome } from '../../composer-send';
 import { takeBackIntoDraft, type ChatDraft } from '../../drafts';
 import { fromWire } from '../../image-refs';
 import { returnMessage } from '../../returned-messages';
@@ -94,6 +95,11 @@ export function useTakeBack({ chatId, draft: { latest }, setNotice, onTaken }: T
             } catch (e) {
                 if (errorCode(e) === 'request-not-found') {
                     host.notify({ kind: 'error', title: t('composer.queue.alreadySent') });
+                } else if (failedSendOutcome(e) === 'uncertain') {
+                    // The request went out and no answer came back, so the machine may have let go of the message and of its
+                    // files with it. This copy may be the only one left: it waits beside the box, where a person sees whether
+                    // the queue still holds the message before putting it back.
+                    returnMessage(scope.keyOf(chatId), { ...taken, quote: '', quoteSource: null }, 'maybe-queued');
                 } else {
                     failed(e);
                 }

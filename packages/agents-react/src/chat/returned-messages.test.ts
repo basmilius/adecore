@@ -5,6 +5,7 @@ import {
     forgetReturnedMessages,
     heldMessages,
     holdReturned,
+    mayHaveArrived,
     openTickets,
     returnMessage,
     settleReturned,
@@ -223,5 +224,28 @@ describe('a message that waits beside the box', () => {
         expect(told).toBe(2);
         stop();
         composer.stop();
+    });
+});
+
+describe('a message nobody knows the fate of', () => {
+    test('is offered as what it is, and waits beside the box under that reason until a person asks', () => {
+        const composer = watching();
+        returnMessage(KEY, message('lost answer'), 'maybe-sent');
+        const [offer] = composer.offered;
+
+        expect(offer).toMatchObject({ text: 'lost answer', kind: 'maybe-sent', asked: false });
+        holdReturned(KEY, offer!.ticket, 'unsure');
+        expect(heldMessages(KEY).map((held) => [held.draft.text, held.kind, held.why, held.asked])).toEqual([['lost answer', 'maybe-sent', 'unsure', false]]);
+
+        askForReturned(KEY, heldMessages(KEY)[0]!.ticket);
+        expect(composer.offered.at(-1)).toMatchObject({ text: 'lost answer', kind: 'maybe-sent', asked: true });
+        composer.stop();
+    });
+
+    test('only the two kinds without an answer may have arrived', () => {
+        expect(mayHaveArrived('maybe-sent')).toBe(true);
+        expect(mayHaveArrived('maybe-queued')).toBe(true);
+        expect(mayHaveArrived('unsent')).toBe(false);
+        expect(mayHaveArrived('taken')).toBe(false);
     });
 });

@@ -7,6 +7,7 @@ import { useHostCanEditQueued } from '../../../host/host-hooks';
 import { useChatScope } from '../../../scope';
 import { errorMessage } from '../../../transport';
 import { useChatActions } from '../../actions';
+import { failedSendOutcome } from '../../composer-send';
 import { fromWire } from '../../image-refs';
 import { returnMessage } from '../../returned-messages';
 import type { ComposerDraft } from './use-composer-draft';
@@ -120,9 +121,15 @@ export function useQueueEdit({ chatId, draft: { editing, queuedStamp, openQueued
         const restore = (): void => returnMessage(key, before, 'taken');
 
         // The new text stays when it could not be saved, above what the composer held before, with its pills on its own files.
-        const keep = (): void => {
+        // When no answer came back the machine may have saved it: it then waits beside the box rather than in it, where
+        // sending it would put the same message in the queue twice.
+        const keep = (saved: 'no' | 'unknown' = 'no'): void => {
             restore();
-            returnMessage(key, { ...edit, ...fromWire(edit.text, edit.attachments), quote: '', quoteSource: null }, 'taken');
+            returnMessage(
+                key,
+                { ...edit, ...fromWire(edit.text, edit.attachments), quote: '', quoteSource: null },
+                saved === 'unknown' ? 'maybe-queued' : 'taken'
+            );
         };
 
         closeQueued('save');
@@ -140,7 +147,7 @@ export function useQueueEdit({ chatId, draft: { editing, queuedStamp, openQueued
             restore();
         } catch (e) {
             host.notify({ kind: 'error', title: t('composer.queue.editFailed'), description: errorMessage(e) });
-            keep();
+            keep(failedSendOutcome(e) === 'uncertain' ? 'unknown' : 'no');
         }
     };
 

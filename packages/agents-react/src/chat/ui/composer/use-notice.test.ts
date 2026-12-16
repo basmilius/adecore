@@ -26,6 +26,27 @@ describe('what is said about a message that waits beside the box', () => {
             restorable: true
         },
         {
+            name: 'a send whose answer never came, which is never called unsent',
+            message: held({ kind: 'maybe-sent', why: 'unsure' }),
+            editing: false,
+            text: 'The answer never came, so this message may have been sent. Check the conversation before you put it back.',
+            restorable: true
+        },
+        {
+            name: 'a message taken out of the queue whose answer never came',
+            message: held({ kind: 'maybe-queued', why: 'unsure' }),
+            editing: false,
+            text: 'The answer never came, so this message may still be in the queue. Check the queue before you put it back.',
+            restorable: true
+        },
+        {
+            name: 'one of those a person asked for that does not fit',
+            message: held({ kind: 'maybe-sent', why: 'full', asked: true, count: 1 }),
+            editing: false,
+            text: 'Take 1 file out first to put the message back',
+            restorable: true
+        },
+        {
             name: 'a refused send whose files do not fit',
             message: held({ why: 'full', count: 2 }),
             editing: false,

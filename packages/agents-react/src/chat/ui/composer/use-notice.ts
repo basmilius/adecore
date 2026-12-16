@@ -77,11 +77,17 @@ export function imagesChangeNotice(change: ImagesChange, t: TFunction<'agent-cha
 
 /*
  * What to say about a message that waits beside the box, and whether it can be put back now. While a
- * queued message is open the box is that message, so nothing is put back until it is done with.
+ * queued message is open the box is that message, so nothing is put back until it is done with. A
+ * message that may have arrived is never called unsent.
  */
 export function heldMessageNotice(held: HeldMessage, editingQueued: boolean, t: TFunction<'agent-chat'>): { text: string; restorable: boolean } {
     if (editingQueued) {
         return { text: t('attachments.image.composer.heldWhileEditing'), restorable: false };
+    }
+
+    // Before a person asked for it: it waits because nobody knows whether it arrived, which is the thing to say.
+    if (held.why === 'unsure') {
+        return { text: t(held.kind === 'maybe-queued' ? 'attachments.image.composer.maybeQueued' : 'attachments.image.composer.maybeSent'), restorable: true };
     }
 
     if (held.why === 'busy') {

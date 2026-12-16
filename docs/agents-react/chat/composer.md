@@ -38,9 +38,35 @@ A composer belongs to one chat. Drawn for another `chatId`, it starts over as th
 
 A copy from a message or the composer puts the chips as JSON under `application/x-adecore-chips` beside the plain text. Pasting it back restores the chips while the plain text is unchanged. Plain text gets chips for a known `$skill` and a `#Name`, and for `@path` only when the paste holds nothing else.
 
-When `onSend` returns nothing, the composer clears its draft at once. If a send can fail, return a promise of whether the host took the message. Mod+Alt+Enter sends and, once that promise resolves `true`, calls the host's `openNewChat(scopeId, chatId)`.
+When `onSend` returns nothing, the composer clears its draft at once. If a send can fail, return a promise of what became of the message, a `ChatSendAnswer`: a `ChatSendOutcome`, or the older `true` and `false`.
 
-The composer holds what it sent until that promise settles. When it resolves `false` or rejects, the message comes back as the draft it was, pills and files included, and is never sent again by itself. Into a box that is quiet it goes at once, above whatever was typed since, and a line says it was not sent. A box is not quiet while a send waits for a file, a queued message is open in it, or a file is still being read: what is under way there was meant for the draft as it stands. The whole message then waits in a line with a Put back button, as it does when its files do not fit beside files added since. Nothing is put back into a queued message that is open; the button returns once that message is saved or left. Show the reason for the failure yourself; the composer only knows that the host did not take it.
+| Outcome | Also | What it says |
+| --- | --- | --- |
+| `sent` | `true`, nothing | The host took the message. |
+| `refused` | `false` | The host said no, or the message never left. It did not arrive. |
+| `uncertain` | | The request went out and no answer came back. The message may have arrived. |
+
+Mod+Alt+Enter sends and, once that promise resolves `sent`, calls the host's `openNewChat(scopeId, chatId)`.
+
+```tsx
+import { failedSendOutcome } from '@adecore/agents-react/chat';
+
+<Composer
+    // ...
+    onSend={(text, extras) =>
+        scope.chats.send(chatId, text, extras).then(
+            () => 'sent' as const,
+            (error) => failedSendOutcome(error)
+        )
+    }
+/>;
+```
+
+`failedSendOutcome(error)` reads the outcome of a failed request from the code every transport puts on a refusal: `not-connected` and any code a host answers with are `refused`, and `disconnected` or an error without a code is `uncertain`. A promise that rejects is read the same way, so never turn every failure into `false`: a link that drops after the host acted on the request would then put the message back as unsent, and a person would send it twice.
+
+The composer holds what it sent until that promise settles, and never sends it again by itself. A `refused` message comes back as the draft it was, pills and files included. Into a box that is quiet it goes at once, above whatever was typed since, and a line says it was not sent. A box is not quiet while a send waits for a file, a queued message is open in it, or a file is still being read: what is under way there was meant for the draft as it stands. The whole message then waits in a line with a Put back button, as it does when its files do not fit beside files added since. Nothing is put back into a queued message that is open; the button returns once that message is saved or left. Show the reason for the failure yourself; the composer only knows that the host did not take it.
+
+An `uncertain` message never goes back into the box by itself, where the next Enter would send it a second time. It waits whole beside the box, with a line that says it may have been sent and a Put back button, so a person can look at the conversation first. The same goes for a queued message that was taken out of the queue or saved there without an answer: the machine may have let go of it, so the copy is kept, and the line says it may still be in the queue.
 
 The answer may come after the composer that sent the message is gone, such as in a view that was closed or hidden meanwhile. The message then waits for the next composer of that chat on the page and comes back there. It is kept in memory only, so it does not outlive the page.
 
@@ -157,7 +183,7 @@ While a person types, an approval or question card stays out of the way, so a ke
 | `disabled`               | `boolean`                                                 | Nothing can be sent or answered, such as while the host is away.      |
 | `readOnly`               | `boolean`                                                 | Nothing can be written, while the chat's prompts can still be answered. `false` by default. |
 | `providerFixed`          | `boolean`                                                 | The chat belongs to one CLI; the picker offers only its models.       |
-| `onSend`                 | `(text: string, extras: ChatSendExtras) => void \| Promise<boolean>` | A promise says whether the host took the message.          |
+| `onSend`                 | `(text: string, extras: ChatSendExtras) => void \| Promise<ChatSendAnswer>` | A promise says what became of the message.          |
 | `onRetarget`             | `(provider: AgentKind, selection: ModelSelection) => Promise<void>` |                                                              |
 | `answerPromptsElsewhere` | `() => void`                                              | The prompts are answered somewhere else; the composer only points there. |
 

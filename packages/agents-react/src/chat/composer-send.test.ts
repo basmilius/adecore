@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { registerComposerSender, sendFromComposer, type ComposerSend } from './composer-send';
+import { ChatTransportError } from '../transport';
+import { failedSendOutcome, registerComposerSender, sendFromComposer, sendOutcome, type ComposerSend } from './composer-send';
 
 describe('sending from outside a composer', () => {
     test('reaches the composer of that chat and says when there is none', () => {
@@ -19,5 +20,29 @@ describe('sending from outside a composer', () => {
         first();
         expect(sendFromComposer('local:chat-1')).toBe(true);
         expect(sent).toEqual(['default']);
+    });
+});
+
+describe('what became of a send', () => {
+    test('the older answers read as the outcome they always meant', () => {
+        expect(sendOutcome(undefined)).toBe('sent');
+        expect(sendOutcome(true)).toBe('sent');
+        expect(sendOutcome(false)).toBe('refused');
+        expect(sendOutcome('sent')).toBe('sent');
+        expect(sendOutcome('refused')).toBe('refused');
+        expect(sendOutcome('uncertain')).toBe('uncertain');
+    });
+
+    test('a request that never left or that the host refused did not arrive', () => {
+        expect(failedSendOutcome(new ChatTransportError('not-connected', 'down'))).toBe('refused');
+        expect(failedSendOutcome(new ChatTransportError('invalid-request', 'no'))).toBe('refused');
+        expect(failedSendOutcome({ code: 'forbidden' })).toBe('refused');
+    });
+
+    test('a link that dropped before the answer, or a failure without a code, leaves it open', () => {
+        expect(failedSendOutcome(new ChatTransportError('disconnected', 'closed'))).toBe('uncertain');
+        expect(failedSendOutcome(new Error('timeout'))).toBe('uncertain');
+        expect(failedSendOutcome('boom')).toBe('uncertain');
+        expect(failedSendOutcome(undefined)).toBe('uncertain');
     });
 });

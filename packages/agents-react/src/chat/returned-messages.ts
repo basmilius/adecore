@@ -9,19 +9,29 @@ import { isEmptyDraft, type ChatDraft } from './drafts';
  * scope's `keyOf`. Nothing here is stored: a message that was not taken does not outlive the page any
  * more than the send itself did.
  */
-export type ReturnedKind = 'unsent' | 'taken';
+export type ReturnedKind = 'unsent' | 'taken' | 'maybe-sent' | 'maybe-queued';
+
+/*
+ * A message whose request went out without an answer coming back: a send that may have arrived
+ * (`maybe-sent`), or one taken out of the queue or saved there that may still be in it
+ * (`maybe-queued`). It is kept, since it may be the only copy, and it never joins the box by itself,
+ * where the next Enter would send it a second time.
+ */
+export function mayHaveArrived(kind: ReturnedKind): boolean {
+    return kind === 'maybe-sent' || kind === 'maybe-queued';
+}
 
 /* A message that came back and waits beside the box, whole, until a person puts it back. */
 export interface HeldMessage {
     /* Names this offer of it to the composer; asking for it again makes a new one. */
     ticket: number;
     draft: ChatDraft;
-    /* A send the host did not take, or a message taken out of the queue. */
+    /* A send the host did not take, a message taken out of the queue, or one of either whose answer never came. */
     kind: ReturnedKind;
     /* A person asked for it in the box, and it waits all the same. */
     asked: boolean;
-    /* Why it waits: the box was in the middle of something when it came back, or its files do not fit. */
-    why: 'busy' | 'full';
+    /* Why it waits: the box was in the middle of something when it came back, its files do not fit, or nobody knows whether it arrived. */
+    why: 'busy' | 'full' | 'unsure';
     /* How many of its files stand in the way, for one that does not fit. */
     count: number;
 }
@@ -106,7 +116,8 @@ export function takeReturnedMessages(key: string, take: Taker): () => void {
 /*
  * Hands a message back to the chat it was written in: to its composer when one is on screen, and else
  * to the next one that is. `unsent` is a send the host did not take, `taken` a message that left the
- * queue. `asked` says a person asked for it in the box just now, such as by taking it out of the
+ * queue, and `maybe-sent` and `maybe-queued` are those two without an answer (`mayHaveArrived`), which
+ * wait beside the box until a person asks for them. `asked` says a person asked for it in the box just now, such as by taking it out of the
  * queue; a message that comes back by itself waits beside a box that is in the middle of something.
  * An empty draft is nothing to hand back.
  */

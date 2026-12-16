@@ -52,6 +52,8 @@ export default {
                 notSentWaits: 'Not sent. Your message waits here until you put it back.',
                 heldWaits: 'This message waits here until you put it back.',
                 heldWhileEditing: 'A message waits here until you are done with the queued one.',
+                maybeSent: 'The answer never came, so this message may have been sent. Check the conversation before you put it back.',
+                maybeQueued: 'The answer never came, so this message may still be in the queue. Check the queue before you put it back.',
                 queuedNotSavable: 'A queued message cannot be saved right now. Your change stays here.',
                 placeGone_one: 'The picture was not added: its place in the text is gone',
                 placeGone_other: '{{count}} pictures were not added: their place in the text is gone',

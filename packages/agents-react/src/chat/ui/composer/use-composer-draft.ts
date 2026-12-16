@@ -18,6 +18,7 @@ import {
     askForReturned,
     heldMessages,
     holdReturned,
+    mayHaveArrived,
     openTickets,
     settleReturned,
     subscribeHeldMessages,
@@ -281,6 +282,13 @@ export function useComposerDraft(chatId: string, inputRef: RefObject<ComposerInp
             const now = busy.current;
             const reading = now.reads.generation === generationNow.current ? now.reads : NO_READS;
             const quiet = !now.sendWaits && !now.editsQueued && reading.count === 0;
+
+            // Nobody knows whether it arrived: it waits whole beside the box, and only a person puts it back.
+            if (!asked && mayHaveArrived(kind)) {
+                holdReturned(key, ticket, 'unsure');
+
+                return;
+            }
 
             if (asked ? now.editsQueued : !quiet) {
                 holdReturned(key, ticket, 'busy');

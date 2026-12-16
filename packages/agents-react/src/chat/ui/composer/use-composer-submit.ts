@@ -4,7 +4,7 @@ import type { ChatSendExtras } from '../../../chat-client';
 import { useChatHost } from '../../../host/host';
 import { useChatScope } from '../../../scope';
 import { checkAttachmentLimits, uploadBytes } from '../../attachments';
-import { registerComposerSender, type ComposerSend } from '../../composer-send';
+import { failedSendOutcome, registerComposerSender, sendOutcome, type ChatSendAnswer, type ChatSendOutcome, type ComposerSend } from '../../composer-send';
 import { isEmptyDraft, outgoingText } from '../../drafts';
 import type { PromptGuard } from '../../guards';
 import { toWire } from '../../image-refs';
@@ -44,7 +44,7 @@ interface SubmitInput {
     lost: number;
     /* A queued message is open in the box and the machine cannot save it now: Enter says so and leaves it as it is. */
     cannotSave: boolean;
-    onSend(text: string, extras: ChatSendExtras): void | Promise<boolean>;
+    onSend(text: string, extras: ChatSendExtras): void | Promise<ChatSendAnswer>;
 }
 
 /* Sends the draft, or runs the command it names, and puts it away in the stash and back. */
@@ -85,7 +85,7 @@ export function useComposerSubmit({
     };
 
     /* Opens the host's new chat once the host took the message; a host that answers nothing took it. */
-    const afterSend = (sent: void | Promise<boolean>, andNew: boolean): void => {
+    const afterSend = (sent: void | Promise<ChatSendAnswer>, andNew: boolean): void => {
         const openNewChat = host.openNewChat;
 
         if (!andNew || openNewChat === null) {
@@ -93,8 +93,9 @@ export function useComposerSubmit({
         }
 
         void Promise.resolve(sent)
-            .then((taken) => {
-                if (taken !== false) {
+            .then((answer) => {
+                // Not for a message that may or may not have arrived: a person reads that where it was sent.
+                if (sendOutcome(answer) === 'sent') {
                     openNewChat(scope.id, chatId);
                 }
             })
@@ -115,23 +116,27 @@ export function useComposerSubmit({
     /*
      * Hands a message to the host and empties the box. What was in it is held until the host says it
      * took it, and goes back through the chat's own door when it did not: the answer may come after
-     * this composer is gone, and the one on screen then takes it.
+     * this composer is gone, and the one on screen then takes it. A message nobody knows the fate of
+     * comes back too, as a copy that waits beside the box: it may have arrived, so it is not put back
+     * as if it had not, and nothing sends it again.
      */
     const send = (text: string, extras: ChatSendExtras, andNew: boolean): void => {
         const unsentDraft = draft;
         const key = scope.keyOf(chatId);
         const sent = onSend(text, extras);
 
+        const settle = (outcome: ChatSendOutcome): void => {
+            if (outcome !== 'sent') {
+                returnMessage(key, unsentDraft, outcome === 'refused' ? 'unsent' : 'maybe-sent');
+            }
+        };
+
         afterSend(sent, andNew);
         box.clear();
 
         void Promise.resolve(sent).then(
-            (taken) => {
-                if (taken === false) {
-                    returnMessage(key, unsentDraft);
-                }
-            },
-            () => returnMessage(key, unsentDraft)
+            (answer) => settle(sendOutcome(answer)),
+            (error: unknown) => settle(failedSendOutcome(error))
         );
     };
 

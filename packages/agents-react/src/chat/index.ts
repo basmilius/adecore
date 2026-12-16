@@ -5,7 +5,7 @@ export { backgroundTaskName, backgroundTaskTime, type ChatThreadBackgroundTask }
 export { type ChatSendExtras, ChatClient } from '../chat-client';
 export type { ProjectChat, Referable, ReferableKind, Referables } from '../host/references';
 export { REFERENCE_ICONS } from './ui/reference-icons';
-export { sendFromComposer } from './composer-send';
+export { type ChatSendAnswer, type ChatSendOutcome, failedSendOutcome, sendFromComposer } from './composer-send';
 export { stepEffortFromComposer } from './composer-effort';
 export { EMPTY_DRAFT, useDrafts, readDraft, writeDraft, offerDraft } from './drafts';
 export { stripAnsi } from './logic/ansi';

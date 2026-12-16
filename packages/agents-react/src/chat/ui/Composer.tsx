@@ -11,6 +11,7 @@ import { useChatHost } from '../../host/host';
 import { useHostComposerStatus, useHostExtraPrompts, useHostSendDelivery } from '../../host/host-hooks';
 import { useChatScope } from '../../scope';
 import { useProviders } from '../../state/providers';
+import { failedSendOutcome, sendOutcome, type ChatSendAnswer } from '../composer-send';
 import { isEmptyDraft, outgoingText } from '../drafts';
 import { PROMPT_MAX_CHARS, promptGuard } from '../guards';
 import { draftFiles, type DraftImages, type ImageRef } from '../image-refs';
@@ -68,8 +69,12 @@ interface ComposerProps {
     workflowPill?: boolean;
     /* Opened for one CLI from a menu. The model is the remembered one and there is nothing to pick. */
     providerFixed: boolean;
-    /* A promise says whether the host took the message, which a send that also opens a new chat waits for. */
-    onSend(text: string, extras: ChatSendExtras): void | Promise<boolean>;
+    /*
+     * A promise says what became of the message, which a send that also opens a new chat waits for:
+     * `true` or `sent` when the host took it, `false` or `refused` when it did not, and `uncertain`
+     * when the request went out and no answer came back (`failedSendOutcome` reads that from an error).
+     */
+    onSend(text: string, extras: ChatSendExtras): void | Promise<ChatSendAnswer>;
     /* Another provider's model was picked before the first message; whatever holds the chat has to follow. */
     onRetarget(provider: AgentKind, selection: ModelSelection): Promise<void>;
 }
@@ -201,14 +206,19 @@ function ChatComposer({
             const sent = onSend(text, extras);
 
             // A send the host did not take leaves Continue where it was; the original promise still reaches its caller.
+            // One that may have arrived does not: Continue would then go on after a message the turn already has.
             void Promise.resolve(sent).then(
-                (taken) => {
-                    if (taken === false) {
+                (answer) => {
+                    if (sendOutcome(answer) === 'refused') {
                         setSentFor(null);
                     }
                 },
                 // The caller has the promise itself and answers its failure; this branch of it only puts Continue back.
-                () => setSentFor(null)
+                (error: unknown) => {
+                    if (failedSendOutcome(error) === 'refused') {
+                        setSentFor(null);
+                    }
+                }
             );
 
             return sent;
