@@ -7,6 +7,7 @@ import { useChatScope } from '../../../scope';
 import { formatBytes, uploadBytes } from '../../attachments';
 import type { DraftFile } from '../../image-refs';
 import { jumpToTimelineItem } from '../../timeline-scroll';
+import { ATTACHMENT_NUMBER, ATTACHMENT_TIMES } from '../chips';
 import { UploadThumb } from '../UploadThumb';
 import { writeImagePillDrag } from './chip-paste';
 
@@ -80,10 +81,8 @@ interface DraftAttachmentsProps {
     onName(key: string): void;
 }
 
-const BADGE = 'pointer-events-none absolute bottom-1 rounded-sm px-1 text-xs font-medium tabular-nums';
-
-/* The number and the count on a card that is no picture, in the row under its name. */
-const CARD_BADGE = 'shrink-0 rounded-sm px-1 font-medium tabular-nums';
+/* Where the number and the count stand on a thumbnail: in its bottom corners, over the picture. */
+const ON_THUMB = 'pointer-events-none absolute bottom-1';
 
 /*
  * The files the message carries, each under the number its pills have: a picture as a thumbnail,
@@ -128,12 +127,12 @@ export function DraftAttachments({ files, lit, onLit, onRemove, onName }: DraftA
                                         <span className="truncate">{upload.name}</span>
                                     </span>
                                     <span className="flex items-center gap-1.5 text-xs text-text-faint">
-                                        <span aria-hidden className={`${CARD_BADGE} bg-surface-raised text-text`}>
+                                        <span aria-hidden className={`${ATTACHMENT_NUMBER} bg-surface-raised text-text`}>
                                             {n}
                                         </span>
                                         <span className="truncate">{formatBytes(uploadBytes(upload))}</span>
                                         {times > 1 && (
-                                            <span aria-hidden className={`${CARD_BADGE} ml-auto bg-accent text-accent-text`}>
+                                            <span aria-hidden className={`${ATTACHMENT_TIMES} ml-auto bg-accent text-accent-text`}>
                                                 {t('attachments.image.times', { count: times })}
                                             </span>
                                         )}
@@ -142,11 +141,11 @@ export function DraftAttachments({ files, lit, onLit, onRemove, onName }: DraftA
                             ) : (
                                 <span className="block">
                                     <UploadThumb upload={upload} lit={lit === key} label={t('attachments.image.titled', { n, name: upload.name })} />
-                                    <span aria-hidden className={`${BADGE} left-1 bg-surface-raised text-text`}>
+                                    <span aria-hidden className={`${ON_THUMB} ${ATTACHMENT_NUMBER} left-1 bg-surface-raised text-text`}>
                                         {n}
                                     </span>
                                     {times > 1 && (
-                                        <span aria-hidden className={`${BADGE} right-1 bg-accent text-accent-text`}>
+                                        <span aria-hidden className={`${ON_THUMB} ${ATTACHMENT_TIMES} right-1 bg-accent text-accent-text`}>
                                             {t('attachments.image.times', { count: times })}
                                         </span>
                                     )}

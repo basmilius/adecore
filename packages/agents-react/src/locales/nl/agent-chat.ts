@@ -16,7 +16,7 @@ export default {
         unreadable: 'Kon {{name}} niet lezen',
         unreadableThumbnail: 'Kon de miniatuur niet lezen',
         file: {
-            label: 'bestand {{n}}',
+            label: 'Bestand {{n}}',
             titled: 'Bestand {{n}}, {{name}}',
             mentionOf: 'Noem bestand {{n}}, {{name}}, in de zin',
             removeOf: 'Bestand {{n}}, {{name}}, verwijderen',
@@ -31,7 +31,7 @@ export default {
             placeGone_other: '{{count}} bestanden zijn niet toegevoegd: de plek in de tekst is weg'
         },
         image: {
-            label: 'afbeelding {{n}}',
+            label: 'Afbeelding {{n}}',
             titled: 'Afbeelding {{n}}, {{name}}',
             mentionOf: 'Noem afbeelding {{n}}, {{name}}, in de zin',
             removeOf: 'Afbeelding {{n}}, {{name}}, verwijderen',

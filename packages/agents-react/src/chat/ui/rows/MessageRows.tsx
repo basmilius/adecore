@@ -56,7 +56,7 @@ import { splitQuote } from '../../quote';
 import { useStopTask } from '../../stop-task';
 import { jumpToTimelineItem } from '../../timeline-scroll';
 import { copySelectionWithChips } from '../chip-clipboard';
-import { REFERENCE_TONE, TOKEN_IN_MESSAGE } from '../chips';
+import { ATTACHMENT_NUMBER, ATTACHMENT_TIMES, REFERENCE_TONE, TOKEN_IN_MESSAGE } from '../chips';
 import { FadingWords } from '../FadingWords';
 import { useOpenForFind } from '../find-reveal';
 import { ROW_GUTTER } from '../icons';
@@ -265,11 +265,11 @@ function MessagePicture({ chatId, item, queue, named }: NamedProps) {
                 className={clsx('relative self-start rounded-lg', lit && 'outline-2 outline-accent-on-surface')}
             >
                 {thumb}
-                <span className="pointer-events-none absolute bottom-1 left-1 rounded bg-surface-raised/90 px-1 text-xs font-medium text-text tabular-nums select-none">
+                <span className={clsx(ATTACHMENT_NUMBER, 'pointer-events-none absolute bottom-1 left-1 bg-surface-raised/90 text-text select-none')}>
                     {formatNumber(n)}
                 </span>
                 {count > 1 && (
-                    <span className="pointer-events-none absolute right-1 bottom-1 rounded bg-accent px-1 text-xs font-medium text-accent-text tabular-nums select-none">
+                    <span className={clsx(ATTACHMENT_TIMES, 'pointer-events-none absolute right-1 bottom-1 bg-accent text-accent-text select-none')}>
                         {t('attachments.image.times', { count })}
                     </span>
                 )}
@@ -299,9 +299,9 @@ function MessageFile({ chatId, item, queue, named }: NamedProps) {
                 className={clsx('relative self-start rounded-xl', lit && 'outline-2 outline-accent-on-surface')}
             >
                 {card}
-                <span className="pointer-events-none absolute top-2.5 right-2.5 flex h-6 items-center gap-1 text-xs font-medium tabular-nums select-none">
-                    {count > 1 && <span className="rounded bg-accent px-1 text-accent-text">{t('attachments.image.times', { count })}</span>}
-                    <span className="rounded bg-text/8 px-1 text-text">{formatNumber(n)}</span>
+                <span className="pointer-events-none absolute top-2.5 right-2.5 flex h-6 items-center gap-1 select-none">
+                    {count > 1 && <span className={clsx(ATTACHMENT_TIMES, 'bg-accent text-accent-text')}>{t('attachments.image.times', { count })}</span>}
+                    <span className={clsx(ATTACHMENT_NUMBER, 'bg-text/8 text-text')}>{formatNumber(n)}</span>
                 </span>
             </div>
         ),

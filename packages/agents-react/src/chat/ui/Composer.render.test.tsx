@@ -2077,8 +2077,8 @@ describe('pictures named in the text', () => {
 
             const pill = composer.view().contentDOM.querySelector('[data-chip="file"]')!;
             expect(pill.getAttribute('data-chip-value')).toBe('[File #1]');
-            expect(pill.getAttribute('aria-label')).toBe('file 1, notes.txt');
-            expect(pill.textContent).toBe('[File #1]file 1');
+            expect(pill.getAttribute('aria-label')).toBe('File 1, notes.txt');
+            expect(pill.textContent).toBe('[File #1]File 1');
             expect(pill.querySelector('svg use')?.getAttribute('href')).toBe('#seti-plain-default');
         });
 
@@ -2248,6 +2248,32 @@ describe('pictures named in the text', () => {
         });
     });
 
+    describe('the number on a thumbnail and on a card', () => {
+        test('is a square of one size in a medium weight, for a picture and a file alike, beside a count that grows', async () => {
+            const composer = await mount();
+            await paste(composer, picture('a.png'), picture('spec.pdf', 'application/pdf'));
+            await settle();
+            await composer.click(composer.byLabel('Name image 1, a.png, in the text')!);
+            await composer.click(composer.byLabel('Name file 1, spec.pdf, in the text')!);
+
+            const badges = [...composer.page.host.querySelectorAll('[draggable="true"][data-image-key]')].map((card) =>
+                [...card.querySelectorAll('span[aria-hidden]')].map((badge) => [badge.textContent, badge.className.split(' ')] as const)
+            );
+
+            expect(badges.map((card) => card.map(([text]) => text))).toEqual([
+                ['1', '2×'],
+                ['1', '2×']
+            ]);
+
+            for (const [number, times] of badges) {
+                // One size both ways, never padding around the digit, so 1 and 10 take the same room.
+                expect(number![1]).toEqual(expect.arrayContaining(['size-4.5', 'place-items-center', 'font-medium', 'tabular-nums']));
+                expect(number![1]).not.toContain('px-1');
+                expect(times![1]).toEqual(expect.arrayContaining(['h-4.5', 'min-w-4.5', 'font-medium']));
+            }
+        });
+    });
+
     describe('two files of one name', () => {
         test('each has buttons and a picture that say which of the two they are', async () => {
             const composer = await mount();
@@ -2281,7 +2307,7 @@ describe('pictures named in the text', () => {
 
                 return drawn?.getAttribute('aria-label') ?? drawn?.getAttribute('alt') ?? card.querySelector('.sr-only')?.textContent;
             });
-            expect(heard).toEqual(['Image 1, screenshot.png', 'Image 2, screenshot.png', 'file 1', 'file 2']);
+            expect(heard).toEqual(['Image 1, screenshot.png', 'Image 2, screenshot.png', 'File 1', 'File 2']);
         });
 
         test('the cross of the second takes the second, and the button of the first names the first', async () => {

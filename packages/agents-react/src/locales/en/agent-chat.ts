@@ -16,7 +16,7 @@ export default {
         unreadable: 'Could not read {{name}}',
         unreadableThumbnail: 'Could not read the thumbnail',
         file: {
-            label: 'file {{n}}',
+            label: 'File {{n}}',
             titled: 'File {{n}}, {{name}}',
             mentionOf: 'Name file {{n}}, {{name}}, in the text',
             removeOf: 'Remove file {{n}}, {{name}}',
@@ -31,7 +31,7 @@ export default {
             placeGone_other: '{{count}} files were not added: their place in the text is gone'
         },
         image: {
-            label: 'image {{n}}',
+            label: 'Image {{n}}',
             titled: 'Image {{n}}, {{name}}',
             mentionOf: 'Name image {{n}}, {{name}}, in the text',
             removeOf: 'Remove image {{n}}, {{name}}',

@@ -43,3 +43,9 @@ export const IMAGE_CHIP_LIT = 'bg-accent-soft text-accent shadow-[inset_0_0_0_1p
 /* The same pill in the transcript: a real inline box a shade smaller than the text around it, with
    the icon in place of the sigil. */
 export const CHIP_IN_MESSAGE = 'inline-flex h-5 max-w-full items-center gap-1 rounded-md px-1.5 align-[-3px] text-xs/none font-medium';
+
+/* The number of a file on its thumbnail or its card: a square of one size whatever the digit, wide enough for two. */
+export const ATTACHMENT_NUMBER = 'grid size-4.5 shrink-0 place-items-center rounded-sm text-xs leading-none font-medium tabular-nums';
+
+/* How often the text names the file, beside its number: as high as the number, and as wide as the count asks. */
+export const ATTACHMENT_TIMES = 'grid h-4.5 min-w-4.5 shrink-0 place-items-center rounded-sm px-1 text-xs leading-none font-medium tabular-nums';

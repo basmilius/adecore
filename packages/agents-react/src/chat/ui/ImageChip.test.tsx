@@ -11,8 +11,8 @@ describe('an image pill', () => {
         expect(html).toContain('data-chip="image"');
         expect(html).toContain('data-chip-value="[Image #2]"');
         expect(html).toContain('<span aria-hidden="true" class="sr-only">[Image #2]</span>');
-        expect(html).toContain('>image 2</span>');
-        expect(html).toContain('aria-label="image 2, shot.png"');
+        expect(html).toContain('>Image 2</span>');
+        expect(html).toContain('aria-label="Image 2, shot.png"');
         expect(html).toContain('role="img"');
     });
 
@@ -48,8 +48,8 @@ describe('a file pill', () => {
         expect(html).toContain('data-chip="file"');
         expect(html).toContain('data-chip-value="[File #2]"');
         expect(html).toContain('<span aria-hidden="true" class="sr-only">[File #2]</span>');
-        expect(html).toContain('>file 2</span>');
-        expect(html).toContain('aria-label="file 2, report.pdf"');
+        expect(html).toContain('>File 2</span>');
+        expect(html).toContain('aria-label="File 2, report.pdf"');
         expect(html).toContain('role="img"');
         expect(html).toContain('<use href="#seti-red-pdf"');
         expect(html).not.toContain('<img');

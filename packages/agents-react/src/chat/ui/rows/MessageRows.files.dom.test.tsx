@@ -69,8 +69,19 @@ test('numbers the files apart from the pictures and pairs each pill with its car
 
     expect(links(row)).toEqual(['blob:chat/spec', 'blob:chat/plan']);
     expect([...row.querySelectorAll(card)].map((node) => node.getAttribute('data-file-number'))).toEqual(['1', '2']);
+    // The number on a card is the same square as on a thumbnail.
+    expect(
+        [...row.querySelectorAll(`${card} > span > span`)].map((badge) => [
+            badge.textContent,
+            badge.classList.contains('size-4.5'),
+            badge.classList.contains('font-medium')
+        ])
+    ).toEqual([
+        ['1', true, true],
+        ['2', true, true]
+    ]);
     expect(labels(row, pill)).toEqual(['[File #2]', '[File #1]']);
-    expect([...row.querySelectorAll(pill)].map((node) => node.getAttribute('aria-label'))).toEqual(['file 2, plan.docx', 'file 1, spec.pdf']);
+    expect([...row.querySelectorAll(pill)].map((node) => node.getAttribute('aria-label'))).toEqual(['File 2, plan.docx', 'File 1, spec.pdf']);
     expect([...row.querySelectorAll(`${pill} use`)].map((node) => node.getAttribute('href'))).toEqual(['#seti-blue-word', '#seti-red-pdf']);
     expect(labels(row, picturePill)).toEqual(['[Image #1]']);
     expect(row.querySelector('[data-image-number]')?.textContent).toBe('1');

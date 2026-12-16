@@ -65,6 +65,10 @@ test('numbers only images and pairs three pills with their pictures in attachmen
 
     expect(sources(row, thumb)).toEqual(['blob:chat/photo', 'blob:chat/one', 'blob:chat/two']);
     expect([...row.querySelectorAll(thumb)].map((node) => node.textContent)).toEqual(['1', '2', '3']);
+    // Each number is a square of one size in a medium weight, whatever the digit.
+    expect([...row.querySelectorAll(`${thumb} > span`)].every((badge) => ['size-4.5', 'font-medium'].every((name) => badge.classList.contains(name)))).toBe(
+        true
+    );
     expect(sources(row, pill)).toEqual(['blob:chat/one', 'blob:chat/photo', 'blob:chat/two']);
     expect([...row.querySelectorAll(`${pill} .sr-only`)].map((node) => node.textContent)).toEqual(['[Image #2]', '[Image #1]', '[Image #3]']);
 });
