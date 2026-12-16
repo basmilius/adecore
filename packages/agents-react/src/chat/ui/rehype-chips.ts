@@ -71,10 +71,14 @@ interface MarkdownNode {
     data?: { hName: string; hProperties: Record<string, string> };
 }
 
+// Where a label is never a pill, whatever the shared reader says of a text its rules do not cover (a link by reference, say).
+const NO_PILL = new Set(['blockquote', 'link', 'linkReference', 'image', 'imageReference', 'code', 'inlineCode', 'definition', 'html']);
+
 /*
- * Before remark-breaks drops source offsets. A quoted line and the unquoted line after it can
- * share a single Markdown text node. Only the original text tells us which label names a file of
- * the message: a picture as `data-chip="image"`, any other file as `data-chip="file"`.
+ * Before remark-breaks drops source offsets. The shared reader says from the original text which
+ * label names a file of the message: a picture as `data-chip="image"`, any other file as
+ * `data-chip="file"`. The tree has the last word: a label that Markdown put in a quote, code or a
+ * link stays text.
  */
 export function remarkImageChips({ imageCount, fileCount = 0 }: { imageCount: number; fileCount?: number }) {
     return (tree: MarkdownNode, file: { value: unknown }) => {
@@ -82,7 +86,11 @@ export function remarkImageChips({ imageCount, fileCount = 0 }: { imageCount: nu
         const ranges = new Map(attachmentTokenRanges(source, { images: imageCount, files: fileCount }).map((range) => [range.from, range]));
 
         const splitImages = (node: MarkdownNode): MarkdownNode[] => {
-            if (node.children !== undefined && node.type !== 'link' && node.type !== 'linkReference') {
+            if (NO_PILL.has(node.type)) {
+                return [node];
+            }
+
+            if (node.children !== undefined) {
                 node.children = node.children.flatMap(splitImages);
             }
 

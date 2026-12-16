@@ -4,6 +4,7 @@ import { CHAT_IMAGE_CASES } from '@adecore/agent-contracts/testing';
 import { isValidElement, type ReactElement, type ReactNode } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkBreaks from 'remark-breaks';
+import remarkGfm from 'remark-gfm';
 import { CHIP_TAG, rehypeChips, remarkImageChips, type ChipOptions } from './rehype-chips';
 
 interface Rendered {
@@ -71,6 +72,45 @@ describe('pictures and files in a message', () => {
         expect(named.map(({ props }) => [props['data-chip'], props['data-value'], props.children])).toEqual(
             entry.expected.map(({ n, kind }) => [kind, String(n), kind === 'image' ? imageToken(n) : fileToken(n)])
         );
+    });
+
+    const drawn = (text: string, imageCount = 1, fileCount = 1): Array<[string | undefined, ReactNode]> =>
+        elementsOf(ReactMarkdown({ children: text, remarkPlugins: [remarkGfm, [remarkImageChips, { imageCount, fileCount }], remarkBreaks] }))
+            .filter((element) => element.type === CHIP_TAG)
+            .map(({ props }) => [props['data-chip'], props.children]);
+
+    // The proofs of the review: what the shared reader and the transcript once read differently.
+    test.each([
+        ['indented code', 'example:\n\n    [Image #1]'],
+        ['inline code over two lines', 'see `line\n[Image #1]`'],
+        ['the text of a link', 'see [Image #1](foo)'],
+        ['a quote in a list item', '- > [Image #1]'],
+        ['the line right after a quote', '> you said\nsee [File #1]']
+    ])('a label in %s is no pill', (_name, text) => {
+        expect(drawn(text)).toEqual([]);
+    });
+
+    test('a link by reference, which the shared reader does not know, draws no pill either', () => {
+        expect(drawn('see [Image #1][spec] and [File #1]\n\n[spec]: https://example.com')).toEqual([['file', '[File #1]']]);
+        expect(drawn('see [Image #1] and [File #1]\n\n[Image #1]: https://example.com')).toEqual([['file', '[File #1]']]);
+    });
+
+    test('the tree has the last word: no pill in a quote, code or a link the shared reader took for a sentence', () => {
+        const source = 'see [Image #1]';
+        const text = () => ({ type: 'text', value: source, position: { start: { offset: 0 }, end: { offset: source.length } } });
+        const run = remarkImageChips({ imageCount: 1 });
+
+        for (const type of ['blockquote', 'link', 'linkReference', 'code', 'inlineCode']) {
+            const tree = { type: 'root', children: [{ type, children: [{ type: 'paragraph', children: [text()] }] }] };
+
+            run(tree, { value: source });
+            expect(JSON.stringify(tree)).not.toContain('dataChip');
+        }
+
+        const sentence = { type: 'root', children: [{ type: 'paragraph', children: [text()] }] };
+
+        run(sentence, { value: source });
+        expect(JSON.stringify(sentence)).toContain('dataChip');
     });
 
     test('a reader that was handed no files leaves their labels as text', () => {
