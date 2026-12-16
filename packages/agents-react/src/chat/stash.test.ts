@@ -143,3 +143,28 @@ test('a draft with pills goes on the shelf as the labels a person can read, its 
     expect(stashed.attachments.map((file) => file.name)).toEqual(['b.png', 'a.png']);
     expect(JSON.stringify(stashed)).not.toContain(uploadKey(b));
 });
+
+test('a draft with the pill of a file goes on the shelf as the label of a file, counted apart from the pictures', () => {
+    const a = { name: 'a.png', mime: 'image/png', data: 'AAAA' };
+    const pdf = { name: 'spec.pdf', mime: 'application/pdf', data: 'AAAA' };
+    const txt = { name: 'notes.txt', mime: 'text/plain', data: 'AAAA' };
+
+    const stashed = stashedFrom(
+        {
+            ...EMPTY_DRAFT,
+            text: 'read [file] beside [image]',
+            attachments: [pdf, a, txt],
+            imageRefs: [
+                { from: 5, to: 11, key: uploadKey(txt) },
+                { from: 19, to: 26, key: uploadKey(a) }
+            ]
+        },
+        'id-2',
+        5,
+        'chat-a'
+    )!;
+
+    expect(stashed.text).toBe('read [File #1] beside [Image #1]');
+    expect(stashed.attachments.map((file) => file.name)).toEqual(['notes.txt', 'a.png', 'spec.pdf']);
+    expect(JSON.stringify(stashed)).not.toContain(uploadKey(txt));
+});

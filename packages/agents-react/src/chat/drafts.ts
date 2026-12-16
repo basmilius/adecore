@@ -23,9 +23,10 @@ export interface ChatDraft {
     /* The name each pick was spelled with in the text, by id, so a chip outlives a rename; a pick without one takes the name it has now. */
     referenceNames?: Record<string, string>;
     /*
-     * Where the text names an attached picture: ranges over `IMAGE_PLACEHOLDER`, each with the key of its
-     * upload (`uploadKey`). They belong to this text and these uploads, so whatever writes another text
-     * leaves them out; none means every picture is loose. They never leave the composer (`toWire`).
+     * Where the text names an attached file: ranges over the placeholder of its kind (`placeholderOf`),
+     * each with the key of its upload (`uploadKey`). They belong to this text and these uploads, so
+     * whatever writes another text leaves them out; none means every file is loose. They never leave
+     * the composer (`toWire`). The field keeps the name it was stored under when only a picture had one.
      */
     imageRefs?: ImageRef[];
 }

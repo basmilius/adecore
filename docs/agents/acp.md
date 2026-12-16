@@ -69,6 +69,8 @@ ACP has no system prompt. The launch's `instructions` go before the first prompt
 
 A prompt is one text block with attachments named by path. Images go as `image` blocks when the agent advertises `promptCapabilities.image`. With `promptCapabilities.embeddedContext`, small text files mentioned with `@` inside the chat's folders also go as `resource` blocks. Everything else stays a path for the agent to open.
 
+When the text [names an attachment](/agent-contracts/conversation#files-named-in-the-text), the list of attachments says which one each label means. A picture or a PDF that went as a block of its own gets a line such as `[Image #2] = image block 1` or `[File #1] = resource block 1`, and a file sent as a `resource_link` its path with the label in front. Only the kind the text names is labeled, and a prompt without a label is the same text as before.
+
 When a session request answers that authentication is required, the backend calls `authenticate` with `authMethod` and retries once. Without a method, the start fails with `loginHint`. When the agent refuses `authenticate`, whatever the error code, the start fails with the agent's own message followed by `loginHint`.
 
 ## Modes

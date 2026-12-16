@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { CHAT_ATTACHMENTS_MAX_COUNT } from '@adecore/agent-contracts';
 import { EMPTY_DRAFT, giveBackUnsent, joinDraftText, offerDraft, outgoingText, readDraft, takeBackIntoDraft, takeDraftOffers, writeDraft } from './drafts';
-import { fromWire, IMAGE_PLACEHOLDER, toWire, uploadKey, type ImageRef } from './image-refs';
+import { FILE_PLACEHOLDER, fromWire, IMAGE_PLACEHOLDER, toWire, uploadKey, type ImageRef } from './image-refs';
 
 describe('text offered to a chat prompt', () => {
     test('goes under what was typed, never over it', () => {
@@ -190,6 +190,62 @@ describe('pictures named in the text', () => {
         expect(stored).not.toContain('imageRefs');
         expect(readDraft('chat-images')).toMatchObject({ text: '[Image #1] [Image #2]', attachments: [] });
         expect(readDraft('chat-images').imageRefs).toBeUndefined();
+    });
+
+    test('a stored draft keeps the pill of a file that is no picture beside the pill of a picture', () => {
+        const items = withStorage();
+        const pdf = { name: 'spec.pdf', mime: 'application/pdf', data: 'aGVsbG8=' };
+        const a = picture('a.png');
+        const draft = {
+            ...EMPTY_DRAFT,
+            text: 'put [image] in [file]',
+            attachments: [pdf, a],
+            imageRefs: [
+                { from: 4, to: 11, key: uploadKey(a) },
+                { from: 15, to: 21, key: uploadKey(pdf) }
+            ]
+        };
+        writeDraft('chat-images', draft);
+
+        expect([...items.values()].join()).not.toContain(uploadKey(pdf));
+
+        const read = readDraft('chat-images');
+        expect(read.text).toBe('put [image] in [file]');
+        expect(read.imageRefs?.map((ref) => ref.key)).toEqual([uploadKey(read.attachments[1]!), uploadKey(read.attachments[0]!)]);
+        expect(toWire(read)).toEqual({ text: 'put [Image #1] in [File #1]', attachments: [a, pdf] });
+    });
+
+    test('a draft with a file stored without its files keeps the label of the file, never its placeholder', () => {
+        const pdf = { name: 'spec.pdf', mime: 'application/pdf', data: 'aGVsbG8='.repeat(40) };
+        const draft = { ...EMPTY_DRAFT, text: 'read [file]', attachments: [pdf], imageRefs: [{ from: 5, to: 11, key: uploadKey(pdf) }] };
+        // Room for the text, not for the file.
+        const items = withStorage(JSON.stringify({ 'chat-images': { ...draft, attachments: [] } }).length + 40);
+        writeDraft('chat-images', draft);
+
+        const stored = [...items.values()].join();
+        expect(stored).toContain('read [File #1]');
+        expect(stored).not.toContain(FILE_PLACEHOLDER);
+        expect(readDraft('chat-images')).toMatchObject({ text: 'read [File #1]', attachments: [] });
+    });
+
+    test('two messages that each name a "file 1" read 1 and 2 once joined, and their pictures count apart', () => {
+        const first = { name: 'first.pdf', mime: 'application/pdf', data: 'aGVsbG8=' };
+        const second = { name: 'second.txt', mime: 'text/plain', data: 'aGVsbG8=' };
+        const shot = picture('shot.png');
+        const current = {
+            ...EMPTY_DRAFT,
+            text: 'and [file] with [image]',
+            attachments: [second, shot],
+            imageRefs: [
+                { from: 4, to: 10, key: uploadKey(second) },
+                { from: 16, to: 23, key: uploadKey(shot) }
+            ]
+        };
+        const taken = fromWire('see [File #1]\n', [first]);
+        const merged = takeBackIntoDraft(current, { ...EMPTY_DRAFT, ...taken, attachments: [first] }).draft;
+
+        expect(merged.text).toBe('see [file]\n\nand [file] with [image]');
+        expect(toWire(merged)).toEqual({ text: 'see [File #1]\n\nand [File #2] with [Image #1]', attachments: [first, second, shot] });
     });
 
     test('text offered to a chat without a composer goes under the text and leaves its pills standing', () => {
