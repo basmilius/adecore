@@ -68,6 +68,8 @@ The composer holds what it sent until that promise settles, and never sends it a
 
 An `uncertain` message never goes back into the box by itself, where the next Enter would send it a second time. It waits whole beside the box, with a line that says it may have been sent and a Put back button, so a person can look at the conversation first. The same goes for a queued message that was taken out of the queue or saved there without an answer: the machine may have let go of it, so the copy is kept, and the line says it may still be in the queue.
 
+Continue after a stopped turn goes through `onSend` as well, with a fixed prompt and no draft to bring back. A `refused` Continue puts the button back. An `uncertain` one does too, under a line that says it may have been sent, so the composer itself warns where the host says nothing.
+
 The answer may come after the composer that sent the message is gone, such as in a view that was closed or hidden meanwhile. The message then waits for the next composer of that chat on the page and comes back there. It is kept in memory only, so it does not outlive the page.
 
 A message that waits for Put back waits with its chat, not with the composer that showed it. After another chat was on screen, a remount or a hidden stretch, the next composer of the chat shows the same line and the same button, and puts nothing in the draft by itself.

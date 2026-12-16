@@ -222,7 +222,8 @@ function ChatComposer({
             );
 
             return sent;
-        }
+        },
+        onContinueUnsure: () => setSentFor(null)
     });
 
     const editingId = queueEdit?.editingId ?? null;

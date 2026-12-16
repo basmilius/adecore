@@ -45,6 +45,8 @@ interface SubmitInput {
     /* A queued message is open in the box and the machine cannot save it now: Enter says so and leaves it as it is. */
     cannotSave: boolean;
     onSend(text: string, extras: ChatSendExtras): void | Promise<ChatSendAnswer>;
+    /* Nobody knows whether Continue arrived. It is offered again, for a person who looked at the conversation first. */
+    onContinueUnsure(): void;
 }
 
 /* Sends the draft, or runs the command it names, and puts it away in the stash and back. */
@@ -65,7 +67,8 @@ export function useComposerSubmit({
     started,
     lost,
     cannotSave,
-    onSend
+    onSend,
+    onContinueUnsure
 }: SubmitInput) {
     const { t } = useTranslation('agent-chat');
     const host = useChatHost();
@@ -300,7 +303,22 @@ export function useComposerSubmit({
         }
 
         scrollTimelineToEnd(chatId, 'instant');
-        afterSend(onSend(CONTINUE_PROMPT, {}), false);
+        const sent = onSend(CONTINUE_PROMPT, {});
+
+        // Continue leaves no draft behind to come back, so what became of it is said here. A refusal puts the button
+        // back by itself. Without an answer the turn may be going on already: the person hears that, and nothing sends
+        // it a second time for them.
+        const settle = (outcome: ChatSendOutcome): void => {
+            if (outcome === 'uncertain') {
+                setNotice(t('composer.continueUnsure'), 'error');
+                onContinueUnsure();
+            }
+        };
+
+        void Promise.resolve(sent).then(
+            (answer) => settle(sendOutcome(answer)),
+            (error: unknown) => settle(failedSendOutcome(error))
+        );
     };
 
     /* Cmd+S puts the draft away and clears the box; on an empty box the same key takes the last one back. */
