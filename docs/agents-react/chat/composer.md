@@ -44,6 +44,8 @@ The composer holds what it sent until that promise settles. When it resolves `fa
 
 The answer may come after the composer that sent the message is gone, such as in a view that was closed or hidden meanwhile. The message then waits for the next composer of that chat on the page and comes back there. It is kept in memory only, so it does not outlive the page.
 
+A message that waits for Put back waits with its chat, not with the composer that showed it. After another chat was on screen, a remount or a hidden stretch, the next composer of the chat shows the same line and the same button, and puts nothing in the draft by itself.
+
 `sendFromComposer(key, how)` from `@adecore/agents-react/chat` sends what a composer on screen holds, for a menu row of your own. Pass the scope's `keyOf(chatId)` and how to send: `default`, `alternate` or `and-new`. It returns `false` when that chat has no composer on screen. `SEND_AND_NEW_SHORTCUT` is Mod+Alt+Enter, for a menu to print.
 
 `stepEffortFromComposer(key, step)` steps the chat's reasoning effort `up` or `down` and reports it in the composer's notice line. It also returns `false` without a composer on screen. Bind its key in the host.

@@ -133,7 +133,8 @@ interface Mounted {
     /* Draws what a popup would hold under the same host and scope, beside the composer, since linkedom cannot open the popup itself. */
     draw(node: ReactNode): Promise<HTMLElement>;
     text(): string;
-    remount(): Promise<void>;
+    /* Mounts the composer anew. `first` runs in the same step as the unmount, before the composer could draw what it did. */
+    remount(first?: () => void | Promise<void>): Promise<void>;
     visibility(visible: boolean): Promise<void>;
     /* Draws the same mounted composer for another chat, the way a view that reuses it would. */
     switchChat(chatId: string): Promise<void>;
@@ -326,6 +327,7 @@ async function mount(options: Options = {}): Promise<Mounted> {
 
     const sentTo: string[] = [];
     let chat = CHAT;
+    const chats = new Set([CHAT]);
 
     const elementOf = (chatId: string) => (
         <ChatHostProvider host={host}>
@@ -356,17 +358,14 @@ async function mount(options: Options = {}): Promise<Mounted> {
 
     cleanups.push(async () => {
         await act(async () => root.unmount());
-        useChats.getState().forget(scope.keyOf(CHAT));
         useProvidersStore.getState().forget(SCOPE_ID);
         useProviderAccountsStore.getState().forget(SCOPE_ID);
         useUsageStore.getState().forget(SCOPE_ID);
-        writeDraft(CHAT, EMPTY_DRAFT);
-        forgetReturnedMessages(scope.keyOf(CHAT));
 
-        if (chat !== CHAT) {
-            useChats.getState().forget(scope.keyOf(chat));
-            writeDraft(chat, EMPTY_DRAFT);
-            forgetReturnedMessages(scope.keyOf(chat));
+        for (const drawn of chats) {
+            useChats.getState().forget(scope.keyOf(drawn));
+            writeDraft(drawn, EMPTY_DRAFT);
+            forgetReturnedMessages(scope.keyOf(drawn));
         }
     });
 
@@ -390,6 +389,7 @@ async function mount(options: Options = {}): Promise<Mounted> {
         visibility,
         switchChat: async (chatId) => {
             chat = chatId;
+            chats.add(chatId);
             useChats.getState().reset(scope.keyOf(chatId), { ...info, chatId } as ChatThreadInfo, []);
             await visibility(true);
         },
@@ -438,8 +438,12 @@ async function mount(options: Options = {}): Promise<Mounted> {
             return container;
         },
         text: () => view().state.doc.toString(),
-        remount: async () => {
-            await act(async () => root.unmount());
+        remount: async (first) => {
+            await act(async () => {
+                await first?.();
+                root.unmount();
+            });
+
             root = createRoot(page.host);
             await visibility(true);
         }
@@ -3316,7 +3320,14 @@ describe('pictures named in the text', () => {
             await composer.remount();
             await settle();
 
-            // Without storage the new composer starts empty, so the message that waited now fits and is back in the box.
+            // It waited for a person, and still does: the new composer offers it and takes nothing by itself. The test has
+            // no storage for files, so the draft came back as its text with the label of the picture it lost.
+            expect(composer.text()).toBe('[Image #1] ');
+            expect(notices(composer)).toEqual(['Not sent. Its files do not fit beside the ones added since.']);
+
+            // Without that picture it fits.
+            await composer.click(button(composer, 'Put back')!);
+            await settle();
             expect(pillsOf(composer.view().state)).toHaveLength(8);
             expect(strays(composer)).toBe(0);
         });
@@ -3354,6 +3365,199 @@ describe('pictures named in the text', () => {
             await settle();
             expect(read(composer)).toBe('OTHER {new.png 1}');
             expect(files(composer)).toEqual(['new.png']);
+        });
+    });
+
+    /* Lets the answer to a send reach whoever waits for it, without letting the composer draw. */
+    const answered = async (): Promise<void> => {
+        for (let turn = 0; turn < 5; turn += 1) {
+            await Promise.resolve();
+        }
+    };
+
+    describe('a refused send whose answer comes as the composer leaves', () => {
+        test('waits beside the box of the next composer when the box was reading a file', async () => {
+            const readers = holdReads();
+            const sends = heldSends();
+            const composer = await mount({ onSend: sends.onSend });
+            await composer.type('RETURN ');
+            await paste(composer, picture('sent.png'));
+            await act(async () => readers[0]!.finish());
+            await settle();
+            await composer.press('Enter');
+            expect(composer.sent.map((entry) => entry.text)).toEqual(['RETURN [Image #1]']);
+
+            await composer.type('CURRENT');
+            await paste(composer, picture('slow.png'));
+
+            // The answer reaches the composer, which is gone before it drew what it did with it.
+            await composer.remount(async () => {
+                sends.answers[0]!(false);
+                await answered();
+            });
+
+            await settle();
+
+            expect(composer.text()).toBe('CURRENT');
+            expect(notices(composer)).toEqual(['Not sent. Your message waits here until you put it back.']);
+
+            await composer.click(button(composer, 'Put back')!);
+            await settle();
+            expect(read(composer)).toBe('RETURN {sent.png 1}\n\nCURRENT');
+            expect(files(composer)).toEqual(['sent.png']);
+        });
+
+        test('is in the box of the next composer when the box was quiet', async () => {
+            withStorage();
+            const sends = heldSends();
+            const composer = await mount({ onSend: sends.onSend });
+            await composer.type('RETURN ');
+            await paste(composer, picture('sent.png'));
+            await settle();
+            await composer.press('Enter');
+
+            await composer.remount(async () => {
+                sends.answers[0]!(false);
+                await answered();
+            });
+
+            await settle();
+
+            // Once: it was in the draft and in storage before the composer left, and nothing waits to come back a second time.
+            expect(read(composer)).toBe('RETURN {sent.png 1} ');
+            expect(files(composer)).toEqual(['sent.png']);
+            expect(notices(composer).filter((line) => line.includes('waits'))).toEqual([]);
+        });
+
+        test('the same message refused twice comes back twice', async () => {
+            const sends = heldSends();
+            const composer = await mount({ onSend: sends.onSend });
+            await composer.type('AGAIN');
+            await composer.press('Enter');
+            await act(async () => sends.answers[0]!(false));
+            await settle();
+            expect(composer.text()).toBe('AGAIN');
+
+            await composer.press('Enter');
+            expect(composer.text()).toBe('');
+            await act(async () => sends.answers[1]!(false));
+            await settle();
+            expect(composer.text()).toBe('AGAIN');
+        });
+    });
+
+    describe('a refused send that comes back in the same step as the next thing a person does', () => {
+        /* Fires a key at the editor without letting the composer draw first. */
+        const key = (composer: Mounted, name: string): void => {
+            const event = new composer.page.window.Event('keydown', { bubbles: true, cancelable: true });
+            Object.assign(event, { key: name, keyCode: KEY_CODES[name], altKey: false, shiftKey: false, metaKey: false, ctrlKey: false, isComposing: false });
+            composer.view().contentDOM.dispatchEvent(event);
+        };
+
+        test('is in the box before a letter typed right after it, which then stands in the same draft', async () => {
+            const sends = heldSends();
+            const composer = await mount({ onSend: sends.onSend });
+            await composer.type('RETURN ');
+            await paste(composer, picture('sent.png'));
+            await settle();
+            await composer.press('Enter');
+            await composer.type('NEXT');
+
+            await act(async () => {
+                sends.answers[0]!(false);
+                await answered();
+                const target = composer.view();
+                target.dispatch(target.state.replaceSelection('!'), { userEvent: 'input.type' });
+            });
+
+            await settle();
+
+            expect(read(composer)).toContain('RETURN {sent.png 1}');
+            expect(read(composer)).toContain('NEXT');
+            expect(read(composer)).toContain('!');
+            expect(files(composer)).toEqual(['sent.png']);
+            expect(strays(composer)).toBe(0);
+        });
+
+        test('is not lost to an Enter pressed right after it', async () => {
+            const sends = heldSends();
+            const composer = await mount({ onSend: sends.onSend });
+            await composer.type('RETURN ');
+            await paste(composer, picture('sent.png'));
+            await settle();
+            await composer.press('Enter');
+            await composer.type('NEXT');
+
+            await act(async () => {
+                sends.answers[0]!(false);
+                await answered();
+                key(composer, 'Enter');
+            });
+
+            await settle();
+
+            // It was in the box when Enter was pressed, so it went with what was typed since: once, with its picture.
+            expect(composer.sent.map((entry) => entry.text)).toEqual(['RETURN [Image #1]', 'RETURN [Image #1]\n\nNEXT']);
+            expect(composer.sent[1]!.extras.attachments?.map((file) => file.name)).toEqual(['sent.png']);
+            expect(composer.text()).toBe('');
+            expect(notices(composer).filter((line) => line.includes('waits'))).toEqual([]);
+        });
+    });
+
+    describe('a refused send that waits to be put back when the composer leaves', () => {
+        const waiting = async (): Promise<Mounted> => {
+            withStorage();
+            const readers = holdReads();
+            const sends = heldSends();
+            const composer = await mount({ onSend: sends.onSend });
+            await composer.type('SECRET');
+            await composer.press('Enter');
+            await composer.type('PUBLIC ');
+            await paste(composer, picture('slow.png'));
+            await act(async () => sends.answers[0]!(false));
+            await settle();
+            await act(async () => readers[0]!.finish());
+            await settle();
+            expect(button(composer, 'Put back')).toBeDefined();
+
+            return composer;
+        };
+
+        /* It is in no draft until a person puts it there, and then once. */
+        const stillWaits = async (composer: Mounted): Promise<void> => {
+            await settle();
+            expect(read(composer)).toBe('PUBLIC {slow.png 1} ');
+            expect(notices(composer)).toEqual(['Not sent. Your message waits here until you put it back.']);
+
+            await composer.click(button(composer, 'Put back')!);
+            await settle();
+            expect(read(composer)).toBe('SECRET\n\nPUBLIC {slow.png 1} ');
+            expect(files(composer)).toEqual(['slow.png']);
+            expect(button(composer, 'Put back')).toBeUndefined();
+        };
+
+        test('still waits after another chat was on screen, which it stays out of', async () => {
+            const composer = await waiting();
+            await composer.switchChat('other');
+            expect(composer.text()).toBe('');
+            expect(notices(composer)).toEqual([]);
+            expect(readDraft('other')).toEqual(EMPTY_DRAFT);
+
+            await composer.switchChat(CHAT);
+            await stillWaits(composer);
+        });
+
+        test('still waits in the composer that was mounted again', async () => {
+            const composer = await waiting();
+            await composer.remount();
+            await stillWaits(composer);
+        });
+
+        test('still waits when the view was hidden and is shown again', async () => {
+            const composer = await waiting();
+            await composer.visibility(false);
+            await composer.visibility(true);
+            await stillWaits(composer);
         });
     });
 

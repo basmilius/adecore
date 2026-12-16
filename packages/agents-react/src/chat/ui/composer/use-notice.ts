@@ -2,8 +2,8 @@ import { shortcut, type Shortcut } from '@adecore/ui';
 import type { TFunction } from 'i18next';
 import { useEffect, useState } from 'react';
 import { errorMessage } from '../../../transport';
+import type { HeldMessage } from '../../returned-messages';
 import type { ImagesChange } from './image-field';
-import type { HeldMessage } from './use-composer-draft';
 
 const NOTICE_MS = 4000;
 // Long enough to read the line and reach for its button.

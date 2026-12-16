@@ -1,11 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 import i18next from 'i18next';
 import { EMPTY_DRAFT } from '../../drafts';
-import type { HeldMessage } from './use-composer-draft';
+import type { HeldMessage } from '../../returned-messages';
 import { heldMessageNotice } from './use-notice';
 
 const t = i18next.getFixedT('en', 'agent-chat');
-const held = (patch: Partial<HeldMessage>): HeldMessage => ({ draft: EMPTY_DRAFT, kind: 'unsent', asked: false, why: 'busy', count: 0, ...patch });
+const held = (patch: Partial<HeldMessage>): HeldMessage => ({ ticket: 1, draft: EMPTY_DRAFT, kind: 'unsent', asked: false, why: 'busy', count: 0, ...patch });
 
 describe('what is said about a message that waits beside the box', () => {
     const cases: Array<{ name: string; message: HeldMessage; editing: boolean; text: string; restorable: boolean }> = [

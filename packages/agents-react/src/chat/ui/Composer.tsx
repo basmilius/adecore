@@ -443,7 +443,7 @@ function ChatComposer({
                             <div className="flex items-center gap-2 px-5 pb-1 text-xs text-status-error @max-md/composer:px-3.5" role="alert">
                                 <span className="min-w-0">{heldLine.text}</span>
                                 {heldLine.restorable && (
-                                    <Button size="xs" onClick={() => box.giveBack(waitingBeside.draft, waitingBeside.kind, true)}>
+                                    <Button size="xs" onClick={() => box.putBack(waitingBeside)}>
                                         {t('attachments.image.composer.restore')}
                                     </Button>
                                 )}
