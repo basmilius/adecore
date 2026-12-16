@@ -129,6 +129,8 @@ The stash holds prompts for every chat. Mod+S puts the draft there, and the stas
 
 A send during a turn queues the message. Option or Alt with Send or Enter steers the running agent instead, and `useSendDelivery` reverses the two. The composer passes `delivery: "steer"` or `delivery: "queue"` in `ChatSendExtras`. Steering needs the provider's [`steer` capability](/agent-contracts/providers#providers); without it every send queues. A person can send a queued message at once or take it back into the draft.
 
+Where the host changes a queued message where it stands ([`useCanEditQueued`](/agents-react/guide/host)), Edit opens it in the box over the draft, Enter saves it and Escape puts the draft back. The box is that message meanwhile and no draft of the chat: storage keeps the chat's own draft, which waits under it. The next composer of the chat on the page goes on with the edit where the last one left it. The edit is kept in memory only, so after a reload the box holds the chat's own draft and the queued message stands as the host has it.
+
 ## Holding a prompt card
 
 While a person types, an approval or question card stays out of the way, so a key meant for the text never answers it. The composer shows a Show now bar meanwhile. `holdsPrompt(input)` decides from `HoldInput`, `holdLiftsIn(input)` returns the time left, and `PROMPT_HOLD_PAUSE_MS` is the typing pause that lifts it. Sending or leaving the box (`send` or `blur`) lifts it at once.

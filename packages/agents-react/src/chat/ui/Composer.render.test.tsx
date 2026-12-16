@@ -30,6 +30,7 @@ import { ChatTransportError } from '../../transport';
 import { stepEffortFromComposer } from '../composer-effort';
 import { EMPTY_DRAFT, offerDraft, readDraft, writeDraft } from '../drafts';
 import { readChatPreferences, rememberChatPreferences } from '../preferences';
+import { closeQueuedEdit } from '../queued-edit';
 import { forgetReturnedMessages } from '../returned-messages';
 import { useStash, type StashedPrompt } from '../stash';
 import { Composer } from './Composer';
@@ -366,6 +367,7 @@ async function mount(options: Options = {}): Promise<Mounted> {
             useChats.getState().forget(scope.keyOf(drawn));
             writeDraft(drawn, EMPTY_DRAFT);
             forgetReturnedMessages(scope.keyOf(drawn));
+            closeQueuedEdit(scope.keyOf(drawn));
         }
     });
 
@@ -3374,6 +3376,113 @@ describe('pictures named in the text', () => {
             await Promise.resolve();
         }
     };
+
+    describe('a queued message that is open in the box when the composer leaves', () => {
+        const open = async () => {
+            const sends = heldSends();
+            const { edits, options } = editingInPlace({ id: 'queued', text: 'OTHER', createdAt: 1 });
+            const composer = await mount({ ...options, onSend: sends.onSend });
+            await composer.type('SECRET');
+            await composer.press('Enter');
+            await composer.type('ORIGINAL DRAFT');
+            await composer.click(composer.byLabel('Edit')!);
+            await settle();
+            await act(async () => sends.answers[0]!(false));
+            await settle();
+
+            return { composer, edits };
+        };
+
+        test('is no draft of the chat: storage keeps the one that waits under it', async () => {
+            const { composer } = await open();
+
+            expect(composer.text()).toBe('OTHER');
+            expect(readDraft(CHAT).text).toBe('ORIGINAL DRAFT');
+
+            await composer.caret(composer.text().length);
+            await composer.type(' changed');
+            expect(readDraft(CHAT).text).toBe('ORIGINAL DRAFT');
+        });
+
+        test('is still open after another chat was on screen, apart from the draft under it and from a refused send', async () => {
+            const { composer, edits } = await open();
+            await composer.caret(composer.text().length);
+            await composer.type(' changed');
+
+            await composer.switchChat('other');
+            expect(composer.text()).toBe('');
+            expect(notices(composer)).toEqual([]);
+            expect(readDraft('other')).toEqual(EMPTY_DRAFT);
+
+            await composer.switchChat(CHAT);
+            await settle();
+            expect(composer.text()).toBe('OTHER changed');
+            expect(notices(composer)).toEqual(['A message waits here until you are done with the queued one.']);
+            expect(button(composer, 'Put back')).toBeUndefined();
+
+            // Enter saves the queued message where it stands. Nothing of it, of the draft or of the refused send goes out as a message.
+            await composer.press('Enter');
+            await settle();
+            expect(composer.sent.map((entry) => entry.text)).toEqual(['SECRET']);
+            expect((edits[0] as [string, string, { text: string }])[2].text).toBe('OTHER changed');
+            expect(composer.text()).toBe('ORIGINAL DRAFT');
+
+            await composer.click(button(composer, 'Put back')!);
+            await settle();
+            expect(composer.text()).toBe('SECRET\n\nORIGINAL DRAFT');
+        });
+
+        test('gives the draft under it back on Escape, also in the composer that was mounted again', async () => {
+            const { composer, edits } = await open();
+            await composer.remount();
+            await settle();
+            expect(composer.text()).toBe('OTHER');
+
+            await composer.press('Escape');
+            expect(composer.text()).toBe('ORIGINAL DRAFT');
+            expect(edits).toEqual([]);
+
+            await composer.press('Enter');
+            expect(composer.sent.map((entry) => entry.text)).toEqual(['SECRET', 'ORIGINAL DRAFT']);
+        });
+
+        test('leaves text that is offered to the chat meanwhile to the draft under it', async () => {
+            const { composer } = await open();
+            await composer.switchChat('other');
+            await act(async () => offerDraft(CHAT, 'OFFERED'));
+            expect(readDraft(CHAT).text).toBe('ORIGINAL DRAFT\n\nOFFERED');
+
+            await composer.switchChat(CHAT);
+            await settle();
+            expect(composer.text()).toBe('OTHER');
+
+            await composer.press('Escape');
+            expect(composer.text()).toBe('ORIGINAL DRAFT\n\nOFFERED');
+        });
+
+        test('saved as the composer leaves brings the draft under it back once', async () => {
+            const { answers, options } = savingInPlace();
+            const composer = await mount(options);
+            await composer.type('typed before');
+            await composer.click(composer.byLabel('Edit')!);
+            await settle();
+
+            // Enter and the unmount in one step: the composer never drew the box it emptied.
+            await composer.remount(() => {
+                const target = composer.view().contentDOM;
+                const event = new composer.page.window.Event('keydown', { bubbles: true, cancelable: true });
+                Object.assign(event, { key: 'Enter', keyCode: 13, altKey: false, shiftKey: false, metaKey: false, ctrlKey: false, isComposing: false });
+                target.dispatchEvent(event);
+            });
+
+            await settle();
+            expect(composer.text()).toBe('');
+
+            await act(async () => answers[0]!.saved({ id: 'queued', text: 'OTHER', createdAt: 1 }));
+            await settle();
+            expect(composer.text()).toBe('typed before');
+        });
+    });
 
     describe('a refused send whose answer comes as the composer leaves', () => {
         test('waits beside the box of the next composer when the box was reading a file', async () => {

@@ -3,6 +3,7 @@ import { flushSync } from 'react-dom';
 import { useChatScope } from '../../../scope';
 import { EMPTY_DRAFT, giveBackUnsent, joinDraftText, readDraft, takeDraftOffers, writeDraft, type ChatDraft, type ReservedRoom } from '../../drafts';
 import type { DraftImages } from '../../image-refs';
+import { closeQueuedEdit, noteQueuedEdit, openQueuedEdit, queuedEditOf } from '../../queued-edit';
 import {
     askForReturned,
     heldMessages,
@@ -32,6 +33,12 @@ export interface ComposerBusy {
     reads: ReservedRoom & { generation: number };
 }
 
+/* A queued message open in the box, and the chat's own draft that waits under it. */
+export interface QueuedEditing {
+    messageId: string;
+    before: ChatDraft;
+}
+
 /* What this composer did with a message that was offered to it: `count` files stood in the way, or none and it is in the draft. */
 interface Answer {
     ticket: number;
@@ -42,6 +49,7 @@ interface DraftState {
     draft: ChatDraft;
     generation: number;
     version: number;
+    editing: QueuedEditing | null;
     answered: Answer[];
     returned: number;
 }
@@ -59,12 +67,26 @@ export interface ComposerDraft {
     /* Takes over the files and ranges the editor reports; they live there, and the draft keeps a picture of them. */
     setImages(images: DraftImages): void;
     /*
-     * Puts another draft in the box: an empty one after a send, a queued message opened to edit, what
-     * the box held before that. What was under way for the old one (a file still being read, a send
-     * that waited for it, an undo) does not carry over.
+     * Puts another draft in the box: an empty one after a send, or after the draft went on the shelf.
+     * What was under way for the old one (a file still being read, a send that waited for it, an undo)
+     * does not carry over.
      */
     replace(next: ChatDraft): void;
     clear(): void;
+    /*
+     * The queued message that is open in the box, which is then that message and no draft: storage
+     * keeps the chat's own draft, which waits under it. A composer that comes back for the chat finds
+     * the edit as the last one left it.
+     */
+    editing: QueuedEditing | null;
+    /* Opens a queued message in the box, over the chat's own draft or over the queued message that was open. */
+    openQueued(messageId: string, message: ChatDraft): void;
+    /*
+     * Ends the edit. `cancel` puts the chat's own draft back in the box. `save` leaves the box empty:
+     * the message is on its way to the machine, and whoever saves it hands that draft back once the
+     * machine answered.
+     */
+    closeQueued(how: 'cancel' | 'save'): void;
     /* Which draft the box holds, counted up by every `replace`. The ref reads it at once, for what finishes later. */
     generation: number;
     generationNow: RefObject<number>;
@@ -75,7 +97,7 @@ export interface ComposerDraft {
      */
     version: number;
     /* Says what the box is in the middle of, at the moment that starts or ends, for a message that comes back then. */
-    noteBusy(change: Partial<ComposerBusy>): void;
+    noteBusy(change: Partial<Pick<ComposerBusy, 'sendWaits' | 'reads'>>): void;
     /*
      * The messages that came back for this chat and wait beside the box, oldest first. They are kept
      * with the chat and not with this composer, so they wait on when it leaves.
@@ -126,11 +148,25 @@ export function useComposerDraft(chatId: string, inputRef: RefObject<ComposerInp
     const scope = useChatScope();
     const key = scope.keyOf(chatId);
 
-    const [state, setState] = useState<DraftState>(() => ({ draft: readDraft(chatId), generation: 0, version: 0, answered: [], returned: 0 }));
-    const { draft } = state;
+    const [state, setState] = useState<DraftState>(() => {
+        const own = readDraft(chatId);
+        // A queued message the last composer of this chat left open is open again, over the draft storage kept under it.
+        const open = queuedEditOf(key);
+
+        return {
+            draft: open?.now ?? own,
+            generation: 0,
+            version: 0,
+            editing: open === undefined ? null : { messageId: open.messageId, before: own },
+            answered: [],
+            returned: 0
+        };
+    });
+
+    const { draft, editing } = state;
     const latest = useRef(draft);
     const generationNow = useRef(0);
-    const busy = useRef<ComposerBusy>({ sendWaits: false, editsQueued: false, reads: { generation: 0, count: 0, bytes: 0 } });
+    const busy = useRef<ComposerBusy>({ sendWaits: false, editsQueued: editing !== null, reads: { generation: 0, count: 0, bytes: 0 } });
     const registerQuoteTaker = useContext(QuoteTakerContext);
 
     const held = useSyncExternalStore(
@@ -144,8 +180,13 @@ export function useComposerDraft(chatId: string, inputRef: RefObject<ComposerInp
 
     useEffect(() => {
         latest.current = draft;
-        writeDraft(chatId, draft);
-    }, [chatId, draft]);
+        // A queued message open in the box is no draft of the chat: storage keeps the one that waits under it.
+        writeDraft(chatId, editing === null ? draft : editing.before);
+
+        if (editing !== null) {
+            noteQueuedEdit(key, editing.messageId, draft);
+        }
+    }, [chatId, key, draft, editing]);
 
     // What this composer did with a message that came back, said to the chat in the same step that draws it: from here
     // on the message is in the draft, or waits beside the box with the files that stand in its way.
@@ -247,11 +288,46 @@ export function useComposerDraft(chatId: string, inputRef: RefObject<ComposerInp
         setState((current) => ({ ...current, draft: next, generation, version: current.version + 1 }));
     };
 
+    const openQueued = (messageId: string, message: ChatDraft): void => {
+        generationNow.current += 1;
+        const generation = generationNow.current;
+        busy.current = { ...busy.current, editsQueued: true };
+        openQueuedEdit(key, messageId, message);
+        setState((current) => ({
+            ...current,
+            draft: message,
+            // Going from one queued message to another keeps the draft that waits under the first.
+            editing: { messageId, before: current.editing?.before ?? current.draft },
+            generation,
+            version: current.version + 1
+        }));
+    };
+
+    const closeQueued = (how: 'cancel' | 'save'): void => {
+        if (editing === null) {
+            return;
+        }
+
+        generationNow.current += 1;
+        const generation = generationNow.current;
+        const next = how === 'save' ? EMPTY_DRAFT : editing.before;
+        busy.current = { ...busy.current, editsQueued: false };
+        closeQueuedEdit(key);
+
+        // Said to storage at once: whoever saves holds the draft from under the edit until the machine answers, and a
+        // composer that leaves before it drew the empty box must not find that draft in storage as well.
+        if (how === 'save') {
+            writeDraft(chatId, next);
+        }
+
+        setState((current) => ({ ...current, draft: next, editing: null, generation, version: current.version + 1 }));
+    };
+
     const putBack = (message: HeldMessage): void => {
         askForReturned(key, message.ticket);
     };
 
-    const noteBusy = (change: Partial<ComposerBusy>): void => {
+    const noteBusy = (change: Partial<Pick<ComposerBusy, 'sendWaits' | 'reads'>>): void => {
         busy.current = { ...busy.current, ...change };
     };
 
@@ -273,6 +349,9 @@ export function useComposerDraft(chatId: string, inputRef: RefObject<ComposerInp
         setImages,
         replace,
         clear: () => replace(EMPTY_DRAFT),
+        editing,
+        openQueued,
+        closeQueued,
         generation: state.generation,
         generationNow,
         version: state.version,

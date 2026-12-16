@@ -7,7 +7,6 @@ import { useHostCanEditQueued } from '../../../host/host-hooks';
 import { useChatScope } from '../../../scope';
 import { errorMessage } from '../../../transport';
 import { useChatActions } from '../../actions';
-import type { ChatDraft } from '../../drafts';
 import { fromWire } from '../../image-refs';
 import { returnMessage } from '../../returned-messages';
 import type { ComposerDraft } from './use-composer-draft';
@@ -19,18 +18,12 @@ interface QueueEditInput {
     onStarted(): void;
 }
 
-interface Editing {
-    messageId: string;
-    // What the composer held before, which it holds again once the edit is saved or cancelled.
-    before: ChatDraft;
-}
-
 /*
  * Edits a queued message in the composer while it keeps its place in the queue, so it goes out in its
  * turn with the new text. Null where the chat's machine cannot change a queued message; Edit then takes
  * the message back into the draft instead.
  */
-export function useQueueEdit({ chatId, draft: { latest, replace, noteBusy }, onStarted }: QueueEditInput) {
+export function useQueueEdit({ chatId, draft: { editing, openQueued, closeQueued }, onStarted }: QueueEditInput) {
     const { t } = useTranslation('agent-chat');
     const host = useChatHost();
     const scope = useChatScope();
@@ -38,13 +31,6 @@ export function useQueueEdit({ chatId, draft: { latest, replace, noteBusy }, onS
     const editQueued = actions.editQueued;
     const can = useHostCanEditQueued(scope.id, chatId);
     const readFiles = useQueuedFiles(chatId);
-    const [editing, setEditingState] = useState<Editing | null>(null);
-
-    /* Opens or closes the edit, and says so where a message that comes back reads it: the box is the queued message meanwhile. */
-    const setEditing = (next: Editing | null): void => {
-        noteBusy({ editsQueued: next !== null });
-        setEditingState(next);
-    };
     const [starting, setStarting] = useState(false);
 
     if (!can || editQueued === undefined) {
@@ -69,10 +55,8 @@ export function useQueueEdit({ chatId, draft: { latest, replace, noteBusy }, onS
                 return;
             }
 
-            // Going from one queued message to another keeps what the composer held before the first.
-            setEditing({ messageId: message.id, before: editing?.before ?? latest.current });
             // Another draft in the box: a file still being read for the one before does not land in this message.
-            replace({
+            openQueued(message.id, {
                 ...fromWire(message.text, uploads),
                 mentions: message.mentions ?? [],
                 skills: message.skills ?? [],
@@ -93,8 +77,7 @@ export function useQueueEdit({ chatId, draft: { latest, replace, noteBusy }, onS
             return false;
         }
 
-        replace(editing.before);
-        setEditing(null);
+        closeQueued('cancel');
 
         return true;
     };
@@ -129,7 +112,7 @@ export function useQueueEdit({ chatId, draft: { latest, replace, noteBusy }, onS
             returnMessage(key, { ...edit, ...fromWire(edit.text, edit.attachments), quote: '', quoteSource: null }, 'taken');
         };
 
-        setEditing(null);
+        closeQueued('save');
 
         try {
             const saved = await editQueued(chatId, messageId, edit);
