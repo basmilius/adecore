@@ -15,6 +15,17 @@ export default {
         },
         unreadable: 'Could not read {{name}}',
         unreadableThumbnail: 'Could not read the thumbnail',
+        file: {
+            label: 'file {{n}}',
+            open: 'Open file {{n}}',
+            removed: 'Removed file {{n}}',
+            removedNamed_one: 'Removed file {{n}} and its place in the text',
+            removedNamed_other: 'Removed file {{n}} and its {{count}} places in the text',
+            stillNamed_one: 'File {{n}} is still named once in the text',
+            stillNamed_other: 'File {{n}} is still named {{count}} times in the text',
+            placeGone_one: 'The file was not added: its place in the text is gone',
+            placeGone_other: '{{count}} files were not added: their place in the text is gone'
+        },
         image: {
             label: 'image {{n}}',
             named_one: 'Named once in the text',

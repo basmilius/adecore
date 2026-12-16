@@ -15,6 +15,17 @@ export default {
         },
         unreadable: 'Kon {{name}} niet lezen',
         unreadableThumbnail: 'Kon de miniatuur niet lezen',
+        file: {
+            label: 'bestand {{n}}',
+            open: 'Bestand {{n}} openen',
+            removed: 'Bestand {{n}} weggehaald',
+            removedNamed_one: 'Bestand {{n}} en de plek in de tekst weggehaald',
+            removedNamed_other: 'Bestand {{n}} en de {{count}} plekken in de tekst weggehaald',
+            stillNamed_one: 'Bestand {{n}} staat nog één keer in de tekst',
+            stillNamed_other: 'Bestand {{n}} staat nog {{count}} keer in de tekst',
+            placeGone_one: 'Het bestand is niet toegevoegd: de plek in de tekst is weg',
+            placeGone_other: '{{count}} bestanden zijn niet toegevoegd: de plek in de tekst is weg'
+        },
         image: {
             label: 'afbeelding {{n}}',
             named_one: 'Eén keer genoemd in de tekst',
