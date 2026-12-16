@@ -23,7 +23,7 @@ interface QueueEditInput {
  * turn with the new text. Null where the chat's machine cannot change a queued message; Edit then takes
  * the message back into the draft instead.
  */
-export function useQueueEdit({ chatId, draft: { editing, openQueued, closeQueued }, onStarted }: QueueEditInput) {
+export function useQueueEdit({ chatId, draft: { editing, queuedStamp, openQueued, closeQueued }, onStarted }: QueueEditInput) {
     const { t } = useTranslation('agent-chat');
     const host = useChatHost();
     const scope = useChatScope();
@@ -51,6 +51,8 @@ export function useQueueEdit({ chatId, draft: { editing, openQueued, closeQueued
         }
 
         setStarting(true);
+        // The files take a while. The message opens only in the box as it is now, not over an edit that began since.
+        const stamp = queuedStamp();
 
         try {
             let uploads: ChatAttachmentUpload[];
@@ -64,17 +66,24 @@ export function useQueueEdit({ chatId, draft: { editing, openQueued, closeQueued
             }
 
             // Another draft in the box: a file still being read for the one before does not land in this message.
-            openQueued(message.id, {
-                ...fromWire(message.text, uploads),
-                mentions: message.mentions ?? [],
-                skills: message.skills ?? [],
-                chats: message.chats ?? [],
-                attachments: uploads,
-                quote: '',
-                quoteSource: null,
-                references: message.references ?? []
-            });
-            onStarted();
+            const opened = openQueued(
+                message.id,
+                {
+                    ...fromWire(message.text, uploads),
+                    mentions: message.mentions ?? [],
+                    skills: message.skills ?? [],
+                    chats: message.chats ?? [],
+                    attachments: uploads,
+                    quote: '',
+                    quoteSource: null,
+                    references: message.references ?? []
+                },
+                stamp
+            );
+
+            if (opened) {
+                onStarted();
+            }
         } finally {
             setStarting(false);
         }

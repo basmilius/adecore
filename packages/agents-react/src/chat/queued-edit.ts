@@ -14,6 +14,16 @@ export interface QueuedEdit {
 }
 
 const open = new Map<string, QueuedEdit>();
+const stamps = new Map<string, number>();
+
+/*
+ * Counts up whenever a queued message is opened or closed in the chat's box. Whoever reads the files
+ * of a queued message before opening it takes the stamp first: when it is another one by the time the
+ * files are there, the box moved on to another edit or left this one, and the late one opens nothing.
+ */
+export function queuedEditStamp(key: string): number {
+    return stamps.get(key) ?? 0;
+}
 
 export function queuedEditOf(key: string): QueuedEdit | undefined {
     return open.get(key);
@@ -21,6 +31,7 @@ export function queuedEditOf(key: string): QueuedEdit | undefined {
 
 export function openQueuedEdit(key: string, messageId: string, now: ChatDraft): void {
     open.set(key, { messageId, now });
+    stamps.set(key, queuedEditStamp(key) + 1);
 }
 
 /* Follows the edit as it is typed. A change that reports late, for an edit that is closed by now, opens nothing again. */
@@ -32,4 +43,5 @@ export function noteQueuedEdit(key: string, messageId: string, now: ChatDraft): 
 
 export function closeQueuedEdit(key: string): void {
     open.delete(key);
+    stamps.set(key, queuedEditStamp(key) + 1);
 }

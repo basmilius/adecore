@@ -3726,6 +3726,80 @@ describe('pictures named in the text', () => {
         });
     });
 
+    describe('a queued message whose files are still being read when the composer leaves', () => {
+        const reading = async () => {
+            const reads: Array<() => void> = [];
+
+            const attachments = {
+                useUrl: () => null,
+                read: () => new Promise<Blob>((resolve) => void reads.push(() => resolve(new Blob(['image'], { type: 'image/png' }))))
+            } as unknown as ChatHost['attachments'];
+
+            const info = infoOf({
+                activeTurnId: 'turn-1',
+                status: 'running',
+                running: true,
+                queue: [
+                    {
+                        id: 'old',
+                        text: 'OLD [Image #1]',
+                        attachments: [{ id: 'att-1', name: 'old.png', mime: 'image/png', size: 5, path: '/tmp/old.png' }],
+                        createdAt: 1
+                    },
+                    { id: 'new', text: 'NEW', createdAt: 2 }
+                ]
+            } as Partial<ChatThreadInfo>);
+
+            const composer = await mount({
+                info,
+                actions: { editQueued: async () => null },
+                host: { attachments, useCanEditQueued: () => true, notify: () => undefined }
+            });
+
+            const editOf = (index: number): Element => [...composer.page.host.querySelectorAll('[aria-label="Edit"]')][index]!;
+            await composer.type('MINE');
+            await composer.click(editOf(0));
+            await composer.remount();
+            await settle();
+            expect(composer.text()).toBe('MINE');
+
+            return { composer, reads, editOf };
+        };
+
+        test('does not open over the queued message the next composer has open', async () => {
+            const { composer, reads, editOf } = await reading();
+            await composer.click(editOf(1));
+            await settle();
+            await composer.caret(composer.text().length);
+            await composer.type(' unsaved');
+
+            await act(async () => reads[0]!());
+            await settle();
+            expect(composer.text()).toBe('NEW unsaved');
+
+            await composer.remount();
+            await settle();
+            expect(composer.text()).toBe('NEW unsaved');
+            expect(files(composer)).toEqual([]);
+
+            await composer.press('Escape');
+            expect(composer.text()).toBe('MINE');
+        });
+
+        test('opens nothing in a chat whose next composer holds its own draft', async () => {
+            const { composer, reads } = await reading();
+
+            await act(async () => reads[0]!());
+            await settle();
+            expect(composer.text()).toBe('MINE');
+
+            await composer.remount();
+            await settle();
+            expect(composer.text()).toBe('MINE');
+            expect(files(composer)).toEqual([]);
+        });
+    });
+
     describe('a send as the composer leaves', () => {
         test('comes back once when the host did not take it', async () => {
             const sends = heldSends();

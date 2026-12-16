@@ -3,7 +3,7 @@ import { flushSync } from 'react-dom';
 import { useChatScope } from '../../../scope';
 import { EMPTY_DRAFT, giveBackUnsent, joinDraftText, readDraft, takeDraftOffers, writeDraft, type ChatDraft, type ReservedRoom } from '../../drafts';
 import type { DraftImages } from '../../image-refs';
-import { closeQueuedEdit, noteQueuedEdit, openQueuedEdit, queuedEditOf } from '../../queued-edit';
+import { closeQueuedEdit, noteQueuedEdit, openQueuedEdit, queuedEditOf, queuedEditStamp } from '../../queued-edit';
 import {
     askForReturned,
     heldMessages,
@@ -79,8 +79,14 @@ export interface ComposerDraft {
      * the edit as the last one left it.
      */
     editing: QueuedEditing | null;
-    /* Opens a queued message in the box, over the chat's own draft or over the queued message that was open. */
-    openQueued(messageId: string, message: ChatDraft): void;
+    /*
+     * Opens a queued message in the box, over the chat's own draft or over the queued message that was
+     * open. Its files are read first, which takes a while: `queuedStamp` is taken before that and handed
+     * in here. False, with nothing opened, when the box opened or closed a queued message meanwhile, or
+     * when this composer is no longer on screen: the edit of a chat is its next composer's by then.
+     */
+    queuedStamp(): number;
+    openQueued(messageId: string, message: ChatDraft, stamp: number): boolean;
     /*
      * Ends the edit. `cancel` puts the chat's own draft back in the box. `save` leaves the box empty:
      * the message is on its way to the machine, and whoever saves it hands that draft back once the
@@ -168,6 +174,16 @@ export function useComposerDraft(chatId: string, inputRef: RefObject<ComposerInp
     const generationNow = useRef(0);
     const busy = useRef<ComposerBusy>({ sendWaits: false, editsQueued: editing !== null, reads: { generation: 0, count: 0, bytes: 0 } });
     const registerQuoteTaker = useContext(QuoteTakerContext);
+    // Whether this composer is the one on screen for its chat. What finishes after it left changes nothing the chat keeps.
+    const onScreen = useRef(false);
+
+    useEffect(() => {
+        onScreen.current = true;
+
+        return () => {
+            onScreen.current = false;
+        };
+    }, []);
 
     const held = useSyncExternalStore(
         (listener) => subscribeHeldMessages(key, listener),
@@ -296,7 +312,13 @@ export function useComposerDraft(chatId: string, inputRef: RefObject<ComposerInp
         setState((current) => ({ ...current, draft: next, generation, version: current.version + 1 }));
     };
 
-    const openQueued = (messageId: string, message: ChatDraft): void => {
+    const queuedStamp = (): number => queuedEditStamp(key);
+
+    const openQueued = (messageId: string, message: ChatDraft, stamp: number): boolean => {
+        if (!onScreen.current || queuedEditStamp(key) !== stamp) {
+            return false;
+        }
+
         generationNow.current += 1;
         const generation = generationNow.current;
         busy.current = { ...busy.current, editsQueued: true };
@@ -309,6 +331,8 @@ export function useComposerDraft(chatId: string, inputRef: RefObject<ComposerInp
             generation,
             version: current.version + 1
         }));
+
+        return true;
     };
 
     const closeQueued = (how: 'cancel' | 'save'): void => {
@@ -358,6 +382,7 @@ export function useComposerDraft(chatId: string, inputRef: RefObject<ComposerInp
         replace,
         clear: () => replace(EMPTY_DRAFT),
         editing,
+        queuedStamp,
         openQueued,
         closeQueued,
         generation: state.generation,
