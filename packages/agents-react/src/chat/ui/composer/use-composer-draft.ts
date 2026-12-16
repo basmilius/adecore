@@ -1,6 +1,6 @@
 import { useContext, useEffect, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react';
 import { useChatScope } from '../../../scope';
-import { EMPTY_DRAFT, giveBackUnsent, joinDraftText, readDraft, takeDraftOffers, writeDraft, type ChatDraft } from '../../drafts';
+import { EMPTY_DRAFT, giveBackUnsent, joinDraftText, readDraft, takeDraftOffers, writeDraft, type ChatDraft, type ReservedRoom } from '../../drafts';
 import type { DraftImages } from '../../image-refs';
 import { returnMessage, takeReturnedMessages, type ReturnedKind } from '../../returned-messages';
 import type { ComposerInputHandle } from '../ComposerInput';
@@ -14,13 +14,30 @@ export interface HeldMessage {
     kind: ReturnedKind;
     /* A person asked for it back and it still did not fit. */
     asked: boolean;
-    /* How many of its files stand in the way. */
+    /* Why it waits: the box was in the middle of something when it came back, or its files do not fit. */
+    why: 'busy' | 'full';
+    /* How many of its files stand in the way, for one that does not fit. */
     count: number;
+}
+
+/*
+ * What the box is in the middle of, kept up by whoever does it, at the moment it starts and ends. A
+ * message that comes back reads it there and then: it joins a box that is quiet, and waits beside one
+ * that is not, since what is under way was meant for the draft as it stands.
+ */
+export interface ComposerBusy {
+    /* A send waits for files that are still being read. */
+    sendWaits: boolean;
+    /* A queued message is open in the box, which is then that message and no draft. */
+    editsQueued: boolean;
+    /* The files still being read, for which draft, and the room they take once they are in. */
+    reads: ReservedRoom & { generation: number };
 }
 
 interface DraftState {
     draft: ChatDraft;
     generation: number;
+    version: number;
     held: HeldMessage[];
     returned: number;
 }
@@ -29,6 +46,8 @@ export interface ComposerDraft {
     draft: ChatDraft;
     /* Changes the draft the box holds: text, picks, a quote, files. For another draft altogether, `replace`. */
     setDraft: Dispatch<SetStateAction<ChatDraft>>;
+    /* Takes over the text the editor reports after a change made in it. */
+    edited(text: string): void;
     /* Taking a queued message back waits on the machine, and what was typed meanwhile is what it merges with. */
     latest: RefObject<ChatDraft>;
     /* The mentions and skills default to the draft's own as last rendered. */
@@ -46,8 +65,17 @@ export interface ComposerDraft {
     generation: number;
     generationNow: RefObject<number>;
     /*
-     * Puts a message back in the box above what it holds, or keeps it in `held` when its files do not
-     * fit. One step, so two messages that come back at once never both count on the same room.
+     * Counted up by every change of the draft that did not come from the editor itself: text put in
+     * from outside, a pick, a quote, a message that came back, another draft. A send that waits for a
+     * file was asked for the draft as it stood, and this is how it knows that draft is still the one.
+     */
+    version: number;
+    /* Says what the box is in the middle of, at the moment that starts or ends, for a message that comes back then. */
+    noteBusy(change: Partial<ComposerBusy>): void;
+    /*
+     * Puts a message back in the box above what it holds, or keeps it whole in `held`: when the box is
+     * in the middle of something and nobody asked for the message, and when its files do not fit. One
+     * step, so two messages that come back at once never both count on the same room.
      */
     giveBack(message: ChatDraft, kind?: HeldMessage['kind'], asked?: boolean): void;
     held: readonly HeldMessage[];
@@ -58,29 +86,64 @@ export interface ComposerDraft {
     removeAttachment(key: string): void;
 }
 
-function given(state: DraftState, message: ChatDraft, kind: HeldMessage['kind'], asked: boolean): DraftState {
-    const back = giveBackUnsent(state.draft, message);
+function given(state: DraftState, message: ChatDraft, kind: HeldMessage['kind'], asked: boolean, mayJoin: boolean, reserved: ReservedRoom): DraftState {
     const others = state.held.filter((entry) => entry.draft !== message);
 
-    if (back.rejected.length > 0) {
-        return { ...state, held: [...others, { draft: message, kind, asked, count: back.rejected.length }] };
+    if (!mayJoin) {
+        return { ...state, held: [...others, { draft: message, kind, asked: false, why: 'busy', count: 0 }] };
     }
 
-    return { ...state, draft: back.draft, held: others, returned: kind === 'unsent' ? state.returned + 1 : state.returned };
+    const back = giveBackUnsent(state.draft, message, reserved);
+
+    if (back.rejected.length > 0) {
+        return { ...state, held: [...others, { draft: message, kind, asked, why: 'full', count: back.rejected.length }] };
+    }
+
+    return {
+        ...state,
+        draft: back.draft,
+        version: state.version + 1,
+        held: others,
+        returned: kind === 'unsent' ? state.returned + 1 : state.returned
+    };
+}
+
+/*
+ * Hands a message to the box as it is at this moment. It joins only a box that is quiet: no send that
+ * waits, no queued message open in it, no file being read. A person who asks for it gets it in a box
+ * that waits for a send or a file too, which then is no longer the draft that send was for. Nothing
+ * joins a queued message that is open: the box is that message then, and the one that came back
+ * belongs to the draft under it.
+ */
+function handBack(
+    setState: Dispatch<SetStateAction<DraftState>>,
+    busy: ComposerBusy,
+    generation: number,
+    message: ChatDraft,
+    kind: HeldMessage['kind'],
+    asked: boolean
+): void {
+    const reading = busy.reads.generation === generation ? busy.reads : { count: 0, bytes: 0 };
+    const quiet = !busy.sendWaits && !busy.editsQueued && reading.count === 0;
+    const mayJoin = asked ? !busy.editsQueued : quiet;
+    const reserved = { count: reading.count, bytes: reading.bytes };
+
+    setState((state) => given(state, message, kind, asked, mayJoin, reserved));
 }
 
 /* The chat's unsent prompt, kept in storage as it changes and open to text, quotes and messages handed in from outside. */
 export function useComposerDraft(chatId: string, inputRef: RefObject<ComposerInputHandle | null>): ComposerDraft {
     const scope = useChatScope();
-    const [state, setState] = useState<DraftState>(() => ({ draft: readDraft(chatId), generation: 0, held: [], returned: 0 }));
+    const [state, setState] = useState<DraftState>(() => ({ draft: readDraft(chatId), generation: 0, version: 0, held: [], returned: 0 }));
     const { draft } = state;
     const latest = useRef(draft);
     const generationNow = useRef(0);
+    const busy = useRef<ComposerBusy>({ sendWaits: false, editsQueued: false, reads: { generation: 0, count: 0, bytes: 0 } });
     const heldNow = useRef(state.held);
     const registerQuoteTaker = useContext(QuoteTakerContext);
 
     const setDraft: Dispatch<SetStateAction<ChatDraft>> = (action) => {
-        setState((current) => ({ ...current, draft: typeof action === 'function' ? action(current.draft) : action }));
+        setState((current) => ({ ...current, version: current.version + 1, draft: typeof action === 'function' ? action(current.draft) : action }));
     };
 
     useEffect(() => {
@@ -95,7 +158,11 @@ export function useComposerDraft(chatId: string, inputRef: RefObject<ComposerInp
     useEffect(
         () =>
             takeDraftOffers(chatId, (offered) => {
-                setState((current) => ({ ...current, draft: { ...current.draft, text: joinDraftText(current.draft.text, offered) } }));
+                setState((current) => ({
+                    ...current,
+                    version: current.version + 1,
+                    draft: { ...current.draft, text: joinDraftText(current.draft.text, offered) }
+                }));
                 inputRef.current?.focus();
             }),
         [chatId, inputRef]
@@ -104,7 +171,7 @@ export function useComposerDraft(chatId: string, inputRef: RefObject<ComposerInp
     useEffect(
         () =>
             registerQuoteTaker?.((selected, itemId) => {
-                setState((current) => ({ ...current, draft: { ...current.draft, quote: selected, quoteSource: itemId } }));
+                setState((current) => ({ ...current, version: current.version + 1, draft: { ...current.draft, quote: selected, quoteSource: itemId } }));
                 inputRef.current?.focus();
             }),
         [registerQuoteTaker, inputRef]
@@ -114,7 +181,7 @@ export function useComposerDraft(chatId: string, inputRef: RefObject<ComposerInp
     // to wait for the next composer when this one leaves, so neither a remount nor a hidden stretch loses it.
     useEffect(() => {
         const key = scope.keyOf(chatId);
-        const stop = takeReturnedMessages(key, (message, kind) => setState((current) => given(current, message, kind, false)));
+        const stop = takeReturnedMessages(key, (message, kind, asked) => handBack(setState, busy.current, generationNow.current, message, kind, asked));
 
         return () => {
             stop();
@@ -129,19 +196,31 @@ export function useComposerDraft(chatId: string, inputRef: RefObject<ComposerInp
         setDraft((current) => ({ ...current, text: next, mentions, skills: chosen }));
     };
 
+    // What the editor reports is the draft as the person sees it change, so neither of these counts as a change from outside.
+    const edited = (text: string): void => {
+        setState((current) => ({ ...current, draft: { ...current.draft, text } }));
+    };
+
     // The lists themselves, not copies: the editor knows a list it reported when it gets it back.
     const setImages = (images: DraftImages): void => {
-        setDraft((current) => ({ ...current, attachments: images.attachments as ChatDraft['attachments'], imageRefs: images.refs as ChatDraft['imageRefs'] }));
+        setState((current) => ({
+            ...current,
+            draft: { ...current.draft, attachments: images.attachments as ChatDraft['attachments'], imageRefs: images.refs as ChatDraft['imageRefs'] }
+        }));
     };
 
     const replace = (next: ChatDraft): void => {
         generationNow.current += 1;
         const generation = generationNow.current;
-        setState((current) => ({ ...current, draft: next, generation }));
+        setState((current) => ({ ...current, draft: next, generation, version: current.version + 1 }));
     };
 
     const giveBack = (message: ChatDraft, kind: HeldMessage['kind'] = 'unsent', asked = false): void => {
-        setState((current) => given(current, message, kind, asked));
+        handBack(setState, busy.current, generationNow.current, message, kind, asked);
+    };
+
+    const noteBusy = (change: Partial<ComposerBusy>): void => {
+        busy.current = { ...busy.current, ...change };
     };
 
     const removeQuote = (): void => {
@@ -158,11 +237,14 @@ export function useComposerDraft(chatId: string, inputRef: RefObject<ComposerInp
         setDraft,
         latest,
         setText,
+        edited,
         setImages,
         replace,
         clear: () => replace(EMPTY_DRAFT),
         generation: state.generation,
         generationNow,
+        version: state.version,
+        noteBusy,
         giveBack,
         held: state.held,
         returned: state.returned,

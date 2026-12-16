@@ -39,7 +39,7 @@ import { useComposerSubmit } from './composer/use-composer-submit';
 import { useContinuableTurn } from './composer/use-continuable-turn';
 import { LEAVE_DROPS_TO_THE_CARD, useDraftFiles } from './composer/use-draft-files';
 import { useEffortStepper } from './composer/use-effort-stepper';
-import { imagesChangeNotice, UNDO_SHORTCUT, useNotice } from './composer/use-notice';
+import { heldMessageNotice, imagesChangeNotice, UNDO_SHORTCUT, useNotice } from './composer/use-notice';
 import { usePendingRequests } from './composer/use-pending-requests';
 import { usePromptHistory } from './composer/use-prompt-history';
 import { usePromptHold } from './composer/use-prompt-hold';
@@ -153,7 +153,7 @@ function ChatComposer({
     const extraPrompts = useHostExtraPrompts(scope.id, chatId);
     const statusItems = useHostComposerStatus(scope.id, chatId);
 
-    const { submit, continueTurn, restoreStashed, toggleStash, unsent, cancelWaiting } = useComposerSubmit({
+    const { submit, continueTurn, restoreStashed, toggleStash, cancelWaiting } = useComposerSubmit({
         chatId,
         writable,
         guard,
@@ -215,6 +215,9 @@ function ChatComposer({
     });
 
     const editingId = queueEdit?.editingId ?? null;
+    // The oldest message that came back and waits beside the box, whole, until a person puts it back.
+    const waitingBeside = box.held[0];
+    const heldLine = waitingBeside === undefined ? null : heldMessageNotice(waitingBeside, editingId !== null, t);
 
     const pending = usePendingRequests(chatId);
     const compactionOffer = useCompactionOffer(chatId, info, capabilities?.compaction);
@@ -420,7 +423,7 @@ function ChatComposer({
                                     cancelWaiting();
                                 }
 
-                                box.setText(value);
+                                box.edited(value);
                                 menus.setMenuIndex(0);
                                 menus.trackTriggers(withoutRanges(value, imagesOf(state).refs), selection, state);
                                 history.edited(value);
@@ -436,12 +439,14 @@ function ChatComposer({
                             onPaste={files.onPaste}
                             onCopy={files.onCopy}
                         />
-                        {unsent && (
+                        {waitingBeside && heldLine && (
                             <div className="flex items-center gap-2 px-5 pb-1 text-xs text-status-error @max-md/composer:px-3.5" role="alert">
-                                <span className="min-w-0">{unsent.said}</span>
-                                <Button size="xs" onClick={unsent.restore}>
-                                    {t('attachments.image.composer.restore')}
-                                </Button>
+                                <span className="min-w-0">{heldLine.text}</span>
+                                {heldLine.restorable && (
+                                    <Button size="xs" onClick={() => box.giveBack(waitingBeside.draft, waitingBeside.kind, true)}>
+                                        {t('attachments.image.composer.restore')}
+                                    </Button>
+                                )}
                             </div>
                         )}
                         {notice.notice && (

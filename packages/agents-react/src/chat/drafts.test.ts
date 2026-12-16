@@ -273,6 +273,14 @@ describe('pictures named in the text', () => {
             expect(outgoingText(draft)).toBe('> Quoted.\n\n[Image #1] and more');
         });
 
+        test('counts the room that files still being read are spoken for, also in a box that looks empty', () => {
+            const a = picture('a.png');
+            const reading = { count: CHAT_ATTACHMENTS_MAX_COUNT, bytes: 0 };
+
+            expect(giveBackUnsent(EMPTY_DRAFT, naming([a]), reading)).toEqual({ draft: EMPTY_DRAFT, rejected: [expect.objectContaining({ name: 'a.png' })] });
+            expect(giveBackUnsent(EMPTY_DRAFT, naming([a]), { count: CHAT_ATTACHMENTS_MAX_COUNT - 1, bytes: 0 }).rejected).toEqual([]);
+        });
+
         test('names the files that no longer fit rather than drop them unseen', () => {
             const eight = Array.from({ length: CHAT_ATTACHMENTS_MAX_COUNT }, (_, i) => picture(`sent-${i}.png`));
             const back = giveBackUnsent({ ...EMPTY_DRAFT, attachments: [picture('added.png')] }, naming(eight));

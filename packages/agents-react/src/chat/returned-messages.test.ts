@@ -42,6 +42,18 @@ describe('a message on its way back to a chat', () => {
         expect(taken).toEqual(['refused: unsent', 'from the queue: taken']);
     });
 
+    test('keeps saying whether a person asked for it in the box', () => {
+        returnMessage(KEY, message('by itself'), 'taken');
+        returnMessage(KEY, message('asked for'), 'taken', true);
+        const taken: Array<[string, boolean]> = [];
+
+        takeReturnedMessages(KEY, (back, _kind, asked) => taken.push([back.text, asked]))();
+        expect(taken).toEqual([
+            ['by itself', false],
+            ['asked for', true]
+        ]);
+    });
+
     test('is kept once, however often it is handed back', () => {
         const same = message('once');
         returnMessage(KEY, same);

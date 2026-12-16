@@ -155,6 +155,14 @@ function union(first: readonly string[], second: readonly string[]): string[] {
     return [...first, ...second.filter((entry) => !first.includes(entry))];
 }
 
+/* The room in a draft that is spoken for by files still being read into it: they are not in it yet, and nothing else may take their place. */
+export interface ReservedRoom {
+    count: number;
+    bytes: number;
+}
+
+const NO_ROOM_RESERVED: ReservedRoom = { count: 0, bytes: 0 };
+
 /*
  * A queued message taken back to edit goes above what was typed since, with its files beside the
  * draft's. A quote it was sent with is part of its text; the draft keeps the one it holds. Both sides
@@ -168,12 +176,13 @@ function union(first: readonly string[], second: readonly string[]): string[] {
  */
 export function takeBackIntoDraft(
     current: ChatDraft,
-    taken: Omit<ChatDraft, 'quote' | 'quoteSource'>
+    taken: Omit<ChatDraft, 'quote' | 'quoteSource'>,
+    reserved: ReservedRoom = NO_ROOM_RESERVED
 ): { draft: ChatDraft; rejected: Array<{ name: string; reason: string }> } {
     const checked = checkAttachmentLimits(
-        current.attachments.length,
+        current.attachments.length + reserved.count,
         taken.attachments.map((upload) => ({ name: upload.name, mime: upload.mime, bytes: uploadBytes(upload), upload })),
-        current.attachments.reduce((bytes, upload) => bytes + uploadBytes(upload), 0)
+        current.attachments.reduce((bytes, upload) => bytes + uploadBytes(upload), 0) + reserved.bytes
     );
 
     if (checked.rejected.length > 0) {
@@ -223,20 +232,32 @@ export function outgoingText(draft: ChatDraft): string {
  * the blockquote it was sent as. When its files do not fit beside the ones added since, nothing is
  * joined and they come back rejected: the caller keeps the whole message apart rather than lose them.
  */
-export function giveBackUnsent(current: ChatDraft, unsent: ChatDraft): { draft: ChatDraft; rejected: Array<{ name: string; reason: string }> } {
+export function giveBackUnsent(
+    current: ChatDraft,
+    unsent: ChatDraft,
+    reserved: ReservedRoom = NO_ROOM_RESERVED
+): { draft: ChatDraft; rejected: Array<{ name: string; reason: string }> } {
+    const ownQuote = current.quote === '';
+    const text = ownQuote ? unsent.text : withQuote(unsent.quote, unsent.text);
+
+    const merged = takeBackIntoDraft(
+        current,
+        {
+            ...unsent,
+            text,
+            ...(unsent.imageRefs === undefined ? {} : { imageRefs: shiftImageRefs(unsent.imageRefs, text.length - unsent.text.length) })
+        },
+        reserved
+    );
+
+    if (merged.rejected.length > 0) {
+        return merged;
+    }
+
     // Into an empty box it is the draft it was, with nothing to join.
     if (isEmptyDraft(current)) {
         return { draft: unsent, rejected: [] };
     }
-
-    const ownQuote = current.quote === '';
-    const text = ownQuote ? unsent.text : withQuote(unsent.quote, unsent.text);
-
-    const merged = takeBackIntoDraft(current, {
-        ...unsent,
-        text,
-        ...(unsent.imageRefs === undefined ? {} : { imageRefs: shiftImageRefs(unsent.imageRefs, text.length - unsent.text.length) })
-    });
 
     return ownQuote ? { draft: { ...merged.draft, quote: unsent.quote, quoteSource: unsent.quoteSource }, rejected: merged.rejected } : merged;
 }

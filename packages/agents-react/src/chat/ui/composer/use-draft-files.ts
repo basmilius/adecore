@@ -93,7 +93,7 @@ export function useDraftFiles({
     capabilities,
     providerName,
     writable,
-    draft: { draft, setDraft, setText, generation, generationNow },
+    draft: { draft, setDraft, setText, generation, generationNow, noteBusy },
     inputRef,
     setNotice,
     skills,
@@ -133,6 +133,19 @@ export function useDraftFiles({
      * that were. Asked before anything reads or changes the imports, so none of it ever acts on the
      * reads of another draft.
      */
+    /* Says what is being read and for which draft, where a message that comes back reads it at once. */
+    const noteReads = (): void => {
+        const entries = [...imports.current.reading.values()];
+
+        noteBusy({
+            reads: {
+                generation: imports.current.generation,
+                count: entries.reduce((count, entry) => count + entry.count, 0),
+                bytes: entries.reduce((bytes, entry) => bytes + entry.bytes, 0)
+            }
+        });
+    };
+
     const leaveOldDraft = (): number => {
         const held = imports.current;
 
@@ -145,6 +158,7 @@ export function useDraftFiles({
         held.reading = new Map();
         held.last = Promise.resolve();
         held.parked = [];
+        noteReads();
 
         for (const entry of left) {
             entry.gone();
@@ -222,6 +236,7 @@ export function useDraftFiles({
 
         imports.current.serial = serial + 1;
         underway.set(entry.id, entry);
+        noteReads();
         setReadingFor({ generation: imports.current.generation, count: underway.size });
         setStarted(serial + 1);
 
@@ -247,6 +262,7 @@ export function useDraftFiles({
         }
 
         entry.gone();
+        noteReads();
         setReadingFor({ generation: imports.current.generation, count: imports.current.reading.size });
 
         if (!landed) {

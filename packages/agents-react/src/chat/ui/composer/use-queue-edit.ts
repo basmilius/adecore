@@ -9,6 +9,7 @@ import { errorMessage } from '../../../transport';
 import { useChatActions } from '../../actions';
 import type { ChatDraft } from '../../drafts';
 import { fromWire } from '../../image-refs';
+import { returnMessage } from '../../returned-messages';
 import type { ComposerDraft } from './use-composer-draft';
 import { useQueuedFiles } from './use-take-back';
 
@@ -29,7 +30,7 @@ interface Editing {
  * turn with the new text. Null where the chat's machine cannot change a queued message; Edit then takes
  * the message back into the draft instead.
  */
-export function useQueueEdit({ chatId, draft: { latest, replace, giveBack }, onStarted }: QueueEditInput) {
+export function useQueueEdit({ chatId, draft: { latest, replace, noteBusy }, onStarted }: QueueEditInput) {
     const { t } = useTranslation('agent-chat');
     const host = useChatHost();
     const scope = useChatScope();
@@ -37,7 +38,13 @@ export function useQueueEdit({ chatId, draft: { latest, replace, giveBack }, onS
     const editQueued = actions.editQueued;
     const can = useHostCanEditQueued(scope.id, chatId);
     const readFiles = useQueuedFiles(chatId);
-    const [editing, setEditing] = useState<Editing | null>(null);
+    const [editing, setEditingState] = useState<Editing | null>(null);
+
+    /* Opens or closes the edit, and says so where a message that comes back reads it: the box is the queued message meanwhile. */
+    const setEditing = (next: Editing | null): void => {
+        noteBusy({ editsQueued: next !== null });
+        setEditingState(next);
+    };
     const [starting, setStarting] = useState(false);
 
     if (!can || editQueued === undefined) {
@@ -109,14 +116,17 @@ export function useQueueEdit({ chatId, draft: { latest, replace, giveBack }, onS
             references: extras.references ?? []
         };
 
-        // What the composer held before comes back above what was typed while the save was on its way. Like any message
-        // that comes back, it waits beside the box when its files do not fit rather than lose some of them.
-        const restore = (): void => giveBack(before, 'taken');
+        const key = scope.keyOf(chatId);
+
+        // What the composer held before comes back above what was typed while the save was on its way. It goes through the
+        // chat like any message that comes back: the answer may come after this composer is gone, and it waits beside a
+        // box that is in the middle of something or has no room for its files.
+        const restore = (): void => returnMessage(key, before, 'taken');
 
         // The new text stays when it could not be saved, above what the composer held before, with its pills on its own files.
         const keep = (): void => {
             restore();
-            giveBack({ ...edit, ...fromWire(edit.text, edit.attachments), quote: '', quoteSource: null }, 'taken');
+            returnMessage(key, { ...edit, ...fromWire(edit.text, edit.attachments), quote: '', quoteSource: null }, 'taken');
         };
 
         setEditing(null);

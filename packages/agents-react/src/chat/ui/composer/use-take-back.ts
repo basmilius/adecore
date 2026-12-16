@@ -8,6 +8,7 @@ import { useChatActions } from '../../actions';
 import { readStoredAttachments } from '../../attachments';
 import { takeBackIntoDraft, type ChatDraft } from '../../drafts';
 import { fromWire } from '../../image-refs';
+import { returnMessage } from '../../returned-messages';
 import type { ComposerDraft } from './use-composer-draft';
 
 interface TakeBackInput {
@@ -35,9 +36,10 @@ export function useQueuedFiles(chatId: string): (message: ChatQueuedMessage) => 
     };
 }
 
-export function useTakeBack({ chatId, draft: { latest, giveBack }, setNotice, onTaken }: TakeBackInput) {
+export function useTakeBack({ chatId, draft: { latest }, setNotice, onTaken }: TakeBackInput) {
     const { t } = useTranslation('agent-chat');
     const host = useChatHost();
+    const scope = useChatScope();
     const actions = useChatActions();
     const readFiles = useQueuedFiles(chatId);
     const [takingBack, setTakingBack] = useState<string | null>(null);
@@ -99,9 +101,10 @@ export function useTakeBack({ chatId, draft: { latest, giveBack }, setNotice, on
                 return;
             }
 
-            // A file that finished reading meanwhile may not have reached `latest` yet, so the message joins the draft React
-            // holds. It left the queue already: should it no longer fit, it waits beside the box whole.
-            giveBack({ ...taken, quote: '', quoteSource: null }, 'taken');
+            // It left the queue, so from here it must not be lost. It goes through the chat rather than this composer, which
+            // may be gone by now, and joins the draft the composer on screen holds: a person asked for it there. Should it
+            // no longer fit, it waits beside the box whole.
+            returnMessage(scope.keyOf(chatId), { ...taken, quote: '', quoteSource: null }, 'taken', true);
             onTaken();
         } finally {
             setTakingBack(null);
