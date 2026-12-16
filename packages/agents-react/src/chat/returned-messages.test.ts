@@ -123,6 +123,16 @@ describe('a message on its way back to a chat', () => {
         expect(next.texts()).toEqual(['late']);
         next.stop();
     });
+
+    test('an empty draft is nothing to hand back', () => {
+        const composer = watching();
+        returnMessage(KEY, EMPTY_DRAFT, 'taken');
+        returnMessage(KEY, message('  \n'), 'taken');
+
+        expect(composer.offered).toEqual([]);
+        expect(openTickets(KEY)).toEqual([]);
+        composer.stop();
+    });
 });
 
 describe('a message that waits beside the box', () => {

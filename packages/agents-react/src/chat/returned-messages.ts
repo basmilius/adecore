@@ -1,4 +1,4 @@
-import type { ChatDraft } from './drafts';
+import { isEmptyDraft, type ChatDraft } from './drafts';
 
 /*
  * Messages on their way back to a chat's box: one the host did not take, or one that left the queue.
@@ -108,11 +108,12 @@ export function takeReturnedMessages(key: string, take: Taker): () => void {
  * to the next one that is. `unsent` is a send the host did not take, `taken` a message that left the
  * queue. `asked` says a person asked for it in the box just now, such as by taking it out of the
  * queue; a message that comes back by itself waits beside a box that is in the middle of something.
+ * An empty draft is nothing to hand back.
  */
 export function returnMessage(key: string, message: ChatDraft, kind: ReturnedKind = 'unsent', asked = false): void {
     const entries = returned.get(key) ?? [];
 
-    if (entries.some((entry) => entry.message === message)) {
+    if (isEmptyDraft(message) || entries.some((entry) => entry.message === message)) {
         return;
     }
 

@@ -3731,6 +3731,29 @@ describe('pictures named in the text', () => {
         });
     });
 
+    describe('a queued message saved from an empty box', () => {
+        test('leaves nothing to put back, also when another one was opened before the machine answered', async () => {
+            const { answers, options } = savingInPlace();
+            const composer = await mount(options);
+            await composer.click(composer.byLabel('Edit')!);
+            await settle();
+            await composer.press('Enter');
+            await settle();
+            await composer.click(composer.byLabel('Edit')!);
+            await settle();
+            expect(composer.text()).toBe('OTHER');
+
+            await act(async () => answers[0]!.saved({ id: 'queued', text: 'OTHER', createdAt: 1 }));
+            await settle();
+            expect(notices(composer)).toEqual([]);
+
+            await composer.press('Escape');
+            expect(composer.text()).toBe('');
+            expect(notices(composer)).toEqual([]);
+            expect(button(composer, 'Put back')).toBeUndefined();
+        });
+    });
+
     describe('a stashed prompt put back over a draft that begins with a pill', () => {
         test('names nothing, also when it reads like the placeholder at the same place', async () => {
             const composer = await mount();
