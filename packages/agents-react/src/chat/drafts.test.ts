@@ -483,6 +483,7 @@ describe('the text a draft leaves as, beside how the draft was read', () => {
 
         expect(outgoingText({ ...EMPTY_DRAFT, text: '\n    [File #1]  \n', attachments: [file] })).toBe('    [File #1]');
         expect(outgoingText({ ...EMPTY_DRAFT, text: '\n    typed  \n', attachments: [file] })).toBe('typed');
+        expect(outgoingText({ ...EMPTY_DRAFT, text: '\n    [File #N] and [Image #  \n', attachments: [file] })).toBe('[File #N] and [Image #');
     });
 
     test('under a quote the indented first line is code as well', () => {

@@ -263,8 +263,8 @@ function trimmedAsRead(text: string): string {
     return column >= 4 || /[-+*0-9]/.test(body.charAt(at)) ? body : body.trimStart();
 }
 
-// How a label starts, as a person or a pill wrote it.
-const LABEL = /\[(?:Image|File) #/;
+// A whole label, as a person or a pill wrote it. Half of one (`[Image #`, `[File #N]`) is plain text and leaves trimmed.
+const LABEL = /\[(?:Image|File) #[1-9][0-9]{0,2}\]/;
 
 /*
  * The text of a draft as it leaves: pills as the wire's labels, without the white space around it,
