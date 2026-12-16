@@ -494,6 +494,14 @@ function linkName(written: string): string {
         .toUpperCase();
 }
 
+// What a backslash can take the meaning from: the punctuation of ASCII. Before anything else it is a backslash and no more.
+const ESCAPABLE = /[!-/:-@[-`{-~]/;
+
+// Whether the backslash at `at` escapes the character after it, which is then no bracket, parenthesis or quote that ends anything.
+function escapes(text: string, at: number): boolean {
+    return text[at] === '\\' && at + 1 < text.length && ESCAPABLE.test(text[at + 1]!);
+}
+
 // The end of `[name]` that opens at `at`, or -1: a name holds no bracket that is not escaped, some text and at most 999 characters.
 function nameEnd(text: string, at: number): number {
     if (text[at] !== '[') {
@@ -505,7 +513,7 @@ function nameEnd(text: string, at: number): number {
     for (let i = at + 1; i < limit; i++) {
         const character = text[i];
 
-        if (character === '\\') {
+        if (escapes(text, i)) {
             i++;
         } else if (character === '[') {
             return -1;
@@ -523,7 +531,7 @@ function destinationEnd(text: string, at: number): number {
         for (let i = at + 1; i < text.length; i++) {
             const character = text[i];
 
-            if (character === '\\') {
+            if (escapes(text, i)) {
                 i++;
             } else if (character === '>') {
                 return i + 1;
@@ -545,7 +553,7 @@ function destinationEnd(text: string, at: number): number {
             break;
         }
 
-        if (character === '\\') {
+        if (escapes(text, i)) {
             i++;
         } else if (character === '(') {
             depth++;
@@ -623,7 +631,7 @@ function titleEnd(line: string, at: number): number {
     for (let i = at + 1; i < line.length; i++) {
         const character = line[i];
 
-        if (character === '\\') {
+        if (escapes(line, i)) {
             i++;
         } else if (character === close) {
             return i + 1;
@@ -806,7 +814,7 @@ function links(paragraph: string, code: readonly Span[], defined: ReadonlySet<st
 
         const character = paragraph[at];
 
-        if (character === '\\') {
+        if (escapes(paragraph, at)) {
             at++;
         } else if (character === '[') {
             open.push(at);

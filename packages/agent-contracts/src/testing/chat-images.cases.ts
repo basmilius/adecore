@@ -392,6 +392,12 @@ export const CHAT_IMAGE_CASES: ChatImageCase[] = [
         ]
     },
     {
+        name: 'a backslash before a space escapes nothing, so the space ends the destination',
+        text: '[File #2](a\\ b) and [File #1](a\\)b)',
+        attachments: [pdf('a.pdf'), pdf('b.pdf')],
+        expected: [{ from: 0, to: 9, n: 2, kind: 'file', attachment: 1 }]
+    },
+    {
         name: 'an escaped bracket opens no link',
         text: '\\[Image #1](foo)',
         attachments: [png('a.png')],

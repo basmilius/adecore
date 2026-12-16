@@ -132,6 +132,23 @@ describe('attachment labels', () => {
         expect(attachmentTokenRanges('[File #1](a\\) b)', one)).toHaveLength(1);
     });
 
+    test('a backslash escapes punctuation and nothing else', () => {
+        const two = { images: 0, files: 2 };
+
+        // The proof of the hercontrole: before a space the backslash is itself, and the space ends the destination.
+        expect(attachmentTokenRanges('[File #2](a\\ b)', two)).toEqual([{ from: 0, to: 9, n: 2, kind: 'file' }]);
+        expect(attachmentTokenRanges('[File #2](a\\\tb)', two)).toHaveLength(1);
+        expect(attachmentTokenRanges('[File #2](a\\\nb)', two)).toHaveLength(1);
+        expect(attachmentTokenRanges('[File #2](a\\b c)', two)).toHaveLength(1);
+        // Before a parenthesis, a bracket or a quote it takes their meaning.
+        expect(attachmentTokenRanges('[File #2](a\\)b)', two)).toEqual([]);
+        expect(attachmentTokenRanges('[File #2](a "t\\"t")', two)).toEqual([]);
+        expect(attachmentTokenRanges('[File #2][x\\]y]\n\n[x\\]y]: /abc', two)).toEqual([]);
+        expect(attachmentTokenRanges('\\[File #2](a)', two)).toEqual([{ from: 1, to: 10, n: 2, kind: 'file' }]);
+        // A backslash before a letter is no escape, so the bracket after that letter still opens.
+        expect(attachmentTokenRanges('\\a[File #2](a)', two)).toEqual([]);
+    });
+
     test('a quote runs on until a blank line or a block of its own', () => {
         expect(imageTokenRanges('> a\nb [Image #1]\nc [Image #1]\n\nd [Image #1]', 1)).toEqual([{ from: 33, to: 43, n: 1 }]);
         expect(imageTokenRanges('> a\n# b [Image #1]', 1)).toEqual([{ from: 8, to: 18, n: 1 }]);
