@@ -1,4 +1,4 @@
-import { imageToken, type AgentKind, type ChatAttachmentUpload } from '@adecore/agent-contracts';
+import { isChatImage, type AgentKind, type ChatAttachmentUpload } from '@adecore/agent-contracts';
 import { syntaxTree } from '@codemirror/language';
 import { Facet, StateField, type EditorState, type Extension, type Range } from '@codemirror/state';
 import { Decoration, EditorView, WidgetType, type DecorationSet } from '@codemirror/view';
@@ -8,10 +8,11 @@ import { MarkGlyph } from '../../../agents/AgentIcon';
 import { CliMark } from '../../../agents/AgentModelLabel';
 import type { HostSkill, ReferenceIconProps } from '../../../host/host';
 import type { ReferableKind, ReferenceStep } from '../../../host/references';
+import { tokenOf } from '../../image-refs';
 import { chipRanges, namedChipParts, withNamedChips, type ReferenceToken } from '../../mentions';
 import { useUploadThumbnail } from '../../thumbnails';
 import { CHIP_IN_EDITOR, MENTION_TONE, REFERENCE_TONE, SKILL_TONE, TOKEN_ICON_IN_EDITOR } from '../chips';
-import { ImageChip } from '../ImageChip';
+import { FileChip, ImageChip } from '../ImageChip';
 import type { NamedChipLook, NamedChipLookup } from '../named-chip-look';
 import { referenceGlyph } from '../reference-icons';
 import { ReferenceTrail } from '../ReferenceTrail';
@@ -29,7 +30,7 @@ interface ChipChoices {
     named?: NamedChipLookup | null;
     /* The host's own skills, whose chips show their title under the host's mark. */
     hostSkills?: readonly HostSkill[];
-    /* The picture whose pills are lit, by its key, and where a pill says the pointer is on it or left it. */
+    /* The file whose pills are lit, by its key, and where a pill says the pointer is on it or left it. */
     images?: { lit: string | null; onLit(key: string | null): void };
 }
 
@@ -191,10 +192,11 @@ function DraftImageChip({ upload, n, lit }: { upload: ChatAttachmentUpload; n: n
 }
 
 /*
- * A picture named in the sentence, in place of the placeholder its range covers: its thumbnail and
- * "image N". One atom, so the caret steps over it and a delete takes it whole. Typing never builds it
- * anew: the same picture under the same number is the same widget, and another number or a change of
- * light only draws its contents again.
+ * A file named in the sentence, in place of the placeholder its range covers: a picture as its
+ * thumbnail and "image N", any other file as the mark of its type and "file N". One atom, so the
+ * caret steps over it and a delete takes it whole. Typing never builds it anew: the same file under
+ * the same number is the same widget, and another number or a change of light only draws its
+ * contents again.
  */
 class ImageChipWidget extends WidgetType {
     readonly key: string;
@@ -215,7 +217,11 @@ class ImageChipWidget extends WidgetType {
     }
 
     private draw(root: Root): void {
-        root.render(createElement(DraftImageChip, { upload: this.upload, n: this.n, lit: this.lit }));
+        root.render(
+            isChatImage(this.upload)
+                ? createElement(DraftImageChip, { upload: this.upload, n: this.n, lit: this.lit })
+                : createElement(FileChip, { n: this.n, name: this.upload.name, place: 'editor', lit: this.lit })
+        );
     }
 
     toDOM(view: EditorView): HTMLElement {
@@ -223,7 +229,7 @@ class ImageChipWidget extends WidgetType {
         const root = createRoot(holder);
 
         holder.dataset.imageKey = this.key;
-        // The pointer on a pill lights its thumbnail in the strip and the other pills of its picture.
+        // The pointer on a pill lights its file in the strip and the other pills of that file.
         holder.addEventListener('mouseenter', () => view.state.facet(choices).images?.onLit(holder.dataset.imageKey ?? null));
         holder.addEventListener('mouseleave', () => view.state.facet(choices).images?.onLit(null));
         this.draw(root);
@@ -253,24 +259,24 @@ class ImageChipWidget extends WidgetType {
 }
 
 /*
- * A picture named in code or a quote, where the label stays text once the message is sent. It reads
- * here as it will there, under the number it has now, and is still one atom that keeps its picture.
+ * A file named in code or a quote, where the label stays text once the message is sent. It reads
+ * here as it will there, under the number it has now, and is still one atom that keeps its file.
  */
 class ImageLabelWidget extends WidgetType {
-    readonly n: number;
+    readonly label: string;
 
-    constructor(n: number) {
+    constructor(label: string) {
         super();
-        this.n = n;
+        this.label = label;
     }
 
     override eq(other: ImageLabelWidget): boolean {
-        return other.n === this.n;
+        return other.label === this.label;
     }
 
     toDOM(): HTMLElement {
         const label = document.createElement('span');
-        label.textContent = imageToken(this.n);
+        label.textContent = this.label;
 
         return label;
     }
@@ -291,11 +297,11 @@ function chipMarks(state: EditorState): ChipMarks {
     const text = state.doc.toString();
     const code = codeRanges(state);
     const lit = state.facet(choices).images?.lit ?? null;
-    // No token reaches into a pill: the placeholder under it is the picture's, whatever a name happens to spell.
+    // No token reaches into a pill: the placeholder under it is the file's, whatever a name happens to spell.
     const taken = [...code, ...imagesOf(state).refs];
 
     for (const pill of pillsOf(state)) {
-        const widget = pill.pill ? new ImageChipWidget(pill.key, pill.n, pill.upload, pill.key === lit) : new ImageLabelWidget(pill.n);
+        const widget = pill.pill ? new ImageChipWidget(pill.key, pill.n, pill.upload, pill.key === lit) : new ImageLabelWidget(tokenOf(pill.kind, pill.n));
         const atom = Decoration.replace({ widget }).range(pill.from, pill.to);
 
         marks.push(atom);
@@ -359,7 +365,7 @@ const chipField = StateField.define<ChipMarks>({
     provide: (field) => [EditorView.decorations.from(field, (value) => value.marks), EditorView.atomicRanges.of((view) => view.state.field(field).atoms)]
 });
 
-/* Draws the chosen `@path`, `$name` and `#name` tokens and the named pictures as chips; a new `ChipChoices` object is what redraws them. */
+/* Draws the chosen `@path`, `$name` and `#name` tokens and the named files as chips; a new `ChipChoices` object is what redraws them. */
 export function chipDecorations(value: ChipChoices): Extension {
     return [choices.of(value), chipField];
 }

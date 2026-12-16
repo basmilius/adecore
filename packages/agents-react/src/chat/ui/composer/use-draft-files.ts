@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type DragEvent, type RefObject } from 'rea
 import { useTranslation } from 'react-i18next';
 import { useChatHost } from '../../../host/host';
 import type { Referable } from '../../../host/references';
-import { checkAttachmentLimits, filesOf, isImageFile, readAttachments, uploadBytes } from '../../attachments';
+import { checkAttachmentLimits, filesOf, readAttachments, uploadBytes } from '../../attachments';
 import { pasteBecomesAttachment, pastedTextName } from '../../guards';
 import { carriesMentions, droppedMentions, pastedMentions, readClipboardChips, type ReferenceToken } from '../../mentions';
 import type { ComposerInputHandle } from '../ComposerInput';
@@ -19,7 +19,7 @@ import {
     type PasteChoices
 } from './chip-paste';
 import { imagesOf } from './image-field';
-import { insertAtPlaceHeld, insertFiles, lastPlaceHeld, mentionImage, releasePlace, reservePlace } from './insert';
+import { insertAtPlaceHeld, lastPlaceHeld, mentionImage, releasePlace, reservePlace } from './insert';
 import type { ComposerDraft } from './use-composer-draft';
 
 function takesDrop(types: readonly string[]): boolean {
@@ -36,8 +36,6 @@ interface Import {
     id: string;
     count: number;
     bytes: number;
-    /* A place in the text is held for its pictures. */
-    placed: boolean;
     /* Says the import is over before its files were read: taken back, or left behind with its draft. Whatever waits on it goes on. */
     gone(): void;
 }
@@ -177,7 +175,7 @@ export function useDraftFiles({
     };
 
     /*
-     * Files a person adds. A picture gets a pill where it was pasted or dropped, or at the caret for the
+     * Files a person adds. Each gets a pill where it was pasted or dropped, or at the caret for the
      * file picker. That place is held before the files are read and only taken once they are, so a
      * read that fails leaves what was selected there, and one whose place went meanwhile is dropped.
      */
@@ -225,14 +223,10 @@ export function useDraftFiles({
             id: `import-${serial + 1}`,
             count: files.length,
             bytes: checked.accepted.reduce((bytes, accepted) => bytes + accepted.bytes, 0),
-            // Only a picture needs a place in the text; any other file joins the draft wherever the caret went meanwhile.
-            placed: files.some(isImageFile),
             gone
         };
 
-        if (entry.placed) {
-            input.edit((state) => reservePlace(state, entry.id, at));
-        }
+        input.edit((state) => reservePlace(state, entry.id, at));
 
         imports.current.serial = serial + 1;
         underway.set(entry.id, entry);
@@ -273,7 +267,7 @@ export function useDraftFiles({
     /*
      * Puts files that were read into the draft they were added to, at the place held for them. They
      * land nowhere else: not in another draft that took the box meanwhile, and not at a place that is
-     * gone, though the files that need no place still join then. Null uploads are a read that failed.
+     * gone. Null uploads are a read that failed.
      */
     const land = (entry: Import, uploads: ChatAttachmentUpload[] | null): void => {
         keepToDraft();
@@ -299,20 +293,16 @@ export function useDraftFiles({
             edit(() => releasePlace(entry.id));
             settle(entry, false);
             setNotice(t('composer.notice.unreadable'));
-        } else if (!entry.placed) {
-            edit((state) => insertFiles(state, uploads));
-            settle(entry, true);
         } else if (edit((state) => insertAtPlaceHeld(state, entry.id, uploads))) {
             settle(entry, true);
         } else {
-            const others = uploads.filter((upload) => !isChatImage(upload));
-
-            if (others.length > 0) {
-                edit((state) => insertFiles(state, others));
-            }
-
             settle(entry, false);
-            setNotice(t('attachments.image.composer.placeGone', { count: uploads.length - others.length }));
+            // Pictures alone are called that; as soon as another file is among them they are files.
+            setNotice(
+                t(uploads.every(isChatImage) ? 'attachments.image.composer.placeGone' : 'attachments.file.placeGone', {
+                    count: uploads.length
+                })
+            );
         }
     };
 
@@ -352,7 +342,7 @@ export function useDraftFiles({
         return true;
     };
 
-    /* Names a picture of the draft once more, at a place in the text or at the caret. */
+    /* Names a file of the draft once more, at a place in the text or at the caret. */
     const nameImage = (key: string, at?: number | null): void => {
         inputRef.current?.edit((state) => mentionImage(state, key, at));
         inputRef.current?.focus();
@@ -382,7 +372,7 @@ export function useDraftFiles({
         const inline = pasteInline.current;
         pasteInline.current = false;
         const clip = data.getData('text/plain');
-        // Before anything reads the text: pills copied in this draft are pills of the same pictures again.
+        // Before anything reads the text: pills copied in this draft are pills of the same files again.
         const pills = readClipboardPills(data);
         const named = pills === null ? null : pastePills(view.state, pills);
 
@@ -433,7 +423,7 @@ export function useDraftFiles({
             return true;
         }
 
-        // The paste still replaces what was selected; it just puts nothing in its place.
+        // The paste still replaces what was selected; the pill of the file the text became takes its place.
         const { from, to } = view.state.selection.main;
 
         if (from !== to) {

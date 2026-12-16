@@ -1,12 +1,12 @@
 /*
- * What the tests of the composer's pictures share: a draft written the way a person reads it, on an
+ * What the tests of the composer's pills share: a draft written the way a person reads it, on an
  * editor without a view. Named as a test so the package does not ship it; it holds none.
  */
 
 import type { ChatAttachmentUpload } from '@adecore/agent-contracts';
 import { redo, undo } from '@codemirror/commands';
 import { EditorState, Transaction, type Extension, type TransactionSpec } from '@codemirror/state';
-import { IMAGE_PLACEHOLDER, uploadKey, type ImageRef } from '../../image-refs';
+import { placeholderOf, uploadKey, type ImageRef } from '../../image-refs';
 import { composerEditorExtensions } from './editor';
 import { externalChange, imagesOf, pillsOf, setImages } from './image-field';
 
@@ -19,9 +19,11 @@ export function parse(template: string, uploads: Record<string, ChatAttachmentUp
     let cursor = 0;
 
     for (const match of template.matchAll(/\{(\w+)\}/g)) {
+        const placeholder = placeholderOf(uploads[match[1]!]!);
+
         text += template.slice(cursor, match.index);
-        refs.push({ from: text.length, to: text.length + IMAGE_PLACEHOLDER.length, key: uploadKey(uploads[match[1]!]!) });
-        text += IMAGE_PLACEHOLDER;
+        refs.push({ from: text.length, to: text.length + placeholder.length, key: uploadKey(uploads[match[1]!]!) });
+        text += placeholder;
         cursor = match.index + match[0].length;
     }
 

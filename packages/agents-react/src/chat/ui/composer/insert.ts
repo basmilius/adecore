@@ -1,6 +1,6 @@
-import { isChatImage, numberedImages, type ChatAttachmentUpload } from '@adecore/agent-contracts';
+import type { ChatAttachmentUpload } from '@adecore/agent-contracts';
 import { Transaction, type EditorState, type StateEffect, type TransactionSpec } from '@codemirror/state';
-import { IMAGE_PLACEHOLDER, uploadKey } from '../../image-refs';
+import { placeholderOf, uploadKey } from '../../image-refs';
 import { addImages, changeImages, imagesOf, releaseImport, reserveImport } from './image-field';
 
 function isSpace(text: string): boolean {
@@ -45,15 +45,21 @@ interface TextPlace {
     to: number;
 }
 
-/* The placeholders of `count` pills as they go in over a place, a space apart from each other and from the words around them. */
-function pillText(state: EditorState, place: TextPlace, count: number): { insert: string; starts: number[] } {
+/* The placeholders of pills as they go in over a place, a space apart from each other and from the words around them. */
+function pillText(state: EditorState, place: TextPlace, placeholders: readonly string[]): { insert: string; starts: number[] } {
     const before = state.doc.sliceString(Math.max(0, place.from - 1), place.from);
     const after = state.doc.sliceString(place.to, place.to + 1);
     const lead = before !== '' && !isSpace(before) ? ' ' : '';
     const trail = after === '' || !isSpace(after) ? ' ' : '';
-    const starts = Array.from({ length: count }, (_, index) => lead.length + index * (IMAGE_PLACEHOLDER.length + 1));
+    const starts: number[] = [];
+    let at = lead.length;
 
-    return { insert: `${lead}${Array.from({ length: count }, () => IMAGE_PLACEHOLDER).join(' ')}${trail}`, starts };
+    for (const placeholder of placeholders) {
+        starts.push(at);
+        at += placeholder.length + 1;
+    }
+
+    return { insert: `${lead}${placeholders.join(' ')}${trail}`, starts };
 }
 
 function clamped(state: EditorState, place: TextPlace | number | null | undefined): TextPlace {
@@ -67,23 +73,21 @@ function clamped(state: EditorState, place: TextPlace | number | null | undefine
 }
 
 /*
- * Files a person adds to the draft: each picture gets a pill at the place, in the order given, and any
- * other file joins the draft without a word in the text. One step of the history, so one undo takes
- * the pills and the files together.
+ * Files a person adds to the draft: each gets a pill at the place, in the order given, a picture and
+ * any other file alike. One step of the history, so one undo takes the pills and the files together.
  */
 export function insertFiles(state: EditorState, uploads: readonly ChatAttachmentUpload[], at?: TextPlace | number | null): TransactionSpec {
-    const pictures = uploads.filter(isChatImage);
-
-    if (pictures.length === 0) {
+    if (uploads.length === 0) {
         return { effects: addImages.of({ uploads, refs: [] }), userEvent: 'input.paste' };
     }
 
     const place = clamped(state, at);
-    const { insert, starts } = pillText(state, place, pictures.length);
+    const placeholders = uploads.map(placeholderOf);
+    const { insert, starts } = pillText(state, place, placeholders);
 
-    const refs = pictures.map((upload, index) => ({
+    const refs = uploads.map((upload, index) => ({
         from: place.from + starts[index]!,
-        to: place.from + starts[index]! + IMAGE_PLACEHOLDER.length,
+        to: place.from + starts[index]! + placeholders[index]!.length,
         key: uploadKey(upload)
     }));
 
@@ -97,21 +101,24 @@ export function insertFiles(state: EditorState, uploads: readonly ChatAttachment
 }
 
 /*
- * Names a picture the draft already holds once more, at the place: another pill of the same picture
- * under the same number. Null for a key the draft holds no picture under.
+ * Names a file the draft already holds once more, at the place: another pill of the same file under
+ * the same number. Null for a key the draft holds no file under.
  */
 export function mentionImage(state: EditorState, key: string, at?: TextPlace | number | null): TransactionSpec | null {
-    if (!numberedImages(imagesOf(state).uploads).some((upload) => uploadKey(upload) === key)) {
+    const upload = imagesOf(state).uploads.find((entry) => uploadKey(entry) === key);
+
+    if (upload === undefined) {
         return null;
     }
 
     const place = clamped(state, at);
-    const { insert, starts } = pillText(state, place, 1);
+    const placeholder = placeholderOf(upload);
+    const { insert, starts } = pillText(state, place, [placeholder]);
     const from = place.from + starts[0]!;
 
     return {
         changes: { from: place.from, to: place.to, insert },
-        effects: addImages.of({ uploads: [], refs: [{ from, to: from + IMAGE_PLACEHOLDER.length, key }] }),
+        effects: addImages.of({ uploads: [], refs: [{ from, to: from + placeholder.length, key }] }),
         selection: { anchor: place.from + insert.length },
         scrollIntoView: true,
         userEvent: 'input'

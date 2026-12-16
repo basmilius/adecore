@@ -1,13 +1,15 @@
 import { describe, expect, test } from 'bun:test';
-import { CHAT_IMAGE_CASES, type ChatAttachmentUpload } from '@adecore/agent-contracts';
+import { CHAT_ATTACHMENT_ORDER_CASES, CHAT_IMAGE_CASES, type ChatAttachmentUpload } from '@adecore/agent-contracts';
 import {
     attachmentsInWireOrder,
     draftFiles,
     draftPills,
+    FILE_PLACEHOLDER,
     fromWire,
     IMAGE_PLACEHOLDER,
     imageMentions,
     imageNumbers,
+    placeholderOf,
     restoredImageRefs,
     shiftImageRefs,
     storedImageRefs,
@@ -26,9 +28,11 @@ function draftOf(template: string, uploads: Record<string, ChatAttachmentUpload>
     let cursor = 0;
 
     for (const match of template.matchAll(/\{(\w+)\}/g)) {
+        const placeholder = placeholderOf(uploads[match[1]!]!);
+
         text += template.slice(cursor, match.index);
-        imageRefs.push({ from: text.length, to: text.length + IMAGE_PLACEHOLDER.length, key: uploadKey(uploads[match[1]!]!) });
-        text += IMAGE_PLACEHOLDER;
+        imageRefs.push({ from: text.length, to: text.length + placeholder.length, key: uploadKey(uploads[match[1]!]!) });
+        text += placeholder;
         cursor = match.index + match[0].length;
     }
 
@@ -54,7 +58,34 @@ describe('which ranges stand', () => {
         { name: 'typed text that reads like the placeholder is no range', text: 'see [image]', refs: [], attachments: [a], expected: [] },
         { name: 'a range whose text was edited', text: 'see [imag]e', refs: [at(4, uploadKey(a))], attachments: [a], expected: [] },
         { name: 'a range whose upload is gone', text: 'see [image]', refs: [at(4, uploadKey(a))], attachments: [], expected: [] },
-        { name: 'a range on a file that is no picture', text: 'see [image]', refs: [at(4, uploadKey(pdf))], attachments: [pdf], expected: [] },
+        {
+            name: 'a range over the placeholder of a picture on another file',
+            text: 'see [image]',
+            refs: [at(4, uploadKey(pdf))],
+            attachments: [pdf],
+            expected: []
+        },
+        {
+            name: 'a range over the placeholder of a file on a file that is no picture',
+            text: 'see [file]',
+            refs: [{ from: 4, to: 10, key: uploadKey(pdf) }],
+            attachments: [pdf],
+            expected: [4]
+        },
+        {
+            name: 'a range over the placeholder of a file on a picture',
+            text: 'see [file]',
+            refs: [{ from: 4, to: 10, key: uploadKey(a) }],
+            attachments: [a],
+            expected: []
+        },
+        {
+            name: 'a range that covers more than the placeholder of its file',
+            text: 'see [file] ',
+            refs: [{ from: 4, to: 11, key: uploadKey(pdf) }],
+            attachments: [pdf],
+            expected: []
+        },
         {
             name: 'two ranges over one place keep the first',
             text: '[image]',
@@ -90,7 +121,13 @@ describe('numbers follow the reading order', () => {
             { name: 'named in another order than attached', template: '{c} then {a}', numbers: { c: 1, a: 2, b: 3 }, mentions: { c: 1, a: 1 } },
             { name: 'one named twice around another', template: '{b} {a} {b}', numbers: { b: 1, a: 2, c: 3 }, mentions: { b: 2, a: 1 } },
             { name: 'none named', template: 'no pictures', numbers: { a: 1, b: 2, c: 3 }, mentions: {} },
-            { name: 'a file that is no picture has no number', template: '{b}', loose: [pdf], numbers: { b: 1, a: 2, c: 3 }, mentions: { b: 1 } }
+            {
+                name: 'a file that is no picture leaves the numbers of the pictures alone',
+                template: '{b}',
+                loose: [pdf],
+                numbers: { b: 1, a: 2, c: 3 },
+                mentions: { b: 1 }
+            }
         ];
 
     for (const entry of cases) {
@@ -106,7 +143,8 @@ describe('numbers follow the reading order', () => {
 
             expect(named(numbers)).toEqual(entry.numbers);
             expect(named(mentions)).toEqual(entry.mentions);
-            expect(numbers.has(uploadKey(pdf))).toBe(false);
+            // Any other file counts apart: the one loose PDF is file 1 whatever the pictures do.
+            expect(numbers.get(uploadKey(pdf))).toBe(entry.loose === undefined ? undefined : 1);
         });
     }
 
@@ -185,8 +223,12 @@ describe('what comes back in', () => {
             );
 
             expect(validImageRefs(back.text, back.imageRefs, attachments)).toEqual(back.imageRefs);
-            // What the wire never drew as a picture is still the text it was.
-            expect(back.text.replaceAll(IMAGE_PLACEHOLDER, '').length).toBe(
+            // Each label became the placeholder of its kind, and what the wire never drew as a pill is still the text it was.
+            expect(back.imageRefs.map((ref) => back.text.slice(ref.from, ref.to))).toEqual(
+                entry.expected.map((label) => (label.kind === 'image' ? IMAGE_PLACEHOLDER : FILE_PLACEHOLDER))
+            );
+
+            expect(back.text.length - back.imageRefs.reduce((sum, ref) => sum + ref.to - ref.from, 0)).toBe(
                 entry.text.length - entry.expected.reduce((sum, label) => sum + label.to - label.from, 0)
             );
         });
@@ -196,19 +238,23 @@ describe('what comes back in', () => {
     const b = upload('b.png');
     const c = upload('c.png');
     const pdf = upload('spec.pdf', 'application/pdf');
+    const doc = upload('plan.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
 
     const unambiguous: Array<{ name: string; template: string; loose?: ChatAttachmentUpload[] }> = [
         { name: 'three pictures in reading order', template: 'like {a} and {b} in the look of {c}' },
         { name: 'named in another order', template: '{c} before {a}' },
         { name: 'one named twice', template: '{b} then {a} then {b}' },
         { name: 'a loose picture and a PDF beside a named one', template: 'see {b}', loose: [pdf] },
+        { name: 'a PDF named between two pictures', template: '{b} from {pdf} beside {a}' },
+        { name: 'two files named in another order than attached', template: '{doc} replaces {pdf}' },
+        { name: 'a file named twice around a picture', template: '{pdf} then {c} then {pdf}' },
         { name: 'an emoji before the pill', template: '\u{1F642} {a}' },
         { name: 'no pill at all', template: 'nothing named' }
     ];
 
     for (const entry of unambiguous) {
         test(`there and back keeps the relations: ${entry.name}`, () => {
-            const draft = draftOf(entry.template, { a, b, c }, entry.loose);
+            const draft = draftOf(entry.template, { a, b, c, pdf, doc }, entry.loose);
             const wire = toWire(draft);
             const back = fromWire(wire.text, wire.attachments);
 
@@ -227,6 +273,58 @@ describe('what comes back in', () => {
         const back = fromWire(text, [a]);
         expect(back.text).toBe('> [Image #1]\n\n`[Image #1]` and [image]');
         expect(back.imageRefs).toEqual([{ from: 31, to: 38, key: uploadKey(a) }]);
+    });
+
+    test('a file label becomes a range over the placeholder of a file, on the file its number counts to', () => {
+        const back = fromWire('read [File #2] with [Image #1], not [File #3]', [pdf, a, doc]);
+
+        expect(back.text).toBe('read [file] with [image], not [File #3]');
+        expect(back.imageRefs).toEqual([
+            { from: 5, to: 11, key: uploadKey(doc) },
+            { from: 17, to: 24, key: uploadKey(a) }
+        ]);
+    });
+
+    test('a file label beside pictures alone stays text', () => {
+        expect(fromWire('see [File #1]', [a])).toEqual({ text: 'see [File #1]', imageRefs: [] });
+    });
+});
+
+describe('what leaves', () => {
+    for (const entry of CHAT_ATTACHMENT_ORDER_CASES) {
+        test(`the shared case: ${entry.name}`, () => {
+            const attachments = entry.attachments.map((file) => upload(file.name, file.mime));
+            const draft = draftOf(entry.draft, Object.fromEntries(attachments.map((file, index) => [String(index), file])));
+            const wire = toWire(draft);
+
+            expect(wire.text).toBe(entry.expected.text);
+            expect(wire.attachments.map((file) => attachments.indexOf(file))).toEqual(entry.expected.order);
+            expect(attachmentsInWireOrder(draft.text, draft.imageRefs, draft.attachments)).toEqual(wire.attachments);
+            // The strip shows the same order under the same numbers.
+            expect(draftFiles(draft.text, draft.imageRefs, draft.attachments).map((file) => file.upload)).toEqual(wire.attachments);
+        });
+    }
+
+    test('a draft without a pill leaves as the same object it holds', () => {
+        const attachments = [upload('spec.pdf', 'application/pdf'), upload('a.png')];
+        const wire = toWire({ text: 'typed [File #1] and [Image #1]', attachments });
+
+        expect(wire.text).toBe('typed [File #1] and [Image #1]');
+        expect(wire.attachments).toBe(attachments);
+    });
+
+    test('pictures and files count apart, each from one', () => {
+        const a = upload('a.png');
+        const pdf = upload('spec.pdf', 'application/pdf');
+        const txt = upload('notes.txt', 'text/plain');
+        const draft = draftOf('{txt} and {a} and {pdf}', { a, pdf, txt });
+
+        expect(toWire(draft)).toEqual({ text: '[File #1] and [Image #1] and [File #2]', attachments: [txt, a, pdf] });
+        expect(draftPills(draft.text, draft.imageRefs, draft.attachments).map((pill) => [pill.kind, pill.n])).toEqual([
+            ['file', 1],
+            ['image', 1],
+            ['file', 2]
+        ]);
     });
 });
 
@@ -279,6 +377,20 @@ describe('a pill in code or a quote', () => {
         const draft = draftOf('`{b}`', { a, b });
         expect(toWire(draft)).toEqual({ text: '`[Image #2]`', attachments: [a, b] });
     });
+
+    test('a file in code is the label as text under the number it is sent with, and no mention', () => {
+        const pdf = upload('spec.pdf', 'application/pdf');
+        const txt = upload('notes.txt', 'text/plain');
+        const draft = draftOf('run `{pdf}` on {txt}', { pdf, txt });
+        const pills = draftPills(draft.text, draft.imageRefs, draft.attachments);
+
+        expect(pills.map((pill) => [pill.kind, pill.n, pill.pill])).toEqual([
+            ['file', 2, false],
+            ['file', 1, true]
+        ]);
+        expect(toWire(draft)).toEqual({ text: 'run `[File #2]` on [File #1]', attachments: [txt, pdf] });
+        expect(imageMentions(draft.text, draft.imageRefs, draft.attachments).get(uploadKey(pdf))).toBeUndefined();
+    });
 });
 
 describe('a stored draft', () => {
@@ -305,6 +417,25 @@ describe('a stored draft', () => {
         expect(restoredImageRefs('see [image]', 'nonsense', [a])).toEqual([]);
         expect(restoredImageRefs('see [image]', [null, { from: 4 }], [a])).toEqual([]);
     });
+
+    test('keeps the range of a file that is no picture', () => {
+        const pdf = upload('spec.pdf', 'application/pdf');
+        const draft = draftOf('{a} from {pdf}', { pdf, a });
+        const stored = JSON.parse(JSON.stringify({ text: draft.text, attachments: draft.attachments, imageRefs: storedImageRefs(draft) }));
+        const restored = restoredImageRefs(stored.text, stored.imageRefs, stored.attachments);
+
+        expect(stored.text).toBe('[image] from [file]');
+        expect(stored.imageRefs).toEqual([
+            { from: 0, to: 7, at: 1 },
+            { from: 13, to: 19, at: 0 }
+        ]);
+        expect(toWire({ ...stored, imageRefs: restored })).toEqual({
+            text: '[Image #1] from [File #1]',
+            attachments: [stored.attachments[1], stored.attachments[0]]
+        });
+        // A range that points at a file of the other kind no longer fits its text.
+        expect(restoredImageRefs(stored.text, [{ from: 0, to: 7, at: 0 }], stored.attachments)).toEqual([]);
+    });
 });
 
 test('ranges move with the text put before them', () => {
@@ -317,20 +448,31 @@ describe('the strip of a draft', () => {
     const c = upload('c.png');
     const pdf = upload('spec.pdf', 'application/pdf');
 
-    test('shows the files in the order they are sent, each picture with its number and how often it is named', () => {
+    test('shows the files in the order they are sent, each with its number and how often it is named', () => {
         const draft = draftOf('{c} then {a} and {c}', { a, b, c }, [pdf]);
 
-        expect(draftFiles(draft.text, draft.imageRefs, draft.attachments).map((file) => [file.upload.name, file.n, file.times])).toEqual([
-            ['c.png', 1, 2],
-            ['a.png', 2, 1],
-            ['b.png', 3, 0],
-            ['spec.pdf', null, 0]
+        expect(draftFiles(draft.text, draft.imageRefs, draft.attachments).map((file) => [file.upload.name, file.kind, file.n, file.times])).toEqual([
+            ['c.png', 'image', 1, 2],
+            ['a.png', 'image', 2, 1],
+            ['b.png', 'image', 3, 0],
+            ['spec.pdf', 'file', 1, 0]
+        ]);
+    });
+
+    test('a file that is no picture has a number of its own and counts how often it is named', () => {
+        const txt = upload('notes.txt', 'text/plain');
+        const draft = draftOf('{txt} quotes {a}, and {txt} again', { a, pdf, txt });
+
+        expect(draftFiles(draft.text, draft.imageRefs, draft.attachments).map((file) => [file.upload.name, file.kind, file.n, file.times])).toEqual([
+            ['notes.txt', 'file', 1, 2],
+            ['a.png', 'image', 1, 1],
+            ['spec.pdf', 'file', 2, 0]
         ]);
     });
 
     test('a draft that names nothing keeps the order its files were added in', () => {
         expect(draftFiles('text', [], [pdf, b, a]).map((file) => [file.upload.name, file.n])).toEqual([
-            ['spec.pdf', null],
+            ['spec.pdf', 1],
             ['b.png', 1],
             ['a.png', 2]
         ]);

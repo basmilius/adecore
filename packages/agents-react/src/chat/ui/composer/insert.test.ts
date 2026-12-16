@@ -115,19 +115,38 @@ describe('files a person adds', () => {
         expect(draft.read()).toBe('compare {a1} {b2} {c3} ');
     });
 
-    test('a file that is no picture joins the draft without a word in the text', () => {
+    test('a file that is no picture gets a pill at the place like a picture, under a count of its own', () => {
         const a = upload('a.png');
         const pdf = upload('spec.pdf', 'application/pdf');
+        const txt = upload('notes.txt', 'text/plain');
         const draft = new Draft('read ', {});
-        draft.uploads.a = a;
+        Object.assign(draft.uploads, { a, pdf, txt });
 
-        draft.apply(insertFiles(draft.state, [pdf], 2));
-        expect(draft.read()).toBe('read ');
+        draft.apply(insertFiles(draft.state, [pdf], draft.state.doc.length));
+        expect(draft.read()).toBe('read {pdf1} ');
+        expect(draft.state.doc.toString()).toBe('read [file] ');
         expect(draft.files()).toEqual(['spec.pdf']);
 
-        draft.apply(insertFiles(draft.state, [pdf, a], draft.state.doc.length));
-        expect(draft.read()).toBe('read {a1} ');
-        expect(draft.files()).toEqual(['spec.pdf', 'a.png']);
+        draft.apply(insertFiles(draft.state, [txt, a], draft.state.doc.length));
+        expect(draft.read()).toBe('read {pdf1} {txt2} {a1} ');
+        expect(draft.state.doc.toString()).toBe('read [file] [file] [image] ');
+        expect(draft.files()).toEqual(['spec.pdf', 'notes.txt', 'a.png']);
+
+        // One step each: an undo takes the pills and the files of the last one together.
+        draft.undo();
+        expect(draft.read()).toBe('read {pdf1} ');
+        expect(draft.files()).toEqual(['spec.pdf']);
+        draft.redo();
+        expect(draft.read()).toBe('read {pdf1} {txt2} {a1} ');
+    });
+
+    test('a file put in between two words keeps a space on both sides', () => {
+        const pdf = upload('spec.pdf', 'application/pdf');
+        const draft = new Draft('readthis', {});
+        draft.uploads.pdf = pdf;
+
+        draft.apply(insertFiles(draft.state, [pdf], 4));
+        expect(draft.read()).toBe('read {pdf1} this');
     });
 
     test('a pill in code is the label it is sent as, and keeps its picture', () => {
@@ -167,10 +186,28 @@ describe('naming a picture once more', () => {
         expect(draft.files()).toEqual(['loose.png']);
     });
 
-    test('is nothing for a file that is no picture or a key the draft does not hold', () => {
+    test('names a file that is no picture once more, under the number it has', () => {
+        const pdf = upload('spec.pdf', 'application/pdf');
+        const a = upload('a.png');
+        const draft = new Draft('see {a} in {pdf}', { a, pdf });
+
+        draft.apply(mentionImage(draft.state, uploadKey(pdf), draft.state.doc.length)!);
+        expect(draft.read()).toBe('see {a1} in {pdf1} {pdf1} ');
+        expect(draft.files()).toEqual(['a.png', 'spec.pdf']);
+    });
+
+    test('names a file the text never named, which is then the first of its kind', () => {
+        const pdf = upload('spec.pdf', 'application/pdf');
+        const txt = upload('notes.txt', 'text/plain');
+        const draft = new Draft('see {pdf}', { pdf, txt });
+
+        draft.apply(mentionImage(draft.state, uploadKey(txt), 0)!);
+        expect(draft.read()).toBe('{txt1} see {pdf2}');
+    });
+
+    test('is nothing for a key the draft does not hold', () => {
         const pdf = upload('spec.pdf', 'application/pdf');
         const draft = new Draft('see', {}, [pdf]);
-        expect(mentionImage(draft.state, uploadKey(pdf))).toBeNull();
         expect(mentionImage(draft.state, 'no-such-key')).toBeNull();
     });
 });

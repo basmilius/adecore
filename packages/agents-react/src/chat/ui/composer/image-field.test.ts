@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { CHAT_ATTACHMENTS_MAX_COUNT } from '@adecore/agent-contracts';
 import { EditorSelection, Transaction, type TransactionSpec } from '@codemirror/state';
-import { IMAGE_PLACEHOLDER, toWire, uploadKey, type ImageRef } from '../../image-refs';
+import { FILE_PLACEHOLDER, IMAGE_PLACEHOLDER, toWire, uploadKey, type ImageRef } from '../../image-refs';
 import { Draft, parse, stateWith, upload } from './image-draft.fixture.test';
 import {
     addImages,
@@ -94,6 +94,115 @@ describe('a pill and its picture leave and come back together', () => {
         draft.remove(draft.at(0).from + 1, draft.at(0).from + 2);
         expect(draft.read()).toBe('see [mage]');
         expect(draft.files()).toEqual([]);
+    });
+});
+
+describe('a pill of a file that is no picture', () => {
+    const pdf = upload('spec.pdf', 'application/pdf');
+    const txt = upload('notes.txt', 'text/plain');
+    const a = upload('a.png');
+
+    test('deleting it takes the file, and one undo brings back both, the same upload', () => {
+        const draft = new Draft('read {pdf} first', { pdf });
+        const pill = draft.at(0);
+
+        expect(draft.state.doc.toString()).toBe('read [file] first');
+        draft.remove(pill.from, pill.to);
+        expect(draft.read()).toBe('read  first');
+        expect(draft.files()).toEqual([]);
+
+        expect(draft.undo()).toBe(true);
+        expect(draft.read()).toBe('read {pdf1} first');
+        expect(imagesOf(draft.state).uploads[0]).toBe(pdf);
+
+        expect(draft.redo()).toBe(true);
+        expect(draft.files()).toEqual([]);
+        expect(draft.undo()).toBe(true);
+        expect(draft.read()).toBe('read {pdf1} first');
+    });
+
+    test('a file named twice goes only with its last pill', () => {
+        const draft = new Draft('{pdf} and {txt} and {pdf}', { pdf, txt });
+
+        draft.remove(draft.at(0).from, draft.at(0).to);
+        expect(draft.read()).toBe(' and {txt1} and {pdf2}');
+        expect(draft.files()).toEqual(['spec.pdf', 'notes.txt']);
+
+        draft.remove(draft.at(1).from, draft.at(1).to);
+        expect(draft.read()).toBe(' and {txt1} and ');
+        expect(draft.files()).toEqual(['notes.txt']);
+
+        draft.undo();
+        draft.undo();
+        expect(draft.read()).toBe('{pdf1} and {txt2} and {pdf1}');
+    });
+
+    test('a selection over pills of both kinds takes each file, and an undo gives each pill back its own', () => {
+        const draft = new Draft('{pdf} {a} {txt} and {a}', { pdf, a, txt });
+
+        draft.remove(0, draft.at(2).to);
+        expect(draft.read()).toBe(' and {a1}');
+        expect(draft.files()).toEqual(['a.png']);
+
+        draft.undo();
+        expect(draft.read()).toBe('{pdf1} {a1} {txt2} and {a1}');
+        expect(draft.state.doc.toString()).toBe('[file] [image] [file] and [image]');
+        expect(draft.files()).toEqual(['spec.pdf', 'a.png', 'notes.txt']);
+    });
+
+    test('a change inside its placeholder unmakes the pill and leaves the rest as text', () => {
+        const draft = new Draft('see {pdf}', { pdf });
+
+        draft.remove(draft.at(0).from + 1, draft.at(0).from + 2);
+        expect(draft.read()).toBe('see [ile]');
+        expect(draft.files()).toEqual([]);
+    });
+
+    test('typed text that reads like its placeholder is never a pill', () => {
+        const draft = new Draft('', {}, [pdf]);
+        draft.type(0, `see ${FILE_PLACEHOLDER}`);
+
+        expect(pillsOf(draft.state)).toEqual([]);
+        expect(toWire({ text: draft.state.doc.toString(), attachments: [pdf], imageRefs: imagesOf(draft.state).refs })).toEqual({
+            text: 'see [file]',
+            attachments: [pdf]
+        });
+    });
+
+    test('one nothing names stays through an edit of the text', () => {
+        const draft = new Draft('some text', {}, [pdf]);
+
+        draft.remove(0, draft.state.doc.length);
+        expect(draft.files()).toEqual(['spec.pdf']);
+    });
+
+    test('dragged to another place with a picture beside it, each is still a pill of its own file', () => {
+        const draft = new Draft('{pdf} {a} before after', { pdf, a });
+        const end = draft.state.doc.length;
+
+        draft.apply({
+            changes: [
+                { from: 0, to: draft.at(1).to },
+                { from: end, insert: ` ${FILE_PLACEHOLDER} ${IMAGE_PLACEHOLDER}` }
+            ],
+            userEvent: 'move.drop'
+        });
+
+        expect(draft.read()).toBe(' before after {pdf1} {a1}');
+        expect(draft.files()).toEqual(['spec.pdf', 'a.png']);
+
+        draft.undo();
+        expect(draft.read()).toBe('{pdf1} {a1} before after');
+    });
+
+    test('in code it keeps its file, is the label as text and is no mention for the numbers', () => {
+        const draft = new Draft('`{pdf}` and {txt}', { pdf, txt });
+
+        expect(pillsOf(draft.state).map((pill) => [pill.kind, pill.n, pill.pill])).toEqual([
+            ['file', 2, false],
+            ['file', 1, true]
+        ]);
+        expect(draft.files()).toEqual(['spec.pdf', 'notes.txt']);
     });
 });
 
@@ -710,15 +819,20 @@ describe('what a step did, for the notice', () => {
         expect(step(draft, { changes: { from: 0, to: 7 }, userEvent: 'delete.backward' })).toEqual({ removed: [], stillNamed: [['a.png', 1, 1]], by: 'edit' });
     });
 
-    test('a file taken out by its own control says so, and one nothing named has no number', () => {
+    test('a file taken out by its own control says so, under the number it had among the files', () => {
         const pdf = upload('spec.pdf', 'application/pdf');
-        const draft = new Draft('text', {}, [pdf]);
+        const draft = new Draft('text {a}', { a }, [pdf]);
+        const tr = draft.state.update({ effects: changeImages.of({ restore: [], revive: [], remove: [uploadKey(pdf)] }), userEvent: 'delete.attachment' });
 
-        expect(step(draft, { effects: changeImages.of({ restore: [], revive: [], remove: [uploadKey(pdf)] }), userEvent: 'delete.attachment' })).toEqual({
-            removed: [['spec.pdf', null, 0]],
-            stillNamed: [],
-            by: 'file'
-        });
+        expect(imagesChange(draft.state, tr.state, [tr])).toEqual({ removed: [{ upload: pdf, kind: 'file', n: 1, places: 0 }], stillNamed: [], by: 'file' });
+    });
+
+    test('a file that lost one of its pills is still named, as a file', () => {
+        const pdf = upload('spec.pdf', 'application/pdf');
+        const draft = new Draft('{a} {pdf} and {pdf}', { a, pdf });
+        const tr = draft.state.update({ changes: { from: draft.at(1).from, to: draft.at(1).to }, userEvent: 'delete.backward' });
+
+        expect(imagesChange(draft.state, tr.state, [tr])).toEqual({ removed: [], stillNamed: [{ upload: pdf, kind: 'file', n: 1, left: 1 }], by: 'edit' });
     });
 });
 

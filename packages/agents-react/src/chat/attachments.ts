@@ -1,7 +1,6 @@
 import {
     attachmentBytes,
     attachmentImageMime,
-    isChatImage,
     CHAT_ATTACHMENTS_MAX_BYTES,
     CHAT_ATTACHMENTS_MAX_COUNT,
     CHAT_ATTACHMENT_MAX_BYTES,
@@ -111,11 +110,6 @@ function fileMime(file: File): string {
     }
 
     return file.type || 'application/octet-stream';
-}
-
-/* Whether a file will be a picture once it is read, which is when the composer holds a place in the text for it. */
-export function isImageFile(file: File): boolean {
-    return isChatImage({ mime: fileMime(file) });
 }
 
 export async function readAttachments(files: File[]): Promise<ChatAttachmentUpload[]> {

@@ -1,10 +1,9 @@
-import { imageToken, numberedImages } from '@adecore/agent-contracts';
 import type { EditorState, TransactionSpec } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
 import type { Referable } from '../../../host/references';
 import { checkAttachmentLimits, uploadBytes } from '../../attachments';
 import type { ChatDraft } from '../../drafts';
-import { IMAGE_PLACEHOLDER, uploadKey, type ImageRef } from '../../image-refs';
+import { placeholderOf, tokenOf, uploadKey, type ImageRef } from '../../image-refs';
 import {
     chipRanges,
     clipboardChipsOf,
@@ -16,7 +15,7 @@ import {
     type ReferenceToken,
     type TextRange
 } from '../../mentions';
-import { withImageLabels } from '../chip-clipboard';
+import { withPillLabels } from '../chip-clipboard';
 import { codeRanges } from './editor';
 import { addImages, changeImages, imagesOf, pillsOf } from './image-field';
 
@@ -112,7 +111,7 @@ export function pasteWithChips(view: EditorView, clip: string, copied: Clipboard
     return found;
 }
 
-/* Beside the plain text of a copy from a composer: the pictures its pills name, for a paste into the same draft. */
+/* Beside the plain text of a copy from a composer: the files its pills name, for a paste into the same draft. */
 export const IMAGE_PILLS_CLIPBOARD_TYPE = 'application/x-adecore-image-pills';
 
 /* Where the labels of the copied pills stand in the copied text, each with the key of its upload. */
@@ -156,7 +155,7 @@ function remember(value: unknown): string {
     return token;
 }
 
-/* What a thumbnail dragged out of the strip carries: a token for the key of its picture, which only the draft it came from knows. */
+/* What a file dragged out of the strip carries: a token for its key, which only the draft it came from knows. */
 export const IMAGE_PILL_DRAG_TYPE = 'application/x-adecore-image-pill';
 
 export function writeImagePillDrag(data: Pick<DataTransfer, 'setData'>, key: string): void {
@@ -172,7 +171,7 @@ export function readImagePillDrag(data: Pick<DataTransfer, 'getData'>): string |
 
 /*
  * What a selection in the editor copies: its text with every pill as the wire's label, so a paste
- * anywhere reads `[Image #2]`, and beside it the chips and the pills it holds. Null for a selection
+ * anywhere reads `[Image #2]` or `[File #1]`, and beside it the chips and the pills it holds. Null for a selection
  * that holds neither, which the editor copies itself.
  */
 export function copiedFromEditor(
@@ -188,9 +187,9 @@ export function copiedFromEditor(
 
     const raw = state.sliceDoc(from, to);
     const held = pillsOf(state).filter((pill) => pill.from >= from && pill.to <= to);
-    const text = withImageLabels(
+    const text = withPillLabels(
         raw,
-        held.map((pill) => ({ from: pill.from - from, to: pill.to - from, n: pill.n }))
+        held.map((pill) => ({ from: pill.from - from, to: pill.to - from, n: pill.n, kind: pill.kind }))
     );
 
     const chips = clipboardChipsOf(text, tokenizeChips(text, draft.mentions, draft.skills, references));
@@ -205,7 +204,7 @@ export function copiedFromEditor(
     // Each label stands where its pill stood, moved by how much the labels before it are longer than the placeholders they replaced.
     // Never searched for in the text: a label a person typed reads the same.
     for (const pill of held) {
-        const length = imageToken(pill.n).length;
+        const length = tokenOf(pill.kind, pill.n).length;
         const at = pill.from - from + grown;
 
         pills.push({ from: at, to: at + length, key: pill.key });
@@ -240,23 +239,23 @@ export function readClipboardPills(data: Pick<DataTransfer, 'getData'>): Clipboa
 }
 
 /*
- * A paste of copied pills into the draft they came from: each label whose picture the draft holds, or
- * held until a cut took it, is a pill of that picture again, so a copy names it twice and a cut moves
- * it. A label whose picture is gone, or no longer fits, stays the text it is. Null when no label is a pill here.
+ * A paste of copied pills into the draft they came from: each label whose file the draft holds, or
+ * held until a cut took it, is a pill of that file again, so a copy names it twice and a cut moves
+ * it. A label whose file is gone, or no longer fits, stays the text it is. Null when no label is a pill here.
  */
 export function pastePills(state: EditorState, clip: ClipboardPills): TransactionSpec | null {
     const { uploads, bin } = imagesOf(state);
-    const held = new Set(numberedImages(uploads).map(uploadKey));
-    const wanted = numberedImages(bin).filter((upload) => clip.pills.some((pill) => pill.key === uploadKey(upload)));
+    const held = new Map(uploads.map((upload) => [uploadKey(upload), upload]));
+    const wanted = bin.filter((upload) => clip.pills.some((pill) => pill.key === uploadKey(upload)));
 
-    // A picture a cut took only comes back while the draft has room for it; past that its label stays the text it is.
+    // A file a cut took only comes back while the draft has room for it; past that its label stays the text it is.
     const fits = checkAttachmentLimits(
         uploads.length,
         wanted.map((upload) => ({ name: upload.name, mime: upload.mime, bytes: uploadBytes(upload), upload })),
         uploads.reduce((bytes, upload) => bytes + uploadBytes(upload), 0)
     ).accepted;
 
-    const binned = new Set(fits.map((entry) => uploadKey(entry.upload)));
+    const binned = new Map(fits.map((entry) => [uploadKey(entry.upload), entry.upload]));
     const { from, to } = state.selection.main;
     const refs: ImageRef[] = [];
     const restore: Array<{ key: string; index: number }> = [];
@@ -264,17 +263,21 @@ export function pastePills(state: EditorState, clip: ClipboardPills): Transactio
     let cursor = 0;
 
     for (const pill of clip.pills) {
-        if (pill.from < cursor || (!held.has(pill.key) && !binned.has(pill.key))) {
+        const upload = held.get(pill.key) ?? binned.get(pill.key);
+
+        if (pill.from < cursor || upload === undefined) {
             continue;
         }
+
+        const placeholder = placeholderOf(upload);
 
         if (!held.has(pill.key) && !restore.some((entry) => entry.key === pill.key)) {
             restore.push({ key: pill.key, index: uploads.length + restore.length });
         }
 
         text += clip.text.slice(cursor, pill.from);
-        refs.push({ from: from + text.length, to: from + text.length + IMAGE_PLACEHOLDER.length, key: pill.key });
-        text += IMAGE_PLACEHOLDER;
+        refs.push({ from: from + text.length, to: from + text.length + placeholder.length, key: pill.key });
+        text += placeholder;
         cursor = pill.to;
     }
 

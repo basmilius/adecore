@@ -47,27 +47,32 @@ export function imagesChangeNotice(change: ImagesChange, t: TFunction<'agent-cha
     const [gone] = change.removed;
 
     if (change.removed.length > 1) {
-        return { text: t('attachments.image.composer.removedMany', { count: change.removed.length }), undoable: true };
+        // Pictures alone are called that; as soon as another file is among them they are files.
+        const key = change.removed.every((entry) => entry.kind === 'image') ? 'attachments.image.composer.removedMany' : 'attachments.file.removedMany';
+
+        return { text: t(key, { count: change.removed.length }), undoable: true };
     }
 
     if (gone !== undefined) {
-        if (gone.n === null) {
-            return { text: t('attachments.image.composer.removedFile', { name: gone.upload.name }), undoable: true };
-        }
-
         // Taken out by its own control, the places in the text went with it; taken out of the text, the place was the edit.
         return {
             text:
                 change.by === 'file' && gone.places > 0
-                    ? t('attachments.image.removedNamed', { n: gone.n, count: gone.places })
-                    : t('attachments.image.removed', { n: gone.n }),
+                    ? t(`attachments.${gone.kind}.removedNamed`, { n: gone.n, count: gone.places })
+                    : t(`attachments.${gone.kind}.removed`, { n: gone.n }),
             undoable: true
         };
     }
 
     const [left] = change.stillNamed;
 
-    return left === undefined ? null : { text: t('attachments.image.composer.stillNamed', { n: left.n, count: left.left }), undoable: false };
+    if (left === undefined) {
+        return null;
+    }
+
+    const key = left.kind === 'image' ? 'attachments.image.composer.stillNamed' : 'attachments.file.stillNamed';
+
+    return { text: t(key, { n: left.n, count: left.left }), undoable: false };
 }
 
 /*

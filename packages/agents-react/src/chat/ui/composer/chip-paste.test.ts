@@ -148,6 +148,40 @@ describe('pills on the clipboard', () => {
         expect(draft.files()).toEqual(['a.png']);
     });
 
+    test('a copy of a file and a picture reads as the label of each kind, and pastes as pills of the same two', () => {
+        const a = upload('a.png');
+        const pdf = upload('spec.pdf', 'application/pdf');
+        const draft = new Draft('put {a} in {pdf}. ', { a, pdf });
+        const data = copy(draft, 0, draft.at(1).to);
+
+        expect(data.getData('text/plain')).toBe('put [Image #1] in [File #1]');
+        expect(readClipboardPills(data)!.pills).toEqual([
+            { from: 4, to: 14, key: uploadKey(a) },
+            { from: 18, to: 27, key: uploadKey(pdf) }
+        ]);
+
+        draft.apply({ selection: { anchor: draft.state.doc.length } });
+        draft.apply(pastePills(draft.state, readClipboardPills(data)!)!);
+        expect(draft.read()).toBe('put {a1} in {pdf1}. put {a1} in {pdf1}');
+        expect(draft.state.doc.toString()).toBe('put [image] in [file]. put [image] in [file]');
+        expect(draft.files()).toEqual(['a.png', 'spec.pdf']);
+    });
+
+    test('a cut and a paste move the pill of a file, and the file comes back with it', () => {
+        const pdf = upload('spec.pdf', 'application/pdf');
+        const draft = new Draft('{pdf} first, then text', { pdf });
+        const data = copy(draft, 0, draft.at(0).to);
+
+        expect(data.getData('text/plain')).toBe('[File #1]');
+        draft.remove(0, draft.at(0).to);
+        expect(draft.files()).toEqual([]);
+
+        draft.apply({ selection: { anchor: draft.state.doc.length } });
+        draft.apply(pastePills(draft.state, readClipboardPills(data)!)!);
+        expect(draft.read()).toBe(' first, then text{pdf1}');
+        expect(draft.files()).toEqual(['spec.pdf']);
+    });
+
     test('a paste of text with pills keeps the words between them', () => {
         const a = upload('a.png');
         const b = upload('b.png');

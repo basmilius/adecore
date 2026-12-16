@@ -19,6 +19,7 @@ export default {
             label: 'bestand {{n}}',
             open: 'Bestand {{n}} openen',
             removed: 'Bestand {{n}} weggehaald',
+            removedMany: '{{count}} bestanden weggehaald',
             removedNamed_one: 'Bestand {{n}} en de plek in de tekst weggehaald',
             removedNamed_other: 'Bestand {{n}} en de {{count}} plekken in de tekst weggehaald',
             stillNamed_one: 'Bestand {{n}} staat nog één keer in de tekst',
@@ -40,7 +41,6 @@ export default {
             undo: 'Ongedaan maken',
             composer: {
                 removedMany: '{{count}} afbeeldingen weggehaald',
-                removedFile: '{{name}} weggehaald',
                 stillNamed_one: 'Afbeelding {{n}} staat nog één keer in de tekst',
                 stillNamed_other: 'Afbeelding {{n}} staat nog {{count}} keer in de tekst',
                 notSent: 'Niet verstuurd. Je bericht staat weer in het invoerveld.',

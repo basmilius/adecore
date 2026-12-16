@@ -2062,15 +2062,68 @@ describe('pictures named in the text', () => {
             expect(read(composer)).toBe('see {picked.png 1} here');
         });
 
-        test('a file that is no picture joins the strip without a word in the text', async () => {
+        test('a file that is no picture gets a pill where the caret is and a card under its number', async () => {
             const composer = await mount();
-            await composer.type('read this');
+            await composer.type('read  first');
+            await composer.caret(5);
             await paste(composer, picture('notes.txt', 'text/plain'));
             await settle();
 
-            expect(composer.text()).toBe('read this');
+            expect(read(composer)).toBe('read {notes.txt 1} first');
+            expect(composer.text()).toBe('read [file] first');
             expect(files(composer)).toEqual(['notes.txt']);
-            expect(strip(composer)).toEqual([]);
+            expect(strip(composer)).toEqual([['1']]);
+
+            const pill = composer.view().contentDOM.querySelector('[data-chip="file"]')!;
+            expect(pill.getAttribute('data-chip-value')).toBe('[File #1]');
+            expect(pill.getAttribute('aria-label')).toBe('file 1, notes.txt');
+            expect(pill.textContent).toBe('[File #1]file 1');
+            expect(pill.querySelector('svg use')?.getAttribute('href')).toBe('#seti-plain-default');
+        });
+
+        test('files of any type and pictures in one paste are pills in the order they came, each kind counted apart', async () => {
+            const composer = await mount();
+            await composer.type('compare');
+            await paste(
+                composer,
+                picture('plan.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'),
+                picture('a.png'),
+                picture('spec.pdf', 'application/pdf'),
+                picture('data.bin', 'application/octet-stream')
+            );
+            await settle();
+
+            expect(read(composer)).toBe('compare {plan.docx 1} {a.png 1} {spec.pdf 2} {data.bin 3} ');
+            expect(strip(composer)).toEqual([['1'], ['1'], ['2'], ['3']]);
+
+            const marks = [...composer.view().contentDOM.querySelectorAll('[data-chip="file"] svg use')].map((use) => use.getAttribute('href'));
+            expect(marks).toEqual(['#seti-blue-word', '#seti-red-pdf', '#seti-plain-default']);
+        });
+
+        test('a long text pasted over a selection becomes a file whose pill takes its place', async () => {
+            const composer = await mount();
+            await composer.type('keep THIS here');
+            await edit(composer, { selection: { anchor: 5, head: 9 } });
+            await composer.fire(composer.view().contentDOM, 'paste', {
+                clipboardData: { files: [], getData: (type: string) => (type === 'text/plain' ? 'x'.repeat(40 * 1024) : '') }
+            });
+            await settle();
+
+            expect(read(composer)).toBe('keep {paste-1.txt 1} here');
+            expect(files(composer)).toEqual(['paste-1.txt']);
+        });
+
+        test('a file named twice says so on its card, and its button names it once more at the caret', async () => {
+            const composer = await mount();
+            await paste(composer, picture('spec.pdf', 'application/pdf'));
+            await settle();
+            await composer.type('and again ');
+            await composer.click(composer.byLabel('Name in the text')!);
+            await settle();
+
+            expect(read(composer)).toBe('{spec.pdf 1} and again {spec.pdf 1} ');
+            expect(strip(composer)).toEqual([['1', '2×']]);
+            expect(files(composer)).toEqual(['spec.pdf']);
         });
 
         test('a read that fails leaves what was selected and says so', async () => {
@@ -2271,16 +2324,37 @@ describe('pictures named in the text', () => {
             expect(button(composer, 'Undo')).toBeUndefined();
         });
 
-        test('a file that is no picture leaves by its cross and comes back by the same undo', async () => {
+        test('a file that is no picture leaves by its cross with its pill and comes back by the same undo', async () => {
             const composer = await mount();
+            await composer.type('read ');
             await paste(composer, picture('notes.txt', 'text/plain'));
             await settle();
             await composer.click(composer.byLabel('Remove notes.txt')!);
 
             expect(files(composer)).toEqual([]);
-            expect(notice(composer)).toBe('Removed notes.txt');
+            expect(composer.text()).toBe('read ');
+            expect(notice(composer)).toBe('Removed file 1 and its place in the text');
             await composer.click(button(composer, 'Undo')!);
             expect(files(composer)).toEqual(['notes.txt']);
+            expect(read(composer)).toBe('read {notes.txt 1} ');
+        });
+
+        test('deleting the pill of a file takes the file, and the undo key brings both back', async () => {
+            const composer = await mount();
+            await composer.type('read ');
+            await paste(composer, picture('notes.txt', 'text/plain'));
+            await settle();
+            await backspace(composer, 0);
+
+            expect(files(composer)).toEqual([]);
+            expect(strip(composer)).toEqual([]);
+            expect(notice(composer)).toBe('Removed file 1');
+
+            await act(async () => {
+                expect(undo(composer.view())).toBe(true);
+            });
+            expect(read(composer)).toBe('read {notes.txt 1} ');
+            expect(strip(composer)).toEqual([['1']]);
         });
     });
 
@@ -2300,6 +2374,26 @@ describe('pictures named in the text', () => {
             await settle();
             expect(lit()).toBe(0);
         });
+
+        test('on the card of a file lights its pills and the card, and on a pill lights the card', async () => {
+            const composer = await mount();
+            await paste(composer, picture('spec.pdf', 'application/pdf'), picture('a.png'));
+            await settle();
+            const [card] = composer.page.host.querySelectorAll('[draggable="true"][data-image-key]');
+            const litPills = (): number => composer.view().contentDOM.querySelectorAll('[data-chip="file"][data-lit]').length;
+            const litCards = (): number => composer.page.host.querySelectorAll('[draggable="true"][data-image-key] [data-lit]').length;
+
+            await composer.fire(card!, 'mouseover', { relatedTarget: null });
+            await settle();
+            expect(litPills()).toBe(1);
+            expect(litCards()).toBe(1);
+            expect(composer.view().contentDOM.querySelectorAll('[data-chip="image"][data-lit]').length).toBe(0);
+
+            await composer.fire(card!, 'mouseout', { relatedTarget: null });
+            await settle();
+            expect(litPills()).toBe(0);
+            expect(litCards()).toBe(0);
+        });
     });
 
     describe('what leaves', () => {
@@ -2315,11 +2409,12 @@ describe('pictures named in the text', () => {
             const keys = imagesOf(composer.view().state).refs.map((ref) => ref.key);
             await composer.press('Enter');
 
-            expect(composer.sent[0]!.text).toBe('[Image #1] [Image #2] done');
+            expect(composer.sent[0]!.text).toBe('[Image #1] [Image #2] [File #1] done');
             expect(composer.sent[0]!.extras.attachments?.map((file) => file.name)).toEqual(['second.png', 'first.png', 'notes.txt']);
 
             const sent = JSON.stringify(composer.sent);
             expect(sent).not.toContain('[image]');
+            expect(sent).not.toContain('[file]');
             expect(Object.keys(composer.sent[0]!.extras).sort()).toEqual([
                 'attachments',
                 'chats',
@@ -3251,7 +3346,7 @@ describe('pictures named in the text', () => {
             expect(readers.length).toBe(9);
         });
 
-        test('whose place in the text is gone says so, and a file beside it that needs no place still joins', async () => {
+        test('whose place in the text is gone says so, a picture and a file beside it alike', async () => {
             const readers = holdReads();
             const composer = await mount();
             await composer.type('one two three');
@@ -3267,8 +3362,23 @@ describe('pictures named in the text', () => {
             await settle();
 
             expect(composer.text()).toBe('onhree');
-            expect(files(composer)).toEqual(['notes.txt']);
-            expect(notice(composer)).toBe('The picture was not added: its place in the text is gone');
+            expect(files(composer)).toEqual([]);
+            expect(notice(composer)).toBe('2 files were not added: their place in the text is gone');
+        });
+
+        test('a file alone whose place in the text is gone is called a file', async () => {
+            const readers = holdReads();
+            const composer = await mount();
+            await composer.type('one two three');
+            await composer.caret(5);
+            await paste(composer, picture('notes.txt', 'text/plain'));
+            await edit(composer, { changes: { from: 2, to: 9 }, userEvent: 'delete' });
+            await act(async () => readers[0]!.finish());
+            await settle();
+
+            expect(composer.text()).toBe('onhree');
+            expect(files(composer)).toEqual([]);
+            expect(notice(composer)).toBe('The file was not added: its place in the text is gone');
         });
     });
 

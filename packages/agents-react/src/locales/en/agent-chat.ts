@@ -19,6 +19,7 @@ export default {
             label: 'file {{n}}',
             open: 'Open file {{n}}',
             removed: 'Removed file {{n}}',
+            removedMany: 'Removed {{count}} files',
             removedNamed_one: 'Removed file {{n}} and its place in the text',
             removedNamed_other: 'Removed file {{n}} and its {{count}} places in the text',
             stillNamed_one: 'File {{n}} is still named once in the text',
@@ -40,7 +41,6 @@ export default {
             undo: 'Undo',
             composer: {
                 removedMany: 'Removed {{count}} images',
-                removedFile: 'Removed {{name}}',
                 stillNamed_one: 'Image {{n}} is still named once in the text',
                 stillNamed_other: 'Image {{n}} is still named {{count}} times in the text',
                 notSent: 'Not sent. Your message is back in the box.',

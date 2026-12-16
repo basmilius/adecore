@@ -1,4 +1,5 @@
 import { CHAT_ATTACHMENTS_MAX_BYTES, CHAT_ATTACHMENTS_MAX_COUNT, type ChatAttachmentUpload } from '@adecore/agent-contracts';
+import type { ChatAttachmentKind } from '@adecore/agent-contracts';
 import { invertedEffects, isolateHistory } from '@codemirror/commands';
 import {
     Annotation,
@@ -15,7 +16,7 @@ import {
     type TransactionSpec
 } from '@codemirror/state';
 import { uploadBytes } from '../../attachments';
-import { draftPills, IMAGE_PLACEHOLDER, imageNumbers, uploadKey, validImageRefs, type DraftImages, type DraftPill, type ImageRef } from '../../image-refs';
+import { draftPills, imageNumbers, kindOf, PLACEHOLDERS, uploadKey, validImageRefs, type DraftImages, type DraftPill, type ImageRef } from '../../image-refs';
 
 /* Marks a transaction that brings the editor in line with a value set from outside, so it is not reported back. */
 export const externalChange = Annotation.define<boolean>();
@@ -28,13 +29,13 @@ export interface PendingImport {
 }
 
 /*
- * The files of a draft and the places its text names a picture at. The editor is where they live: a
- * range moves with every change of the text, and a picture a person takes out leaves in the same step
- * of the history as the text that named it, so one undo brings both back.
+ * The files of a draft and the places its text names one at. The editor is where they live: a range
+ * moves with every change of the text, and a file a person takes out leaves in the same step of the
+ * history as the text that named it, so one undo brings both back.
  */
 export interface ImageDraftState {
     uploads: readonly ChatAttachmentUpload[];
-    /* In reading order, each over the placeholder. */
+    /* In reading order, each over the placeholder of its file's kind. */
     refs: readonly ImageRef[];
     /* The uploads a person took out, which an undo finds here by key. No more than a draft may hold, the oldest goes first. */
     bin: readonly ChatAttachmentUpload[];
@@ -47,7 +48,8 @@ function mapRef(ref: ImageRef, changes: ChangeDesc): ImageRef | null {
     const from = changes.mapPos(ref.from, 1);
     const to = changes.mapPos(ref.to, -1);
 
-    if (to - from !== IMAGE_PLACEHOLDER.length) {
+    // A pill is whole or gone: a change that reached into its text left no range.
+    if (to - from !== ref.to - ref.from) {
         return null;
     }
 
@@ -147,6 +149,11 @@ function mapPending(pending: PendingImport, changes: ChangeDesc, behind = false)
     return from === pending.from && to === pending.to ? pending : { ...pending, from, to };
 }
 
+interface TextSpan {
+    from: number;
+    to: number;
+}
+
 function mapRefs(refs: readonly ImageRef[], changes: ChangeDesc, doc: Text): readonly ImageRef[] {
     let changed = false;
     const mapped: ImageRef[] = [];
@@ -154,7 +161,7 @@ function mapRefs(refs: readonly ImageRef[], changes: ChangeDesc, doc: Text): rea
     for (const ref of refs) {
         const next = mapRef(ref, changes);
 
-        if (next === null || doc.sliceString(next.from, next.to) !== IMAGE_PLACEHOLDER) {
+        if (next === null || !PLACEHOLDERS.includes(doc.sliceString(next.from, next.to))) {
             changed = true;
 
             continue;
@@ -172,9 +179,10 @@ function mapRefs(refs: readonly ImageRef[], changes: ChangeDesc, doc: Text): rea
  * (`old`) or the one it leaves (`new`). A change and its undo touch the same ones, each on its own
  * side, which is how an undo finds the ranges to make again without a position kept anywhere.
  */
-function touchedPlaceholders(doc: Text, changes: ChangeDesc, side: 'old' | 'new'): number[] {
-    const found = new Set<number>();
-    const reach = IMAGE_PLACEHOLDER.length - 1;
+function touchedPlaceholders(doc: Text, changes: ChangeDesc, side: 'old' | 'new'): TextSpan[] {
+    // By where each starts: the placeholders of the two kinds never start at the same place.
+    const found = new Map<number, number>();
+    const reach = Math.max(...PLACEHOLDERS.map((placeholder) => placeholder.length)) - 1;
 
     changes.iterChangedRanges((fromA, toA, fromB, toB) => {
         const from = side === 'old' ? fromA : fromB;
@@ -182,34 +190,36 @@ function touchedPlaceholders(doc: Text, changes: ChangeDesc, side: 'old' | 'new'
         const start = Math.max(0, from - reach);
         const text = doc.sliceString(start, Math.min(doc.length, to + reach));
 
-        for (let at = text.indexOf(IMAGE_PLACEHOLDER); at >= 0; at = text.indexOf(IMAGE_PLACEHOLDER, at + 1)) {
-            const pos = start + at;
+        for (const placeholder of PLACEHOLDERS) {
+            for (let at = text.indexOf(placeholder); at >= 0; at = text.indexOf(placeholder, at + 1)) {
+                const pos = start + at;
 
-            // Inside the change or cut by it; one that only borders it is untouched.
-            if (pos < Math.max(to, from + 1) && pos + IMAGE_PLACEHOLDER.length > from && !(from === to && pos === from)) {
-                found.add(pos);
+                // Inside the change or cut by it; one that only borders it is untouched.
+                if (pos < Math.max(to, from + 1) && pos + placeholder.length > from && !(from === to && pos === from)) {
+                    found.set(pos, pos + placeholder.length);
+                }
             }
         }
     });
 
-    return [...found].sort((a, b) => a - b);
+    return [...found].map(([from, to]) => ({ from, to })).sort((a, b) => a.from - b.from);
 }
 
 /*
  * A selection dragged to another place in the text is one change that deletes and inserts the same
  * text. Each placeholder it put in is what the placeholder at the same place in what it took out was:
- * a pill of its picture, or text a person typed that only reads like one.
+ * a pill of its file, or text a person typed that only reads like one.
  */
 function movedRefs(before: readonly ImageRef[], after: readonly ImageRef[], tr: Transaction): readonly ImageRef[] {
-    const was = touchedPlaceholders(tr.startState.doc, tr.changes, 'old').map((from) => before.find((ref) => ref.from === from)?.key ?? null);
+    const was = touchedPlaceholders(tr.startState.doc, tr.changes, 'old').map(({ from }) => before.find((ref) => ref.from === from)?.key ?? null);
     const now = touchedPlaceholders(tr.newDoc, tr.changes, 'new');
 
     if (was.length !== now.length || !was.some((key) => key !== null)) {
         return after;
     }
 
-    const landed = now.flatMap((from, index) =>
-        was[index] === null || after.some((ref) => ref.from === from) ? [] : [{ from, to: from + IMAGE_PLACEHOLDER.length, key: was[index]! }]
+    const landed = now.flatMap(({ from, to }, index) =>
+        was[index] === null || after.some((ref) => ref.from === from) ? [] : [{ from, to, key: was[index]! }]
     );
 
     return landed.length === 0 ? after : [...after, ...landed].sort((a, b) => a.from - b.from);
@@ -322,7 +332,7 @@ function nextImages(value: ImageDraftState, tr: Transaction): ImageDraftState {
             const revived =
                 places.length !== revive.length
                     ? []
-                    : places.flatMap((from, index) => (revive[index] === null ? [] : [{ from, to: from + IMAGE_PLACEHOLDER.length, key: revive[index]! }]));
+                    : places.flatMap(({ from, to }, index) => (revive[index] === null ? [] : [{ from, to, key: revive[index]! }]));
 
             if (remove.length > 0 || revived.length > 0) {
                 refs = standing([...refs.filter((ref) => !remove.includes(ref.key)), ...revived], doc, uploads);
@@ -334,13 +344,13 @@ function nextImages(value: ImageDraftState, tr: Transaction): ImageDraftState {
         }
     }
 
-    // A person's own edit that takes away the last mention of a picture takes the picture with it. A picture nothing named stays through any edit.
+    // A person's own edit that takes away the last mention of a file takes the file with it. A file nothing named stays through any edit.
     if (!fromHistory && tr.annotation(externalChange) !== true && refs !== value.refs) {
         const after = mentioned(refs);
         const left = uploads.filter((upload) => mentioned(value.refs).has(uploadKey(upload)) && !after.has(uploadKey(upload)));
 
         if (left.length > 0) {
-            // In code or a quote a range is the label as text and no mention, so the picture it stood for was loose already and stays.
+            // In code or a quote a range is the label as text and no mention, so the file it stood for was loose already and stays.
             const named = new Set(
                 draftPills(tr.startState.doc.toString(), value.refs, value.uploads)
                     .filter((pill) => pill.pill)
@@ -387,7 +397,7 @@ const undoable = invertedEffects.of((tr) => {
     const remove = end.uploads.filter((upload) => !start.uploads.includes(upload)).map(uploadKey);
     const restore = start.uploads.flatMap((upload, index) => (end.uploads.includes(upload) ? [] : [{ key: uploadKey(upload), index }]));
     const touched = start.refs.length === 0 ? [] : touchedPlaceholders(tr.startState.doc, tr.changes, 'old');
-    const was = touched.map((from) => start.refs.find((ref) => ref.from === from)?.key ?? null);
+    const was = touched.map(({ from }) => start.refs.find((ref) => ref.from === from)?.key ?? null);
     const revive = was.some((key) => key !== null) ? was : [];
 
     return remove.length === 0 && restore.length === 0 && revive.length === 0 ? [] : [changeImages.of({ restore, revive, remove })];
@@ -539,10 +549,10 @@ export function holdsImages(state: EditorState, images: DraftImages): boolean {
 }
 
 export interface ImagesChange {
-    /* The files that left, with the number each had and how many places in the text named it. */
-    removed: ReadonlyArray<{ upload: ChatAttachmentUpload; n: number | null; places: number }>;
-    /* The pictures that lost a place in the text and are still named in others. */
-    stillNamed: ReadonlyArray<{ upload: ChatAttachmentUpload; n: number; left: number }>;
+    /* The files that left, with the kind and number each had and how many places in the text named it. */
+    removed: ReadonlyArray<{ upload: ChatAttachmentUpload; kind: ChatAttachmentKind; n: number; places: number }>;
+    /* The files that lost a place in the text and are still named in others. */
+    stillNamed: ReadonlyArray<{ upload: ChatAttachmentUpload; kind: ChatAttachmentKind; n: number; left: number }>;
     /* A person's own edit of the text, a file taken out by its own control, an undo or redo, or a draft set from outside. */
     by: 'edit' | 'file' | 'history' | 'outside';
 }
@@ -565,11 +575,11 @@ export function imagesChange(before: EditorState, after: EditorState, transactio
     return {
         removed: start.uploads
             .filter((upload) => !end.uploads.includes(upload))
-            .map((upload) => ({ upload, n: numbers.get(uploadKey(upload)) ?? null, places: places(start.refs, upload) })),
+            .map((upload) => ({ upload, kind: kindOf(upload), n: numbers.get(uploadKey(upload))!, places: places(start.refs, upload) })),
         stillNamed: end.uploads.flatMap((upload) => {
             const left = places(end.refs, upload);
 
-            return left > 0 && left < places(start.refs, upload) ? [{ upload, n: numbers.get(uploadKey(upload))!, left }] : [];
+            return left > 0 && left < places(start.refs, upload) ? [{ upload, kind: kindOf(upload), n: numbers.get(uploadKey(upload))!, left }] : [];
         }),
         by
     };

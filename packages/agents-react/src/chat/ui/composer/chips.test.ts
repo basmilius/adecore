@@ -191,6 +191,45 @@ describe('the pill of a picture', () => {
         ]);
     });
 
+    test('a file that is no picture is one atom over its own placeholder, under a count of its own', () => {
+        const a = upload('a.png');
+        const pdf: ChatAttachmentUpload = { name: 'spec.pdf', mime: 'application/pdf', data: 'AAAA' };
+        const txt: ChatAttachmentUpload = { name: 'notes.txt', mime: 'text/plain', data: 'AAAA' };
+        const refs = [
+            { from: 0, to: 6, key: uploadKey(txt) },
+            { from: 7, to: 14, key: uploadKey(a) },
+            { from: 15, to: 21, key: uploadKey(pdf) }
+        ];
+        const state = stateOf('[file] [image] [file]', [pdf, a, txt], refs, uploadKey(pdf));
+        const drawn = widgetsOf(state);
+
+        expect(drawn.map((entry) => [entry.from, entry.to, entry.widget.n, entry.widget.key, entry.widget.lit])).toEqual([
+            [0, 6, 1, uploadKey(txt), false],
+            [7, 14, 1, uploadKey(a), false],
+            [15, 21, 2, uploadKey(pdf), true]
+        ]);
+
+        expect(atomsOf(state)).toEqual([
+            [0, 6],
+            [7, 14],
+            [15, 21]
+        ]);
+    });
+
+    test('a file in code reads as the label of a file', () => {
+        const pdf: ChatAttachmentUpload = { name: 'spec.pdf', mime: 'application/pdf', data: 'AAAA' };
+        const state = stateOf('`[file]`', [pdf], [{ from: 1, to: 7, key: uploadKey(pdf) }]);
+        const [drawn] = widgetsOf(state);
+
+        expect((drawn!.widget as WidgetType & { label?: string }).label).toBe('[File #1]');
+        expect(atomsOf(state)).toEqual([[1, 7]]);
+    });
+
+    test('typed text that reads like the placeholder of a file is no pill', () => {
+        const pdf: ChatAttachmentUpload = { name: 'spec.pdf', mime: 'application/pdf', data: 'AAAA' };
+        expect(widgetsOf(stateOf('see [file]', [pdf], []))).toEqual([]);
+    });
+
     test('no token reaches into it', () => {
         const a = upload('a.png');
         // A mention named like the placeholder would otherwise claim the characters under the pill.
