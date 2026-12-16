@@ -811,7 +811,7 @@ test('ACP points a file label at the resource block or the link the file went as
         expect(both.map((block) => block.type)).toEqual(['text', 'resource_link', 'image', 'resource', 'resource_link']);
         expect(both.slice(1)).toEqual(plain.slice(1));
         expect(files.slice(1)).toEqual(plain.slice(1));
-        expect((both[3]?.resource as { uri: string }).uri).toBe(pathToFileURL(pdf.path).href);
+        expect(both[3]).toMatchObject({ type: 'resource', resource: { uri: pathToFileURL(pdf.path).href } });
     } finally {
         rmSync(folder, { recursive: true, force: true });
     }
