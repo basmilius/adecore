@@ -7,10 +7,10 @@ import remarkRehype from 'remark-rehype';
 import { unified, type PluggableList } from 'unified';
 import type { ChipOptions } from './rehype-chips';
 
-// Only the ordered attachment ids describe the picture bindings. The URL and which one is
-// highlighted are live values the chip reads from its message when React draws it.
-export function messageVariant(chips: ChipOptions, imageIds?: readonly string[]): string {
-    return `message\u0003${JSON.stringify({ ...chips, imageIds })}`;
+// Only the ordered attachment ids describe the bindings of the pictures and of the other files. The
+// URL and which one is highlighted are live values the chip reads from its message when React draws it.
+export function messageVariant(chips: ChipOptions, imageIds?: readonly string[], fileIds?: readonly string[]): string {
+    return `message\u0003${JSON.stringify({ ...chips, imageIds, fileIds })}`;
 }
 
 // What the cache may hold, counted in the characters of its keys, which hold the text. A parsed tree

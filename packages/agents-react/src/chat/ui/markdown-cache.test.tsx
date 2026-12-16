@@ -43,6 +43,18 @@ describe('parseMarkdown', () => {
         expect(draw()).not.toBe(first);
     });
 
+    test('reuses a message only with the same ordered file bindings beside its pictures', () => {
+        const options = { children: 'See [File #1] in [Image #1]' };
+        const draw = (images?: string[], files?: string[]) => parseMarkdown(messageVariant({}, images, files), options);
+        const first = draw(['shot'], ['one', 'two']);
+
+        expect(draw(['shot'], ['one', 'two'])).toBe(first);
+        expect(draw(['shot'], ['two', 'one'])).not.toBe(first);
+        expect(draw(['shot'])).not.toBe(first);
+        // The same id as a picture and as a file is another binding.
+        expect(draw(['one'], ['shot'])).not.toBe(draw(['shot'], ['one']));
+    });
+
     test('sanitizes unsafe URL protocols and preserves safe URLs', () => {
         const element = parseMarkdown(null, {
             remarkPlugins: [remarkGfm],

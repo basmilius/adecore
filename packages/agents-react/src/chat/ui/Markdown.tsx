@@ -413,15 +413,23 @@ function SkillChip({ name }: { name: string }) {
     );
 }
 
+/* An attachment a message names, with the pill its row drew for it. */
 interface MessagePicture {
     id: string;
     pill: ReactNode;
 }
 
-const MessagePictures = createContext<readonly MessagePicture[]>([]);
+/* The pictures and the other files of a message, each list in the order its label counts. */
+interface NamedAttachments {
+    image: readonly MessagePicture[];
+    file: readonly MessagePicture[];
+}
 
-function PictureChip({ n, children }: { n: number; children: ReactNode }) {
-    return useContext(MessagePictures)[n - 1]?.pill ?? children;
+const NO_ATTACHMENTS: NamedAttachments = { image: [], file: [] };
+const MessagePictures = createContext<NamedAttachments>(NO_ATTACHMENTS);
+
+function PictureChip({ kind, n, children }: { kind: 'image' | 'file'; n: number; children: ReactNode }) {
+    return useContext(MessagePictures)[kind][n - 1]?.pill ?? children;
 }
 
 type ChipSpanProps = ComponentProps<'span'> & ExtraProps & { 'data-chip'?: string; 'data-value'?: string };
@@ -432,8 +440,12 @@ function ChipSpan({ children, node: _node, 'data-chip': chip, 'data-value': valu
         return <span {...rest}>{children}</span>;
     }
 
-    if (chip === 'image') {
-        return <PictureChip n={Number(value)}>{children}</PictureChip>;
+    if (chip === 'image' || chip === 'file') {
+        return (
+            <PictureChip kind={chip} n={Number(value)}>
+                {children}
+            </PictureChip>
+        );
     }
 
     return <Chip kind={chip} value={value} />;
@@ -575,35 +587,41 @@ export const ReplyMarkdown = memo(function ReplyMarkdown({
 
 /*
  * A message a person sent. Enter meant a line break, a tag typed without backticks stays the text
- * it was, and the files, skills and references picked in the composer are chips again.
+ * it was, and the files, skills and references picked in the composer are chips again. `pictures`
+ * and `files` are the attachments its labels name, each list whole and in the order its label counts.
  */
 export const MessageMarkdown = memo(function MessageMarkdown({
     text,
     mentions,
     skills,
     references,
-    pictures
+    pictures,
+    files
 }: {
     text: string;
     mentions?: string[];
     skills?: string[];
     references?: readonly ReferenceToken[];
     pictures?: readonly MessagePicture[];
+    files?: readonly MessagePicture[];
 }) {
     const chips: ChipOptions = { mentions, skills, references };
     const rehypePlugins: [typeof rehypeChips, ChipOptions][] = [[rehypeChips, chips]];
+    const named = pictures !== undefined || files !== undefined;
 
-    const remarkPlugins: Options['remarkPlugins'] =
-        pictures === undefined ? MESSAGE_PLUGINS : [remarkGfm, remarkHtmlAsText, [remarkImageChips, { imageCount: pictures.length }], remarkBreaks];
+    const remarkPlugins: Options['remarkPlugins'] = named
+        ? [remarkGfm, remarkHtmlAsText, [remarkImageChips, { imageCount: pictures?.length ?? 0, fileCount: files?.length ?? 0 }], remarkBreaks]
+        : MESSAGE_PLUGINS;
     const variant = messageVariant(
         chips,
-        pictures?.map((picture) => picture.id)
+        pictures?.map((picture) => picture.id),
+        files?.map((file) => file.id)
     );
     const message = parseMarkdown(variant, { remarkPlugins, rehypePlugins, components: replyComponents, children: text });
 
     return (
         <div className="chat-markdown prose prose-sm max-w-none text-sm">
-            {pictures === undefined ? message : <MessagePictures value={pictures}>{message}</MessagePictures>}
+            {named ? <MessagePictures value={{ image: pictures ?? [], file: files ?? [] }}>{message}</MessagePictures> : message}
         </div>
     );
 });

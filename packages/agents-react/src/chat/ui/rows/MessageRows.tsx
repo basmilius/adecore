@@ -11,7 +11,7 @@ import type {
     ChatUserItem,
     ModelSelection
 } from '@adecore/agent-contracts';
-import { imageTokenRanges, numberedImages, WAITING_NOTE_PREFIX } from '@adecore/agent-contracts';
+import { attachmentTokenRanges, numberedFiles, numberedImages, WAITING_NOTE_PREFIX, type ChatAttachmentKind } from '@adecore/agent-contracts';
 import { Button, Icon, IconButton, MiddleTruncate, Tooltip, useTickingText } from '@adecore/ui';
 import { formatAgo, formatElapsedShort, formatMoment, formatNumber, formatTokens } from '@adecore/ui/format';
 import clsx from 'clsx';
@@ -60,7 +60,7 @@ import { REFERENCE_TONE, TOKEN_IN_MESSAGE } from '../chips';
 import { FadingWords } from '../FadingWords';
 import { useOpenForFind } from '../find-reveal';
 import { ROW_GUTTER } from '../icons';
-import { ImageChip } from '../ImageChip';
+import { FileChip, ImageChip } from '../ImageChip';
 import { ImageGroup, ImageThumb } from '../ImageView';
 import { UiReply } from '../intelligent-ui/UiReply';
 import { Markdown, MessageMarkdown, ReplyMarkdown } from '../Markdown';
@@ -122,8 +122,9 @@ function useAttachmentMenu(chatId: string, attachment: ChatAttachment): ThreadMe
 /*
  * A file attached to a message that is not a picture. `download` is what saves a blob URL: the shell
  * hands a link that opens a window to the system browser, which cannot reach a blob of this page.
+ * `open` does what a click on the card does, or is null while the host has no address for the file.
  */
-function AttachmentLink({ chatId, attachment }: { chatId: string; attachment: ChatAttachment }) {
+function useAttachmentLink(chatId: string, attachment: ChatAttachment) {
     const { t } = useTranslation('agent-chat');
     const { id } = useChatScope();
     const { url } = useHostAttachmentUrl(id, chatId, attachment.id);
@@ -140,7 +141,7 @@ function AttachmentLink({ chatId, attachment }: { chatId: string; attachment: Ch
         run: () => link.current?.click()
     };
 
-    return (
+    const card = (
         // The link's own padding is part of it, so the menu's actions hang on a box around it that draws nothing.
         <span ref={threadMenuActions([...menu, download])} className="contents">
             <Tooltip label={attachment.name}>
@@ -162,6 +163,12 @@ function AttachmentLink({ chatId, attachment }: { chatId: string; attachment: Ch
             </Tooltip>
         </span>
     );
+
+    return { card, open: url === null ? null : () => link.current?.click() };
+}
+
+function AttachmentLink({ chatId, attachment }: { chatId: string; attachment: ChatAttachment }) {
+    return useAttachmentLink(chatId, attachment).card;
 }
 
 function useAttachmentThumb(chatId: string, attachment: ChatAttachment) {
@@ -182,46 +189,72 @@ interface UserRowProps {
     item: ChatUserItem;
 }
 
-interface Picture {
+/* An attachment the text of a message names, as its row draws it: in the strip and at each place in the text. */
+interface Named {
     id: string;
+    kind: ChatAttachmentKind;
     thumb: ReactNode;
     pill: ReactNode;
 }
 
+/* An attachment still to be drawn, with the number its label has and how often the text names it. */
+interface ToName {
+    attachment: ChatAttachment;
+    kind: ChatAttachmentKind;
+    n: number;
+    count: number;
+}
+
+interface NamedProps extends UserRowProps {
+    queue: ToName[];
+    named: Named[];
+}
+
 /*
- * One component per picture gives the strip and every occurrence in the text one host hook,
+ * One component per named attachment gives the strip and every occurrence in the text one host hook,
  * even when a URL arrives late. Each passes the pair on until the message has all of them.
  */
-function MessagePicture({
-    chatId,
-    item,
-    images,
-    pictures,
-    counts
-}: UserRowProps & {
-    images: ChatAttachment[];
-    pictures: Picture[];
-    counts: number[];
-}) {
-    const { t } = useTranslation('agent-chat');
-    const attachment = images[pictures.length]!;
-    const n = pictures.length + 1;
-    const count = counts[n - 1]!;
-    const { thumb, url } = useAttachmentThumb(chatId, attachment);
-    const strip = useRef<HTMLDivElement>(null);
+function NamedAttachments({ chatId, item, queue, named }: NamedProps) {
+    const [next] = queue;
+
+    if (next === undefined) {
+        return <UserMessage chatId={chatId} item={item} named={named} />;
+    }
+
+    return next.kind === 'image' ? (
+        <MessagePicture chatId={chatId} item={item} queue={queue} named={named} />
+    ) : (
+        <MessageFile chatId={chatId} item={item} queue={queue} named={named} />
+    );
+}
+
+/* Whether the pointer or the focus is on an attachment or one of its pills, and the handlers that say so. */
+function useLit() {
     const [hovered, setHovered] = useState(false);
     const [focused, setFocused] = useState(false);
-    const lit = hovered || focused;
-    const highlight = {
-        onMouseEnter: () => setHovered(true),
-        onMouseLeave: () => setHovered(false),
-        onFocus: () => setFocused(true),
-        onBlur: () => setFocused(false)
+
+    return {
+        lit: hovered || focused,
+        highlight: {
+            onMouseEnter: () => setHovered(true),
+            onMouseLeave: () => setHovered(false),
+            onFocus: () => setFocused(true),
+            onBlur: () => setFocused(false)
+        }
     };
+}
+
+function MessagePicture({ chatId, item, queue, named }: NamedProps) {
+    const { t } = useTranslation('agent-chat');
+    const { attachment, n, count } = queue[0]!;
+    const { thumb, url } = useAttachmentThumb(chatId, attachment);
+    const strip = useRef<HTMLDivElement>(null);
+    const { lit, highlight } = useLit();
     // Use the group's own button so the arrows walk the strip once, even for repeated pills.
     const open = () => strip.current?.querySelector('button')?.click();
-    const picture: Picture = {
+    const picture: Named = {
         id: attachment.id,
+        kind: 'image',
         thumb: (
             <div
                 key={attachment.id}
@@ -244,33 +277,78 @@ function MessagePicture({
         ),
         pill: <ImageChip {...highlight} n={n} url={url} name={attachment.name} place="message" lit={lit} onOpen={url === null ? undefined : open} />
     };
-    const ready = [...pictures, picture];
 
-    return n === images.length ? (
-        <UserMessage chatId={chatId} item={item} pictures={ready} />
-    ) : (
-        <MessagePicture chatId={chatId} item={item} images={images} counts={counts} pictures={ready} />
-    );
+    return <NamedAttachments chatId={chatId} item={item} queue={queue.slice(1)} named={[...named, picture]} />;
 }
 
+/* The card of a file that is no picture under its number, and its pill, which opens what a click on the card opens. */
+function MessageFile({ chatId, item, queue, named }: NamedProps) {
+    const { t } = useTranslation('agent-chat');
+    const { attachment, n, count } = queue[0]!;
+    const { card, open } = useAttachmentLink(chatId, attachment);
+    const { lit, highlight } = useLit();
+    const file: Named = {
+        id: attachment.id,
+        kind: 'file',
+        thumb: (
+            <div
+                key={attachment.id}
+                {...highlight}
+                data-file-number={n}
+                data-lit={lit ? '' : undefined}
+                className={clsx('relative self-start rounded-xl', lit && 'outline-2 outline-accent-on-surface')}
+            >
+                {card}
+                <span className="pointer-events-none absolute top-2.5 right-2.5 flex h-6 items-center gap-1 text-xs font-medium tabular-nums select-none">
+                    {count > 1 && <span className="rounded bg-accent px-1 text-accent-text">{t('attachments.image.times', { count })}</span>}
+                    <span className="rounded bg-text/8 px-1 text-text">{formatNumber(n)}</span>
+                </span>
+            </div>
+        ),
+        pill: <FileChip {...highlight} n={n} name={attachment.name} place="message" lit={lit} onOpen={open ?? undefined} />
+    };
+
+    return <NamedAttachments chatId={chatId} item={item} queue={queue.slice(1)} named={[...named, file]} />;
+}
+
+/*
+ * A kind is numbered once the text names one of it: every picture then, or every other file, so a
+ * label finds its attachment by its place in the list. A message that names nothing draws as before.
+ */
 export function UserRow({ chatId, item }: UserRowProps) {
-    const images = numberedImages(item.attachments ?? []);
-    const ranges = imageTokenRanges(item.text, images.length);
+    const attachments = item.attachments ?? [];
+    const images = numberedImages(attachments);
+    const files = numberedFiles(attachments);
+    const ranges = attachmentTokenRanges(item.text, { images: images.length, files: files.length });
 
     if (ranges.length === 0) {
         return <UserMessage chatId={chatId} item={item} />;
     }
 
-    const counts = images.map((_, index) => ranges.filter(({ n }) => n === index + 1).length);
+    const queue = (['image', 'file'] as const).flatMap((kind): ToName[] => {
+        const labels = ranges.filter((range) => range.kind === kind);
 
-    return <MessagePicture chatId={chatId} item={item} images={images} counts={counts} pictures={[]} />;
+        return labels.length === 0
+            ? []
+            : (kind === 'image' ? images : files).map((attachment, index) => ({
+                  attachment,
+                  kind,
+                  n: index + 1,
+                  count: labels.filter(({ n }) => n === index + 1).length
+              }));
+    });
+
+    return <NamedAttachments chatId={chatId} item={item} queue={queue} named={[]} />;
 }
 
-function UserMessage({ chatId, item, pictures }: UserRowProps & { pictures?: Picture[] }) {
+function UserMessage({ chatId, item, named }: UserRowProps & { named?: Named[] }) {
     const { t } = useTranslation('agent-chat');
     const [open, setOpen] = useState(false);
     const long = item.text.split('\n').length > USER_FOLD_LINES || item.text.length > USER_FOLD_CHARS;
     const attachments = item.attachments ?? [];
+    // Undefined for a kind the text names none of, which the text is then not searched for.
+    const pictures = named?.some((entry) => entry.kind === 'image') === true ? named.filter((entry) => entry.kind === 'image') : undefined;
+    const files = named?.some((entry) => entry.kind === 'file') === true ? named.filter((entry) => entry.kind === 'file') : undefined;
     const [missing, setMissing] = useState(false);
     const { keyOf } = useChatScope();
     const lookup = useReferenceLookup(chatId);
@@ -300,7 +378,7 @@ function UserMessage({ chatId, item, pictures }: UserRowProps & { pictures?: Pic
                         <ImageGroup>
                             {attachments.map(
                                 (attachment) =>
-                                    pictures?.find((picture) => picture.id === attachment.id)?.thumb ??
+                                    named?.find((entry) => entry.id === attachment.id)?.thumb ??
                                     (isImageAttachment(attachment.mime) ? (
                                         <AttachmentThumb key={attachment.id} chatId={chatId} attachment={attachment} />
                                     ) : (
@@ -348,11 +426,19 @@ function UserMessage({ chatId, item, pictures }: UserRowProps & { pictures?: Pic
                                             skills={item.skills}
                                             references={references}
                                             pictures={pictures}
+                                            files={files}
                                         />
                                     )}
                                 </>
                             ) : (
-                                <MessageMarkdown text={item.text} mentions={item.mentions} skills={item.skills} references={references} pictures={pictures} />
+                                <MessageMarkdown
+                                    text={item.text}
+                                    mentions={item.mentions}
+                                    skills={item.skills}
+                                    references={references}
+                                    pictures={pictures}
+                                    files={files}
+                                />
                             )}
                         </div>
                         {long && (

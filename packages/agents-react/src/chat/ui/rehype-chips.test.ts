@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { CHAT_IMAGE_CASES, imageToken, numberedImages } from '@adecore/agent-contracts';
+import { CHAT_IMAGE_CASES, fileToken, imageToken, numberedFiles, numberedImages } from '@adecore/agent-contracts';
 import { isValidElement, type ReactElement, type ReactNode } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkBreaks from 'remark-breaks';
@@ -60,15 +60,42 @@ describe('rehypeChips', () => {
     });
 });
 
-describe('pictures in a message', () => {
+describe('pictures and files in a message', () => {
     test.each(CHAT_IMAGE_CASES.map((entry) => [entry.name, entry] as const))('%s', (_name, entry) => {
         const imageCount = numberedImages(entry.attachments).length;
-        const elements = elementsOf(ReactMarkdown({ children: entry.text, remarkPlugins: [[remarkImageChips, { imageCount }], remarkBreaks] }));
-        const pictures = elements.filter((element) => element.type === CHIP_TAG);
+        const fileCount = numberedFiles(entry.attachments).length;
+        const elements = elementsOf(ReactMarkdown({ children: entry.text, remarkPlugins: [[remarkImageChips, { imageCount, fileCount }], remarkBreaks] }));
+        const named = elements.filter((element) => element.type === CHIP_TAG);
 
-        expect(pictures.map(({ props }) => [props['data-chip'], props['data-value'], props.children])).toEqual(
-            entry.expected.map(({ n }) => ['image', String(n), imageToken(n)])
+        expect(named.map(({ props }) => [props['data-chip'], props['data-value'], props.children])).toEqual(
+            entry.expected.map(({ n, kind }) => [kind, String(n), kind === 'image' ? imageToken(n) : fileToken(n)])
         );
+    });
+
+    test('a reader that was handed no files leaves their labels as text', () => {
+        const elements = elementsOf(
+            ReactMarkdown({ children: 'see [File #1] and [Image #1]', remarkPlugins: [[remarkImageChips, { imageCount: 1 }], remarkBreaks] })
+        );
+
+        expect(elements.filter((element) => element.type === CHIP_TAG).map(({ props }) => props.children)).toEqual(['[Image #1]']);
+    });
+
+    test('keeps the offsets of both kinds through entities, emphasis and neighboring chips', () => {
+        const elements = elementsOf(
+            ReactMarkdown({
+                children: 'A &amp; B [File #1][Image #1] **[File #2]** &lt;[File #1]&gt; @file',
+                remarkPlugins: [[remarkImageChips, { imageCount: 1, fileCount: 2 }], remarkBreaks],
+                rehypePlugins: [[rehypeChips, { mentions: ['file'] }]]
+            })
+        );
+
+        expect(elements.filter((element) => element.type === CHIP_TAG).map(({ props }) => [props['data-chip'], props['data-value']])).toEqual([
+            ['file', '1'],
+            ['image', '1'],
+            ['file', '2'],
+            ['file', '1'],
+            ['mention', 'file']
+        ]);
     });
 
     test('keeps the original offsets through entities, emphasis and neighboring chips', () => {

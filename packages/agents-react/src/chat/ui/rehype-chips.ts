@@ -1,4 +1,4 @@
-import { imageTokenRanges } from '@adecore/agent-contracts';
+import { attachmentTokenRanges } from '@adecore/agent-contracts';
 import { chipText, namedChipValue, tokenizeChips, tokenizeNamedReferences, type ChipSegment, type ReferenceToken } from '../mentions';
 
 /* Just the part of hast this plugin touches; the package's own types are not a dependency here. */
@@ -60,6 +60,9 @@ const SKIPPED = new Set(['code', 'pre', CHIP_TAG]);
 // A link already leads somewhere of its own.
 const SKIPPED_IN_REPLIES = new Set(['code', 'pre', 'a']);
 
+// What every label of an attachment starts with, so a text node without one is passed over.
+const LABEL_HINT = /\[(?:Image|File) #/;
+
 interface MarkdownNode {
     type: string;
     value?: string;
@@ -70,12 +73,13 @@ interface MarkdownNode {
 
 /*
  * Before remark-breaks drops source offsets. A quoted line and the unquoted line after it can
- * share a single Markdown text node. Only the original text tells us which label is a picture.
+ * share a single Markdown text node. Only the original text tells us which label names a file of
+ * the message: a picture as `data-chip="image"`, any other file as `data-chip="file"`.
  */
-export function remarkImageChips({ imageCount }: { imageCount: number }) {
+export function remarkImageChips({ imageCount, fileCount = 0 }: { imageCount: number; fileCount?: number }) {
     return (tree: MarkdownNode, file: { value: unknown }) => {
         const source = String(file.value);
-        const ranges = new Map(imageTokenRanges(source, imageCount).map((range) => [range.from, range.n]));
+        const ranges = new Map(attachmentTokenRanges(source, { images: imageCount, files: fileCount }).map((range) => [range.from, range]));
 
         const splitImages = (node: MarkdownNode): MarkdownNode[] => {
             if (node.children !== undefined && node.type !== 'link' && node.type !== 'linkReference') {
@@ -86,13 +90,13 @@ export function remarkImageChips({ imageCount }: { imageCount: number }) {
             const end = node.position?.end.offset;
             const text = node.value;
 
-            if (node.type !== 'text' || start === undefined || end === undefined || !text?.includes('[Image #')) {
+            if (node.type !== 'text' || start === undefined || end === undefined || text === undefined || !LABEL_HINT.test(text)) {
                 return [node];
             }
 
             // Entities and escapes can shorten the text before a label. Match the literal labels
             // in order, leaving the node alone if decoding introduced another one.
-            const labels = /\[Image #\d+\]/g;
+            const labels = /\[(?:Image|File) #\d+\]/g;
             const written = [...source.slice(start, end).matchAll(labels)];
             const shown = [...text.matchAll(labels)];
 
@@ -105,9 +109,9 @@ export function remarkImageChips({ imageCount }: { imageCount: number }) {
 
             for (const [index, match] of shown.entries()) {
                 const original = written[index]!;
-                const n = ranges.get(start + original.index);
+                const range = ranges.get(start + original.index);
 
-                if (n === undefined || original[0] !== match[0]) {
+                if (range === undefined || original[0] !== match[0]) {
                     continue;
                 }
 
@@ -118,7 +122,7 @@ export function remarkImageChips({ imageCount }: { imageCount: number }) {
                 parts.push({
                     type: 'text',
                     value: match[0],
-                    data: { hName: CHIP_TAG, hProperties: { dataChip: 'image', dataValue: String(n) } }
+                    data: { hName: CHIP_TAG, hProperties: { dataChip: range.kind, dataValue: String(range.n) } }
                 });
                 cursor = match.index + match[0].length;
             }
