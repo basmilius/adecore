@@ -1,4 +1,4 @@
-import type { AgentKind } from '@adecore/agent-contracts';
+import { imageToken, type AgentKind, type ChatAttachmentUpload } from '@adecore/agent-contracts';
 import { syntaxTree } from '@codemirror/language';
 import { Facet, StateField, type EditorState, type Extension, type Range } from '@codemirror/state';
 import { Decoration, EditorView, WidgetType, type DecorationSet } from '@codemirror/view';
@@ -9,11 +9,14 @@ import { CliMark } from '../../../agents/AgentModelLabel';
 import type { HostSkill, ReferenceIconProps } from '../../../host/host';
 import type { ReferableKind, ReferenceStep } from '../../../host/references';
 import { chipRanges, namedChipParts, withNamedChips, type ReferenceToken } from '../../mentions';
+import { useUploadThumbnail } from '../../thumbnails';
 import { CHIP_IN_EDITOR, MENTION_TONE, REFERENCE_TONE, SKILL_TONE, TOKEN_ICON_IN_EDITOR } from '../chips';
+import { ImageChip } from '../ImageChip';
 import type { NamedChipLook, NamedChipLookup } from '../named-chip-look';
 import { referenceGlyph } from '../reference-icons';
 import { ReferenceTrail } from '../ReferenceTrail';
 import { codeRanges } from './editor';
+import { imagesOf, pillsOf } from './image-field';
 
 interface ChipChoices {
     mentions: string[];
@@ -26,6 +29,8 @@ interface ChipChoices {
     named?: NamedChipLookup | null;
     /* The host's own skills, whose chips show their title under the host's mark. */
     hostSkills?: readonly HostSkill[];
+    /* The picture whose pills are lit, by its key, and where a pill says the pointer is on it or left it. */
+    images?: { lit: string | null; onLit(key: string | null): void };
 }
 
 const NO_CHOICES: ChipChoices = { mentions: [], skills: [] };
@@ -178,6 +183,99 @@ class HostSkillWidget extends WidgetType {
     }
 }
 
+/* The pill of a picture with the thumbnail of its upload, which is made once and then found again. */
+function DraftImageChip({ upload, n, lit }: { upload: ChatAttachmentUpload; n: number; lit: boolean }) {
+    const url = useUploadThumbnail(upload);
+
+    return createElement(ImageChip, { n, url, name: upload.name, place: 'editor', lit });
+}
+
+/*
+ * A picture named in the sentence, in place of the placeholder its range covers: its thumbnail and
+ * "image N". One atom, so the caret steps over it and a delete takes it whole. Typing never builds it
+ * anew: the same picture under the same number is the same widget, and another number or a change of
+ * light only draws its contents again.
+ */
+class ImageChipWidget extends WidgetType {
+    readonly key: string;
+    readonly n: number;
+    readonly upload: ChatAttachmentUpload;
+    readonly lit: boolean;
+
+    constructor(key: string, n: number, upload: ChatAttachmentUpload, lit: boolean) {
+        super();
+        this.key = key;
+        this.n = n;
+        this.upload = upload;
+        this.lit = lit;
+    }
+
+    override eq(other: ImageChipWidget): boolean {
+        return other.key === this.key && other.n === this.n && other.upload === this.upload && other.lit === this.lit;
+    }
+
+    private draw(root: Root): void {
+        root.render(createElement(DraftImageChip, { upload: this.upload, n: this.n, lit: this.lit }));
+    }
+
+    toDOM(view: EditorView): HTMLElement {
+        const holder = document.createElement('span');
+        const root = createRoot(holder);
+
+        holder.dataset.imageKey = this.key;
+        // The pointer on a pill lights its thumbnail in the strip and the other pills of its picture.
+        holder.addEventListener('mouseenter', () => view.state.facet(choices).images?.onLit(holder.dataset.imageKey ?? null));
+        holder.addEventListener('mouseleave', () => view.state.facet(choices).images?.onLit(null));
+        this.draw(root);
+        roots.set(holder, root);
+
+        return holder;
+    }
+
+    override updateDOM(dom: HTMLElement): boolean {
+        const root = roots.get(dom);
+
+        if (root === undefined) {
+            return false;
+        }
+
+        dom.dataset.imageKey = this.key;
+        this.draw(root);
+
+        return true;
+    }
+
+    override destroy(dom: HTMLElement): void {
+        const root = roots.get(dom);
+        roots.delete(dom);
+        queueMicrotask(() => root?.unmount());
+    }
+}
+
+/*
+ * A picture named in code or a quote, where the label stays text once the message is sent. It reads
+ * here as it will there, under the number it has now, and is still one atom that keeps its picture.
+ */
+class ImageLabelWidget extends WidgetType {
+    readonly n: number;
+
+    constructor(n: number) {
+        super();
+        this.n = n;
+    }
+
+    override eq(other: ImageLabelWidget): boolean {
+        return other.n === this.n;
+    }
+
+    toDOM(): HTMLElement {
+        const label = document.createElement('span');
+        label.textContent = imageToken(this.n);
+
+        return label;
+    }
+}
+
 interface ChipMarks {
     marks: DecorationSet;
     /* The named chips, which the caret and a delete take whole. */
@@ -192,9 +290,20 @@ function chipMarks(state: EditorState): ChipMarks {
     const atoms: Range<Decoration>[] = [];
     const text = state.doc.toString();
     const code = codeRanges(state);
+    const lit = state.facet(choices).images?.lit ?? null;
+    // No token reaches into a pill: the placeholder under it is the picture's, whatever a name happens to spell.
+    const taken = [...code, ...imagesOf(state).refs];
+
+    for (const pill of pillsOf(state)) {
+        const widget = pill.pill ? new ImageChipWidget(pill.key, pill.n, pill.upload, pill.key === lit) : new ImageLabelWidget(pill.n);
+        const atom = Decoration.replace({ widget }).range(pill.from, pill.to);
+
+        marks.push(atom);
+        atoms.push(atom);
+    }
 
     // `@a.ts` in backticks is code, not a mention.
-    for (const range of withNamedChips(text, chipRanges(text, mentions, skills, code, references), code)) {
+    for (const range of withNamedChips(text, chipRanges(text, mentions, skills, taken, references), taken)) {
         if (range.kind === 'model' || range.kind === 'account') {
             // A named range always holds a `<cli>/`, since the pattern that found it requires one.
             const { cli, id, account } = namedChipParts(range.value)!;
@@ -241,13 +350,16 @@ const chipField = StateField.define<ChipMarks>({
     create: chipMarks,
     // The parser finishes a long text after the edit that asked for it, and a code span it finds then unmakes a chip.
     update: (marks, tr) =>
-        tr.docChanged || tr.startState.facet(choices) !== tr.state.facet(choices) || syntaxTree(tr.startState) !== syntaxTree(tr.state)
+        tr.docChanged ||
+        tr.startState.facet(choices) !== tr.state.facet(choices) ||
+        syntaxTree(tr.startState) !== syntaxTree(tr.state) ||
+        imagesOf(tr.startState) !== imagesOf(tr.state)
             ? chipMarks(tr.state)
             : marks,
     provide: (field) => [EditorView.decorations.from(field, (value) => value.marks), EditorView.atomicRanges.of((view) => view.state.field(field).atoms)]
 });
 
-/* Draws the chosen `@path`, `$name` and `#name` tokens as chips; a new `ChipChoices` object is what redraws them. */
+/* Draws the chosen `@path`, `$name` and `#name` tokens and the named pictures as chips; a new `ChipChoices` object is what redraws them. */
 export function chipDecorations(value: ChipChoices): Extension {
     return [choices.of(value), chipField];
 }

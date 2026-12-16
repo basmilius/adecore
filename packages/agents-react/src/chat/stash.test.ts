@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { EMPTY_DRAFT } from './drafts.ts';
+import { uploadKey } from './image-refs.ts';
 import { STASH_CHATS_LIMIT, STASH_LIMIT, parseStash, restorableChats, stashedFrom, withStashed, type StashedPrompt } from './stash.ts';
 
 function prompt(id: string): StashedPrompt {
@@ -125,4 +126,20 @@ describe('restorableChats', () => {
         expect(chats).toEqual(ids.slice(0, STASH_CHATS_LIMIT));
         expect(dropped).toBe(0);
     });
+});
+
+test('a draft with pills goes on the shelf as the labels a person can read, its files in the order they count', () => {
+    const a = { name: 'a.png', mime: 'image/png', data: 'AAAA' };
+    const b = { name: 'b.png', mime: 'image/png', data: 'AAAA' };
+
+    const stashed = stashedFrom(
+        { ...EMPTY_DRAFT, text: 'see [image]', attachments: [a, b], imageRefs: [{ from: 4, to: 11, key: uploadKey(b) }], quote: 'One.' },
+        'id-1',
+        5,
+        'chat-a'
+    )!;
+
+    expect(stashed.text).toBe('> One.\n\nsee [Image #1]');
+    expect(stashed.attachments.map((file) => file.name)).toEqual(['b.png', 'a.png']);
+    expect(JSON.stringify(stashed)).not.toContain(uploadKey(b));
 });

@@ -181,6 +181,26 @@ function findQuery(text: string, caret: number, sigil: string): MentionQuery | n
     return { start: at, query };
 }
 
+/*
+ * The text with every range blanked, at the same length. A picker reads this, so no query reaches over
+ * a pill: what stands under one is the picture's, and a sigil before it has nothing to do with it.
+ */
+export function withoutRanges(text: string, ranges: readonly TextRange[]): string {
+    let out = '';
+    let cursor = 0;
+
+    for (const range of [...ranges].sort((a, b) => a.from - b.from)) {
+        if (range.from < cursor || range.to > text.length) {
+            continue;
+        }
+
+        out += text.slice(cursor, range.from) + ' '.repeat(range.to - range.from);
+        cursor = range.to;
+    }
+
+    return ranges.length === 0 ? text : out + text.slice(cursor);
+}
+
 /* The query, unless its sigil opens a token that is already a chip, which the picker has nothing to add to. */
 export function queryOutsideChips(query: MentionQuery | null, chips: readonly ChipRange[]): MentionQuery | null {
     return query !== null && chips.some((chip) => chip.from === query.start) ? null : query;

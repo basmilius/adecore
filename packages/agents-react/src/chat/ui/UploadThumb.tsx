@@ -1,15 +1,23 @@
 import type { ChatAttachmentUpload } from '@adecore/agent-contracts';
+import clsx from 'clsx';
 import { useUploadThumbnail } from '../thumbnails';
 
-const BOX = 'h-14 w-14 rounded-lg border border-border';
+const BOX = 'h-14 w-14 rounded-lg border';
+
+interface UploadThumbProps {
+    upload: ChatAttachmentUpload;
+    /* Drawn with the accent around it, for a picture whose pill in the text is under the pointer or the focus. */
+    lit?: boolean;
+}
 
 /* An image the composer holds, drawn from its thumbnail; an empty box of the same size stands in while that is made. */
-export function UploadThumb({ upload }: { upload: ChatAttachmentUpload }) {
+export function UploadThumb({ upload, lit = false }: UploadThumbProps) {
     const url = useUploadThumbnail(upload);
+    const edge = lit ? 'border-accent shadow-[0_0_0_1px_var(--accent)]' : 'border-border';
 
     if (url === null) {
-        return <span role="img" aria-label={upload.name} className={`block bg-surface-sunken ${BOX}`} />;
+        return <span role="img" aria-label={upload.name} data-lit={lit ? '' : undefined} className={clsx('block bg-surface-sunken', BOX, edge)} />;
     }
 
-    return <img src={url} alt={upload.name} className={`object-cover ${BOX}`} />;
+    return <img src={url} alt={upload.name} data-lit={lit ? '' : undefined} className={clsx('object-cover', BOX, edge)} />;
 }

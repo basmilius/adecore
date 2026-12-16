@@ -1,5 +1,5 @@
-import type { AgentKind, ModelSelection } from '@adecore/agent-contracts';
-import { Icon, PromptDialog, Surface, Tooltip } from '@adecore/ui';
+import type { AgentKind, ChatQueuedMessage, ModelSelection } from '@adecore/agent-contracts';
+import { Button, Icon, Kbd, PromptDialog, Surface, Tooltip } from '@adecore/ui';
 import { formatNumber } from '@adecore/ui/format';
 import clsx from 'clsx';
 import { ChevronDown } from 'lucide-react';
@@ -11,11 +11,12 @@ import { useChatHost } from '../../host/host';
 import { useHostComposerStatus, useHostExtraPrompts, useHostSendDelivery } from '../../host/host-hooks';
 import { useChatScope } from '../../scope';
 import { useProviders } from '../../state/providers';
-import { isEmptyDraft } from '../drafts';
+import { isEmptyDraft, outgoingText } from '../drafts';
 import { PROMPT_MAX_CHARS, promptGuard } from '../guards';
+import { draftFiles, type DraftImages, type ImageRef } from '../image-refs';
 import { canSteer } from '../logic/steer';
+import { withoutRanges } from '../mentions';
 import { useChatPreferences } from '../preferences';
-import { withQuote } from '../quote';
 import { dismissResumeCompaction } from '../resume-compaction-dismissals';
 import { sendShortcut } from '../send-key';
 import { scrollTimelineToEnd, subscribeTimelineEnd, timelineAtEnd } from '../timeline-scroll';
@@ -25,6 +26,7 @@ import { ComposerControls } from './composer/ComposerControls';
 import { ComposerMenu } from './composer/ComposerMenu';
 import { ComposerStatusLine } from './composer/ComposerStatusLine';
 import { DraftAttachments, DraftQuote } from './composer/DraftParts';
+import { imagesOf, type ImagesChange } from './composer/image-field';
 import { composerKeyHandler } from './composer/key-handler';
 import { useHintedPlaceholder } from './composer/placeholder';
 import { QueuedMessages } from './composer/QueuedMessages';
@@ -37,7 +39,7 @@ import { useComposerSubmit } from './composer/use-composer-submit';
 import { useContinuableTurn } from './composer/use-continuable-turn';
 import { LEAVE_DROPS_TO_THE_CARD, useDraftFiles } from './composer/use-draft-files';
 import { useEffortStepper } from './composer/use-effort-stepper';
-import { useNotice } from './composer/use-notice';
+import { heldMessageNotice, imagesChangeNotice, UNDO_SHORTCUT, useNotice } from './composer/use-notice';
 import { usePendingRequests } from './composer/use-pending-requests';
 import { usePromptHistory } from './composer/use-prompt-history';
 import { usePromptHold } from './composer/use-prompt-hold';
@@ -72,6 +74,8 @@ interface ComposerProps {
     onRetarget(provider: AgentKind, selection: ModelSelection): Promise<void>;
 }
 
+const NO_IMAGE_REFS: readonly ImageRef[] = [];
+
 function sendLabelKey(busy: boolean, steerable: boolean, delivery: 'queue' | 'steer'): string {
     if (!busy) {
         return 'composer.send';
@@ -84,7 +88,7 @@ function sendLabelKey(busy: boolean, steerable: boolean, delivery: 'queue' | 'st
     return delivery === 'steer' ? 'composer.steerButton' : 'composer.queueWithSteerButton';
 }
 
-export function Composer({
+function ChatComposer({
     chatId,
     info,
     focused,
@@ -109,6 +113,8 @@ export function Composer({
     const busy = info.activeTurnId !== null;
     const inputRef = useRef<ComposerInputHandle>(null);
     const [dictationToolbar, setDictationToolbar] = useState<HTMLDivElement | null>(null);
+    // The picture under the pointer or the focus, by its key: its thumbnail and its pills light up together.
+    const [lit, setLit] = useState<string | null>(null);
     const hold = usePromptHold();
     const box = useComposerDraft(chatId, inputRef);
     const { draft } = box;
@@ -139,54 +145,13 @@ export function Composer({
         setNotice: notice.setNotice
     });
 
-    const guard = promptGuard(withQuote(draft.quote, draft.text));
+    // Counted as it leaves: trimmed, and with each pill as the label it is sent as.
+    const guard = promptGuard(outgoingText(draft));
     const continuable = useContinuableTurn(chatId, info);
     // The stopped turn something went out for, since the chat takes a moment to answer and Continue must not stand there meanwhile.
     const [sentFor, setSentFor] = useState<string | null>(null);
     const extraPrompts = useHostExtraPrompts(scope.id, chatId);
     const statusItems = useHostComposerStatus(scope.id, chatId);
-
-    const { submit, continueTurn, restoreStashed, toggleStash } = useComposerSubmit({
-        chatId,
-        writable,
-        guard,
-        steerable,
-        sendDelivery,
-        draft: box,
-        menus,
-        controls,
-        history,
-        hold,
-        inputRef,
-        setNotice: notice.setNotice,
-        onSend: (text, extras) => {
-            // Saving an edit writes the queued message anew where it stands, and sends nothing.
-            if (queueEdit !== null && queueEdit.editingId !== null) {
-                void queueEdit.save(text, extras);
-
-                return;
-            }
-
-            setSentFor(continuable);
-            const sent = onSend(text, extras);
-
-            // A send the host did not take leaves Continue where it was; the original promise still reaches its caller.
-            void Promise.resolve(sent).then(
-                (taken) => {
-                    if (taken === false) {
-                        setSentFor(null);
-                    }
-                },
-                (error: unknown) => {
-                    setSentFor(null);
-
-                    throw error;
-                }
-            );
-
-            return sent;
-        }
-    });
 
     const { takingBack, takeBack } = useTakeBack({
         chatId,
@@ -207,7 +172,65 @@ export function Composer({
         }
     });
 
+    const { submit, continueTurn, restoreStashed, toggleStash, cancelWaiting } = useComposerSubmit({
+        chatId,
+        writable,
+        guard,
+        steerable,
+        sendDelivery,
+        draft: box,
+        menus,
+        controls,
+        history,
+        hold,
+        inputRef,
+        setNotice: notice.setNotice,
+        reading: files.reading,
+        started: files.started,
+        lost: files.lost,
+        cannotSave: queueEdit !== null && queueEdit.editingId !== null && !queueEdit.savable,
+        onSend: (text, extras) => {
+            // Saving an edit writes the queued message anew where it stands, and sends nothing.
+            if (queueEdit !== null && queueEdit.editingId !== null) {
+                void queueEdit.save(text, extras);
+
+                return;
+            }
+
+            setSentFor(continuable);
+            const sent = onSend(text, extras);
+
+            // A send the host did not take leaves Continue where it was; the original promise still reaches its caller.
+            void Promise.resolve(sent).then(
+                (taken) => {
+                    if (taken === false) {
+                        setSentFor(null);
+                    }
+                },
+                // The caller has the promise itself and answers its failure; this branch of it only puts Continue back.
+                () => setSentFor(null)
+            );
+
+            return sent;
+        }
+    });
+
     const editingId = queueEdit?.editingId ?? null;
+
+    /* Edit on a queued message changes it where it stands when the machine can, and takes it back into the draft when not. */
+    const editQueued = (message: ChatQueuedMessage): void => {
+        if (queueEdit === null) {
+            void takeBack(message);
+        } else if (queueEdit.savable) {
+            void queueEdit.start(message);
+        } else {
+            // One is open that cannot be saved now. Neither way of editing another would leave it as it is.
+            notice.setNotice(t('attachments.image.composer.queuedNotSavable'));
+        }
+    };
+    // The oldest message that came back and waits beside the box, whole, until a person puts it back.
+    const waitingBeside = box.held[0];
+    const heldLine = waitingBeside === undefined ? null : heldMessageNotice(waitingBeside, editingId !== null, t);
 
     const pending = usePendingRequests(chatId);
     const compactionOffer = useCompactionOffer(chatId, info, capabilities?.compaction);
@@ -230,7 +253,8 @@ export function Composer({
             references: menus.referenceChips,
             referenceIcon: host.ReferenceIcon,
             named: menus.namedLook,
-            hostSkills: menus.hostSkills
+            hostSkills: menus.hostSkills,
+            images: { lit, onLit: setLit }
         }),
         LEAVE_DROPS_TO_THE_CARD
     ];
@@ -242,6 +266,41 @@ export function Composer({
         () => true
     );
 
+    /* The editor reports its files and pills; a step that took some out says so, with the way back. */
+    const onImagesChange = (images: DraftImages, change: ImagesChange): void => {
+        box.setImages(images);
+
+        // Anything but the files this very send waits for landing is another message than the one asked to be sent.
+        if (!files.landing.current && change.by !== 'outside') {
+            cancelWaiting();
+        }
+        const said = change.by === 'edit' || change.by === 'file' ? imagesChangeNotice(change, t) : null;
+
+        if (said === null) {
+            // An undo, a redo or another draft: what a notice offered to take back is no longer what it was.
+            notice.dismissAction();
+
+            return;
+        }
+
+        notice.setNotice(
+            said.text,
+            'info',
+            said.undoable
+                ? {
+                      label: t('attachments.image.undo'),
+                      kbd: UNDO_SHORTCUT,
+                      // The same undo the key runs, so the button and the key are one step in one history.
+                      run: () => {
+                          inputRef.current?.undo();
+                          inputRef.current?.focus();
+                      }
+                  }
+                : undefined
+        );
+    };
+
+    const strip = draftFiles(draft.text, draft.imageRefs ?? NO_IMAGE_REFS, draft.attachments);
     const queue = info.queue ?? [];
     const heldTask = info.queueHeld?.task;
     const held = info.queueHeld === undefined ? undefined : { task: (info.background ?? []).find((task) => task.id === heldTask) ?? null };
@@ -264,7 +323,8 @@ export function Composer({
         suggestion,
         toggleStash,
         submit,
-        cancelEdit: () => queueEdit?.cancel() ?? false
+        cancelEdit: () => queueEdit?.cancel() ?? false,
+        cancelImport: files.cancelImport
     });
 
     const pointSurface = (event: PointerEvent<HTMLDivElement>) => {
@@ -340,7 +400,7 @@ export function Composer({
                                 held={held}
                                 takingBack={takingBack !== null || queueEdit?.starting === true}
                                 editingId={editingId}
-                                onEdit={(message) => void (queueEdit === null ? takeBack(message) : queueEdit.start(message))}
+                                onEdit={editQueued}
                             />
                         )}
                         {draft.quote !== '' && (
@@ -352,12 +412,16 @@ export function Composer({
                                 onSourceGone={() => notice.setNotice(t('rows.user.quoteGone'), 'info')}
                             />
                         )}
-                        {draft.attachments.length > 0 && <DraftAttachments attachments={draft.attachments} onRemove={box.removeAttachment} />}
+                        {strip.length > 0 && (
+                            <DraftAttachments files={strip} lit={lit} onLit={setLit} onRemove={box.removeAttachment} onName={files.nameImage} />
+                        )}
                         <ComposerInput
                             ref={inputRef}
                             dictationToolbar={dictationToolbar}
                             className="composer-input select-text text-sm leading-normal text-text"
                             value={draft.text}
+                            images={{ attachments: draft.attachments, refs: draft.imageRefs ?? NO_IMAGE_REFS }}
+                            draftId={box.generation}
                             placeholder={placeholder}
                             disabled={!writable}
                             tabbable={focused}
@@ -365,12 +429,20 @@ export function Composer({
                             aria={menus.inputAria}
                             onChange={(value, selection, state) => {
                                 hold.noteInput();
-                                box.setText(value);
+                                // The next edit closes an offer to undo the one before it.
+                                notice.dismissAction();
+
+                                if (!files.landing.current) {
+                                    cancelWaiting();
+                                }
+
+                                box.edited(value);
                                 menus.setMenuIndex(0);
-                                menus.trackTriggers(value, selection, state);
+                                menus.trackTriggers(withoutRanges(value, imagesOf(state).refs), selection, state);
                                 history.edited(value);
                             }}
-                            onSelectionChange={menus.trackTriggers}
+                            onImagesChange={onImagesChange}
+                            onSelectionChange={(value, selection, state) => menus.trackTriggers(withoutRanges(value, imagesOf(state).refs), selection, state)}
                             onBlur={() => {
                                 menus.close();
                                 hold.release('blur');
@@ -380,12 +452,31 @@ export function Composer({
                             onPaste={files.onPaste}
                             onCopy={files.onCopy}
                         />
+                        {waitingBeside && heldLine && (
+                            <div className="flex items-center gap-2 px-5 pb-1 text-xs text-status-error @max-md/composer:px-3.5" role="alert">
+                                <span className="min-w-0">{heldLine.text}</span>
+                                {heldLine.restorable && (
+                                    <Button size="xs" onClick={() => box.putBack(waitingBeside)}>
+                                        {t('attachments.image.composer.restore')}
+                                    </Button>
+                                )}
+                            </div>
+                        )}
                         {notice.notice && (
                             <div
-                                className={clsx('px-5 pb-1 text-xs @max-md/composer:px-3.5', notice.tone === 'error' ? 'text-status-error' : 'text-text-muted')}
+                                className={clsx(
+                                    'flex items-center gap-2 px-5 pb-1 text-xs @max-md/composer:px-3.5',
+                                    notice.tone === 'error' ? 'text-status-error' : 'text-text-muted'
+                                )}
                                 role={notice.tone === 'error' ? 'alert' : 'status'}
                             >
-                                {notice.notice}
+                                <span className="min-w-0">{notice.notice}</span>
+                                {notice.action && (
+                                    <Button size="xs" onClick={notice.action.run}>
+                                        {notice.action.label}
+                                        {notice.action.kbd && <Kbd shortcut={notice.action.kbd} variant="inline" />}
+                                    </Button>
+                                )}
                             </div>
                         )}
                         {guard.visible && (
@@ -453,4 +544,15 @@ export function Composer({
             />
         </div>
     );
+}
+
+/*
+ * The composer of one chat. Everything it holds belongs to that chat: the draft, the files still being
+ * read into it, a send that waits for them and the undo history. So another chat is another composer,
+ * whether or not whoever draws it remembers to give it a key.
+ */
+export function Composer(props: ComposerProps) {
+    const scope = useChatScope();
+
+    return <ChatComposer key={scope.keyOf(props.chatId)} {...props} />;
 }

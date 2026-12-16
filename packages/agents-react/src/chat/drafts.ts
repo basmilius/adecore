@@ -2,6 +2,8 @@ import type { ChatAttachmentUpload } from '@adecore/agent-contracts';
 import { persistedJson } from '../persisted-json';
 import { chatStorageKey, chatStorageLegacyKeys, createChatStore } from '../storage';
 import { checkAttachmentLimits, uploadBytes } from './attachments';
+import { restoredImageRefs, shiftImageRefs, storedImageRefs, toWire, validImageRefs, type ImageRef, type StoredImageRef } from './image-refs';
+import { withQuote } from './quote';
 
 const storageKey = (): string => chatStorageKey('drafts');
 
@@ -20,6 +22,12 @@ export interface ChatDraft {
     references: string[];
     /* The name each pick was spelled with in the text, by id, so a chip outlives a rename; a pick without one takes the name it has now. */
     referenceNames?: Record<string, string>;
+    /*
+     * Where the text names an attached picture: ranges over `IMAGE_PLACEHOLDER`, each with the key of its
+     * upload (`uploadKey`). They belong to this text and these uploads, so whatever writes another text
+     * leaves them out; none means every picture is loose. They never leave the composer (`toWire`).
+     */
+    imageRefs?: ImageRef[];
 }
 
 export const EMPTY_DRAFT: ChatDraft = { text: '', mentions: [], skills: [], chats: [], attachments: [], quote: '', quoteSource: null, references: [] };
@@ -35,6 +43,8 @@ type DraftRecord = {
     quoteSource?: string;
     references?: string[];
     referenceNames?: Record<string, string>;
+    // Only beside the files they point into; a record without files holds the wire's labels in its text.
+    imageRefs?: StoredImageRef[];
 };
 
 const storage = persistedJson<Record<string, DraftRecord>>(
@@ -71,19 +81,25 @@ function trackDraft(chatId: string, held: boolean): void {
 export function readDraft(chatId: string): ChatDraft {
     const record = storage.read()[chatId];
 
-    return record
-        ? {
-              text: record.text,
-              mentions: record.mentions ?? [],
-              skills: record.skills ?? [],
-              chats: record.chats ?? [],
-              attachments: record.attachments ?? [],
-              quote: record.quote ?? '',
-              quoteSource: record.quoteSource ?? null,
-              references: record.references ?? [],
-              ...(record.referenceNames === undefined ? {} : { referenceNames: record.referenceNames })
-          }
-        : EMPTY_DRAFT;
+    if (!record) {
+        return EMPTY_DRAFT;
+    }
+
+    const attachments = record.attachments ?? [];
+    const imageRefs = restoredImageRefs(record.text, record.imageRefs, attachments);
+
+    return {
+        text: record.text,
+        mentions: record.mentions ?? [],
+        skills: record.skills ?? [],
+        chats: record.chats ?? [],
+        attachments,
+        quote: record.quote ?? '',
+        quoteSource: record.quoteSource ?? null,
+        references: record.references ?? [],
+        ...(record.referenceNames === undefined ? {} : { referenceNames: record.referenceNames }),
+        ...(imageRefs.length === 0 ? {} : { imageRefs })
+    };
 }
 
 export function writeDraft(chatId: string, draft: ChatDraft): void {
@@ -109,12 +125,16 @@ export function writeDraft(chatId: string, draft: ChatDraft): void {
 }
 
 function recordOf(draft: ChatDraft, withFiles: boolean): DraftRecord {
+    const imageRefs = withFiles ? storedImageRefs(draft) : [];
+
     return {
-        text: draft.text,
+        // Without its files a pill has nothing to point at, so the text keeps the label a person can read.
+        text: withFiles ? draft.text : toWire(draft).text,
         mentions: draft.mentions,
         skills: draft.skills,
         chats: draft.chats,
         ...(withFiles ? { attachments: draft.attachments } : {}),
+        ...(imageRefs.length === 0 ? {} : { imageRefs }),
         quote: draft.quote,
         ...(draft.quoteSource === null ? {} : { quoteSource: draft.quoteSource }),
         references: draft.references,
@@ -135,35 +155,111 @@ function union(first: readonly string[], second: readonly string[]): string[] {
     return [...first, ...second.filter((entry) => !first.includes(entry))];
 }
 
+/* The room in a draft that is spoken for by files still being read into it: they are not in it yet, and nothing else may take their place. */
+export interface ReservedRoom {
+    count: number;
+    bytes: number;
+}
+
+const NO_ROOM_RESERVED: ReservedRoom = { count: 0, bytes: 0 };
+
 /*
- * A queued message taken back to edit goes above what was typed since. Its files join the draft's as
- * far as the limits let them, and the rest come back rejected, the way a dropped file would. A quote
- * it was sent with is part of its text; the draft keeps the one it holds.
+ * A queued message taken back to edit goes above what was typed since, with its files beside the
+ * draft's. A quote it was sent with is part of its text; the draft keeps the one it holds. Both sides
+ * keep the pictures their text names: the ranges of what was typed move down with it, and since a
+ * number is only the place of a first mention, two messages that each name an "image 1" read 1 and 2
+ * once joined.
+ *
+ * All of it or none: when a file does not fit within the limits, the draft comes back as it was with
+ * the files that stood in the way. Half a message would lose those files and leave a placeholder in
+ * the text that names nothing, so whoever asked keeps the whole message until it fits.
  */
 export function takeBackIntoDraft(
     current: ChatDraft,
-    taken: Omit<ChatDraft, 'quote' | 'quoteSource'>
+    taken: Omit<ChatDraft, 'quote' | 'quoteSource'>,
+    reserved: ReservedRoom = NO_ROOM_RESERVED
 ): { draft: ChatDraft; rejected: Array<{ name: string; reason: string }> } {
     const checked = checkAttachmentLimits(
-        current.attachments.length,
+        current.attachments.length + reserved.count,
         taken.attachments.map((upload) => ({ name: upload.name, mime: upload.mime, bytes: uploadBytes(upload), upload })),
-        current.attachments.reduce((bytes, upload) => bytes + uploadBytes(upload), 0)
+        current.attachments.reduce((bytes, upload) => bytes + uploadBytes(upload), 0) + reserved.bytes
+    );
+
+    if (checked.rejected.length > 0) {
+        return { draft: current, rejected: checked.rejected };
+    }
+
+    const alone = current.text.trim() === '';
+    const text = alone ? taken.text : joinDraftText(taken.text, current.text);
+    const attachments = [...taken.attachments, ...current.attachments];
+    const names = { ...taken.referenceNames, ...current.referenceNames };
+
+    const imageRefs = validImageRefs(
+        text,
+        [...(taken.imageRefs ?? []), ...(alone ? [] : shiftImageRefs(current.imageRefs ?? [], text.length - current.text.length))],
+        attachments
     );
 
     return {
         draft: {
-            text: current.text.trim() === '' ? taken.text : joinDraftText(taken.text, current.text),
+            text,
             mentions: union(taken.mentions, current.mentions),
             skills: union(taken.skills, current.skills),
             chats: union(taken.chats, current.chats),
-            attachments: [...checked.accepted.map((entry) => entry.upload), ...current.attachments],
+            attachments,
             quote: current.quote,
             quoteSource: current.quoteSource,
             references: union(taken.references, current.references),
-            ...namesOf(current)
+            ...(Object.keys(names).length === 0 ? {} : { referenceNames: names }),
+            ...(imageRefs.length === 0 ? {} : { imageRefs })
         },
-        rejected: checked.rejected
+        rejected: []
     };
+}
+
+/*
+ * The text of a draft as it leaves: pills as the wire's labels, trimmed, under its quote. The one text
+ * both the length limit counts and the send hands over, so the two never disagree.
+ */
+export function outgoingText(draft: ChatDraft): string {
+    return withQuote(draft.quote, toWire(draft).text.trim());
+}
+
+/*
+ * A message that comes back to the box (one the host did not take, or one taken out of the queue)
+ * goes back as the draft it was, pills and files included, above what was typed since. Its quote is
+ * the draft's quote again, unless another one was picked meanwhile: then it stays with its text as
+ * the blockquote it was sent as. When its files do not fit beside the ones added since, nothing is
+ * joined and they come back rejected: the caller keeps the whole message apart rather than lose them.
+ */
+export function giveBackUnsent(
+    current: ChatDraft,
+    unsent: ChatDraft,
+    reserved: ReservedRoom = NO_ROOM_RESERVED
+): { draft: ChatDraft; rejected: Array<{ name: string; reason: string }> } {
+    const ownQuote = current.quote === '';
+    const text = ownQuote ? unsent.text : withQuote(unsent.quote, unsent.text);
+
+    const merged = takeBackIntoDraft(
+        current,
+        {
+            ...unsent,
+            text,
+            ...(unsent.imageRefs === undefined ? {} : { imageRefs: shiftImageRefs(unsent.imageRefs, text.length - unsent.text.length) })
+        },
+        reserved
+    );
+
+    if (merged.rejected.length > 0) {
+        return merged;
+    }
+
+    // Into an empty box it is the draft it was, with nothing to join.
+    if (isEmptyDraft(current)) {
+        return { draft: unsent, rejected: [] };
+    }
+
+    return ownQuote ? { draft: { ...merged.draft, quote: unsent.quote, quoteSource: unsent.quoteSource }, rejected: merged.rejected } : merged;
 }
 
 type DraftTaker = (text: string) => void;
@@ -195,5 +291,6 @@ export function offerDraft(chatId: string, text: string): void {
     }
 
     const current = readDraft(chatId);
+    // Appended, so the ranges of what was there still stand; a label in the offered text names nothing here.
     writeDraft(chatId, { ...current, text: joinDraftText(current.text, text) });
 }

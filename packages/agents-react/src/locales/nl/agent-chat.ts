@@ -26,7 +26,27 @@ export default {
             removed: 'Afbeelding {{n}} weggehaald',
             removedNamed_one: 'Afbeelding {{n}} en de plek in de tekst weggehaald',
             removedNamed_other: 'Afbeelding {{n}} en de {{count}} plekken in de tekst weggehaald',
-            undo: 'Ongedaan maken'
+            undo: 'Ongedaan maken',
+            composer: {
+                removedMany: '{{count}} afbeeldingen weggehaald',
+                removedFile: '{{name}} weggehaald',
+                stillNamed_one: 'Afbeelding {{n}} staat nog één keer in de tekst',
+                stillNamed_other: 'Afbeelding {{n}} staat nog {{count}} keer in de tekst',
+                notSent: 'Niet verstuurd. Je bericht staat weer in het invoerveld.',
+                notSentHeld: 'Niet verstuurd. De bestanden passen niet meer naast wat je sindsdien toevoegde.',
+                restore: 'Terugzetten',
+                restoreDoesNotFit_one: 'Haal eerst 1 bestand weg om het bericht terug te zetten',
+                restoreDoesNotFit_other: 'Haal eerst {{count}} bestanden weg om het bericht terug te zetten',
+                heldDoesNotFit: 'Dit bericht wacht hier: de bestanden passen niet naast die in het invoerveld.',
+                notSentWaits: 'Niet verstuurd. Je bericht wacht hier tot je het terugzet.',
+                heldWaits: 'Dit bericht wacht hier tot je het terugzet.',
+                heldWhileEditing: 'Een bericht wacht hier tot je klaar bent met het bericht uit de wachtrij.',
+                queuedNotSavable: 'Een bericht uit de wachtrij kan nu niet worden opgeslagen. Je wijziging blijft hier staan.',
+                placeGone_one: 'De afbeelding is niet toegevoegd: de plek in de tekst is weg',
+                placeGone_other: '{{count}} afbeeldingen zijn niet toegevoegd: de plek in de tekst is weg',
+                draftGone_one: 'Een bestand dat nog werd gelezen is niet toegevoegd: het invoerveld bevat nu een ander bericht',
+                draftGone_other: '{{count}} bestanden die nog werden gelezen zijn niet toegevoegd: het invoerveld bevat nu een ander bericht'
+            }
         }
     },
     references: {

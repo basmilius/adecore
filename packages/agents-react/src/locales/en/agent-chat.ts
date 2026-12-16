@@ -26,7 +26,27 @@ export default {
             removed: 'Removed image {{n}}',
             removedNamed_one: 'Removed image {{n}} and its place in the text',
             removedNamed_other: 'Removed image {{n}} and its {{count}} places in the text',
-            undo: 'Undo'
+            undo: 'Undo',
+            composer: {
+                removedMany: 'Removed {{count}} images',
+                removedFile: 'Removed {{name}}',
+                stillNamed_one: 'Image {{n}} is still named once in the text',
+                stillNamed_other: 'Image {{n}} is still named {{count}} times in the text',
+                notSent: 'Not sent. Your message is back in the box.',
+                notSentHeld: 'Not sent. Its files do not fit beside the ones added since.',
+                restore: 'Put back',
+                restoreDoesNotFit_one: 'Take 1 file out first to put the message back',
+                restoreDoesNotFit_other: 'Take {{count}} files out first to put the message back',
+                heldDoesNotFit: 'This message waits here: its files do not fit beside the ones in the box.',
+                notSentWaits: 'Not sent. Your message waits here until you put it back.',
+                heldWaits: 'This message waits here until you put it back.',
+                heldWhileEditing: 'A message waits here until you are done with the queued one.',
+                queuedNotSavable: 'A queued message cannot be saved right now. Your change stays here.',
+                placeGone_one: 'The picture was not added: its place in the text is gone',
+                placeGone_other: '{{count}} pictures were not added: their place in the text is gone',
+                draftGone_one: 'A file that was still being read was not added: the box holds another message now',
+                draftGone_other: '{{count}} files that were still being read were not added: the box holds another message now'
+            }
         }
     },
     references: {
