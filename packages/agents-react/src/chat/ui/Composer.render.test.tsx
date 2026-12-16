@@ -3670,6 +3670,67 @@ describe('pictures named in the text', () => {
         });
     });
 
+    describe('a machine that stops changing queued messages while one is open in the box', () => {
+        test('ends the edit as Escape would, and a message that waited for it can be put back', async () => {
+            const sends = heldSends();
+            const { edits, options } = editingInPlace({ id: 'queued', text: 'OTHER', createdAt: 1 });
+            let can = true;
+            const composer = await mount({ ...options, host: { ...options.host, useCanEditQueued: () => can }, onSend: sends.onSend });
+            await composer.type('SECRET');
+            await composer.press('Enter');
+            await composer.type('BEFORE');
+            await composer.click(composer.byLabel('Edit')!);
+            await settle();
+            await act(async () => sends.answers[0]!(false));
+            await settle();
+            expect(composer.text()).toBe('OTHER');
+
+            can = false;
+            await composer.visibility(true);
+            await settle();
+
+            expect(composer.text()).toBe('BEFORE');
+            expect(notices(composer)).toEqual(['Not sent. Your message waits here until you put it back.']);
+
+            await composer.click(button(composer, 'Put back')!);
+            await settle();
+            expect(composer.text()).toBe('SECRET\n\nBEFORE');
+
+            // The box is a draft again: Enter sends it, and nothing is written to the queue.
+            await composer.press('Enter');
+            expect(composer.sent.map((entry) => entry.text)).toEqual(['SECRET', 'SECRET\n\nBEFORE']);
+            expect(edits).toEqual([]);
+        });
+    });
+
+    describe('a machine that stopped changing queued messages while the composer was away', () => {
+        test('leaves the chat its own draft in the box, and the queued message as it stands', async () => {
+            const { edits, options } = editingInPlace({ id: 'queued', text: 'OTHER', createdAt: 1 });
+            let can = true;
+            const composer = await mount({ ...options, host: { ...options.host, useCanEditQueued: () => can } });
+            await composer.type('BEFORE');
+            await composer.click(composer.byLabel('Edit')!);
+            await settle();
+            await composer.caret(composer.text().length);
+            await composer.type(' changed');
+
+            can = false;
+            await composer.remount();
+            await settle();
+
+            expect(composer.text()).toBe('BEFORE');
+            await composer.press('Enter');
+            expect(composer.sent.map((entry) => entry.text)).toEqual(['BEFORE']);
+            expect(edits).toEqual([]);
+
+            // The edit is over for good: a composer that comes after this one does not open it again.
+            can = true;
+            await composer.remount();
+            await settle();
+            expect(composer.text()).toBe('');
+        });
+    });
+
     describe('a stashed prompt put back over a draft that begins with a pill', () => {
         test('names nothing, also when it reads like the placeholder at the same place', async () => {
             const composer = await mount();

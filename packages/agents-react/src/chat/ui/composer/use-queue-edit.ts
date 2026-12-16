@@ -1,5 +1,5 @@
 import type { ChatAttachmentUpload, ChatQueuedMessage } from '@adecore/agent-contracts';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ChatSendExtras } from '../../../chat-client';
 import { useChatHost } from '../../../host/host';
@@ -29,9 +29,17 @@ export function useQueueEdit({ chatId, draft: { editing, openQueued, closeQueued
     const scope = useChatScope();
     const actions = useChatActions();
     const editQueued = actions.editQueued;
-    const can = useHostCanEditQueued(scope.id, chatId);
+    const can = useHostCanEditQueued(scope.id, chatId) && editQueued !== undefined;
     const readFiles = useQueuedFiles(chatId);
     const [starting, setStarting] = useState(false);
+
+    // A machine that stops changing queued messages while one is open leaves nothing to save it with. The edit ends as
+    // Escape ends it, so the box is the chat's draft again and a message that waited for the edit can be put back.
+    useEffect(() => {
+        if (!can && editing !== null) {
+            closeQueued('cancel');
+        }
+    }, [can, editing, closeQueued]);
 
     if (!can || editQueued === undefined) {
         return null;
