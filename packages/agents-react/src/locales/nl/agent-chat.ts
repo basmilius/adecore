@@ -36,7 +36,12 @@ export default {
                 notSentHeld: 'Niet verstuurd. De bestanden passen niet meer naast wat je sindsdien toevoegde.',
                 restore: 'Terugzetten',
                 restoreDoesNotFit_one: 'Haal eerst 1 bestand weg om het bericht terug te zetten',
-                restoreDoesNotFit_other: 'Haal eerst {{count}} bestanden weg om het bericht terug te zetten'
+                restoreDoesNotFit_other: 'Haal eerst {{count}} bestanden weg om het bericht terug te zetten',
+                heldDoesNotFit: 'Dit bericht wacht hier: de bestanden passen niet naast die in het invoerveld.',
+                placeGone_one: 'De afbeelding is niet toegevoegd: de plek in de tekst is weg',
+                placeGone_other: '{{count}} afbeeldingen zijn niet toegevoegd: de plek in de tekst is weg',
+                draftGone_one: 'Een bestand dat nog werd gelezen is niet toegevoegd: het invoerveld bevat nu een ander bericht',
+                draftGone_other: '{{count}} bestanden die nog werden gelezen zijn niet toegevoegd: het invoerveld bevat nu een ander bericht'
             }
         }
     },

@@ -1,16 +1,17 @@
-import { useEffect, useRef, useState, type RefObject } from 'react';
+import { useEffect, useRef, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ChatSendExtras } from '../../../chat-client';
 import { useChatHost } from '../../../host/host';
 import { useChatScope } from '../../../scope';
 import { checkAttachmentLimits, uploadBytes } from '../../attachments';
 import { registerComposerSender, type ComposerSend } from '../../composer-send';
-import { giveBackUnsent, isEmptyDraft, type ChatDraft } from '../../drafts';
+import { isEmptyDraft, outgoingText } from '../../drafts';
 import type { PromptGuard } from '../../guards';
 import { toWire } from '../../image-refs';
 import { CONTINUE_PROMPT } from '../../logic/continue-after-stop';
 import { presentMentions, presentReferences, presentSkills } from '../../mentions';
 import { withQuote } from '../../quote';
+import { returnMessage } from '../../returned-messages';
 import { restorableChats, stashDraft, useStash, type StashedPrompt } from '../../stash';
 import { scrollTimelineToEnd } from '../../timeline-scroll';
 import type { ComposerInputHandle } from '../ComposerInput';
@@ -38,6 +39,9 @@ interface SubmitInput {
     setNotice(notice: string, tone?: NoticeTone): void;
     /* How many files are still being read; a send waits until they are in the draft. */
     reading: number;
+    /* How many imports were started and how many never reached the draft; a change in either calls off a send that waited. */
+    started: number;
+    lost: number;
     onSend(text: string, extras: ChatSendExtras): void | Promise<boolean>;
 }
 
@@ -56,14 +60,20 @@ export function useComposerSubmit({
     inputRef,
     setNotice,
     reading,
+    started,
+    lost,
     onSend
 }: SubmitInput) {
     const { t } = useTranslation('agent-chat');
     const host = useChatHost();
     const scope = useChatScope();
     const { draft, setDraft } = box;
-    // The send a person asked for while files were still being read, which goes once they are in.
-    const waiting = useRef<ComposerSend | null>(null);
+    /*
+     * The send a person asked for while files were still being read. It is that draft with those files
+     * they meant, so it only goes when exactly that comes true: the box still holds the same draft, no
+     * import was lost or added, nothing came back into it, and nobody edited it since.
+     */
+    const waiting = useRef<{ how: ComposerSend; generation: number; started: number; lost: number; returned: number } | null>(null);
 
     /* Opens the host's new chat once the host took the message; a host that answers nothing took it. */
     const afterSend = (sent: void | Promise<boolean>, andNew: boolean): void => {
@@ -82,39 +92,42 @@ export function useComposerSubmit({
             .catch(() => undefined);
     };
 
-    // Messages the host did not take whose files no longer fit in the box, oldest first. Each waits here until a person puts it back.
-    const [held, setHeld] = useState<Array<{ draft: ChatDraft; said: string }>>([]);
+    const waitingToReturn = box.held[0];
 
     /*
-     * Puts a message the host did not take back in the box, as the draft it was. When its files no
-     * longer fit beside the ones added since, it is kept apart instead and offered until it fits: a
-     * refused send never loses a file, and never goes out again by itself.
+     * The oldest message that waits beside the box because its files do not fit in it, with what to
+     * say about it; null when none does. Putting it back is one step with whatever else comes back,
+     * so a refused send never loses a file, and it never goes out again by itself.
      */
-    const giveBack = (unsent: ChatDraft, asked = false): void => {
-        const rejected = giveBackUnsent(box.latest.current, unsent).rejected;
+    const unsent =
+        waitingToReturn === undefined
+            ? null
+            : {
+                  said: waitingToReturn.asked
+                      ? t('attachments.image.composer.restoreDoesNotFit', { count: waitingToReturn.count })
+                      : t(waitingToReturn.kind === 'unsent' ? 'attachments.image.composer.notSentHeld' : 'attachments.image.composer.heldDoesNotFit'),
+                  restore: () => box.giveBack(waitingToReturn.draft, waitingToReturn.kind, true)
+              };
 
-        if (rejected.length > 0) {
-            // First that it was not sent; once a person asked for it back, what stands in the way.
-            const said = asked ? t('attachments.image.composer.restoreDoesNotFit', { count: rejected.length }) : t('attachments.image.composer.notSentHeld');
+    const { returned, generation, generationNow } = box;
+    const saidFor = useRef(returned);
 
-            setHeld((current) => [...current.filter((entry) => entry.draft !== unsent), { draft: unsent, said }]);
-
-            return;
+    // A message the host did not take is back in the box. Said once per message that came back, whatever else drew again since.
+    useEffect(() => {
+        if (returned !== saidFor.current) {
+            saidFor.current = returned;
+            setNotice(t('attachments.image.composer.notSent'), 'error');
         }
+    }, [returned, setNotice, t]);
 
-        setHeld((current) => current.filter((entry) => entry.draft !== unsent));
-        setDraft((current) => giveBackUnsent(current, unsent).draft);
-        setNotice(t('attachments.image.composer.notSent'), 'error');
-        inputRef.current?.focus();
-    };
-
-    const waitingToReturn = held[0];
-    /* The oldest message that waits to be put back, with what to say about it; null when none does. */
-    const unsent = waitingToReturn === undefined ? null : { said: waitingToReturn.said, restore: () => giveBack(waitingToReturn.draft, true) };
-
-    /* Hands a message to the host and empties the box. What was in it is held until the host says it took it. */
+    /*
+     * Hands a message to the host and empties the box. What was in it is held until the host says it
+     * took it, and goes back through the chat's own door when it did not: the answer may come after
+     * this composer is gone, and the one on screen then takes it.
+     */
     const send = (text: string, extras: ChatSendExtras, andNew: boolean): void => {
-        const unsent = draft;
+        const unsentDraft = draft;
+        const key = scope.keyOf(chatId);
         const sent = onSend(text, extras);
 
         afterSend(sent, andNew);
@@ -123,10 +136,10 @@ export function useComposerSubmit({
         void Promise.resolve(sent).then(
             (taken) => {
                 if (taken === false) {
-                    giveBack(unsent);
+                    returnMessage(key, unsentDraft);
                 }
             },
-            () => giveBack(unsent)
+            () => returnMessage(key, unsentDraft)
         );
     };
 
@@ -139,10 +152,12 @@ export function useComposerSubmit({
         const trimmed = wire.text.trim();
 
         if (reading > 0) {
-            waiting.current = how;
+            waiting.current = { how, generation: generationNow.current, started, lost, returned };
 
             return;
         }
+
+        waiting.current = null;
 
         if (isEmptyDraft(draft) || !writable || guard.tooLong) {
             return;
@@ -190,7 +205,7 @@ export function useComposerSubmit({
         const references = menus.referables.chatsOnly ? [] : presentReferences(trimmed, draft.references, menus.referenceChips);
 
         send(
-            withQuote(quote, trimmed),
+            outgoingText(draft),
             {
                 delivery,
                 mentions: presentMentions(trimmed, draft.mentions),
@@ -218,13 +233,25 @@ export function useComposerSubmit({
 
     // After the effect above, so the send that waited reads the draft with its files in.
     useEffect(() => {
-        const how = waiting.current;
+        const asked = waiting.current;
 
-        if (reading === 0 && how !== null) {
-            waiting.current = null;
-            submitRef.current(how);
+        if (asked === null) {
+            return;
         }
-    }, [reading]);
+
+        if (asked.generation !== generationNow.current || asked.started !== started || asked.lost !== lost || asked.returned !== returned) {
+            waiting.current = null;
+        } else if (reading === 0) {
+            waiting.current = null;
+            submitRef.current(asked.how);
+        }
+        // `generation` is what brings this back when the box got another draft; the ref is what says which one it holds now.
+    }, [reading, started, lost, returned, generation, generationNow]);
+
+    /* A person's own edit after asking to send means another message than the one they asked to send. */
+    const cancelWaiting = (): void => {
+        waiting.current = null;
+    };
 
     /*
      * A stashed prompt comes back as text, mentions, skills and the chats this project still has; its
@@ -243,6 +270,8 @@ export function useComposerSubmit({
 
         setDraft((current) => ({
             ...current,
+            // Another text altogether: nothing in it names a picture the box holds, whatever it happens to read like.
+            imageRefs: [],
             text: stashedQuote === undefined || here ? prompt.text : withQuote(stashedQuote.text, prompt.text),
             mentions: [...prompt.mentions],
             skills: [...prompt.skills],
@@ -287,5 +316,5 @@ export function useComposerSubmit({
         }
     };
 
-    return { submit, continueTurn, restoreStashed, toggleStash, unsent };
+    return { submit, continueTurn, restoreStashed, toggleStash, unsent, cancelWaiting };
 }

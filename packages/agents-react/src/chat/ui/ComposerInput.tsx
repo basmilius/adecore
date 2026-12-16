@@ -51,6 +51,12 @@ interface ComposerInputProps {
      * list of ranges is a draft set from outside. Without it the editor holds no file.
      */
     images?: DraftImages;
+    /*
+     * Which draft the editor holds. A new one says the box holds another draft than before, not the
+     * same one changed: the places held for files still being read and the undo history go with the
+     * old one. Left out, the editor only tells a replaced draft by what it holds.
+     */
+    draftId?: string | number;
     onChange(text: string, selection: InputSelection, state: EditorState): void;
     /* The files or the ranges changed in the editor, with what the step that changed them took out. */
     onImagesChange?(images: DraftImages, change: ImagesChange): void;
@@ -74,6 +80,7 @@ const NO_IMAGES: DraftImages = { attachments: [], refs: [] };
 
 interface Reported extends DraftImages {
     text: string;
+    draftId: string | number | undefined;
 }
 
 /*
@@ -83,16 +90,19 @@ interface Reported extends DraftImages {
  */
 function reconcile(
     view: EditorView,
-    draft: { value: string; images: DraftImages; handlers: Pick<ComposerInputProps, 'onImagesChange'> },
+    draft: { value: string; images: DraftImages; draftId: string | number | undefined; handlers: Pick<ComposerInputProps, 'onImagesChange'> },
     reported: RefObject<Reported>
 ): void {
-    const { value: text, images } = draft;
+    const { value: text, images, draftId } = draft;
     const last = reported.current;
+    // Another draft altogether, as its owner says: nothing that was under way for the old one lands in this one.
+    const another = draftId !== last.draftId;
     let replaced = false;
 
-    if (text !== last.text || images.attachments !== last.attachments || images.refs !== last.refs) {
-        const synced = syncFromOutside(view.state, { text, attachments: images.attachments, refs: images.refs === last.refs ? null : images.refs });
-        reported.current = { text, attachments: images.attachments, refs: images.refs };
+    if (another || text !== last.text || images.attachments !== last.attachments || images.refs !== last.refs) {
+        const refs = another || images.refs !== last.refs ? images.refs : null;
+        const synced = syncFromOutside(view.state, { text, attachments: images.attachments, refs }, another);
+        reported.current = { text, attachments: images.attachments, refs: images.refs, draftId };
 
         if (synced !== null) {
             view.dispatch(synced.spec);
@@ -128,6 +138,7 @@ export function ComposerInput({
     extensions = NO_EXTENSIONS,
     aria = NO_ARIA,
     images = NO_IMAGES,
+    draftId,
     ...handlers
 }: ComposerInputProps) {
     const { dictation } = useChatHost();
@@ -146,12 +157,12 @@ export function ComposerInput({
         extensions: new Compartment()
     }));
 
-    const latest = useRef({ value, images, handlers });
+    const latest = useRef({ value, images, draftId, handlers });
     // What the editor last reported. The parent handing that back is catching up, not setting a value of its own.
-    const reported = useRef<Reported>({ text: value, attachments: images.attachments, refs: images.refs });
+    const reported = useRef<Reported>({ text: value, attachments: images.attachments, refs: images.refs, draftId });
 
     useLayoutEffect(() => {
-        latest.current = { value, images, handlers };
+        latest.current = { value, images, draftId, handlers };
     });
 
     useLayoutEffect(() => {
@@ -242,7 +253,7 @@ export function ComposerInput({
         // A new editor holds the text and no file yet. The files reach it below as a change of their own rather than
         // as part of its configuration, which would keep every upload it started on for as long as the editor lives.
         if (resume === null) {
-            reported.current = { text: initial, attachments: NO_IMAGES.attachments, refs: NO_IMAGES.refs };
+            reported.current = { text: initial, attachments: NO_IMAGES.attachments, refs: NO_IMAGES.refs, draftId: latest.current.draftId };
         }
 
         // A state kept through a hidden stretch, or a draft read from storage, may hold other ranges than it was handed.
@@ -272,9 +283,9 @@ export function ComposerInput({
         const view = viewRef.current;
 
         if (view) {
-            reconcile(view, { value, images, handlers: latest.current.handlers }, reported);
+            reconcile(view, { value, images, draftId, handlers: latest.current.handlers }, reported);
         }
-    }, [value, images]);
+    }, [value, images, draftId]);
 
     useImperativeHandle(
         ref,

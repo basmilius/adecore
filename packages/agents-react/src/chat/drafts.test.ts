@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { CHAT_ATTACHMENTS_MAX_COUNT } from '@adecore/agent-contracts';
-import { EMPTY_DRAFT, giveBackUnsent, joinDraftText, offerDraft, readDraft, takeBackIntoDraft, takeDraftOffers, writeDraft } from './drafts';
+import { EMPTY_DRAFT, giveBackUnsent, joinDraftText, offerDraft, outgoingText, readDraft, takeBackIntoDraft, takeDraftOffers, writeDraft } from './drafts';
 import { fromWire, IMAGE_PLACEHOLDER, toWire, uploadKey, type ImageRef } from './image-refs';
 
 describe('text offered to a chat prompt', () => {
@@ -69,12 +69,24 @@ describe('a queued message taken back to edit', () => {
         });
     });
 
-    test('keeps files only up to the per-message limit and names the rest', () => {
-        const current = { ...EMPTY_DRAFT, attachments: Array.from({ length: CHAT_ATTACHMENTS_MAX_COUNT - 1 }, (_, i) => upload(`held-${i}.txt`)) };
-        const merged = takeBackIntoDraft(current, { ...EMPTY_DRAFT, attachments: [upload('fits.txt'), upload('over.txt')] });
-        expect(merged.draft.attachments).toHaveLength(CHAT_ATTACHMENTS_MAX_COUNT);
-        expect(merged.draft.attachments[0]?.name).toBe('fits.txt');
+    test('joins all of it or none: with a file past the limit the draft stays as it was, and the file is named', () => {
+        const current = {
+            ...EMPTY_DRAFT,
+            text: 'typed',
+            attachments: Array.from({ length: CHAT_ATTACHMENTS_MAX_COUNT - 1 }, (_, i) => upload(`held-${i}.txt`))
+        };
+        const merged = takeBackIntoDraft(current, { ...EMPTY_DRAFT, text: 'taken', attachments: [upload('fits.txt'), upload('over.txt')] });
+        expect(merged.draft).toBe(current);
         expect(merged.rejected).toEqual([{ name: 'over.txt', reason: `At most ${CHAT_ATTACHMENTS_MAX_COUNT} files per message` }]);
+    });
+
+    test('keeps the names both sides spelled their picks with', () => {
+        const merged = takeBackIntoDraft(
+            { ...EMPTY_DRAFT, text: 'and #Board', references: ['view-b'], referenceNames: { 'view-b': 'Board' } },
+            { ...EMPTY_DRAFT, text: 'see #Sketch', references: ['view-a'], referenceNames: { 'view-a': 'Sketch' } }
+        ).draft;
+
+        expect(merged.referenceNames).toEqual({ 'view-a': 'Sketch', 'view-b': 'Board' });
     });
 });
 
@@ -209,14 +221,15 @@ describe('pictures named in the text', () => {
         expect(takeBackIntoDraft({ ...EMPTY_DRAFT, text: '  ' }, { ...EMPTY_DRAFT, ...taken, attachments: [a] }).draft.imageRefs).toEqual(taken.imageRefs);
     });
 
-    test('a pill whose file did not fit is left as the text it covers', () => {
+    test('a message with a pill whose file does not fit is not joined at all, so no placeholder is left that names nothing', () => {
         const held = Array.from({ length: CHAT_ATTACHMENTS_MAX_COUNT }, (_, i) => picture(`held-${i}.png`));
         const over = picture('over.png');
-        const merged = takeBackIntoDraft({ ...EMPTY_DRAFT, attachments: held }, naming([over]));
+        const current = { ...EMPTY_DRAFT, text: 'typed', attachments: held };
+        const merged = takeBackIntoDraft(current, naming([over]));
 
         expect(merged.rejected.map((entry) => entry.name)).toEqual(['over.png']);
-        expect(merged.draft.imageRefs).toBeUndefined();
-        expect(toWire(merged.draft).text).toBe('[image]');
+        expect(merged.draft).toBe(current);
+        expect(toWire(merged.draft).text).not.toContain(IMAGE_PLACEHOLDER);
     });
 
     describe('a message the host did not take', () => {
@@ -246,6 +259,18 @@ describe('pictures named in the text', () => {
             expect(back).toMatchObject({ text: '> Old.\n\nsee [image]\n\ntyped', quote: 'New.', quoteSource: 'answer-2' });
             // The pill moved down with its text, under the quote.
             expect(toWire(back).text).toBe('> Old.\n\nsee [Image #1]\n\ntyped');
+        });
+
+        test('into an empty box it is the draft it was, with nothing joined', () => {
+            const a = picture('a.png');
+            const unsent = { ...naming([a]), quote: 'Quoted.', quoteSource: 'answer-1', referenceNames: { 'view-a': 'Sketch' } };
+            expect(giveBackUnsent(EMPTY_DRAFT, unsent)).toEqual({ draft: unsent, rejected: [] });
+        });
+
+        test('the length limit counts the text the send hands over: trimmed, pills as labels, under the quote', () => {
+            const a = picture('a.png');
+            const draft = { ...naming([a]), text: '  [image] and more \n\n', imageRefs: [{ from: 2, to: 9, key: uploadKey(a) }], quote: 'Quoted.' };
+            expect(outgoingText(draft)).toBe('> Quoted.\n\n[Image #1] and more');
         });
 
         test('names the files that no longer fit rather than drop them unseen', () => {

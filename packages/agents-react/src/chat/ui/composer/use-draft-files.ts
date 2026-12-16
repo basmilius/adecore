@@ -1,6 +1,6 @@
-import type { ProviderCapabilities } from '@adecore/agent-contracts';
+import { isChatImage, type ChatAttachmentUpload, type ProviderCapabilities } from '@adecore/agent-contracts';
 import { EditorView } from '@codemirror/view';
-import { useRef, useState, type DragEvent, type RefObject } from 'react';
+import { useEffect, useRef, useState, type DragEvent, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useChatHost } from '../../../host/host';
 import type { Referable } from '../../../host/references';
@@ -31,12 +31,25 @@ export const LEAVE_DROPS_TO_THE_CARD = EditorView.domEventHandlers({
     drop: (event) => event.dataTransfer !== null && takesDrop([...event.dataTransfer.types])
 });
 
+/* Files a person added that are still being read. */
+interface Import {
+    id: string;
+    count: number;
+    bytes: number;
+    /* A place in the text is held for its pictures. */
+    placed: boolean;
+    /* The draft it was added to, which is the only one it may land in. */
+    generation: number;
+}
+
 interface Imports {
     serial: number;
-    /* What is being read, which counts toward the limits until it is in the draft or dropped. */
-    reading: Map<string, { count: number; bytes: number }>;
+    /* What is being read, which counts toward the limits until it is in the draft, taken back or dropped. */
+    reading: Map<string, Import>;
     /* Each import waits for the ones before it, so files reach the draft in the order they were given. */
     last: Promise<void>;
+    /* What was read while the editor was away, such as in a hidden view, kept until it is back. Null uploads are a read that failed. */
+    parked: Array<{ entry: Import; uploads: ChatAttachmentUpload[] | null }>;
 }
 
 interface DraftFilesInput {
@@ -62,7 +75,7 @@ export function useDraftFiles({
     capabilities,
     providerName,
     writable,
-    draft: { draft, setDraft, setText },
+    draft: { draft, setDraft, setText, generationNow },
     inputRef,
     setNotice,
     skills,
@@ -74,7 +87,12 @@ export function useDraftFiles({
     const [dragging, setDragging] = useState(false);
     // How many imports are still being read; a send waits for them.
     const [reading, setReading] = useState(0);
-    const imports = useRef<Imports>({ serial: 0, reading: new Map(), last: Promise.resolve() });
+    // How many imports were started, and how many never reached the draft: a failed read, one taken back, one whose place or draft went.
+    const [started, setStarted] = useState(0);
+    const [lost, setLost] = useState(0);
+    const imports = useRef<Imports>({ serial: 0, reading: new Map(), last: Promise.resolve(), parked: [] });
+    // True while this hook itself puts files in the editor, so its own change is not taken for a person's edit.
+    const landing = useRef(false);
     // A paste event says nothing about the keys behind it, so the key that asked for text inline is remembered here.
     const pasteInline = useRef(false);
 
@@ -129,17 +147,24 @@ export function useDraftFiles({
         }
 
         const files = checked.accepted.map((entry) => entry.file);
-        const id = `import-${serial + 1}`;
-        // Only a picture needs a place in the text; any other file joins the draft wherever the caret went meanwhile.
-        const placed = files.some(isImageFile);
 
-        if (placed) {
-            input.edit((state) => reservePlace(state, id, at));
+        const entry: Import = {
+            id: `import-${serial + 1}`,
+            count: files.length,
+            bytes: checked.accepted.reduce((bytes, accepted) => bytes + accepted.bytes, 0),
+            // Only a picture needs a place in the text; any other file joins the draft wherever the caret went meanwhile.
+            placed: files.some(isImageFile),
+            generation: generationNow.current
+        };
+
+        if (entry.placed) {
+            input.edit((state) => reservePlace(state, entry.id, at));
         }
 
         imports.current.serial = serial + 1;
-        underway.set(id, { count: files.length, bytes: checked.accepted.reduce((bytes, entry) => bytes + entry.bytes, 0) });
+        underway.set(entry.id, entry);
         setReading(underway.size);
+        setStarted(serial + 1);
         const read = readAttachments(files);
         // Marked as handled here; the chain below is what answers a failed read.
         read.catch(() => undefined);
@@ -147,29 +172,107 @@ export function useDraftFiles({
         imports.current.last = imports.current.last
             .then(() => read)
             .then(
-                (uploads) => {
-                    inputRef.current?.edit((state) => (placed ? insertAtPlaceHeld(state, id, uploads) : insertFiles(state, uploads)));
-                },
-                () => {
-                    inputRef.current?.edit(() => releasePlace(id));
-                    setNotice(t('composer.notice.unreadable'));
-                }
-            )
-            .then(() => {
-                underway.delete(id);
-                setReading(underway.size);
-            });
+                (uploads) => landRef.current(entry, uploads),
+                () => landRef.current(entry, null)
+            );
+    };
+
+    /* An import is over: it no longer counts toward the limits, and one that never reached the draft is counted as lost. */
+    const settle = (entry: Import, landed: boolean): void => {
+        if (!imports.current.reading.delete(entry.id)) {
+            return;
+        }
+
+        setReading(imports.current.reading.size);
+
+        if (!landed) {
+            setLost((count) => count + 1);
+        }
     };
 
     /*
+     * Puts files that were read into the draft they were added to, at the place held for them. They
+     * land nowhere else: not in another draft that took the box meanwhile, and not at a place that is
+     * gone, though the files that need no place still join then. Null uploads are a read that failed.
+     */
+    const land = (entry: Import, uploads: ChatAttachmentUpload[] | null): void => {
+        // Taken back with the undo key while it was read.
+        if (!imports.current.reading.has(entry.id)) {
+            return;
+        }
+
+        const input = inputRef.current;
+
+        // The editor is away, as in a hidden view. It holds the place still, so this waits until it is back.
+        if (input === null) {
+            imports.current.parked.push({ entry, uploads });
+
+            return;
+        }
+
+        landing.current = true;
+
+        try {
+            if (uploads === null) {
+                input.edit(() => releasePlace(entry.id));
+                settle(entry, false);
+                setNotice(t('composer.notice.unreadable'));
+            } else if (entry.generation !== generationNow.current) {
+                settle(entry, false);
+                setNotice(t('attachments.image.composer.draftGone', { count: uploads.length }));
+            } else if (!entry.placed) {
+                input.edit((state) => insertFiles(state, uploads));
+                settle(entry, true);
+            } else if (input.edit((state) => insertAtPlaceHeld(state, entry.id, uploads))) {
+                settle(entry, true);
+            } else {
+                const others = uploads.filter((upload) => !isChatImage(upload));
+
+                if (others.length > 0) {
+                    input.edit((state) => insertFiles(state, others));
+                }
+
+                settle(entry, false);
+                setNotice(t('attachments.image.composer.placeGone', { count: uploads.length - others.length }));
+            }
+        } finally {
+            landing.current = false;
+        }
+    };
+
+    // The chain of reads outlives the render that started it, so it lands through the latest of these.
+    const landRef = useRef(land);
+
+    useEffect(() => {
+        landRef.current = land;
+    });
+
+    // Runs again when a hidden view is shown, after the editor is back: what was read meanwhile lands now.
+    useEffect(() => {
+        for (const { entry, uploads } of imports.current.parked.splice(0)) {
+            landRef.current(entry, uploads);
+        }
+    }, []);
+
+    /*
      * Lets go of the place held last while its files are still being read, which is what an undo means
-     * then: the paste never happened, and nothing typed before it is undone. False when no place is held.
+     * then: the paste never happened, and nothing typed before it is undone. Its files stop counting
+     * toward the limits at once, and are dropped when they come in. False when no place is held.
      */
     const cancelImport = (): boolean => {
         const input = inputRef.current;
         const id = input?.state() ? lastPlaceHeld(input.state()!) : null;
+        const entry = id === null ? undefined : imports.current.reading.get(id);
 
-        return id !== null && input !== null && input.edit(() => releasePlace(id));
+        if (id === null || input === null || !input.edit(() => releasePlace(id))) {
+            return false;
+        }
+
+        if (entry !== undefined) {
+            settle(entry, false);
+        }
+
+        return true;
     };
 
     /* Names a picture of the draft once more, at a place in the text or at the caret. */
@@ -303,5 +406,5 @@ export function useDraftFiles({
         }
     };
 
-    return { dragging, reading, dropTarget, addFiles, cancelImport, nameImage, noteKey, onPaste, onCopy };
+    return { dragging, reading, started, lost, landing, dropTarget, addFiles, cancelImport, nameImage, noteKey, onPaste, onCopy };
 }

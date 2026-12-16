@@ -36,7 +36,12 @@ export default {
                 notSentHeld: 'Not sent. Its files do not fit beside the ones added since.',
                 restore: 'Put back',
                 restoreDoesNotFit_one: 'Take 1 file out first to put the message back',
-                restoreDoesNotFit_other: 'Take {{count}} files out first to put the message back'
+                restoreDoesNotFit_other: 'Take {{count}} files out first to put the message back',
+                heldDoesNotFit: 'This message waits here: its files do not fit beside the ones in the box.',
+                placeGone_one: 'The picture was not added: its place in the text is gone',
+                placeGone_other: '{{count}} pictures were not added: their place in the text is gone',
+                draftGone_one: 'A file that was still being read was not added: the box holds another message now',
+                draftGone_other: '{{count}} files that were still being read were not added: the box holds another message now'
             }
         }
     },

@@ -156,12 +156,15 @@ function union(first: readonly string[], second: readonly string[]): string[] {
 }
 
 /*
- * A queued message taken back to edit goes above what was typed since. Its files join the draft's as
- * far as the limits let them, and the rest come back rejected, the way a dropped file would. A quote
- * it was sent with is part of its text; the draft keeps the one it holds. Both sides keep the pictures
- * their text names: the ranges of what was typed move down with it, and since a number is only the
- * place of a first mention, two messages that each name an "image 1" read 1 and 2 once joined. A
- * range on a file that did not fit is left as the text it covers.
+ * A queued message taken back to edit goes above what was typed since, with its files beside the
+ * draft's. A quote it was sent with is part of its text; the draft keeps the one it holds. Both sides
+ * keep the pictures their text names: the ranges of what was typed move down with it, and since a
+ * number is only the place of a first mention, two messages that each name an "image 1" read 1 and 2
+ * once joined.
+ *
+ * All of it or none: when a file does not fit within the limits, the draft comes back as it was with
+ * the files that stood in the way. Half a message would lose those files and leave a placeholder in
+ * the text that names nothing, so whoever asked keeps the whole message until it fits.
  */
 export function takeBackIntoDraft(
     current: ChatDraft,
@@ -173,9 +176,14 @@ export function takeBackIntoDraft(
         current.attachments.reduce((bytes, upload) => bytes + uploadBytes(upload), 0)
     );
 
+    if (checked.rejected.length > 0) {
+        return { draft: current, rejected: checked.rejected };
+    }
+
     const alone = current.text.trim() === '';
     const text = alone ? taken.text : joinDraftText(taken.text, current.text);
-    const attachments = [...checked.accepted.map((entry) => entry.upload), ...current.attachments];
+    const attachments = [...taken.attachments, ...current.attachments];
+    const names = { ...taken.referenceNames, ...current.referenceNames };
 
     const imageRefs = validImageRefs(
         text,
@@ -193,20 +201,34 @@ export function takeBackIntoDraft(
             quote: current.quote,
             quoteSource: current.quoteSource,
             references: union(taken.references, current.references),
-            ...namesOf(current),
+            ...(Object.keys(names).length === 0 ? {} : { referenceNames: names }),
             ...(imageRefs.length === 0 ? {} : { imageRefs })
         },
-        rejected: checked.rejected
+        rejected: []
     };
 }
 
 /*
- * A message the host did not take goes back as the draft it was, pills and files included, above what
- * was typed since. Its quote is the draft's quote again, unless another one was picked meanwhile:
- * then it stays with its text as the blockquote it was sent as. Files that no longer fit beside the
- * ones added since come back rejected, and the caller keeps the message apart rather than lose them.
+ * The text of a draft as it leaves: pills as the wire's labels, trimmed, under its quote. The one text
+ * both the length limit counts and the send hands over, so the two never disagree.
+ */
+export function outgoingText(draft: ChatDraft): string {
+    return withQuote(draft.quote, toWire(draft).text.trim());
+}
+
+/*
+ * A message that comes back to the box (one the host did not take, or one taken out of the queue)
+ * goes back as the draft it was, pills and files included, above what was typed since. Its quote is
+ * the draft's quote again, unless another one was picked meanwhile: then it stays with its text as
+ * the blockquote it was sent as. When its files do not fit beside the ones added since, nothing is
+ * joined and they come back rejected: the caller keeps the whole message apart rather than lose them.
  */
 export function giveBackUnsent(current: ChatDraft, unsent: ChatDraft): { draft: ChatDraft; rejected: Array<{ name: string; reason: string }> } {
+    // Into an empty box it is the draft it was, with nothing to join.
+    if (isEmptyDraft(current)) {
+        return { draft: unsent, rejected: [] };
+    }
+
     const ownQuote = current.quote === '';
     const text = ownQuote ? unsent.text : withQuote(unsent.quote, unsent.text);
 

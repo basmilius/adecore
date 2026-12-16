@@ -7,7 +7,7 @@ import { useHostCanEditQueued } from '../../../host/host-hooks';
 import { useChatScope } from '../../../scope';
 import { errorMessage } from '../../../transport';
 import { useChatActions } from '../../actions';
-import { isEmptyDraft, takeBackIntoDraft, type ChatDraft } from '../../drafts';
+import type { ChatDraft } from '../../drafts';
 import { fromWire } from '../../image-refs';
 import type { ComposerDraft } from './use-composer-draft';
 import { useQueuedFiles } from './use-take-back';
@@ -29,7 +29,7 @@ interface Editing {
  * turn with the new text. Null where the chat's machine cannot change a queued message; Edit then takes
  * the message back into the draft instead.
  */
-export function useQueueEdit({ chatId, draft: { latest, setDraft }, onStarted }: QueueEditInput) {
+export function useQueueEdit({ chatId, draft: { latest, replace, giveBack }, onStarted }: QueueEditInput) {
     const { t } = useTranslation('agent-chat');
     const host = useChatHost();
     const scope = useChatScope();
@@ -43,12 +43,6 @@ export function useQueueEdit({ chatId, draft: { latest, setDraft }, onStarted }:
     if (!can || editQueued === undefined) {
         return null;
     }
-
-    // What was typed while the save was on its way stays, under what the composer held before.
-    const restore =
-        (before: ChatDraft) =>
-        (current: ChatDraft): ChatDraft =>
-            isEmptyDraft(current) ? before : takeBackIntoDraft(current, before).draft;
 
     const start = async (message: ChatQueuedMessage): Promise<void> => {
         if (starting) {
@@ -70,7 +64,8 @@ export function useQueueEdit({ chatId, draft: { latest, setDraft }, onStarted }:
 
             // Going from one queued message to another keeps what the composer held before the first.
             setEditing({ messageId: message.id, before: editing?.before ?? latest.current });
-            setDraft({
+            // Another draft in the box: a file still being read for the one before does not land in this message.
+            replace({
                 ...fromWire(message.text, uploads),
                 mentions: message.mentions ?? [],
                 skills: message.skills ?? [],
@@ -91,7 +86,7 @@ export function useQueueEdit({ chatId, draft: { latest, setDraft }, onStarted }:
             return false;
         }
 
-        setDraft(editing.before);
+        replace(editing.before);
         setEditing(null);
 
         return true;
@@ -114,9 +109,15 @@ export function useQueueEdit({ chatId, draft: { latest, setDraft }, onStarted }:
             references: extras.references ?? []
         };
 
-        // The new text stays in the draft when it could not be saved, above what the composer held before, with its pills on its own files.
-        const keep = (): void =>
-            setDraft((current) => takeBackIntoDraft(restore(before)(current), { ...edit, ...fromWire(edit.text, edit.attachments) }).draft);
+        // What the composer held before comes back above what was typed while the save was on its way. Like any message
+        // that comes back, it waits beside the box when its files do not fit rather than lose some of them.
+        const restore = (): void => giveBack(before, 'taken');
+
+        // The new text stays when it could not be saved, above what the composer held before, with its pills on its own files.
+        const keep = (): void => {
+            restore();
+            giveBack({ ...edit, ...fromWire(edit.text, edit.attachments), quote: '', quoteSource: null }, 'taken');
+        };
 
         setEditing(null);
 
@@ -130,7 +131,7 @@ export function useQueueEdit({ chatId, draft: { latest, setDraft }, onStarted }:
                 return;
             }
 
-            setDraft(restore(before));
+            restore();
         } catch (e) {
             host.notify({ kind: 'error', title: t('composer.queue.editFailed'), description: errorMessage(e) });
             keep();

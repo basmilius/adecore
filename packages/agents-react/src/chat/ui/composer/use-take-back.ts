@@ -35,7 +35,7 @@ export function useQueuedFiles(chatId: string): (message: ChatQueuedMessage) => 
     };
 }
 
-export function useTakeBack({ chatId, draft: { latest, setDraft }, setNotice, onTaken }: TakeBackInput) {
+export function useTakeBack({ chatId, draft: { latest, giveBack }, setNotice, onTaken }: TakeBackInput) {
     const { t } = useTranslation('agent-chat');
     const host = useChatHost();
     const actions = useChatActions();
@@ -99,15 +99,9 @@ export function useTakeBack({ chatId, draft: { latest, setDraft }, setNotice, on
                 return;
             }
 
-            // An image that finished reading meanwhile may not have reached `latest` yet, so the merge reads the draft React holds.
-            setDraft((current) => takeBackIntoDraft(current, taken).draft);
-
-            const rejected = takeBackIntoDraft(latest.current, taken).rejected[0];
-
-            if (rejected) {
-                setNotice(t('composer.notice.rejected', { name: rejected.name, reason: rejected.reason }));
-            }
-
+            // A file that finished reading meanwhile may not have reached `latest` yet, so the message joins the draft React
+            // holds. It left the queue already: should it no longer fit, it waits beside the box whole.
+            giveBack({ ...taken, quote: '', quoteSource: null }, 'taken');
             onTaken();
         } finally {
             setTakingBack(null);
