@@ -2732,6 +2732,89 @@ describe('pictures named in the text', () => {
         });
     });
 
+    describe('a file that is still being read for a draft the box no longer holds', () => {
+        const emptyShelf = (): void => {
+            useStash.getState();
+            useStash.setState({ prompts: [] });
+            cleanups.push(() => useStash.setState({ prompts: [] }));
+        };
+
+        test('does not hold up or call off the send of the next draft', async () => {
+            emptyShelf();
+            const readers = holdReads();
+            const composer = await mount();
+            await composer.type('FIRST ');
+            await paste(composer, picture('old.png'));
+            await composer.press('s', { metaKey: true, code: 'KeyS' });
+            await composer.type('NEW');
+            await composer.press('Enter');
+
+            // Sent at once: the read that is still under way was for the draft on the shelf.
+            expect(composer.sent.map((entry) => entry.text)).toEqual(['NEW']);
+
+            await act(async () => readers[0]!.finish());
+            await settle();
+
+            expect(composer.sent.map((entry) => entry.text)).toEqual(['NEW']);
+            expect(composer.text()).toBe('');
+            expect(files(composer)).toEqual([]);
+        });
+
+        test('does not call off the send of the next draft that waits for a picture of its own', async () => {
+            emptyShelf();
+            const readers = holdReads();
+            const composer = await mount();
+            await composer.type('FIRST ');
+            await paste(composer, picture('old.png'));
+            await composer.press('s', { metaKey: true, code: 'KeyS' });
+            await composer.type('NEW ');
+            await paste(composer, picture('new.png'));
+            await composer.press('Enter');
+            expect(composer.sent).toEqual([]);
+
+            // The new draft's own picture comes in while the old read still hangs: nothing of the old draft stands in its way.
+            await act(async () => readers[1]!.finish());
+            await settle();
+
+            expect(composer.sent.map((entry) => [entry.text, entry.extras.attachments?.map((file) => file.name)])).toEqual([['NEW [Image #1]', ['new.png']]]);
+
+            await act(async () => readers[0]!.finish());
+            await settle();
+            expect(composer.sent).toHaveLength(1);
+        });
+
+        test('takes no room from a queued message opened meanwhile, and does not hold up its first file', async () => {
+            const readers = holdReads();
+            const { options } = editingInPlace({ id: 'queued', text: 'OTHER', createdAt: 1 });
+            const composer = await mount(options);
+            await paste(composer, ...Array.from({ length: 8 }, (_, i) => picture(`old-${i}.png`)));
+            await composer.click(composer.byLabel('Edit')!);
+            await settle();
+            await composer.caret(composer.text().length);
+            await paste(composer, picture('new.png'));
+            expect(readers).toHaveLength(9);
+
+            await act(async () => readers[8]!.finish());
+            await settle();
+
+            expect(read(composer)).toBe('OTHER {new.png 1} ');
+            expect(notice(composer)).toBe('8 files that were still being read were not added: the box holds another message now');
+        });
+
+        test('a paste that was taken back does not hold up the next one', async () => {
+            const readers = holdReads();
+            const composer = await mount();
+            await paste(composer, picture('taken-back.png'));
+            await composer.press('z', { metaKey: true });
+            await paste(composer, picture('next.png'));
+
+            await act(async () => readers[1]!.finish());
+            await settle();
+
+            expect(read(composer)).toBe('{next.png 1} ');
+        });
+    });
+
     describe('two sends the host refuses at once', () => {
         test('never lose a file: the second waits whole beside the box when the first filled it', async () => {
             const sends = heldSends();

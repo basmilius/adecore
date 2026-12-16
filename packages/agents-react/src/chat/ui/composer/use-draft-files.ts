@@ -38,13 +38,20 @@ interface Import {
     bytes: number;
     /* A place in the text is held for its pictures. */
     placed: boolean;
-    /* The draft it was added to, which is the only one it may land in. */
-    generation: number;
+    /* Says the import is over before its files were read: taken back, or left behind with its draft. Whatever waits on it goes on. */
+    gone(): void;
 }
 
+/*
+ * The files being read for one draft. Everything in here belongs to that draft: when the box holds
+ * another one, the reads of the old one are left behind at once. They no longer count toward the
+ * limits, hold up no read of the new draft, and whatever they come to changes nothing for it.
+ */
 interface Imports {
     serial: number;
-    /* What is being read, which counts toward the limits until it is in the draft, taken back or dropped. */
+    /* The draft these are for. */
+    generation: number;
+    /* What is being read, which counts toward the limits until it is in the draft, taken back or left behind. */
     reading: Map<string, Import>;
     /* Each import waits for the ones before it, so files reach the draft in the order they were given. */
     last: Promise<void>;
@@ -86,7 +93,7 @@ export function useDraftFiles({
     capabilities,
     providerName,
     writable,
-    draft: { draft, setDraft, setText, generationNow },
+    draft: { draft, setDraft, setText, generation, generationNow },
     inputRef,
     setNotice,
     skills,
@@ -96,12 +103,13 @@ export function useDraftFiles({
     const { t } = useTranslation('agent-chat');
     const { isApplePlatform } = useChatHost();
     const [dragging, setDragging] = useState(false);
-    // How many imports are still being read; a send waits for them.
-    const [reading, setReading] = useState(0);
+    // How many imports are still being read, and for which draft: a send waits for the ones of the draft it sends.
+    const [readingFor, setReadingFor] = useState({ generation: 0, count: 0 });
+    const reading = readingFor.generation === generation ? readingFor.count : 0;
     // How many imports were started, and how many never reached the draft: a failed read, one taken back, one whose place or draft went.
     const [started, setStarted] = useState(0);
     const [lost, setLost] = useState(0);
-    const imports = useRef<Imports>({ serial: 0, reading: new Map(), last: Promise.resolve(), parked: [] });
+    const imports = useRef<Imports>({ serial: 0, generation: 0, reading: new Map(), last: Promise.resolve(), parked: [] });
     // True while this hook itself puts files in the editor, so its own change is not taken for a person's edit.
     const landing = useRef(false);
     // A paste event says nothing about the keys behind it, so the key that asked for text inline is remembered here.
@@ -118,6 +126,40 @@ export function useDraftFiles({
         const appended = fresh.map((path) => `@${path}`).join(' ');
         const before = draft.text.replace(/\s+$/, '');
         setText(before === '' ? `${appended} ` : `${before} ${appended} `, [...draft.mentions, ...fresh.filter((path) => !draft.mentions.includes(path))]);
+    };
+
+    /*
+     * Leaves behind what was being read for a draft the box no longer holds, and says how many files
+     * that were. Asked before anything reads or changes the imports, so none of it ever acts on the
+     * reads of another draft.
+     */
+    const leaveOldDraft = (): number => {
+        const held = imports.current;
+
+        if (held.generation === generationNow.current) {
+            return 0;
+        }
+
+        const left = [...held.reading.values()];
+        held.generation = generationNow.current;
+        held.reading = new Map();
+        held.last = Promise.resolve();
+        held.parked = [];
+
+        for (const entry of left) {
+            entry.gone();
+        }
+
+        return left.reduce((count, entry) => count + entry.count, 0);
+    };
+
+    /* The same, for whatever a person does or a read comes to: they hear that the files of the old draft were not added. */
+    const keepToDraft = (): void => {
+        const files = leaveOldDraft();
+
+        if (files > 0) {
+            setNotice(t('attachments.image.composer.draftGone', { count: files }));
+        }
     };
 
     /*
@@ -139,6 +181,7 @@ export function useDraftFiles({
             return;
         }
 
+        keepToDraft();
         const { serial, reading: underway } = imports.current;
         const current = imagesOf(held).uploads;
         const waiting = [...underway.values()];
@@ -158,6 +201,11 @@ export function useDraftFiles({
         }
 
         const files = checked.accepted.map((entry) => entry.file);
+        let gone = (): void => undefined;
+
+        const left = new Promise<null>((resolve) => {
+            gone = () => resolve(null);
+        });
 
         const entry: Import = {
             id: `import-${serial + 1}`,
@@ -165,7 +213,7 @@ export function useDraftFiles({
             bytes: checked.accepted.reduce((bytes, accepted) => bytes + accepted.bytes, 0),
             // Only a picture needs a place in the text; any other file joins the draft wherever the caret went meanwhile.
             placed: files.some(isImageFile),
-            generation: generationNow.current
+            gone
         };
 
         if (entry.placed) {
@@ -174,18 +222,22 @@ export function useDraftFiles({
 
         imports.current.serial = serial + 1;
         underway.set(entry.id, entry);
-        setReading(underway.size);
+        setReadingFor({ generation: imports.current.generation, count: underway.size });
         setStarted(serial + 1);
-        const read = readAttachments(files);
-        // Marked as handled here; the chain below is what answers a failed read.
-        read.catch(() => undefined);
 
+        const read = readAttachments(files).then(
+            (uploads) => ({ uploads }),
+            (): { uploads: ChatAttachmentUpload[] | null } => ({ uploads: null })
+        );
+
+        // In the order they were given. An import that was taken back or left behind lets the next one go on without its read.
         imports.current.last = imports.current.last
-            .then(() => read)
-            .then(
-                (uploads) => landRef.current(entry, uploads),
-                () => landRef.current(entry, null)
-            );
+            .then(() => Promise.race([read, left]))
+            .then((result) => {
+                if (result !== null) {
+                    landRef.current(entry, result.uploads);
+                }
+            });
     };
 
     /* An import is over: it no longer counts toward the limits, and one that never reached the draft is counted as lost. */
@@ -194,7 +246,8 @@ export function useDraftFiles({
             return;
         }
 
-        setReading(imports.current.reading.size);
+        entry.gone();
+        setReadingFor({ generation: imports.current.generation, count: imports.current.reading.size });
 
         if (!landed) {
             setLost((count) => count + 1);
@@ -207,7 +260,9 @@ export function useDraftFiles({
      * gone, though the files that need no place still join then. Null uploads are a read that failed.
      */
     const land = (entry: Import, uploads: ChatAttachmentUpload[] | null): void => {
-        // Taken back with the undo key while it was read.
+        keepToDraft();
+
+        // Taken back with the undo key while it was read, or read for a draft the box no longer holds.
         if (!imports.current.reading.has(entry.id)) {
             return;
         }
@@ -228,9 +283,6 @@ export function useDraftFiles({
             edit(() => releasePlace(entry.id));
             settle(entry, false);
             setNotice(t('composer.notice.unreadable'));
-        } else if (entry.generation !== generationNow.current) {
-            settle(entry, false);
-            setNotice(t('attachments.image.composer.draftGone', { count: uploads.length }));
         } else if (!entry.placed) {
             edit((state) => insertFiles(state, uploads));
             settle(entry, true);
@@ -268,6 +320,7 @@ export function useDraftFiles({
      * toward the limits at once, and are dropped when they come in. False when no place is held.
      */
     const cancelImport = (): boolean => {
+        keepToDraft();
         const input = inputRef.current;
         const id = input?.state() ? lastPlaceHeld(input.state()!) : null;
         const entry = id === null ? undefined : imports.current.reading.get(id);
