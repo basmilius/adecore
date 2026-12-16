@@ -2839,6 +2839,22 @@ describe('pictures named in the text', () => {
             expect(read(composer)).toBe('X {slow.png 1} NEW Y');
         });
 
+        test('pasted over a selection keeps what was typed right before that selection meanwhile', async () => {
+            const readers = holdReads();
+            const composer = await mount();
+            await composer.type('X OLD Y');
+            await edit(composer, { selection: { anchor: 2, head: 5 } });
+            await paste(composer, picture('slow.png'));
+            await composer.caret(2);
+            await composer.type('NEW');
+            expect(composer.text()).toBe('X NEWOLD Y');
+
+            await act(async () => readers[0]!.finish());
+            await settle();
+
+            expect(read(composer)).toBe('X NEW {slow.png 1} Y');
+        });
+
         test('pasted right after another one keeps the order of the two pastes', async () => {
             const readers = holdReads();
             const composer = await mount();

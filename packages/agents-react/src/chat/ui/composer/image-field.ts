@@ -99,11 +99,14 @@ export const reserveImport = StateEffect.define<PendingImport>({
 export const releaseImport = StateEffect.define<string | null>();
 
 /*
- * A held place after a change. It stays before what is typed at it, so the files land where the caret
- * was. `behind` is for a place held later at the spot where an earlier one just took its files: that
- * one goes behind them, so two pastes in a row keep their order. A place over a selection only
- * replaces that selection while it is as it was: once a person changed it, the place is the point
- * where it began and replaces nothing.
+ * A held place after a change. A caret's place stays before what is typed at it, so the files land
+ * where the caret was. `behind` is for a place held later at the spot where an earlier one just took
+ * its files: that one goes behind them, so two pastes in a row keep their order.
+ *
+ * A place over a selection holds exactly that selection and never grows: text put in at either edge
+ * of it, typed by a person or put above it by a message that came back, stays outside and is never
+ * replaced. It replaces the selection only while that is as it was. Once the selection itself was
+ * changed, the place is the point where it began and replaces nothing.
  */
 function mapPending(pending: PendingImport, changes: ChangeDesc, behind = false): PendingImport | null {
     if (behind) {
@@ -112,24 +115,36 @@ function mapPending(pending: PendingImport, changes: ChangeDesc, behind = false)
         return { ...pending, from: at, to: at };
     }
 
-    const from = changes.mapPos(pending.from, -1, MapMode.TrackDel);
+    if (pending.to === pending.from) {
+        const at = changes.mapPos(pending.from, -1, MapMode.TrackDel);
 
-    // Text deleted around the place took the place with it.
-    if (from === null) {
-        return null;
+        // Text deleted around the place took the place with it.
+        return at === null ? null : at === pending.from ? pending : { ...pending, from: at, to: at };
     }
 
     let touched = false;
+    let swallowed = false;
 
-    if (pending.to > pending.from) {
-        changes.iterChangedRanges((fromA, toA) => {
-            touched ||= fromA < pending.to && toA > pending.from;
-        });
+    changes.iterChangedRanges((fromA, toA) => {
+        touched ||= fromA < pending.to && toA > pending.from;
+        swallowed ||= fromA < pending.from && toA > pending.to;
+    });
+
+    // Deleted together with the text on both sides of it, as a caret's place would be.
+    if (swallowed) {
+        return null;
     }
 
-    const to = pending.to === pending.from || touched ? from : changes.mapPos(pending.to, -1);
+    if (touched) {
+        const at = changes.mapPos(pending.from, -1);
 
-    return from === pending.from && to === pending.to ? pending : { ...pending, from, to: Math.max(from, to) };
+        return { ...pending, from: at, to: at };
+    }
+
+    const from = changes.mapPos(pending.from, 1);
+    const to = changes.mapPos(pending.to, -1);
+
+    return from === pending.from && to === pending.to ? pending : { ...pending, from, to };
 }
 
 function mapRefs(refs: readonly ImageRef[], changes: ChangeDesc, doc: Text): readonly ImageRef[] {

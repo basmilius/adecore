@@ -534,6 +534,50 @@ describe('a place held for files still being read', () => {
         expect(held(draft)).toEqual([['r1', 2, 2]]);
     });
 
+    test('over a selection never grows over text typed at its left edge', () => {
+        const a = upload('a.png');
+        const draft = new Draft('X OLD Y', {});
+        draft.uploads.a = a;
+        draft.apply({ effects: reserveImport.of({ id: 'r1', from: 2, to: 5 }), annotations: quiet });
+        draft.type(2, 'NEW');
+        expect(draft.state.doc.toString()).toBe('X NEWOLD Y');
+        expect(held(draft)).toEqual([['r1', 5, 8]]);
+
+        draft.apply(insertAtPlaceHeld(draft.state, 'r1', [a])!);
+        expect(draft.read()).toBe('X NEW {a1} Y');
+    });
+
+    test('over a selection never grows over text typed at its right edge', () => {
+        const a = upload('a.png');
+        const draft = new Draft('X OLD', {});
+        draft.uploads.a = a;
+        draft.apply({ effects: reserveImport.of({ id: 'r1', from: 2, to: 5 }), annotations: quiet });
+        draft.type(5, 'NEW');
+        expect(held(draft)).toEqual([['r1', 2, 5]]);
+
+        draft.apply(insertAtPlaceHeld(draft.state, 'r1', [a])!);
+        expect(draft.read()).toBe('X {a1} NEW');
+    });
+
+    test('over the whole text never takes a message that came back above it', () => {
+        const a = upload('a.png');
+        const draft = new Draft('OLD', {});
+        draft.uploads.a = a;
+        draft.apply({ effects: reserveImport.of({ id: 'r1', from: 0, to: 3 }), annotations: quiet });
+        draft.apply(syncFromOutside(draft.state, { text: 'SECRET\n\nOLD', attachments: [], refs: [] })!.spec);
+        expect(held(draft)).toEqual([['r1', 8, 11]]);
+
+        draft.apply(insertAtPlaceHeld(draft.state, 'r1', [a])!);
+        expect(draft.read()).toBe('SECRET\n\n{a1} ');
+    });
+
+    test('over a selection goes when that selection is deleted with the text on both sides of it', () => {
+        const draft = new Draft('one OLD two', {});
+        draft.apply({ effects: reserveImport.of({ id: 'r1', from: 4, to: 7 }), annotations: quiet });
+        draft.remove(2, 9);
+        expect(held(draft)).toEqual([]);
+    });
+
     test('over a selection still replaces it after text was typed elsewhere', () => {
         const a = upload('a.png');
         const draft = new Draft('X OLD Y', {});
