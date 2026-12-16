@@ -772,7 +772,8 @@ test('ACP counts every picture but numbers only actual image blocks, leaving emb
 test('ACP points a file label at the resource block or the link the file went as, counted apart from the pictures', async () => {
     const folder = mkdtempSync(join(tmpdir(), 'acp-file-labels-'));
     const file = (name: string, mime: string): ChatAttachment => {
-        const path = join(folder, name);
+        // The name a person gave may hold a line break that no file system on Windows takes, so the copy on disk goes without it.
+        const path = join(folder, name.replaceAll('\n', '-'));
         writeFileSync(path, name);
 
         return { id: name, name, mime, path, size: name.length };
