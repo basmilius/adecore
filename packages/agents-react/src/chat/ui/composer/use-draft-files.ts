@@ -52,6 +52,17 @@ interface Imports {
     parked: Array<{ entry: Import; uploads: ChatAttachmentUpload[] | null }>;
 }
 
+/* Runs something with a flag up, and takes the flag down whatever comes of it. */
+function whileSet<T>(flag: RefObject<boolean>, run: () => T): T {
+    flag.current = true;
+
+    try {
+        return run();
+    } finally {
+        flag.current = false;
+    }
+}
+
 interface DraftFilesInput {
     capabilities: ProviderCapabilities | undefined;
     providerName: string | undefined;
@@ -210,33 +221,30 @@ export function useDraftFiles({
             return;
         }
 
-        landing.current = true;
+        // The editor reports each of these changes while it is made; marked, so none of them is taken for a person's edit.
+        const edit = (change: Parameters<ComposerInputHandle['edit']>[0]): boolean => whileSet(landing, () => input.edit(change));
 
-        try {
-            if (uploads === null) {
-                input.edit(() => releasePlace(entry.id));
-                settle(entry, false);
-                setNotice(t('composer.notice.unreadable'));
-            } else if (entry.generation !== generationNow.current) {
-                settle(entry, false);
-                setNotice(t('attachments.image.composer.draftGone', { count: uploads.length }));
-            } else if (!entry.placed) {
-                input.edit((state) => insertFiles(state, uploads));
-                settle(entry, true);
-            } else if (input.edit((state) => insertAtPlaceHeld(state, entry.id, uploads))) {
-                settle(entry, true);
-            } else {
-                const others = uploads.filter((upload) => !isChatImage(upload));
+        if (uploads === null) {
+            edit(() => releasePlace(entry.id));
+            settle(entry, false);
+            setNotice(t('composer.notice.unreadable'));
+        } else if (entry.generation !== generationNow.current) {
+            settle(entry, false);
+            setNotice(t('attachments.image.composer.draftGone', { count: uploads.length }));
+        } else if (!entry.placed) {
+            edit((state) => insertFiles(state, uploads));
+            settle(entry, true);
+        } else if (edit((state) => insertAtPlaceHeld(state, entry.id, uploads))) {
+            settle(entry, true);
+        } else {
+            const others = uploads.filter((upload) => !isChatImage(upload));
 
-                if (others.length > 0) {
-                    input.edit((state) => insertFiles(state, others));
-                }
-
-                settle(entry, false);
-                setNotice(t('attachments.image.composer.placeGone', { count: uploads.length - others.length }));
+            if (others.length > 0) {
+                edit((state) => insertFiles(state, others));
             }
-        } finally {
-            landing.current = false;
+
+            settle(entry, false);
+            setNotice(t('attachments.image.composer.placeGone', { count: uploads.length - others.length }));
         }
     };
 
