@@ -285,6 +285,14 @@ export function useComposerDraft(chatId: string, inputRef: RefObject<ComposerInp
     const replace = (next: ChatDraft): void => {
         generationNow.current += 1;
         const generation = generationNow.current;
+
+        // Said to storage at once: a composer that leaves before it drew the new draft must not leave the old one there,
+        // where a send the host then refuses would come back above its own copy. Under a queued message that is open,
+        // storage keeps the chat's own draft.
+        if (editing === null) {
+            writeDraft(chatId, next);
+        }
+
         setState((current) => ({ ...current, draft: next, generation, version: current.version + 1 }));
     };
 

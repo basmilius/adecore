@@ -3377,6 +3377,13 @@ describe('pictures named in the text', () => {
         }
     };
 
+    /* Fires a key at the editor without letting the composer draw first. */
+    const key = (composer: Mounted, name: string): void => {
+        const event = new composer.page.window.Event('keydown', { bubbles: true, cancelable: true });
+        Object.assign(event, { key: name, keyCode: KEY_CODES[name], altKey: false, shiftKey: false, metaKey: false, ctrlKey: false, isComposing: false });
+        composer.view().contentDOM.dispatchEvent(event);
+    };
+
     describe('a queued message that is open in the box when the composer leaves', () => {
         const open = async () => {
             const sends = heldSends();
@@ -3468,12 +3475,7 @@ describe('pictures named in the text', () => {
             await settle();
 
             // Enter and the unmount in one step: the composer never drew the box it emptied.
-            await composer.remount(() => {
-                const target = composer.view().contentDOM;
-                const event = new composer.page.window.Event('keydown', { bubbles: true, cancelable: true });
-                Object.assign(event, { key: 'Enter', keyCode: 13, altKey: false, shiftKey: false, metaKey: false, ctrlKey: false, isComposing: false });
-                target.dispatchEvent(event);
-            });
+            await composer.remount(() => key(composer, 'Enter'));
 
             await settle();
             expect(composer.text()).toBe('');
@@ -3556,13 +3558,6 @@ describe('pictures named in the text', () => {
     });
 
     describe('a refused send that comes back in the same step as the next thing a person does', () => {
-        /* Fires a key at the editor without letting the composer draw first. */
-        const key = (composer: Mounted, name: string): void => {
-            const event = new composer.page.window.Event('keydown', { bubbles: true, cancelable: true });
-            Object.assign(event, { key: name, keyCode: KEY_CODES[name], altKey: false, shiftKey: false, metaKey: false, ctrlKey: false, isComposing: false });
-            composer.view().contentDOM.dispatchEvent(event);
-        };
-
         test('is in the box before a letter typed right after it, which then stands in the same draft', async () => {
             const sends = heldSends();
             const composer = await mount({ onSend: sends.onSend });
@@ -3728,6 +3723,36 @@ describe('pictures named in the text', () => {
             await composer.remount();
             await settle();
             expect(composer.text()).toBe('');
+        });
+    });
+
+    describe('a send as the composer leaves', () => {
+        test('comes back once when the host did not take it', async () => {
+            const sends = heldSends();
+            const composer = await mount({ onSend: sends.onSend });
+            await composer.type('SENT');
+
+            // Enter and the unmount in one step: the composer never drew the box it emptied.
+            await composer.remount(() => key(composer, 'Enter'));
+            await settle();
+            expect(composer.sent.map((entry) => entry.text)).toEqual(['SENT']);
+            expect(composer.text()).toBe('');
+
+            await act(async () => sends.answers[0]!(false));
+            await settle();
+            expect(composer.text()).toBe('SENT');
+        });
+
+        test('leaves no draft behind when the host took it', async () => {
+            const sends = heldSends();
+            const composer = await mount({ onSend: sends.onSend });
+            await composer.type('SENT');
+            await composer.remount(() => key(composer, 'Enter'));
+            await act(async () => sends.answers[0]!(true));
+            await settle();
+
+            expect(composer.text()).toBe('');
+            expect(readDraft(CHAT)).toEqual(EMPTY_DRAFT);
         });
     });
 
