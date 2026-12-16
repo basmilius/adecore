@@ -263,11 +263,43 @@ describe('what comes back in', () => {
         const second = upload('b.pdf', 'application/pdf');
 
         // The proofs of the review: read as a mention, `[File #2]` came back as `[File #1]` with the files the other way around.
-        for (const text of ['[File #2][x]\n\n[x]: /abc', '~~~\ncode\n    ~~~\n[File #2]']) {
+        const texts = [
+            '[File #2][x]\n\n[x]: /abc',
+            '~~~\ncode\n    ~~~\n[File #2]',
+            // The proofs of the hercontrole: a title over two lines, a title on the next line, and a break in a list item.
+            '[File #2][x]\n\n[x]: /abc "first\nsecond"',
+            '[x]: /a\n  "see [File #2]"',
+            '- ***\n      [File #2]',
+            '[File #2][x]\n\n[x]: /abc (a\ntitle)'
+        ];
+
+        for (const text of texts) {
             const back = fromWire(text, [first, second]);
 
             expect(back).toEqual({ text, imageRefs: [] });
             expect(toWire({ ...back, attachments: [first, second] })).toEqual({ text, attachments: [first, second] });
+        }
+    });
+
+    test('a label the transcript draws as a pill is one here too, and is numbered as the first file it names', () => {
+        const first = upload('a.txt', 'text/plain');
+        const second = upload('b.txt', 'text/plain');
+
+        // The proofs of the hercontrole: these once read as a link or as part of a quote, and the pill was lost.
+        for (const [text, sent] of [
+            ['[File #2][x]\n\n> ~~~\n> [x]: /abc\n> ~~~', '[File #1][x]\n\n> ~~~\n> [x]: /abc\n> ~~~'],
+            ['[File #2][x]\n\n>     [x]: /abc', '[File #1][x]\n\n>     [x]: /abc'],
+            ['[File #2](a\\ b)', '[File #1](a\\ b)'],
+            ['> ***\n[File #2]', '> ***\n[File #1]'],
+            ['> you said\n> ---\n[File #2]', '> you said\n> ---\n[File #1]']
+        ] as const) {
+            const back = fromWire(text, [first, second]);
+            const wire = toWire({ ...back, attachments: [first, second] });
+
+            expect(back.imageRefs.map((ref) => ref.key)).toEqual([uploadKey(second)]);
+            expect(wire).toEqual({ text: sent, attachments: [second, first] });
+            // A second round leaves it as the first one did.
+            expect(toWire({ ...fromWire(wire.text, wire.attachments), attachments: wire.attachments })).toEqual(wire);
         }
     });
 

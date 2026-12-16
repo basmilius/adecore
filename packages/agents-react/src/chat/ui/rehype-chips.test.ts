@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { fileToken, imageToken, numberedFiles, numberedImages } from '@adecore/agent-contracts';
+import { attachmentTokenRanges, fileToken, imageToken, numberedFiles, numberedImages } from '@adecore/agent-contracts';
 import { CHAT_IMAGE_CASES } from '@adecore/agent-contracts/testing';
 import { isValidElement, type ReactElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -93,6 +93,24 @@ describe('pictures and files in a message', () => {
 
     test('a closing fence indented too far closes nothing, so the label after it is code', () => {
         expect(drawn('~~~\ncode\n    ~~~\n[File #1]\n~~~\n[Image #1]')).toEqual([['image', '[Image #1]']]);
+    });
+
+    // The proofs of the hercontrole, each through the real renderer: what the shared reader says and what is drawn are one.
+    const proofs: Array<[name: string, text: string, pill: boolean]> = [
+        ['a link whose definition has a title over two lines', '[File #2][x]\n\n[x]: /abc "first\nsecond"', false],
+        ['the title of a definition on the line after its destination', '[x]: /a\n  "see [File #2]"', false],
+        ['an indented line under a break in a list item', '- ***\n      [File #2]', false],
+        ['a link whose name only quoted code defines', '[File #2][x]\n\n> ~~~\n> [x]: /abc\n> ~~~', true],
+        ['a link whose name only quoted indented code defines', '[File #2][x]\n\n>     [x]: /abc', true],
+        ['the line after a quoted break', '> ***\n[File #2]', true],
+        ['the line after a quoted heading by underline', '> you said\n> ---\n[File #2]', true],
+        ['parentheses with a backslash before a space', '[File #2](a\\ b)', true]
+    ];
+
+    test.each(proofs)('%s', (_name, text, pill) => {
+        expect(drawn(text, 2, 2)).toEqual(pill ? [['file', '[File #2]']] : []);
+        // And the shared reader says the same of it.
+        expect(attachmentTokenRanges(text, { images: 2, files: 2 })).toHaveLength(pill ? 1 : 0);
     });
 
     test('a link by reference draws no pill', () => {

@@ -580,6 +580,63 @@ export const CHAT_IMAGE_CASES: ChatImageCase[] = [
         text: 'see\n2. [File #1]\n\n    [File #2]',
         attachments: [pdf('a.pdf'), pdf('b.pdf')],
         expected: [{ from: 7, to: 16, n: 1, kind: 'file', attachment: 0 }]
+    },
+    {
+        name: 'a title that runs over two lines is part of its definition',
+        text: '[File #2][x] and [File #1]\n\n[x]: /abc "first\nsecond"',
+        attachments: [txt('a.txt'), txt('b.txt')],
+        expected: [{ from: 17, to: 26, n: 1, kind: 'file', attachment: 0 }]
+    },
+    {
+        name: 'a title on the line after its destination is part of the definition',
+        text: '[x]: /a\n  "see [File #2]"\n[File #1]',
+        attachments: [txt('a.txt'), txt('b.txt')],
+        expected: [{ from: 26, to: 35, n: 1, kind: 'file', attachment: 0 }]
+    },
+    {
+        name: 'a line after a destination that holds more than a title is text',
+        text: '[x]: /a\n  "see [File #2]" and [File #1][x]',
+        attachments: [txt('a.txt'), txt('b.txt')],
+        expected: [{ from: 15, to: 24, n: 2, kind: 'file', attachment: 1 }]
+    },
+    {
+        name: 'a title that a blank line cuts off is none, and neither is its definition',
+        text: '[File #2][x]\n\n[x]: /abc "first\n\nsecond" [File #1]',
+        attachments: [txt('a.txt'), txt('b.txt')],
+        expected: [
+            { from: 0, to: 9, n: 2, kind: 'file', attachment: 1 },
+            { from: 40, to: 49, n: 1, kind: 'file', attachment: 0 }
+        ]
+    },
+    {
+        name: 'a break behind a list marker ends the paragraph of its item',
+        text: '- ***\n      [File #2]\n\n  [File #1]',
+        attachments: [txt('a.txt'), txt('b.txt')],
+        expected: [{ from: 25, to: 34, n: 1, kind: 'file', attachment: 0 }]
+    },
+    {
+        name: 'a definition in quoted code defines nothing',
+        text: '[File #2][x]\n\n> ~~~\n> [x]: /abc\n> ~~~',
+        attachments: [txt('a.txt'), txt('b.txt')],
+        expected: [{ from: 0, to: 9, n: 2, kind: 'file', attachment: 1 }]
+    },
+    {
+        name: 'a definition in quoted indented code defines nothing',
+        text: '[File #2][x]\n\n>     [x]: /abc',
+        attachments: [txt('a.txt'), txt('b.txt')],
+        expected: [{ from: 0, to: 9, n: 2, kind: 'file', attachment: 1 }]
+    },
+    {
+        name: 'the line after a quoted break is outside the quote',
+        text: '> ***\n[File #1]',
+        attachments: [txt('a.txt')],
+        expected: [{ from: 6, to: 15, n: 1, kind: 'file', attachment: 0 }]
+    },
+    {
+        name: 'the line after a quoted heading by underline is outside the quote',
+        text: '> you said\n> ---\n[File #1]',
+        attachments: [txt('a.txt')],
+        expected: [{ from: 17, to: 26, n: 1, kind: 'file', attachment: 0 }]
     }
 ];
 
@@ -655,5 +712,29 @@ export const CHAT_ATTACHMENT_ORDER_CASES: ChatAttachmentOrderCase[] = [
         draft: '~~~\n    ~~~\n{0}\n~~~\n{1}',
         attachments: [pdf('a.pdf'), pdf('b.pdf')],
         expected: { text: '~~~\n    ~~~\n[File #2]\n~~~\n[File #1]', order: [1, 0] }
+    },
+    {
+        name: 'a pill in a link whose definition has a title over two lines names nothing',
+        draft: '{1}[x] and {0}\n\n[x]: /abc "first\nsecond"',
+        attachments: [txt('a.txt'), txt('b.txt')],
+        expected: { text: '[File #2][x] and [File #1]\n\n[x]: /abc "first\nsecond"', order: [0, 1] }
+    },
+    {
+        name: 'a pill in the title of a definition names nothing',
+        draft: '[x]: /a\n  "see {1}"\n{0}',
+        attachments: [txt('a.txt'), txt('b.txt')],
+        expected: { text: '[x]: /a\n  "see [File #2]"\n[File #1]', order: [0, 1] }
+    },
+    {
+        name: 'a pill indented under a break in a list item is code',
+        draft: '- ***\n      {0}\n\n{1}',
+        attachments: [txt('a.txt'), txt('b.txt')],
+        expected: { text: '- ***\n      [File #2]\n\n[File #1]', order: [1, 0] }
+    },
+    {
+        name: 'a pill right after a quoted break names its file',
+        draft: '> ***\n{1} and {0}',
+        attachments: [txt('a.txt'), txt('b.txt')],
+        expected: { text: '> ***\n[File #1] and [File #2]', order: [1, 0] }
     }
 ];

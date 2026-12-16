@@ -80,13 +80,20 @@ export function imageTokenRanges(text: string, imageCount: number): ChatImageTok
  *   carries on the paragraph or the quote before it.
  * - A list marker (`-`, `+`, `*`, or up to nine digits and `.` or `)`, each followed by a space)
  *   opens an item whose content starts after it. What follows the marker is read as a line of its
- *   own: another marker, a quote, a fence, or code when five or more columns follow the marker.
+ *   own: another marker, a quote, a fence, a heading, a break, or code when five or more columns
+ *   follow the marker.
  * - A line whose first character after its markers is `>` is a quote. The line right after it
  *   carries the quote on unless it is blank or starts a list item, a fence or a heading, as
- *   Markdown draws that line inside the quote too.
- * - A line that opens a paragraph with `[name]: destination`, and an optional title in quotes or
- *   parentheses after it, defines `name` and is no text itself. The destination may stand alone on
- *   the next line. Several may follow each other, and one in a quote counts for the whole text.
+ *   Markdown draws that line inside the quote too. Only a paragraph is carried on: a quoted line
+ *   that is code (a fence up to the quoted line that closes it, or four columns past the `>` and
+ *   its space), a heading, a break or a `>` alone leaves the next line outside the quote.
+ * - A line that opens a paragraph with `[name]: destination` defines `name` and is no text
+ *   itself. The destination may stand alone on the next line. A title in quotes or parentheses
+ *   may follow it, on the same line or the next, and run over lines that carry the paragraph on;
+ *   those lines go with the definition. A title that does not hold leaves the definition without
+ *   one when the destination ended its line, and takes the definition with it otherwise. Several
+ *   definitions may follow each other, and one in a quote counts for the whole text, unless it
+ *   stands in the quote's code.
  *   Names are compared without regard to case, with every run of white space as one space. A name
  *   spelled like a label (`Image #2`) defines nothing and its line is text: whether a label names a
  *   file may not depend on its number, which changes with the order the files are named in.
@@ -98,7 +105,11 @@ export function imageTokenRanges(text: string, imageCount: number): ChatImageTok
  *   end. `[...]` right before `(destination)` is a link with everything between its brackets, and
  *   so is `[...]` right before `[name]` when that name is defined. A destination holds no white
  *   space and its parentheses in pairs, or stands between `<` and `>` on one line; a title in
- *   quotes or parentheses may follow it after white space.
+ *   quotes or parentheses may follow it after white space. A backslash takes the meaning from
+ *   the ASCII punctuation after it and from nothing else.
+ *
+ * What is left to the reader that draws the message: a list or a quote inside a quote is read as
+ * that one quote, and a block of HTML as a paragraph.
  */
 export function attachmentTokenRanges(text: string, counts: { images: number; files: number }): ChatAttachmentTokenRange[] {
     const images = counts.images >= 1 && text.includes('[Image #');
@@ -134,6 +145,8 @@ function blocks(text: string): { paragraphs: Span[]; defined: Set<string> } {
     let before: 'none' | 'quote' | 'text' = 'none';
     // The line before was a quoted line that defines a name, which the next quoted line may do too.
     let quotedDefinition = false;
+    // The fence that is open inside the quote the lines are in, which no line outside the quote carries on.
+    let quoteFence: string | null = null;
     // The line before held a list marker and nothing after it: a blank line now ends that item, where it would leave any other open.
     let emptyItem = false;
     let paragraph: number | null = null;
@@ -165,6 +178,10 @@ function blocks(text: string): { paragraphs: Span[]; defined: Set<string> } {
         const wasEmptyItem = emptyItem;
         quotedDefinition = false;
         emptyItem = false;
+
+        if (blank || line[at] !== '>') {
+            quoteFence = null;
+        }
 
         if (fence !== null) {
             if (blank || column >= fenceBase) {
@@ -199,7 +216,7 @@ function blocks(text: string): { paragraphs: Span[]; defined: Set<string> } {
         const afterDefinition = before === 'text' && paragraph === start;
 
         const define = (from: number): boolean => {
-            const definition = definitions ? definitionAt(line, from, lines[index + 1], lists.at(-1) ?? 0) : null;
+            const definition = definitions ? definitionAt(lines, index, from, lists.at(-1) ?? 0) : null;
 
             if (definition === null) {
                 return false;
@@ -208,7 +225,8 @@ function blocks(text: string): { paragraphs: Span[]; defined: Set<string> } {
             endParagraph(start);
             defined.add(definition.name);
 
-            if (definition.lines === 2) {
+            // The lines its destination and its title stand on are part of it.
+            for (let taken = 1; taken < definition.lines; taken++) {
                 index++;
                 offset += lines[index]!.length + 1;
             }
@@ -270,7 +288,8 @@ function blocks(text: string): { paragraphs: Span[]; defined: Set<string> } {
             }
         }
 
-        if (code || at === line.length || line[at] === '\r') {
+        // What a marker is followed by is read as a line of its own, so a break behind it is a break in its item.
+        if (code || at === line.length || line[at] === '\r' || (item && matchAt(BREAK, line, at) !== null)) {
             endParagraph(start);
             before = 'none';
             continue;
@@ -280,8 +299,49 @@ function blocks(text: string): { paragraphs: Span[]; defined: Set<string> } {
             endParagraph(start);
             leaveLists(column);
 
-            if (definitions && (before !== 'quote' || wasQuotedDefinition)) {
-                const definition = definitionAt(line, quoted(line, at), unquoted(lines[index + 1]), 0);
+            // A quote is hidden whole; what it holds only decides what its names are and whether the next line is still in it.
+            const content = quoteContent(line, at);
+            const carried: boolean = before === 'quote';
+            before = 'none';
+
+            if (quoteFence !== null) {
+                const marker = content.code ? undefined : matchAt(FENCE_END, line, content.at)?.trimEnd();
+
+                if (marker !== undefined && marker[0] === quoteFence[0] && marker.length >= quoteFence.length) {
+                    quoteFence = null;
+                }
+
+                continue;
+            }
+
+            if (content.at === line.length || line[content.at] === '\r') {
+                continue;
+            }
+
+            // Code needs a blank line before it; right under a paragraph it is more of that paragraph.
+            if (content.code) {
+                before = carried ? 'quote' : 'none';
+                continue;
+            }
+
+            const quotedFence = fenceAt(line, content.at);
+
+            if (quotedFence !== null) {
+                quoteFence = quotedFence;
+                continue;
+            }
+
+            if (
+                matchAt(HEADING, line, content.at) !== null ||
+                matchAt(BREAK, line, content.at) !== null ||
+                (carried && matchAt(UNDERLINE, line, content.at) !== null)
+            ) {
+                continue;
+            }
+
+            if (definitions && (!carried || wasQuotedDefinition)) {
+                const next = unquoted(lines[index + 1]);
+                const definition = definitionAt(next === undefined ? [line] : [line, next], 0, quoted(line, content.at), 0);
 
                 if (definition !== null) {
                     defined.add(definition.name);
@@ -289,14 +349,13 @@ function blocks(text: string): { paragraphs: Span[]; defined: Set<string> } {
                 }
             }
 
-            before = quoteCarries(line, at) ? 'quote' : 'none';
+            before = 'quote';
             continue;
         }
 
-        const opening = matchAt(FENCE, line, at);
+        const opening = fenceAt(line, at);
 
-        // Backticks further on the line make it a code span of the paragraph, not a fence.
-        if (opening !== null && (opening[0] === '~' || !line.includes('`', at + opening.length))) {
+        if (opening !== null) {
             endParagraph(start);
             leaveLists(column);
             fence = opening;
@@ -635,8 +694,6 @@ function titleEnd(line: string, at: number): number {
             i++;
         } else if (character === close) {
             return i + 1;
-        } else if (character === '(' && open === '(') {
-            return -1;
         }
     }
 
@@ -660,8 +717,15 @@ function quoted(line: string, at: number): number {
     }
 }
 
-// Whether the line after a quoted one can carry the quote on: only a paragraph does, not a heading, a fence, code or a `>` alone.
-function quoteCarries(line: string, at: number): boolean {
+// The fence a line opens at `at`, or null. Backticks further on the line make it a code span of a paragraph, not a fence.
+function fenceAt(line: string, at: number): string | null {
+    const fence = matchAt(FENCE, line, at);
+
+    return fence !== null && (fence[0] === '~' || !line.includes('`', at + fence.length)) ? fence : null;
+}
+
+// Where a quoted line starts behind its `>`, each of which may take one space, and whether four columns more make it code.
+function quoteContent(line: string, at: number): { at: number; code: boolean } {
     let from = at;
 
     for (;;) {
@@ -672,16 +736,7 @@ function quoteCarries(line: string, at: number): boolean {
             continue;
         }
 
-        const fence = matchAt(FENCE, line, content.at);
-
-        return (
-            content.at < line.length &&
-            line[content.at] !== '\r' &&
-            // One space belongs to the `>`; four more make code.
-            content.column < 5 &&
-            matchAt(HEADING, line, content.at) === null &&
-            (fence === null || (fence[0] === '`' && line.includes('`', content.at + fence.length)))
-        );
+        return { at: content.at, code: content.column >= 5 };
     }
 }
 
@@ -719,11 +774,10 @@ function carriesOn(line: string, base: number): number {
         return at;
     }
 
-    const fence = matchAt(FENCE, line, at);
     const marker = matchAt(LIST_MARKER, line, at);
 
     return line[at] === '>' ||
-        (fence !== null && (fence[0] === '~' || !line.includes('`', at + fence.length))) ||
+        fenceAt(line, at) !== null ||
         matchAt(HEADING, line, at) !== null ||
         matchAt(BREAK, line, at) !== null ||
         matchAt(UNDERLINE, line, at) !== null ||
@@ -739,11 +793,47 @@ function blankFrom(line: string, at: number): boolean {
 }
 
 /*
- * The name a line defines for links when it opens a paragraph with `[name]: destination` at `at`,
- * and how many lines that takes: the destination may stand alone on the line after it, when that
- * line carries the paragraph on. Null for a line that defines none, which is text.
+ * The line a title ends on that opens at `at` of line `index`, or -1. A title may run over lines that
+ * carry the paragraph on, and nothing but white space follows it on its last line.
  */
-function definitionAt(line: string, at: number, next: string | undefined, base: number): { name: string; lines: 1 | 2 } | null {
+function titleLines(lines: readonly string[], index: number, at: number, base: number): number {
+    let line = lines[index]!;
+    const open = line[at];
+    const close = open === '(' ? ')' : open;
+
+    if (open !== '"' && open !== "'" && open !== '(') {
+        return -1;
+    }
+
+    for (let i = at + 1; ; i++) {
+        if (i >= line.length) {
+            const next = lines[index + 1];
+
+            if (next === undefined || carriesOn(next, base) < 0) {
+                return -1;
+            }
+
+            index++;
+            line = next;
+            i = -1;
+        } else if (escapes(line, i)) {
+            i++;
+        } else if (line[i] === close) {
+            return blankFrom(line, i + 1) ? index : -1;
+        }
+    }
+}
+
+/*
+ * The name the line at `index` defines for links when it opens a paragraph with `[name]: destination`
+ * at `at`, and how many lines that takes. The destination may stand alone on the line after it, and
+ * a title may follow on the line of the destination or on the one after and run over several, as
+ * long as each of those lines carries the paragraph on. A title that does not hold leaves the name
+ * defined when the destination ended its line, and the lines of that title are text. Null for a line
+ * that defines none, which is text.
+ */
+function definitionAt(lines: readonly string[], index: number, at: number, base: number): { name: string; lines: number } | null {
+    const line = lines[index]!;
     const colon = nameEnd(line, at);
 
     if (colon < 0 || line[colon] !== ':') {
@@ -757,21 +847,21 @@ function definitionAt(line: string, at: number, next: string | undefined, base: 
         return null;
     }
 
-    let rest = line;
+    let on = index;
     let from = indentation(line, colon + 1, 0).at;
-    let taken: 1 | 2 = 1;
 
     if (from === line.length || line[from] === '\r') {
+        const next = lines[index + 1];
         from = next === undefined ? -1 : carriesOn(next, base);
 
-        if (next === undefined || from < 0) {
+        if (from < 0) {
             return null;
         }
 
-        rest = next;
-        taken = 2;
+        on = index + 1;
     }
 
+    const rest = lines[on]!;
     const destination = destinationEnd(rest, from);
 
     if (destination < 0) {
@@ -779,13 +869,17 @@ function definitionAt(line: string, at: number, next: string | undefined, base: 
     }
 
     if (blankFrom(rest, destination)) {
-        return { name, lines: taken };
+        const next = lines[on + 1];
+        const title = next === undefined ? -1 : carriesOn(next, base);
+        const last = title < 0 ? -1 : titleLines(lines, on + 1, title, base);
+
+        return { name, lines: (last < 0 ? on : last) - index + 1 };
     }
 
     const title = indentation(rest, destination, 0).at;
-    const end = title > destination ? titleEnd(rest, title) : -1;
+    const last = title > destination ? titleLines(lines, on, title, base) : -1;
 
-    return end >= 0 && blankFrom(rest, end) ? { name, lines: taken } : null;
+    return last < 0 ? null : { name, lines: last - index + 1 };
 }
 
 /*

@@ -105,6 +105,51 @@ describe('attachment labels', () => {
         ).toEqual(Array.from({ length: 9 }, () => false));
     });
 
+    test('a definition takes the lines of its title with it, and leaves them when they are none', () => {
+        const two = { images: 0, files: 2 };
+
+        // The proofs of the hercontrole: a title over two lines, and a title on the line after the destination.
+        expect(attachmentTokenRanges('[File #2][x]\n\n[x]: /abc "first\nsecond"', two)).toEqual([]);
+        expect(attachmentTokenRanges('[x]: /a\n  "see [File #2]"', two)).toEqual([]);
+        expect(attachmentTokenRanges("[x]: /a\n'one\ntwo [File #2]\nthree'\n[File #1][x]", two)).toEqual([]);
+        expect(attachmentTokenRanges('[x]:\n/a\n(see [File #2])\n[File #1]', two)).toEqual([{ from: 24, to: 33, n: 1, kind: 'file' }]);
+        // More than a title after it: the name stands, and that line is text.
+        expect(attachmentTokenRanges('[x]: /a\n"see [File #2]" more\n\n[File #1][x]', two)).toEqual([{ from: 13, to: 22, n: 2, kind: 'file' }]);
+        // A title that opens on the line of the destination and never closes takes the definition with it.
+        expect(attachmentTokenRanges('[File #2][x]\n\n[x]: /abc "first\n\nsecond"', two)).toEqual([{ from: 0, to: 9, n: 2, kind: 'file' }]);
+        expect(attachmentTokenRanges('[File #2][x]\n\n[x]: /abc "first\n- second"', two)).toEqual([{ from: 0, to: 9, n: 2, kind: 'file' }]);
+        // As Markdown reads it here, a title in parentheses ends at the first one that closes.
+        expect(attachmentTokenRanges('[File #2][x]\n\n[x]: /abc (a (title)', two)).toEqual([]);
+    });
+
+    test('what follows a list marker is read as a line of its own', () => {
+        const two = { images: 0, files: 2 };
+
+        // The proof of the hercontrole: a break in the item, so the indented line under it is code.
+        expect(attachmentTokenRanges('- ***\n      [File #2]', two)).toEqual([]);
+        expect(attachmentTokenRanges('1. ___\n       [File #2]', two)).toEqual([]);
+        expect(attachmentTokenRanges('- text\n      [File #2]', two)).toEqual([{ from: 13, to: 22, n: 2, kind: 'file' }]);
+    });
+
+    test('a quote keeps its own code, headings and breaks apart from its paragraphs', () => {
+        const two = { images: 0, files: 2 };
+        const named = [{ from: 0, to: 9, n: 2, kind: 'file' as const }];
+
+        // The proofs of the hercontrole: a line that looks like a definition inside quoted code defines nothing.
+        expect(attachmentTokenRanges('[File #2][x]\n\n> ~~~\n> [x]: /abc\n> ~~~', two)).toEqual(named);
+        expect(attachmentTokenRanges('[File #2][x]\n\n>     [x]: /abc', two)).toEqual(named);
+        expect(attachmentTokenRanges('[File #2][x]\n\n> # [x]: /abc', two)).toEqual(named);
+        // Outside code the same line does define the name, also after the fence closed.
+        expect(attachmentTokenRanges('[File #2][x]\n\n> ~~~\n> ~~~\n> [x]: /abc', two)).toEqual([]);
+        expect(attachmentTokenRanges('[File #2][x]\n\n>  [x]: /abc', two)).toEqual([]);
+        // A break or a heading by underline in a quote is no paragraph for the next line to carry on.
+        expect(imageTokenRanges('> ***\n[Image #1]', 1)).toEqual([{ from: 6, to: 16, n: 1 }]);
+        expect(imageTokenRanges('> a\n> ---\n[Image #1]', 1)).toEqual([{ from: 10, to: 20, n: 1 }]);
+        expect(imageTokenRanges('> a\n> ===\n[Image #1]', 1)).toEqual([{ from: 10, to: 20, n: 1 }]);
+        expect(imageTokenRanges('> ===\n[Image #1]', 1)).toEqual([]);
+        expect(imageTokenRanges('> a\n>     b\n[Image #1]', 1)).toEqual([]);
+    });
+
     test('a closing fence stands less than four columns past where its list item starts', () => {
         // The proof of the review: the indented fence is code, so the label after it is too.
         expect(attachmentTokenRanges('~~~\n    ~~~\n[File #2]', { images: 0, files: 2 })).toEqual([]);
