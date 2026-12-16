@@ -13,13 +13,14 @@ interface UploadThumbProps {
 }
 
 /* An image the composer holds, drawn from its thumbnail; an empty box of the same size stands in while that is made. */
-export function UploadThumb({ upload, lit = false, label = upload.name }: UploadThumbProps) {
+export function UploadThumb({ upload, lit = false, label }: UploadThumbProps) {
     const url = useUploadThumbnail(upload);
     const edge = lit ? 'border-accent shadow-[0_0_0_1px_var(--accent)]' : 'border-border';
+    const called = label ?? upload.name;
 
     if (url === null) {
-        return <span role="img" aria-label={label} data-lit={lit ? '' : undefined} className={clsx('block bg-surface-sunken', BOX, edge)} />;
+        return <span role="img" aria-label={called} data-lit={lit ? '' : undefined} className={clsx('block bg-surface-sunken', BOX, edge)} />;
     }
 
-    return <img src={url} alt={label} data-lit={lit ? '' : undefined} className={clsx('object-cover', BOX, edge)} />;
+    return <img src={url} alt={called} data-lit={lit ? '' : undefined} className={clsx('object-cover', BOX, edge)} />;
 }
