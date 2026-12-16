@@ -41,6 +41,7 @@ export default {
                 notSentWaits: 'Not sent. Your message waits here until you put it back.',
                 heldWaits: 'This message waits here until you put it back.',
                 heldWhileEditing: 'A message waits here until you are done with the queued one.',
+                queuedNotSavable: 'A queued message cannot be saved right now. Your change stays here.',
                 placeGone_one: 'The picture was not added: its place in the text is gone',
                 placeGone_other: '{{count}} pictures were not added: their place in the text is gone',
                 draftGone_one: 'A file that was still being read was not added: the box holds another message now',

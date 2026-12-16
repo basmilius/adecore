@@ -1,4 +1,4 @@
-import type { AgentKind, ModelSelection } from '@adecore/agent-contracts';
+import type { AgentKind, ChatQueuedMessage, ModelSelection } from '@adecore/agent-contracts';
 import { Button, Icon, Kbd, PromptDialog, Surface, Tooltip } from '@adecore/ui';
 import { formatNumber } from '@adecore/ui/format';
 import clsx from 'clsx';
@@ -153,6 +153,25 @@ function ChatComposer({
     const extraPrompts = useHostExtraPrompts(scope.id, chatId);
     const statusItems = useHostComposerStatus(scope.id, chatId);
 
+    const { takingBack, takeBack } = useTakeBack({
+        chatId,
+        draft: box,
+        setNotice: notice.setNotice,
+        onTaken: () => {
+            history.forget();
+            inputRef.current?.focus();
+        }
+    });
+
+    const queueEdit = useQueueEdit({
+        chatId,
+        draft: box,
+        onStarted: () => {
+            history.forget();
+            inputRef.current?.focus();
+        }
+    });
+
     const { submit, continueTurn, restoreStashed, toggleStash, cancelWaiting } = useComposerSubmit({
         chatId,
         writable,
@@ -169,6 +188,7 @@ function ChatComposer({
         reading: files.reading,
         started: files.started,
         lost: files.lost,
+        cannotSave: queueEdit !== null && queueEdit.editingId !== null && !queueEdit.savable,
         onSend: (text, extras) => {
             // Saving an edit writes the queued message anew where it stands, and sends nothing.
             if (queueEdit !== null && queueEdit.editingId !== null) {
@@ -195,26 +215,19 @@ function ChatComposer({
         }
     });
 
-    const { takingBack, takeBack } = useTakeBack({
-        chatId,
-        draft: box,
-        setNotice: notice.setNotice,
-        onTaken: () => {
-            history.forget();
-            inputRef.current?.focus();
-        }
-    });
-
-    const queueEdit = useQueueEdit({
-        chatId,
-        draft: box,
-        onStarted: () => {
-            history.forget();
-            inputRef.current?.focus();
-        }
-    });
-
     const editingId = queueEdit?.editingId ?? null;
+
+    /* Edit on a queued message changes it where it stands when the machine can, and takes it back into the draft when not. */
+    const editQueued = (message: ChatQueuedMessage): void => {
+        if (queueEdit === null) {
+            void takeBack(message);
+        } else if (queueEdit.savable) {
+            void queueEdit.start(message);
+        } else {
+            // One is open that cannot be saved now. Neither way of editing another would leave it as it is.
+            notice.setNotice(t('attachments.image.composer.queuedNotSavable'));
+        }
+    };
     // The oldest message that came back and waits beside the box, whole, until a person puts it back.
     const waitingBeside = box.held[0];
     const heldLine = waitingBeside === undefined ? null : heldMessageNotice(waitingBeside, editingId !== null, t);
@@ -387,7 +400,7 @@ function ChatComposer({
                                 held={held}
                                 takingBack={takingBack !== null || queueEdit?.starting === true}
                                 editingId={editingId}
-                                onEdit={(message) => void (queueEdit === null ? takeBack(message) : queueEdit.start(message))}
+                                onEdit={editQueued}
                             />
                         )}
                         {draft.quote !== '' && (

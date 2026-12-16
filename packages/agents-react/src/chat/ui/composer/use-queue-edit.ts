@@ -1,5 +1,5 @@
 import type { ChatAttachmentUpload, ChatQueuedMessage } from '@adecore/agent-contracts';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ChatSendExtras } from '../../../chat-client';
 import { useChatHost } from '../../../host/host';
@@ -20,8 +20,12 @@ interface QueueEditInput {
 
 /*
  * Edits a queued message in the composer while it keeps its place in the queue, so it goes out in its
- * turn with the new text. Null where the chat's machine cannot change a queued message; Edit then takes
- * the message back into the draft instead.
+ * turn with the new text. Null where the chat's machine cannot change a queued message and none is
+ * open; Edit then takes the message back into the draft instead.
+ *
+ * A machine may say for a while that it cannot, such as before it told what it answers. An edit that
+ * is open stays open through that: nothing a person wrote in it goes away by itself. `savable` says
+ * whether it can be saved now, and Escape ends it either way.
  */
 export function useQueueEdit({ chatId, draft: { editing, queuedStamp, openQueued, closeQueued }, onStarted }: QueueEditInput) {
     const { t } = useTranslation('agent-chat');
@@ -29,19 +33,11 @@ export function useQueueEdit({ chatId, draft: { editing, queuedStamp, openQueued
     const scope = useChatScope();
     const actions = useChatActions();
     const editQueued = actions.editQueued;
-    const can = useHostCanEditQueued(scope.id, chatId) && editQueued !== undefined;
+    const can = useHostCanEditQueued(scope.id, chatId);
     const readFiles = useQueuedFiles(chatId);
     const [starting, setStarting] = useState(false);
 
-    // A machine that stops changing queued messages while one is open leaves nothing to save it with. The edit ends as
-    // Escape ends it, so the box is the chat's draft again and a message that waited for the edit can be put back.
-    useEffect(() => {
-        if (!can && editing !== null) {
-            closeQueued('cancel');
-        }
-    }, [can, editing, closeQueued]);
-
-    if (!can || editQueued === undefined) {
+    if ((!can || editQueued === undefined) && editing === null) {
         return null;
     }
 
@@ -101,7 +97,7 @@ export function useQueueEdit({ chatId, draft: { editing, queuedStamp, openQueued
 
     /* The composer clears itself on a send, so what it held before comes back once the machine answered. */
     const save = async (text: string, extras: ChatSendExtras): Promise<void> => {
-        if (editing === null) {
+        if (editing === null || !can || editQueued === undefined) {
             return;
         }
 
@@ -148,5 +144,5 @@ export function useQueueEdit({ chatId, draft: { editing, queuedStamp, openQueued
         }
     };
 
-    return { editingId: editing?.messageId ?? null, starting, start, cancel, save };
+    return { editingId: editing?.messageId ?? null, savable: can && editQueued !== undefined, starting, start, cancel, save };
 }

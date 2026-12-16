@@ -3665,8 +3665,10 @@ describe('pictures named in the text', () => {
         });
     });
 
-    describe('a machine that stops changing queued messages while one is open in the box', () => {
-        test('ends the edit as Escape would, and a message that waited for it can be put back', async () => {
+    describe('a machine that does not change queued messages for a while, with one open in the box', () => {
+        const CANNOT_SAVE = 'A queued message cannot be saved right now. Your change stays here.';
+
+        test('keeps the edit: Enter says it cannot be saved, and Escape ends it for a message that waited', async () => {
             const sends = heldSends();
             const { edits, options } = editingInPlace({ id: 'queued', text: 'OTHER', createdAt: 1 });
             let can = true;
@@ -3678,14 +3680,26 @@ describe('pictures named in the text', () => {
             await settle();
             await act(async () => sends.answers[0]!(false));
             await settle();
-            expect(composer.text()).toBe('OTHER');
+            await composer.caret(composer.text().length);
+            await composer.type(' changed');
 
             can = false;
             await composer.visibility(true);
             await settle();
 
+            // Nothing a person wrote goes away by itself, and the message that waited says what it waits for.
+            expect(composer.text()).toBe('OTHER changed');
+            expect(notices(composer)).toEqual(['A message waits here until you are done with the queued one.']);
+
+            await composer.press('Enter');
+            await settle();
+            expect(composer.text()).toBe('OTHER changed');
+            expect(composer.sent.map((entry) => entry.text)).toEqual(['SECRET']);
+            expect(edits).toEqual([]);
+            expect(notices(composer)).toContain(CANNOT_SAVE);
+
+            await composer.press('Escape');
             expect(composer.text()).toBe('BEFORE');
-            expect(notices(composer)).toEqual(['Not sent. Your message waits here until you put it back.']);
 
             await composer.click(button(composer, 'Put back')!);
             await settle();
@@ -3696,33 +3710,59 @@ describe('pictures named in the text', () => {
             expect(composer.sent.map((entry) => entry.text)).toEqual(['SECRET', 'SECRET\n\nBEFORE']);
             expect(edits).toEqual([]);
         });
-    });
 
-    describe('a machine that stopped changing queued messages while the composer was away', () => {
-        test('leaves the chat its own draft in the box, and the queued message as it stands', async () => {
-            const { edits, options } = editingInPlace({ id: 'queued', text: 'OTHER', createdAt: 1 });
+        test('keeps the change and its picture in a composer that came back before the machine said what it can do', async () => {
+            const { edits, options } = editingInPlace({ id: 'queued', text: 'saved', createdAt: 1 });
             let can = true;
             const composer = await mount({ ...options, host: { ...options.host, useCanEditQueued: () => can } });
             await composer.type('BEFORE');
             await composer.click(composer.byLabel('Edit')!);
             await settle();
             await composer.caret(composer.text().length);
-            await composer.type(' changed');
+            await composer.type(' changed ');
+            await paste(composer, picture('edited.png'));
+            await settle();
+            expect(read(composer)).toBe('OTHER changed {edited.png 1} ');
 
             can = false;
             await composer.remount();
             await settle();
+            expect(read(composer)).toBe('OTHER changed {edited.png 1} ');
+            expect(files(composer)).toEqual(['edited.png']);
 
-            expect(composer.text()).toBe('BEFORE');
-            await composer.press('Enter');
-            expect(composer.sent.map((entry) => entry.text)).toEqual(['BEFORE']);
-            expect(edits).toEqual([]);
-
-            // The edit is over for good: a composer that comes after this one does not open it again.
             can = true;
-            await composer.remount();
+            await composer.visibility(true);
             await settle();
-            expect(composer.text()).toBe('');
+            expect(read(composer)).toBe('OTHER changed {edited.png 1} ');
+            expect(notices(composer)).toEqual([]);
+
+            await composer.press('Enter');
+            await settle();
+            const [, , edit] = edits[0] as [string, string, { text: string; attachments: Array<{ name: string }> }];
+            expect(edit.text).toBe('OTHER changed [Image #1]');
+            expect(edit.attachments.map((file) => file.name)).toEqual(['edited.png']);
+            expect(composer.sent).toEqual([]);
+            expect(composer.text()).toBe('BEFORE');
+        });
+
+        test('opens no other queued message meanwhile, and says why', async () => {
+            const { edits, options } = editingInPlace({ id: 'queued', text: 'saved', createdAt: 1 });
+            let can = true;
+            const composer = await mount({ ...options, host: { ...options.host, useCanEditQueued: () => can } });
+            await composer.click(composer.byLabel('Edit')!);
+            await settle();
+            await composer.caret(composer.text().length);
+            await composer.type(' changed');
+
+            can = false;
+            await composer.visibility(true);
+            await composer.click(composer.byLabel('Edit')!);
+            await settle();
+
+            expect(composer.text()).toBe('OTHER changed');
+            expect(notices(composer)).toEqual([CANNOT_SAVE]);
+            expect(composer.calls.filter(([name]) => name === 'unqueue')).toEqual([]);
+            expect(edits).toEqual([]);
         });
     });
 

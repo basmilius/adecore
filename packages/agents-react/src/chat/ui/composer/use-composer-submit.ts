@@ -42,6 +42,8 @@ interface SubmitInput {
     /* How many imports were started and how many never reached the draft; a change in either calls off a send that waited. */
     started: number;
     lost: number;
+    /* A queued message is open in the box and the machine cannot save it now: Enter says so and leaves it as it is. */
+    cannotSave: boolean;
     onSend(text: string, extras: ChatSendExtras): void | Promise<boolean>;
 }
 
@@ -62,6 +64,7 @@ export function useComposerSubmit({
     reading,
     started,
     lost,
+    cannotSave,
     onSend
 }: SubmitInput) {
     const { t } = useTranslation('agent-chat');
@@ -133,6 +136,14 @@ export function useComposerSubmit({
     };
 
     const submit = (how: ComposerSend = 'default'): void => {
+        // The box is a queued message then and no draft: nothing of it goes out as a message of its own, and it stays open.
+        if (cannotSave) {
+            wait(null);
+            setNotice(t('attachments.image.composer.queuedNotSavable'));
+
+            return;
+        }
+
         const alternate = how === 'alternate';
         const delivery = steerable && (alternate ? sendDelivery === 'queue' : sendDelivery === 'steer') ? 'steer' : 'queue';
         const { quote, quoteSource } = draft;
