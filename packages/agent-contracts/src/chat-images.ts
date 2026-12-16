@@ -29,8 +29,6 @@ const HEADING = /#{1,6}(?:[ \t]|\r?$)/y;
 const BREAK = /(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})\r?$/y;
 // A line of `=` or of `-` alone right under a paragraph makes that paragraph a heading.
 const UNDERLINE = /(?:=+|-+)[ \t]*\r?$/y;
-// What makes the brackets before it a link: a destination without spaces or between angle brackets, and a title in quotes.
-const LINK_TAIL = /\(\s*(?:<[^<>\n]*>|[^\s()<][^\s()]*(?:\([^\s()]*\)[^\s()]*)*)?(?:\s+(?:"[^"\n]*"|'[^'\n]*'))?\s*\)/y;
 
 export function imageToken(n: number): string {
     return `[Image #${n}]`;
@@ -98,7 +96,9 @@ export function imageTokenRanges(text: string, imageCount: number): ChatImageTok
  *   marker opens an item only with something after it, and a numbered one only at 1.
  * - Within a paragraph a code span pairs two backtick runs of equal length, also across a line
  *   end. `[...]` right before `(destination)` is a link with everything between its brackets, and
- *   so is `[...]` right before `[name]` when that name is defined.
+ *   so is `[...]` right before `[name]` when that name is defined. A destination holds no white
+ *   space and its parentheses in pairs, or stands between `<` and `>` on one line; a title in
+ *   quotes or parentheses may follow it after white space.
  */
 export function attachmentTokenRanges(text: string, counts: { images: number; files: number }): ChatAttachmentTokenRange[] {
     const images = counts.images >= 1 && text.includes('[Image #');
@@ -566,7 +566,52 @@ function destinationEnd(text: string, at: number): number {
     return depth === 0 && i > at ? Math.min(i, text.length) : -1;
 }
 
-// The end of a link's title that opens at `at` on one line, or -1: between two quotes of one kind or between parentheses.
+function pastWhiteSpace(text: string, at: number): number {
+    while (text[at] === ' ' || text[at] === '\t' || text[at] === '\n' || text[at] === '\r') {
+        at++;
+    }
+
+    return at;
+}
+
+/*
+ * The end of `(destination "title")` that opens at `at`, or -1 for parentheses that make no link of
+ * the brackets before them. Read in one walk: the white space, the destination and the title are each
+ * passed once, so a long run of any of them without the closing parenthesis costs its length and no
+ * more, however the three could be divided.
+ */
+function destinationClose(text: string, at: number): number {
+    let i = pastWhiteSpace(text, at + 1);
+
+    if (text[i] === ')') {
+        return i + 1;
+    }
+
+    const destination = destinationEnd(text, i);
+
+    if (destination < 0) {
+        return -1;
+    }
+
+    i = pastWhiteSpace(text, destination);
+
+    if (text[i] === ')') {
+        return i + 1;
+    }
+
+    // A title stands apart from the destination.
+    const title = i > destination ? titleEnd(text, i) : -1;
+
+    if (title < 0) {
+        return -1;
+    }
+
+    i = pastWhiteSpace(text, title);
+
+    return text[i] === ')' ? i + 1 : -1;
+}
+
+// The end of a link's title that opens at `at`, or -1: between two quotes of one kind or between parentheses, up to the end of the text it is handed.
 function titleEnd(line: string, at: number): number {
     const open = line[at];
     const close = open === '(' ? ')' : open;
@@ -767,10 +812,10 @@ function links(paragraph: string, code: readonly Span[], defined: ReadonlySet<st
             open.push(at);
         } else if (character === ']' && open.length > 0) {
             const from = open.pop()!;
-            const tail = paragraph[at + 1] === '(' ? matchAt(LINK_TAIL, paragraph, at + 1) : null;
+            const end = paragraph[at + 1] === '(' ? destinationClose(paragraph, at + 1) : -1;
 
-            if (tail !== null) {
-                spans.push([from, at + 1 + tail.length]);
+            if (end >= 0) {
+                spans.push([from, end]);
                 continue;
             }
 

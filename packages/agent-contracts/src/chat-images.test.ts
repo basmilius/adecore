@@ -116,6 +116,22 @@ describe('attachment labels', () => {
         expect(imageTokenRanges('1. ~~~\n\n   [Image #1]', 1)).toEqual([]);
     });
 
+    test('parentheses that never close make no link, however much stands in them', () => {
+        const one = { images: 0, files: 1 };
+
+        // The proof of the review, in small: an open parenthesis, white space and a word.
+        expect(attachmentTokenRanges(`[File #1](${' '.repeat(500)}x `, one)).toEqual([{ from: 0, to: 9, n: 1, kind: 'file' }]);
+        expect(attachmentTokenRanges(`[File #1](${'('.repeat(40)}`, one)).toHaveLength(1);
+        expect(attachmentTokenRanges('[File #1](a "never closed', one)).toHaveLength(1);
+        expect(attachmentTokenRanges('[File #1](<a b', one)).toHaveLength(1);
+        // The same shapes closed are links.
+        expect(attachmentTokenRanges('[File #1](a"b")', one)).toEqual([]);
+        expect(attachmentTokenRanges(`[File #1](${' '.repeat(500)}x )`, one)).toEqual([]);
+        expect(attachmentTokenRanges('[File #1](a(b(c))d \n (a title))', one)).toEqual([]);
+        expect(attachmentTokenRanges("[File #1]( <a b>\n'title' )", one)).toEqual([]);
+        expect(attachmentTokenRanges('[File #1](a\\) b)', one)).toHaveLength(1);
+    });
+
     test('a quote runs on until a blank line or a block of its own', () => {
         expect(imageTokenRanges('> a\nb [Image #1]\nc [Image #1]\n\nd [Image #1]', 1)).toEqual([{ from: 33, to: 43, n: 1 }]);
         expect(imageTokenRanges('> a\n# b [Image #1]', 1)).toEqual([{ from: 8, to: 18, n: 1 }]);
