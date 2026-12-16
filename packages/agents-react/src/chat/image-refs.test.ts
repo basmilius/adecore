@@ -239,6 +239,38 @@ describe('what comes back in', () => {
         });
     }
 
+    for (const entry of CHAT_IMAGE_CASES) {
+        test(`there and back and out again: ${entry.name}`, () => {
+            const attachments = entry.attachments.map((file) => upload(file.name, file.mime));
+            const back = fromWire(entry.text, attachments);
+            const wire = toWire({ ...back, attachments });
+            const again = fromWire(wire.text, wire.attachments);
+
+            // The message that leaves again names the same files at the same places, whatever numbers its labels got.
+            expect(again.text).toBe(back.text);
+            expect(again.imageRefs).toEqual(back.imageRefs);
+            expect(toWire({ ...again, attachments: wire.attachments })).toEqual(wire);
+
+            // A label that names nothing is text: without a pill the message leaves as it came, its files in the order they had.
+            if (entry.expected.length === 0) {
+                expect(wire).toEqual({ text: entry.text.replaceAll('\r\n', '\n'), attachments });
+            }
+        });
+    }
+
+    test('a label the transcript draws as a link or as code keeps its number and its file there and back', () => {
+        const first = upload('a.pdf', 'application/pdf');
+        const second = upload('b.pdf', 'application/pdf');
+
+        // The proofs of the review: read as a mention, `[File #2]` came back as `[File #1]` with the files the other way around.
+        for (const text of ['[File #2][x]\n\n[x]: /abc', '~~~\ncode\n    ~~~\n[File #2]']) {
+            const back = fromWire(text, [first, second]);
+
+            expect(back).toEqual({ text, imageRefs: [] });
+            expect(toWire({ ...back, attachments: [first, second] })).toEqual({ text, attachments: [first, second] });
+        }
+    });
+
     const a = upload('a.png');
     const b = upload('b.png');
     const c = upload('c.png');

@@ -117,13 +117,18 @@ A label stays text in code, in a quote and in a link, so its number and the orde
 
 | Where | What counts as it |
 | --- | --- |
-| Fenced code | From a line that starts with three or more backticks or tildes to a line that holds only such a fence, of the same character and at least as long. Backticks with another backtick further on their line are a code span instead. |
+| Fenced code | From a line that starts with three or more backticks or tildes to a line that holds only such a fence, of the same character and at least as long, indented less than four columns past the list item the fence stands in. In a list item the code also ends with the item. Backticks with another backtick further on their line are a code span instead. |
 | Indented code | A line indented four columns or more (a tab runs to the next multiple of four) after a blank line, other code or a heading. Right under a paragraph or a quote such a line carries that on. In a list item the columns count from where the item's content starts. |
 | A code span | Two backtick runs of equal length in one paragraph, also when a line end stands between them. |
 | A quote | A line whose first character is `>`, also after a list marker, and the lines right after it up to a blank line, a list item, a fence or a heading. |
-| A link | `[text](destination)` and `![text](destination)`, from the opening bracket on, where the destination holds no space or stands between `<` and `>` and may be followed by a title in quotes. |
+| A link | `[text](destination)` and `![text](destination)`, from the opening bracket on, where the destination holds no space or stands between `<` and `>` and may be followed by a title in quotes. Also `[text][name]` when the text defines `name`. |
+| A definition | A line that opens a paragraph with `[name]: destination`, with an optional title after it and the destination on the same line or alone on the next. It defines `name` for every link in the text, also from inside a quote, and is no text itself. Names are compared without regard to case, with each run of white space as one space. |
 
-A reader that draws a label never draws one inside code, a quote or a link, whatever these rules say about a text they do not cover, such as a link by reference.
+A paragraph ends at a blank line, a heading (also one made by a line of `=` or `-` under it), a break, a fence, a quote and a list item. Inside a paragraph a list marker opens an item only when something follows it, and a numbered one only at 1.
+
+A name spelled like a label, such as `[Image #2]: https://example.com`, defines nothing: its line is text, and `[Image #2]` stays a label. Whether a label names a file may not depend on its number, which changes with the order the files are named in. A reader that draws Markdown draws such a line and such a label as written, not as the link Markdown would make of them.
+
+A reader that draws a label never draws one inside code, a quote or a link, whatever these rules say about a text they do not cover.
 
 `mentionOrder(mentioned, all)` gives the order in which a draft hands its attachments to the wire: the first mention of each in reading order, pictures and files as one list, then the ones the text never names in the order the draft holds them. Within each kind the label's number is then the place in that list. A draft that names nothing leaves as it is.
 

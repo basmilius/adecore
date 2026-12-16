@@ -453,6 +453,127 @@ export const CHAT_IMAGE_CASES: ChatImageCase[] = [
         text: 'see\n    > [Image #1]',
         attachments: [png('a.png')],
         expected: [{ from: 10, to: 20, n: 1, kind: 'image', attachment: 0 }]
+    },
+    {
+        name: 'a label as the text of a link by reference stays text',
+        text: 'see [File #2][spec] and [File #1]\n\n[spec]: /abc',
+        attachments: [pdf('a.pdf'), pdf('b.pdf')],
+        expected: [{ from: 24, to: 33, n: 1, kind: 'file', attachment: 0 }]
+    },
+    {
+        name: 'a name spelled like a label defines nothing, so the label names its file',
+        text: 'open [Image #1][] or [Image #2]\n\n[image #1]: https://example.com',
+        attachments: [png('a.png'), png('b.png')],
+        expected: [
+            { from: 5, to: 15, n: 1, kind: 'image', attachment: 0 },
+            { from: 21, to: 31, n: 2, kind: 'image', attachment: 1 }
+        ]
+    },
+    {
+        name: 'a line that would define a label is text with that label in it',
+        text: '[File #1] and [File #2]\n\n[File #1]: /abc "the spec"',
+        attachments: [pdf('a.pdf'), pdf('b.pdf')],
+        expected: [
+            { from: 0, to: 9, n: 1, kind: 'file', attachment: 0 },
+            { from: 14, to: 23, n: 2, kind: 'file', attachment: 1 },
+            { from: 25, to: 34, n: 1, kind: 'file', attachment: 0 }
+        ]
+    },
+    {
+        name: 'a label is no name for another link either',
+        text: '[the spec][File #1] and [File #2]\n\n[file #1]: /abc',
+        attachments: [pdf('a.pdf'), pdf('b.pdf')],
+        expected: [
+            { from: 10, to: 19, n: 1, kind: 'file', attachment: 0 },
+            { from: 24, to: 33, n: 2, kind: 'file', attachment: 1 }
+        ]
+    },
+    {
+        name: 'a name that nothing defines makes no link',
+        text: 'see [File #1][spec] and [File #2][]',
+        attachments: [pdf('a.pdf'), pdf('b.pdf')],
+        expected: [
+            { from: 4, to: 13, n: 1, kind: 'file', attachment: 0 },
+            { from: 24, to: 33, n: 2, kind: 'file', attachment: 1 }
+        ]
+    },
+    {
+        name: 'a label inside the text of a link by reference stays text',
+        text: '[see [Image #1] here][ref] or [Image #1]\n\n[REF]: <a b>',
+        attachments: [png('a.png')],
+        expected: [{ from: 30, to: 40, n: 1, kind: 'image', attachment: 0 }]
+    },
+    {
+        name: 'a picture by reference with a label as its text stays text',
+        text: '![Image #1][x] is [Image #1]\n\n[x]: a.png',
+        attachments: [png('a.png')],
+        expected: [{ from: 18, to: 28, n: 1, kind: 'image', attachment: 0 }]
+    },
+    {
+        name: 'a definition in a quote counts for the whole text',
+        text: '> [x]: /abc\n\n[File #1][x] [File #2]',
+        attachments: [pdf('a.pdf'), pdf('b.pdf')],
+        expected: [{ from: 26, to: 35, n: 2, kind: 'file', attachment: 1 }]
+    },
+    {
+        name: 'a definition with its destination on the next line',
+        text: '[x]:\n/abc\n[Image #1][x] and [Image #1]',
+        attachments: [png('a.png')],
+        expected: [{ from: 28, to: 38, n: 1, kind: 'image', attachment: 0 }]
+    },
+    {
+        name: 'two definitions in a row, the second indented',
+        text: '[x]: /abc\n    [y]: /def\n[File #1][y] [File #2][x] [File #2]',
+        attachments: [pdf('a.pdf'), pdf('b.pdf')],
+        expected: [{ from: 50, to: 59, n: 2, kind: 'file', attachment: 1 }]
+    },
+    {
+        name: 'a line with more after its destination defines nothing',
+        text: '[x]: /abc and [File #1][x]',
+        attachments: [pdf('a.pdf')],
+        expected: [{ from: 14, to: 23, n: 1, kind: 'file', attachment: 0 }]
+    },
+    {
+        name: 'a line inside a paragraph defines nothing',
+        text: 'see\n[x]: /abc\nand [Image #1][x]',
+        attachments: [png('a.png')],
+        expected: [{ from: 18, to: 28, n: 1, kind: 'image', attachment: 0 }]
+    },
+    {
+        name: 'a closing fence indented four columns closes nothing',
+        text: '~~~\ncode\n    ~~~\n[File #2]\n~~~\n[File #1]',
+        attachments: [pdf('a.pdf'), pdf('b.pdf')],
+        expected: [{ from: 31, to: 40, n: 1, kind: 'file', attachment: 0 }]
+    },
+    {
+        name: 'a closing fence indented three columns closes',
+        text: '```\ncode\n   ```\n[Image #1]',
+        attachments: [png('a.png')],
+        expected: [{ from: 16, to: 26, n: 1, kind: 'image', attachment: 0 }]
+    },
+    {
+        name: 'in a list item the closing fence counts its columns from the item',
+        text: '- ~~~\n  code\n      ~~~\n  [File #1]\n  ~~~\n- [File #2]',
+        attachments: [pdf('a.pdf'), pdf('b.pdf')],
+        expected: [{ from: 43, to: 52, n: 2, kind: 'file', attachment: 1 }]
+    },
+    {
+        name: 'a fence in a list item ends with the item',
+        text: '- ```\n  code\nafter [Image #1]',
+        attachments: [png('a.png')],
+        expected: [{ from: 19, to: 29, n: 1, kind: 'image', attachment: 0 }]
+    },
+    {
+        name: 'a line of dashes under a paragraph makes it a heading',
+        text: 'Steps [Image #1]\n---\n    [Image #1]',
+        attachments: [png('a.png')],
+        expected: [{ from: 6, to: 16, n: 1, kind: 'image', attachment: 0 }]
+    },
+    {
+        name: 'a numbered marker inside a paragraph opens an item only at 1',
+        text: 'see\n2. [File #1]\n\n    [File #2]',
+        attachments: [pdf('a.pdf'), pdf('b.pdf')],
+        expected: [{ from: 7, to: 16, n: 1, kind: 'file', attachment: 0 }]
     }
 ];
 
@@ -516,5 +637,17 @@ export const CHAT_ATTACHMENT_ORDER_CASES: ChatAttachmentOrderCase[] = [
         draft: 'nothing is named here',
         attachments: [pdf('spec.pdf'), png('a.png')],
         expected: { text: 'nothing is named here', order: [0, 1] }
+    },
+    {
+        name: 'a pill that is the text of a link by reference names nothing',
+        draft: '{1}[x] and {0}\n\n[x]: /abc',
+        attachments: [pdf('a.pdf'), pdf('b.pdf')],
+        expected: { text: '[File #2][x] and [File #1]\n\n[x]: /abc', order: [0, 1] }
+    },
+    {
+        name: 'a pill behind a closing fence that is indented too far names nothing',
+        draft: '~~~\n    ~~~\n{0}\n~~~\n{1}',
+        attachments: [pdf('a.pdf'), pdf('b.pdf')],
+        expected: { text: '~~~\n    ~~~\n[File #2]\n~~~\n[File #1]', order: [1, 0] }
     }
 ];

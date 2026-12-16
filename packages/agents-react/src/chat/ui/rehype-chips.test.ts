@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { fileToken, imageToken, numberedFiles, numberedImages } from '@adecore/agent-contracts';
 import { CHAT_IMAGE_CASES } from '@adecore/agent-contracts/testing';
 import { isValidElement, type ReactElement, type ReactNode } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import ReactMarkdown from 'react-markdown';
 import remarkBreaks from 'remark-breaks';
 import remarkGfm from 'remark-gfm';
@@ -90,9 +91,29 @@ describe('pictures and files in a message', () => {
         expect(drawn(text)).toEqual([]);
     });
 
-    test('a link by reference, which the shared reader does not know, draws no pill either', () => {
+    test('a closing fence indented too far closes nothing, so the label after it is code', () => {
+        expect(drawn('~~~\ncode\n    ~~~\n[File #1]\n~~~\n[Image #1]')).toEqual([['image', '[Image #1]']]);
+    });
+
+    test('a link by reference draws no pill', () => {
         expect(drawn('see [Image #1][spec] and [File #1]\n\n[spec]: https://example.com')).toEqual([['file', '[File #1]']]);
-        expect(drawn('see [Image #1] and [File #1]\n\n[Image #1]: https://example.com')).toEqual([['file', '[File #1]']]);
+        expect(drawn('[File #1][x]\n\n> [x]: /abc')).toEqual([]);
+    });
+
+    test('a name spelled like a label defines nothing: the label is a pill, and the line that would define it is drawn as written', () => {
+        const text = 'see [Image #1] and [File #1][]\n\n[Image #1]: https://example.com\n[file #1]: /abc';
+        const html = renderToStaticMarkup(
+            ReactMarkdown({ children: text, remarkPlugins: [remarkGfm, [remarkImageChips, { imageCount: 1, fileCount: 1 }], remarkBreaks] })
+        );
+
+        expect(drawn(text)).toEqual([
+            ['image', '[Image #1]'],
+            ['file', '[File #1]'],
+            ['image', '[Image #1]']
+        ]);
+        expect(html).not.toContain('<a ');
+        expect(html).toContain(': https://example.com');
+        expect(html).toContain('[file #1]: /abc');
     });
 
     test('the tree has the last word: no pill in a quote, code or a link the shared reader took for a sentence', () => {
