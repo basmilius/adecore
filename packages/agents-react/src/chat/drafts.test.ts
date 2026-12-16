@@ -436,6 +436,55 @@ describe('the text a draft leaves as, beside how the draft was read', () => {
         }
     }
 
+    for (const { kind, mime, label } of kinds) {
+        for (const { name, lead } of leads) {
+            // The proof of the hercontrole: taken back, the label in code is plain characters, and the second send trimmed it into a mention.
+            test(`a ${kind} in code on a first line indented by ${name} is still code after the message is taken back and sent again`, () => {
+                const first = { name: `first.${kind}`, mime, data: 'AAAA' };
+                const second = { name: `second.${kind}`, mime, data: 'AAAA' };
+                const placeholder = placeholderOf(first);
+                const text = `${lead}${placeholder}`;
+                const draft = {
+                    ...EMPTY_DRAFT,
+                    text,
+                    attachments: [first, second],
+                    imageRefs: [{ from: lead.length, to: text.length, key: uploadKey(second) }]
+                };
+
+                expect(draftPills(draft.text, draft.imageRefs, draft.attachments).map((pill) => [pill.n, pill.pill])).toEqual([[2, false]]);
+
+                // Round one: out of the composer.
+                const indent = lead.slice(lead.lastIndexOf('\n') + 1);
+                const sent = outgoingText(draft);
+                const files = toWire(draft).attachments;
+                expect(sent).toBe(`${indent}[${label} #2]`);
+                expect(files).toEqual([first, second]);
+
+                // Back out of the queue: no label is a pill, so the draft holds no range.
+                const back = fromWire(sent, files);
+                expect(back).toEqual({ text: sent, imageRefs: [] });
+                const taken = takeBackIntoDraft(EMPTY_DRAFT, { ...EMPTY_DRAFT, ...back, attachments: files }).draft;
+                expect(taken.imageRefs).toBeUndefined();
+
+                // Round two: the same text and the same files in the same order, and still no mention for whoever reads it.
+                expect(outgoingText(taken)).toBe(sent);
+                expect(toWire(taken).attachments).toEqual(files);
+                expect(fromWire(outgoingText(taken), toWire(taken).attachments).imageRefs).toEqual([]);
+
+                // And with something typed under it, which is how a message joins a box that was not empty.
+                const joined = takeBackIntoDraft({ ...EMPTY_DRAFT, text: 'typed since' }, { ...EMPTY_DRAFT, ...back, attachments: files }).draft;
+                expect(outgoingText(joined)).toBe(`${sent}\n\ntyped since`);
+            });
+        }
+    }
+
+    test('a label a person typed in indented code leaves as code too, and text without a label leaves trimmed', () => {
+        const file = { name: 'a.pdf', mime: 'application/pdf', data: 'AAAA' };
+
+        expect(outgoingText({ ...EMPTY_DRAFT, text: '\n    [File #1]  \n', attachments: [file] })).toBe('    [File #1]');
+        expect(outgoingText({ ...EMPTY_DRAFT, text: '\n    typed  \n', attachments: [file] })).toBe('typed');
+    });
+
     test('under a quote the indented first line is code as well', () => {
         const file = { name: 'a.pdf', mime: 'application/pdf', data: 'AAAA' };
         const draft = { ...EMPTY_DRAFT, quote: 'you said', text: '    [file]', attachments: [file], imageRefs: [{ from: 4, to: 10, key: uploadKey(file) }] };
@@ -444,10 +493,8 @@ describe('the text a draft leaves as, beside how the draft was read', () => {
         expect(fromWire(outgoingText(draft), [file]).imageRefs).toEqual([]);
     });
 
-    test('a draft without a pill leaves trimmed, as it always did', () => {
-        const file = { name: 'a.pdf', mime: 'application/pdf', data: 'AAAA' };
-
-        expect(outgoingText({ ...EMPTY_DRAFT, text: '\n    typed [File #1]  \n', attachments: [file] })).toBe('typed [File #1]');
+    test('a text without a label leaves trimmed, as it always did', () => {
+        expect(outgoingText({ ...EMPTY_DRAFT, text: '\n    typed (File 1)  \n' })).toBe('typed (File 1)');
         expect(outgoingText({ ...EMPTY_DRAFT, text: '  hello  ' })).toBe('hello');
     });
 

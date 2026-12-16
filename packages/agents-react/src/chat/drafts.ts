@@ -238,7 +238,7 @@ export function takeBackIntoDraft(
 const BLANK_LINES_BEFORE = /^(?:[ \t]*\r?\n)+/;
 
 /*
- * A text that names a file, as it leaves. Indentation on its first line stays where it means
+ * A text with a label in it, as it leaves. Indentation on its first line stays where it means
  * something: four columns are code, where a label is text and names nothing, and a list marker
  * counts the lines under it from where it stands. That is how the draft was read when its files were
  * numbered and put in order, so cut off, a label would name another file, or one where it named
@@ -263,16 +263,24 @@ function trimmedAsRead(text: string): string {
     return column >= 4 || /[-+*0-9]/.test(body.charAt(at)) ? body : body.trimStart();
 }
 
+// How a label starts, as a person or a pill wrote it.
+const LABEL = /\[(?:Image|File) #/;
+
 /*
  * The text of a draft as it leaves: pills as the wire's labels, without the white space around it,
  * under its quote. The one text both the length limit counts and the send hands over, so the two
- * never disagree. A draft without a pill leaves trimmed, byte for byte as it always did; one that
- * names a file keeps the indentation its reading rests on (`trimmedAsRead`).
+ * never disagree.
+ *
+ * A text that holds a label keeps the indentation its reading rests on (`trimmedAsRead`), whoever
+ * wrote that label. A message taken back from the queue holds the labels it had in code as plain
+ * characters, with no pill on them: they were code because of that indentation, and they must be
+ * code again when the message is sent a second time. A text without a label leaves trimmed, byte for
+ * byte as it always did.
  */
 export function outgoingText(draft: ChatDraft): string {
     const { text } = toWire(draft);
 
-    return withQuote(draft.quote, text === draft.text ? text.trim() : trimmedAsRead(text));
+    return withQuote(draft.quote, LABEL.test(text) ? trimmedAsRead(text) : text.trim());
 }
 
 /*

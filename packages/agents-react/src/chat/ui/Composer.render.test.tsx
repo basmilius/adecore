@@ -2657,6 +2657,39 @@ describe('pictures named in the text', () => {
             expect(composer.sent[0]!.text).toBe('see [Image #1]');
         });
 
+        test('a queued message whose label stood in indented code is sent again as it was, twice over', async () => {
+            const queue = [
+                {
+                    id: 'queued',
+                    text: '    [File #2]',
+                    attachments: [
+                        { id: 'att-1', name: 'a.txt', mime: 'text/plain', size: 5, path: '/tmp/a.txt' },
+                        { id: 'att-2', name: 'b.txt', mime: 'text/plain', size: 5, path: '/tmp/b.txt' }
+                    ],
+                    createdAt: 1
+                }
+            ];
+
+            const queued = infoOf({ activeTurnId: 'turn-1', status: 'running', running: true, queue } as Partial<ChatThreadInfo>);
+            const attachments = { useUrl: () => null, read: async () => new Blob(['text'], { type: 'text/plain' }) } as unknown as ChatHost['attachments'];
+            const composer = await mount({ info: queued, host: { attachments } });
+
+            // Round one came from another send; each round here takes the message back and sends it on.
+            for (const round of [1, 2]) {
+                await composer.click(composer.byLabel('Edit')!);
+                await settle();
+                expect(composer.text()).toBe('    [File #2]');
+                expect(pillsOf(composer.view().state)).toEqual([]);
+
+                await composer.press('Enter');
+                await settle();
+                expect(composer.sent).toHaveLength(round);
+                // Trimmed, the label stood at the start of a sentence, and whoever read the message took it for the second file.
+                expect(composer.sent[round - 1]!.text).toBe('    [File #2]');
+                expect(composer.sent[round - 1]!.extras.attachments?.map((file) => file.name)).toEqual(['a.txt', 'b.txt']);
+            }
+        });
+
         test('a queued message taken back names its own pictures, and two that each said image 1 read 1 and 2', async () => {
             const queued = infoOf({
                 activeTurnId: 'turn-1',
