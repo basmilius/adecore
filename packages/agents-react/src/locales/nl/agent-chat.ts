@@ -17,6 +17,9 @@ export default {
         unreadableThumbnail: 'Kon de miniatuur niet lezen',
         file: {
             label: 'bestand {{n}}',
+            titled: 'Bestand {{n}}, {{name}}',
+            mentionOf: 'Noem bestand {{n}}, {{name}}, in de zin',
+            removeOf: 'Bestand {{n}}, {{name}}, verwijderen',
             open: 'Bestand {{n}} openen',
             removed: 'Bestand {{n}} weggehaald',
             removedMany: '{{count}} bestanden weggehaald',
@@ -29,6 +32,9 @@ export default {
         },
         image: {
             label: 'afbeelding {{n}}',
+            titled: 'Afbeelding {{n}}, {{name}}',
+            mentionOf: 'Noem afbeelding {{n}}, {{name}}, in de zin',
+            removeOf: 'Afbeelding {{n}}, {{name}}, verwijderen',
             named_one: 'Eén keer genoemd in de tekst',
             named_other: '{{count}} keer genoemd in de tekst',
             times: '{{count}}×',
@@ -501,7 +507,6 @@ export default {
             remove: 'Citaat verwijderen',
             goToSource: 'Naar het antwoord'
         },
-        removeAttachment: '{{name}} verwijderen',
         plus: {
             label: 'Toevoegen aan het bericht',
             attach: 'Bestanden toevoegen…',

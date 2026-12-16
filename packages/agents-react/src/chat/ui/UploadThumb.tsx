@@ -8,16 +8,18 @@ interface UploadThumbProps {
     upload: ChatAttachmentUpload;
     /* Drawn with the accent around it, for a picture whose pill in the text is under the pointer or the focus. */
     lit?: boolean;
+    /* What the picture is called where its name alone does not tell it from the next, such as with its number. Its name when left out. */
+    label?: string;
 }
 
 /* An image the composer holds, drawn from its thumbnail; an empty box of the same size stands in while that is made. */
-export function UploadThumb({ upload, lit = false }: UploadThumbProps) {
+export function UploadThumb({ upload, lit = false, label = upload.name }: UploadThumbProps) {
     const url = useUploadThumbnail(upload);
     const edge = lit ? 'border-accent shadow-[0_0_0_1px_var(--accent)]' : 'border-border';
 
     if (url === null) {
-        return <span role="img" aria-label={upload.name} data-lit={lit ? '' : undefined} className={clsx('block bg-surface-sunken', BOX, edge)} />;
+        return <span role="img" aria-label={label} data-lit={lit ? '' : undefined} className={clsx('block bg-surface-sunken', BOX, edge)} />;
     }
 
-    return <img src={url} alt={upload.name} data-lit={lit ? '' : undefined} className={clsx('object-cover', BOX, edge)} />;
+    return <img src={url} alt={label} data-lit={lit ? '' : undefined} className={clsx('object-cover', BOX, edge)} />;
 }

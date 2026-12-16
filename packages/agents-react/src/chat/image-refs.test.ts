@@ -2,13 +2,11 @@ import { describe, expect, test } from 'bun:test';
 import { type ChatAttachmentUpload } from '@adecore/agent-contracts';
 import { CHAT_ATTACHMENT_ORDER_CASES, CHAT_IMAGE_CASES } from '@adecore/agent-contracts/testing';
 import {
-    attachmentsInWireOrder,
     draftFiles,
     draftPills,
     FILE_PLACEHOLDER,
     fromWire,
     IMAGE_PLACEHOLDER,
-    imageMentions,
     imageNumbers,
     placeholderOf,
     restoredImageRefs,
@@ -137,7 +135,10 @@ describe('numbers follow the reading order', () => {
             const uploads = { a, b, c };
             const draft = draftOf(entry.template, uploads, entry.loose);
             const numbers = imageNumbers(draft.text, draft.imageRefs, draft.attachments);
-            const mentions = imageMentions(draft.text, draft.imageRefs, draft.attachments);
+            // How often the strip says each file is named; one the text never names is left out, as it draws no count.
+            const mentions = new Map(
+                draftFiles(draft.text, draft.imageRefs, draft.attachments).flatMap((file) => (file.times > 0 ? [[file.key, file.times] as const] : []))
+            );
             const named = (values: Map<string, number>) =>
                 Object.fromEntries(
                     Object.entries(uploads).flatMap(([name, file]) => (values.has(uploadKey(file)) ? [[name, values.get(uploadKey(file))]] : []))
@@ -170,7 +171,8 @@ describe('what leaves the composer', () => {
         const wire = toWire(draft);
         expect(wire.text).toBe('like [Image #1] and [Image #2], then [Image #1] again');
         expect(wire.attachments).toEqual([c, a, b, pdf]);
-        expect(attachmentsInWireOrder(draft.text, draft.imageRefs, draft.attachments)).toEqual(wire.attachments);
+        // The strip shows them in the order they leave in.
+        expect(draftFiles(draft.text, draft.imageRefs, draft.attachments).map((file) => file.upload)).toEqual(wire.attachments);
     });
 
     test('a file that is no picture keeps its place among the ones the text does not name', () => {
@@ -302,7 +304,6 @@ describe('what leaves', () => {
 
             expect(wire.text).toBe(entry.expected.text);
             expect(wire.attachments.map((file) => attachments.indexOf(file))).toEqual(entry.expected.order);
-            expect(attachmentsInWireOrder(draft.text, draft.imageRefs, draft.attachments)).toEqual(wire.attachments);
             // The strip shows the same order under the same numbers.
             expect(draftFiles(draft.text, draft.imageRefs, draft.attachments).map((file) => file.upload)).toEqual(wire.attachments);
         });
@@ -361,7 +362,6 @@ describe('a pill in code or a quote', () => {
             expect(wire.text).toBe(
                 entry.template.replace('{a}', entry.inSentence ? '[Image #1]' : '[Image #2]').replace('{b}', entry.inSentence ? '[Image #2]' : '[Image #1]')
             );
-            expect(imageMentions(draft.text, draft.imageRefs, draft.attachments).get(uploadKey(a))).toBe(entry.inSentence ? 1 : undefined);
             expect(draftFiles(draft.text, draft.imageRefs, draft.attachments).map((file) => [file.upload.name, file.n, file.times])).toEqual([
                 [first.name, 1, 1],
                 [second.name, 2, entry.inSentence ? 1 : 0]
@@ -397,7 +397,10 @@ describe('a pill in code or a quote', () => {
             ['file', 1, true]
         ]);
         expect(toWire(draft)).toEqual({ text: 'run `[File #2]` on [File #1]', attachments: [txt, pdf] });
-        expect(imageMentions(draft.text, draft.imageRefs, draft.attachments).get(uploadKey(pdf))).toBeUndefined();
+        expect(draftFiles(draft.text, draft.imageRefs, draft.attachments).map((file) => [file.upload.name, file.times])).toEqual([
+            ['notes.txt', 1],
+            ['spec.pdf', 0]
+        ]);
     });
 });
 
@@ -537,5 +540,45 @@ describe('a message with the line ends of another machine', () => {
 
         expect(same.refs).toBe(refs);
         expect(same.text).toBe('a\n[image]');
+    });
+});
+
+describe('one reading per version of a draft', () => {
+    const a = upload('a.png');
+    const b = upload('b.png');
+
+    test('the pills and the strip of the same text, ranges and files are read once and handed out again', () => {
+        const draft = draftOf('see {a} and `{b}`', { a, b });
+        const pills = draftPills(draft.text, draft.imageRefs, draft.attachments);
+        const files = draftFiles(draft.text, draft.imageRefs, draft.attachments);
+
+        expect(draftPills(draft.text, draft.imageRefs, draft.attachments)).toBe(pills);
+        expect(draftFiles(draft.text, draft.imageRefs, draft.attachments)).toBe(files);
+        // A text that reads the same is the same version, whichever string holds it.
+        expect(draftPills(`${draft.text.slice(0, 3)}${draft.text.slice(3)}`, draft.imageRefs, draft.attachments)).toBe(pills);
+    });
+
+    test('another text, another list of ranges or another list of files is another version', () => {
+        const draft = draftOf('see {a} and {b}', { a, b });
+        const pills = draftPills(draft.text, draft.imageRefs, draft.attachments);
+
+        expect(pills.map((pill) => pill.pill)).toEqual([true, true]);
+        // The same ranges under a text that puts the first in a quote: typing before the first pill of a line does this.
+        const quoted = `> e ${draft.text.slice(4)}`;
+        expect(draftPills(quoted, draft.imageRefs, draft.attachments).map((pill) => pill.pill)).toEqual([false, false]);
+        // The version a change started on is still known beside the one it left.
+        expect(draftPills(draft.text, draft.imageRefs, draft.attachments)).toBe(pills);
+        expect(draftPills(draft.text, [...draft.imageRefs], draft.attachments)).not.toBe(pills);
+        expect(draftPills(draft.text, draft.imageRefs, [...draft.attachments])).not.toBe(pills);
+    });
+
+    test('a draft without a range keeps nothing: each asks anew, and no file is held on to', () => {
+        const loose = [a, b];
+
+        expect(draftFiles('typed', [], loose)).not.toBe(draftFiles('typed', [], loose));
+        expect(draftFiles('typed', [], loose).map((file) => [file.upload, file.n, file.times])).toEqual([
+            [a, 1, 0],
+            [b, 2, 0]
+        ]);
     });
 });

@@ -17,6 +17,9 @@ export default {
         unreadableThumbnail: 'Could not read the thumbnail',
         file: {
             label: 'file {{n}}',
+            titled: 'File {{n}}, {{name}}',
+            mentionOf: 'Name file {{n}}, {{name}}, in the text',
+            removeOf: 'Remove file {{n}}, {{name}}',
             open: 'Open file {{n}}',
             removed: 'Removed file {{n}}',
             removedMany: 'Removed {{count}} files',
@@ -29,6 +32,9 @@ export default {
         },
         image: {
             label: 'image {{n}}',
+            titled: 'Image {{n}}, {{name}}',
+            mentionOf: 'Name image {{n}}, {{name}}, in the text',
+            removeOf: 'Remove image {{n}}, {{name}}',
             named_one: 'Named once in the text',
             named_other: 'Named {{count}} times in the text',
             times: '{{count}}×',
@@ -501,7 +507,6 @@ export default {
             remove: 'Remove quote',
             goToSource: 'Go to reply'
         },
-        removeAttachment: 'Remove {{name}}',
         plus: {
             label: 'Add to the message',
             attach: 'Attach files…',

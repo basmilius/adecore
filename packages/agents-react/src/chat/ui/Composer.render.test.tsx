@@ -1335,7 +1335,7 @@ describe('attachments', () => {
         const card = composer.page.host.querySelector('[data-takes-drop="all"]')!;
         await composer.fire(card, 'drop', { dataTransfer: { types: ['Files'], files: [file('notes.txt')], getData: () => '' } });
         await settle();
-        expect(composer.byLabel('Remove notes.txt')).not.toBeNull();
+        expect(composer.byLabel('Remove file 1, notes.txt')).not.toBeNull();
         await composer.press('Enter');
         expect(composer.sent[0]?.extras.attachments).toEqual([expect.objectContaining({ name: 'notes.txt', data: btoa('contents') })]);
     });
@@ -1363,7 +1363,7 @@ describe('attachments', () => {
         const composer = await mount();
         await composer.fire(composer.view().contentDOM, 'paste', { clipboardData: { files: [file('shot.png', 'image/png')], getData: () => '' } });
         await settle();
-        expect(composer.byLabel('Remove shot.png')).not.toBeNull();
+        expect(composer.byLabel('Remove image 1, shot.png')).not.toBeNull();
     });
 });
 
@@ -1556,7 +1556,7 @@ describe('the queue', () => {
         // The picture keeps the pill it got where it was dropped, under the message that came back above it.
         expect(composer.text()).toBe('Later\n\n[image] ');
         expect(pillsOf(composer.view().state).map((pill) => [pill.upload.name, pill.n])).toEqual([['shot.png', 1]]);
-        expect(composer.byLabel('Remove shot.png')).not.toBeNull();
+        expect(composer.byLabel('Remove image 1, shot.png')).not.toBeNull();
     });
 });
 
@@ -2006,7 +2006,7 @@ describe('pictures named in the text', () => {
 
             expect(read(composer)).toBe('like {shot.png 1} and that');
             expect(strip(composer)).toEqual([['1']]);
-            expect(composer.byLabel('Remove shot.png')).not.toBeNull();
+            expect(composer.byLabel('Remove image 1, shot.png')).not.toBeNull();
         });
 
         test('three pictures in one paste are three pills in the order they came', async () => {
@@ -2119,7 +2119,7 @@ describe('pictures named in the text', () => {
             await paste(composer, picture('spec.pdf', 'application/pdf'));
             await settle();
             await composer.type('and again ');
-            await composer.click(composer.byLabel('Name in the text')!);
+            await composer.click(composer.byLabel('Name file 1, spec.pdf, in the text')!);
             await settle();
 
             expect(read(composer)).toBe('{spec.pdf 1} and again {spec.pdf 1} ');
@@ -2194,7 +2194,7 @@ describe('pictures named in the text', () => {
             await paste(composer, picture('a.png'));
             await settle();
             await composer.type('and again');
-            await composer.click(composer.byLabel('Name in the text')!);
+            await composer.click(composer.byLabel('Name image 1, a.png, in the text')!);
 
             expect(read(composer)).toBe('{a.png 1} and again {a.png 1} ');
             expect(strip(composer)).toEqual([['1', '2×']]);
@@ -2248,6 +2248,55 @@ describe('pictures named in the text', () => {
         });
     });
 
+    describe('two files of one name', () => {
+        test('each has buttons and a picture that say which of the two they are', async () => {
+            const composer = await mount();
+            await paste(
+                composer,
+                picture('screenshot.png'),
+                picture('screenshot.png'),
+                picture('offer.pdf', 'application/pdf'),
+                picture('offer.pdf', 'application/pdf')
+            );
+            await settle();
+
+            const cards = [...composer.page.host.querySelectorAll('[draggable="true"][data-image-key]')];
+            const labels = cards.flatMap((card) => [...card.querySelectorAll('button[aria-label]')].map((entry) => entry.getAttribute('aria-label')));
+
+            expect(labels).toEqual([
+                'Name image 1, screenshot.png, in the text',
+                'Remove image 1, screenshot.png',
+                'Name image 2, screenshot.png, in the text',
+                'Remove image 2, screenshot.png',
+                'Name file 1, offer.pdf, in the text',
+                'Remove file 1, offer.pdf',
+                'Name file 2, offer.pdf, in the text',
+                'Remove file 2, offer.pdf'
+            ]);
+            expect(new Set(labels).size).toBe(labels.length);
+
+            // The number on a card is drawn for the eye alone, so what is heard says it too.
+            const heard = cards.map((card) => {
+                const drawn = card.querySelector('[role="img"], img');
+
+                return drawn?.getAttribute('aria-label') ?? drawn?.getAttribute('alt') ?? card.querySelector('.sr-only')?.textContent;
+            });
+            expect(heard).toEqual(['Image 1, screenshot.png', 'Image 2, screenshot.png', 'file 1', 'file 2']);
+        });
+
+        test('the cross of the second takes the second, and the button of the first names the first', async () => {
+            const composer = await mount();
+            await paste(composer, picture('screenshot.png'), picture('screenshot.png'));
+            await settle();
+            await composer.click(composer.byLabel('Name image 1, screenshot.png, in the text')!);
+            expect(pillsOf(composer.view().state).map((pill) => pill.n)).toEqual([1, 2, 1]);
+
+            await composer.click(composer.byLabel('Remove image 2, screenshot.png')!);
+            expect(pillsOf(composer.view().state).map((pill) => pill.n)).toEqual([1, 1]);
+            expect(files(composer)).toEqual(['screenshot.png']);
+        });
+    });
+
     describe('taking one out', () => {
         test('the pill deleted takes the picture, a notice offers the way back, and its button brings both back', async () => {
             const composer = await mount();
@@ -2285,7 +2334,7 @@ describe('pictures named in the text', () => {
             const composer = await mount();
             await paste(composer, picture('a.png'));
             await settle();
-            await composer.click(composer.byLabel('Name in the text')!);
+            await composer.click(composer.byLabel('Name image 1, a.png, in the text')!);
             await backspace(composer, 1);
 
             expect(files(composer)).toEqual(['a.png']);
@@ -2300,10 +2349,10 @@ describe('pictures named in the text', () => {
             await paste(composer, picture('a.png'));
             await settle();
             await composer.type('with ');
-            await composer.click(composer.byLabel('Name in the text')!);
+            await composer.click(composer.byLabel('Name image 1, a.png, in the text')!);
             expect(read(composer)).toBe('compare {a.png 1} with {a.png 1} ');
 
-            await composer.click(composer.byLabel('Remove a.png')!);
+            await composer.click(composer.byLabel('Remove image 1, a.png')!);
             expect(composer.text()).toBe('compare with ');
             expect(files(composer)).toEqual([]);
             expect(strip(composer)).toEqual([]);
@@ -2330,7 +2379,7 @@ describe('pictures named in the text', () => {
             await composer.type('read ');
             await paste(composer, picture('notes.txt', 'text/plain'));
             await settle();
-            await composer.click(composer.byLabel('Remove notes.txt')!);
+            await composer.click(composer.byLabel('Remove file 1, notes.txt')!);
 
             expect(files(composer)).toEqual([]);
             expect(composer.text()).toBe('read ');
@@ -2699,7 +2748,7 @@ describe('pictures named in the text', () => {
             expect(files(composer)).toEqual(['added.png']);
 
             // The offer stands through whatever else the box has to say.
-            await composer.click(composer.byLabel('Remove added.png')!);
+            await composer.click(composer.byLabel('Remove image 1, added.png')!);
             expect(notices(composer)).toEqual(['Take 1 file out first to put the message back', 'Removed image 1 and its place in the text']);
             await composer.click(button(composer, 'Put back')!);
             await settle();

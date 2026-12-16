@@ -123,6 +123,8 @@ export function DraftAttachments({ files, lit, onLit, onRemove, onName }: DraftA
                                 >
                                     <span className="flex items-center gap-1.5 text-xs text-text">
                                         <FileIcon path={upload.name} size={12} className="shrink-0" />
+                                        {/* The number below is drawn for the eye; this says it to whoever hears the card, before a name another file may share. */}
+                                        <span className="sr-only">{t('attachments.file.label', { n })}</span>
                                         <span className="truncate">{upload.name}</span>
                                     </span>
                                     <span className="flex items-center gap-1.5 text-xs text-text-faint">
@@ -139,7 +141,7 @@ export function DraftAttachments({ files, lit, onLit, onRemove, onName }: DraftA
                                 </span>
                             ) : (
                                 <span className="block">
-                                    <UploadThumb upload={upload} lit={lit === key} />
+                                    <UploadThumb upload={upload} lit={lit === key} label={t('attachments.image.titled', { n, name: upload.name })} />
                                     <span aria-hidden className={`${BADGE} left-1 bg-surface-raised text-text`}>
                                         {n}
                                     </span>
@@ -154,7 +156,8 @@ export function DraftAttachments({ files, lit, onLit, onRemove, onName }: DraftA
                         <IconButton
                             icon={TextCursorInput}
                             size="2xs"
-                            label={t('attachments.image.mention')}
+                            // With the number and the name, so the buttons of two files of one name are told apart.
+                            label={t(`attachments.${kind}.mentionOf`, { n, name: upload.name })}
                             className="absolute -top-1.5 -left-1.5 border border-border bg-surface-raised opacity-0 transition-opacity group-hover/thumb:opacity-100 focus-visible:opacity-100"
                             // The editor keeps the caret it has; the press would otherwise take the focus first.
                             onMouseDown={(e) => e.preventDefault()}
@@ -163,7 +166,7 @@ export function DraftAttachments({ files, lit, onLit, onRemove, onName }: DraftA
                         <IconButton
                             icon={X}
                             size="2xs"
-                            label={t('composer.removeAttachment', { name: upload.name })}
+                            label={t(`attachments.${kind}.removeOf`, { n, name: upload.name })}
                             className="absolute -top-1.5 -right-1.5 border border-border bg-surface-raised opacity-0 transition-opacity group-hover/thumb:opacity-100 focus-visible:opacity-100"
                             onClick={() => onRemove(key)}
                         />

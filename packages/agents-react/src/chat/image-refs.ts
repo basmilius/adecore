@@ -72,16 +72,21 @@ interface NamedImages {
     /* The ranges that hold, in reading order. */
     refs: ImageRef[];
     /*
-     * The ranges among them that name a file: the ones outside code and quotes, where the wire's
-     * reader draws the label as a pill. A range in code or a quote keeps its file and is sent as
-     * the label, but it is text to everyone who reads the message, so it is no mention here either.
+     * The ranges among them that name a file: the ones outside code, quotes and links, where the
+     * wire's reader draws the label as a pill. A range in code or a quote keeps its file and is sent
+     * as the label, but it is text to everyone who reads the message, so it is no mention here either.
      */
-    named: ImageRef[];
+    named: ReadonlySet<ImageRef>;
     uploads: Map<string, ChatAttachmentUpload>;
     /* Every file in the order the wire takes it: by first mention, pictures and other files as one list, then the ones the text never names. */
     order: ChatAttachmentUpload[];
     /* The number of each file among the ones of its kind in that order, which is what its label counts. */
     numbers: Map<string, number>;
+    /* How many ranges name each file, by its key; a file the text never names is absent. */
+    times: Map<string, number>;
+    /* What the editor and the strip draw from this, made the first time either asks. */
+    pills?: readonly DraftPill[];
+    files?: readonly DraftFile[];
 }
 
 // Keyed by the upload itself, as its thumbnail is: two screenshots of one name are two objects and so two pictures.
@@ -157,40 +162,69 @@ export function validImageRefs(text: string, refs: readonly ImageRef[], attachme
     return valid;
 }
 
-function namedImages(text: string, refs: readonly ImageRef[], attachments: readonly ChatAttachmentUpload[]): NamedImages {
+function analyzed(text: string, refs: readonly ImageRef[], attachments: readonly ChatAttachmentUpload[]): NamedImages {
     const valid = validImageRefs(text, refs, attachments);
     const uploads = new Map(attachments.map((upload) => [uploadKey(upload), upload]));
     // Where a label stands decides whether it names a file, not its kind or its number: every range as one label, read by the wire's own reader.
     const probe = labeled(text, valid, () => imageToken(1));
     const drawn = new Set(valid.length === 0 ? [] : imageTokenRanges(probe.text, 1).map((range) => range.from));
-    const named = valid.filter((_, index) => drawn.has(probe.starts[index]!));
+    const mentions = valid.filter((_, index) => drawn.has(probe.starts[index]!));
     const order = mentionOrder(
-        named.map((ref) => uploads.get(ref.key)!),
+        mentions.map((ref) => uploads.get(ref.key)!),
         attachments
     );
     const numbers = new Map<string, number>();
+    const times = new Map<string, number>();
 
     for (const ofKind of [numberedImages(order), numberedFiles(order)]) {
         ofKind.forEach((upload, index) => numbers.set(uploadKey(upload), index + 1));
     }
 
-    return { refs: valid, named, uploads, order, numbers };
+    for (const ref of mentions) {
+        times.set(ref.key, (times.get(ref.key) ?? 0) + 1);
+    }
+
+    return { refs: valid, named: new Set(mentions), uploads, order, numbers, times };
+}
+
+interface Analysis {
+    text: string;
+    attachments: readonly ChatAttachmentUpload[];
+    named: NamedImages;
+}
+
+// By the list of ranges, which the editor replaces whenever one of them changes, so an analysis goes with the draft it was made for.
+const analyses = new WeakMap<readonly ImageRef[], Analysis[]>();
+
+/*
+ * What a draft names, read once per version of it. The editor asks for its pills, the strip for its
+ * files and a step of the history for its numbers, each several times between two keys, and the label
+ * reader behind all of them walks the whole text. A version is the text, the list of ranges and the
+ * list of files as the editor hands them out: the same lists until something in them changes. The one
+ * a change started on and the one it left are both kept, since a step asks about both.
+ */
+function namedImages(text: string, refs: readonly ImageRef[], attachments: readonly ChatAttachmentUpload[]): NamedImages {
+    // Without a range there is nothing to read, and a shared empty list would keep the files of whichever draft asked last.
+    if (refs.length === 0) {
+        return analyzed(text, refs, attachments);
+    }
+
+    const kept = analyses.get(refs) ?? [];
+    const known = kept.find((entry) => entry.attachments === attachments && entry.text === text);
+
+    if (known !== undefined) {
+        return known.named;
+    }
+
+    const named = analyzed(text, refs, attachments);
+    analyses.set(refs, [{ text, attachments, named }, ...kept.slice(0, 1)]);
+
+    return named;
 }
 
 /* The number of each file of a draft among the ones of its kind, by its key: the place of its first mention, then the ones the text never names. */
 export function imageNumbers(text: string, refs: readonly ImageRef[], attachments: readonly ChatAttachmentUpload[]): Map<string, number> {
     return namedImages(text, refs, attachments).numbers;
-}
-
-/* How often the text names each file, by its key; a file it never names is absent. A range in code or a quote names none. */
-export function imageMentions(text: string, refs: readonly ImageRef[], attachments: readonly ChatAttachmentUpload[]): Map<string, number> {
-    const counts = new Map<string, number>();
-
-    for (const ref of namedImages(text, refs, attachments).named) {
-        counts.set(ref.key, (counts.get(ref.key) ?? 0) + 1);
-    }
-
-    return counts;
 }
 
 function labeled(text: string, refs: readonly ImageRef[], labelOf: (key: string) => string): { text: string; starts: number[] } {
@@ -231,13 +265,6 @@ export function toWire(draft: { text: string; attachments: readonly ChatAttachme
     return { text: labeled(draft.text, named.refs, label).text, attachments: named.order };
 }
 
-/* The files of a draft in the order `toWire` hands them over, which is the order its strip shows them in. */
-export function attachmentsInWireOrder(text: string, refs: readonly ImageRef[], attachments: readonly ChatAttachmentUpload[]): ChatAttachmentUpload[] {
-    const named = namedImages(text, refs, attachments);
-
-    return named.refs.length === 0 ? [...attachments] : named.order;
-}
-
 /*
  * The one way in, for a message that comes with its own files: one taken back from the queue, opened
  * to edit, or refused by the host. Every label the wire would draw as a pill becomes a range on
@@ -272,18 +299,16 @@ export function fromWire(wire: string, attachments: readonly ChatAttachmentUploa
  * transcript would draw as text. A range that is none counts as no mention: its file is numbered
  * with the ones the text never names, which is the number its label is sent with.
  */
-export function draftPills(text: string, refs: readonly ImageRef[], attachments: readonly ChatAttachmentUpload[]): DraftPill[] {
+export function draftPills(text: string, refs: readonly ImageRef[], attachments: readonly ChatAttachmentUpload[]): readonly DraftPill[] {
     const named = namedImages(text, refs, attachments);
 
-    if (named.refs.length === 0) {
-        return [];
-    }
-
-    return named.refs.map((ref) => {
+    named.pills ??= named.refs.map((ref) => {
         const upload = named.uploads.get(ref.key)!;
 
-        return { ...ref, upload, kind: kindOf(upload), n: named.numbers.get(ref.key)!, pill: named.named.includes(ref) };
+        return { ...ref, upload, kind: kindOf(upload), n: named.numbers.get(ref.key)!, pill: named.named.has(ref) };
     });
+
+    return named.pills;
 }
 
 /* A file of a draft as its strip shows it. */
@@ -298,15 +323,16 @@ export interface DraftFile {
 }
 
 /* The files of a draft in the order they are sent in, each with its number and how often the text names it. */
-export function draftFiles(text: string, refs: readonly ImageRef[], attachments: readonly ChatAttachmentUpload[]): DraftFile[] {
+export function draftFiles(text: string, refs: readonly ImageRef[], attachments: readonly ChatAttachmentUpload[]): readonly DraftFile[] {
     const named = namedImages(text, refs, attachments);
-    const ordered = named.refs.length === 0 ? attachments : named.order;
 
-    return ordered.map((upload) => {
+    named.files ??= (named.refs.length === 0 ? attachments : named.order).map((upload) => {
         const key = uploadKey(upload);
 
-        return { upload, key, kind: kindOf(upload), n: named.numbers.get(key)!, times: named.named.filter((ref) => ref.key === key).length };
+        return { upload, key, kind: kindOf(upload), n: named.numbers.get(key)!, times: named.times.get(key) ?? 0 };
     });
+
+    return named.files;
 }
 
 export function shiftImageRefs(refs: readonly ImageRef[], by: number): ImageRef[] {

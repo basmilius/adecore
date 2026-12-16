@@ -520,7 +520,7 @@ export function checkDraftRoom<T extends IncomingFile>(state: EditorState, incom
 }
 
 /* What each range draws, with its number: a pill, or the label as text where it stands in code or a quote. */
-export function pillsOf(state: EditorState): DraftPill[] {
+export function pillsOf(state: EditorState): readonly DraftPill[] {
     const { refs, uploads } = imagesOf(state);
 
     return refs.length === 0 ? [] : draftPills(state.doc.toString(), refs, uploads);
