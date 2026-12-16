@@ -1,23 +1,35 @@
-// A person can name a picture they attached at its place in the sentence. On the wire that place is
-// the readable label `[Image #N]` in the text, where N counts the images among the message's
-// attachments in their order. No field carries the link, so a machine or client that does not know
-// the label still reads a plain sentence and the pictures as before.
+// A person can name a file they attached at its place in the sentence. On the wire that place is a
+// readable label in the text: `[Image #N]` for a picture, where N counts the images among the
+// message's attachments in their order, and `[File #N]` for any other file, where N counts the
+// attachments that are no image. No field carries the link, so a machine or client that does not
+// know a label still reads a plain sentence and the files as before.
+
+// What a label names: a picture, or any attachment that is none.
+export type ChatAttachmentKind = 'image' | 'file';
 
 export interface ChatImageTokenRange {
     // UTF-16 offsets into the text, `to` exclusive.
     from: number;
     to: number;
-    // 1-based, among the images of the message.
+    // 1-based, among the attachments of the message that are of the label's kind.
     n: number;
 }
 
+export interface ChatAttachmentTokenRange extends ChatImageTokenRange {
+    kind: ChatAttachmentKind;
+}
+
 // Generous enough for any message the limits allow, small enough that a stray long number stays text.
-const TOKEN = /\[Image #([1-9][0-9]{0,2})\]/g;
+const TOKEN = /\[(Image|File) #([1-9][0-9]{0,2})\]/g;
 const FENCE = /^ {0,3}(`{3,}|~{3,})/;
 const QUOTE = /^ {0,3}>/;
 
 export function imageToken(n: number): string {
     return `[Image #${n}]`;
+}
+
+export function fileToken(n: number): string {
+    return `[File #${n}]`;
 }
 
 // What a client draws as a picture and counts for the label: HEIC and SVG count too, even where a
@@ -31,14 +43,30 @@ export function numberedImages<T extends { mime: string }>(attachments: readonly
     return attachments.filter(isChatImage);
 }
 
+// The attachments that are no image, in the order the file label counts them. Every type counts,
+// also one the client has no icon for and one without a known type.
+export function numberedFiles<T extends { mime: string }>(attachments: readonly T[]): T[] {
+    return attachments.filter((attachment) => !isChatImage(attachment));
+}
+
 // Every whole label that names one of `imageCount` images and stands outside code and quotes.
 // Anything else, a number too high or a label inside a code block, stays text.
 export function imageTokenRanges(text: string, imageCount: number): ChatImageTokenRange[] {
-    if (imageCount < 1 || !text.includes('[Image #')) {
+    return attachmentTokenRanges(text, { images: imageCount, files: 0 }).map(({ from, to, n }) => ({ from, to, n }));
+}
+
+// The labels of both kinds in reading order, each under the same rule: a whole label whose number
+// names one of the attachments of its kind, outside code and quotes. The two kinds count apart, so
+// `[Image #1]` and `[File #1]` can stand in one message.
+export function attachmentTokenRanges(text: string, counts: { images: number; files: number }): ChatAttachmentTokenRange[] {
+    const images = counts.images >= 1 && text.includes('[Image #');
+    const files = counts.files >= 1 && text.includes('[File #');
+
+    if (!images && !files) {
         return [];
     }
 
-    const ranges: ChatImageTokenRange[] = [];
+    const ranges: ChatAttachmentTokenRange[] = [];
     let fence: string | null = null;
     let offset = 0;
 
@@ -67,15 +95,16 @@ export function imageTokenRanges(text: string, imageCount: number): ChatImageTok
         const code = inlineCode(line);
 
         for (const match of line.matchAll(TOKEN)) {
-            const n = Number(match[1]);
+            const kind: ChatAttachmentKind = match[1] === 'Image' ? 'image' : 'file';
+            const n = Number(match[2]);
             const from = match.index;
             const to = from + match[0].length;
 
-            if (n > imageCount || code.some(([codeFrom, codeTo]) => from < codeTo && to > codeFrom)) {
+            if (n > (kind === 'image' ? counts.images : counts.files) || code.some(([codeFrom, codeTo]) => from < codeTo && to > codeFrom)) {
                 continue;
             }
 
-            ranges.push({ from: start + from, to: start + to, n });
+            ranges.push({ from: start + from, to: start + to, n, kind });
         }
     }
 
@@ -83,7 +112,8 @@ export function imageTokenRanges(text: string, imageCount: number): ChatImageTok
 }
 
 // The first mention of each item in reading order, then the ones the text never names: the order in
-// which a draft hands its pictures to the wire, so the label's number is the place in that list.
+// which a draft hands its attachments to the wire. Pictures and files go through it as one list, so
+// within each kind the label's number is the place in that list.
 export function mentionOrder<T>(mentioned: readonly T[], all: readonly T[]): T[] {
     const order: T[] = [];
 

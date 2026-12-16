@@ -95,20 +95,27 @@ The limits count decoded bytes. The port enforces no frame size, so the transpor
 
 `attachmentBytes(data)` is the decoded size of base64. `attachmentImageMime({ name, mime })` returns `image/png`, `image/jpeg`, `image/webp`, `image/gif` or `null`. It trusts the declared type and checks the extension only for an empty or generic binary type. It never reads the bytes.
 
-### Pictures named in the text
+### Files named in the text
 
-A person can name an attached picture at its place in the sentence. On the wire that place is the readable label `[Image #N]` in the user text, where N counts the pictures among the message's attachments in their order. No field carries the link, so a reader that does not know the label sees a plain sentence and the pictures as before.
+A person can name an attached file at its place in the sentence. On the wire that place is a readable label in the user text: `[Image #N]` for a picture, where N counts the pictures among the message's attachments in their order, and `[File #N]` for any other file, where N counts the attachments that are no picture. The two kinds count apart, so `[Image #1]` and `[File #1]` can stand in one message. No field carries the link, so a reader that does not know a label sees a plain sentence and the files as before.
 
 ```ts
 imageToken(2); // '[Image #2]'
-numberedImages(attachments); // the pictures, in the order the label counts them
-imageTokenRanges(text, numberedImages(attachments).length); // [{ from, to, n }]
+fileToken(1); // '[File #1]'
+numberedImages(attachments); // the pictures, in the order their label counts them
+numberedFiles(attachments); // every other attachment, in the order its label counts them
+attachmentTokenRanges(text, { images: 2, files: 1 }); // [{ from, to, n, kind }]
+imageTokenRanges(text, 2); // [{ from, to, n }], the pictures alone
 mentionOrder(mentionedInReadingOrder, all); // first mentions, then the rest
 ```
 
-`isChatImage({ mime })` is true for every `image/*` type, HEIC and SVG included, even where a provider takes no image block for it. `imageTokenRanges(text, imageCount)` returns every whole label (`ChatImageTokenRange`, UTF-16 offsets) whose number names one of the pictures and that stands outside a fenced code block, an inline code span and a quoted line. Anything else, such as `[Image #3]` beside two pictures, stays text: a mismatch never refuses a message. `mentionOrder(mentioned, all)` gives the order in which a draft hands its pictures to the wire: the first mention of each in reading order, then the ones the text never names, so the label's number is the place in that list.
+`isChatImage({ mime })` is true for every `image/*` type, HEIC and SVG included, even where a provider takes no image block for it. Everything else is a file, also a type no client has an icon for and an attachment without a type. A `ChatAttachmentKind` is `image` or `file`.
 
-`CHAT_IMAGE_CASES` is the table of `ChatImageCase` examples every reader of the label must agree on, for a client that mirrors the rule in another language.
+`attachmentTokenRanges(text, { images, files })` returns every whole label (`ChatAttachmentTokenRange`: UTF-16 offsets, the number and the kind) in reading order whose number names one of the attachments of its kind and that stands outside a fenced code block, an inline code span and a quoted line. Anything else, such as `[File #3]` beside two files or `[File #1]` beside pictures alone, stays text: a mismatch never refuses a message. `imageTokenRanges(text, imageCount)` returns the picture labels alone, as `ChatImageTokenRange`.
+
+`mentionOrder(mentioned, all)` gives the order in which a draft hands its attachments to the wire: the first mention of each in reading order, pictures and files as one list, then the ones the text never names in the order the draft holds them. Within each kind the label's number is then the place in that list. A draft that names nothing leaves as it is.
+
+`CHAT_IMAGE_CASES` is the table of `ChatImageCase` examples every reader of the labels must agree on, pictures and files mixed, for a client that mirrors the rule in another language. `CHAT_ATTACHMENT_ORDER_CASES` is the table for a composer that writes them: each `ChatAttachmentOrderCase` is a draft with its pills, the text that leaves it and the order its attachments leave in.
 
 ## Approvals and questions
 
