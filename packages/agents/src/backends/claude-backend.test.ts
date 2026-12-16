@@ -546,6 +546,33 @@ describe('the Claude backend', () => {
         await run.backend.dispose();
     });
 
+    test('Claude receives the path of a labeled file with its label in front, on both the initial turn and a steer', async () => {
+        const script = scripted();
+        const run = open(script.cli);
+        const pdf = { id: 'p', name: 'spec.pdf', mime: 'application/pdf', size: 12, path: '/spec.pdf' };
+        const shot = { id: 'b', name: 'shot.png', mime: 'image/png', size: 8, path: '/b.png' };
+        const notes = { id: 'n', name: 'notes.txt', mime: 'text/plain', size: 8, path: '/notes.txt' };
+        await run.backend.start();
+        run.backend.sendTurn({ ...turn('Put [Image #1] into [File #2]', 'original'), attachments: [pdf, shot, notes] });
+        const sending = run.backend.steerTurn({ ...turn('Now [File #1]', 'steer'), attachments: [shot, pdf] });
+        await until(() => script.users().length === 2);
+        expect(script.lines.filter((line) => line.type === 'user').map((line) => line.message)).toEqual([
+            {
+                role: 'user',
+                content: [
+                    {
+                        type: 'text',
+                        text: 'Put [Image #1] into [File #2]\n\nAttached files:\n- [File #1] /spec.pdf (spec.pdf)\n- [Image #1] /b.png (shot.png)\n- [File #2] /notes.txt (notes.txt)'
+                    }
+                ]
+            },
+            { role: 'user', content: [{ type: 'text', text: 'Now [File #1]\n\nAttached files:\n- /b.png (shot.png)\n- [File #1] /spec.pdf (spec.pdf)' }] }
+        ]);
+        script.out({ type: 'user', uuid: 'steer', parent_tool_use_id: null, message: { role: 'user', content: [] } });
+        expect(await sending).toBe(true);
+        await run.backend.dispose();
+    });
+
     test('acknowledges a steer once the CLI replays it, without replacing the original prompt', async () => {
         const script = scripted();
         const run = open(script.cli);

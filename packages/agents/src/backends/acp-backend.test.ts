@@ -769,6 +769,70 @@ test('ACP counts every picture but numbers only actual image blocks, leaving emb
     }
 });
 
+test('ACP points a file label at the resource block or the link the file went as, counted apart from the pictures', async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'acp-file-labels-'));
+    const file = (name: string, mime: string): ChatAttachment => {
+        const path = join(folder, name);
+        writeFileSync(path, name);
+
+        return { id: name, name, mime, path, size: name.length };
+    };
+
+    const notes = file('notes.txt', 'text/plain');
+    const shot = file('b.png', 'image/png');
+    const pdf = file('spec.pdf', 'application/pdf');
+    const sheet = file('data\nrows.xlsx', 'application/vnd.ms-excel');
+    const prompted = async (text: string): Promise<Array<Record<string, unknown>>> => {
+        const fake = run({ embeddedContext: true });
+        await fake.backend.start();
+        fake.backend.sendTurn({ ...turn(text), attachments: [notes, shot, pdf, sheet] });
+        await fake.next('turn.done');
+        await fake.backend.dispose();
+
+        return fake.sent.find((frame) => frame.method === 'session/prompt')?.params?.prompt as Array<Record<string, unknown>>;
+    };
+
+    try {
+        // Without a label, in code or with a number too high, the note is the one it always was.
+        const plain = await prompted('`[File #1]` and [File #4]');
+        expect(plain[0]?.text).toBe(`\`[File #1]\` and [File #4]\n\nAttached files:\n- ${notes.path} (notes.txt)\n- ${sheet.path} (data\nrows.xlsx)`);
+
+        const files = await prompted('Read [File #2] with [File #1]');
+        expect(files[0]?.text).toBe(
+            `Read [File #2] with [File #1]\n\nAttached files:\n- [File #1] ${notes.path} (notes.txt)\n- [File #2] = resource block 1\n- [File #3] ${sheet.path} (data rows.xlsx)`
+        );
+
+        const both = await prompted('Put [Image #1] into [File #3]');
+        expect(both[0]?.text).toBe(
+            `Put [Image #1] into [File #3]\n\nAttached files:\n- [File #1] ${notes.path} (notes.txt)\n- [Image #1] = image block 1\n- [File #2] = resource block 1\n- [File #3] ${sheet.path} (data rows.xlsx)`
+        );
+
+        // The blocks themselves are the same whatever the text names.
+        expect(both.map((block) => block.type)).toEqual(['text', 'resource_link', 'image', 'resource', 'resource_link']);
+        expect(both.slice(1)).toEqual(plain.slice(1));
+        expect(files.slice(1)).toEqual(plain.slice(1));
+        expect((both[3]?.resource as { uri: string }).uri).toBe(pathToFileURL(pdf.path).href);
+    } finally {
+        rmSync(folder, { recursive: true, force: true });
+    }
+});
+
+test('a text-only interjection names every labeled file by path', async () => {
+    const grok: AcpAgentSpec = { name: 'Grok', kind: 'grok', modes: { supervised: ['default'] }, steer: 'interject' };
+    const fake = run({}, { selection: { model: 'grok-4.7', options: {} } }, grok, fakeAcpCapture(recordedCapture(grokInterject)));
+    const pdf = { id: 'p', name: 'spec.pdf', mime: 'application/pdf', path: '/spec.pdf', size: 8 };
+    const shot = { id: 'b', name: 'shot.png', mime: 'image/png', path: '/b.png', size: 8 };
+    await fake.backend.start();
+    fake.backend.sendTurn(turn('start'));
+    await fake.next('tool.started');
+    expect(await fake.backend.steerTurn?.({ ...turn('Read [File #1]'), preamble: 'Update', attachments: [shot, pdf] })).toBe(true);
+    await fake.next('turn.done');
+    expect(fake.sent.find((frame) => frame.method === '_x.ai/interject')?.params?.text).toBe(
+        'Update\n\nRead [File #1]\n\nAttached files:\n- /b.png (shot.png)\n- [File #1] /spec.pdf (spec.pdf)'
+    );
+    await fake.backend.dispose();
+});
+
 test('a PDF goes along whole where the agent takes embedded context, and any other file as a link', async () => {
     const folder = mkdtempSync(join(tmpdir(), 'acp-files-'));
     const file = (name: string, mime: string, bytes: Buffer): ChatAttachment => {

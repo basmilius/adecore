@@ -141,6 +141,58 @@ test('Codex keeps local images in upload order and counts a path-only HEIC befor
     }
 });
 
+test('Codex names a labeled file by its path, counted apart from the pictures it sends as local images', async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'codex-files-'));
+    const pdf = { id: 'p', name: 'spec.pdf', mime: 'application/pdf', size: 8, path: '/spec.pdf' };
+    const shot = { id: 'b', name: 'shot.png', mime: 'image/png', size: 8, path: join(folder, 'b.png') };
+    const notes = { id: 'n', name: 'notes.txt', mime: 'text/plain', size: 8, path: '/notes.txt' };
+    const requests: Array<{ method: string; params: Record<string, unknown> }> = [];
+    const fake = inProcess(fakeCodexWith({ requests }));
+    const backend = new CodexBackend({ ...launch, spawn: fake.spawn }, { onEvent: () => undefined }, { client: DEFAULT_CODEX_CLIENT });
+    const input = { preamble: null, attachments: [pdf, shot, notes], mentions: [], skills: [] };
+
+    try {
+        writeFileSync(shot.path, Buffer.from('iVBORw0KGgo=', 'base64'));
+        await backend.start();
+        backend.sendTurn({ ...input, text: 'Check [File #2] against [Image #1]' });
+        await flush();
+        expect(requests.find((request) => request.method === 'turn/start')?.params.input).toEqual([
+            {
+                type: 'text',
+                text: `Check [File #2] against [Image #1]\n\nAttached files:\n- [File #1] /spec.pdf (spec.pdf)\n- [Image #1] ${shot.path} (shot.png)\n- [File #2] /notes.txt (notes.txt)`,
+                text_elements: []
+            },
+            { type: 'localImage', path: shot.path }
+        ]);
+
+        backend.sendTurn({ ...input, text: 'slow', attachments: [] });
+        await flush();
+        expect(await backend.steerTurn({ ...input, text: 'Only [File #1]' })).toBe(true);
+        expect(await backend.steerTurn({ ...input, text: '`[File #1]`' })).toBe(true);
+        expect(requests.filter((request) => request.method === 'turn/steer').map((request) => request.params.input)).toEqual([
+            [
+                {
+                    type: 'text',
+                    text: `Only [File #1]\n\nAttached files:\n- [File #1] /spec.pdf (spec.pdf)\n- ${shot.path} (shot.png)\n- [File #2] /notes.txt (notes.txt)`,
+                    text_elements: []
+                },
+                { type: 'localImage', path: shot.path }
+            ],
+            [
+                {
+                    type: 'text',
+                    text: `\`[File #1]\`\n\nAttached files:\n- /spec.pdf (spec.pdf)\n- ${shot.path} (shot.png)\n- /notes.txt (notes.txt)`,
+                    text_elements: []
+                },
+                { type: 'localImage', path: shot.path }
+            ]
+        ]);
+    } finally {
+        await backend.dispose();
+        rmSync(folder, { recursive: true, force: true });
+    }
+});
+
 test('a server request whose handling throws gets an internal error reply, and the chat fails as before', async () => {
     const errorReplies: Record<string, unknown>[] = [];
     const fake = inProcess(fakeCodexWith({ errorReplies }));

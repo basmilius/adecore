@@ -1,4 +1,13 @@
-import { imageToken, imageTokenRanges, isChatImage, numberedImages, type ChatAttachment } from '@adecore/agent-contracts';
+import {
+    attachmentTokenRanges,
+    fileToken,
+    imageToken,
+    isChatImage,
+    numberedFiles,
+    numberedImages,
+    type ChatAttachment,
+    type ChatAttachmentKind
+} from '@adecore/agent-contracts';
 
 interface UserMessageInput {
     promptId?: string;
@@ -239,15 +248,27 @@ export function splitSkillPrompt(text: string, skills: string[]): { lead: string
     return { lead: lead.replace(/^(?:[ \t]*\n)+/, '').trimEnd(), invocation: `/${last.name}` };
 }
 
-/* ACP sends one block per attachment and needs a path only for files sent as links. */
+/*
+ * The list that tells a model which attachment a label in the text names. A kind is labeled only
+ * when the text names one of it, so a message without a label reads as it always did. ACP sends one
+ * block per attachment and needs a path only for files sent as links: a picture or a file that went
+ * as a block of its own is named by the place of that block instead.
+ */
 export function attachmentNote(attachments: ChatAttachment[], text: string, acpBlocks?: readonly { type: string }[]): string {
-    const labeled = imageTokenRanges(text, numberedImages(attachments).length).length > 0;
+    const named = attachmentTokenRanges(text, { images: numberedImages(attachments).length, files: numberedFiles(attachments).length });
+    const labeled: Record<ChatAttachmentKind, boolean> = {
+        image: named.some((range) => range.kind === 'image'),
+        file: named.some((range) => range.kind === 'file')
+    };
+    const numbers: Record<ChatAttachmentKind, number> = { image: 0, file: 0 };
     const lines: string[] = [];
-    let imageNumber = 0;
     let imageBlock = 0;
+    let resourceBlock = 0;
 
     for (const [index, attachment] of attachments.entries()) {
-        const label = labeled && isChatImage(attachment) ? `${imageToken(++imageNumber)} ` : '';
+        const kind: ChatAttachmentKind = isChatImage(attachment) ? 'image' : 'file';
+        const n = ++numbers[kind];
+        const label = labeled[kind] ? `${kind === 'image' ? imageToken(n) : fileToken(n)} ` : '';
         const block = acpBlocks?.[index];
 
         // A picture sent as a link (for example HEIC) counts for the label but has no image block.
@@ -261,12 +282,19 @@ export function attachmentNote(attachments: ChatAttachment[], text: string, acpB
             continue;
         }
 
+        // A file embedded whole has no path the agent needs; its label points at the block it went as.
         if (block?.type === 'resource') {
+            resourceBlock++;
+
+            if (label !== '') {
+                lines.push(`- ${label}= resource block ${resourceBlock}`);
+            }
+
             continue;
         }
 
         // A file name must not be able to start another line in the list of labels.
-        const name = labeled ? attachment.name.replace(/[\r\n\u0085\u2028\u2029]+/g, ' ') : attachment.name;
+        const name = labeled.image || labeled.file ? attachment.name.replace(/[\r\n\u0085\u2028\u2029]+/g, ' ') : attachment.name;
         lines.push(`- ${label}${attachment.path} (${name})`);
     }
 

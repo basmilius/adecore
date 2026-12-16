@@ -54,6 +54,51 @@ describe('buildUserMessage', () => {
         });
     });
 
+    test('a valid file label numbers every path that is no picture, and leaves the pictures as they were', () => {
+        const text = 'Summarize [File #2] and skip [File #3]';
+        const attachments = [
+            { ...png, id: 'pdf', name: 'spec\r\nfile.pdf', mime: 'application/pdf', path: '/spec.pdf' },
+            { ...png, name: 'shot\u20281.png' },
+            { ...png, id: 'txt', name: 'notes.txt', mime: 'text/plain', path: '/notes.txt' }
+        ];
+
+        expect(buildUserMessage({ text, attachments }).message).toEqual({
+            role: 'user',
+            content: [
+                {
+                    type: 'text',
+                    text: `${text}\n\nAttached files:\n- [File #1] /spec.pdf (spec file.pdf)\n- ${png.path} (shot 1.png)\n- [File #2] /notes.txt (notes.txt)`
+                }
+            ]
+        });
+    });
+
+    test('labels of both kinds number each kind apart, in attachment order', () => {
+        const text = 'Put [Image #1] into [File #1], like [File #2]';
+        const attachments = [
+            { ...png, id: 'docx', name: 'plan.docx', mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', path: '/plan.docx' },
+            png,
+            { ...png, id: 'bin', name: 'data', mime: '', path: '/data' },
+            { ...png, id: 'svg', name: 'logo.svg', mime: 'image/svg+xml', path: '/logo.svg' }
+        ];
+
+        expect((buildUserMessage({ text, attachments }).message as { content: Array<{ text: string }> }).content[0]!.text).toBe(
+            `${text}\n\nAttached files:\n- [File #1] /plan.docx (plan.docx)\n- [Image #1] ${png.path} (shot.png)\n- [File #2] /data (data)\n- [Image #2] /logo.svg (logo.svg)`
+        );
+    });
+
+    test('quoted or literal file labels, a number too high and a file label beside pictures alone leave the original note intact', () => {
+        const pdf = { ...png, id: 'pdf', name: 'spec\n1.pdf', mime: 'application/pdf', path: '/spec.pdf' };
+        const text = '> [File #1]\n`[File #1]`\n~~~\n[File #1]\n~~~\n[File #2]';
+
+        expect((buildUserMessage({ text, attachments: [pdf] }).message as { content: Array<{ text: string }> }).content[0]!.text).toBe(
+            `${text}\n\nAttached files:\n- /spec.pdf (spec\n1.pdf)`
+        );
+        expect((buildUserMessage({ text: 'see [File #1]', attachments: [png] }).message as { content: Array<{ text: string }> }).content[0]!.text).toBe(
+            `see [File #1]\n\nAttached files:\n- ${png.path} (shot.png)`
+        );
+    });
+
     test('a prefix, quoted or literal labels and out-of-range numbers leave the original note intact', () => {
         const text = '> [Image #1]\n`[Image #1]`\n~~~\n[Image #1]\n~~~\n[Image #2]';
         const prefix = 'Earlier [Image #1]\n\n';
@@ -74,6 +119,19 @@ describe('skill dispatch', () => {
             content: [
                 { type: 'text', text: `Attached files:\n- [Image #1] ${png.path} (shot.png)` },
                 { type: 'text', text: '/review [Image #1]' }
+            ]
+        });
+    });
+
+    test('a file label in the skill arguments names the path in front of the invocation', () => {
+        const pdf = { ...png, id: 'pdf', name: 'spec.pdf', mime: 'application/pdf', path: '/spec.pdf' };
+        const frame = buildUserMessage({ text: '$review [File #1]', skills: ['review'], attachments: [pdf] });
+
+        expect(frame.message).toEqual({
+            role: 'user',
+            content: [
+                { type: 'text', text: 'Attached files:\n- [File #1] /spec.pdf (spec.pdf)' },
+                { type: 'text', text: '/review [File #1]' }
             ]
         });
     });
