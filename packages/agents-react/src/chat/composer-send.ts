@@ -52,13 +52,19 @@ export function sendOutcome(answer: ChatSendAnswer): ChatSendOutcome {
 }
 
 /*
+ * Codes that say the request went out and no answer was read: the link dropped, the transport stopped
+ * waiting, or the answer that came could not be read. The host may have acted on it all the same.
+ */
+const UNANSWERED = new Set(['disconnected', 'timeout', 'bad-reply']);
+
+/*
  * The outcome of a request that failed, read from the code every transport puts on a refusal. A link
- * that was down never carried the request, and a host that answers with a code refused it. A link that
- * dropped before the answer, or a failure that says nothing about itself, leaves it open whether the
- * host acted on the request.
+ * that was down never carried the request, and a host that answers with a code refused it. A request
+ * that went out without an answer anyone read, or a failure that says nothing about itself, leaves it
+ * open whether the host acted on the request.
  */
 export function failedSendOutcome(error: unknown): Exclude<ChatSendOutcome, 'sent'> {
     const code = errorCode(error);
 
-    return code === null || code === 'disconnected' ? 'uncertain' : 'refused';
+    return code === null || UNANSWERED.has(code) ? 'uncertain' : 'refused';
 }

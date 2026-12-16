@@ -39,8 +39,10 @@ describe('what became of a send', () => {
         expect(failedSendOutcome({ code: 'forbidden' })).toBe('refused');
     });
 
-    test('a link that dropped before the answer, or a failure without a code, leaves it open', () => {
+    test('a request that went out without an answer anyone read, or a failure without a code, leaves it open', () => {
         expect(failedSendOutcome(new ChatTransportError('disconnected', 'closed'))).toBe('uncertain');
+        expect(failedSendOutcome({ code: 'timeout' })).toBe('uncertain');
+        expect(failedSendOutcome(new ChatTransportError('bad-reply', 'unreadable'))).toBe('uncertain');
         expect(failedSendOutcome(new Error('timeout'))).toBe('uncertain');
         expect(failedSendOutcome('boom')).toBe('uncertain');
         expect(failedSendOutcome(undefined)).toBe('uncertain');
