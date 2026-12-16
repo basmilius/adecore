@@ -13,6 +13,7 @@ await describePublicApi({
         './protocol': 'protocol.ts',
         './provider-accounts': 'provider-accounts.ts',
         './task': 'task.ts',
+        './testing': 'testing/index.ts',
         './text': 'text.ts',
         './tolerance': 'tolerance.ts',
         './usage': 'usage.ts',

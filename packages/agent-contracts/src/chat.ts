@@ -21,7 +21,6 @@ export {
     imageTokenRanges,
     mentionOrder
 } from './chat-images.ts';
-export { type ChatAttachmentOrderCase, type ChatImageCase, CHAT_ATTACHMENT_ORDER_CASES, CHAT_IMAGE_CASES } from './chat-images.cases.ts';
 
 // The client picks the id (its node id), like a terminal session.
 export const ChatIdSchema = z.string().min(1);

@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { CHAT_IMAGE_CASES, fileToken, imageToken, numberedFiles, numberedImages } from '@adecore/agent-contracts';
+import { fileToken, imageToken, numberedFiles, numberedImages } from '@adecore/agent-contracts';
+import { CHAT_IMAGE_CASES } from '@adecore/agent-contracts/testing';
 import { isValidElement, type ReactElement, type ReactNode } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkBreaks from 'remark-breaks';

@@ -305,7 +305,6 @@ export {
     imageTokenRanges,
     mentionOrder
 } from './chat.ts';
-export { type ChatAttachmentOrderCase, type ChatImageCase, CHAT_ATTACHMENT_ORDER_CASES, CHAT_IMAGE_CASES } from './chat.ts';
 export {
     ErrorSchema,
     type WireError,

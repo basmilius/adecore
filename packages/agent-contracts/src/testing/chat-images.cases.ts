@@ -1,6 +1,7 @@
 // The cases every reader of the `[Image #N]` and `[File #N]` labels must agree on: the composer that
 // writes them, the machine that hands them to a model, the transcript that draws them and the native
 // clients that mirror these tables by hand. Offsets are UTF-16, as in JavaScript strings and NSString.
+// The rules behind them stand above `attachmentTokenRanges` in `../chat-images.ts`.
 
 export interface ChatImageCase {
     name: string;
@@ -66,9 +67,9 @@ export const CHAT_IMAGE_CASES: ChatImageCase[] = [
     },
     {
         name: 'a quoted label stays text',
-        text: '> you said [Image #1]\nsee [Image #1]',
+        text: '> you said [Image #1]\n\nsee [Image #1]',
         attachments: [png('a.png')],
-        expected: [{ from: 26, to: 36, n: 1, kind: 'image', attachment: 0 }]
+        expected: [{ from: 27, to: 37, n: 1, kind: 'image', attachment: 0 }]
     },
     {
         name: 'a label in inline code stays text',
@@ -209,9 +210,9 @@ export const CHAT_IMAGE_CASES: ChatImageCase[] = [
     },
     {
         name: 'a quoted file label stays text',
-        text: '> you sent [File #1]\nopen [File #1]',
+        text: '> you sent [File #1]\n\nopen [File #1]',
         attachments: [pdf('a.pdf')],
-        expected: [{ from: 26, to: 35, n: 1, kind: 'file', attachment: 0 }]
+        expected: [{ from: 27, to: 36, n: 1, kind: 'file', attachment: 0 }]
     },
     {
         name: 'a file label in inline code stays text',
@@ -260,6 +261,198 @@ export const CHAT_IMAGE_CASES: ChatImageCase[] = [
         text: '[file #1] [FILE #1] [File #0] [File #01] [File 1] [File #1 ] [Files #1]',
         attachments: [pdf('a.pdf')],
         expected: []
+    },
+    {
+        name: 'a label in indented code stays text',
+        text: 'example:\n\n    [Image #1]\n\nsee [Image #1]',
+        attachments: [png('a.png')],
+        expected: [{ from: 30, to: 40, n: 1, kind: 'image', attachment: 0 }]
+    },
+    {
+        name: 'a tab indents code as four spaces do',
+        text: 'example:\n\n\t[File #1]\n\nopen [File #1]',
+        attachments: [pdf('a.pdf')],
+        expected: [{ from: 27, to: 36, n: 1, kind: 'file', attachment: 0 }]
+    },
+    {
+        name: 'indented code runs on over a blank line',
+        text: 'run:\n\n    first\n\n    [Image #1]\n\nthen [Image #1]',
+        attachments: [png('a.png')],
+        expected: [{ from: 38, to: 48, n: 1, kind: 'image', attachment: 0 }]
+    },
+    {
+        name: 'an indented line right under a paragraph carries it on',
+        text: 'steps:\n    [Image #1]',
+        attachments: [png('a.png')],
+        expected: [{ from: 11, to: 21, n: 1, kind: 'image', attachment: 0 }]
+    },
+    {
+        name: 'an indented line after a heading is code',
+        text: '# Steps\n    [Image #1]\n\n# See [Image #1]',
+        attachments: [png('a.png')],
+        expected: [{ from: 30, to: 40, n: 1, kind: 'image', attachment: 0 }]
+    },
+    {
+        name: 'four columns into a list item is still its paragraph',
+        text: '- first\n\n    [Image #1]',
+        attachments: [png('a.png')],
+        expected: [{ from: 13, to: 23, n: 1, kind: 'image', attachment: 0 }]
+    },
+    {
+        name: 'four columns past a list item is code',
+        text: '- first\n\n      [Image #1]\n\n  see [Image #1]',
+        attachments: [png('a.png')],
+        expected: [{ from: 33, to: 43, n: 1, kind: 'image', attachment: 0 }]
+    },
+    {
+        name: 'five columns after a list marker is code',
+        text: '-     [File #1]\n- [File #1]',
+        attachments: [pdf('a.pdf')],
+        expected: [{ from: 18, to: 27, n: 1, kind: 'file', attachment: 0 }]
+    },
+    {
+        name: 'a list that ended leaves indented code again',
+        text: '- first\n\nthen:\n\n    [Image #1]\n\nsee [Image #1]',
+        attachments: [png('a.png')],
+        expected: [{ from: 36, to: 46, n: 1, kind: 'image', attachment: 0 }]
+    },
+    {
+        name: 'indented code on CRLF lines',
+        text: 'a\r\n\r\n    [Image #1]\r\n\r\nb [File #1]',
+        attachments: [png('a.png'), pdf('a.pdf')],
+        expected: [{ from: 25, to: 34, n: 1, kind: 'file', attachment: 1 }]
+    },
+    {
+        name: 'inline code over two lines',
+        text: 'see `line\n[Image #1]` and [Image #1]',
+        attachments: [png('a.png')],
+        expected: [{ from: 26, to: 36, n: 1, kind: 'image', attachment: 0 }]
+    },
+    {
+        name: 'a file label in inline code over two lines',
+        text: 'run `cat\n[File #1]` on [File #1]',
+        attachments: [pdf('a.pdf')],
+        expected: [{ from: 23, to: 32, n: 1, kind: 'file', attachment: 0 }]
+    },
+    {
+        name: 'a blank line ends an open code span',
+        text: 'an open ` tick\n\n[Image #1] and a ` tick',
+        attachments: [png('a.png')],
+        expected: [{ from: 16, to: 26, n: 1, kind: 'image', attachment: 0 }]
+    },
+    {
+        name: 'a list item ends an open code span',
+        text: 'an open ` tick\n- [Image #1] and a ` tick',
+        attachments: [png('a.png')],
+        expected: [{ from: 17, to: 27, n: 1, kind: 'image', attachment: 0 }]
+    },
+    {
+        name: 'three backticks closed on their line are a code span',
+        text: '``` [Image #1] ``` shows [Image #1]',
+        attachments: [png('a.png')],
+        expected: [{ from: 25, to: 35, n: 1, kind: 'image', attachment: 0 }]
+    },
+    {
+        name: 'a fence in a list item',
+        text: '- ```\n  [Image #1]\n  ```\n\n[Image #1]',
+        attachments: [png('a.png')],
+        expected: [{ from: 26, to: 36, n: 1, kind: 'image', attachment: 0 }]
+    },
+    {
+        name: 'a label as link text stays text',
+        text: 'see [Image #1](foo) and [Image #1]',
+        attachments: [png('a.png')],
+        expected: [{ from: 24, to: 34, n: 1, kind: 'image', attachment: 0 }]
+    },
+    {
+        name: 'a file label as link text stays text',
+        text: 'open [File #1](https://example.com/a.pdf "the spec") or [File #1]',
+        attachments: [pdf('a.pdf')],
+        expected: [{ from: 56, to: 65, n: 1, kind: 'file', attachment: 0 }]
+    },
+    {
+        name: 'a label inside link text stays text',
+        text: '[see [File #1] here](<a b.pdf>) or [Image #1]',
+        attachments: [png('a.png'), pdf('a.pdf')],
+        expected: [{ from: 35, to: 45, n: 1, kind: 'image', attachment: 0 }]
+    },
+    {
+        name: 'a label as the alt text of a picture stays text',
+        text: '![Image #1](a.png) is [Image #1]',
+        attachments: [png('a.png')],
+        expected: [{ from: 22, to: 32, n: 1, kind: 'image', attachment: 0 }]
+    },
+    {
+        name: 'a remark in parentheses after a label is no link',
+        text: '[Image #1](the old logo) and [File #1] (draft)',
+        attachments: [png('a.png'), pdf('a.pdf')],
+        expected: [
+            { from: 0, to: 10, n: 1, kind: 'image', attachment: 0 },
+            { from: 29, to: 38, n: 1, kind: 'file', attachment: 1 }
+        ]
+    },
+    {
+        name: 'an escaped bracket opens no link',
+        text: '\\[Image #1](foo)',
+        attachments: [png('a.png')],
+        expected: [{ from: 1, to: 11, n: 1, kind: 'image', attachment: 0 }]
+    },
+    {
+        name: 'code in link text binds before the brackets',
+        text: '[`a]`](x) is not [Image #1]',
+        attachments: [png('a.png')],
+        expected: [{ from: 17, to: 27, n: 1, kind: 'image', attachment: 0 }]
+    },
+    {
+        name: 'links hide the labels of both kinds',
+        text: '[Image #1](a.png) and [File #1](b.pdf), then [Image #1] in [File #1]',
+        attachments: [png('a.png'), pdf('a.pdf')],
+        expected: [
+            { from: 45, to: 55, n: 1, kind: 'image', attachment: 0 },
+            { from: 59, to: 68, n: 1, kind: 'file', attachment: 1 }
+        ]
+    },
+    {
+        name: 'a quote in a list item stays text',
+        text: '- > [Image #1]\n\n- [Image #1]',
+        attachments: [png('a.png')],
+        expected: [{ from: 18, to: 28, n: 1, kind: 'image', attachment: 0 }]
+    },
+    {
+        name: 'a quote in a numbered list item stays text',
+        text: '1. > [File #1]\n2) [File #1]',
+        attachments: [pdf('a.pdf')],
+        expected: [{ from: 18, to: 27, n: 1, kind: 'file', attachment: 0 }]
+    },
+    {
+        name: 'a quote under a list item stays text',
+        text: '- first\n  > [Image #1]\n\n  [Image #1]',
+        attachments: [png('a.png')],
+        expected: [{ from: 26, to: 36, n: 1, kind: 'image', attachment: 0 }]
+    },
+    {
+        name: 'the line right after a quote belongs to it',
+        text: '> you said\nsee [Image #1]\n\nsee [Image #1]',
+        attachments: [png('a.png')],
+        expected: [{ from: 31, to: 41, n: 1, kind: 'image', attachment: 0 }]
+    },
+    {
+        name: 'a list item right after a quote is outside it',
+        text: '> you said\n- [File #1]',
+        attachments: [pdf('a.pdf')],
+        expected: [{ from: 13, to: 22, n: 1, kind: 'file', attachment: 0 }]
+    },
+    {
+        name: 'a line right after a quoted heading is outside it',
+        text: '> # Title\n[Image #1]',
+        attachments: [png('a.png')],
+        expected: [{ from: 10, to: 20, n: 1, kind: 'image', attachment: 0 }]
+    },
+    {
+        name: 'a quote indented four columns under a paragraph carries it on',
+        text: 'see\n    > [Image #1]',
+        attachments: [png('a.png')],
+        expected: [{ from: 10, to: 20, n: 1, kind: 'image', attachment: 0 }]
     }
 ];
 
@@ -296,9 +489,27 @@ export const CHAT_ATTACHMENT_ORDER_CASES: ChatAttachmentOrderCase[] = [
     },
     {
         name: 'a quoted pill of one kind leaves the other kind its order',
-        draft: '> {0}\n{2} beside {1}',
+        draft: '> {0}\n\n{2} beside {1}',
         attachments: [png('a.png'), png('b.png'), pdf('spec.pdf')],
-        expected: { text: '> [Image #2]\n[File #1] beside [Image #1]', order: [2, 1, 0] }
+        expected: { text: '> [Image #2]\n\n[File #1] beside [Image #1]', order: [2, 1, 0] }
+    },
+    {
+        name: 'a pill on the line right after a quote names nothing',
+        draft: '> you said\n{0} and {1}\n\nbut {1}',
+        attachments: [png('a.png'), png('b.png')],
+        expected: { text: '> you said\n[Image #2] and [Image #1]\n\nbut [Image #1]', order: [1, 0] }
+    },
+    {
+        name: 'a pill in indented code, in a code span over two lines and in a link names nothing',
+        draft: 'see:\n\n    {0}\n\nrun `cat\n{1}` on [{2}](notes) and {3}',
+        attachments: [pdf('a.pdf'), pdf('b.pdf'), txt('c.txt'), txt('d.txt')],
+        expected: { text: 'see:\n\n    [File #2]\n\nrun `cat\n[File #3]` on [[File #4]](notes) and [File #1]', order: [3, 0, 1, 2] }
+    },
+    {
+        name: 'a quoted pill in a list item names nothing',
+        draft: '- > {0}\n- {1}',
+        attachments: [png('a.png'), pdf('spec.pdf')],
+        expected: { text: '- > [Image #1]\n- [File #1]', order: [1, 0] }
     },
     {
         name: 'a draft without a pill leaves as it is',

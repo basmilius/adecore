@@ -111,11 +111,27 @@ mentionOrder(mentionedInReadingOrder, all); // first mentions, then the rest
 
 `isChatImage({ mime })` is true for every `image/*` type, HEIC and SVG included, even where a provider takes no image block for it. Everything else is a file, also a type no client has an icon for and an attachment without a type. A `ChatAttachmentKind` is `image` or `file`.
 
-`attachmentTokenRanges(text, { images, files })` returns every whole label (`ChatAttachmentTokenRange`: UTF-16 offsets, the number and the kind) in reading order whose number names one of the attachments of its kind and that stands outside a fenced code block, an inline code span and a quoted line. Anything else, such as `[File #3]` beside two files or `[File #1]` beside pictures alone, stays text: a mismatch never refuses a message. `imageTokenRanges(text, imageCount)` returns the picture labels alone, as `ChatImageTokenRange`.
+`attachmentTokenRanges(text, { images, files })` returns every whole label (`ChatAttachmentTokenRange`: UTF-16 offsets, the number and the kind) in reading order whose number names one of the attachments of its kind and that stands where Markdown draws plain text. Anything else, such as `[File #3]` beside two files or `[File #1]` beside pictures alone, stays text: a mismatch never refuses a message. `imageTokenRanges(text, imageCount)` returns the picture labels alone, as `ChatImageTokenRange`.
+
+A label stays text in code, in a quote and in a link, so its number and the order of the attachments are the same for the one who writes the message and everyone who reads it:
+
+| Where | What counts as it |
+| --- | --- |
+| Fenced code | From a line that starts with three or more backticks or tildes to a line that holds only such a fence, of the same character and at least as long. Backticks with another backtick further on their line are a code span instead. |
+| Indented code | A line indented four columns or more (a tab runs to the next multiple of four) after a blank line, other code or a heading. Right under a paragraph or a quote such a line carries that on. In a list item the columns count from where the item's content starts. |
+| A code span | Two backtick runs of equal length in one paragraph, also when a line end stands between them. |
+| A quote | A line whose first character is `>`, also after a list marker, and the lines right after it up to a blank line, a list item, a fence or a heading. |
+| A link | `[text](destination)` and `![text](destination)`, from the opening bracket on, where the destination holds no space or stands between `<` and `>` and may be followed by a title in quotes. |
+
+A reader that draws a label never draws one inside code, a quote or a link, whatever these rules say about a text they do not cover, such as a link by reference.
 
 `mentionOrder(mentioned, all)` gives the order in which a draft hands its attachments to the wire: the first mention of each in reading order, pictures and files as one list, then the ones the text never names in the order the draft holds them. Within each kind the label's number is then the place in that list. A draft that names nothing leaves as it is.
 
-`CHAT_IMAGE_CASES` is the table of `ChatImageCase` examples every reader of the labels must agree on, pictures and files mixed, for a client that mirrors the rule in another language. `CHAT_ATTACHMENT_ORDER_CASES` is the table for a composer that writes them: each `ChatAttachmentOrderCase` is a draft with its pills, the text that leaves it and the order its attachments leave in.
+`@adecore/agent-contracts/testing` holds the examples every reader and writer of the labels must agree on, for a test and for a client that mirrors the rule in another language. `CHAT_IMAGE_CASES` is the table of `ChatImageCase` examples for a reader, pictures and files mixed: a text, its attachments and the labels that name one. `CHAT_ATTACHMENT_ORDER_CASES` is the table for a composer that writes them: each `ChatAttachmentOrderCase` is a draft with its pills, the text that leaves it and the order its attachments leave in. Nothing a product loads imports this entry.
+
+```ts
+import { CHAT_ATTACHMENT_ORDER_CASES, CHAT_IMAGE_CASES } from '@adecore/agent-contracts/testing';
+```
 
 ## Approvals and questions
 

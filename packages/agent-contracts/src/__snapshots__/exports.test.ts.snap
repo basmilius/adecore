@@ -19,10 +19,8 @@ exports[`the public API . exports these names 1`] = `
   "CHAT_ATTACHMENTS_MAX_BYTES",
   "CHAT_ATTACHMENTS_MAX_COUNT",
   "CHAT_ATTACHMENT_MAX_BYTES",
-  "CHAT_ATTACHMENT_ORDER_CASES",
   "CHAT_BOOKMARK_LIMITS",
   "CHAT_FORK_TITLE_MAX",
-  "CHAT_IMAGE_CASES",
   "CHAT_OUTLINE_TEXT_CHARS",
   "CHAT_PAYLOAD_INLINE_BYTES",
   "CHAT_REQUEST_LIMITS",
@@ -297,7 +295,6 @@ exports[`the public API . exports these names 1`] = `
   "type ChatAttachResult",
   "type ChatAttachment",
   "type ChatAttachmentKind",
-  "type ChatAttachmentOrderCase",
   "type ChatAttachmentTokenRange",
   "type ChatAttachmentUpload",
   "type ChatBackgroundOutputPayload",
@@ -333,7 +330,6 @@ exports[`the public API . exports these names 1`] = `
   "type ChatGoalStatus",
   "type ChatHistoryResult",
   "type ChatId",
-  "type ChatImageCase",
   "type ChatImageTokenRange",
   "type ChatInfo",
   "type ChatItem",
@@ -552,10 +548,8 @@ exports[`the public API ./chat exports these names 1`] = `
   "CHAT_ATTACHMENTS_MAX_BYTES",
   "CHAT_ATTACHMENTS_MAX_COUNT",
   "CHAT_ATTACHMENT_MAX_BYTES",
-  "CHAT_ATTACHMENT_ORDER_CASES",
   "CHAT_BOOKMARK_LIMITS",
   "CHAT_FORK_TITLE_MAX",
-  "CHAT_IMAGE_CASES",
   "CHAT_OUTLINE_TEXT_CHARS",
   "CHAT_PAYLOAD_INLINE_BYTES",
   "CHAT_REQUEST_LIMITS",
@@ -713,7 +707,6 @@ exports[`the public API ./chat exports these names 1`] = `
   "type ChatAttachResult",
   "type ChatAttachment",
   "type ChatAttachmentKind",
-  "type ChatAttachmentOrderCase",
   "type ChatAttachmentTokenRange",
   "type ChatAttachmentUpload",
   "type ChatBackgroundOutputPayload",
@@ -749,7 +742,6 @@ exports[`the public API ./chat exports these names 1`] = `
   "type ChatGoalStatus",
   "type ChatHistoryResult",
   "type ChatId",
-  "type ChatImageCase",
   "type ChatImageTokenRange",
   "type ChatInfo",
   "type ChatItem",
@@ -959,6 +951,15 @@ exports[`the public API ./task exports these names 1`] = `
   "type TaskChangedEvent",
   "type TaskResult",
   "type TaskStatus",
+]
+`;
+
+exports[`the public API ./testing exports these names 1`] = `
+[
+  "CHAT_ATTACHMENT_ORDER_CASES",
+  "CHAT_IMAGE_CASES",
+  "type ChatAttachmentOrderCase",
+  "type ChatImageCase",
 ]
 `;
 

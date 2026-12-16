@@ -54,6 +54,11 @@
             "types": "./dist/task.d.ts",
             "default": "./dist/task.js"
         },
+        "./testing": {
+            "source": "./src/testing/index.ts",
+            "types": "./dist/testing/index.d.ts",
+            "default": "./dist/testing/index.js"
+        },
         "./text": {
             "source": "./src/text.ts",
             "types": "./dist/text.d.ts",

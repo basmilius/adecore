@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { CHAT_ATTACHMENT_ORDER_CASES, CHAT_IMAGE_CASES } from './chat-images.cases.ts';
 import { attachmentTokenRanges, fileToken, imageToken, imageTokenRanges, isChatImage, mentionOrder, numberedFiles, numberedImages } from './chat-images.ts';
+import { CHAT_ATTACHMENT_ORDER_CASES, CHAT_IMAGE_CASES } from './testing/index.ts';
 
 describe('attachment labels', () => {
     test.each(CHAT_IMAGE_CASES.map((entry) => [entry.name, entry] as const))('%s', (_name, entry) => {
@@ -41,6 +41,49 @@ describe('attachment labels', () => {
     test('a code span closes only on a run of its own length', () => {
         expect(imageTokenRanges('``a ` [Image #1]`` [Image #1]', 1)).toEqual([{ from: 19, to: 29, n: 1 }]);
         expect(imageTokenRanges('an open ` tick and [Image #1]', 1)).toEqual([{ from: 19, to: 29, n: 1 }]);
+    });
+
+    test('a code span pairs runs of equal length across the lines of one paragraph', () => {
+        expect(imageTokenRanges('a ` b\n[Image #1]\nc ` [Image #1]', 1)).toEqual([{ from: 21, to: 31, n: 1 }]);
+        expect(imageTokenRanges('a `` b\n[Image #1] ` c\n`` [Image #1]', 1)).toEqual([{ from: 25, to: 35, n: 1 }]);
+        // The quote between them ends the paragraph, so neither tick has a partner.
+        expect(imageTokenRanges('a ` b\n> quote\n\n[Image #1] ` c', 1)).toEqual([{ from: 15, to: 25, n: 1 }]);
+    });
+
+    test('a link takes everything between its brackets and nothing after it', () => {
+        expect(attachmentTokenRanges('[a [File #1] b](x) [File #1]', { images: 0, files: 1 })).toEqual([{ from: 19, to: 28, n: 1, kind: 'file' }]);
+        expect(imageTokenRanges('[Image #1]() [Image #1](<a b> "t") [Image #1](a(b)c)', 1)).toEqual([]);
+        expect(imageTokenRanges('[Image #1] (x) [Image #1](a b) [Image #1](', 1)).toEqual([
+            { from: 0, to: 10, n: 1 },
+            { from: 15, to: 25, n: 1 },
+            { from: 31, to: 41, n: 1 }
+        ]);
+    });
+
+    test('a quote runs on until a blank line or a block of its own', () => {
+        expect(imageTokenRanges('> a\nb [Image #1]\nc [Image #1]\n\nd [Image #1]', 1)).toEqual([{ from: 33, to: 43, n: 1 }]);
+        expect(imageTokenRanges('> a\n# b [Image #1]', 1)).toEqual([{ from: 8, to: 18, n: 1 }]);
+        expect(imageTokenRanges('> ```\n> a\n> ```\nb [Image #1]', 1)).toEqual([{ from: 18, to: 28, n: 1 }]);
+        expect(imageTokenRanges('>\nb [Image #1]', 1)).toEqual([{ from: 4, to: 14, n: 1 }]);
+    });
+
+    test('indentation counts from the list item a line stands in', () => {
+        expect(imageTokenRanges('1. a\n\n       [Image #1]', 1)).toEqual([]);
+        expect(imageTokenRanges('1. a\n\n      [Image #1]', 1)).toEqual([{ from: 12, to: 22, n: 1 }]);
+        expect(imageTokenRanges('- a\n  - b\n\n      [Image #1]\n\n          [Image #1]', 1)).toEqual([{ from: 17, to: 27, n: 1 }]);
+        expect(imageTokenRanges('- a\n\nb\n\n    [Image #1]', 1)).toEqual([]);
+    });
+
+    test('a marker without a space after it is text', () => {
+        expect(imageTokenRanges('-> [Image #1]\n*[Image #1]*\n1.[Image #1]\n+1 [Image #1]', 1)).toHaveLength(4);
+    });
+
+    test('a long line of code spans, links and labels is read once', () => {
+        const piece = '`a` [Image #1] `[Image #1]` [b](c) [Image #1](d) ';
+        const ranges = imageTokenRanges(piece.repeat(4000), 1);
+
+        expect(ranges).toHaveLength(4000);
+        expect(ranges[3999]).toEqual({ from: 3999 * piece.length + 4, to: 3999 * piece.length + 14, n: 1 });
     });
 
     test('a label right after an image token is its own range', () => {

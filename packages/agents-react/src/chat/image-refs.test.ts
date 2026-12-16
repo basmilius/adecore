@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { CHAT_ATTACHMENT_ORDER_CASES, CHAT_IMAGE_CASES, type ChatAttachmentUpload } from '@adecore/agent-contracts';
+import { type ChatAttachmentUpload } from '@adecore/agent-contracts';
+import { CHAT_ATTACHMENT_ORDER_CASES, CHAT_IMAGE_CASES } from '@adecore/agent-contracts/testing';
 import {
     attachmentsInWireOrder,
     draftFiles,
@@ -336,7 +337,12 @@ describe('a pill in code or a quote', () => {
         { name: 'in a sentence', template: 'see {a} and {b}', inSentence: true },
         { name: 'in inline code', template: 'type `{a}` or see {b}', inSentence: false },
         { name: 'in a fenced block', template: '```\n{a}\n```\n{b}', inSentence: false },
-        { name: 'on a quoted line', template: '> {a}\n{b}', inSentence: false }
+        { name: 'on a quoted line', template: '> {a}\n\n{b}', inSentence: false },
+        { name: 'on the line right after a quote', template: '> you said\n{a}\n\n{b}', inSentence: false },
+        { name: 'in a quote in a list item', template: '- > {a}\n- {b}', inSentence: false },
+        { name: 'in indented code', template: 'run:\n\n    {a}\n\n{b}', inSentence: false },
+        { name: 'in inline code over two lines', template: 'type `x\n{a}` or see {b}', inSentence: false },
+        { name: 'as the text of a link', template: 'open [{a}](https://example.com) or {b}', inSentence: false }
     ];
 
     for (const entry of cases) {
@@ -362,11 +368,11 @@ describe('a pill in code or a quote', () => {
     }
 
     test('a quoted picture before a named one keeps its number and its place there and back and out again', () => {
-        const draft = draftOf('> {a}\nsee {b}', { a, b });
+        const draft = draftOf('> {a}\n\nsee {b}', { a, b });
         const wire = toWire(draft);
 
         // The shared reader draws only the second label, so that one is the first picture of the message.
-        expect(wire).toEqual({ text: '> [Image #2]\nsee [Image #1]', attachments: [b, a] });
+        expect(wire).toEqual({ text: '> [Image #2]\n\nsee [Image #1]', attachments: [b, a] });
 
         const back = fromWire(wire.text, wire.attachments);
         expect(back.imageRefs.map((ref) => ref.key)).toEqual([uploadKey(b)]);
