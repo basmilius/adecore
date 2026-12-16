@@ -146,8 +146,15 @@ export function useQueueEdit({ chatId, draft: { editing, queuedStamp, openQueued
 
             restore();
         } catch (e) {
-            host.notify({ kind: 'error', title: t('composer.queue.editFailed'), description: errorMessage(e) });
-            keep(failedSendOutcome(e) === 'uncertain' ? 'unknown' : 'no');
+            const unsure = failedSendOutcome(e) === 'uncertain';
+
+            // Only a refusal is a change that was not saved. Without an answer it may have been, and the line beside the
+            // box says so: a toast that it failed would say the opposite at the same moment.
+            if (!unsure) {
+                host.notify({ kind: 'error', title: t('composer.queue.editFailed'), description: errorMessage(e) });
+            }
+
+            keep(unsure ? 'unknown' : 'no');
         }
     };
 

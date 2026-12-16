@@ -234,12 +234,45 @@ export function takeBackIntoDraft(
     };
 }
 
+// The blank lines a text opens with, which say nothing; the indentation of the first line that holds something is not among them.
+const BLANK_LINES_BEFORE = /^(?:[ \t]*\r?\n)+/;
+
 /*
- * The text of a draft as it leaves: pills as the wire's labels, trimmed, under its quote. The one text
- * both the length limit counts and the send hands over, so the two never disagree.
+ * A text that names a file, as it leaves. Indentation on its first line stays where it means
+ * something: four columns are code, where a label is text and names nothing, and a list marker
+ * counts the lines under it from where it stands. That is how the draft was read when its files were
+ * numbered and put in order, so cut off, a label would name another file, or one where it named
+ * none, to everyone who reads the message. Anything less, the blank lines before it and the white
+ * space after it change nothing a reader sees.
+ */
+function trimmedAsRead(text: string): string {
+    const body = text.replace(BLANK_LINES_BEFORE, '').trimEnd();
+    let column = 0;
+    let at = 0;
+
+    for (; at < body.length; at++) {
+        if (body[at] === ' ') {
+            column += 1;
+        } else if (body[at] === '\t') {
+            column += 4 - (column % 4);
+        } else {
+            break;
+        }
+    }
+
+    return column >= 4 || /[-+*0-9]/.test(body.charAt(at)) ? body : body.trimStart();
+}
+
+/*
+ * The text of a draft as it leaves: pills as the wire's labels, without the white space around it,
+ * under its quote. The one text both the length limit counts and the send hands over, so the two
+ * never disagree. A draft without a pill leaves trimmed, byte for byte as it always did; one that
+ * names a file keeps the indentation its reading rests on (`trimmedAsRead`).
  */
 export function outgoingText(draft: ChatDraft): string {
-    return withQuote(draft.quote, toWire(draft).text.trim());
+    const { text } = toWire(draft);
+
+    return withQuote(draft.quote, text === draft.text ? text.trim() : trimmedAsRead(text));
 }
 
 /*

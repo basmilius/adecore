@@ -524,6 +524,7 @@ export default {
         queueButton: 'In de wachtrij zetten',
         continue: 'Doorgaan',
         continueHint: 'Ga verder met de gestopte turn',
+        continueUnsure: 'Het antwoord bleef uit, dus Doorgaan is mogelijk al verstuurd. Kijk in het gesprek voordat je opnieuw doorgaat.',
         send: 'Versturen',
         save: 'Opslaan',
         clear: {

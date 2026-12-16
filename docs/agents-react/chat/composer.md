@@ -34,7 +34,7 @@ A composer belongs to one chat. Drawn for another `chatId`, it starts over as th
 
 ## Sending
 
-`onSend(text, extras)` gets the trimmed text and `ChatSendExtras`: the picked `mentions`, `skills` and `chats`, and the `attachments` as uploads. A quote becomes a Markdown quote above the text. Paths and skill names stay in the text too; the lists are what the thread draws as chips. A file named in the text is the label `[Image #N]` or `[File #N]` there, and the named files come first in `attachments`; see [Files named in the text](#files-named-in-the-text).
+`onSend(text, extras)` gets the text without the white space around it and `ChatSendExtras`: the picked `mentions`, `skills` and `chats`, and the `attachments` as uploads. A quote becomes a Markdown quote above the text. Paths and skill names stay in the text too; the lists are what the thread draws as chips. A file named in the text is the label `[Image #N]` or `[File #N]` there, and the named files come first in `attachments`; see [Files named in the text](#files-named-in-the-text).
 
 A copy from a message or the composer puts the chips as JSON under `application/x-adecore-chips` beside the plain text. Pasting it back restores the chips while the plain text is unchanged. Plain text gets chips for a known `$skill` and a `#Name`, and for `@path` only when the paste holds nothing else.
 
@@ -67,6 +67,8 @@ import { failedSendOutcome } from '@adecore/agents-react/chat';
 The composer holds what it sent until that promise settles, and never sends it again by itself. A `refused` message comes back as the draft it was, pills and files included. Into a box that is quiet it goes at once, above whatever was typed since, and a line says it was not sent. A box is not quiet while a send waits for a file, a queued message is open in it, or a file is still being read: what is under way there was meant for the draft as it stands. The whole message then waits in a line with a Put back button, as it does when its files do not fit beside files added since. Nothing is put back into a queued message that is open; the button returns once that message is saved or left. Show the reason for the failure yourself; the composer only knows that the host did not take it.
 
 An `uncertain` message never goes back into the box by itself, where the next Enter would send it a second time. It waits whole beside the box, with a line that says it may have been sent and a Put back button, so a person can look at the conversation first. The same goes for a queued message that was taken out of the queue or saved there without an answer: the machine may have let go of it, so the copy is kept, and the line says it may still be in the queue.
+
+Continue after a stopped turn goes through `onSend` as well, with a fixed prompt and no draft to bring back. A `refused` Continue puts the button back. An `uncertain` one does too, under a line that says it may have been sent, so the composer itself warns where the host says nothing.
 
 The answer may come after the composer that sent the message is gone, such as in a view that was closed or hidden meanwhile. The message then waits for the next composer of that chat on the page and comes back there. It is kept in memory only, so it does not outlive the page.
 
@@ -145,7 +147,7 @@ The strip above the text shows every file under the number its pills have, a pic
 
 Only a pill names a file. Typing `[Image #1]` or `[File #1]` does not make one in the draft, though the thread draws that label as a pill once the message is sent with such a file beside it.
 
-When the message leaves, each pill becomes the label [`[Image #N]` or `[File #N]`](/agent-contracts/conversation#files-named-in-the-text) and the named files go first in `attachments`, in the order of their first mention, pictures and other files as one list, followed by every other file as the draft held it. A draft without a pill leaves exactly as before. Nothing else crosses the wire: no key, no range and no new field.
+When the message leaves, each pill becomes the label [`[Image #N]` or `[File #N]`](/agent-contracts/conversation#files-named-in-the-text) and the named files go first in `attachments`, in the order of their first mention, pictures and other files as one list, followed by every other file as the draft held it. A draft without a pill leaves exactly as before. One with a pill keeps the indentation of its first line where that means something, as four columns of code or the place of a list marker do: the labels were numbered for the text as it stood, and without that indentation a label in code would name a file to everyone who reads the message. Nothing else crosses the wire: no key, no range and no new field.
 
 In the thread a label is a pill again: `[File #N]` draws the icon and "File N" of the N-th attachment that is no picture, and a click on it does what a click on that file's card above the message does. The card shows the same number, in the same square, and how often the text names it, and lights up with its pills. A label inside a quote, code or a link is never a pill there, whatever else is read from the text. A kind is numbered only when the text names one of it, so a message without a label draws as it always did.
 

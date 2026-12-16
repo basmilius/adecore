@@ -524,6 +524,7 @@ export default {
         queueButton: 'Queue',
         continue: 'Continue',
         continueHint: 'Continue the stopped turn',
+        continueUnsure: 'The answer never came, so Continue may have been sent. Check the conversation before you continue again.',
         send: 'Send',
         save: 'Save',
         clear: {

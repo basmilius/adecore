@@ -1124,6 +1124,47 @@ describe('continuing after a stop', () => {
         expect(continueButton(composer)).toBeDefined();
     });
 
+    const UNSURE = 'The answer never came, so Continue may have been sent. Check the conversation before you continue again.';
+    const said = (composer: Mounted): string[] =>
+        [...composer.page.host.querySelectorAll('[role="status"] > span, [role="alert"] > span')].map((line) => line.textContent ?? '');
+
+    const lost: Array<[string, Options['onSend']]> = [
+        ['the host says so', async () => 'uncertain' as const],
+        ['the link dropped before the answer', () => Promise.reject(new ChatTransportError('disconnected', 'The link closed before the answer came'))],
+        ['the request timed out', () => Promise.reject(new ChatTransportError('timeout', 'No answer in time'))]
+    ];
+
+    for (const [name, onSend] of lost) {
+        // The proof of the review: the confirmation of Continue falls away, and nobody said a word.
+        test(`a Continue whose answer never came says so when ${name}, and is offered again without being sent again`, async () => {
+            const composer = await mount({ items: stopped, onSend });
+            await composer.click(continueButton(composer)!);
+            await settle();
+
+            expect(said(composer)).toEqual([UNSURE]);
+            expect(continueButton(composer)).toBeDefined();
+            expect(composer.sent).toEqual([{ text: 'Continue.', extras: {} }]);
+            // Nothing of it is in the box or beside it: there is no draft to bring back.
+            expect(composer.text()).toBe('');
+        });
+    }
+
+    test('a Continue the host refused comes back and says nothing of the kind', async () => {
+        const refused = await mount({ items: stopped, onSend: async () => 'refused' as const });
+        await refused.click(continueButton(refused)!);
+        await settle();
+        expect(said(refused)).toEqual([]);
+        expect(continueButton(refused)).toBeDefined();
+    });
+
+    test('a Continue the host took stays away and says nothing', async () => {
+        const taken = await mount({ items: stopped, onSend: async () => 'sent' as const });
+        await taken.click(continueButton(taken)!);
+        await settle();
+        expect(said(taken)).toEqual([]);
+        expect(continueButton(taken)).toBeUndefined();
+    });
+
     test('a read-only composer offers no Continue', async () => {
         expect(continueButton(await mount({ items: stopped, readOnly: true }))).toBeUndefined();
     });
@@ -2473,6 +2514,27 @@ describe('pictures named in the text', () => {
     });
 
     describe('what leaves', () => {
+        test('a pill on a first line indented as code is drawn as its label and leaves as code, indentation and all', async () => {
+            const composer = await mount();
+            await composer.type('    ');
+            await paste(composer, picture('b.pdf', 'application/pdf'));
+            await settle();
+            await composer.caret(composer.text().length);
+            await composer.type('\n\nsee ');
+            await paste(composer, picture('a.pdf', 'application/pdf'));
+            await settle();
+
+            // In code the label is text and no mention, so the file under it counts after the one the sentence names.
+            expect(pillsOf(composer.view().state).map((pill) => [pill.upload.name, pill.n, pill.pill])).toEqual([
+                ['b.pdf', 2, false],
+                ['a.pdf', 1, true]
+            ]);
+
+            await composer.press('Enter');
+            // Trimmed, this read `[File #2]` at the start of a sentence: a mention to everyone but the composer that sent it.
+            expect(composer.sent[0]!.text).toBe('    [File #2] \n\nsee [File #1]');
+            expect(composer.sent[0]!.extras.attachments?.map((file) => file.name)).toEqual(['a.pdf', 'b.pdf']);
+        });
         test('pills go out as labels with the named pictures first, and no key or placeholder with them', async () => {
             const composer = await mount();
             await paste(composer, picture('first.png'), picture('notes.txt', 'text/plain'));
@@ -2891,7 +2953,8 @@ describe('pictures named in the text', () => {
 
         test('a change to a queued message that got no answer waits beside the box, where sending it would queue it twice', async () => {
             const { edits, options } = editingInPlace(new ChatTransportError('disconnected', 'The link closed before the answer came'));
-            const composer = await mount(options);
+            const toasts: ChatToast[] = [];
+            const composer = await mount({ ...options, host: { ...options.host, notify: (toast) => void toasts.push(toast) } });
             await composer.type('before');
             await composer.click(composer.byLabel('Edit')!);
             await settle();
@@ -2905,10 +2968,32 @@ describe('pictures named in the text', () => {
             expect(composer.text()).toBe('before');
             expect(notices(composer)).toEqual([MAYBE_QUEUED]);
             expect(composer.sent).toHaveLength(0);
+            // The proof of the review: nothing says the change could not be saved while this line says it may have been.
+            expect(toasts).toEqual([]);
 
             await composer.click(button(composer, 'Put back')!);
             await settle();
             expect(composer.text()).toBe('OTHER changed\n\nbefore');
+        });
+    });
+
+    describe('a change to a queued message that the machine refused', () => {
+        test('says it could not be saved, and puts the change back in the box above what it held', async () => {
+            const { edits, options } = editingInPlace(new ChatTransportError('invalid-request', 'Too long'));
+            const toasts: ChatToast[] = [];
+            const composer = await mount({ ...options, host: { ...options.host, notify: (toast) => void toasts.push(toast) } });
+            await composer.type('before');
+            await composer.click(composer.byLabel('Edit')!);
+            await settle();
+            await composer.caret(composer.text().length);
+            await composer.type(' changed');
+            await composer.press('Enter');
+            await settle();
+
+            expect(edits).toHaveLength(1);
+            expect(toasts).toEqual([{ kind: 'error', title: 'Could not edit message', description: 'Too long' }]);
+            expect(composer.text()).toBe('OTHER changed\n\nbefore');
+            expect(notices(composer)).toEqual([]);
         });
     });
 

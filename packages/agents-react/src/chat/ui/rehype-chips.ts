@@ -69,7 +69,13 @@ interface MarkdownNode {
     children?: MarkdownNode[];
     position?: { start: { offset?: number }; end: { offset?: number } };
     data?: { hName: string; hProperties: Record<string, string> };
+    /* The name of a link by reference or of the line that defines it, as Markdown compares names. */
+    identifier?: string;
 }
+
+// A name spelled like a label. The shared reader lets no line define one, so that a label means the same whatever its number.
+const LABEL_NAME = /^(?:image|file) #[1-9][0-9]{0,2}$/i;
+const BY_NAME = new Set(['linkReference', 'imageReference', 'definition']);
 
 // Where a label is never a pill, whatever the shared reader says of a text its rules do not cover (a link by reference, say).
 const NO_PILL = new Set(['blockquote', 'link', 'linkReference', 'image', 'imageReference', 'code', 'inlineCode', 'definition', 'html']);
@@ -86,6 +92,18 @@ export function remarkImageChips({ imageCount, fileCount = 0 }: { imageCount: nu
         const ranges = new Map(attachmentTokenRanges(source, { images: imageCount, files: fileCount }).map((range) => [range.from, range]));
 
         const splitImages = (node: MarkdownNode): MarkdownNode[] => {
+            // Markdown made a link, or nothing at all, of a name spelled like a label. To the shared reader that name is
+            // defined nowhere and these are plain characters, so they are drawn as written, with the label in them a pill.
+            if (BY_NAME.has(node.type) && LABEL_NAME.test(node.identifier ?? '') && node.position?.start.offset !== undefined) {
+                const written = splitImages({
+                    type: 'text',
+                    value: source.slice(node.position.start.offset, node.position.end.offset),
+                    position: node.position
+                });
+
+                return node.type === 'definition' ? [{ type: 'paragraph', children: written }] : written;
+            }
+
             if (NO_PILL.has(node.type)) {
                 return [node];
             }

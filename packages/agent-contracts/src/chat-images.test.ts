@@ -60,6 +60,78 @@ describe('attachment labels', () => {
         ]);
     });
 
+    test('a link by reference needs the name after its text defined', () => {
+        const files = { images: 0, files: 2 };
+
+        // The proof of the review: the transcript draws a link here, so the label names no file.
+        expect(attachmentTokenRanges('[File #2][x]\n\n[x]: /abc', files)).toEqual([]);
+        expect(attachmentTokenRanges('[File #2][x]', files)).toEqual([{ from: 0, to: 9, n: 2, kind: 'file' }]);
+        expect(attachmentTokenRanges('[File #2][X  y]\n\n[x Y]: /abc', files)).toEqual([]);
+        expect(attachmentTokenRanges('[see [File #1] and `[File #2]`][x] [File #2]\n\n[x]: /abc', files)).toEqual([{ from: 35, to: 44, n: 2, kind: 'file' }]);
+        expect(attachmentTokenRanges('`[File #2][x]` [File #2]\n\n[x]: /abc', files)).toEqual([{ from: 15, to: 24, n: 2, kind: 'file' }]);
+    });
+
+    test('a name spelled like a label defines nothing, so a label means the same under any number', () => {
+        const files = { images: 0, files: 2 };
+
+        // Were `File #1` a name here, naming the second file first would turn its own label into a link.
+        expect(attachmentTokenRanges('[File #2]\n\n[File #1]: /abc', files).map((range) => range.n)).toEqual([2, 1]);
+        expect(attachmentTokenRanges('[File #1]\n\n[File #1]: /abc', files).map((range) => range.n)).toEqual([1, 1]);
+        expect(attachmentTokenRanges('[File #2][]\n\n[FILE   #2]: /abc', files)).toEqual([{ from: 0, to: 9, n: 2, kind: 'file' }]);
+        expect(attachmentTokenRanges('[text][File #2]\n\n[file #2]: /abc', files)).toEqual([{ from: 6, to: 15, n: 2, kind: 'file' }]);
+        // A name that only holds a label is a name like any other.
+        expect(attachmentTokenRanges('[File #2][see File #2]\n\n[see file #2]: /abc', files)).toEqual([]);
+    });
+
+    test('a name is defined by a line that opens a paragraph and holds nothing but its destination and a title', () => {
+        const one = { images: 0, files: 1 };
+        const linked = (definition: string): boolean => attachmentTokenRanges(`[File #1][x]\n\n${definition}`, one).length === 0;
+
+        expect(
+            ['[x]: /abc', '   [x]: <a b>', "[X]: /abc 'title'", '[x]: /abc (title)', '[x]:\n  /abc', '- [x]: /abc', '> [x]: /abc', '> - [x]: /abc'].map(linked)
+        ).toEqual(Array.from({ length: 8 }, () => true));
+        expect(
+            [
+                '[x]:',
+                '[x]: /abc def',
+                '[x]: /abc "title" more',
+                'text\n[x]: /abc',
+                '    [x]: /abc',
+                '[x]:\n\n/abc',
+                '[x]:\n- /abc',
+                '[]: /abc',
+                '\\[x]: /abc'
+            ].map(linked)
+        ).toEqual(Array.from({ length: 9 }, () => false));
+    });
+
+    test('a closing fence stands less than four columns past where its list item starts', () => {
+        // The proof of the review: the indented fence is code, so the label after it is too.
+        expect(attachmentTokenRanges('~~~\n    ~~~\n[File #2]', { images: 0, files: 2 })).toEqual([]);
+        expect(imageTokenRanges('~~~\n   ~~~\n[Image #1]', 1)).toEqual([{ from: 11, to: 21, n: 1 }]);
+        expect(imageTokenRanges('1. ~~~\n       ~~~\n   [Image #1]', 1)).toEqual([]);
+        expect(imageTokenRanges('1. ~~~\n      ~~~\n   [Image #1]', 1)).toEqual([{ from: 20, to: 30, n: 1 }]);
+        // A line before the item's content ends the item and its code with it.
+        expect(imageTokenRanges('1. ~~~\n[Image #1]', 1)).toEqual([{ from: 7, to: 17, n: 1 }]);
+        expect(imageTokenRanges('1. ~~~\n\n   [Image #1]', 1)).toEqual([]);
+    });
+
+    test('parentheses that never close make no link, however much stands in them', () => {
+        const one = { images: 0, files: 1 };
+
+        // The proof of the review, in small: an open parenthesis, white space and a word.
+        expect(attachmentTokenRanges(`[File #1](${' '.repeat(500)}x `, one)).toEqual([{ from: 0, to: 9, n: 1, kind: 'file' }]);
+        expect(attachmentTokenRanges(`[File #1](${'('.repeat(40)}`, one)).toHaveLength(1);
+        expect(attachmentTokenRanges('[File #1](a "never closed', one)).toHaveLength(1);
+        expect(attachmentTokenRanges('[File #1](<a b', one)).toHaveLength(1);
+        // The same shapes closed are links.
+        expect(attachmentTokenRanges('[File #1](a"b")', one)).toEqual([]);
+        expect(attachmentTokenRanges(`[File #1](${' '.repeat(500)}x )`, one)).toEqual([]);
+        expect(attachmentTokenRanges('[File #1](a(b(c))d \n (a title))', one)).toEqual([]);
+        expect(attachmentTokenRanges("[File #1]( <a b>\n'title' )", one)).toEqual([]);
+        expect(attachmentTokenRanges('[File #1](a\\) b)', one)).toHaveLength(1);
+    });
+
     test('a quote runs on until a blank line or a block of its own', () => {
         expect(imageTokenRanges('> a\nb [Image #1]\nc [Image #1]\n\nd [Image #1]', 1)).toEqual([{ from: 33, to: 43, n: 1 }]);
         expect(imageTokenRanges('> a\n# b [Image #1]', 1)).toEqual([{ from: 8, to: 18, n: 1 }]);

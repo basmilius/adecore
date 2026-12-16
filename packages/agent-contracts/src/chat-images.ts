@@ -22,13 +22,13 @@ export interface ChatAttachmentTokenRange extends ChatImageTokenRange {
 // Generous enough for any message the limits allow, small enough that a stray long number stays text.
 const TOKEN = /\[(Image|File) #([1-9][0-9]{0,2})\]/g;
 const FENCE = /(`{3,}|~{3,})/y;
-const FENCE_END = /^[ \t]*(`{3,}|~{3,})[ \t]*\r?$/;
+const FENCE_END = /(`{3,}|~{3,})[ \t]*\r?$/y;
 const LIST_MARKER = /(?:[-+*]|[0-9]{1,9}[.)])(?=[ \t]|\r?$)/y;
 const HEADING = /#{1,6}(?:[ \t]|\r?$)/y;
-// What a quoted line holds after its markers: text a next line can carry on, or a heading or fence that no line carries on.
-const QUOTED_TEXT = /[> \t]*(?!#{1,6}(?:[ \t]|\r?$)|`{3,}|~{3,})[^> \t\r]/y;
-// What makes the brackets before it a link: a destination without spaces or between angle brackets, and a title in quotes.
-const LINK_TAIL = /\(\s*(?:<[^<>\n]*>|[^\s()<][^\s()]*(?:\([^\s()]*\)[^\s()]*)*)?(?:\s+(?:"[^"\n]*"|'[^'\n]*'))?\s*\)/y;
+// Three or more `*`, `-` or `_` on a line of their own: a break, which ends whatever stood before it.
+const BREAK = /(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})\r?$/y;
+// A line of `=` or of `-` alone right under a paragraph makes that paragraph a heading.
+const UNDERLINE = /(?:=+|-+)[ \t]*\r?$/y;
 
 export function imageToken(n: number): string {
     return `[Image #${n}]`;
@@ -70,8 +70,10 @@ export function imageTokenRanges(text: string, imageCount: number): ChatImageTok
  * reads its blocks:
  *
  * - A fence of three or more backticks or tildes opens code, until a line that holds only a fence
- *   of the same character and at least its length. Backticks with another backtick further on
- *   their line open no fence: they are a code span of the paragraph.
+ *   of the same character and at least its length, indented less than four columns past the list
+ *   item the fence stands in. Inside a list item the code also ends at a line that is not blank and
+ *   starts before the item's content. Backticks with another backtick further on their line open no
+ *   fence: they are a code span of the paragraph.
  * - A blank line ends a paragraph, a quote and a run of indented code.
  * - A line indented four columns or more past its list item (a tab runs to the next multiple of
  *   four) starts no block. After a blank line, code or a heading it is indented code. Otherwise it
@@ -82,9 +84,21 @@ export function imageTokenRanges(text: string, imageCount: number): ChatImageTok
  * - A line whose first character after its markers is `>` is a quote. The line right after it
  *   carries the quote on unless it is blank or starts a list item, a fence or a heading, as
  *   Markdown draws that line inside the quote too.
- * - Every other line is a paragraph, which runs until a line that is none of its own: within it a
- *   code span pairs two backtick runs of equal length, also across a line end, and `[...]` right
- *   before `(destination)` is a link with everything between its brackets.
+ * - A line that opens a paragraph with `[name]: destination`, and an optional title in quotes or
+ *   parentheses after it, defines `name` and is no text itself. The destination may stand alone on
+ *   the next line. Several may follow each other, and one in a quote counts for the whole text.
+ *   Names are compared without regard to case, with every run of white space as one space. A name
+ *   spelled like a label (`Image #2`) defines nothing and its line is text: whether a label names a
+ *   file may not depend on its number, which changes with the order the files are named in.
+ * - Every other line is a paragraph, which runs until a blank line or a line that starts something
+ *   else: a quote, a fence, a heading, a break of three or more `*`, `-` or `_`, a line of `=` or
+ *   `-` alone (which makes the paragraph a heading), or a list item. Inside a paragraph a list
+ *   marker opens an item only with something after it, and a numbered one only at 1.
+ * - Within a paragraph a code span pairs two backtick runs of equal length, also across a line
+ *   end. `[...]` right before `(destination)` is a link with everything between its brackets, and
+ *   so is `[...]` right before `[name]` when that name is defined. A destination holds no white
+ *   space and its parentheses in pairs, or stands between `<` and `>` on one line; a title in
+ *   quotes or parentheses may follow it after white space.
  */
 export function attachmentTokenRanges(text: string, counts: { images: number; files: number }): ChatAttachmentTokenRange[] {
     const images = counts.images >= 1 && text.includes('[Image #');
@@ -94,55 +108,139 @@ export function attachmentTokenRanges(text: string, counts: { images: number; fi
         return [];
     }
 
+    // The names come first: a link may stand before the line that defines it.
+    const { paragraphs, defined } = blocks(text);
     const ranges: ChatAttachmentTokenRange[] = [];
+
+    for (const [from, to] of paragraphs) {
+        collect(text, from, to, counts, defined, ranges);
+    }
+
+    return ranges;
+}
+
+// The paragraphs of a text, each from its first character to the end of its last line, and the names its lines define for links.
+function blocks(text: string): { paragraphs: Span[]; defined: Set<string> } {
+    const paragraphs: Span[] = [];
+    const defined = new Set<string>();
+    const definitions = text.includes(']:');
+    const lines = text.split('\n');
     // The column at which the content of each open list item starts, innermost last.
     const lists: number[] = [];
     let fence: string | null = null;
+    // Where the content of the list item starts that the open fence stands in, zero outside a list.
+    let fenceBase = 0;
     // What the line before leaves to carry on: nothing (the start, a blank line, code, a heading), a quote or a paragraph.
     let before: 'none' | 'quote' | 'text' = 'none';
+    // The line before was a quoted line that defines a name, which the next quoted line may do too.
+    let quotedDefinition = false;
+    // The line before held a list marker and nothing after it: a blank line now ends that item, where it would leave any other open.
+    let emptyItem = false;
     let paragraph: number | null = null;
     let offset = 0;
 
     const endParagraph = (end: number): void => {
-        if (paragraph !== null) {
-            collect(text, paragraph, end, counts, ranges);
-            paragraph = null;
+        if (paragraph !== null && end > paragraph) {
+            paragraphs.push([paragraph, end]);
+        }
+
+        paragraph = null;
+    };
+
+    // A block that starts before the content of an open list item is outside that item.
+    const leaveLists = (column: number): void => {
+        while (lists.length > 0 && lists.at(-1)! > column) {
+            lists.pop();
         }
     };
 
-    for (const line of text.split('\n')) {
+    for (let index = 0; index < lines.length; index++) {
+        const line = lines[index]!;
         const start = offset;
         offset += line.length + 1;
 
-        if (fence !== null) {
-            const marker = FENCE_END.exec(line)?.[1];
+        let { at, column } = indentation(line, 0, 0);
+        const blank = at === line.length || line[at] === '\r';
+        const wasQuotedDefinition = quotedDefinition;
+        const wasEmptyItem = emptyItem;
+        quotedDefinition = false;
+        emptyItem = false;
 
-            if (marker !== undefined && marker[0] === fence[0] && marker.length >= fence.length) {
-                fence = null;
+        if (fence !== null) {
+            if (blank || column >= fenceBase) {
+                const marker = column < fenceBase + 4 ? matchAt(FENCE_END, line, at)?.trimEnd() : undefined;
+
+                if (marker !== undefined && marker[0] === fence[0] && marker.length >= fence.length) {
+                    fence = null;
+                }
+
+                continue;
             }
 
-            continue;
+            // The list item the fence stood in ended with this line, and its code with it.
+            fence = null;
         }
 
-        let { at, column } = indentation(line, 0, 0);
+        if (blank) {
+            if (wasEmptyItem) {
+                lists.pop();
+            }
 
-        if (at === line.length || line[at] === '\r') {
             endParagraph(start);
             before = 'none';
             continue;
         }
 
         if (before === 'none') {
-            while (lists.length > 0 && lists.at(-1)! > column) {
-                lists.pop();
-            }
+            leaveLists(column);
         }
+
+        // Right after a line that defined a name the paragraph has no text yet, so this line may define one too.
+        const afterDefinition = before === 'text' && paragraph === start;
+
+        const define = (from: number): boolean => {
+            const definition = definitions ? definitionAt(line, from, lines[index + 1], lists.at(-1) ?? 0) : null;
+
+            if (definition === null) {
+                return false;
+            }
+
+            endParagraph(start);
+            defined.add(definition.name);
+
+            if (definition.lines === 2) {
+                index++;
+                offset += lines[index]!.length + 1;
+            }
+
+            // What follows carries on a paragraph that starts after the definition.
+            paragraph = offset;
+            before = 'text';
+
+            return true;
+        };
 
         if (column >= (lists.at(-1) ?? 0) + 4) {
             if (before === 'none') {
                 endParagraph(start);
+            } else if (afterDefinition) {
+                define(at);
             }
 
+            continue;
+        }
+
+        // The paragraph above this line is a heading, or the line is a break: either way nothing carries on past it.
+        const underline = before === 'text' && !afterDefinition && column >= (lists.at(-1) ?? 0) && matchAt(UNDERLINE, line, at) !== null;
+
+        if (underline || matchAt(BREAK, line, at) !== null) {
+            endParagraph(start);
+
+            if (!underline) {
+                leaveLists(column);
+            }
+
+            before = 'none';
             continue;
         }
 
@@ -150,9 +248,12 @@ export function attachmentTokenRanges(text: string, counts: { images: number; fi
         let code = false;
 
         for (let marker = matchAt(LIST_MARKER, line, at); marker !== null; marker = matchAt(LIST_MARKER, line, at)) {
-            while (lists.length > 0 && lists.at(-1)! > column) {
-                lists.pop();
+            // Within a paragraph an item must hold something, and a numbered one must start at 1: anything else is the paragraph's own text.
+            if (!item && before === 'text' && column >= (lists.at(-1) ?? 0) && !interrupts(line, at, marker)) {
+                break;
             }
+
+            leaveLists(column);
 
             const content = indentation(line, at + marker.length, column + marker.length);
             const width = content.column - column - marker.length;
@@ -164,6 +265,7 @@ export function attachmentTokenRanges(text: string, counts: { images: number; fi
             ({ at, column } = content);
 
             if (empty || code) {
+                emptyItem = empty;
                 break;
             }
         }
@@ -176,7 +278,18 @@ export function attachmentTokenRanges(text: string, counts: { images: number; fi
 
         if (line[at] === '>') {
             endParagraph(start);
-            before = matchAt(QUOTED_TEXT, line, at) === null ? 'none' : 'quote';
+            leaveLists(column);
+
+            if (definitions && (before !== 'quote' || wasQuotedDefinition)) {
+                const definition = definitionAt(line, quoted(line, at), unquoted(lines[index + 1]), 0);
+
+                if (definition !== null) {
+                    defined.add(definition.name);
+                    quotedDefinition = true;
+                }
+            }
+
+            before = quoteCarries(line, at) ? 'quote' : 'none';
             continue;
         }
 
@@ -185,18 +298,30 @@ export function attachmentTokenRanges(text: string, counts: { images: number; fi
         // Backticks further on the line make it a code span of the paragraph, not a fence.
         if (opening !== null && (opening[0] === '~' || !line.includes('`', at + opening.length))) {
             endParagraph(start);
+            leaveLists(column);
             fence = opening;
+            fenceBase = lists.at(-1) ?? 0;
             before = 'none';
             continue;
         }
 
         const heading = matchAt(HEADING, line, at) !== null;
 
+        if (heading) {
+            leaveLists(column);
+        }
+
         if (before === 'quote' && !item && !heading) {
             continue;
         }
 
-        if (item || heading || before !== 'text') {
+        const opens = item || heading || before !== 'text' || afterDefinition;
+
+        if (opens && !heading && define(at)) {
+            continue;
+        }
+
+        if (opens) {
             endParagraph(start);
             paragraph = start;
         }
@@ -210,7 +335,7 @@ export function attachmentTokenRanges(text: string, counts: { images: number; fi
 
     endParagraph(text.length);
 
-    return ranges;
+    return { paragraphs, defined };
 }
 
 // The first mention of each item in reading order, then the ones the text never names: the order in
@@ -256,7 +381,14 @@ function indentation(line: string, at: number, column: number): { at: number; co
 }
 
 // The labels of one paragraph that stand outside its code spans and links.
-function collect(text: string, from: number, to: number, counts: { images: number; files: number }, ranges: ChatAttachmentTokenRange[]): void {
+function collect(
+    text: string,
+    from: number,
+    to: number,
+    counts: { images: number; files: number },
+    defined: ReadonlySet<string>,
+    ranges: ChatAttachmentTokenRange[]
+): void {
     const paragraph = text.slice(from, to);
     const found: ChatAttachmentTokenRange[] = [];
 
@@ -274,7 +406,7 @@ function collect(text: string, from: number, to: number, counts: { images: numbe
     }
 
     const code = codeSpans(paragraph);
-    const hidden = merged([...code, ...links(paragraph, code)]);
+    const hidden = merged([...code, ...links(paragraph, code, defined)]);
     let next = 0;
 
     // Labels and hidden stretches both run in reading order, so one index walks the stretches once.
@@ -350,9 +482,311 @@ function codeSpans(paragraph: string): Span[] {
     return spans;
 }
 
-// The links of a paragraph, from the bracket that opens their text to the end of their destination. Code binds first, and an escaped bracket is text.
-function links(paragraph: string, code: readonly Span[]): Span[] {
-    if (!paragraph.includes('](')) {
+// A name spelled like a label, as Markdown compares names.
+const LABEL_NAME = /^(?:IMAGE|FILE) #[1-9][0-9]{0,2}$/;
+
+// A name as two links must spell it to mean the same one: case and the kind of white space do not count.
+function linkName(written: string): string {
+    return written
+        .replace(/[ \t\r\n]+/g, ' ')
+        .trim()
+        .toLowerCase()
+        .toUpperCase();
+}
+
+// The end of `[name]` that opens at `at`, or -1: a name holds no bracket that is not escaped, some text and at most 999 characters.
+function nameEnd(text: string, at: number): number {
+    if (text[at] !== '[') {
+        return -1;
+    }
+
+    const limit = Math.min(text.length, at + 1001);
+
+    for (let i = at + 1; i < limit; i++) {
+        const character = text[i];
+
+        if (character === '\\') {
+            i++;
+        } else if (character === '[') {
+            return -1;
+        } else if (character === ']') {
+            return text.slice(at + 1, i).trim() === '' ? -1 : i + 1;
+        }
+    }
+
+    return -1;
+}
+
+// The end of a link's destination that starts at `at`, or -1: between angle brackets on one line, or up to white space with its parentheses in pairs.
+function destinationEnd(text: string, at: number): number {
+    if (text[at] === '<') {
+        for (let i = at + 1; i < text.length; i++) {
+            const character = text[i];
+
+            if (character === '\\') {
+                i++;
+            } else if (character === '>') {
+                return i + 1;
+            } else if (character === '<' || character === '\n' || character === '\r') {
+                return -1;
+            }
+        }
+
+        return -1;
+    }
+
+    let depth = 0;
+    let i = at;
+
+    for (; i < text.length; i++) {
+        const character = text[i];
+
+        if (character === ' ' || character === '\t' || character === '\n' || character === '\r') {
+            break;
+        }
+
+        if (character === '\\') {
+            i++;
+        } else if (character === '(') {
+            depth++;
+
+            // As deep as Markdown goes; past it no parser calls this a destination.
+            if (depth > 32) {
+                return -1;
+            }
+        } else if (character === ')') {
+            if (depth === 0) {
+                break;
+            }
+
+            depth--;
+        }
+    }
+
+    return depth === 0 && i > at ? Math.min(i, text.length) : -1;
+}
+
+function pastWhiteSpace(text: string, at: number): number {
+    while (text[at] === ' ' || text[at] === '\t' || text[at] === '\n' || text[at] === '\r') {
+        at++;
+    }
+
+    return at;
+}
+
+/*
+ * The end of `(destination "title")` that opens at `at`, or -1 for parentheses that make no link of
+ * the brackets before them. Read in one walk: the white space, the destination and the title are each
+ * passed once, so a long run of any of them without the closing parenthesis costs its length and no
+ * more, however the three could be divided.
+ */
+function destinationClose(text: string, at: number): number {
+    let i = pastWhiteSpace(text, at + 1);
+
+    if (text[i] === ')') {
+        return i + 1;
+    }
+
+    const destination = destinationEnd(text, i);
+
+    if (destination < 0) {
+        return -1;
+    }
+
+    i = pastWhiteSpace(text, destination);
+
+    if (text[i] === ')') {
+        return i + 1;
+    }
+
+    // A title stands apart from the destination.
+    const title = i > destination ? titleEnd(text, i) : -1;
+
+    if (title < 0) {
+        return -1;
+    }
+
+    i = pastWhiteSpace(text, title);
+
+    return text[i] === ')' ? i + 1 : -1;
+}
+
+// The end of a link's title that opens at `at`, or -1: between two quotes of one kind or between parentheses, up to the end of the text it is handed.
+function titleEnd(line: string, at: number): number {
+    const open = line[at];
+    const close = open === '(' ? ')' : open;
+
+    if (open !== '"' && open !== "'" && open !== '(') {
+        return -1;
+    }
+
+    for (let i = at + 1; i < line.length; i++) {
+        const character = line[i];
+
+        if (character === '\\') {
+            i++;
+        } else if (character === close) {
+            return i + 1;
+        } else if (character === '(' && open === '(') {
+            return -1;
+        }
+    }
+
+    return -1;
+}
+
+// Past the `>` of a quoted line and the list markers behind them, where what the line holds starts.
+function quoted(line: string, at: number): number {
+    for (;;) {
+        while (line[at] === '>' || line[at] === ' ' || line[at] === '\t') {
+            at++;
+        }
+
+        const marker = matchAt(LIST_MARKER, line, at);
+
+        if (marker === null) {
+            return at;
+        }
+
+        at += marker.length;
+    }
+}
+
+// Whether the line after a quoted one can carry the quote on: only a paragraph does, not a heading, a fence, code or a `>` alone.
+function quoteCarries(line: string, at: number): boolean {
+    let from = at;
+
+    for (;;) {
+        const content = indentation(line, from + 1, 0);
+
+        if (line[content.at] === '>' && content.column < 5) {
+            from = content.at;
+            continue;
+        }
+
+        const fence = matchAt(FENCE, line, content.at);
+
+        return (
+            content.at < line.length &&
+            line[content.at] !== '\r' &&
+            // One space belongs to the `>`; four more make code.
+            content.column < 5 &&
+            matchAt(HEADING, line, content.at) === null &&
+            (fence === null || (fence[0] === '`' && line.includes('`', content.at + fence.length)))
+        );
+    }
+}
+
+// The line after a quoted one as the quote reads it: without its own `>` when it has one, and as it stands when it carries the quote on without.
+function unquoted(line: string | undefined): string | undefined {
+    if (line === undefined) {
+        return undefined;
+    }
+
+    const { at, column } = indentation(line, 0, 0);
+
+    return line[at] === '>' && column < 4 ? line.slice(quoted(line, at)) : line;
+}
+
+// Whether a list marker may open an item in the middle of a paragraph: one that holds something, and a number only when it is 1.
+function interrupts(line: string, at: number, marker: string): boolean {
+    const content = indentation(line, at + marker.length, 0).at;
+
+    return content < line.length && line[content] !== '\r' && (marker.length === 1 || marker === '1.' || marker === '1)');
+}
+
+/*
+ * Where the text of a line starts that carries on the paragraph before it, or -1 for a line that is
+ * blank or starts a block of its own. `base` is where the content of the open list item starts: a
+ * line four columns or more past it starts nothing, whatever it holds.
+ */
+function carriesOn(line: string, base: number): number {
+    const { at, column } = indentation(line, 0, 0);
+
+    if (at === line.length || line[at] === '\r') {
+        return -1;
+    }
+
+    if (column >= base + 4) {
+        return at;
+    }
+
+    const fence = matchAt(FENCE, line, at);
+    const marker = matchAt(LIST_MARKER, line, at);
+
+    return line[at] === '>' ||
+        (fence !== null && (fence[0] === '~' || !line.includes('`', at + fence.length))) ||
+        matchAt(HEADING, line, at) !== null ||
+        matchAt(BREAK, line, at) !== null ||
+        matchAt(UNDERLINE, line, at) !== null ||
+        (marker !== null && interrupts(line, at, marker))
+        ? -1
+        : at;
+}
+
+function blankFrom(line: string, at: number): boolean {
+    const end = indentation(line, at, 0).at;
+
+    return end === line.length || line[end] === '\r';
+}
+
+/*
+ * The name a line defines for links when it opens a paragraph with `[name]: destination` at `at`,
+ * and how many lines that takes: the destination may stand alone on the line after it, when that
+ * line carries the paragraph on. Null for a line that defines none, which is text.
+ */
+function definitionAt(line: string, at: number, next: string | undefined, base: number): { name: string; lines: 1 | 2 } | null {
+    const colon = nameEnd(line, at);
+
+    if (colon < 0 || line[colon] !== ':') {
+        return null;
+    }
+
+    const name = linkName(line.slice(at + 1, colon - 1));
+
+    // A label must mean the same whatever its number, and a number changes when another file is named first.
+    if (LABEL_NAME.test(name)) {
+        return null;
+    }
+
+    let rest = line;
+    let from = indentation(line, colon + 1, 0).at;
+    let taken: 1 | 2 = 1;
+
+    if (from === line.length || line[from] === '\r') {
+        from = next === undefined ? -1 : carriesOn(next, base);
+
+        if (next === undefined || from < 0) {
+            return null;
+        }
+
+        rest = next;
+        taken = 2;
+    }
+
+    const destination = destinationEnd(rest, from);
+
+    if (destination < 0) {
+        return null;
+    }
+
+    if (blankFrom(rest, destination)) {
+        return { name, lines: taken };
+    }
+
+    const title = indentation(rest, destination, 0).at;
+    const end = title > destination ? titleEnd(rest, title) : -1;
+
+    return end >= 0 && blankFrom(rest, end) ? { name, lines: taken } : null;
+}
+
+/*
+ * The links of a paragraph, from the bracket that opens their text to the end of what makes them a
+ * link: a destination in parentheses, or a name the text defines. Code binds first, and an escaped
+ * bracket is text.
+ */
+function links(paragraph: string, code: readonly Span[], defined: ReadonlySet<string>): Span[] {
+    if (!paragraph.includes(defined.size === 0 ? '](' : ']')) {
         return [];
     }
 
@@ -378,10 +812,17 @@ function links(paragraph: string, code: readonly Span[]): Span[] {
             open.push(at);
         } else if (character === ']' && open.length > 0) {
             const from = open.pop()!;
-            const tail = paragraph[at + 1] === '(' ? matchAt(LINK_TAIL, paragraph, at + 1) : null;
+            const end = paragraph[at + 1] === '(' ? destinationClose(paragraph, at + 1) : -1;
 
-            if (tail !== null) {
-                spans.push([from, at + 1 + tail.length]);
+            if (end >= 0) {
+                spans.push([from, end]);
+                continue;
+            }
+
+            const named = defined.size === 0 ? -1 : nameEnd(paragraph, at + 1);
+
+            if (named >= 0 && defined.has(linkName(paragraph.slice(at + 2, named - 1)))) {
+                spans.push([from, named]);
             }
         }
     }
