@@ -12,7 +12,7 @@ import {
     takeDraftOffers,
     writeDraft
 } from './drafts';
-import { FILE_PLACEHOLDER, fromWire, IMAGE_PLACEHOLDER, toWire, uploadKey, type ImageRef } from './image-refs';
+import { draftPills, FILE_PLACEHOLDER, fromWire, IMAGE_PLACEHOLDER, placeholderOf, toWire, uploadKey, type ImageRef } from './image-refs';
 
 describe('text offered to a chat prompt', () => {
     test('goes under what was typed, never over it', () => {
@@ -379,5 +379,104 @@ describe('a draft as the composer holds it', () => {
 
         expect(draftWithLineFeeds(draft)).toBe(draft);
         expect(draftWithLineFeeds({ ...EMPTY_DRAFT, text: 'one\rtwo' })).toEqual({ ...EMPTY_DRAFT, text: 'one\ntwo' });
+    });
+});
+
+describe('the text a draft leaves as, beside how the draft was read', () => {
+    const kinds = [
+        { kind: 'picture', mime: 'image/png', label: 'Image' },
+        { kind: 'file', mime: 'application/pdf', label: 'File' }
+    ];
+
+    const leads = [
+        { name: 'four spaces', lead: '    ' },
+        { name: 'a tab', lead: '\t' },
+        { name: 'blank lines and then four spaces', lead: '\n  \n    ' },
+        { name: 'a blank line and then a tab', lead: '\n\t' }
+    ];
+
+    for (const { kind, mime, label } of kinds) {
+        for (const { name, lead } of leads) {
+            test(`a ${kind} named on a first line indented by ${name} is code in the draft and in what is sent`, () => {
+                // The proof of the review: the second file stands at the start of an indented line, the first in a sentence below it.
+                const first = { name: `first.${kind}`, mime, data: 'AAAA' };
+                const second = { name: `second.${kind}`, mime, data: 'AAAA' };
+                const placeholder = placeholderOf(first);
+                const text = `${lead}${placeholder}\n\nsee ${placeholder}  \n`;
+                const sentence = text.lastIndexOf(placeholder);
+
+                const draft = {
+                    ...EMPTY_DRAFT,
+                    text,
+                    attachments: [first, second],
+                    imageRefs: [
+                        { from: lead.length, to: lead.length + placeholder.length, key: uploadKey(second) },
+                        { from: sentence, to: sentence + placeholder.length, key: uploadKey(first) }
+                    ]
+                };
+
+                expect(draftPills(draft.text, draft.imageRefs, draft.attachments).map((pill) => [pill.n, pill.pill])).toEqual([
+                    [2, false],
+                    [1, true]
+                ]);
+
+                const indent = lead.slice(lead.lastIndexOf('\n') + 1);
+                const sent = outgoingText(draft);
+                const files = toWire(draft).attachments;
+
+                // The indentation that makes it code leaves with it; the blank lines before and the white space after do not.
+                expect(sent).toBe(`${indent}[${label} #2]\n\nsee [${label} #1]`);
+                expect(files).toEqual([first, second]);
+
+                // Whoever reads the message finds one mention, of the first file, and sends it on unchanged.
+                const back = fromWire(sent, files);
+                expect(back.imageRefs.map((ref) => ref.key)).toEqual([uploadKey(first)]);
+                expect(toWire({ ...back, attachments: files })).toEqual({ text: sent, attachments: files });
+            });
+        }
+    }
+
+    test('under a quote the indented first line is code as well', () => {
+        const file = { name: 'a.pdf', mime: 'application/pdf', data: 'AAAA' };
+        const draft = { ...EMPTY_DRAFT, quote: 'you said', text: '    [file]', attachments: [file], imageRefs: [{ from: 4, to: 10, key: uploadKey(file) }] };
+
+        expect(outgoingText(draft)).toBe('> you said\n\n    [File #1]');
+        expect(fromWire(outgoingText(draft), [file]).imageRefs).toEqual([]);
+    });
+
+    test('a draft without a pill leaves trimmed, as it always did', () => {
+        const file = { name: 'a.pdf', mime: 'application/pdf', data: 'AAAA' };
+
+        expect(outgoingText({ ...EMPTY_DRAFT, text: '\n    typed [File #1]  \n', attachments: [file] })).toBe('typed [File #1]');
+        expect(outgoingText({ ...EMPTY_DRAFT, text: '  hello  ' })).toBe('hello');
+    });
+
+    test('a pill on a first line that is no code leaves without the spaces before it, which mean nothing', () => {
+        const file = { name: 'a.pdf', mime: 'application/pdf', data: 'AAAA' };
+        const draft = { ...EMPTY_DRAFT, text: '\n  [file] here ', attachments: [file], imageRefs: [{ from: 3, to: 9, key: uploadKey(file) }] };
+
+        expect(outgoingText(draft)).toBe('[File #1] here');
+        expect(fromWire(outgoingText(draft), [file]).imageRefs).toHaveLength(1);
+    });
+
+    test('a list item on the first line keeps its place, which the lines under it count from', () => {
+        const first = { name: 'a.pdf', mime: 'application/pdf', data: 'AAAA' };
+        const second = { name: 'b.pdf', mime: 'application/pdf', data: 'AAAA' };
+        // Six columns are the item's own paragraph while its marker stands two columns in, and code once it stands at the edge.
+        const text = '  - [file]\n\n      [file]';
+
+        const draft = {
+            ...EMPTY_DRAFT,
+            text,
+            attachments: [first, second],
+            imageRefs: [
+                { from: 4, to: 10, key: uploadKey(first) },
+                { from: 18, to: 24, key: uploadKey(second) }
+            ]
+        };
+
+        expect(draftPills(draft.text, draft.imageRefs, draft.attachments).map((pill) => pill.pill)).toEqual([true, true]);
+        expect(outgoingText(draft)).toBe('  - [File #1]\n\n      [File #2]');
+        expect(fromWire(outgoingText(draft), [first, second]).imageRefs).toHaveLength(2);
     });
 });

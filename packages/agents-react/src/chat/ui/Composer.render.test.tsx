@@ -2473,6 +2473,27 @@ describe('pictures named in the text', () => {
     });
 
     describe('what leaves', () => {
+        test('a pill on a first line indented as code is drawn as its label and leaves as code, indentation and all', async () => {
+            const composer = await mount();
+            await composer.type('    ');
+            await paste(composer, picture('b.pdf', 'application/pdf'));
+            await settle();
+            await composer.caret(composer.text().length);
+            await composer.type('\n\nsee ');
+            await paste(composer, picture('a.pdf', 'application/pdf'));
+            await settle();
+
+            // In code the label is text and no mention, so the file under it counts after the one the sentence names.
+            expect(pillsOf(composer.view().state).map((pill) => [pill.upload.name, pill.n, pill.pill])).toEqual([
+                ['b.pdf', 2, false],
+                ['a.pdf', 1, true]
+            ]);
+
+            await composer.press('Enter');
+            // Trimmed, this read `[File #2]` at the start of a sentence: a mention to everyone but the composer that sent it.
+            expect(composer.sent[0]!.text).toBe('    [File #2] \n\nsee [File #1]');
+            expect(composer.sent[0]!.extras.attachments?.map((file) => file.name)).toEqual(['a.pdf', 'b.pdf']);
+        });
         test('pills go out as labels with the named pictures first, and no key or placeholder with them', async () => {
             const composer = await mount();
             await paste(composer, picture('first.png'), picture('notes.txt', 'text/plain'));
