@@ -2,8 +2,19 @@ import { describe, expect, test } from 'bun:test';
 import { EditorSelection, EditorState } from '@codemirror/state';
 import { uploadKey } from '../../image-refs';
 import { Draft, upload } from './image-draft.fixture.test';
-import { imagesOf } from './image-field';
-import { insertAtPlaceHeld, insertAtSelection, insertFiles, insertSigil, lastPlaceHeld, mentionImage, releasePlace, removeFile, reservePlace } from './insert';
+import { checkDraftRoom, imagesOf, roomTaken } from './image-field';
+import {
+    insertAtPlaceHeld,
+    insertAtSelection,
+    insertFiles,
+    insertSigil,
+    lastPlaceHeld,
+    mentionImage,
+    refusedAtPlaceHeld,
+    releasePlace,
+    removeFile,
+    reservePlace
+} from './insert';
 
 function typed(doc: string, from: number, to: number, text: string): { doc: string; caret: number } {
     const state = EditorState.create({ doc, selection: EditorSelection.single(from, to) });
@@ -298,6 +309,71 @@ describe('a place held while files are read', () => {
         deleted.apply(reservePlace(deleted.state, 'r1', 5));
         deleted.remove(2, 9);
         expect(insertAtPlaceHeld(deleted.state, 'r1', [a])).toBeNull();
+    });
+
+    test('a place holds the room of its files, which the next files to be added count', () => {
+        const names = ['a', 'b', 'c', 'd', 'e', 'f', 'g'];
+        const draft = new Draft(
+            '',
+            {},
+            names.map((name) => upload(`${name}.png`))
+        );
+        const incoming = [{ name: 'ninth.png', mime: 'image/png', bytes: 3 }];
+
+        expect(roomTaken(draft.state)).toEqual({ count: 7, bytes: 21 });
+        expect(checkDraftRoom(draft.state, incoming).accepted).toHaveLength(1);
+
+        draft.apply(reservePlace(draft.state, 'r1', 0, { count: 1, bytes: 3 }));
+        expect(roomTaken(draft.state)).toEqual({ count: 8, bytes: 24 });
+        expect(checkDraftRoom(draft.state, incoming).rejected).toHaveLength(1);
+        // The files that take the place count without it.
+        expect(roomTaken(draft.state, 'r1')).toEqual({ count: 7, bytes: 21 });
+
+        draft.apply(releasePlace('r1'));
+        expect(checkDraftRoom(draft.state, incoming).accepted).toHaveLength(1);
+    });
+
+    test('files that find no room once they are read leave the draft whole', () => {
+        // Eight files, one is cut out, a ninth is being read, and an undo brings the cut one back: the ninth has no room left.
+        const names = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
+        const files = Object.fromEntries(names.map((name) => [name, upload(`${name}.png`)]));
+        const ninth = upload('ninth.png');
+        const draft = new Draft(names.map((name) => `{${name}}`).join(' '), files);
+        const whole = draft.read();
+
+        draft.remove(0, draft.at(0).to);
+        draft.apply(reservePlace(draft.state, 'r1', draft.state.doc.length, { count: 1, bytes: 3 }));
+        expect(draft.undo()).toBe(true);
+        expect(draft.files()).toHaveLength(8);
+
+        expect(refusedAtPlaceHeld(draft.state, 'r1', [ninth])).toEqual({ name: 'ninth.png', reason: expect.any(String) });
+        expect(insertAtPlaceHeld(draft.state, 'r1', [ninth])).toBeNull();
+
+        draft.apply(releasePlace('r1'));
+        expect(draft.read()).toBe(whole);
+        expect(draft.files()).toHaveLength(8);
+        expect(lastPlaceHeld(draft.state)).toBeNull();
+    });
+
+    test('two files that were read go in together or not at all', () => {
+        const names = ['a', 'b', 'c', 'd', 'e', 'f', 'g'];
+        const draft = new Draft(
+            'see ',
+            {},
+            names.map((name) => upload(`${name}.png`))
+        );
+
+        // Room was promised to one file; the read came back with two.
+        draft.apply(reservePlace(draft.state, 'r1', 4, { count: 1, bytes: 3 }));
+        expect(insertAtPlaceHeld(draft.state, 'r1', [upload('x.png'), upload('y.png')])).toBeNull();
+        expect(insertAtPlaceHeld(draft.state, 'r1', [upload('x.png')])).not.toBeNull();
+    });
+
+    test('a place that is gone refuses nothing: its files are dropped for that', () => {
+        const draft = new Draft('one two', {});
+
+        expect(refusedAtPlaceHeld(draft.state, 'r1', [upload('a.png')])).toBeNull();
+        expect(insertAtPlaceHeld(draft.state, 'r1', [upload('a.png')])).toBeNull();
     });
 
     test('letting go of the last place held undoes nothing typed before it', () => {

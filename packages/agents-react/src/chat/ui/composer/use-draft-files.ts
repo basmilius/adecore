@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type DragEvent, type RefObject } from 'rea
 import { useTranslation } from 'react-i18next';
 import { useChatHost } from '../../../host/host';
 import type { Referable } from '../../../host/references';
-import { checkAttachmentLimits, filesOf, readAttachments, uploadBytes } from '../../attachments';
+import { filesOf, readAttachments } from '../../attachments';
 import { pasteBecomesAttachment, pastedTextName } from '../../guards';
 import { carriesMentions, droppedMentions, pastedMentions, readClipboardChips, type ReferenceToken } from '../../mentions';
 import type { ComposerInputHandle } from '../ComposerInput';
@@ -18,8 +18,8 @@ import {
     withPastedChips,
     type PasteChoices
 } from './chip-paste';
-import { imagesOf } from './image-field';
-import { insertAtPlaceHeld, lastPlaceHeld, mentionImage, releasePlace, reservePlace } from './insert';
+import { checkDraftRoom } from './image-field';
+import { insertAtPlaceHeld, lastPlaceHeld, mentionImage, refusedAtPlaceHeld, releasePlace, reservePlace } from './insert';
 import type { ComposerDraft } from './use-composer-draft';
 
 function takesDrop(types: readonly string[]): boolean {
@@ -195,13 +195,11 @@ export function useDraftFiles({
 
         keepToDraft();
         const { serial, reading: underway } = imports.current;
-        const current = imagesOf(held).uploads;
-        const waiting = [...underway.values()];
 
-        const checked = checkAttachmentLimits(
-            current.length + waiting.reduce((count, entry) => count + entry.count, 0),
-            incoming.map((file) => ({ name: file.name, mime: file.type, bytes: file.size, file })),
-            current.reduce((bytes, attachment) => bytes + uploadBytes(attachment), 0) + waiting.reduce((bytes, entry) => bytes + entry.bytes, 0)
+        // Beside what the draft holds and what it promised to files still being read, which the editor keeps with their places.
+        const checked = checkDraftRoom(
+            held,
+            incoming.map((file) => ({ name: file.name, mime: file.type, bytes: file.size, file }))
         );
 
         if (checked.rejected[0]) {
@@ -226,7 +224,7 @@ export function useDraftFiles({
             gone
         };
 
-        input.edit((state) => reservePlace(state, entry.id, at));
+        input.edit((state) => reservePlace(state, entry.id, at, { count: entry.count, bytes: entry.bytes }));
 
         imports.current.serial = serial + 1;
         underway.set(entry.id, entry);
@@ -289,10 +287,19 @@ export function useDraftFiles({
         // The editor reports each of these changes while it is made; marked, so none of them is taken for a person's edit.
         const edit = (change: Parameters<ComposerInputHandle['edit']>[0]): boolean => whileSet(landing, () => input.edit(change));
 
+        // Asked of the draft as it stands now: a paste or an undo may have brought a file back while these were read.
+        const held = input.state();
+        const refused = uploads === null || held === null ? null : refusedAtPlaceHeld(held, entry.id, uploads);
+
         if (uploads === null) {
             edit(() => releasePlace(entry.id));
             settle(entry, false);
             setNotice(t('composer.notice.unreadable'));
+        } else if (refused !== null) {
+            // None of them goes in, so the draft stays whole, and the person hears which file found no room.
+            edit(() => releasePlace(entry.id));
+            settle(entry, false);
+            setNotice(t('composer.notice.rejected', { name: refused.name || t('composer.notice.thatFile'), reason: refused.reason }));
         } else if (edit((state) => insertAtPlaceHeld(state, entry.id, uploads))) {
             settle(entry, true);
         } else {

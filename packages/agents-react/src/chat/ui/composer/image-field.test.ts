@@ -584,7 +584,7 @@ describe('a place held for files still being read', () => {
 
     test('moves with the text, is no text and no step of the history', () => {
         const draft = new Draft('one two', {});
-        draft.apply({ effects: reserveImport.of({ id: 'r1', from: 4, to: 4 }), annotations: quiet });
+        draft.apply({ effects: reserveImport.of({ id: 'r1', from: 4, to: 4, count: 0, bytes: 0 }), annotations: quiet });
         draft.type(0, 'zero ');
 
         expect(held(draft)).toEqual([['r1', 9, 9]]);
@@ -597,14 +597,14 @@ describe('a place held for files still being read', () => {
 
     test('stays before what is typed at it', () => {
         const draft = new Draft('one two', {});
-        draft.apply({ effects: reserveImport.of({ id: 'r1', from: 4, to: 4 }), annotations: quiet });
+        draft.apply({ effects: reserveImport.of({ id: 'r1', from: 4, to: 4, count: 0, bytes: 0 }), annotations: quiet });
         draft.type(4, 'and ');
         expect(held(draft)).toEqual([['r1', 4, 4]]);
     });
 
     test('goes when the text around it is deleted', () => {
         const draft = new Draft('one two three', {});
-        draft.apply({ effects: reserveImport.of({ id: 'r1', from: 5, to: 5 }), annotations: quiet });
+        draft.apply({ effects: reserveImport.of({ id: 'r1', from: 5, to: 5, count: 0, bytes: 0 }), annotations: quiet });
         draft.remove(2, 9);
         expect(held(draft)).toEqual([]);
     });
@@ -612,7 +612,10 @@ describe('a place held for files still being read', () => {
     test('goes when it is let go of, and when the draft is another one, never for a draft that only got more in it', () => {
         const more = upload('more.png');
         const draft = new Draft('one', {});
-        draft.apply({ effects: [reserveImport.of({ id: 'r1', from: 3, to: 3 }), reserveImport.of({ id: 'r2', from: 0, to: 0 })], annotations: quiet });
+        draft.apply({
+            effects: [reserveImport.of({ id: 'r1', from: 3, to: 3, count: 0, bytes: 0 }), reserveImport.of({ id: 'r2', from: 0, to: 0, count: 0, bytes: 0 })],
+            annotations: quiet
+        });
         draft.apply({ effects: releaseImport.of('r1'), annotations: quiet });
         expect(held(draft)).toEqual([['r2', 0, 0]]);
 
@@ -628,7 +631,7 @@ describe('a place held for files still being read', () => {
         const a = upload('a.png');
         const draft = new Draft('X OLD Y', {});
         draft.uploads.a = a;
-        draft.apply({ effects: reserveImport.of({ id: 'r1', from: 2, to: 5 }), annotations: quiet });
+        draft.apply({ effects: reserveImport.of({ id: 'r1', from: 2, to: 5, count: 0, bytes: 0 }), annotations: quiet });
         draft.apply({ changes: { from: 2, to: 5, insert: 'NEW' }, userEvent: 'input.type' });
         expect(held(draft)).toEqual([['r1', 2, 2]]);
 
@@ -638,7 +641,7 @@ describe('a place held for files still being read', () => {
 
     test('over a selection that a person edited inside replaces nothing either', () => {
         const draft = new Draft('X OLD Y', {});
-        draft.apply({ effects: reserveImport.of({ id: 'r1', from: 2, to: 5 }), annotations: quiet });
+        draft.apply({ effects: reserveImport.of({ id: 'r1', from: 2, to: 5, count: 0, bytes: 0 }), annotations: quiet });
         draft.type(3, '-');
         expect(held(draft)).toEqual([['r1', 2, 2]]);
     });
@@ -647,7 +650,7 @@ describe('a place held for files still being read', () => {
         const a = upload('a.png');
         const draft = new Draft('X OLD Y', {});
         draft.uploads.a = a;
-        draft.apply({ effects: reserveImport.of({ id: 'r1', from: 2, to: 5 }), annotations: quiet });
+        draft.apply({ effects: reserveImport.of({ id: 'r1', from: 2, to: 5, count: 0, bytes: 0 }), annotations: quiet });
         draft.type(2, 'NEW');
         expect(draft.state.doc.toString()).toBe('X NEWOLD Y');
         expect(held(draft)).toEqual([['r1', 5, 8]]);
@@ -660,7 +663,7 @@ describe('a place held for files still being read', () => {
         const a = upload('a.png');
         const draft = new Draft('X OLD', {});
         draft.uploads.a = a;
-        draft.apply({ effects: reserveImport.of({ id: 'r1', from: 2, to: 5 }), annotations: quiet });
+        draft.apply({ effects: reserveImport.of({ id: 'r1', from: 2, to: 5, count: 0, bytes: 0 }), annotations: quiet });
         draft.type(5, 'NEW');
         expect(held(draft)).toEqual([['r1', 2, 5]]);
 
@@ -672,7 +675,7 @@ describe('a place held for files still being read', () => {
         const a = upload('a.png');
         const draft = new Draft('OLD', {});
         draft.uploads.a = a;
-        draft.apply({ effects: reserveImport.of({ id: 'r1', from: 0, to: 3 }), annotations: quiet });
+        draft.apply({ effects: reserveImport.of({ id: 'r1', from: 0, to: 3, count: 0, bytes: 0 }), annotations: quiet });
         draft.apply(syncFromOutside(draft.state, { text: 'SECRET\n\nOLD', attachments: [], refs: [] })!.spec);
         expect(held(draft)).toEqual([['r1', 8, 11]]);
 
@@ -682,7 +685,7 @@ describe('a place held for files still being read', () => {
 
     test('over a selection goes when that selection is deleted with the text on both sides of it', () => {
         const draft = new Draft('one OLD two', {});
-        draft.apply({ effects: reserveImport.of({ id: 'r1', from: 4, to: 7 }), annotations: quiet });
+        draft.apply({ effects: reserveImport.of({ id: 'r1', from: 4, to: 7, count: 0, bytes: 0 }), annotations: quiet });
         draft.remove(2, 9);
         expect(held(draft)).toEqual([]);
     });
@@ -691,7 +694,7 @@ describe('a place held for files still being read', () => {
         const a = upload('a.png');
         const draft = new Draft('X OLD Y', {});
         draft.uploads.a = a;
-        draft.apply({ effects: reserveImport.of({ id: 'r1', from: 2, to: 5 }), annotations: quiet });
+        draft.apply({ effects: reserveImport.of({ id: 'r1', from: 2, to: 5, count: 0, bytes: 0 }), annotations: quiet });
         draft.type(0, 'Now ');
         draft.type(draft.state.doc.length, '!');
         draft.apply(insertAtPlaceHeld(draft.state, 'r1', [a])!);
@@ -703,8 +706,8 @@ describe('a place held for files still being read', () => {
         const second = upload('second.png');
         const draft = new Draft('see ', {});
         Object.assign(draft.uploads, { first, second });
-        draft.apply({ effects: reserveImport.of({ id: 'r1', from: 4, to: 4 }), annotations: quiet });
-        draft.apply({ effects: reserveImport.of({ id: 'r2', from: 4, to: 4 }), annotations: quiet });
+        draft.apply({ effects: reserveImport.of({ id: 'r1', from: 4, to: 4, count: 0, bytes: 0 }), annotations: quiet });
+        draft.apply({ effects: reserveImport.of({ id: 'r2', from: 4, to: 4, count: 0, bytes: 0 }), annotations: quiet });
         draft.apply(insertAtPlaceHeld(draft.state, 'r1', [first])!);
         draft.apply(insertAtPlaceHeld(draft.state, 'r2', [second])!);
 
@@ -716,8 +719,8 @@ describe('a place held for files still being read', () => {
         const second = upload('second.png');
         const draft = new Draft('a  b ', {});
         Object.assign(draft.uploads, { first, second });
-        draft.apply({ effects: reserveImport.of({ id: 'r1', from: 5, to: 5 }), annotations: quiet });
-        draft.apply({ effects: reserveImport.of({ id: 'r2', from: 2, to: 2 }), annotations: quiet });
+        draft.apply({ effects: reserveImport.of({ id: 'r1', from: 5, to: 5, count: 0, bytes: 0 }), annotations: quiet });
+        draft.apply({ effects: reserveImport.of({ id: 'r2', from: 2, to: 2, count: 0, bytes: 0 }), annotations: quiet });
         draft.apply(insertAtPlaceHeld(draft.state, 'r1', [first])!);
         draft.apply(insertAtPlaceHeld(draft.state, 'r2', [second])!);
 

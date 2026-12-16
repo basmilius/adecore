@@ -15,7 +15,7 @@ import {
     type Text,
     type TransactionSpec
 } from '@codemirror/state';
-import { uploadBytes } from '../../attachments';
+import { checkAttachmentLimits, uploadBytes, type AttachmentCheck, type IncomingFile } from '../../attachments';
 import {
     draftPills,
     imageNumbers,
@@ -32,11 +32,17 @@ import {
 /* Marks a transaction that brings the editor in line with a value set from outside, so it is not reported back. */
 export const externalChange = Annotation.define<boolean>();
 
-/* A place held in the text for files that are still being read. It is no text and no step of the history. */
+/*
+ * A place held in the text for files that are still being read. It is no text and no step of the
+ * history. It holds their room as well: how many files and how many bytes the draft has promised
+ * them, which nothing else may take while the place stands.
+ */
 export interface PendingImport {
     id: string;
     from: number;
     to: number;
+    count: number;
+    bytes: number;
 }
 
 /*
@@ -481,6 +487,36 @@ export function imageDraftExtension(): Extension {
 
 export function imagesOf(state: EditorState): ImageDraftState {
     return state.field(imageDraft, false) ?? EMPTY;
+}
+
+/*
+ * The room of a draft that is taken: the files it holds and the ones promised to a place that is
+ * held for files still being read. `without` leaves out one place, for the files that take it now.
+ */
+export function roomTaken(state: EditorState, without?: string): { count: number; bytes: number } {
+    const { uploads, pending } = imagesOf(state);
+    const room = { count: uploads.length, bytes: uploads.reduce((bytes, upload) => bytes + uploadBytes(upload), 0) };
+
+    for (const place of pending) {
+        if (place.id !== without) {
+            room.count += place.count;
+            room.bytes += place.bytes;
+        }
+    }
+
+    return room;
+}
+
+/*
+ * Which of these files the draft still has room for. The one count every way into a draft asks:
+ * files a person adds, files a paste or an undo brings back, and files that were read and now take
+ * the place held for them. Each sees what the draft holds and what it promised, so no two of them
+ * give the same room away.
+ */
+export function checkDraftRoom<T extends IncomingFile>(state: EditorState, incoming: T[], without?: string): AttachmentCheck<T> {
+    const taken = roomTaken(state, without);
+
+    return checkAttachmentLimits(taken.count, incoming, taken.bytes);
 }
 
 /* What each range draws, with its number: a pill, or the label as text where it stands in code or a quote. */

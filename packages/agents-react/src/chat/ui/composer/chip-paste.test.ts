@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test';
-import { CHAT_ATTACHMENTS_MAX_COUNT } from '@adecore/agent-contracts';
+import { CHAT_ATTACHMENTS_MAX_BYTES, CHAT_ATTACHMENTS_MAX_COUNT } from '@adecore/agent-contracts';
 import { EditorSelection, EditorState } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
+import { uploadBytes } from '../../attachments';
 import { EMPTY_DRAFT } from '../../drafts';
 import { uploadKey } from '../../image-refs';
 import { CHIPS_CLIPBOARD_TYPE } from '../../mentions';
@@ -18,7 +19,8 @@ import {
     type PasteChoices
 } from './chip-paste';
 import { Draft, upload } from './image-draft.fixture.test';
-import { addImages } from './image-field';
+import { addImages, roomTaken } from './image-field';
+import { insertAtPlaceHeld, reservePlace } from './insert';
 
 const choices: PasteChoices = {
     skills: ['review'],
@@ -180,6 +182,64 @@ describe('pills on the clipboard', () => {
         draft.apply(pastePills(draft.state, readClipboardPills(data)!)!);
         expect(draft.read()).toBe(' first, then text{pdf1}');
         expect(draft.files()).toEqual(['spec.pdf']);
+    });
+
+    /* A file of about this many mebibytes. */
+    const heavy = (name: string, mebibytes: number, mime = 'image/png') => ({ name, mime, data: 'A'.repeat(4 * Math.ceil((mebibytes * 1024 * 1024) / 3)) });
+
+    test('a file cut out does not come back into the room promised to files that are still being read', () => {
+        // The proof of the review: eight files, the only pill of one is cut, a ninth is being read, and the cut one is pasted back.
+        const names = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
+        const files = Object.fromEntries(names.map((name) => [name, upload(`${name}.png`)]));
+        const ninth = upload('ninth.png');
+        const draft = new Draft(names.map((name) => `{${name}}`).join(' '), files);
+        const data = copy(draft, 0, draft.at(0).to);
+
+        draft.remove(0, draft.at(0).to);
+        expect(draft.files()).toHaveLength(CHAT_ATTACHMENTS_MAX_COUNT - 1);
+
+        draft.apply(reservePlace(draft.state, 'r1', draft.state.doc.length, { count: 1, bytes: uploadBytes(ninth) }));
+
+        // No label of the paste is a pill here, so it goes in as the plain text it is.
+        draft.apply({ selection: { anchor: 0 } });
+        expect(pastePills(draft.state, readClipboardPills(data)!)).toBeNull();
+
+        draft.apply(insertAtPlaceHeld(draft.state, 'r1', [ninth])!);
+        expect(draft.files()).toHaveLength(CHAT_ATTACHMENTS_MAX_COUNT);
+        expect(draft.files()).toContain('ninth.png');
+        expect(draft.files()).not.toContain('a.png');
+    });
+
+    test('with no file being read the cut one comes back into the room it left', () => {
+        const names = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
+        const files = Object.fromEntries(names.map((name) => [name, upload(`${name}.png`)]));
+        const draft = new Draft(names.map((name) => `{${name}}`).join(' '), files);
+        const data = copy(draft, 0, draft.at(0).to);
+
+        draft.remove(0, draft.at(0).to);
+        draft.apply({ selection: { anchor: 0 } });
+        draft.apply(pastePills(draft.state, readClipboardPills(data)!)!);
+        expect(draft.files()).toHaveLength(CHAT_ATTACHMENTS_MAX_COUNT);
+        expect(draft.files()).toContain('a.png');
+    });
+
+    test('a heavy file cut out does not come back over the bytes promised to a file that is still being read', () => {
+        const a = heavy('a.png', 4);
+        const b = heavy('b.png', 4);
+        const late = heavy('late.pdf', 5, 'application/pdf');
+        const draft = new Draft('{a} beside {b}', { a, b });
+        const data = copy(draft, 0, draft.at(0).to);
+
+        draft.remove(0, draft.at(0).to);
+        draft.apply(reservePlace(draft.state, 'r1', draft.state.doc.length, { count: 1, bytes: uploadBytes(late) }));
+
+        // Four and five are promised; four more would make thirteen where ten fit.
+        draft.apply({ selection: { anchor: 0 } });
+        expect(pastePills(draft.state, readClipboardPills(data)!)).toBeNull();
+
+        draft.apply(insertAtPlaceHeld(draft.state, 'r1', [late])!);
+        expect(draft.files()).toEqual(['b.png', 'late.pdf']);
+        expect(roomTaken(draft.state).bytes).toBeLessThanOrEqual(CHAT_ATTACHMENTS_MAX_BYTES);
     });
 
     test('a paste of text with pills keeps the words between them', () => {

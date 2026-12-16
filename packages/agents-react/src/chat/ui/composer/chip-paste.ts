@@ -1,7 +1,7 @@
 import type { EditorState, TransactionSpec } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
 import type { Referable } from '../../../host/references';
-import { checkAttachmentLimits, uploadBytes } from '../../attachments';
+import { uploadBytes } from '../../attachments';
 import type { ChatDraft } from '../../drafts';
 import { placeholderOf, tokenOf, uploadKey, type ImageRef } from '../../image-refs';
 import {
@@ -17,7 +17,7 @@ import {
 } from '../../mentions';
 import { withPillLabels } from '../chip-clipboard';
 import { codeRanges } from './editor';
-import { addImages, changeImages, imagesOf, pillsOf } from './image-field';
+import { addImages, changeImages, checkDraftRoom, imagesOf, pillsOf } from './image-field';
 
 /* What a composer knows of the chips a paste may make: the skills there are and what `#` points at. */
 export interface PasteChoices {
@@ -248,11 +248,11 @@ export function pastePills(state: EditorState, clip: ClipboardPills): Transactio
     const held = new Map(uploads.map((upload) => [uploadKey(upload), upload]));
     const wanted = bin.filter((upload) => clip.pills.some((pill) => pill.key === uploadKey(upload)));
 
-    // A file a cut took only comes back while the draft has room for it; past that its label stays the text it is.
-    const fits = checkAttachmentLimits(
-        uploads.length,
-        wanted.map((upload) => ({ name: upload.name, mime: upload.mime, bytes: uploadBytes(upload), upload })),
-        uploads.reduce((bytes, upload) => bytes + uploadBytes(upload), 0)
+    // A file a cut took only comes back while the draft has room for it, beside what it holds and what it promised to
+    // files still being read; past that its label stays the text it is.
+    const fits = checkDraftRoom(
+        state,
+        wanted.map((upload) => ({ name: upload.name, mime: upload.mime, bytes: uploadBytes(upload), upload }))
     ).accepted;
 
     const binned = new Map(fits.map((entry) => [uploadKey(entry.upload), entry.upload]));

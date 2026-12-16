@@ -1,7 +1,8 @@
 import type { ChatAttachmentUpload } from '@adecore/agent-contracts';
 import { Transaction, type EditorState, type StateEffect, type TransactionSpec } from '@codemirror/state';
+import { uploadBytes } from '../../attachments';
 import { placeholderOf, uploadKey } from '../../image-refs';
-import { addImages, changeImages, imagesOf, releaseImport, reserveImport } from './image-field';
+import { addImages, changeImages, checkDraftRoom, imagesOf, releaseImport, reserveImport } from './image-field';
 
 function isSpace(text: string): boolean {
     return /^\s/.test(text);
@@ -149,9 +150,17 @@ export function removeFile(state: EditorState, key: string): TransactionSpec | n
     return { changes, effects: changeImages.of({ restore: [], revive: [], remove: [key] }), userEvent: 'delete.attachment' };
 }
 
-/* Holds the place where files that are still being read will go. It is no text and no step of the history. */
-export function reservePlace(state: EditorState, id: string, at?: TextPlace | number | null): TransactionSpec {
-    return { effects: reserveImport.of({ id, ...clamped(state, at) }), annotations: Transaction.addToHistory.of(false) };
+/*
+ * Holds the place where files that are still being read will go, and the room they will take: how
+ * many there are and their size. It is no text and no step of the history.
+ */
+export function reservePlace(
+    state: EditorState,
+    id: string,
+    at?: TextPlace | number | null,
+    room: { count: number; bytes: number } = { count: 0, bytes: 0 }
+): TransactionSpec {
+    return { effects: reserveImport.of({ id, ...clamped(state, at), ...room }), annotations: Transaction.addToHistory.of(false) };
 }
 
 export function releasePlace(id: string | null): TransactionSpec {
@@ -164,14 +173,30 @@ export function lastPlaceHeld(state: EditorState): string | null {
 }
 
 /*
+ * Why files that were read cannot take the place held for them: the draft has no room for them after
+ * all. A paste or an undo can bring a file back while they were read, and the room promised to the
+ * place is then all that is left. Null when they fit, or when the place itself is gone.
+ */
+export function refusedAtPlaceHeld(state: EditorState, id: string, uploads: readonly ChatAttachmentUpload[]): { name: string; reason: string } | null {
+    if (!imagesOf(state).pending.some((entry) => entry.id === id)) {
+        return null;
+    }
+
+    const incoming = uploads.map((upload) => ({ name: upload.name, mime: upload.mime, bytes: uploadBytes(upload) }));
+
+    return checkDraftRoom(state, incoming, id).rejected[0] ?? null;
+}
+
+/*
  * Puts the files that were read in at the place held for them, over what was selected there. Null when
  * the place is gone: it was let go of, the text around it was deleted, or the draft was replaced, and
- * files that come in late for it are dropped.
+ * files that come in late for it are dropped. Null as well when the draft has no room for all of them
+ * (`refusedAtPlaceHeld`): none goes in then, and the draft stays as it is.
  */
 export function insertAtPlaceHeld(state: EditorState, id: string, uploads: readonly ChatAttachmentUpload[]): TransactionSpec | null {
     const held = imagesOf(state).pending.find((entry) => entry.id === id);
 
-    if (held === undefined) {
+    if (held === undefined || refusedAtPlaceHeld(state, id, uploads) !== null) {
         return null;
     }
 

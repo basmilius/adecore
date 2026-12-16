@@ -10,14 +10,14 @@ import {
 import { formatBytes as bytesOf } from '@adecore/ui/format';
 import i18next from 'i18next';
 
-interface IncomingFile {
+export interface IncomingFile {
     name: string;
     mime: string;
     // Decoded size; the base64 the wire carries is a third larger.
     bytes: number;
 }
 
-interface AttachmentCheck<T extends IncomingFile> {
+export interface AttachmentCheck<T extends IncomingFile> {
     accepted: T[];
     rejected: Array<{ name: string; reason: string }>;
 }
