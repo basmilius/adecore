@@ -2953,7 +2953,8 @@ describe('pictures named in the text', () => {
 
         test('a change to a queued message that got no answer waits beside the box, where sending it would queue it twice', async () => {
             const { edits, options } = editingInPlace(new ChatTransportError('disconnected', 'The link closed before the answer came'));
-            const composer = await mount(options);
+            const toasts: ChatToast[] = [];
+            const composer = await mount({ ...options, host: { ...options.host, notify: (toast) => void toasts.push(toast) } });
             await composer.type('before');
             await composer.click(composer.byLabel('Edit')!);
             await settle();
@@ -2967,10 +2968,32 @@ describe('pictures named in the text', () => {
             expect(composer.text()).toBe('before');
             expect(notices(composer)).toEqual([MAYBE_QUEUED]);
             expect(composer.sent).toHaveLength(0);
+            // The proof of the review: nothing says the change could not be saved while this line says it may have been.
+            expect(toasts).toEqual([]);
 
             await composer.click(button(composer, 'Put back')!);
             await settle();
             expect(composer.text()).toBe('OTHER changed\n\nbefore');
+        });
+    });
+
+    describe('a change to a queued message that the machine refused', () => {
+        test('says it could not be saved, and puts the change back in the box above what it held', async () => {
+            const { edits, options } = editingInPlace(new ChatTransportError('invalid-request', 'Too long'));
+            const toasts: ChatToast[] = [];
+            const composer = await mount({ ...options, host: { ...options.host, notify: (toast) => void toasts.push(toast) } });
+            await composer.type('before');
+            await composer.click(composer.byLabel('Edit')!);
+            await settle();
+            await composer.caret(composer.text().length);
+            await composer.type(' changed');
+            await composer.press('Enter');
+            await settle();
+
+            expect(edits).toHaveLength(1);
+            expect(toasts).toEqual([{ kind: 'error', title: 'Could not edit message', description: 'Too long' }]);
+            expect(composer.text()).toBe('OTHER changed\n\nbefore');
+            expect(notices(composer)).toEqual([]);
         });
     });
 
