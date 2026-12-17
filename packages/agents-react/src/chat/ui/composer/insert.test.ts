@@ -276,6 +276,45 @@ describe('a place held while files are read', () => {
         expect(lastPlaceHeld(draft.state)).toBeNull();
     });
 
+    test('puts the caret after the pills when it still stands at the place', () => {
+        const a = upload('a.png');
+        const draft = new Draft('like that', {});
+        draft.uploads.a = a;
+        draft.apply({ selection: EditorSelection.cursor(5) });
+        draft.apply(reservePlace(draft.state, 'r1'));
+        draft.apply(insertAtPlaceHeld(draft.state, 'r1', [a])!);
+
+        expect(draft.read()).toBe('like {a1} that');
+        expect(draft.state.selection.main.head).toBe(13);
+    });
+
+    test('leaves the caret after what a person typed at the place while the files were read', () => {
+        const a = upload('a.png');
+        const draft = new Draft('like that', {});
+        draft.uploads.a = a;
+        draft.apply({ selection: EditorSelection.cursor(5) });
+        draft.apply(reservePlace(draft.state, 'r1'));
+        draft.apply({ changes: { from: 5, insert: 'this ' }, selection: EditorSelection.cursor(10), userEvent: 'input.type' });
+        draft.apply(insertAtPlaceHeld(draft.state, 'r1', [a])!);
+
+        expect(draft.read()).toBe('like {a1} this that');
+        expect(draft.state.doc.sliceString(0, draft.state.selection.main.head)).toBe('like [image] this ');
+    });
+
+    test('leaves the caret where a person moved it while the files were read', () => {
+        const a = upload('a.png');
+        const draft = new Draft('like that', {});
+        draft.uploads.a = a;
+        draft.apply({ selection: EditorSelection.cursor(5) });
+        draft.apply(reservePlace(draft.state, 'r1'));
+        draft.apply({ changes: { from: 9, insert: ' too' }, selection: EditorSelection.cursor(13), userEvent: 'input.type' });
+        draft.apply({ selection: EditorSelection.single(0, 4) });
+        draft.apply(insertAtPlaceHeld(draft.state, 'r1', [a])!);
+
+        expect(draft.read()).toBe('like {a1} that too');
+        expect([draft.state.selection.main.from, draft.state.selection.main.to]).toEqual([0, 4]);
+    });
+
     test('replaces the selection only once the files are there', () => {
         const a = upload('a.png');
         const draft = new Draft('like THAT one', {});

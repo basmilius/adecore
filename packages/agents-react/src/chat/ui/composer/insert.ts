@@ -200,7 +200,14 @@ export function insertAtPlaceHeld(state: EditorState, id: string, uploads: reado
         return null;
     }
 
-    const spec = insertFiles(state, uploads, held);
+    const { selection, scrollIntoView, ...spec } = insertFiles(state, uploads, held);
+    const effects = [spec.effects as StateEffect<unknown>, releaseImport.of(id)];
+    const caret = state.selection.main;
 
-    return { ...spec, effects: [spec.effects as StateEffect<unknown>, releaseImport.of(id)] };
+    // A person who typed on or moved away while the files were read keeps their caret where CodeMirror maps it.
+    if (caret.from < held.from || caret.to > held.to) {
+        return { ...spec, effects };
+    }
+
+    return { ...spec, effects, selection, scrollIntoView };
 }
