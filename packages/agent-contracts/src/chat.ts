@@ -79,7 +79,9 @@ const IMAGE_MIME_TYPES = new Set(IMAGE_MIME_BY_EXTENSION.values());
 
 // A generic MIME type from Finder may still name a picture; a declared PDF must stay a PDF.
 export function attachmentImageMime({ name, mime }: { name: string; mime: string }): string | null {
-    const type = mime.split(';')[0]!.trim().toLowerCase();
+    const declared = mime.split(';')[0]!.trim().toLowerCase();
+    // Some pickers and clipboards report the nonstandard image/jpg; providers only accept image/jpeg.
+    const type = declared === 'image/jpg' ? 'image/jpeg' : declared;
 
     if (IMAGE_MIME_TYPES.has(type)) {
         return type;
