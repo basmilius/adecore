@@ -9,7 +9,7 @@ import type { EditorLanguage } from './editor-language.ts';
 import { shikiLanguageOfPath } from './language-ids.ts';
 import { PANEL_BODY_HEIGHT } from './panel-size.ts';
 import { PanelResizeHandle } from './PanelResizeHandle.tsx';
-import { basenameOf, relativeTo } from './paths.ts';
+import { basenameOf, folderOf, relativeTo } from './paths.ts';
 import { PathText } from './PathText.tsx';
 import { distinguishingFolders, highlightedLinesOf, visualColumnOf, type NameRange, type PeekFile, type PeekPlace } from './peek-model.ts';
 import { PEEK_HEIGHT } from './peek.ts';
@@ -102,10 +102,6 @@ function columnsOf(line: string, name: NameRange): NameRange {
     const start = visualColumnOf(line, name.start, TAB_SIZE);
 
     return { start, end: visualColumnOf(line, name.end, TAB_SIZE) };
-}
-
-function folderOf(path: string): string {
-    return path.slice(0, Math.max(0, path.lastIndexOf('/')));
 }
 
 /*

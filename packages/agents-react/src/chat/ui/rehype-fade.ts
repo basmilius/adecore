@@ -1,23 +1,5 @@
+import type { HastNode, HastParent } from './hast';
 import { CHIP_TAG } from './rehype-chips';
-
-/* Just the part of hast this plugin touches; the package's own types are not a dependency here. */
-interface HastText {
-    type: 'text';
-    value: string;
-}
-
-interface HastElement {
-    type: 'element';
-    tagName: string;
-    properties: Record<string, unknown>;
-    children: HastNode[];
-}
-
-type HastNode = HastText | HastElement | { type: 'comment' | 'doctype' | 'raw'; value?: string };
-
-interface HastParent {
-    children: HastNode[];
-}
 
 export const FADE_CLASS = 'chat-fade';
 

@@ -1,9 +1,10 @@
-import { readFile, symlink, unlink } from 'node:fs/promises';
+import { readFile, unlink } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { isNotFound } from '@adecore/utils/errors';
 import { writeAtomic } from '@adecore/utils/fs';
+import { isRecord } from '@adecore/utils/record';
 import type { ProviderShare } from '../provider.ts';
-import { existing } from './shadow-home.ts';
+import { existing, linkEntry } from './shadow-home.ts';
 
 /*
  * What an extra account shares with the default account of the same CLI: a closed list of entries it
@@ -33,10 +34,6 @@ async function readJson(path: string): Promise<unknown> {
     }
 }
 
-function isObject(value: unknown): value is Record<string, unknown> {
-    return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
 /*
  * Copies the listed keys of the default account's settings into the account's own file, when that file
  * is missing or holds nothing of the person's. Any other file stays: it is the account's now.
@@ -45,7 +42,7 @@ async function seedSettings(from: string, into: string, share: ProviderShare, ow
     const { file, keys } = share.seed;
     const source = await readJson(join(from, file));
 
-    if (!isObject(source)) {
+    if (!isRecord(source)) {
         return false;
     }
 
@@ -89,21 +86,11 @@ export async function applySharedConfig(
     }
 
     for (const name of share.links) {
-        const target = join(shared, name);
-
-        if ((await existing(target)).kind === 'missing') {
+        if ((await existing(join(shared, name))).kind === 'missing') {
             continue;
         }
 
-        const link = join(own, name);
-        const found = await existing(link);
-
-        if (found.kind === 'missing') {
-            await symlink(target, link);
-            report.linked.push(name);
-        } else if (found.kind === 'real' || resolve(own, found.target) !== target) {
-            report.unshared.push(name);
-        }
+        await linkEntry(shared, own, name, report);
     }
 
     report.seeded = await seedSettings(shared, own, share, ownsSettings);

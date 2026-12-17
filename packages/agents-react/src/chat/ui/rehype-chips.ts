@@ -3,26 +3,8 @@ import remarkGfm from 'remark-gfm';
 import remarkParse from 'remark-parse';
 import { unified } from 'unified';
 import { chipText, namedChipValue, tokenizeChips, tokenizeNamedReferences, type ChipSegment, type ReferenceToken } from '../mentions';
+import type { HastElement, HastNode, HastParent } from './hast';
 import { remarkHtmlAsText } from './remark-html-as-text';
-
-/* Just the part of hast this plugin touches; the package's own types are not a dependency here. */
-interface HastText {
-    type: 'text';
-    value: string;
-}
-
-interface HastElement {
-    type: 'element';
-    tagName: string;
-    properties: Record<string, unknown>;
-    children: HastNode[];
-}
-
-type HastNode = HastText | HastElement | { type: 'comment' | 'doctype' | 'raw'; value?: string };
-
-interface HastParent {
-    children: HastNode[];
-}
 
 export interface ChipOptions {
     mentions?: string[];
