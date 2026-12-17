@@ -32,6 +32,12 @@ export const TOKEN_ICON_BOX = 'mr-1 inline-block align-[calc(0.5cap-7px)]';
 /* The same middle for the 12px mark the composer draws, in a box whose bottom edge is its baseline. */
 export const TOKEN_ICON_IN_EDITOR = 'mr-1 inline-block align-[calc(0.5cap-6px)]';
 
+/* The pill of an attached file starts with its thumbnail or the mark of its type, which stands as far from
+   the left edge as from the top and bottom: the padding plus half of what the text's own height leaves
+   around the mark, 18px of 15px text around 12px in the editor and 17px of 14px text around 14px in a message. */
+export const ATTACHMENT_IN_EDITOR = 'box-decoration-clone rounded-md py-0.5 pr-1 pl-1.25';
+export const ATTACHMENT_IN_MESSAGE = 'box-decoration-clone rounded-md py-0.5 pr-1.5 pl-0.75 text-xs font-medium';
+
 /* A picture's own small thumbnail in place of the mark, 12px in the editor's pill and 14px in a message's. */
 export const IMAGE_CHIP_THUMB = 'rounded-sm object-cover';
 export const IMAGE_CHIP_THUMB_IN_EDITOR = 'size-3';

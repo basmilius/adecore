@@ -5,15 +5,15 @@ import { Image as ImageGlyph } from 'lucide-react';
 import type { HTMLAttributes, KeyboardEvent, ReactNode, Ref } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
-    CHIP_IN_EDITOR,
+    ATTACHMENT_IN_EDITOR,
+    ATTACHMENT_IN_MESSAGE,
     IMAGE_CHIP_LIT,
     IMAGE_CHIP_THUMB,
     IMAGE_CHIP_THUMB_IN_EDITOR,
     IMAGE_CHIP_THUMB_IN_MESSAGE,
     REFERENCE_TONE,
     TOKEN_ICON,
-    TOKEN_ICON_IN_EDITOR,
-    TOKEN_IN_MESSAGE
+    TOKEN_ICON_IN_EDITOR
 } from './chips';
 
 interface PillProps extends Omit<HTMLAttributes<HTMLSpanElement>, 'children'> {
@@ -51,7 +51,7 @@ function AttachmentPill({ kind, token, label, mark, name, place, lit = false, on
             {...rest}
             className={clsx(
                 'not-prose',
-                place === 'editor' ? CHIP_IN_EDITOR : TOKEN_IN_MESSAGE,
+                place === 'editor' ? ATTACHMENT_IN_EDITOR : ATTACHMENT_IN_MESSAGE,
                 lit ? IMAGE_CHIP_LIT : REFERENCE_TONE,
                 onOpen !== undefined && 'cursor-pointer focus-visible:outline-2 focus-visible:outline-accent-on-surface',
                 className
