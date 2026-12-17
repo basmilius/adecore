@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { useChatHost } from '../../../host/host';
 import { type PromptDraft } from '../../../host/prompts';
 import { type PromptViewProps } from '../../../host/prompts';
+import { toolEntry } from '../../logic/tool-catalog';
 import { toolSummary } from '../../logic/tools';
 import { answerValue, promptAnswers, questionAnswer } from '../logic/prompts';
 import { approvalButtons } from '../logic/subjects';
@@ -69,7 +70,7 @@ export function PromptView(props: PromptViewProps) {
         return (
             <PromptCard
                 kind="approval"
-                heading={`${item.toolName === 'Bash' ? t('approval.runCommand') : item.toolName} ${item.toolName === 'Bash' ? '' : toolSummary(item.toolName, item.input)}`}
+                heading={`${toolEntry(item.toolName)?.shell === true ? t('approval.runCommand') : item.toolName} ${toolEntry(item.toolName)?.shell === true ? '' : toolSummary(item.toolName, item.input)}`}
                 meta={meta}
                 top={top}
                 busy={sending}

@@ -4,6 +4,7 @@ import clsx from 'clsx';
 import { useLayoutEffect, useRef, type SetStateAction } from 'react';
 import { useChatHost, type HostSkill } from '../../host/host';
 import type { Referables } from '../../host/references';
+import { isImeKey } from '../ime-key';
 import { chipDecorations } from './composer/chips';
 import { ComposerMenu } from './composer/ComposerMenu';
 import { pickInMenu } from './composer/key-handler';
@@ -93,7 +94,7 @@ export function PromptEditor({
     });
 
     const onKeyDown = (e: KeyboardEvent): boolean => {
-        if (e.isComposing) {
+        if (isImeKey(e)) {
             return false;
         }
 

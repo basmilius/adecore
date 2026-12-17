@@ -22,7 +22,7 @@ import { ReferenceLookupContext } from './reference-lookup';
 import { ReferenceChip, TokenChip } from './ReferenceChip';
 import { CHIP_TAG, rehypeChips, rehypeNamedReferences, remarkImageChips, type ChipOptions, type NamedReferenceOptions } from './rehype-chips';
 import { rehypeFadeWords } from './rehype-fade';
-import { remarkHtmlAsText } from './remark-html-as-text';
+import { remarkHtmlAsText, remarkLineBreakTags } from './remark-html-as-text';
 
 type ShellCodeBlockReply = Pick<ShellCodeBlockContext, 'scopeId' | 'chatId' | 'itemId'> & { streaming: boolean };
 
@@ -452,9 +452,9 @@ function ChipSpan({ children, node: _node, 'data-chip': chip, 'data-value': valu
 }
 
 // Module constants, so a render never hands react-markdown a fresh array and makes it parse again.
-const PLUGINS = [remarkGfm];
-const REPLY_PLUGINS = [remarkGfm, remarkShellCodeBlocks];
-const PLUGINS_WITH_BREAKS = [remarkGfm, remarkBreaks];
+const PLUGINS = [remarkGfm, remarkLineBreakTags];
+const REPLY_PLUGINS = [remarkGfm, remarkLineBreakTags, remarkShellCodeBlocks];
+const PLUGINS_WITH_BREAKS = [remarkGfm, remarkLineBreakTags, remarkBreaks];
 const MESSAGE_PLUGINS = [remarkGfm, remarkHtmlAsText, remarkBreaks];
 const FADE_PLUGINS = [rehypeFadeWords];
 const NO_PLUGINS: typeof FADE_PLUGINS = [];

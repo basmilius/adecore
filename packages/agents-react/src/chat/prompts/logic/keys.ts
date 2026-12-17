@@ -1,4 +1,5 @@
 import { matchesShortcut, shortcut, type KeyLike } from '@adecore/ui';
+import { isImeKey } from '../../ime-key';
 
 /*
  * The keys inside a prompt card. Bare keys are allowed here and nowhere else on a canvas because a card
@@ -10,7 +11,7 @@ export const PROMPT_SHORTCUTS = {
     nextPrompt: shortcut('Mod+Shift+ArrowRight')
 } as const;
 
-export type PromptKeyEvent = KeyLike & { isComposing: boolean };
+export type PromptKeyEvent = KeyLike & { isComposing: boolean; keyCode?: number };
 
 type ListStep = 'previous' | 'next' | 'first' | 'last';
 
@@ -19,7 +20,7 @@ type ChoiceKeyAction = { kind: 'move'; to: ListStep } | { kind: 'pick' } | { kin
 type AnswerFieldKeyAction = { kind: 'to-last-choice' } | { kind: 'commit' } | { kind: 'ignore' };
 
 function isPlain(event: PromptKeyEvent): boolean {
-    return !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && !event.isComposing;
+    return !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && !isImeKey(event);
 }
 
 const LIST_KEYS: Record<string, ListStep> = { ArrowUp: 'previous', ArrowDown: 'next', Home: 'first', End: 'last' };
@@ -103,12 +104,12 @@ export function toolbarKey(event: PromptKeyEvent): ListStep | null {
 }
 
 export function isPrimaryKey(event: PromptKeyEvent, apple: boolean): boolean {
-    return !event.isComposing && matchesShortcut(PROMPT_SHORTCUTS.primary, event, apple);
+    return !isImeKey(event) && matchesShortcut(PROMPT_SHORTCUTS.primary, event, apple);
 }
 
 /* Paging through a stack. In a text field these keys select to the start or end of the line, so they stay there. */
 export function pageKey(event: PromptKeyEvent, apple: boolean, typing: boolean): -1 | 1 | null {
-    if (typing || event.isComposing) {
+    if (typing || isImeKey(event)) {
         return null;
     }
 
