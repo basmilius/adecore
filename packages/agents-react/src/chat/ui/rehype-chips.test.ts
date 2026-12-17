@@ -1,12 +1,15 @@
 import { describe, expect, test } from 'bun:test';
-import { attachmentTokenRanges, fileToken, imageToken, numberedFiles, numberedImages } from '@adecore/agent-contracts';
-import { CHAT_IMAGE_CASES } from '@adecore/agent-contracts/testing';
+import { fileToken, imageToken, numberedFiles, numberedImages } from '@adecore/agent-contracts';
 import { isValidElement, type ReactElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ReactMarkdown from 'react-markdown';
 import remarkBreaks from 'remark-breaks';
 import remarkGfm from 'remark-gfm';
-import { CHIP_TAG, rehypeChips, remarkImageChips, type ChipOptions } from './rehype-chips';
+import type { PluggableList } from 'unified';
+import { CHAT_IMAGE_CASES } from '../attachment-labels.fixture.test';
+import { labelPills } from '../label-pills';
+import { CHIP_TAG, messagePills, rehypeChips, remarkImageChips, type ChipOptions } from './rehype-chips';
+import { remarkHtmlAsText } from './remark-html-as-text';
 
 interface Rendered {
     type: string;
@@ -63,39 +66,49 @@ describe('rehypeChips', () => {
     });
 });
 
+/* What `MessageMarkdown` runs over a message that names files. */
+const messagePlugins = (imageCount: number, fileCount: number): PluggableList => [
+    remarkGfm,
+    remarkHtmlAsText,
+    [remarkImageChips, { imageCount, fileCount }],
+    remarkBreaks
+];
+
 describe('pictures and files in a message', () => {
+    // The table the composer's tests read as well, so a draft shows the pills its message will.
     test.each(CHAT_IMAGE_CASES.map((entry) => [entry.name, entry] as const))('%s', (_name, entry) => {
         const imageCount = numberedImages(entry.attachments).length;
         const fileCount = numberedFiles(entry.attachments).length;
-        const elements = elementsOf(ReactMarkdown({ children: entry.text, remarkPlugins: [[remarkImageChips, { imageCount, fileCount }], remarkBreaks] }));
+        const elements = elementsOf(ReactMarkdown({ children: entry.text, remarkPlugins: messagePlugins(imageCount, fileCount) }));
         const named = elements.filter((element) => element.type === CHIP_TAG);
 
         expect(named.map(({ props }) => [props['data-chip'], props['data-value'], props.children])).toEqual(
             entry.expected.map(({ n, kind }) => [kind, String(n), kind === 'image' ? imageToken(n) : fileToken(n)])
         );
+        expect(messagePills(entry.text, { images: imageCount, files: fileCount })).toEqual(entry.expected.map(({ n, kind }) => ({ kind, n })));
     });
 
     const drawn = (text: string, imageCount = 1, fileCount = 1): Array<[string | undefined, ReactNode]> =>
-        elementsOf(ReactMarkdown({ children: text, remarkPlugins: [remarkGfm, [remarkImageChips, { imageCount, fileCount }], remarkBreaks] }))
+        elementsOf(ReactMarkdown({ children: text, remarkPlugins: messagePlugins(imageCount, fileCount) }))
             .filter((element) => element.type === CHIP_TAG)
             .map(({ props }) => [props['data-chip'], props.children]);
 
-    // The proofs of the review: what the shared reader and the transcript once read differently.
     test.each([
         ['indented code', 'example:\n\n    [Image #1]'],
         ['inline code over two lines', 'see `line\n[Image #1]`'],
         ['the text of a link', 'see [Image #1](foo)'],
         ['a quote in a list item', '- > [Image #1]'],
         ['the line right after a quote', '> you said\nsee [File #1]']
-    ])('a label in %s is no pill', (_name, text) => {
+    ])('a label in %s is no pill, in the message and in the draft', (_name, text) => {
         expect(drawn(text)).toEqual([]);
+        expect(labelPills(text, { images: 1, files: 1 })).toEqual([]);
     });
 
     test('a closing fence indented too far closes nothing, so the label after it is code', () => {
         expect(drawn('~~~\ncode\n    ~~~\n[File #1]\n~~~\n[Image #1]')).toEqual([['image', '[Image #1]']]);
     });
 
-    // The proofs of the hercontrole, each through the real renderer: what the shared reader says and what is drawn are one.
+    // Each through the real renderer, and the composer's grammar reads each the same.
     const proofs: Array<[name: string, text: string, pill: boolean]> = [
         ['a link whose definition has a title over two lines', '[File #2][x]\n\n[x]: /abc "first\nsecond"', false],
         ['the title of a definition on the line after its destination', '[x]: /a\n  "see [File #2]"', false],
@@ -109,8 +122,7 @@ describe('pictures and files in a message', () => {
 
     test.each(proofs)('%s', (_name, text, pill) => {
         expect(drawn(text, 2, 2)).toEqual(pill ? [['file', '[File #2]']] : []);
-        // And the shared reader says the same of it.
-        expect(attachmentTokenRanges(text, { images: 2, files: 2 })).toHaveLength(pill ? 1 : 0);
+        expect(labelPills(text, { images: 2, files: 2 })).toHaveLength(pill ? 1 : 0);
     });
 
     test('a link by reference draws no pill', () => {
@@ -134,7 +146,7 @@ describe('pictures and files in a message', () => {
         expect(html).toContain('[file #1]: /abc');
     });
 
-    test('the tree has the last word: no pill in a quote, code or a link the shared reader took for a sentence', () => {
+    test('the tree decides: no pill in a quote, code or a link', () => {
         const source = 'see [Image #1]';
         const text = () => ({ type: 'text', value: source, position: { start: { offset: 0 }, end: { offset: source.length } } });
         const run = remarkImageChips({ imageCount: 1 });

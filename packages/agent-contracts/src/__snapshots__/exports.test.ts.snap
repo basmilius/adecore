@@ -245,12 +245,10 @@ exports[`the public API . exports these names 1`] = `
   "generatedImageAttachment",
   "holdsConversation",
   "imageToken",
-  "imageTokenRanges",
   "inPickerOrder",
   "injectVisualBootstrap",
   "isChatImage",
   "lossyItems",
-  "mentionOrder",
   "notResumedNote",
   "numberedFiles",
   "numberedImages",
@@ -330,7 +328,6 @@ exports[`the public API . exports these names 1`] = `
   "type ChatGoalStatus",
   "type ChatHistoryResult",
   "type ChatId",
-  "type ChatImageTokenRange",
   "type ChatInfo",
   "type ChatItem",
   "type ChatListPayload",
@@ -686,9 +683,7 @@ exports[`the public API ./chat exports these names 1`] = `
   "generatedImageAttachment",
   "holdsConversation",
   "imageToken",
-  "imageTokenRanges",
   "isChatImage",
-  "mentionOrder",
   "notResumedNote",
   "numberedFiles",
   "numberedImages",
@@ -742,7 +737,6 @@ exports[`the public API ./chat exports these names 1`] = `
   "type ChatGoalStatus",
   "type ChatHistoryResult",
   "type ChatId",
-  "type ChatImageTokenRange",
   "type ChatInfo",
   "type ChatItem",
   "type ChatListPayload",
@@ -951,15 +945,6 @@ exports[`the public API ./task exports these names 1`] = `
   "type TaskChangedEvent",
   "type TaskResult",
   "type TaskStatus",
-]
-`;
-
-exports[`the public API ./testing exports these names 1`] = `
-[
-  "CHAT_ATTACHMENT_ORDER_CASES",
-  "CHAT_IMAGE_CASES",
-  "type ChatAttachmentOrderCase",
-  "type ChatImageCase",
 ]
 `;
 

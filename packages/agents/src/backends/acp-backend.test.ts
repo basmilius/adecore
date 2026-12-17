@@ -756,8 +756,8 @@ test('ACP counts every picture but numbers only actual image blocks, leaving emb
     };
 
     try {
-        const plain = await prompted('> [Image #2]');
-        expect(plain[0]?.text).toBe(`> [Image #2]\n\nAttached files:\n- ${photo.path} (a.heic)\n- ${sketch.path} (d.svg)`);
+        const plain = await prompted('\\[Image #2]');
+        expect(plain[0]?.text).toBe(`\\[Image #2]\n\nAttached files:\n- ${photo.path} (a.heic)\n- ${sketch.path} (d.svg)`);
         const labeled = await prompted('Check [Image #3]');
         expect(labeled[0]?.text).toBe(
             `Check [Image #3]\n\nAttached files:\n- [Image #1] ${photo.path} (a.heic)\n- [Image #2] = image block 1\n- [Image #3] = image block 2\n- [Image #4] ${sketch.path} (d.svg)`
@@ -794,9 +794,9 @@ test('ACP points a file label at the resource block or the link the file went as
     };
 
     try {
-        // Without a label, in code or with a number too high, the note is the one it always was.
-        const plain = await prompted('`[File #1]` and [File #4]');
-        expect(plain[0]?.text).toBe(`\`[File #1]\` and [File #4]\n\nAttached files:\n- ${notes.path} (notes.txt)\n- ${sheet.path} (data\nrows.xlsx)`);
+        // Without a label, with an escaped one or with a number too high, the note is the one it always was.
+        const plain = await prompted('\\[File #1] and [File #4]');
+        expect(plain[0]?.text).toBe(`\\[File #1] and [File #4]\n\nAttached files:\n- ${notes.path} (notes.txt)\n- ${sheet.path} (data\nrows.xlsx)`);
 
         const files = await prompted('Read [File #2] with [File #1]');
         expect(files[0]?.text).toBe(

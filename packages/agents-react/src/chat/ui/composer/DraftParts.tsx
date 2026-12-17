@@ -1,4 +1,5 @@
 import { ContextMenu, FileIcon, Icon, IconButton, Tooltip } from '@adecore/ui';
+import { formatNumber } from '@adecore/ui/format';
 import clsx from 'clsx';
 import { CornerLeftUp, TextCursorInput, X } from 'lucide-react';
 import type { DragEvent } from 'react';
@@ -7,7 +8,7 @@ import { useChatScope } from '../../../scope';
 import { formatBytes, uploadBytes } from '../../attachments';
 import type { DraftFile } from '../../image-refs';
 import { jumpToTimelineItem } from '../../timeline-scroll';
-import { ATTACHMENT_NUMBER, ATTACHMENT_TIMES } from '../chips';
+import { ATTACHMENT_LIT, ATTACHMENT_NUMBER, ATTACHMENT_TIMES } from '../chips';
 import { UploadThumb } from '../UploadThumb';
 import { writeImagePillDrag } from './chip-paste';
 
@@ -110,14 +111,14 @@ export function DraftAttachments({ files, lit, onLit, onRemove, onName }: DraftA
                         onBlur={() => onLit(null)}
                     >
                         <Tooltip
-                            label={`${t(`attachments.${kind}.label`, { n })}: ${times === 0 ? t('attachments.image.unnamed') : t('attachments.image.named', { count: times })}`}
+                            label={`${t(`attachments.${kind}.label`, { n })}: ${times === 0 ? t('attachments.unnamed') : t('attachments.named', { count: times })}`}
                         >
                             {kind === 'file' ? (
                                 <span
                                     data-lit={lit === key ? '' : undefined}
                                     className={clsx(
-                                        'flex h-14 w-36 flex-col justify-center gap-0.5 rounded-lg border bg-surface-sunken px-2.5',
-                                        lit === key ? 'border-accent shadow-[0_0_0_1px_var(--accent)]' : 'border-border'
+                                        'flex h-14 w-36 flex-col justify-center gap-0.5 rounded-lg border border-border bg-surface-sunken px-2.5',
+                                        lit === key && ATTACHMENT_LIT
                                     )}
                                 >
                                     <span className="flex items-center gap-1.5 text-xs text-text">
@@ -128,12 +129,12 @@ export function DraftAttachments({ files, lit, onLit, onRemove, onName }: DraftA
                                     </span>
                                     <span className="flex items-center gap-1.5 text-xs text-text-faint">
                                         <span aria-hidden className={`${ATTACHMENT_NUMBER} bg-surface-raised text-text`}>
-                                            {n}
+                                            {formatNumber(n)}
                                         </span>
                                         <span className="truncate">{formatBytes(uploadBytes(upload))}</span>
                                         {times > 1 && (
                                             <span aria-hidden className={`${ATTACHMENT_TIMES} ml-auto bg-accent text-accent-text`}>
-                                                {t('attachments.image.times', { count: times })}
+                                                {t('attachments.times', { count: times, times: formatNumber(times) })}
                                             </span>
                                         )}
                                     </span>
@@ -142,11 +143,11 @@ export function DraftAttachments({ files, lit, onLit, onRemove, onName }: DraftA
                                 <span className="block">
                                     <UploadThumb upload={upload} lit={lit === key} label={t('attachments.image.titled', { n, name: upload.name })} />
                                     <span aria-hidden className={`${ON_THUMB} ${ATTACHMENT_NUMBER} left-1 bg-surface-raised text-text`}>
-                                        {n}
+                                        {formatNumber(n)}
                                     </span>
                                     {times > 1 && (
                                         <span aria-hidden className={`${ON_THUMB} ${ATTACHMENT_TIMES} right-1 bg-accent text-accent-text`}>
-                                            {t('attachments.image.times', { count: times })}
+                                            {t('attachments.times', { count: times, times: formatNumber(times) })}
                                         </span>
                                     )}
                                 </span>
@@ -172,7 +173,7 @@ export function DraftAttachments({ files, lit, onLit, onRemove, onName }: DraftA
                     </ContextMenu.Trigger>
                     <ContextMenu.Popup>
                         <ContextMenu.Item onClick={() => onName(key)}>
-                            <Icon icon={TextCursorInput} size={14} /> {t('attachments.image.mention')}
+                            <Icon icon={TextCursorInput} size={14} /> {t('attachments.mention')}
                         </ContextMenu.Item>
                         <ContextMenu.Separator />
                         <RemoveItem onRemove={() => onRemove(key)} />

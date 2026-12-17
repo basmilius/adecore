@@ -1,15 +1,13 @@
 import {
-    attachmentTokenRanges,
     fileToken,
     imageToken,
-    imageTokenRanges,
     isChatImage,
-    mentionOrder,
     numberedFiles,
     numberedImages,
     type ChatAttachmentKind,
     type ChatAttachmentUpload
 } from '@adecore/agent-contracts';
+import { labelPills } from './label-pills';
 
 /*
  * A file named in a draft is a marked range over this readable text, never a pattern the text is
@@ -72,8 +70,8 @@ interface NamedImages {
     /* The ranges that hold, in reading order. */
     refs: ImageRef[];
     /*
-     * The ranges among them that name a file: the ones outside code, quotes and links, where the
-     * wire's reader draws the label as a pill. A range in code or a quote keeps its file and is sent
+     * The ranges among them that name a file: the ones outside code, quotes and links, where a
+     * Markdown reader draws the label as a pill. A range in code or a quote keeps its file and is sent
      * as the label, but it is text to everyone who reads the message, so it is no mention here either.
      */
     named: ReadonlySet<ImageRef>;
@@ -162,12 +160,33 @@ export function validImageRefs(text: string, refs: readonly ImageRef[], attachme
     return valid;
 }
 
+// The first mention of each item in reading order, then the ones the text never names: the order in
+// which a draft hands its attachments to the wire. Pictures and files go through it as one list, so
+// within each kind the label's number is the place in that list.
+function mentionOrder<T>(mentioned: readonly T[], all: readonly T[]): T[] {
+    const order: T[] = [];
+
+    for (const item of mentioned) {
+        if (all.includes(item) && !order.includes(item)) {
+            order.push(item);
+        }
+    }
+
+    for (const item of all) {
+        if (!order.includes(item)) {
+            order.push(item);
+        }
+    }
+
+    return order;
+}
+
 function analyzed(text: string, refs: readonly ImageRef[], attachments: readonly ChatAttachmentUpload[]): NamedImages {
     const valid = validImageRefs(text, refs, attachments);
     const uploads = new Map(attachments.map((upload) => [uploadKey(upload), upload]));
-    // Where a label stands decides whether it names a file, not its kind or its number: every range as one label, read by the wire's own reader.
+    // Where a label stands decides whether it names a file, not its kind or its number: every range as one label, read as the text will be sent.
     const probe = labeled(text, valid, () => imageToken(1));
-    const drawn = new Set(valid.length === 0 ? [] : imageTokenRanges(probe.text, 1).map((range) => range.from));
+    const drawn = new Set(valid.length === 0 ? [] : labelPills(probe.text, { images: 1, files: 0 }).map((range) => range.from));
     const mentions = valid.filter((_, index) => drawn.has(probe.starts[index]!));
     const order = mentionOrder(
         mentions.map((ref) => uploads.get(ref.key)!),
@@ -198,8 +217,8 @@ const analyses = new WeakMap<readonly ImageRef[], Analysis[]>();
 
 /*
  * What a draft names, read once per version of it. The editor asks for its pills, the strip for its
- * files and a step of the history for its numbers, each several times between two keys, and the label
- * reader behind all of them walks the whole text. A version is the text, the list of ranges and the
+ * files and a step of the history for its numbers, each several times between two keys, and behind
+ * all of them the whole text is parsed as Markdown. A version is the text, the list of ranges and the
  * list of files as the editor hands them out: the same lists until something in them changes. The one
  * a change started on and the one it left are both kept, since a step asks about both.
  */
@@ -247,27 +266,50 @@ function labeled(text: string, refs: readonly ImageRef[], labelOf: (key: string)
  * files go first in the order of their first mention, so the N-th picture of the message is the one
  * `[Image #N]` names and the N-th other file the one `[File #N]` names. Only a range outside code
  * and quotes names one, as only there the label is read as a pill; that keeps the order the same
- * when the message comes back in. A draft without a range leaves exactly as it is. No key or range
- * is in what this returns.
+ * when the message comes back in. A label the person typed or pasted as text gets a backslash before
+ * it, so it stays text and names none of these files. A draft without a range or such a label
+ * leaves exactly as it is. No key or range is in what this returns.
  */
 export function toWire(draft: { text: string; attachments: readonly ChatAttachmentUpload[]; imageRefs?: readonly ImageRef[] }): {
     text: string;
     attachments: ChatAttachmentUpload[];
 } {
     const named = namedImages(draft.text, draft.imageRefs ?? [], draft.attachments);
+    const counts = { images: numberedImages(draft.attachments).length, files: numberedFiles(draft.attachments).length };
 
     if (named.refs.length === 0) {
-        return { text: draft.text, attachments: draft.attachments as ChatAttachmentUpload[] };
+        return { text: escapedLabels(draft.text, [], counts), attachments: draft.attachments as ChatAttachmentUpload[] };
     }
 
     const label = (key: string): string => tokenOf(kindOf(named.uploads.get(key)!), named.numbers.get(key)!);
+    const wire = labeled(draft.text, named.refs, label);
 
-    return { text: labeled(draft.text, named.refs, label).text, attachments: named.order };
+    return { text: escapedLabels(wire.text, wire.starts, counts), attachments: named.order };
+}
+
+/* The text with a backslash before every label a pill would be drawn for that is not one of the draft's own, at `ours`. */
+function escapedLabels(text: string, ours: readonly number[], counts: { images: number; files: number }): string {
+    const own = new Set(ours);
+    const typed = labelPills(text, counts).filter((range) => !own.has(range.from));
+
+    if (typed.length === 0) {
+        return text;
+    }
+
+    let out = '';
+    let cursor = 0;
+
+    for (const range of typed) {
+        out += `${text.slice(cursor, range.from)}\\`;
+        cursor = range.from;
+    }
+
+    return out + text.slice(cursor);
 }
 
 /*
  * The one way in, for a message that comes with its own files: one taken back from the queue, opened
- * to edit, or refused by the host. Every label the wire would draw as a pill becomes a range on
+ * to edit, or refused by the host. Every label drawn as a pill (`labelPills`) becomes a range on
  * the upload it counts to. Text from anywhere else (an offer, the stash, the prompt history) never
  * goes through here, so a label in it stays text beside whatever the draft already holds. The text
  * comes out with line feeds alone, as the editor holds it, so every range stands where it draws.
@@ -280,7 +322,7 @@ export function fromWire(wire: string, attachments: readonly ChatAttachmentUploa
     let out = '';
     let cursor = 0;
 
-    for (const range of attachmentTokenRanges(text, { images: images.length, files: files.length })) {
+    for (const range of labelPills(text, { images: images.length, files: files.length })) {
         const upload = (range.kind === 'image' ? images : files)[range.n - 1]!;
         const placeholder = placeholderOf(upload);
 
@@ -295,8 +337,8 @@ export function fromWire(wire: string, attachments: readonly ChatAttachmentUploa
 
 /*
  * The ranges of a draft with what each draws: its file, its number, and whether the label would be
- * a pill once sent. The wire's own reader decides that, so the draft never shows a pill the
- * transcript would draw as text. A range that is none counts as no mention: its file is numbered
+ * a pill once sent. Markdown decides that, read with the composer's own grammar, so the draft shows
+ * no pill in code, a quote or a link, where the transcript draws the label as text. A range that is none counts as no mention: its file is numbered
  * with the ones the text never names, which is the number its label is sent with.
  */
 export function draftPills(text: string, refs: readonly ImageRef[], attachments: readonly ChatAttachmentUpload[]): readonly DraftPill[] {

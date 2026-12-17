@@ -170,7 +170,7 @@ export function useDraftFiles({
         const files = leaveOldDraft();
 
         if (files > 0) {
-            setNotice(t('attachments.image.composer.draftGone', { count: files }));
+            setNotice(t('attachments.draftGone', { count: files }));
         }
     };
 
@@ -306,7 +306,7 @@ export function useDraftFiles({
             settle(entry, false);
             // Pictures alone are called that; as soon as another file is among them they are files.
             setNotice(
-                t(uploads.every(isChatImage) ? 'attachments.image.composer.placeGone' : 'attachments.file.placeGone', {
+                t(uploads.every(isChatImage) ? 'attachments.image.placeGone' : 'attachments.file.placeGone', {
                     count: uploads.length
                 })
             );

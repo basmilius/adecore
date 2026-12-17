@@ -48,7 +48,7 @@ export function imagesChangeNotice(change: ImagesChange, t: TFunction<'agent-cha
 
     if (change.removed.length > 1) {
         // Pictures alone are called that; as soon as another file is among them they are files.
-        const key = change.removed.every((entry) => entry.kind === 'image') ? 'attachments.image.composer.removedMany' : 'attachments.file.removedMany';
+        const key = change.removed.every((entry) => entry.kind === 'image') ? 'attachments.image.removedMany' : 'attachments.file.removedMany';
 
         return { text: t(key, { count: change.removed.length }), undoable: true };
     }
@@ -70,9 +70,7 @@ export function imagesChangeNotice(change: ImagesChange, t: TFunction<'agent-cha
         return null;
     }
 
-    const key = left.kind === 'image' ? 'attachments.image.composer.stillNamed' : 'attachments.file.stillNamed';
-
-    return { text: t(key, { n: left.n, count: left.left }), undoable: false };
+    return { text: t(`attachments.${left.kind}.stillNamed`, { n: left.n, count: left.left }), undoable: false };
 }
 
 /*
@@ -82,23 +80,23 @@ export function imagesChangeNotice(change: ImagesChange, t: TFunction<'agent-cha
  */
 export function heldMessageNotice(held: HeldMessage, editingQueued: boolean, t: TFunction<'agent-chat'>): { text: string; restorable: boolean } {
     if (editingQueued) {
-        return { text: t('attachments.image.composer.heldWhileEditing'), restorable: false };
+        return { text: t('composer.notice.heldWhileEditing'), restorable: false };
     }
 
     // Before a person asked for it: it waits because nobody knows whether it arrived, which is the thing to say.
     if (held.why === 'unsure') {
-        return { text: t(held.kind === 'maybe-queued' ? 'attachments.image.composer.maybeQueued' : 'attachments.image.composer.maybeSent'), restorable: true };
+        return { text: t(held.kind === 'maybe-queued' ? 'composer.notice.maybeQueued' : 'composer.notice.maybeSent'), restorable: true };
     }
 
     if (held.why === 'busy') {
-        return { text: t(held.kind === 'unsent' ? 'attachments.image.composer.notSentWaits' : 'attachments.image.composer.heldWaits'), restorable: true };
+        return { text: t(held.kind === 'unsent' ? 'composer.notice.notSentWaits' : 'composer.notice.heldWaits'), restorable: true };
     }
 
     if (held.asked) {
-        return { text: t('attachments.image.composer.restoreDoesNotFit', { count: held.count }), restorable: true };
+        return { text: t('composer.notice.restoreDoesNotFit', { count: held.count }), restorable: true };
     }
 
-    return { text: t(held.kind === 'unsent' ? 'attachments.image.composer.notSentHeld' : 'attachments.image.composer.heldDoesNotFit'), restorable: true };
+    return { text: t(held.kind === 'unsent' ? 'composer.notice.notSentHeld' : 'composer.notice.heldDoesNotFit'), restorable: true };
 }
 
 /* A line under the box that says what went wrong or what was done, gone again after a few seconds. */

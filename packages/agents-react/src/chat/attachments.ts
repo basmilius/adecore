@@ -4,6 +4,7 @@ import {
     CHAT_ATTACHMENTS_MAX_BYTES,
     CHAT_ATTACHMENTS_MAX_COUNT,
     CHAT_ATTACHMENT_MAX_BYTES,
+    isChatImage,
     type ChatAttachment,
     type ChatAttachmentUpload
 } from '@adecore/agent-contracts';
@@ -23,7 +24,7 @@ export interface AttachmentCheck<T extends IncomingFile> {
 }
 
 export function isImageAttachment(mime: string): boolean {
-    return mime.startsWith('image/');
+    return isChatImage({ mime });
 }
 
 /* The type on a file card: the extension, as long as it is short enough to read as one. */

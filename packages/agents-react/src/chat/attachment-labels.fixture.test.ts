@@ -1,7 +1,9 @@
-// The cases every reader of the `[Image #N]` and `[File #N]` labels must agree on: the composer that
-// writes them, the machine that hands them to a model, the transcript that draws them and the native
-// clients that mirror these tables by hand. Offsets are UTF-16, as in JavaScript strings and NSString.
-// The rules behind them stand above `attachmentTokenRanges` in `../chat-images.ts`.
+/*
+ * Where the composer and the transcript must agree on the `[Image #N]` and `[File #N]` labels: the
+ * composer reads a draft with its own Markdown grammar and the transcript with remark, and both draw
+ * the same labels of a text as pills. Offsets are UTF-16. Named as a test so the package does not
+ * ship it; it holds none.
+ */
 
 export interface ChatImageCase {
     name: string;
@@ -398,10 +400,10 @@ export const CHAT_IMAGE_CASES: ChatImageCase[] = [
         expected: [{ from: 0, to: 9, n: 2, kind: 'file', attachment: 1 }]
     },
     {
-        name: 'an escaped bracket opens no link',
-        text: '\\[Image #1](foo)',
+        name: 'an escaped bracket opens no link and no label either',
+        text: '\\[Image #1](foo) and \\\\[Image #1]',
         attachments: [png('a.png')],
-        expected: [{ from: 1, to: 11, n: 1, kind: 'image', attachment: 0 }]
+        expected: [{ from: 23, to: 33, n: 1, kind: 'image', attachment: 0 }]
     },
     {
         name: 'code in link text binds before the brackets',
@@ -528,10 +530,10 @@ export const CHAT_IMAGE_CASES: ChatImageCase[] = [
         expected: [{ from: 28, to: 38, n: 1, kind: 'image', attachment: 0 }]
     },
     {
-        name: 'two definitions in a row, the second indented',
-        text: '[x]: /abc\n    [y]: /def\n[File #1][y] [File #2][x] [File #2]',
+        name: 'two definitions in a row',
+        text: '[x]: /abc\n   [y]: /def\n[File #1][y] [File #2][x] [File #2]',
         attachments: [pdf('a.pdf'), pdf('b.pdf')],
-        expected: [{ from: 50, to: 59, n: 2, kind: 'file', attachment: 1 }]
+        expected: [{ from: 49, to: 58, n: 2, kind: 'file', attachment: 1 }]
     },
     {
         name: 'a line with more after its destination defines nothing',

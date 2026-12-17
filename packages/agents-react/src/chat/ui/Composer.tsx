@@ -70,9 +70,14 @@ interface ComposerProps {
     /* Opened for one CLI from a menu. The model is the remembered one and there is nothing to pick. */
     providerFixed: boolean;
     /*
-     * A promise says what became of the message, which a send that also opens a new chat waits for:
-     * `true` or `sent` when the host took it, `false` or `refused` when it did not, and `uncertain`
-     * when the request went out and no answer came back (`failedSendOutcome` reads that from an error).
+     * A promise says what became of the message, which a send that also opens a new chat waits for.
+     * Nothing, `true` or `sent`: the host took it. `false` or `refused`: it did not arrive, and comes
+     * back as the draft. `uncertain`: the request went out and no answer came back, so it waits
+     * beside the box and is never sent again by itself. A rejection is read by `failedSendOutcome`:
+     * an error with a code a host answers with (or `not-connected`) is `refused`, and one without a
+     * code, or with `disconnected`, `timeout` or `bad-reply`, is `uncertain`. A host that catches its
+     * own failure returns `failedSendOutcome(e)` from the catch, never `false`, which would put a
+     * message back as unsent that may have arrived, and invite a second send.
      */
     onSend(text: string, extras: ChatSendExtras): void | Promise<ChatSendAnswer>;
     /* Another provider's model was picked before the first message; whatever holds the chat has to follow. */
@@ -236,7 +241,7 @@ function ChatComposer({
             void queueEdit.start(message);
         } else {
             // One is open that cannot be saved now. Neither way of editing another would leave it as it is.
-            notice.setNotice(t('attachments.image.composer.queuedNotSavable'));
+            notice.setNotice(t('composer.notice.queuedNotSavable'));
         }
     };
     // The oldest message that came back and waits beside the box, whole, until a person puts it back.
@@ -299,7 +304,7 @@ function ChatComposer({
             'info',
             said.undoable
                 ? {
-                      label: t('attachments.image.undo'),
+                      label: t('attachments.undo'),
                       kbd: UNDO_SHORTCUT,
                       // The same undo the key runs, so the button and the key are one step in one history.
                       run: () => {
@@ -468,7 +473,7 @@ function ChatComposer({
                                 <span className="min-w-0">{heldLine.text}</span>
                                 {heldLine.restorable && (
                                     <Button size="xs" onClick={() => box.putBack(waitingBeside)}>
-                                        {t('attachments.image.composer.restore')}
+                                        {t('composer.restore')}
                                     </Button>
                                 )}
                             </div>

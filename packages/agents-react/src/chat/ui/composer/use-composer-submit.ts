@@ -112,7 +112,7 @@ export function useComposerSubmit({
     useEffect(() => {
         if (returned !== saidFor.current) {
             saidFor.current = returned;
-            setNotice(t('attachments.image.composer.notSent'), 'error');
+            setNotice(t('composer.notice.notSent'), 'error');
         }
     }, [returned, setNotice, t]);
 
@@ -147,7 +147,7 @@ export function useComposerSubmit({
         // The box is a queued message then and no draft: nothing of it goes out as a message of its own, and it stays open.
         if (cannotSave) {
             wait(null);
-            setNotice(t('attachments.image.composer.queuedNotSavable'));
+            setNotice(t('composer.notice.queuedNotSavable'));
 
             return;
         }

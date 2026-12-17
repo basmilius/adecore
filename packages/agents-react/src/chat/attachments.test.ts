@@ -47,6 +47,11 @@ describe('isImageAttachment', () => {
         expect(isImageAttachment('image/webp')).toBe(true);
         expect(isImageAttachment('application/pdf')).toBe(false);
     });
+
+    test('reads the type as a label counts it, whatever its case', () => {
+        expect(isImageAttachment('IMAGE/HEIC')).toBe(true);
+        expect(isImageAttachment(' image/png')).toBe(true);
+    });
 });
 
 describe('fileBadge', () => {

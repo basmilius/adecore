@@ -3,7 +3,7 @@ import { Language, defineLanguageFacet, indentUnit, syntaxHighlighting, syntaxTr
 import { Compartment, Transaction, type EditorState, type Extension, type Range } from '@codemirror/state';
 import { Decoration, EditorView, ViewPlugin, keymap, type DecorationSet, type ViewUpdate } from '@codemirror/view';
 import { tagHighlighter, tags } from '@lezer/highlight';
-import { Strikethrough, Table, parser } from '@lezer/markdown';
+import { composerMarkdown } from '../../label-pills';
 import { externalChange, imageDraftExtension } from './image-field';
 
 export { externalChange };
@@ -12,7 +12,7 @@ export { externalChange };
  * The markdown grammar in a Language of our own. `@codemirror/lang-markdown` builds the same thing
  * but creates the HTML language and autocomplete at module level, which tree shaking cannot drop.
  */
-export const markdownLanguage = new Language(defineLanguageFacet(), parser.configure([Strikethrough, Table]), [], 'markdown');
+export const markdownLanguage = new Language(defineLanguageFacet(), composerMarkdown, [], 'markdown');
 
 /* Classes rather than generated styles, so the look lives in `styles.css` on the theme's tokens. */
 const markdownClasses = tagHighlighter([

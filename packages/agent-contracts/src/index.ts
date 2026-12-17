@@ -295,15 +295,12 @@ export {
 export {
     type ChatAttachmentKind,
     type ChatAttachmentTokenRange,
-    type ChatImageTokenRange,
     attachmentTokenRanges,
     fileToken,
     imageToken,
     isChatImage,
     numberedFiles,
-    numberedImages,
-    imageTokenRanges,
-    mentionOrder
+    numberedImages
 } from './chat.ts';
 export {
     ErrorSchema,

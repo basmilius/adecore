@@ -11,15 +11,12 @@ import { WorktreeSchema } from './worktree.ts';
 export {
     type ChatAttachmentKind,
     type ChatAttachmentTokenRange,
-    type ChatImageTokenRange,
     attachmentTokenRanges,
     fileToken,
     imageToken,
     isChatImage,
     numberedFiles,
-    numberedImages,
-    imageTokenRanges,
-    mentionOrder
+    numberedImages
 } from './chat-images.ts';
 
 // The client picks the id (its node id), like a terminal session.

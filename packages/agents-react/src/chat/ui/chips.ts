@@ -37,8 +37,11 @@ export const IMAGE_CHIP_THUMB = 'rounded-sm object-cover';
 export const IMAGE_CHIP_THUMB_IN_EDITOR = 'size-3';
 export const IMAGE_CHIP_THUMB_IN_MESSAGE = 'size-3.5';
 
-/* A picture's pill while its thumbnail in the strip, or another pill of it, is hovered or focused. */
+/* A file's pill while its card in the strip, or another pill of it, is hovered or focused. */
 export const IMAGE_CHIP_LIT = 'bg-accent-soft text-accent shadow-[inset_0_0_0_1px_var(--accent)]';
+
+/* A file's thumbnail or card in the strip while it or one of its pills is hovered or focused, in the composer and in a message alike. */
+export const ATTACHMENT_LIT = 'outline-2 outline-accent-on-surface';
 
 /* The same pill in the transcript: a real inline box a shade smaller than the text around it, with
    the icon in place of the sigil. */

@@ -168,7 +168,7 @@ test('Codex names a labeled file by its path, counted apart from the pictures it
         backend.sendTurn({ ...input, text: 'slow', attachments: [] });
         await flush();
         expect(await backend.steerTurn({ ...input, text: 'Only [File #1]' })).toBe(true);
-        expect(await backend.steerTurn({ ...input, text: '`[File #1]`' })).toBe(true);
+        expect(await backend.steerTurn({ ...input, text: '\\[File #1]' })).toBe(true);
         expect(requests.filter((request) => request.method === 'turn/steer').map((request) => request.params.input)).toEqual([
             [
                 {
@@ -181,7 +181,7 @@ test('Codex names a labeled file by its path, counted apart from the pictures it
             [
                 {
                     type: 'text',
-                    text: `\`[File #1]\`\n\nAttached files:\n- /spec.pdf (spec.pdf)\n- ${shot.path} (shot.png)\n- /notes.txt (notes.txt)`,
+                    text: `\\[File #1]\n\nAttached files:\n- /spec.pdf (spec.pdf)\n- ${shot.path} (shot.png)\n- /notes.txt (notes.txt)`,
                     text_elements: []
                 },
                 { type: 'localImage', path: shot.path }

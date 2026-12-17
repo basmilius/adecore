@@ -87,9 +87,18 @@ describe('buildUserMessage', () => {
         );
     });
 
-    test('quoted or literal file labels, a number too high and a file label beside pictures alone leave the original note intact', () => {
+    test('a label in a quote or in code numbers the note too, since it names the same file', () => {
         const pdf = { ...png, id: 'pdf', name: 'spec\n1.pdf', mime: 'application/pdf', path: '/spec.pdf' };
-        const text = '> [File #1]\n`[File #1]`\n~~~\n[File #1]\n~~~\n[File #2]';
+        const text = '> [File #1]\n`[File #1]`';
+
+        expect((buildUserMessage({ text, attachments: [pdf] }).message as { content: Array<{ text: string }> }).content[0]!.text).toBe(
+            `${text}\n\nAttached files:\n- [File #1] /spec.pdf (spec 1.pdf)`
+        );
+    });
+
+    test('an escaped label, a number too high and a file label beside pictures alone leave the original note intact', () => {
+        const pdf = { ...png, id: 'pdf', name: 'spec\n1.pdf', mime: 'application/pdf', path: '/spec.pdf' };
+        const text = '\\[File #1] and [File #2]';
 
         expect((buildUserMessage({ text, attachments: [pdf] }).message as { content: Array<{ text: string }> }).content[0]!.text).toBe(
             `${text}\n\nAttached files:\n- /spec.pdf (spec\n1.pdf)`
@@ -99,8 +108,8 @@ describe('buildUserMessage', () => {
         );
     });
 
-    test('a prefix, quoted or literal labels and out-of-range numbers leave the original note intact', () => {
-        const text = '> [Image #1]\n`[Image #1]`\n~~~\n[Image #1]\n~~~\n[Image #2]';
+    test('a label in the prefix and an out-of-range number leave the original note intact', () => {
+        const text = 'see \\[Image #1] and [Image #2]';
         const prefix = 'Earlier [Image #1]\n\n';
         const frame = buildUserMessage({ text, prefix, attachments: [{ ...png, name: 'shot\n1.png' }] });
         expect(frame.message).toEqual({

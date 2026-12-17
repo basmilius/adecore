@@ -1,8 +1,9 @@
 import type { ChatAttachmentUpload } from '@adecore/agent-contracts';
 import clsx from 'clsx';
 import { useUploadThumbnail } from '../thumbnails';
+import { ATTACHMENT_LIT } from './chips';
 
-const BOX = 'h-14 w-14 rounded-lg border';
+const BOX = 'h-14 w-14 rounded-lg border border-border';
 
 interface UploadThumbProps {
     upload: ChatAttachmentUpload;
@@ -15,7 +16,7 @@ interface UploadThumbProps {
 /* An image the composer holds, drawn from its thumbnail; an empty box of the same size stands in while that is made. */
 export function UploadThumb({ upload, lit = false, label }: UploadThumbProps) {
     const url = useUploadThumbnail(upload);
-    const edge = lit ? 'border-accent shadow-[0_0_0_1px_var(--accent)]' : 'border-border';
+    const edge = lit && ATTACHMENT_LIT;
     const called = label ?? upload.name;
 
     if (url === null) {

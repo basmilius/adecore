@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { type ChatAttachmentUpload } from '@adecore/agent-contracts';
-import { CHAT_ATTACHMENT_ORDER_CASES, CHAT_IMAGE_CASES } from '@adecore/agent-contracts/testing';
+import { CHAT_ATTACHMENT_ORDER_CASES, CHAT_IMAGE_CASES } from './attachment-labels.fixture.test';
 import {
     draftFiles,
     draftPills,
@@ -208,11 +208,24 @@ describe('what leaves the composer', () => {
         expect(toWire(edited)).toEqual({ text: 'see [imag]e', attachments: [a] });
     });
 
-    test('a typed label beside a loose picture is a reference once it is sent', () => {
+    test('a typed label beside a loose picture stays text once it is sent', () => {
         const typed = { text: 'what is on [Image #1]?', attachments: [a] };
         const wire = toWire(typed);
-        expect(wire).toEqual({ text: 'what is on [Image #1]?', attachments: [a] });
-        expect(fromWire(wire.text, wire.attachments).imageRefs).toEqual([{ from: 11, to: 18, key: uploadKey(a) }]);
+        expect(wire).toEqual({ text: 'what is on \\[Image #1]?', attachments: [a] });
+        expect(fromWire(wire.text, wire.attachments)).toEqual({ text: 'what is on \\[Image #1]?', imageRefs: [] });
+        expect(toWire({ ...fromWire(wire.text, wire.attachments), attachments: [a] })).toEqual(wire);
+    });
+
+    test('a typed label beside a pill stays text and leaves the pill its number', () => {
+        const draft = draftOf('see [Image #1] and {a}', { a });
+        const wire = toWire(draft);
+
+        expect(wire).toEqual({ text: 'see \\[Image #1] and [Image #1]', attachments: [a] });
+        expect(fromWire(wire.text, wire.attachments).imageRefs).toEqual([{ from: 20, to: 27, key: uploadKey(a) }]);
+    });
+
+    test('a typed label in code or above the number of files is left as it is', () => {
+        expect(toWire({ text: '`[Image #1]` and [Image #2]', attachments: [a] }).text).toBe('`[Image #1]` and [Image #2]');
     });
 });
 
@@ -373,12 +386,13 @@ describe('what leaves', () => {
         });
     }
 
-    test('a draft without a pill leaves as the same object it holds', () => {
+    test('a draft without a pill leaves with the same files it holds, a typed label escaped', () => {
         const attachments = [upload('spec.pdf', 'application/pdf'), upload('a.png')];
         const wire = toWire({ text: 'typed [File #1] and [Image #1]', attachments });
 
-        expect(wire.text).toBe('typed [File #1] and [Image #1]');
+        expect(wire.text).toBe('typed \\[File #1] and \\[Image #1]');
         expect(wire.attachments).toBe(attachments);
+        expect(toWire({ text: 'nothing named', attachments }).text).toBe('nothing named');
     });
 
     test('pictures and files count apart, each from one', () => {
