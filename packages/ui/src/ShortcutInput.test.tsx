@@ -131,6 +131,15 @@ describe.skipIf(typeof document === 'undefined')('a shortcut input under the key
         expect(status()).toBe('Press a shortcut');
     });
 
+    // happy-dom answers AltGraph with altKey, so Ctrl+Alt stands in for an AltGr press.
+    test.skipIf(isApplePlatform())('ignores a key typed with AltGr, which Windows reports as Ctrl+Alt', async () => {
+        const button = await mount();
+        await start(button);
+        await press({ key: '@', code: 'Digit2', ctrlKey: true, altKey: true });
+        expect(changes).toEqual([]);
+        expect(status()).toBe('Press a shortcut');
+    });
+
     test('ends recording on Escape without a change, and ignores a bare Backspace', async () => {
         const button = await mount();
         await start(button);

@@ -83,8 +83,9 @@ const matchesKey = (key: string, event: KeyLike): boolean => {
         return event.code === `Key${key}`;
     }
 
+    // The numpad types the same digits, so a binding on `1` fires from either row.
     if (/^[0-9]$/.test(key)) {
-        return event.code === `Digit${key}`;
+        return event.code === `Digit${key}` || event.code === `Numpad${key}`;
     }
 
     const code = PUNCTUATION_CODES[key];
@@ -145,16 +146,31 @@ const keyOfEvent = (event: KeyLike): string | null => {
     return CHARACTER_KEYS.has(key) || NAMED_KEYS.has(key) || FUNCTION_KEY.test(key) ? key : null;
 };
 
+/*
+ * Windows reports AltGr as Ctrl+Alt, so a character typed with it looks like a shortcut. Option on macOS
+ * is never AltGr, and some engines answer `AltGraph` for it, so Cmd and macOS rule it out. A key that
+ * types its own letter or digit is Ctrl+Alt+<key> whatever the engine says, and only a different
+ * character (`@` on the 2 key) is AltGr text.
+ */
+export const isAltGrText = (event: KeyLike & Partial<Pick<KeyboardEvent, 'getModifierState'>>, apple: boolean): boolean =>
+    !apple &&
+    event.ctrlKey &&
+    event.altKey &&
+    !event.metaKey &&
+    event.getModifierState?.('AltGraph') === true &&
+    event.key.length === 1 &&
+    event.key.toUpperCase() !== keyOfEvent(event);
+
 /**
  * Reads a key press as a shortcut, for a screen that records one. The platform's modifier becomes `mod`, so
  * the result prints and matches on every platform; Ctrl on macOS and Meta elsewhere stay `ctrl` and `meta`.
  * Null for a modifier pressed alone and for a key `shortcut()` cannot write, such as a numpad digit, or `_`
- * where Shift and `-` type it.
+ * where Shift and `-` type it. Also null for a character typed with AltGr, not a shortcut.
  */
-export const shortcutFromEvent = (event: KeyLike, apple: boolean): Shortcut | null => {
+export const shortcutFromEvent = (event: KeyLike & Partial<Pick<KeyboardEvent, 'getModifierState'>>, apple: boolean): Shortcut | null => {
     const key = keyOfEvent(event);
 
-    if (key === null) {
+    if (key === null || isAltGrText(event, apple)) {
         return null;
     }
 
