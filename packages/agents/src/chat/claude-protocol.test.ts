@@ -966,6 +966,46 @@ describe('ClaudeProtocol', () => {
         expect(notesFor('claude-sonnet-5', '<synthetic>')).toEqual([]);
     });
 
+    test('a refusal fallback of the main thread moves the pick it replaced, and one of a subagent changes nothing', () => {
+        const fallback = (picked: string, frame: Record<string, unknown> = {}) => {
+            const protocol = new ClaudeProtocol();
+            protocol.expectModel(picked);
+
+            const events = protocol.handle({
+                type: 'system',
+                subtype: 'model_refusal_fallback',
+                trigger: 'refusal',
+                direction: 'retry',
+                scope: 'session',
+                original_model: 'claude-opus-5-5',
+                fallback_model: 'claude-opus-4-8',
+                request_id: null,
+                ...frame
+            });
+
+            const answer = protocol.handle({ type: 'assistant', message: { id: 'm1', model: 'claude-opus-4-8', content: [{ type: 'text', text: 'hi' }] } });
+
+            return [...events, ...answer.filter((event) => event.type === 'note')];
+        };
+
+        const notice: BackendEvent = {
+            type: 'note',
+            level: 'warning',
+            text: 'Claude Code switched this chat from claude-opus-5-5 to claude-opus-4-8 after a refusal.'
+        };
+
+        expect(fallback('claude-opus-5-5[1m]')).toEqual([{ type: 'model', model: 'claude-opus-4-8', replaces: 'claude-opus-5-5' }, notice]);
+        expect(fallback('claude-opus-5-5', { scope: undefined })).toEqual([{ type: 'model', model: 'claude-opus-4-8', replaces: 'claude-opus-5-5' }, notice]);
+        expect(fallback('claude-sonnet-5')).toEqual([
+            { type: 'model', model: 'claude-opus-4-8' },
+            notice,
+            { type: 'note', level: 'warning', text: 'Claude Code runs claude-opus-4-8, not claude-sonnet-5 as picked.' }
+        ]);
+        expect(fallback('claude-opus-5-5', { scope: 'local' })).toEqual([
+            { type: 'note', level: 'warning', text: 'Claude Code runs claude-opus-4-8, not claude-opus-5-5 as picked.' }
+        ]);
+    });
+
     test('a conversation reset empties the context and drops the goal of the conversation it discarded', () => {
         const protocol = new ClaudeProtocol(claudeGoalFromCommand('Goal set: ship it', null) ?? null);
         const reset = { type: 'conversation_reset', new_conversation_id: 'b', uuid: 'r1', session_id: 'a', trigger: 'clear' };

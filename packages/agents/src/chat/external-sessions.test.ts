@@ -80,6 +80,26 @@ describe('Claude sessions', () => {
         const sessions = await listClaudeSessions({ projectsDir: projects, folder, fs });
         expect(sessions.map((session) => [session.sessionId, session.title])).toEqual([['real', 'the real one']]);
     });
+
+    test('is titled after the person, not after a background task, another session or a compacted summary', async () => {
+        const notification = '<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>';
+
+        const { fs } = memoryFs({
+            [`${dir}/others.jsonl`]: {
+                content: lines(
+                    userLine(notification, { origin: { kind: 'task-notification', producer: 'session-task' }, promptSource: 'system' }),
+                    userLine(notification),
+                    userLine('<agent-message from="a7997689">The retry waits 50 ms</agent-message>'),
+                    userLine('This session is being continued from a previous conversation.', { isCompactSummary: true }),
+                    userLine('A report from a peer', { origin: { kind: 'peer', name: 'other' } }),
+                    userLine('Find why the login test is flaky', { promptSource: 'sdk' })
+                )
+            }
+        });
+
+        const sessions = await listClaudeSessions({ projectsDir: projects, folder, fs });
+        expect(sessions.map((session) => session.title)).toEqual(['Find why the login test is flaky']);
+    });
 });
 
 describe('Codex sessions', () => {
@@ -133,6 +153,29 @@ describe('Codex sessions', () => {
 
         const sessions = await listCodexSessions({ sessionsDir: root, folder, fs, maxFiles: 1 });
         expect(sessions.map((session) => session.sessionId)).toEqual(['new']);
+    });
+
+    test('is titled after the first request, past a review, a shell command and image labels', async () => {
+        const review = '<user_action>\n<context>User initiated a review task.</context>\n<action>review</action>\n<results>None.</results>\n</user_action>';
+        const shell = '<user_shell_command>\n<command>\ngit status --short\n</command>\n<result>\nExit code: 0\n</result>\n</user_shell_command>';
+
+        const { fs } = memoryFs({
+            [`${root}/2026/10/10/rollout-4.jsonl`]: { content: lines(meta('review', folder), said(review), said('Fix the failing login test')), mtimeMs: 4 },
+            [`${root}/2026/10/10/rollout-3.jsonl`]: { content: lines(meta('shell', folder), said(shell), said('Commit it')), mtimeMs: 3 },
+            [`${root}/2026/10/10/rollout-2.jsonl`]: {
+                content: lines(meta('image', folder), said('<image name=[Image #1] path="/tmp/shot.png">\n</image>\nWhy is this button red?')),
+                mtimeMs: 2
+            },
+            [`${root}/2026/10/10/rollout-1.jsonl`]: { content: lines(meta('only', folder), said(review), said('<user_action>\n<action>review')), mtimeMs: 1 }
+        });
+
+        const sessions = await listCodexSessions({ sessionsDir: root, folder, fs });
+
+        expect(sessions.map((session) => [session.sessionId, session.title])).toEqual([
+            ['review', 'Fix the failing login test'],
+            ['shell', 'Commit it'],
+            ['image', 'Why is this button red?']
+        ]);
     });
 });
 

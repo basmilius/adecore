@@ -1,6 +1,6 @@
 import type { ChatFileChange, ChatGoal, ChatGoalStatus, ChatQuestion, ChatTurnLimit, UsageWindow } from '@adecore/agent-contracts';
 import { isRecord } from '@adecore/utils/record';
-import { num, str } from '../fields.ts';
+import { filledStr, num, str } from '../fields.ts';
 import { cleanTitle } from '../title-file.ts';
 import type { ApprovalDecision, BackendEvent } from './backend.ts';
 import type { CodexFrame } from './codex-transport.ts';
@@ -205,13 +205,36 @@ function parseChanges(value: unknown): ChatFileChange[] {
 
     return value.filter(isRecord).map((change) => {
         const kind = isRecord(change.kind) ? str(change.kind.type) : str(change.kind);
+        const path = str(change.path) ?? '';
+        const diff = str(change.diff) ?? '';
+        const movedTo = isRecord(change.kind) ? (filledStr(change.kind.move_path) ?? filledStr(change.kind.movePath)) : null;
+
+        if (kind === 'update' && movedTo !== null && movedTo !== path) {
+            return { path: movedTo, kind: 'update', diff: movedDiff(path, movedTo, diff) };
+        }
 
         return {
-            path: str(change.path) ?? '',
+            path,
             kind: kind !== null && CHANGE_KINDS.has(kind as ChatFileChange['kind']) ? (kind as ChatFileChange['kind']) : 'update',
-            diff: str(change.diff) ?? ''
+            diff
         };
     });
+}
+
+/*
+ * The diff of a file Codex moved, under a header that names both paths, which is how a diff view tells a rename from
+ * an edit. Codex puts a `Moved to: <path>` line under the hunks, which the header now says.
+ */
+function movedDiff(from: string, to: string, diff: string): string {
+    const hunks = diff.replace(/\n\nMoved to: [^\n]*$/, '');
+
+    if (/^\+\+\+ /m.test(hunks)) {
+        return hunks;
+    }
+
+    const header = `--- a/${from}\n+++ b/${to}`;
+
+    return hunks === '' ? `${header}\n` : `${header}\n${hunks}`;
 }
 
 // Partial command output arrives as text or as the raw bytes of it, depending on the build.

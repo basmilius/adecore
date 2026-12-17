@@ -698,6 +698,8 @@ export class ClaudeProtocol {
             this.settleWaitingAgents(events);
         } else if (frame.subtype === 'informational') {
             this.handleInformational(frame, events);
+        } else if (frame.subtype === 'model_refusal_fallback') {
+            this.handleRefusalFallback(frame, events);
         } else if (frame.subtype === 'compact_boundary' && !str(frame.parent_tool_use_id)) {
             // A subagent's fold, should the CLI ever stream one with its parent, is not the size of this chat's context.
             const meta = isRecord(frame.compact_metadata) ? frame.compact_metadata : {};
@@ -1172,6 +1174,32 @@ export class ClaudeProtocol {
         if (answered !== picked) {
             events.push({ type: 'note', level: 'warning', text: `Claude Code runs ${answered}, not ${picked} as picked.` });
         }
+    }
+
+    /*
+     * Claude Code answers a request its safeguards refused on a fallback model, and for the main thread it keeps that
+     * model for the rest of the session, a resume included. A `local` one only answered a subagent or a side question.
+     */
+    private handleRefusalFallback(frame: Frame, events: BackendEvent[]): void {
+        const original = str(frame.original_model);
+        const fallback = str(frame.fallback_model);
+
+        if (original === null || fallback === null || frame.scope === 'local' || frame.direction === 'revert') {
+            return;
+        }
+
+        const picked = this.pickedModel?.replace(MILLION_CONTEXT, '') ?? null;
+        // Only a chat that still runs the model that refused follows; one picked since stays the person's.
+        const follows = picked !== null && picked === original.replace(DATED_MODEL, '');
+
+        if (follows) {
+            this.expectModel(fallback);
+        }
+
+        events.push(
+            { type: 'model', model: fallback, ...(follows ? { replaces: picked } : {}) },
+            { type: 'note', level: 'warning', text: `Claude Code switched this chat from ${original} to ${fallback} after a refusal.` }
+        );
     }
 
     private trackGoal(model: string | null, content: unknown[], events: BackendEvent[]): void {

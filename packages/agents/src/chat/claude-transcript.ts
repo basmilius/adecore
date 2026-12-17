@@ -28,6 +28,27 @@ export function spokenText(content: unknown): string | null {
     return texts.length === 0 ? null : texts.join('\n');
 }
 
+// The tags Claude Code wraps around what it writes on a user line for a background task, another agent or session, or a slash command.
+const WRAPPED =
+    /^\s*<(?:task-notification|agent-message|teammate-message|cross-session-message|channel|system-reminder|command-[a-z]+|local-command-[a-z]+)[\s>]/;
+
+/*
+ * Whether a user line that says `said` is somebody talking to the agent, and not something Claude Code wrote there.
+ * Claude Code 2.1.319 marks its own lines with `isMeta`, `isCompactSummary`, `promptSource: 'system'` or an `origin`
+ * such as `{ kind: 'task-notification' }`, and an older version only wraps them in a tag.
+ */
+export function spokenLine(entry: Record<string, unknown>, said: string): boolean {
+    if (entry.isMeta === true || entry.isCompactSummary === true || entry.promptSource === 'system') {
+        return false;
+    }
+
+    if (isRecord(entry.origin) && typeof entry.origin.kind === 'string') {
+        return false;
+    }
+
+    return said.trim() !== '' && !WRAPPED.test(said);
+}
+
 /* What Claude Code writes beside a subagent's transcript. Pinned on 2.1.273, where only the agent's own id is always there. */
 export interface SubagentMeta {
     agentId: string;
@@ -332,8 +353,8 @@ export class TranscriptProjection {
         const said = entry.type === 'user' ? spokenText(message.content) : null;
 
         if (said !== null) {
-            // The prompt it was given, or a message sent to it later; a reminder the CLI slipped in is not somebody talking.
-            if (entry.isMeta !== true && said.trim() !== '') {
+            // The prompt it was given, or a message sent to it later; a reminder or a notice the CLI slipped in is not somebody talking.
+            if (spokenLine(entry, said)) {
                 this.thread.upsert({
                     id: `user-${str(entry.uuid) ?? this.thread.list().length}`,
                     kind: 'user',

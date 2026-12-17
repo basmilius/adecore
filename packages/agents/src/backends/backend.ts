@@ -233,7 +233,8 @@ export type BackendEvent =
     | { type: 'compaction'; preTokens: number | null; postTokens?: number }
     // The goal the CLI works toward as it stands now, whole; null once there is none.
     | { type: 'goal'; goal: ChatGoal | null }
-    | { type: 'model'; model: string }
+    // `replaces` is set when the CLI moved the session off that pick for good, so a chat still on it follows to `model`.
+    | { type: 'model'; model: string; replaces?: string }
     | { type: 'note'; level: 'info' | 'warning' | 'error'; text: string }
     // The CLI may go quiet now without ending the turn (a retry it runs itself, a prompt sent); the next event of any kind is word from it.
     | { type: 'quiet.watch' }

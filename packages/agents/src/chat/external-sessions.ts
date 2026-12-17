@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { clipText } from '@adecore/agent-contracts';
 import { isRecord } from '@adecore/utils/record';
 import { isForkOrSubagent } from '../usage/readers/codex.ts';
-import { claudeProjectSlug, spokenText } from './claude-transcript.ts';
+import { claudeProjectSlug, spokenLine, spokenText } from './claude-transcript.ts';
 
 /* What the listing may do to the file system; a fake in tests, `node:fs` in a host. */
 export interface SessionFs {
@@ -53,20 +53,15 @@ function records(head: string): Array<Record<string, unknown>> {
 
 const CLAUDE_BOOKKEEPING = new Set(['summary', 'file-history-snapshot', 'queue-operation']);
 
-/* A reminder or the wrapper of a slash command is written as a user line too, but nobody said it. */
 function claudePrompt(entry: Record<string, unknown>): string | null {
-    if (CLAUDE_BOOKKEEPING.has(String(entry.type)) || entry.type !== 'user' || entry.isSidechain === true || entry.isMeta === true) {
+    if (CLAUDE_BOOKKEEPING.has(String(entry.type)) || entry.type !== 'user' || entry.isSidechain === true) {
         return null;
     }
 
     const message = typeof entry.message === 'object' && entry.message !== null ? (entry.message as Record<string, unknown>) : {};
     const said = spokenText(message.content);
 
-    if (said === null || said.trim() === '' || said.startsWith('<command-') || said.startsWith('<local-command-')) {
-        return null;
-    }
-
-    return said;
+    return said !== null && spokenLine(entry, said) ? said : null;
 }
 
 /*
@@ -99,18 +94,39 @@ export async function listClaudeSessions({ projectsDir, folder, fs }: { projects
     return sessions;
 }
 
+// What Codex writes as a user message without the person typing it: the outcome of a `/review`, a `!` command, its own context.
+const CODEX_WRAPPER_TAGS = 'user_action|user_shell_command|environment_context|user_instructions|turn_aborted|subagent_notification';
+const CODEX_WRAPPER = new RegExp(`^\\s*<(${CODEX_WRAPPER_TAGS})(?:\\s[^>]*)?>[\\s\\S]*?</\\1>`);
+const CODEX_WRAPPER_OPEN = new RegExp(`^\\s*<(?:${CODEX_WRAPPER_TAGS})[\\s>]`);
+// Codex labels an attached image with an `<image name=[Image #1] path="...">` before it and an `</image>` after it.
+const CODEX_IMAGE_LABEL = /^\s*<\/?image(?:\s[^>]*)?>/;
+
+/* What the person asked in a Codex user message, with the wrappers and image labels in front of it taken off. */
+function codexRequest(message: string): string {
+    let rest = message;
+
+    for (;;) {
+        const next = rest.replace(CODEX_WRAPPER, '').replace(CODEX_IMAGE_LABEL, '');
+
+        if (next === rest) {
+            // A wrapper that never closes, as when the head of the file ends inside it, holds no request either.
+            return CODEX_WRAPPER_OPEN.test(rest) ? '' : rest.trim();
+        }
+
+        rest = next;
+    }
+}
+
 function codexPrompt(entry: Record<string, unknown>): string | null {
     const payload = typeof entry.payload === 'object' && entry.payload !== null ? (entry.payload as Record<string, unknown>) : null;
 
-    if (payload === null) {
+    if (payload === null || entry.type !== 'event_msg' || payload.type !== 'user_message' || typeof payload.message !== 'string') {
         return null;
     }
 
-    if (entry.type === 'event_msg' && payload.type === 'user_message' && typeof payload.message === 'string') {
-        return payload.message.trim() === '' ? null : payload.message;
-    }
+    const request = codexRequest(payload.message);
 
-    return null;
+    return request === '' ? null : request;
 }
 
 /* The newest names first; the folders are named by year, month and day, and the files by when they began. */
