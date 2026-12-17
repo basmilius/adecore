@@ -24,7 +24,7 @@ Text inside takes the side's `--text` by itself, from a rule in the theme's base
 | --- | --- | --- | --- |
 | `theme` | `'light' \| 'dark'` | | Required. The side everything inside draws in. |
 
-`ThemeScope` takes the props of a `<div>`, plus `render`. A `data-theme` you pass yourself, as a prop or on the `render` element, loses to `theme`, so the CSS and the context always tell the same side. `ThemeScopeProps` and `ThemeSide` are exported types.
+`ThemeScope` takes the props of a `<div>`, plus `render`. A `data-theme` you pass yourself, as a prop or on the `render` element, loses to `theme`, so the CSS and the context always tell the same side. A `render` function returns an element; one that returns `null` throws. `ThemeScopeProps` and `ThemeSide` are exported types.
 
 ## Reading the side
 
