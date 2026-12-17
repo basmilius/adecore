@@ -95,6 +95,24 @@ The limits count decoded bytes. The port enforces no frame size, so the transpor
 
 `attachmentBytes(data)` is the decoded size of base64. `attachmentImageMime({ name, mime })` returns `image/png`, `image/jpeg`, `image/webp`, `image/gif` or `null`. It trusts the declared type and checks the extension only for an empty or generic binary type. It never reads the bytes.
 
+### Files named in the text
+
+A person can name an attached file at its place in the sentence. On the wire that place is a readable label in the user text: `[Image #N]` for a picture, where N counts the pictures among the message's attachments in their order, and `[File #N]` for any other file, where N counts the attachments that are no picture. The two kinds count apart, so `[Image #1]` and `[File #1]` can stand in one message. No field carries the link, so a reader that does not know a label sees a plain sentence and the files as before.
+
+```ts
+imageToken(2); // '[Image #2]'
+fileToken(1); // '[File #1]'
+numberedImages(attachments); // the pictures, in the order their label counts them
+numberedFiles(attachments); // every other attachment, in the order its label counts them
+attachmentTokenRanges(text, { images: 2, files: 1 }); // [{ from, to, n, kind }]
+```
+
+`isChatImage({ mime })` is true for every `image/*` type, HEIC and SVG included, even where a provider takes no image block for it. Everything else is a file, also a type no client has an icon for and an attachment without a type. A `ChatAttachmentKind` is `image` or `file`.
+
+`attachmentTokenRanges(text, { images, files })` returns every whole label in the text (`ChatAttachmentTokenRange`: UTF-16 offsets, the number and the kind), in reading order, whose number names one of the attachments of its kind. Anything else, such as `[File #3]` beside two files or `[File #1]` beside pictures alone, stays text: a mismatch never refuses a message. A label after a backslash, `\[Image #1]`, is text as well; a composer sends a label a person typed that way. That is all a machine needs to tell a model which file a label means.
+
+Where a label is drawn as a pill is up to the reader that draws the message as Markdown, from its own parse of the text: never in code, a quote or a link. A name spelled like a label, such as `[Image #2]: https://example.com`, defines nothing, so a label never turns into a link by a number that changes with the order the files are named in.
+
 ## Approvals and questions
 
 ```ts

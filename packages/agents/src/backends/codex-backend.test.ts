@@ -1,4 +1,7 @@
 import { expect, test } from 'bun:test';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { flush } from '../chat/chat-session.fixture.test.ts';
 import steerCapture from '../chat/fixtures/codex-0.177.1-steer-stop.json';
 import { inProcess } from '../testing/fake-cli.ts';
@@ -84,6 +87,110 @@ test('a turn sends the cyber program model/list offers, standard first, from Cod
     expect(await sentProgram('gpt-red', '0.166.0')).toBe('daybreakRed');
     expect(await sentProgram('gpt-plain', '0.166.0')).toBeUndefined();
     expect(await sentProgram('gpt-cyber', '0.155.0')).toBeUndefined();
+});
+
+test('Codex keeps local images in upload order and counts a path-only HEIC before them', async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'codex-images-'));
+    const photo = { id: 'a', name: 'photo.heic', mime: 'image/heic', size: 8, path: '/a.heic' };
+    const first = { id: 'b', name: 'shot.png', mime: 'image/png', size: 8, path: join(folder, 'b.png') };
+    const second = { ...first, id: 'c', path: join(folder, 'c.png') };
+    const requests: Array<{ method: string; params: Record<string, unknown> }> = [];
+    const fake = inProcess(fakeCodexWith({ requests }));
+    const backend = new CodexBackend({ ...launch, spawn: fake.spawn }, { onEvent: () => undefined }, { client: DEFAULT_CODEX_CLIENT });
+    const input = { preamble: null, attachments: [photo, first, second], mentions: [], skills: [] };
+
+    try {
+        for (const image of [first, second]) {
+            writeFileSync(image.path, Buffer.from('iVBORw0KGgo=', 'base64'));
+        }
+
+        await backend.start();
+        backend.sendTurn({ ...input, text: 'Compare [Image #3] and [Image #2]' });
+        await flush();
+        const images = [
+            { type: 'localImage', path: first.path },
+            { type: 'localImage', path: second.path }
+        ];
+        expect(requests.find((request) => request.method === 'turn/start')?.params.input).toEqual([
+            {
+                type: 'text',
+                text: `Compare [Image #3] and [Image #2]\n\nAttached files:\n- [Image #1] /a.heic (photo.heic)\n- [Image #2] ${first.path} (shot.png)\n- [Image #3] ${second.path} (shot.png)`,
+                text_elements: []
+            },
+            ...images
+        ]);
+
+        backend.sendTurn({ ...input, text: 'slow', attachments: [] });
+        await flush();
+        expect(await backend.steerTurn({ ...input, text: 'Check [Image #1]', attachments: [photo] })).toBe(true);
+        expect(await backend.steerTurn({ ...input, text: '[Image #4]' })).toBe(true);
+        expect(requests.filter((request) => request.method === 'turn/steer').map((request) => request.params.input)).toEqual([
+            [{ type: 'text', text: 'Check [Image #1]\n\nAttached files:\n- [Image #1] /a.heic (photo.heic)', text_elements: [] }],
+            [
+                {
+                    type: 'text',
+                    text: `[Image #4]\n\nAttached files:\n- /a.heic (photo.heic)\n- ${first.path} (shot.png)\n- ${second.path} (shot.png)`,
+                    text_elements: []
+                },
+                ...images
+            ]
+        ]);
+    } finally {
+        await backend.dispose();
+        rmSync(folder, { recursive: true, force: true });
+    }
+});
+
+test('Codex names a labeled file by its path, counted apart from the pictures it sends as local images', async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'codex-files-'));
+    const pdf = { id: 'p', name: 'spec.pdf', mime: 'application/pdf', size: 8, path: '/spec.pdf' };
+    const shot = { id: 'b', name: 'shot.png', mime: 'image/png', size: 8, path: join(folder, 'b.png') };
+    const notes = { id: 'n', name: 'notes.txt', mime: 'text/plain', size: 8, path: '/notes.txt' };
+    const requests: Array<{ method: string; params: Record<string, unknown> }> = [];
+    const fake = inProcess(fakeCodexWith({ requests }));
+    const backend = new CodexBackend({ ...launch, spawn: fake.spawn }, { onEvent: () => undefined }, { client: DEFAULT_CODEX_CLIENT });
+    const input = { preamble: null, attachments: [pdf, shot, notes], mentions: [], skills: [] };
+
+    try {
+        writeFileSync(shot.path, Buffer.from('iVBORw0KGgo=', 'base64'));
+        await backend.start();
+        backend.sendTurn({ ...input, text: 'Check [File #2] against [Image #1]' });
+        await flush();
+        expect(requests.find((request) => request.method === 'turn/start')?.params.input).toEqual([
+            {
+                type: 'text',
+                text: `Check [File #2] against [Image #1]\n\nAttached files:\n- [File #1] /spec.pdf (spec.pdf)\n- [Image #1] ${shot.path} (shot.png)\n- [File #2] /notes.txt (notes.txt)`,
+                text_elements: []
+            },
+            { type: 'localImage', path: shot.path }
+        ]);
+
+        backend.sendTurn({ ...input, text: 'slow', attachments: [] });
+        await flush();
+        expect(await backend.steerTurn({ ...input, text: 'Only [File #1]' })).toBe(true);
+        expect(await backend.steerTurn({ ...input, text: '\\[File #1]' })).toBe(true);
+        expect(requests.filter((request) => request.method === 'turn/steer').map((request) => request.params.input)).toEqual([
+            [
+                {
+                    type: 'text',
+                    text: `Only [File #1]\n\nAttached files:\n- [File #1] /spec.pdf (spec.pdf)\n- ${shot.path} (shot.png)\n- [File #2] /notes.txt (notes.txt)`,
+                    text_elements: []
+                },
+                { type: 'localImage', path: shot.path }
+            ],
+            [
+                {
+                    type: 'text',
+                    text: `\\[File #1]\n\nAttached files:\n- /spec.pdf (spec.pdf)\n- ${shot.path} (shot.png)\n- /notes.txt (notes.txt)`,
+                    text_elements: []
+                },
+                { type: 'localImage', path: shot.path }
+            ]
+        ]);
+    } finally {
+        await backend.dispose();
+        rmSync(folder, { recursive: true, force: true });
+    }
 });
 
 test('a server request whose handling throws gets an internal error reply, and the chat fails as before', async () => {

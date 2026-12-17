@@ -11,9 +11,9 @@ import type {
     ChatUserItem,
     ModelSelection
 } from '@adecore/agent-contracts';
-import { WAITING_NOTE_PREFIX } from '@adecore/agent-contracts';
+import { numberedFiles, numberedImages, WAITING_NOTE_PREFIX, type ChatAttachmentKind } from '@adecore/agent-contracts';
 import { Button, Icon, IconButton, MiddleTruncate, Tooltip, useTickingText } from '@adecore/ui';
-import { formatAgo, formatElapsedShort, formatMoment, formatTokens } from '@adecore/ui/format';
+import { formatAgo, formatElapsedShort, formatMoment, formatNumber, formatTokens } from '@adecore/ui/format';
 import clsx from 'clsx';
 import {
     ArrowUpRight,
@@ -36,7 +36,7 @@ import {
     SquareTerminal,
     TriangleAlert
 } from 'lucide-react';
-import { useContext, useRef, useState, type ReactNode } from 'react';
+import { useContext, useEffect, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import { useTranslation } from 'react-i18next';
 import { CliMark } from '../../../agents/AgentModelLabel';
 import { useChatHost, type CommandLookSent, type ReplyAuthor } from '../../../host/host';
@@ -56,16 +56,18 @@ import { splitQuote } from '../../quote';
 import { useStopTask } from '../../stop-task';
 import { jumpToTimelineItem } from '../../timeline-scroll';
 import { copySelectionWithChips } from '../chip-clipboard';
-import { REFERENCE_TONE, TOKEN_IN_MESSAGE } from '../chips';
+import { ATTACHMENT_LIT, ATTACHMENT_NUMBER, ATTACHMENT_TIMES, REFERENCE_TONE, TOKEN_IN_MESSAGE } from '../chips';
 import { FadingWords } from '../FadingWords';
 import { useOpenForFind } from '../find-reveal';
 import { ROW_GUTTER } from '../icons';
+import { FileChip, ImageChip } from '../ImageChip';
 import { ImageGroup, ImageThumb } from '../ImageView';
 import { UiReply } from '../intelligent-ui/UiReply';
 import { Markdown, MessageMarkdown, ReplyMarkdown } from '../Markdown';
 import { createMarkdownBlockSplitter, settledBlocksText } from '../markdown-blocks';
 import { ReferenceLookupContext } from '../reference-lookup';
 import { ReferenceChip } from '../ReferenceChip';
+import { messagePills } from '../rehype-chips';
 import { WHOLE_FADE_CLASS } from '../rehype-fade';
 import { ReplyContext, UiReplyNavigationContext } from '../reply-context';
 import { useRevealedText } from '../reveal';
@@ -122,7 +124,7 @@ function useAttachmentMenu(chatId: string, attachment: ChatAttachment): ThreadMe
  * A file attached to a message that is not a picture. `download` is what saves a blob URL: the shell
  * hands a link that opens a window to the system browser, which cannot reach a blob of this page.
  */
-function AttachmentLink({ chatId, attachment }: { chatId: string; attachment: ChatAttachment }) {
+function useAttachmentLink(chatId: string, attachment: ChatAttachment) {
     const { t } = useTranslation('agent-chat');
     const { id } = useChatScope();
     const { url } = useHostAttachmentUrl(id, chatId, attachment.id);
@@ -139,7 +141,7 @@ function AttachmentLink({ chatId, attachment }: { chatId: string; attachment: Ch
         run: () => link.current?.click()
     };
 
-    return (
+    const card = (
         // The link's own padding is part of it, so the menu's actions hang on a box around it that draws nothing.
         <span ref={threadMenuActions([...menu, download])} className="contents">
             <Tooltip label={attachment.name}>
@@ -161,21 +163,184 @@ function AttachmentLink({ chatId, attachment }: { chatId: string; attachment: Ch
             </Tooltip>
         </span>
     );
+
+    return { card, url, link };
 }
 
-function AttachmentThumb({ chatId, attachment }: { chatId: string; attachment: ChatAttachment }) {
+function AttachmentLink({ chatId, attachment }: { chatId: string; attachment: ChatAttachment }) {
+    return useAttachmentLink(chatId, attachment).card;
+}
+
+function useAttachmentThumb(chatId: string, attachment: ChatAttachment) {
     const { id } = useChatScope();
     const source = useHostAttachmentUrl(id, chatId, attachment.id);
     const menu = useAttachmentMenu(chatId, attachment);
+    const thumb = <ImageThumb source={source} alt={attachment.name} className="max-h-32 max-w-48 object-cover" menu={menu} />;
 
-    return <ImageThumb source={source} alt={attachment.name} className="max-h-32 max-w-48 object-cover" menu={menu} />;
+    return { thumb, url: source.url };
 }
 
-export function UserRow({ chatId, item }: { chatId: string; item: ChatUserItem }) {
+function AttachmentThumb({ chatId, attachment }: { chatId: string; attachment: ChatAttachment }) {
+    return useAttachmentThumb(chatId, attachment).thumb;
+}
+
+interface UserRowProps {
+    chatId: string;
+    item: ChatUserItem;
+}
+
+/* An attachment the text of a message names, with the number its label has and how often the text names it. */
+interface Named {
+    attachment: ChatAttachment;
+    kind: ChatAttachmentKind;
+    n: number;
+    count: number;
+}
+
+/* What the card of a named attachment hands its pills: its address, and what a click on the card does, null while it has none. */
+interface NamedLink {
+    url: string | null;
+    open: (() => void) | null;
+}
+
+const NO_LINK: NamedLink = { url: null, open: null };
+
+/* The attachment of a message the pointer is on and the one the focus is on, by id: its card or one of its pills. */
+interface Lit {
+    hovered: string | null;
+    focused: string | null;
+}
+
+const NOTHING_LIT: Lit = { hovered: null, focused: null };
+
+/* The handlers that say the pointer or the focus came to the attachment `id`, or left it. */
+function highlightOf(id: string, setLit: Dispatch<SetStateAction<Lit>>) {
+    return {
+        onMouseEnter: () => setLit((lit) => ({ ...lit, hovered: id })),
+        onMouseLeave: () => setLit((lit) => (lit.hovered === id ? { ...lit, hovered: null } : lit)),
+        onFocus: () => setLit((lit) => ({ ...lit, focused: id })),
+        onBlur: () => setLit((lit) => (lit.focused === id ? { ...lit, focused: null } : lit))
+    };
+}
+
+interface NamedCardProps {
+    chatId: string;
+    named: Named;
+    lit: boolean;
+    highlight: ReturnType<typeof highlightOf>;
+    onLink(id: string, link: NamedLink): void;
+}
+
+/*
+ * The thumbnail of a picture the text names, under its number. It holds the attachment's one host
+ * subscription and hands its address to the pills, so a URL that arrives late reaches all of them.
+ */
+function NamedPicture({ chatId, named, lit, highlight, onLink }: NamedCardProps) {
+    const { t } = useTranslation('agent-chat');
+    const { attachment, n, count } = named;
+    const { thumb, url } = useAttachmentThumb(chatId, attachment);
+    const strip = useRef<HTMLDivElement>(null);
+
+    useEffect(() => {
+        // The group's own button, so the arrows walk the strip once, even for repeated pills.
+        onLink(attachment.id, { url, open: url === null ? null : () => strip.current?.querySelector('button')?.click() });
+    }, [attachment.id, url, onLink]);
+
+    return (
+        <div
+            ref={strip}
+            {...highlight}
+            data-image-number={n}
+            data-lit={lit ? '' : undefined}
+            className={clsx('relative self-start rounded-lg', lit && ATTACHMENT_LIT)}
+        >
+            {thumb}
+            <span className={clsx(ATTACHMENT_NUMBER, 'pointer-events-none absolute bottom-1 left-1 bg-surface-raised/90 text-text select-none')}>
+                {formatNumber(n)}
+            </span>
+            {count > 1 && (
+                <span className={clsx(ATTACHMENT_TIMES, 'pointer-events-none absolute right-1 bottom-1 bg-accent text-accent-text select-none')}>
+                    {t('attachments.times', { count, times: formatNumber(count) })}
+                </span>
+            )}
+        </div>
+    );
+}
+
+/* The card of a file the text names that is no picture, under its number. Its pills open what a click on the card opens. */
+function NamedFile({ chatId, named, lit, highlight, onLink }: NamedCardProps) {
+    const { t } = useTranslation('agent-chat');
+    const { attachment, n, count } = named;
+    const { card, url, link } = useAttachmentLink(chatId, attachment);
+
+    useEffect(() => {
+        onLink(attachment.id, { url, open: url === null ? null : () => link.current?.click() });
+    }, [attachment.id, url, link, onLink]);
+
+    return (
+        <div {...highlight} data-file-number={n} data-lit={lit ? '' : undefined} className={clsx('relative self-start rounded-xl', lit && ATTACHMENT_LIT)}>
+            {card}
+            <span className="pointer-events-none absolute top-2.5 right-2.5 flex h-6 items-center gap-1 select-none">
+                {count > 1 && (
+                    <span className={clsx(ATTACHMENT_TIMES, 'bg-accent text-accent-text')}>
+                        {t('attachments.times', { count, times: formatNumber(count) })}
+                    </span>
+                )}
+                <span className={clsx(ATTACHMENT_NUMBER, 'bg-text/8 text-text')}>{formatNumber(n)}</span>
+            </span>
+        </div>
+    );
+}
+
+/*
+ * A kind is numbered once the text names one of it: every picture then, or every other file, so a
+ * label finds its attachment by its place in the list. A message that names nothing draws as before.
+ */
+function namedAttachments(item: ChatUserItem): Named[] {
+    const attachments = item.attachments ?? [];
+    const images = numberedImages(attachments);
+    const files = numberedFiles(attachments);
+    const pills = messagePills(item.text, { images: images.length, files: files.length });
+
+    return (['image', 'file'] as const).flatMap((kind): Named[] => {
+        const labels = pills.filter((pill) => pill.kind === kind);
+
+        return labels.length === 0
+            ? []
+            : (kind === 'image' ? images : files).map((attachment, index) => ({
+                  attachment,
+                  kind,
+                  n: index + 1,
+                  count: labels.filter(({ n }) => n === index + 1).length
+              }));
+    });
+}
+
+export function UserRow({ chatId, item }: UserRowProps) {
     const { t } = useTranslation('agent-chat');
     const [open, setOpen] = useState(false);
     const long = item.text.split('\n').length > USER_FOLD_LINES || item.text.length > USER_FOLD_CHARS;
     const attachments = item.attachments ?? [];
+    const named = namedAttachments(item);
+    const [lit, setLit] = useState(NOTHING_LIT);
+    const [links, setLinks] = useState<Record<string, NamedLink>>({});
+    const onLink = (id: string, link: NamedLink) => setLinks((known) => ({ ...known, [id]: link }));
+    const isLit = (id: string): boolean => lit.hovered === id || lit.focused === id;
+
+    const pillOf = ({ attachment, kind, n }: Named) => {
+        const { url, open: openFile } = links[attachment.id] ?? NO_LINK;
+        const shared = { ...highlightOf(attachment.id, setLit), n, name: attachment.name, place: 'message' as const, lit: isLit(attachment.id) };
+
+        return {
+            id: attachment.id,
+            pill:
+                kind === 'image' ? <ImageChip {...shared} url={url} onOpen={openFile ?? undefined} /> : <FileChip {...shared} onOpen={openFile ?? undefined} />
+        };
+    };
+
+    // Undefined for a kind the text names none of, which the text is then not searched for.
+    const pictures = named.some((entry) => entry.kind === 'image') ? named.filter((entry) => entry.kind === 'image').map(pillOf) : undefined;
+    const files = named.some((entry) => entry.kind === 'file') ? named.filter((entry) => entry.kind === 'file').map(pillOf) : undefined;
     const [missing, setMissing] = useState(false);
     const { keyOf } = useChatScope();
     const lookup = useReferenceLookup(chatId);
@@ -203,13 +368,24 @@ export function UserRow({ chatId, item }: { chatId: string; item: ChatUserItem }
                 {attachments.length > 0 && (
                     <div className="mb-1.5 flex max-w-[80%] flex-wrap justify-end gap-1.5">
                         <ImageGroup>
-                            {attachments.map((attachment) =>
-                                isImageAttachment(attachment.mime) ? (
+                            {attachments.map((attachment) => {
+                                const entry = named.find((candidate) => candidate.attachment.id === attachment.id);
+                                const card = { chatId, lit: isLit(attachment.id), highlight: highlightOf(attachment.id, setLit), onLink };
+
+                                if (entry !== undefined) {
+                                    return entry.kind === 'image' ? (
+                                        <NamedPicture key={attachment.id} named={entry} {...card} />
+                                    ) : (
+                                        <NamedFile key={attachment.id} named={entry} {...card} />
+                                    );
+                                }
+
+                                return isImageAttachment(attachment.mime) ? (
                                     <AttachmentThumb key={attachment.id} chatId={chatId} attachment={attachment} />
                                 ) : (
                                     <AttachmentLink key={attachment.id} chatId={chatId} attachment={attachment} />
-                                )
-                            )}
+                                );
+                            })}
                         </ImageGroup>
                     </div>
                 )}
@@ -245,11 +421,25 @@ export function UserRow({ chatId, item }: { chatId: string; item: ChatUserItem }
                                     </Tooltip>
                                     {missing && <div className="mb-2 text-xs text-text-faint">{t('rows.user.quoteGone')}</div>}
                                     {quoted.rest !== '' && (
-                                        <MessageMarkdown text={quoted.rest} mentions={item.mentions} skills={item.skills} references={references} />
+                                        <MessageMarkdown
+                                            text={quoted.rest}
+                                            mentions={item.mentions}
+                                            skills={item.skills}
+                                            references={references}
+                                            pictures={pictures}
+                                            files={files}
+                                        />
                                     )}
                                 </>
                             ) : (
-                                <MessageMarkdown text={item.text} mentions={item.mentions} skills={item.skills} references={references} />
+                                <MessageMarkdown
+                                    text={item.text}
+                                    mentions={item.mentions}
+                                    skills={item.skills}
+                                    references={references}
+                                    pictures={pictures}
+                                    files={files}
+                                />
                             )}
                         </div>
                         {long && (

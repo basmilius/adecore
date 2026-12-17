@@ -293,6 +293,16 @@ export {
     type ChatActivity
 } from './chat.ts';
 export {
+    type ChatAttachmentKind,
+    type ChatAttachmentTokenRange,
+    attachmentTokenRanges,
+    fileToken,
+    imageToken,
+    isChatImage,
+    numberedFiles,
+    numberedImages
+} from './chat.ts';
+export {
     ErrorSchema,
     type WireError,
     RequestSchema,

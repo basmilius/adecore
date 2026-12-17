@@ -14,7 +14,45 @@ export default {
             tooHeavy: 'At most {{size}} in total per message'
         },
         unreadable: 'Could not read {{name}}',
-        unreadableThumbnail: 'Could not read the thumbnail'
+        unreadableThumbnail: 'Could not read the thumbnail',
+        named_one: 'Named once in the text',
+        named_other: 'Named {{count}} times in the text',
+        unnamed: 'Not named in the text',
+        times: '{{times}}×',
+        mention: 'Name in the text',
+        undo: 'Undo',
+        draftGone_one: 'A file that was still being read was not added: the box holds another message now',
+        draftGone_other: '{{count}} files that were still being read were not added: the box holds another message now',
+        file: {
+            label: 'File {{n}}',
+            titled: 'File {{n}}, {{name}}',
+            mentionOf: 'Name file {{n}}, {{name}}, in the text',
+            removeOf: 'Remove file {{n}}, {{name}}',
+            open: 'Open file {{n}}',
+            removed: 'Removed file {{n}}',
+            removedMany: 'Removed {{count}} files',
+            removedNamed_one: 'Removed file {{n}} and its place in the text',
+            removedNamed_other: 'Removed file {{n}} and its {{count}} places in the text',
+            stillNamed_one: 'File {{n}} is still named once in the text',
+            stillNamed_other: 'File {{n}} is still named {{count}} times in the text',
+            placeGone_one: 'The file was not added: its place in the text is gone',
+            placeGone_other: '{{count}} files were not added: their place in the text is gone'
+        },
+        image: {
+            label: 'Image {{n}}',
+            titled: 'Image {{n}}, {{name}}',
+            mentionOf: 'Name image {{n}}, {{name}}, in the text',
+            removeOf: 'Remove image {{n}}, {{name}}',
+            open: 'Open image {{n}}',
+            removed: 'Removed image {{n}}',
+            removedMany: 'Removed {{count}} images',
+            removedNamed_one: 'Removed image {{n}} and its place in the text',
+            removedNamed_other: 'Removed image {{n}} and its {{count}} places in the text',
+            stillNamed_one: 'Image {{n}} is still named once in the text',
+            stillNamed_other: 'Image {{n}} is still named {{count}} times in the text',
+            placeGone_one: 'The picture was not added: its place in the text is gone',
+            placeGone_other: '{{count}} pictures were not added: their place in the text is gone'
+        }
     },
     references: {
         gone: 'Not in this project',
@@ -398,8 +436,20 @@ export default {
             rejected: '{{name}}: {{reason}}',
             queuedDoesNotFit: '{{name}} does not fit beside this draft ({{reason}}). The message stays queued.',
             thatFile: 'That file',
-            unreadable: 'Could not read that file'
+            unreadable: 'Could not read that file',
+            notSent: 'Not sent. Your message is back in the box.',
+            notSentHeld: 'Not sent. Its files do not fit beside the ones added since.',
+            notSentWaits: 'Not sent. Your message waits here until you put it back.',
+            maybeSent: 'The answer never came, so this message may have been sent. Check the conversation before you put it back.',
+            maybeQueued: 'The answer never came, so this message may still be in the queue. Check the queue before you put it back.',
+            queuedNotSavable: 'A queued message cannot be saved right now. Your change stays here.',
+            heldWaits: 'This message waits here until you put it back.',
+            heldDoesNotFit: 'This message waits here: its files do not fit beside the ones in the box.',
+            heldWhileEditing: 'A message waits here until you are done with the queued one.',
+            restoreDoesNotFit_one: 'Take 1 file out first to put the message back',
+            restoreDoesNotFit_other: 'Take {{count}} files out first to put the message back'
         },
+        restore: 'Put back',
         placeholder: {
             disconnected: 'Not connected to the machine',
             lead: 'Ask anything',
@@ -455,7 +505,6 @@ export default {
             remove: 'Remove quote',
             goToSource: 'Go to reply'
         },
-        removeAttachment: 'Remove {{name}}',
         plus: {
             label: 'Add to the message',
             attach: 'Attach files…',
@@ -473,6 +522,7 @@ export default {
         queueButton: 'Queue',
         continue: 'Continue',
         continueHint: 'Continue the stopped turn',
+        continueUnsure: 'The answer never came, so Continue may have been sent. Check the conversation before you continue again.',
         send: 'Send',
         save: 'Save',
         clear: {

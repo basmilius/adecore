@@ -1,4 +1,4 @@
-import type { ChatAssistantItem, ChatUserItem } from '@adecore/agent-contracts';
+import { fileToken, imageToken, type ChatAssistantItem, type ChatAttachmentKind, type ChatUserItem } from '@adecore/agent-contracts';
 import { copyText } from '@adecore/ui';
 import type { TimelineRow } from '../../host/timeline-row';
 import { referenceTokens } from '../chat-references';
@@ -143,4 +143,21 @@ export function copyWithChips(chips: ClipboardChips): void {
     if (!written) {
         void copyText(chips.text);
     }
+}
+
+/*
+ * The text a draft's pills copy as outside the draft: each pill becomes the wire's label for its kind
+ * and number, so a paste anywhere reads `[Image #2]` or `[File #1]` and never the draft's own
+ * placeholder. Ranges are offsets into `text`, in any order, and never overlap.
+ */
+export function withPillLabels(text: string, pills: ReadonlyArray<{ from: number; to: number; n: number; kind: ChatAttachmentKind }>): string {
+    let out = '';
+    let cursor = 0;
+
+    for (const pill of [...pills].sort((a, b) => a.from - b.from)) {
+        out += text.slice(cursor, pill.from) + (pill.kind === 'image' ? imageToken(pill.n) : fileToken(pill.n));
+        cursor = pill.to;
+    }
+
+    return out + text.slice(cursor);
 }

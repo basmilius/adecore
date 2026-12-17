@@ -756,12 +756,12 @@ class AcpBackend implements ChatBackend {
      * An attachment as the block the agent takes it in: a picture as an image, a PDF whole as a `resource`, and any other
      * file as a `resource_link`, which every agent has to take. Only what goes as a link is also named by its path.
      */
-    private attachmentBlock(attachment: ChatAttachment): { block: unknown; linked: boolean } {
+    private attachmentBlock(attachment: ChatAttachment): { type: 'image' | 'resource' | 'resource_link'; [field: string]: unknown } {
         const imageMime = this.capabilities?.images === true ? attachmentImageMime(attachment) : null;
 
         if (imageMime !== null) {
             try {
-                return { block: { type: 'image', mimeType: imageMime, data: readFileSync(attachment.path).toString('base64') }, linked: false };
+                return { type: 'image', mimeType: imageMime, data: readFileSync(attachment.path).toString('base64') };
             } catch {
                 throw new Error(`Could not read attached image "${attachment.name}". Attach it again and retry.`);
             }
@@ -772,8 +772,8 @@ class AcpBackend implements ChatBackend {
         if (this.capabilities?.embeddedContext === true && isPdf(attachment) && attachment.size <= ACP_PROMPT_LIMITS.pdf) {
             try {
                 return {
-                    block: { type: 'resource', resource: { uri, mimeType: PDF_MIME, blob: readFileSync(attachment.path).toString('base64') } },
-                    linked: false
+                    type: 'resource',
+                    resource: { uri, mimeType: PDF_MIME, blob: readFileSync(attachment.path).toString('base64') }
                 };
             } catch {
                 // A PDF that cannot be read goes as the link it would have been over the limit.
@@ -782,17 +782,13 @@ class AcpBackend implements ChatBackend {
 
         const mimeType = attachment.mime.split(';')[0]!.trim();
 
-        return {
-            block: { type: 'resource_link', uri, name: attachment.name, size: attachment.size, ...(mimeType === '' ? {} : { mimeType }) },
-            linked: true
-        };
+        return { type: 'resource_link', uri, name: attachment.name, size: attachment.size, ...(mimeType === '' ? {} : { mimeType }) };
     }
 
     private promptBlocks(input: TurnInput): unknown[] {
-        const attached = input.attachments.map((attachment) => ({ attachment, ...this.attachmentBlock(attachment) }));
-        const blocks = attached.map((entry) => entry.block);
-        const named: ChatAttachment[] = attached.filter((entry) => entry.linked).map((entry) => entry.attachment);
-        const parts = [this.contextPending, input.preamble, input.text, attachmentNote(named)].filter((part): part is string => part !== null && part !== '');
+        const blocks = input.attachments.map((attachment) => this.attachmentBlock(attachment));
+        const note = attachmentNote(input.attachments, input.text, blocks);
+        const parts = [this.contextPending, input.preamble, input.text, note].filter((part): part is string => part !== null && part !== '');
         this.contextPending = null;
         const text = parts.join('\n\n');
         this.protocol.prompted(text);
@@ -969,7 +965,7 @@ class AcpBackend implements ChatBackend {
             return false;
         }
 
-        const text = [input.preamble, input.text, attachmentNote(input.attachments)]
+        const text = [input.preamble, input.text, attachmentNote(input.attachments, input.text)]
             .filter((part): part is string => part !== null && part !== '')
             .join('\n\n');
 

@@ -4,26 +4,27 @@ import {
     CHAT_ATTACHMENTS_MAX_BYTES,
     CHAT_ATTACHMENTS_MAX_COUNT,
     CHAT_ATTACHMENT_MAX_BYTES,
+    isChatImage,
     type ChatAttachment,
     type ChatAttachmentUpload
 } from '@adecore/agent-contracts';
 import { formatBytes as bytesOf } from '@adecore/ui/format';
 import i18next from 'i18next';
 
-interface IncomingFile {
+export interface IncomingFile {
     name: string;
     mime: string;
     // Decoded size; the base64 the wire carries is a third larger.
     bytes: number;
 }
 
-interface AttachmentCheck<T extends IncomingFile> {
+export interface AttachmentCheck<T extends IncomingFile> {
     accepted: T[];
     rejected: Array<{ name: string; reason: string }>;
 }
 
 export function isImageAttachment(mime: string): boolean {
-    return mime.startsWith('image/');
+    return isChatImage({ mime });
 }
 
 /* The type on a file card: the extension, as long as it is short enough to read as one. */
@@ -122,6 +123,7 @@ export async function readAttachments(files: File[]): Promise<ChatAttachmentUplo
     );
 }
 
+/* The files of a message in the order it holds them, which is the order its labels count the pictures in. */
 export async function readStoredAttachments(
     read: (attachment: ChatAttachment) => Promise<Blob>,
     stored: readonly ChatAttachment[]

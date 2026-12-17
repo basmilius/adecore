@@ -331,7 +331,7 @@ export class CodexBackend implements ChatBackend {
         }
 
         parts.push(input.text);
-        const note = attachmentNote(input.attachments);
+        const note = attachmentNote(input.attachments, input.text);
 
         if (note !== '') {
             parts.push(`\n\n${note}`);

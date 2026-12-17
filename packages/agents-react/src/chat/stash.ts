@@ -4,6 +4,7 @@ import { persistedJson } from '../persisted-json';
 import { chatStorageKey, chatStorageLegacyKeys, createChatStore } from '../storage';
 import { uploadBytes } from './attachments';
 import { isEmptyDraft, type ChatDraft } from './drafts';
+import { toWire } from './image-refs';
 import { withQuote } from './quote';
 
 /* Puts the draft away, or takes the last one back on an empty box. */
@@ -120,15 +121,17 @@ export function stashedFrom(draft: ChatDraft, id: string, now: number, chatId: s
     }
 
     const kept = draft.quote !== '' && draft.quoteSource !== null;
+    // The shelf keeps no file, so a pill has nothing to point at there: it is put away as the label a person can read.
+    const wire = toWire(draft);
 
     return {
         id,
-        text: kept ? draft.text : withQuote(draft.quote, draft.text),
+        text: kept ? wire.text : withQuote(draft.quote, wire.text),
         ...(kept ? { quote: { text: draft.quote, chatId, itemId: draft.quoteSource! } } : {}),
         mentions: [...draft.mentions],
         skills: [...draft.skills],
         chats: [...draft.chats],
-        attachments: draft.attachments.map((attachment) => ({ name: attachment.name, mime: attachment.mime, size: uploadBytes(attachment) })),
+        attachments: wire.attachments.map((attachment) => ({ name: attachment.name, mime: attachment.mime, size: uploadBytes(attachment) })),
         createdAt: now,
         references: [...draft.references]
     };

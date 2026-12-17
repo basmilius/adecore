@@ -31,6 +31,8 @@ interface KeyHandlerInput {
     submit(how: ComposerSend): void;
     /* Puts back what the composer held before a queued message was opened to edit; false when none was. */
     cancelEdit(): boolean;
+    /* Lets go of the place held for files that are still being read; false when none is. */
+    cancelImport(): boolean;
 }
 
 /* In a fence Tab indents like a code editor; anywhere else it keeps moving the focus. */
@@ -213,6 +215,11 @@ export function composerKeyHandler(input: KeyHandlerInput): (e: KeyboardEvent, v
         }
 
         if (pickInMenu(e, input.menus)) {
+            return true;
+        }
+
+        // While a paste is still being read, the undo key takes back that paste and nothing typed before it.
+        if (e.key.toLowerCase() === 'z' && isModHeld(e, host.isApplePlatform()) && !e.shiftKey && !e.altKey && input.cancelImport()) {
             return true;
         }
 

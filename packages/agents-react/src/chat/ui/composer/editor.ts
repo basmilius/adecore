@@ -1,18 +1,18 @@
 import { history, historyKeymap, standardKeymap } from '@codemirror/commands';
 import { Language, defineLanguageFacet, indentUnit, syntaxHighlighting, syntaxTree } from '@codemirror/language';
-import { Annotation, type EditorState, type Extension, type Range } from '@codemirror/state';
+import { Compartment, Transaction, type EditorState, type Extension, type Range } from '@codemirror/state';
 import { Decoration, EditorView, ViewPlugin, keymap, type DecorationSet, type ViewUpdate } from '@codemirror/view';
 import { tagHighlighter, tags } from '@lezer/highlight';
-import { Strikethrough, Table, parser } from '@lezer/markdown';
+import { composerMarkdown } from '../../label-pills';
+import { externalChange, imageDraftExtension } from './image-field';
 
-/* Marks a transaction that brings the editor in line with a value set from outside, so it is not reported back. */
-export const externalChange = Annotation.define<boolean>();
+export { externalChange };
 
 /*
  * The markdown grammar in a Language of our own. `@codemirror/lang-markdown` builds the same thing
  * but creates the HTML language and autocomplete at module level, which tree shaking cannot drop.
  */
-export const markdownLanguage = new Language(defineLanguageFacet(), parser.configure([Strikethrough, Table]), [], 'markdown');
+export const markdownLanguage = new Language(defineLanguageFacet(), composerMarkdown, [], 'markdown');
 
 /* Classes rather than generated styles, so the look lives in `styles.css` on the theme's tokens. */
 const markdownClasses = tagHighlighter([
@@ -108,6 +108,21 @@ const codeDecorationPlugin = ViewPlugin.fromClass(
     { decorations: (plugin) => plugin.decorations }
 );
 
+// One for every editor: a compartment is only a name for a place in a configuration.
+const historyOf = new Compartment();
+
+/*
+ * Starts the undo history anew, for a draft that was replaced from outside: nothing a person can undo
+ * then reaches back into the draft that was there before. Taking the history out and putting it back
+ * is what empties it.
+ */
+export function restartHistory(view: EditorView): void {
+    const quiet = [externalChange.of(true), Transaction.addToHistory.of(false)];
+
+    view.dispatch({ effects: historyOf.reconfigure([]), annotations: quiet });
+    view.dispatch({ effects: historyOf.reconfigure(history()), annotations: quiet });
+}
+
 /*
  * What every composer editor carries. The standard keymap rather than the default one: the default
  * adds code editor commands (move a line, indent, select the syntax parent) on keys a prompt box
@@ -115,7 +130,8 @@ const codeDecorationPlugin = ViewPlugin.fromClass(
  */
 export function composerEditorExtensions(): Extension {
     return [
-        history(),
+        historyOf.of(history()),
+        imageDraftExtension(),
         keymap.of([...standardKeymap, ...historyKeymap]),
         EditorView.lineWrapping,
         // What Tab and Shift+Tab in a fence add and take away, so a selection indents in the same steps as a caret.

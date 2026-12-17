@@ -14,7 +14,45 @@ export default {
             tooHeavy: 'Hoogstens {{size}} in totaal per bericht'
         },
         unreadable: 'Kon {{name}} niet lezen',
-        unreadableThumbnail: 'Kon de miniatuur niet lezen'
+        unreadableThumbnail: 'Kon de miniatuur niet lezen',
+        named_one: 'Eén keer genoemd in de tekst',
+        named_other: '{{count}} keer genoemd in de tekst',
+        unnamed: 'Niet genoemd in de tekst',
+        times: '{{times}}×',
+        mention: 'Noem in de zin',
+        undo: 'Ongedaan maken',
+        draftGone_one: 'Een bestand dat nog werd gelezen is niet toegevoegd: het invoerveld bevat nu een ander bericht',
+        draftGone_other: '{{count}} bestanden die nog werden gelezen zijn niet toegevoegd: het invoerveld bevat nu een ander bericht',
+        file: {
+            label: 'Bestand {{n}}',
+            titled: 'Bestand {{n}}, {{name}}',
+            mentionOf: 'Noem bestand {{n}}, {{name}}, in de zin',
+            removeOf: 'Bestand {{n}}, {{name}}, verwijderen',
+            open: 'Bestand {{n}} openen',
+            removed: 'Bestand {{n}} weggehaald',
+            removedMany: '{{count}} bestanden weggehaald',
+            removedNamed_one: 'Bestand {{n}} en de plek in de tekst weggehaald',
+            removedNamed_other: 'Bestand {{n}} en de {{count}} plekken in de tekst weggehaald',
+            stillNamed_one: 'Bestand {{n}} staat nog één keer in de tekst',
+            stillNamed_other: 'Bestand {{n}} staat nog {{count}} keer in de tekst',
+            placeGone_one: 'Het bestand is niet toegevoegd: de plek in de tekst is weg',
+            placeGone_other: '{{count}} bestanden zijn niet toegevoegd: de plek in de tekst is weg'
+        },
+        image: {
+            label: 'Afbeelding {{n}}',
+            titled: 'Afbeelding {{n}}, {{name}}',
+            mentionOf: 'Noem afbeelding {{n}}, {{name}}, in de zin',
+            removeOf: 'Afbeelding {{n}}, {{name}}, verwijderen',
+            open: 'Afbeelding {{n}} openen',
+            removed: 'Afbeelding {{n}} weggehaald',
+            removedMany: '{{count}} afbeeldingen weggehaald',
+            removedNamed_one: 'Afbeelding {{n}} en de plek in de tekst weggehaald',
+            removedNamed_other: 'Afbeelding {{n}} en de {{count}} plekken in de tekst weggehaald',
+            stillNamed_one: 'Afbeelding {{n}} staat nog één keer in de tekst',
+            stillNamed_other: 'Afbeelding {{n}} staat nog {{count}} keer in de tekst',
+            placeGone_one: 'De afbeelding is niet toegevoegd: de plek in de tekst is weg',
+            placeGone_other: '{{count}} afbeeldingen zijn niet toegevoegd: de plek in de tekst is weg'
+        }
     },
     references: {
         gone: 'Niet in dit project',
@@ -398,8 +436,20 @@ export default {
             rejected: '{{name}}: {{reason}}',
             queuedDoesNotFit: '{{name}} past niet naast dit concept ({{reason}}). Het bericht blijft in de wachtrij.',
             thatFile: 'Dat bestand',
-            unreadable: 'Kon dat bestand niet lezen'
+            unreadable: 'Kon dat bestand niet lezen',
+            notSent: 'Niet verstuurd. Je bericht staat weer in het invoerveld.',
+            notSentHeld: 'Niet verstuurd. De bestanden passen niet meer naast wat je sindsdien toevoegde.',
+            notSentWaits: 'Niet verstuurd. Je bericht wacht hier tot je het terugzet.',
+            maybeSent: 'Het antwoord bleef uit, dus dit bericht is mogelijk al verstuurd. Kijk in het gesprek voordat je het terugzet.',
+            maybeQueued: 'Het antwoord bleef uit, dus dit bericht staat mogelijk nog in de wachtrij. Kijk in de wachtrij voordat je het terugzet.',
+            queuedNotSavable: 'Een bericht uit de wachtrij kan nu niet worden opgeslagen. Je wijziging blijft hier staan.',
+            heldWaits: 'Dit bericht wacht hier tot je het terugzet.',
+            heldDoesNotFit: 'Dit bericht wacht hier: de bestanden passen niet naast die in het invoerveld.',
+            heldWhileEditing: 'Een bericht wacht hier tot je klaar bent met het bericht uit de wachtrij.',
+            restoreDoesNotFit_one: 'Haal eerst 1 bestand weg om het bericht terug te zetten',
+            restoreDoesNotFit_other: 'Haal eerst {{count}} bestanden weg om het bericht terug te zetten'
         },
+        restore: 'Terugzetten',
         placeholder: {
             disconnected: 'Niet verbonden met de machine',
             lead: 'Vraag maar raak',
@@ -455,7 +505,6 @@ export default {
             remove: 'Citaat verwijderen',
             goToSource: 'Naar het antwoord'
         },
-        removeAttachment: '{{name}} verwijderen',
         plus: {
             label: 'Toevoegen aan het bericht',
             attach: 'Bestanden toevoegen…',
@@ -473,6 +522,7 @@ export default {
         queueButton: 'In de wachtrij zetten',
         continue: 'Doorgaan',
         continueHint: 'Ga verder met de gestopte turn',
+        continueUnsure: 'Het antwoord bleef uit, dus Doorgaan is mogelijk al verstuurd. Kijk in het gesprek voordat je opnieuw doorgaat.',
         send: 'Versturen',
         save: 'Opslaan',
         clear: {

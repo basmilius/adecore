@@ -6,7 +6,10 @@ import { useChatScope } from '../../../scope';
 import { errorCode, errorMessage } from '../../../transport';
 import { useChatActions } from '../../actions';
 import { readStoredAttachments } from '../../attachments';
+import { failedSendOutcome } from '../../composer-send';
 import { takeBackIntoDraft, type ChatDraft } from '../../drafts';
+import { fromWire } from '../../image-refs';
+import { returnMessage } from '../../returned-messages';
 import type { ComposerDraft } from './use-composer-draft';
 
 interface TakeBackInput {
@@ -34,9 +37,10 @@ export function useQueuedFiles(chatId: string): (message: ChatQueuedMessage) => 
     };
 }
 
-export function useTakeBack({ chatId, draft: { latest, setDraft }, setNotice, onTaken }: TakeBackInput) {
+export function useTakeBack({ chatId, draft: { latest }, setNotice, onTaken }: TakeBackInput) {
     const { t } = useTranslation('agent-chat');
     const host = useChatHost();
+    const scope = useChatScope();
     const actions = useChatActions();
     const readFiles = useQueuedFiles(chatId);
     const [takingBack, setTakingBack] = useState<string | null>(null);
@@ -67,8 +71,9 @@ export function useTakeBack({ chatId, draft: { latest, setDraft }, setNotice, on
                 return;
             }
 
+            // The labels of the message become pills of its own files again, whatever the draft already names.
             const taken: Omit<ChatDraft, 'quote' | 'quoteSource'> = {
-                text: message.text,
+                ...fromWire(message.text, uploads),
                 mentions: message.mentions ?? [],
                 skills: message.skills ?? [],
                 chats: message.chats ?? [],
@@ -90,6 +95,11 @@ export function useTakeBack({ chatId, draft: { latest, setDraft }, setNotice, on
             } catch (e) {
                 if (errorCode(e) === 'request-not-found') {
                     host.notify({ kind: 'error', title: t('composer.queue.alreadySent') });
+                } else if (failedSendOutcome(e) === 'uncertain') {
+                    // The request went out and no answer came back, so the machine may have let go of the message and of its
+                    // files with it. This copy may be the only one left: it waits beside the box, where a person sees whether
+                    // the queue still holds the message before putting it back.
+                    returnMessage(scope.keyOf(chatId), { ...taken, quote: '', quoteSource: null }, 'maybe-queued');
                 } else {
                     failed(e);
                 }
@@ -97,15 +107,10 @@ export function useTakeBack({ chatId, draft: { latest, setDraft }, setNotice, on
                 return;
             }
 
-            // An image that finished reading meanwhile may not have reached `latest` yet, so the merge reads the draft React holds.
-            setDraft((current) => takeBackIntoDraft(current, taken).draft);
-
-            const rejected = takeBackIntoDraft(latest.current, taken).rejected[0];
-
-            if (rejected) {
-                setNotice(t('composer.notice.rejected', { name: rejected.name, reason: rejected.reason }));
-            }
-
+            // It left the queue, so from here it must not be lost. It goes through the chat rather than this composer, which
+            // may be gone by now, and joins the draft the composer on screen holds: a person asked for it there. Should it
+            // no longer fit, it waits beside the box whole.
+            returnMessage(scope.keyOf(chatId), { ...taken, quote: '', quoteSource: null }, 'taken', true);
             onTaken();
         } finally {
             setTakingBack(null);

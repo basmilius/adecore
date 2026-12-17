@@ -22,6 +22,8 @@ import { Composer } from '@adecore/agents-react/chat/ui';
 
 `info` is the chat's `ChatInfo` from the store. The composer reads the CLIs from the scope.
 
+A composer belongs to one chat. Drawn for another `chatId`, it starts over as that chat's composer: the draft, a file still being read, a send that waits and the undo history all stay with the chat they were for. No key is needed for that.
+
 ## A prompt in a form
 
 `PromptEditor` is the composer's editor as a form field, for a prompt sent later, such as a template. It has the same `@`, `$`, `/` and `#` pickers and chips, without a chat. Pass the CLI's `skills` (and your own as `hostSkills`), the `cwd` that `@` searches and the `referables` that `#` offers, and keep the `PromptDraft` it returns. `promptPicks(draft, referables)` turns the picks into `ChatSendExtras` for the send.
@@ -32,11 +34,45 @@ import { Composer } from '@adecore/agents-react/chat/ui';
 
 ## Sending
 
-`onSend(text, extras)` gets the trimmed text and `ChatSendExtras`: the picked `mentions`, `skills` and `chats`, and the `attachments` as uploads. A quote becomes a Markdown quote above the text. Paths and skill names stay in the text too; the lists are what the thread draws as chips.
+`onSend(text, extras)` gets the text without the white space around it and `ChatSendExtras`: the picked `mentions`, `skills` and `chats`, and the `attachments` as uploads. A quote becomes a Markdown quote above the text. Paths and skill names stay in the text too; the lists are what the thread draws as chips. A file named in the text is the label `[Image #N]` or `[File #N]` there, and the named files come first in `attachments`; see [Files named in the text](#files-named-in-the-text).
 
 A copy from a message or the composer puts the chips as JSON under `application/x-adecore-chips` beside the plain text. Pasting it back restores the chips while the plain text is unchanged. Plain text gets chips for a known `$skill` and a `#Name`, and for `@path` only when the paste holds nothing else.
 
-When `onSend` returns nothing, the composer clears its draft at once. If a send can fail, return a promise of whether the host took the message. Mod+Alt+Enter sends and, once that promise resolves `true`, calls the host's `openNewChat(scopeId, chatId)`.
+When `onSend` returns nothing, the composer clears its draft at once. If a send can fail, return a promise of what became of the message, a `ChatSendAnswer`: a `ChatSendOutcome`, or the older `true` and `false`.
+
+| Outcome | Also | What it says |
+| --- | --- | --- |
+| `sent` | `true`, nothing | The host took the message. |
+| `refused` | `false` | The host said no, or the message never left. It did not arrive. |
+| `uncertain` | | The request went out and no answer came back. The message may have arrived. |
+
+Mod+Alt+Enter sends and, once that promise resolves `sent`, calls the host's `openNewChat(scopeId, chatId)`.
+
+```tsx
+import { failedSendOutcome } from '@adecore/agents-react/chat';
+
+<Composer
+    // ...
+    onSend={(text, extras) =>
+        scope.chats.send(chatId, text, extras).then(
+            () => 'sent' as const,
+            (error) => failedSendOutcome(error)
+        )
+    }
+/>;
+```
+
+`failedSendOutcome(error)` reads the outcome of a failed request from the code every transport puts on a refusal: `not-connected` and any code a host answers with are `refused`, and `disconnected`, `timeout`, `bad-reply` or an error without a code is `uncertain`: the request went out and no answer was read. A promise that rejects is read the same way, so never turn every failure into `false`: a link that drops after the host acted on the request would then put the message back as unsent, and a person would send it twice.
+
+The composer holds what it sent until that promise settles, and never sends it again by itself. A `refused` message comes back as the draft it was, pills and files included. Into a box that is quiet it goes at once, above whatever was typed since, and a line says it was not sent. A box is not quiet while a send waits for a file, a queued message is open in it, or a file is still being read: what is under way there was meant for the draft as it stands. The whole message then waits in a line with a Put back button, as it does when its files do not fit beside files added since. Nothing is put back into a queued message that is open; the button returns once that message is saved or left. Show the reason for the failure yourself; the composer only knows that the host did not take it.
+
+An `uncertain` message never goes back into the box by itself, where the next Enter would send it a second time. It waits whole beside the box, with a line that says it may have been sent and a Put back button, so a person can look at the conversation first. The same goes for a queued message that was taken out of the queue or saved there without an answer: the machine may have let go of it, so the copy is kept, and the line says it may still be in the queue.
+
+Continue after a stopped turn goes through `onSend` as well, with a fixed prompt and no draft to bring back. A `refused` Continue puts the button back. An `uncertain` one does too, under a line that says it may have been sent, so the composer itself warns where the host says nothing.
+
+The answer may come after the composer that sent the message is gone, such as in a view that was closed or hidden meanwhile. The message then waits for the next composer of that chat on the page and comes back there. It is kept in memory only, so it does not outlive the page.
+
+A message that waits for Put back waits with its chat, not with the composer that showed it. After another chat was on screen, a remount or a hidden stretch, the next composer of the chat shows the same line and the same button, and puts nothing in the draft by itself.
 
 `sendFromComposer(key, how)` from `@adecore/agents-react/chat` sends what a composer on screen holds, for a menu row of your own. Pass the scope's `keyOf(chatId)` and how to send: `default`, `alternate` or `and-new`. It returns `false` when that chat has no composer on screen. `SEND_AND_NEW_SHORTCUT` is Mod+Alt+Enter, for a menu to print.
 
@@ -66,6 +102,7 @@ The send key is the person's `sendKey` in the [chat preferences](/agents-react/g
 | Up in an empty box          | Brings back an earlier message; Escape puts it back.                         |
 | PageUp, PageDown            | Scroll the thread.                                                           |
 | Mod+S                       | Stashes the draft; in an empty box, brings back the newest stashed prompt.   |
+| Mod+Z                       | Undoes, a removed picture and its pills included. While a pasted file is still being read, takes back that paste only. |
 | Mod+Shift+V                 | Pastes a long text inline instead of as a file.                              |
 
 The composer handles `/model`, `/compact` and `/clear`. Other CLI commands go out as text, except terminal-only ones (`usableSlashCommands`). The picker lists `/goal` for every CLI with the `goals` capability.
@@ -94,15 +131,37 @@ const CHAT_HOST: Partial<ChatHost> = {
 };
 ```
 
-A pasted or dropped file becomes an attachment, within the contract's [limits](/agent-contracts/conversation#attachments). Long pasted text becomes a `paste-1.txt` attachment. Past `PROMPT_COUNTER_FROM` characters the box shows a counter, and past `PROMPT_MAX_CHARS` it refuses to send.
+A pasted or dropped file becomes an attachment, within the contract's [limits](/agent-contracts/conversation#attachments). Files that are still being read count toward those limits, and a send waits for them. The room they will take, in number and in bytes, is held with their place in the text, and every way a file gets into a draft counts it: another file a person adds, a pill pasted back after a cut, an undo. A file that comes back into the draft meanwhile can still take the last room; the files that were being read then all stay out, the draft is left as it is and a line says which file did not fit. That send is the draft as it stood with those files: it is called off when a read fails, a paste is taken back or added, the box gets another draft, or anything else changes it, whether the person edits it or text reaches it from outside, such as `offerDraft` or a stashed prompt. Enter then sends what they see. A file that is still being read for a draft the box no longer holds is left behind at once and has no part in any of this. A file lands only in the draft it was added to and at the place held for it. When that draft or that place is gone by the time it is read, a line says the file was not added. Long pasted text becomes a `paste-1.txt` attachment, whose pill takes the place of the paste. Past `PROMPT_COUNTER_FROM` characters the box shows a counter, and past `PROMPT_MAX_CHARS` it refuses to send. The counter counts the text as it leaves, so a pill counts as its label.
+
+## Files named in the text
+
+A file a person pastes, drops or picks gets a pill at that place in the sentence, whatever its type. A picture is a small thumbnail and "Image N". Any other file is the icon of its type and "File N": the icon comes from the file's name, as in a file tree, and a type the set does not know gets the plain file. The word follows the language, with a capital, such as "Afbeelding N" and "Bestand N" in Dutch. The name of the file is in the pill's accessible label. A paste and the file picker use the caret, a drop the place it was let go of.
+
+The strip above the text shows every file under the number its pills have, a picture as a thumbnail and any other file as a card with its icon, name and size. The number is a square of one size in a medium weight, on a thumbnail and on a card alike, so one digit and two take the same room. Pictures and other files count apart, so "Image 1" and "File 1" can stand in one sentence. N is the place of the file's first mention in reading order among the files of its kind, so a pill put in before the others renumbers them, and files the text never names count after the named ones.
+
+- The pointer or the focus on a file in the strip lights its pills, and the pointer on a pill lights its file in the strip.
+- Deleting a pill takes its file with it once no other pill names it. The cross on a file in the strip takes the file and every pill of it. Either is one step of the editor's history: a notice offers Undo for five seconds, and its button runs the same undo as Mod+Z, so a redo works too.
+- The button on a file in the strip, its menu, or dragging it into the text names the file once more. The strip then shows how often it is named. The buttons of a file say its kind, its number and its name, such as "Name image 2, screenshot.png, in the text", so two files of one name are told apart by what is heard as well.
+- A copy of text with pills reads `[Image #N]` and `[File #N]` anywhere else. Pasted into the draft it was copied from, it names the same files again, and a cut followed by a paste moves a pill.
+- In code, a quote or the text of a link a pill is drawn as the label it is sent as, since the thread draws it as text there. That goes for a fenced block, indented code, a code span that runs over a line end, a quote in a list item and the line right after a quoted one, which Markdown draws inside the quote. The composer reads the draft with its own Markdown grammar for this, as the thread reads the message with its renderer. It keeps its file but is no mention of it: the file counts with the ones the text never names, and deleting the label leaves it.
+
+Only a pill names a file. Typing or pasting `[Image #1]` or `[File #1]` as text does not make one in the draft, and the message carries it with a backslash in front, `\[Image #1]`, so the thread and the machine read it as text too.
+
+When the message leaves, each pill becomes the label [`[Image #N]` or `[File #N]`](/agent-contracts/conversation#files-named-in-the-text) and the named files go first in `attachments`, in the order of their first mention, pictures and other files as one list, followed by every other file as the draft held it. A draft without a pill or a typed label leaves exactly as before. A text with a label in it, from a pill or typed, keeps the indentation of its first line where that means something, as four columns of code or the place of a list marker do: the labels were numbered for the text as it stood, and without that indentation a label in code would name a file to everyone who reads the message. That holds for a message taken back from the queue as well, where a label that stood in code is plain characters with no pill on it. Nothing else crosses the wire: no key, no range and no new field.
+
+In the thread a label is a pill again: `[File #N]` draws the icon and "File N" of the N-th attachment that is no picture, and a click on it does what a click on that file's card above the message does. The card shows the same number, in the same square, and how often the text names it, and lights up with its pills. A label inside a quote, code or a link is never a pill there, whatever else is read from the text. A kind is numbered only when the text names one of it, so a message without a label draws as it always did.
+
+A message that comes back with its own files (taken back from the queue, opened to edit, or refused by the host) gets its pills again, each on the file its label counted. Joining it with a draft that names files of its own renumbers both, so two messages that each said "Image 1" read 1 and 2. It joins whole or not at all: when its files do not fit in the box, it waits beside it with the same Put back button as a send that was not taken. A message a person takes out of the queue joins the box they asked for it in; one that comes back by itself, such as the draft from before a queued message was edited, waits beside a box that is in the middle of something. Either reaches the composer of its chat that is on screen, also when that is not the one that asked. An earlier message brought back with Up gets its pills too, once its files are read back through `attachments.read` of the host. Until then, and for good when they cannot be read or do not fit, each of its labels reads as the words of its pill, such as "Image 1". Text from anywhere else, such as `offerDraft` or a stashed prompt, never names a file of the draft: a label in it stays text.
 
 ## Drafts, stash and queue
 
 Each chat keeps its draft while the composer is away; see [Persistence](/agents-react/guide/persistence). `offerDraft(chatId, text)` puts text under the draft for a person to send, mounted or not.
 
-The stash holds prompts for every chat. Mod+S puts the draft there, and the stash picker lists them. A restored prompt brings back its text, mentions and skills, not its files.
+The stash holds prompts for every chat. Mod+S puts the draft there, and the stash picker lists them. A restored prompt brings back its text, mentions and skills, not its files. A pill goes on the shelf as its label, `[Image #N]` or `[File #N]`, which is plain text when the prompt comes back.
 
 A send during a turn queues the message. Option or Alt with Send or Enter steers the running agent instead, and `useSendDelivery` reverses the two. The composer passes `delivery: "steer"` or `delivery: "queue"` in `ChatSendExtras`. Steering needs the provider's [`steer` capability](/agent-contracts/providers#providers); without it every send queues. A person can send a queued message at once or take it back into the draft.
+
+Where the host changes a queued message where it stands ([`useCanEditQueued`](/agents-react/guide/host)), Edit opens it in the box over the draft, Enter saves it and Escape puts the draft back. The box is that message meanwhile and no draft of the chat: storage keeps the chat's own draft, which waits under it. The next composer of the chat on the page goes on with the edit where the last one left it. The edit is kept in memory only, so after a reload the box holds the chat's own draft and the queued message stands as the host has it. A host may say for a while that it does not change queued messages, such as before its machine told what it answers. An edit that is open stays open through that: Enter says it cannot be saved now, and Escape still puts the draft back.
 
 ## Holding a prompt card
 
@@ -126,7 +185,7 @@ While a person types, an approval or question card stays out of the way, so a ke
 | `disabled`               | `boolean`                                                 | Nothing can be sent or answered, such as while the host is away.      |
 | `readOnly`               | `boolean`                                                 | Nothing can be written, while the chat's prompts can still be answered. `false` by default. |
 | `providerFixed`          | `boolean`                                                 | The chat belongs to one CLI; the picker offers only its models.       |
-| `onSend`                 | `(text: string, extras: ChatSendExtras) => void \| Promise<boolean>` | A promise says whether the host took the message.          |
+| `onSend`                 | `(text: string, extras: ChatSendExtras) => void \| Promise<ChatSendAnswer>` | A promise says what became of the message.          |
 | `onRetarget`             | `(provider: AgentKind, selection: ModelSelection) => Promise<void>` |                                                              |
 | `answerPromptsElsewhere` | `() => void`                                              | The prompts are answered somewhere else; the composer only points there. |
 
@@ -142,6 +201,12 @@ const input = useRef<ComposerInputHandle>(null);
 <ComposerInput ref={input} value={text} placeholder="Describe the change" disabled={false} tabbable onChange={(value) => setText(value)} />;
 ```
 
-The handle has `focus()`, `setCaret(pos)` and `insert(text)`. `onKeyDown`, `onPaste` and `onCopy` (also for cut) get `(event, view)`, run before the editor's own and return `true` when they handled it. `onChange` and `onSelectionChange` get the text, the selection and the editor state. Keep `extensions` and an element `placeholder` stable between renders, since a new one reconfigures the editor. An outside `value` moves the caret to the end and skips the undo history. Such a transaction carries the `externalChange` annotation, so an extension of your own can tell it from typing.
+The handle has `focus()`, `setCaret(pos)` and `insert(text, at?)`, which types over the selection or at a place of its own. `undo()` runs the editor's own undo and says whether there was anything to undo. `state()` is the editor state as it stands, `edit(change)` runs a transaction built from it, and `posAt(x, y)` is the place in the text under a point of the window, or `null` outside the text. `onKeyDown`, `onPaste` and `onCopy` (also for cut) get `(event, view)`, run before the editor's own and return `true` when they handled it. `onChange` and `onSelectionChange` get the text, the selection and the editor state. Keep `extensions` and an element `placeholder` stable between renders, since a new one reconfigures the editor.
+
+An outside `value` reaches the editor as the one span that differs from what it holds, moves the caret to the end and skips the undo history. The editor holds every line end as a line feed. A value with other line ends, such as a message that came back from another machine, is drawn with line feeds, the ranges handed in beside it are read as counted over the text as given, and the caret goes to the end of what the editor holds. `Composer` brings a draft to line feeds itself before it reaches the editor, so its text and its ranges always agree. Such a transaction carries the `externalChange` annotation, so an extension of your own can tell it from typing.
+
+`images` hands the editor the files of a draft and the ranges where its text names a picture, and `onImagesChange(images, change)` reports them as they change, with what the step took out. The editor is where both live: hand back the lists it reported, and keep each list's reference while it did not change. A new list of ranges is a draft set from outside, which starts a new undo history. Without `images` the editor holds no file, as in `PromptEditor`.
+
+`draftId` says which draft the editor holds. Give it a new value when the box gets another draft rather than the same one changed, such as after a send: the places held for files that are still being read go with the old draft, so none of them lands in the new one.
 
 `composerEditorExtensions` builds the composer's extensions for an input of your own. `PlainTextarea` is the textarea for a written answer unless the host's `dictation` hands another.

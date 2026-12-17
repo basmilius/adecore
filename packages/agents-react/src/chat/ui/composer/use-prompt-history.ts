@@ -1,5 +1,13 @@
-import { useState } from 'react';
+import type { ChatAttachment, ChatAttachmentKind, ChatAttachmentUpload } from '@adecore/agent-contracts';
+import { useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { useChatHost } from '../../../host/host';
+import { useChatScope } from '../../../scope';
 import { useChatRow } from '../../../state/chats';
+import { readStoredAttachments } from '../../attachments';
+import { takeBackIntoDraft, type ChatDraft } from '../../drafts';
+import { fromWire, readableLabels } from '../../image-refs';
+import type { ComposerDraft } from './use-composer-draft';
 
 // How many sent prompts the arrow keys walk back through, per chat.
 const PROMPT_HISTORY = 50;
@@ -11,41 +19,137 @@ export interface PromptHistory {
     recall(direction: -1 | 1): boolean;
     /* Leaves a recalled prompt in the box as a draft of its own. */
     forget(): void;
-    /* Leaves the walk and empties the box; false when no prompt was recalled. */
+    /* Leaves the walk and puts back what the box held before it; false when no prompt was recalled. */
     leave(): boolean;
     /* Forgets the walk once the text no longer is the recalled prompt. */
     edited(text: string): void;
 }
 
-/* The prompts sent in this chat, for the arrow keys to put back in an empty box. */
-export function usePromptHistory(chatId: string, setText: (next: string, mentions?: string[], skills?: string[]) => void): PromptHistory {
+interface SentPrompt {
+    id: string;
+    text: string;
+    mentions: string[];
+    attachments: readonly ChatAttachment[];
+}
+
+interface Walk {
+    index: number;
+    /* The text the box holds for the recalled prompt; any other text is an edit. */
+    text: string;
+    /* What the box held when the walk began, which it holds again once the walk is left. */
+    before: ChatDraft;
+}
+
+/*
+ * A sent prompt as the box takes it, beside what it held before the walk. With its files read back, its
+ * labels are pills on them again; without, or when they would not fit, its labels read as words.
+ */
+export function recalledDraft(
+    before: ChatDraft,
+    prompt: SentPrompt,
+    uploads: ChatAttachmentUpload[] | null,
+    wordOf: (kind: ChatAttachmentKind, n: number) => string
+): ChatDraft {
+    const taken = { mentions: prompt.mentions, skills: [], chats: [], references: [] };
+
+    if (uploads !== null) {
+        const named = takeBackIntoDraft(before, { ...taken, ...fromWire(prompt.text, uploads), attachments: uploads });
+
+        if (named.rejected.length === 0) {
+            return named.draft;
+        }
+    }
+
+    return takeBackIntoDraft(before, { ...taken, text: readableLabels(prompt.text, prompt.attachments, wordOf), attachments: [] }).draft;
+}
+
+/* The prompts sent in this chat, for the arrow keys to put back in an empty box with the files they were sent with. */
+export function usePromptHistory(chatId: string, box: Pick<ComposerDraft, 'draft' | 'setDraft'>): PromptHistory {
+    const { t } = useTranslation('agent-chat');
+    const host = useChatHost();
+    const scope = useChatScope();
     const order = useChatRow(chatId, (row) => row?.order);
     const items = useChatRow(chatId, (row) => row?.structure);
-    const [index, setIndex] = useState<number | null>(null);
+    const [walk, setWalk] = useState<Walk | null>(null);
+    // Counted up by every step and every end of a walk, so files read back late land only on the step that asked for them.
+    const steps = useRef(0);
+    // The files read back during this walk, by message, so a step back and forth reads them once.
+    const read = useRef(new Map<string, ChatAttachmentUpload[]>());
 
-    const prompts: Array<{ text: string; mentions: string[] }> = [];
+    const prompts: SentPrompt[] = [];
 
     for (const id of order ?? []) {
         const item = items?.[id];
 
         if (item?.kind === 'user') {
-            prompts.push({ text: item.text, mentions: item.mentions ?? [] });
+            prompts.push({ id, text: item.text, mentions: item.mentions ?? [], attachments: item.attachments ?? [] });
         }
     }
 
     // Walking back further than this is faster with the timeline than with the arrow key.
     const history = prompts.slice(-PROMPT_HISTORY);
 
+    const wordOf = (kind: ChatAttachmentKind, n: number): string => t(kind === 'image' ? 'attachments.image.label' : 'attachments.file.label', { n });
+
+    const end = (): void => {
+        steps.current += 1;
+        read.current.clear();
+        setWalk(null);
+    };
+
+    const show = (index: number): void => {
+        const prompt = history[index]!;
+        const before = walk?.before ?? box.draft;
+        const step = steps.current + 1;
+        steps.current = step;
+
+        const put = (uploads: ChatAttachmentUpload[] | null): void => {
+            const draft = recalledDraft(before, prompt, uploads, wordOf);
+
+            setWalk({ index, text: draft.text, before });
+            box.setDraft(draft);
+        };
+
+        const known = read.current.get(prompt.id);
+
+        put(known ?? null);
+
+        if (known !== undefined || prompt.attachments.length === 0) {
+            return;
+        }
+
+        // The words stay when the files cannot be read back, such as once the host let go of them.
+        void readStoredAttachments((attachment) => host.attachments.read(scope.id, chatId, attachment.id), prompt.attachments).then(
+            (uploads) => {
+                if (steps.current === step) {
+                    read.current.set(prompt.id, uploads);
+                    put(uploads);
+                }
+            },
+            () => undefined
+        );
+    };
+
+    const leave = (): boolean => {
+        if (walk === null) {
+            return false;
+        }
+
+        end();
+        box.setDraft(walk.before);
+
+        return true;
+    };
+
     const recall = (direction: -1 | 1): boolean => {
         if (history.length === 0) {
             return false;
         }
 
-        const next = index === null ? (direction === -1 ? history.length - 1 : null) : index + direction;
+        const next = walk === null ? (direction === -1 ? history.length - 1 : null) : walk.index + direction;
 
         if (next === null || next >= history.length) {
-            setIndex(null);
-            setText('', [], []);
+            leave();
 
             return true;
         }
@@ -54,31 +158,19 @@ export function usePromptHistory(chatId: string, setText: (next: string, mention
             return true;
         }
 
-        setIndex(next);
-        setText(history[next]!.text, history[next]!.mentions);
-
-        return true;
-    };
-
-    const leave = (): boolean => {
-        if (index === null) {
-            return false;
-        }
-
-        setIndex(null);
-        setText('', [], []);
+        show(next);
 
         return true;
     };
 
     return {
-        recalled: (text) => index !== null && text === history[index]?.text,
+        recalled: (text) => walk !== null && text === walk.text,
         recall,
-        forget: () => setIndex(null),
+        forget: end,
         leave,
         edited: (text) => {
-            if (index !== null && text !== history[index]?.text) {
-                setIndex(null);
+            if (walk !== null && text !== walk.text) {
+                end();
             }
         }
     };
