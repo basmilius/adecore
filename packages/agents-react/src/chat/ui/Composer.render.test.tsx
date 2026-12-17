@@ -29,7 +29,7 @@ import { useUsageStore } from '../../state/usage';
 import { ChatTransportError } from '../../transport';
 import { stepEffortFromComposer } from '../composer-effort';
 import type { ChatSendAnswer } from '../composer-send';
-import { EMPTY_DRAFT, offerDraft, readDraft, writeDraft } from '../drafts';
+import { DRAFT_WRITE_DELAY_MS, EMPTY_DRAFT, offerDraft, readDraft, writeDraft } from '../drafts';
 import { readChatPreferences, rememberChatPreferences } from '../preferences';
 import { closeQueuedEdit } from '../queued-edit';
 import { forgetReturnedMessages } from '../returned-messages';
@@ -924,6 +924,71 @@ describe('a question card', () => {
 
         expect(composer.text()).toBe('Draft words');
         expect(readDraft(CHAT).text).toBe('Draft words');
+    });
+});
+
+describe('a draft on its way to storage', () => {
+    /* Browser storage and a clock that stands still, for the length of a test; what is stored is read raw, since `readDraft` would flush. */
+    const withStoredDrafts = (): (() => Record<string, { text: string }>) => {
+        const items = new Map<string, string>();
+        const own = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+
+        Object.defineProperty(globalThis, 'localStorage', {
+            configurable: true,
+            value: { getItem: (key: string) => items.get(key) ?? null, setItem: (key: string, value: string) => void items.set(key, value) }
+        });
+
+        jest.useFakeTimers();
+
+        cleanups.push(() => {
+            jest.useRealTimers();
+
+            if (own === undefined) {
+                Reflect.deleteProperty(globalThis, 'localStorage');
+            } else {
+                Object.defineProperty(globalThis, 'localStorage', own);
+            }
+        });
+
+        return () => JSON.parse([...items.values()].find((value) => value.includes('"text"')) ?? '{}');
+    };
+
+    test('waits while typing and is written once the delay has passed', async () => {
+        const stored = withStoredDrafts();
+        const composer = await mount();
+        await composer.type('Half');
+
+        expect(stored()).toEqual({});
+
+        await act(async () => {
+            jest.advanceTimersByTime(DRAFT_WRITE_DELAY_MS);
+        });
+
+        expect(stored()[CHAT]?.text).toBe('Half');
+    });
+
+    test('is written when the composer leaves, however recent the last key', async () => {
+        const stored = withStoredDrafts();
+        const composer = await mount();
+        await composer.type('Half a thought');
+
+        expect(stored()).toEqual({});
+
+        await composer.remount();
+
+        expect(stored()[CHAT]?.text).toBe('Half a thought');
+    });
+
+    test('is written when the box is drawn for another chat', async () => {
+        const stored = withStoredDrafts();
+        const composer = await mount();
+        await composer.type('For the first chat');
+
+        expect(stored()).toEqual({});
+
+        await composer.switchChat('other');
+
+        expect(stored()[CHAT]?.text).toBe('For the first chat');
     });
 });
 

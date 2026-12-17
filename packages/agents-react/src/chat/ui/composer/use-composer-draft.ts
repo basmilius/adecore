@@ -4,11 +4,13 @@ import { useChatScope } from '../../../scope';
 import {
     draftWithLineFeeds,
     EMPTY_DRAFT,
+    flushDrafts,
     giveBackUnsent,
     joinDraftText,
     readDraft,
     takeDraftOffers,
     writeDraft,
+    writeDraftSoon,
     type ChatDraft,
     type ReservedRoom
 } from '../../drafts';
@@ -221,12 +223,32 @@ export function useComposerDraft(chatId: string, inputRef: RefObject<ComposerInp
     useEffect(() => {
         latest.current = draft;
         // A queued message open in the box is no draft of the chat: storage keeps the one that waits under it.
-        writeDraft(chatId, editing === null ? draft : editing.before);
+        writeDraftSoon(chatId, editing === null ? draft : editing.before);
 
         if (editing !== null) {
             noteQueuedEdit(key, editing.messageId, draft);
         }
     }, [chatId, key, draft, editing]);
+
+    // A draft that waits for storage is written when the chat changes, the composer unmounts or the page hides.
+    useEffect(() => {
+        const flushHidden = (): void => {
+            if (document.visibilityState === 'hidden') {
+                flushDrafts();
+            }
+        };
+
+        window.addEventListener('pagehide', flushDrafts);
+        window.addEventListener('beforeunload', flushDrafts);
+        document.addEventListener('visibilitychange', flushHidden);
+
+        return () => {
+            window.removeEventListener('pagehide', flushDrafts);
+            window.removeEventListener('beforeunload', flushDrafts);
+            document.removeEventListener('visibilitychange', flushHidden);
+            flushDrafts();
+        };
+    }, [chatId]);
 
     // What this composer did with a message that came back, said to the chat in the same step that draws it: from here
     // on the message is in the draft, or waits beside the box with the files that stand in its way.
