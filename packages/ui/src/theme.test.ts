@@ -21,6 +21,11 @@ describe('a theme scope inside another', () => {
         expect(derived.length).toBeGreaterThan(0);
         expect(derived.filter((token) => !dark.includes(`${token}:`))).toEqual([]);
     });
+
+    test('draws its text in its own side, since a color inherits as the value the window resolved', () => {
+        // In the base layer, so a text utility on the scope's element still wins.
+        expect(THEME).toMatch(/@layer base \{[^@]*\n {4}\[data-theme\] \{\n {8}color: var\(--text\);\n {4}\}/);
+    });
 });
 
 describe('the accent as text and as a focus ring', () => {

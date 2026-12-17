@@ -10,10 +10,10 @@ import { ThemeScope, useThemeScope } from '@adecore/ui';
 
 `ThemeScope` writes `data-theme` on its element, so the tokens and the `dark:` variant inside follow it (see [Theme](/ui/guide/theme)). It also tells the side through React context, for what draws in script and cannot read CSS: highlighted code, a diff or a diagram in a chat takes the side of the nearest scope over the one its host gives.
 
-The element brings no ground of its own. Give it `bg-surface text-text` or the ground it stands for, so the side shows behind its content.
+Text inside takes the side's `--text` by itself, from a rule in the theme's base layer, so a text color on the element or inside it still wins. The element brings no ground of its own, though. Give it `bg-surface` or the ground it stands for, so the side shows behind its content.
 
 ```tsx
-<ThemeScope theme="dark" className="bg-surface p-4 text-text">
+<ThemeScope theme="dark" className="bg-surface p-4">
     <Document />
 </ThemeScope>
 ```
