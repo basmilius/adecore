@@ -309,9 +309,9 @@ function escapedLabels(text: string, ours: readonly number[], counts: { images: 
 
 /*
  * The one way in, for a message that comes with its own files: one taken back from the queue, opened
- * to edit, or refused by the host. Every label drawn as a pill (`labelPills`) becomes a range on
- * the upload it counts to. Text from anywhere else (an offer, the stash, the prompt history) never
- * goes through here, so a label in it stays text beside whatever the draft already holds. The text
+ * to edit, refused by the host, or a sent one the arrow keys recall. Every label drawn as a pill
+ * (`labelPills`) becomes a range on the upload it counts to. Text from anywhere else (an offer, the
+ * stash) never goes through here, so a label in it stays text beside whatever the draft already holds. The text
  * comes out with line feeds alone, as the editor holds it, so every range stands where it draws.
  */
 export function fromWire(wire: string, attachments: readonly ChatAttachmentUpload[]): { text: string; imageRefs: ImageRef[] } {
@@ -333,6 +333,24 @@ export function fromWire(wire: string, attachments: readonly ChatAttachmentUploa
     }
 
     return { text: out + text.slice(cursor), imageRefs };
+}
+
+/*
+ * A sent text without its files at hand, with every label drawn as a pill (`labelPills`) read as the
+ * words its pill shows, so the sentence stays whole and nobody reads a bracket. A label that stays text
+ * keeps the characters it was sent with.
+ */
+export function readableLabels(wire: string, attachments: readonly { mime: string }[], wordOf: (kind: ChatAttachmentKind, n: number) => string): string {
+    const counts = { images: numberedImages(attachments).length, files: numberedFiles(attachments).length };
+    let out = '';
+    let cursor = 0;
+
+    for (const range of labelPills(wire, counts)) {
+        out += wire.slice(cursor, range.from) + wordOf(range.kind, range.n);
+        cursor = range.to;
+    }
+
+    return out + wire.slice(cursor);
 }
 
 /*

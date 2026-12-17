@@ -2631,6 +2631,80 @@ describe('pictures named in the text', () => {
             expect(pillsOf(composer.view().state)).toEqual([]);
         });
 
+        describe('a recalled prompt that was sent with files', () => {
+            const items = [
+                {
+                    id: 'one',
+                    kind: 'user',
+                    turnId: 'turn-1',
+                    createdAt: 1,
+                    text: 'What is in [Image #1] and [File #1]?',
+                    attachments: [
+                        { id: 'att-1', name: 'shot.png', mime: 'image/png', size: 5, path: '/tmp/shot.png' },
+                        { id: 'att-2', name: 'notes.txt', mime: 'text/plain', size: 4, path: '/tmp/notes.txt' }
+                    ]
+                }
+            ] as ChatThreadItem[];
+
+            test('comes back with its files as pills, and goes out as it went the first time', async () => {
+                const asked: string[] = [];
+
+                const attachments = {
+                    useUrl: () => null,
+                    read: async (_scope: string, _chat: string, id: string) => {
+                        asked.push(id);
+
+                        return new Blob(['bytes']);
+                    }
+                } as unknown as ChatHost['attachments'];
+
+                const composer = await mount({ items, host: { attachments } });
+                await composer.press('ArrowUp');
+                await settle();
+
+                expect(read(composer)).toBe('What is in {shot.png 1} and {notes.txt 1}?');
+                expect(files(composer)).toEqual(['shot.png', 'notes.txt']);
+                expect(asked).toEqual(['att-1', 'att-2']);
+
+                await composer.press('Enter');
+                expect(composer.sent[0]!.text).toBe('What is in [Image #1] and [File #1]?');
+                expect(composer.sent[0]!.extras.attachments?.map((file) => file.name)).toEqual(['shot.png', 'notes.txt']);
+            });
+
+            test('reads its labels as words when its files cannot be read back, and Escape puts the box back', async () => {
+                const attachments = { useUrl: () => null, read: async () => Promise.reject(new Error('gone')) } as unknown as ChatHost['attachments'];
+                const composer = await mount({ items, host: { attachments } });
+                await composer.press('ArrowUp');
+                await settle();
+
+                expect(read(composer)).toBe('What is in Image 1 and File 1?');
+                expect(files(composer)).toEqual([]);
+
+                await composer.press('Escape');
+                expect(composer.text()).toBe('');
+            });
+
+            test('leaves the box alone when its files come back after a person typed on', async () => {
+                let release = (): void => undefined;
+
+                const attachments = {
+                    useUrl: () => null,
+                    read: () => new Promise<Blob>((resolve) => (release = () => resolve(new Blob(['bytes']))))
+                } as unknown as ChatHost['attachments'];
+
+                const composer = await mount({ items, host: { attachments } });
+                await composer.press('ArrowUp');
+                expect(read(composer)).toBe('What is in Image 1 and File 1?');
+
+                await composer.type(' Again');
+                release();
+                await settle();
+
+                expect(read(composer)).toBe('What is in Image 1 and File 1? Again');
+                expect(files(composer)).toEqual([]);
+            });
+        });
+
         test('a pick from a menu changes the text around a pill and leaves the pill', async () => {
             const searchFiles = async (): Promise<string[]> => ['src/app.ts'];
             const composer = await mount({ host: { searchFiles } });

@@ -129,7 +129,7 @@ function ChatComposer({
     const box = useComposerDraft(chatId, inputRef);
     const { draft } = box;
     const notice = useNotice();
-    const history = usePromptHistory(chatId, box.setText);
+    const history = usePromptHistory(chatId, box);
     const menus = useComposerMenus({ chatId, info, capabilities, providerName: provider?.name, draft: box, inputRef });
 
     const files = useDraftFiles({
