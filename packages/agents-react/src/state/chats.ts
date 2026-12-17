@@ -57,6 +57,12 @@ interface ChatsStore {
     byKey: ChatsById;
     /* Replaced only when a chat's info is, never for a streamed word, so what reads the status alone is not redrawn by one. */
     statusByKey: ChatStatuses;
+    /*
+     * `statusByKey`, except that an info differing only in its `usage` leaves the row as it was. The usage
+     * changes after nearly every message, so a reader of what a chat is doing reads this and a new count
+     * does not redraw it. A row's `usage` here may be behind.
+     */
+    activityByKey: ChatStatuses;
     reset(key: string, info: ChatThreadInfo, items: ChatThreadItem[], page?: ChatPage): void;
     prepend(key: string, cursor: string, page: Tolerant<ChatHistoryResult>): void;
     apply(key: string, event: ChatThreadEvent): void;
@@ -248,8 +254,24 @@ function sameInfo(left: ChatThreadInfo, right: ChatThreadInfo): boolean {
     return JSON.stringify(left) === JSON.stringify(right);
 }
 
-function withStatus(statuses: ChatStatuses, key: string, info: ChatThreadInfo): ChatStatuses {
-    return statuses[key]?.info === info ? statuses : { ...statuses, [key]: { info } };
+function sameApartFromUsage(left: ChatThreadInfo, right: ChatThreadInfo): boolean {
+    const { usage: _left, ...leftRest } = left;
+    const { usage: _right, ...rightRest } = right;
+
+    return JSON.stringify(leftRest) === JSON.stringify(rightRest);
+}
+
+type StatusMaps = Pick<ChatsStore, 'statusByKey' | 'activityByKey'>;
+
+function withStatus(store: StatusMaps, key: string, info: ChatThreadInfo): StatusMaps {
+    if (store.statusByKey[key]?.info === info) {
+        return { statusByKey: store.statusByKey, activityByKey: store.activityByKey };
+    }
+
+    const held = store.activityByKey[key];
+    const activityByKey = held !== undefined && sameApartFromUsage(held.info, info) ? store.activityByKey : { ...store.activityByKey, [key]: { info } };
+
+    return { statusByKey: { ...store.statusByKey, [key]: { info } }, activityByKey };
 }
 
 function without<T>(rows: Record<string, T>, matches: (key: string) => boolean): Record<string, T> {
@@ -364,6 +386,7 @@ function withFields(store: ChatsStore, key: string, fields: Pick<ChatState, 'boo
 export const useChats = create<ChatsStore>((set) => ({
     byKey: {},
     statusByKey: {},
+    activityByKey: {},
     reset(key, info, items, page) {
         set((s) => {
             // The bookmarks, the visuals and the suggestion are not part of the thread; they come in on their own and outlive a reset of it.
@@ -376,10 +399,7 @@ export const useChats = create<ChatsStore>((set) => ({
                 ...(suggestion === undefined ? {} : { suggestion })
             };
 
-            return {
-                byKey: { ...s.byKey, [key]: next },
-                statusByKey: withStatus(s.statusByKey, key, info)
-            };
+            return { byKey: { ...s.byKey, [key]: next }, ...withStatus(s, key, info) };
         });
     },
     prepend(key, cursor, page) {
@@ -405,7 +425,7 @@ export const useChats = create<ChatsStore>((set) => ({
 
             const next = applyEvent(current, event);
 
-            return next === current ? s : { byKey: { ...s.byKey, [key]: next }, statusByKey: withStatus(s.statusByKey, key, next.info) };
+            return next === current ? s : { byKey: { ...s.byKey, [key]: next }, ...withStatus(s, key, next.info) };
         });
     },
     replay(key, events) {
@@ -418,7 +438,7 @@ export const useChats = create<ChatsStore>((set) => ({
 
             const next = replayEvents(current, events);
 
-            return next === current ? store : { byKey: { ...store.byKey, [key]: next }, statusByKey: withStatus(store.statusByKey, key, next.info) };
+            return next === current ? store : { byKey: { ...store.byKey, [key]: next }, ...withStatus(store, key, next.info) };
         });
     },
     /*
@@ -430,7 +450,7 @@ export const useChats = create<ChatsStore>((set) => ({
             const current = s.byKey[key];
 
             if (!current) {
-                return { byKey: { ...s.byKey, [key]: { ...stateOf(info, []), historyPending: true } }, statusByKey: withStatus(s.statusByKey, key, info) };
+                return { byKey: { ...s.byKey, [key]: { ...stateOf(info, []), historyPending: true } }, ...withStatus(s, key, info) };
             }
 
             // The commands come from the attach and its events; a status may come from a list that left them out.
@@ -441,7 +461,7 @@ export const useChats = create<ChatsStore>((set) => ({
                 return s;
             }
 
-            return { byKey: { ...s.byKey, [key]: { ...current, info: next } }, statusByKey: withStatus(s.statusByKey, key, next) };
+            return { byKey: { ...s.byKey, [key]: { ...current, info: next } }, ...withStatus(s, key, next) };
         });
     },
     bookmarks(key, bookmarks) {
@@ -463,12 +483,18 @@ export const useChats = create<ChatsStore>((set) => ({
             delete next[key];
             const statuses = { ...s.statusByKey };
             delete statuses[key];
+            const activities = { ...s.activityByKey };
+            delete activities[key];
 
-            return { byKey: next, statusByKey: statuses };
+            return { byKey: next, statusByKey: statuses, activityByKey: activities };
         });
     },
     forgetWhere(matches) {
-        set((s) => ({ byKey: without(s.byKey, matches), statusByKey: without(s.statusByKey, matches) }));
+        set((s) => ({
+            byKey: without(s.byKey, matches),
+            statusByKey: without(s.statusByKey, matches),
+            activityByKey: without(s.activityByKey, matches)
+        }));
     }
 }));
 
@@ -497,12 +523,12 @@ export function useChatRow<T>(chatId: string, select: (row: ChatState | undefine
 
 /*
  * Selectors run on every write to the store, a streamed word included, so they walk the chats again
- * only once `statusByKey`, which changes with an info alone, is a new object.
+ * only once `activityByKey`, which changes with an info alone and never with its usage, is a new object.
  */
 function joinedByStatus(
     owns: ((key: string) => boolean) | undefined,
     collect: (statuses: ChatStatuses, owned: (key: string) => boolean) => Iterable<string>
-): (state: { statusByKey: ChatStatuses }) => string {
+): (state: { activityByKey: ChatStatuses }) => string {
     if (owns === undefined) {
         return () => '';
     }
@@ -511,8 +537,8 @@ function joinedByStatus(
     let joined = '';
 
     return (state) => {
-        if (state.statusByKey !== statuses) {
-            statuses = state.statusByKey;
+        if (state.activityByKey !== statuses) {
+            statuses = state.activityByKey;
             joined = [...collect(statuses, owns)].sort().join('\n');
         }
 
