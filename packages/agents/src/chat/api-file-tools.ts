@@ -130,6 +130,9 @@ async function listFiles(cwd: string, path: string, signal?: AbortSignal): Promi
     const entries: Array<{ name: string; kind: 'directory' | 'file' }> = [];
     let truncated = false;
     let scanned = 0;
+    // A running byte count, so no entry is stringified twice: the empty reply, the entries so far and one comma between each.
+    const envelopeBytes = Buffer.byteLength(JSON.stringify({ path: checked.path, entries: [], truncated: false }));
+    let entryBytes = 0;
     for await (const entry of directory) {
         signal?.throwIfAborted();
         if (++scanned > 1000) {
@@ -140,14 +143,13 @@ async function listFiles(cwd: string, path: string, signal?: AbortSignal): Promi
             continue;
         }
         const next = { name: entry.name, kind: entry.isDirectory() ? ('directory' as const) : ('file' as const) };
-        if (
-            entries.length === 40 ||
-            Buffer.byteLength(JSON.stringify({ path: checked.path, entries: [...entries, next], truncated: false })) > MAX_OUTPUT_BYTES
-        ) {
+        const nextBytes = Buffer.byteLength(JSON.stringify(next));
+        if (entries.length === 40 || envelopeBytes + entryBytes + entries.length + nextBytes > MAX_OUTPUT_BYTES) {
             truncated = true;
             break;
         }
         entries.push(next);
+        entryBytes += nextBytes;
     }
     await verifyPath(checked.root, checked.target);
     signal?.throwIfAborted();
@@ -240,6 +242,7 @@ async function searchFiles(cwd: string, call: Extract<FileCall, { name: 'search_
     let bytes = 0;
     let truncated = false;
     let skipped = 0;
+    let matchBytes = 0;
     search: while (queue.length > 0) {
         signal?.throwIfAborted();
         const current = queue.shift()!;
@@ -291,15 +294,15 @@ async function searchFiles(cwd: string, call: Extract<FileCall, { name: 'search_
                     continue;
                 }
                 const next = { path, line: index + 1, text: line.slice(Math.max(0, found - 60), found + 180) };
-                if (
-                    matches.length >= 30 ||
-                    Buffer.byteLength(JSON.stringify({ matches: [...matches, next], truncated: false, scannedFiles: files, skippedFiles: skipped })) >
-                        MAX_OUTPUT_BYTES - 100
-                ) {
+                // The counters change length as they grow, so the envelope is measured again for each match.
+                const envelopeBytes = Buffer.byteLength(JSON.stringify({ matches: [], truncated: false, scannedFiles: files, skippedFiles: skipped }));
+                const nextBytes = Buffer.byteLength(JSON.stringify(next));
+                if (matches.length >= 30 || envelopeBytes + matchBytes + matches.length + nextBytes > MAX_OUTPUT_BYTES - 100) {
                     truncated = true;
                     break search;
                 }
                 matches.push(next);
+                matchBytes += nextBytes;
             }
         }
         await verifyPath(checked.root, checked.target);
