@@ -762,8 +762,8 @@ interface ToolState {
     // The files of a diff that came as a patch, which has no old and new text to draw an edit from.
     patches: ChatFileChange[];
     text: string[];
-    // What the thread last heard, so an update that changes nothing about the row sends nothing. Kept as the row
-    // rather than its JSON, since encoding a diff of a megabyte took over a millisecond on every status update.
+    // What the thread last heard, so an update that changes nothing about the row sends nothing. Kept as the row,
+    // not its JSON: encoding a diff of a megabyte took over a millisecond on every status update.
     shown: ReturnType<typeof toolRow> | null;
     settled: boolean;
     // A person turned the call down, so whatever diff it carries was never written.
@@ -1744,7 +1744,7 @@ export class AcpProtocol {
         return events;
     }
 
-    /* A turn that ended without a `stopReason`: the request failed, on a limit its error names, or was cancelled before the agent said so. */
+    /* A turn that ended without a `stopReason`: the request failed, on a limit its error names, or was canceled before the agent said so. */
     abort(promptId: string | undefined, error: string | null, limit: ChatTurnLimit | null = null): BackendEvent[] {
         this.refusalLine = false;
         this.asyncCall = null;

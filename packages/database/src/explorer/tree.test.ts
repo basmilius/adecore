@@ -31,53 +31,65 @@ import {
     type TreeRow
 } from './tree.ts';
 
-const connection = (id: string, engine: 'sqlite' | 'mysql' = 'mysql'): Connection => ({
-    id,
-    name: id,
-    config: engine === 'sqlite' ? { engine, path: '/db' } : { engine, host: 'h', user: 'u' }
-});
+function connection(id: string, engine: 'sqlite' | 'mysql' = 'mysql'): Connection {
+    return {
+        id,
+        name: id,
+        config: engine === 'sqlite' ? { engine, path: '/db' } : { engine, host: 'h', user: 'u' }
+    };
+}
 
-const schema = (name: string, system = false): SchemaInfo => ({ name, system });
+function schema(name: string, system = false): SchemaInfo {
+    return { name, system };
+}
 
-const table = (name: string, kind: 'table' | 'view' = 'table'): TableInfo => ({ name, kind, rowEstimate: null, comment: null });
+function table(name: string, kind: 'table' | 'view' = 'table'): TableInfo {
+    return { name, kind, rowEstimate: null, comment: null };
+}
 
-const column = (name: string, type = 'int'): ColumnInfo => ({
-    name,
-    type,
-    kind: 'integer',
-    nullable: false,
-    defaultValue: null,
-    autoIncrement: false,
-    generated: false,
-    comment: null
-});
+function column(name: string, type = 'int'): ColumnInfo {
+    return {
+        name,
+        type,
+        kind: 'integer',
+        nullable: false,
+        defaultValue: null,
+        autoIncrement: false,
+        generated: false,
+        comment: null
+    };
+}
 
-const structure = (name: string, columns: ColumnInfo[], primaryKey: string[] = [], foreignKeyColumns: string[] = []): TableStructure => ({
-    schema: 'shop',
-    name,
-    kind: 'table',
-    columns,
-    primaryKey,
-    rowKey: primaryKey.length > 0 ? primaryKey : null,
-    indexes: [],
-    foreignKeys:
-        foreignKeyColumns.length === 0
-            ? []
-            : [
-                  {
-                      name: null,
-                      columns: foreignKeyColumns,
-                      referencedSchema: 'shop',
-                      referencedTable: 'users',
-                      referencedColumns: ['id'],
-                      onUpdate: null,
-                      onDelete: null
-                  }
-              ],
-    ddl: null
-});
+function structure(name: string, columns: ColumnInfo[], primaryKey: string[] = [], foreignKeyColumns: string[] = []): TableStructure {
+    return {
+        schema: 'shop',
+        name,
+        kind: 'table',
+        columns,
+        primaryKey,
+        rowKey: primaryKey.length > 0 ? primaryKey : null,
+        indexes: [],
+        foreignKeys:
+            foreignKeyColumns.length === 0
+                ? []
+                : [
+                      {
+                          name: null,
+                          columns: foreignKeyColumns,
+                          referencedSchema: 'shop',
+                          referencedTable: 'users',
+                          referencedColumns: ['id'],
+                          onUpdate: null,
+                          onDelete: null
+                      }
+                  ],
+        ddl: null
+    };
+}
 
-const ready = <T>(value: T): Load<T> => ({ status: 'ready', value });
+function ready<T>(value: T): Load<T> {
+    return { status: 'ready', value };
+}
 
 interface World {
     connections: Connection[];
@@ -92,20 +104,22 @@ interface World {
     folders?: Record<string, readonly ExplorerFolder[]>;
 }
 
-const inputOf = (world: World): TreeInput => ({
-    connections: world.connections,
-    expanded: new Set(world.expanded ?? []),
-    collapsed: new Set(world.collapsed ?? []),
-    filter: world.filter ?? '',
-    showSystemSchemas: world.showSystemSchemas ?? false,
-    schemas: (id) => world.schemas?.[id] ?? IDLE,
-    tables: (id, name) => world.tables?.[`${id}/${name}`] ?? IDLE,
-    structures: (id, name, table) => world.structures?.[`${id}/${name}/${table}`] ?? IDLE,
-    versions: (id) => world.versions?.[id] ?? null,
-    folders: (id) => world.folders?.[id] ?? []
-});
+function inputOf(world: World): TreeInput {
+    return {
+        connections: world.connections,
+        expanded: new Set(world.expanded ?? []),
+        collapsed: new Set(world.collapsed ?? []),
+        filter: world.filter ?? '',
+        showSystemSchemas: world.showSystemSchemas ?? false,
+        schemas: (id) => world.schemas?.[id] ?? IDLE,
+        tables: (id, name) => world.tables?.[`${id}/${name}`] ?? IDLE,
+        structures: (id, name, table) => world.structures?.[`${id}/${name}/${table}`] ?? IDLE,
+        versions: (id) => world.versions?.[id] ?? null,
+        folders: (id) => world.folders?.[id] ?? []
+    };
+}
 
-const nameOf = (row: TreeRow): string => {
+function nameOf(row: TreeRow): string {
     switch (row.kind) {
         case 'connection':
             return row.connection.id;
@@ -128,14 +142,15 @@ const nameOf = (row: TreeRow): string => {
         default:
             return row.kind;
     }
-};
+}
 
-const labels = (rows: readonly TreeRow[]): string[] =>
-    rows.map((row) => {
+function labels(rows: readonly TreeRow[]): string[] {
+    return rows.map((row) => {
         const name = nameOf(row);
 
         return `${row.level}:${name}`;
     });
+}
 
 const app = connection('app');
 

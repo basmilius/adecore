@@ -52,7 +52,7 @@ export interface TaskWiringDeps {
     tasks: TaskStore;
     chats: TaskChats;
     outbox: TaskOutbox;
-    /* Whether a project still places the node; a child that went is cancelled by `prune`, never failed. */
+    /* Whether a project still places the node; a child that went is canceled by `prune`, never failed. */
     placed(nodeId: string): boolean;
     /* What a person calls a node, for the notes a task leaves. */
     titleFor(nodeId: string): string | null;
@@ -128,7 +128,7 @@ export function wireTasks(deps: TaskWiringDeps): TaskWiring {
     deps.tasks.onChange((task: Task) => {
         deps.changed?.(task);
 
-        // A cancelled task owes no wake of its own, but it may be the last of a team whose held results now go out.
+        // A canceled task owes no wake of its own, but it may be the last of a team whose held results now go out.
         if (task.status === 'cancelled' && task.batchId !== undefined) {
             outbox.wake(task.parentId);
         }

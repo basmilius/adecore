@@ -97,7 +97,7 @@ interface HarnessOptions extends Partial<DatabaseHostOptions> {
     readonly autoReady?: boolean;
 }
 
-const harness = (options: HarnessOptions = {}) => {
+function harness(options: HarnessOptions = {}) {
     const helpers: ScriptedHelper[] = [];
     const { hold = [], autoReady = true, ...hostOptions } = options;
 
@@ -116,17 +116,27 @@ const harness = (options: HarnessOptions = {}) => {
     });
 
     return { host, helpers };
-};
+}
 
-const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+function tick(): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, 0));
+}
 
-const open = (id: string) => ({ id, method: 'open', params: { connection: SQLITE } });
+function open(id: string) {
+    return { id, method: 'open', params: { connection: SQLITE } };
+}
 
-const rows = (id: string, session: string) => ({ id, method: 'rows', params: { session, schema: 'main', table: 't', offset: 0, limit: 10 } });
+function rows(id: string, session: string) {
+    return { id, method: 'rows', params: { session, schema: 'main', table: 't', offset: 0, limit: 10 } };
+}
 
-const sessionOf = (response: DatabaseResponse): string => (response.ok ? (response.result as { session: string }).session : '');
+function sessionOf(response: DatabaseResponse): string {
+    return response.ok ? (response.result as { session: string }).session : '';
+}
 
-const errorCode = (response: DatabaseResponse): string | undefined => (response.ok ? undefined : response.error.code);
+function errorCode(response: DatabaseResponse): string | undefined {
+    return response.ok ? undefined : response.error.code;
+}
 
 describe('starting the helper', () => {
     test('starts nothing until a request needs it', async () => {
@@ -412,7 +422,7 @@ describe('authorize', () => {
     });
 });
 
-const file = (method: 'export' | 'import' | 'sample', session: string, path = '/tmp/a.csv') => {
+function file(method: 'export' | 'import' | 'sample', session: string, path = '/tmp/a.csv') {
     const params = {
         export: { session, source: { kind: 'query', sql: 'SELECT 1' }, format: 'csv', path },
         import: { session, schema: 'main', table: 't', path, format: 'csv', header: true, columns: ['a'] },
@@ -420,7 +430,7 @@ const file = (method: 'export' | 'import' | 'sample', session: string, path = '/
     };
 
     return { id: `f-${method}`, method, params: params[method] };
-};
+}
 
 describe('the new session methods', () => {
     const page = (session: string) => ({ id: 'p1', method: 'page', params: { session, sql: 'SELECT 1', offset: 0, limit: 1 } });

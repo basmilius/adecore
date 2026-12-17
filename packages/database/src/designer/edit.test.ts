@@ -46,9 +46,13 @@ const structure: TableStructure = {
 
 const base = draftOf(structure);
 
-const keyOf = (draft: TableDraft, name: string): string => draft.columns.find((column) => column.name === name)!.key;
+function keyOf(draft: TableDraft, name: string): string {
+    return draft.columns.find((column) => column.name === name)!.key;
+}
 
-const names = (draft: TableDraft): string[] => draft.columns.map((column) => column.name);
+function names(draft: TableDraft): string[] {
+    return draft.columns.map((column) => column.name);
+}
 
 describe('editing columns', () => {
     test('adds a column of the given type at the end', () => {

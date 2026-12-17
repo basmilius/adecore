@@ -25,7 +25,9 @@ const SCORES: Score[] = [
     { key: 'b-mid', model: 'Beta', effort: 'mid', score: 38 }
 ];
 
-const wrap = (node: ReactNode): ReactNode => <UIProvider i18n={i18n}>{node}</UIProvider>;
+function wrap(node: ReactNode): ReactNode {
+    return <UIProvider i18n={i18n}>{node}</UIProvider>;
+}
 
 describe('a mounted chart', () => {
     let container: HTMLDivElement;

@@ -12,7 +12,9 @@ import { chatStorageKey, chatStorageLegacyKeys, createChatStore, onChatStorageCo
 import { DEFAULT_READING_WIDTH, isChatReadingWidth, type ChatReadingWidth } from './reading-width';
 import { DEFAULT_SEND_KEY, isChatSendKey, type ChatSendKey } from './send-key';
 
-const storageKey = (): string => chatStorageKey('preferences');
+function storageKey(): string {
+    return chatStorageKey('preferences');
+}
 
 export interface ChatPreferences {
     /* One remembered model per CLI: a slug only means something inside its own catalog. */

@@ -11,7 +11,9 @@ const ERROR = 'text-xs text-status-error select-text';
 // Beside the control the label reads at the size of what is typed, on the middle of the control's first line however tall it grows.
 const LABEL_BESIDE = 'flex h-8 items-center self-start text-sm text-text-muted';
 
-const isShown = (line: ReactNode): boolean => line !== undefined && line !== null && line !== '';
+function isShown(line: ReactNode): boolean {
+    return line !== undefined && line !== null && line !== '';
+}
 
 export type FieldHintProps = useRender.ComponentProps<'p'>;
 

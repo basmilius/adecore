@@ -16,7 +16,9 @@ interface ConsoleHistory {
     clear(): void;
 }
 
-const load = (storage: DatabaseStorage | undefined, key: string): Loaded => ({ key, entries: parseHistory(storage?.get(key) ?? null), changed: false });
+function load(storage: DatabaseStorage | undefined, key: string): Loaded {
+    return { key, entries: parseHistory(storage?.get(key) ?? null), changed: false };
+}
 
 /* The runs of one connection, kept in the app's storage when it has one and for the life of the console when it has not. */
 export function useConsoleHistory(connectionId: string): ConsoleHistory {

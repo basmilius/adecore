@@ -10,7 +10,9 @@ import { placeholderOf, uploadKey, type ImageRef } from '../../image-refs';
 import { composerEditorExtensions } from './editor';
 import { externalChange, imagesOf, pillsOf, setImages } from './image-field';
 
-export const upload = (name: string, mime = 'image/png'): ChatAttachmentUpload => ({ name, mime, data: 'AAAA' });
+export function upload(name: string, mime = 'image/png'): ChatAttachmentUpload {
+    return { name, mime, data: 'AAAA' };
+}
 
 /* A draft written the way a person reads it: `{a}` is a pill of the upload under that letter. */
 export function parse(template: string, uploads: Record<string, ChatAttachmentUpload>): { text: string; refs: ImageRef[] } {

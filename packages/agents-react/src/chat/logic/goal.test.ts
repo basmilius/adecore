@@ -2,7 +2,9 @@ import { describe, expect, test } from 'bun:test';
 import type { ChatGoal } from '@adecore/agent-contracts';
 import { goalView } from './goal';
 
-const goal = (status: ChatGoal['status']): ChatGoal => ({ objective: 'ship it', status });
+function goal(status: ChatGoal['status']): ChatGoal {
+    return { objective: 'ship it', status };
+}
 
 describe('goalView', () => {
     test('no goal, no row', () => {

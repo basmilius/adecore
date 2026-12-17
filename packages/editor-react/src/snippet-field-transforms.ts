@@ -42,7 +42,7 @@ interface Entry {
     readonly current: () => boolean;
     readonly done: Promise<void>;
     readonly finish: () => void;
-    cancelled: boolean;
+    canceled: boolean;
 }
 
 /* Navigation frames can pop before a worker replies; their tracked targets live independently. */
@@ -82,12 +82,12 @@ export class SnippetFieldTransforms {
             finish = resolve;
         });
 
-        const entry: Entry = { targets, current, done, finish, cancelled: false };
+        const entry: Entry = { targets, current, done, finish, canceled: false };
         this.entries.add(entry);
         const { jobs, slotOf } = jobTable();
         const slots = targets.map((target) => slotOf({ ...target.transform, value: target.value }));
 
-        const valid = (): boolean => !entry.cancelled && entry.current() && targets.every((target) => this.editor.textInRange(target.range) === target.value);
+        const valid = (): boolean => !entry.canceled && entry.current() && targets.every((target) => this.editor.textInRange(target.range) === target.value);
 
         void this.lease
             .request(jobs, { kind: 'exit', current: valid })
@@ -131,7 +131,7 @@ export class SnippetFieldTransforms {
     }
 
     private cancel(entry: Entry): void {
-        entry.cancelled = true;
+        entry.canceled = true;
         this.entries.delete(entry);
         entry.finish();
     }
@@ -170,7 +170,7 @@ export class SnippetFieldTransforms {
 
                 target.range = detached === undefined ? { start, end } : detached({ ...target.range, order: target.order });
 
-                if (entry.cancelled) {
+                if (entry.canceled) {
                     break;
                 }
             }

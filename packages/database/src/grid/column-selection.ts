@@ -17,7 +17,7 @@ export const NO_COLUMN_SELECTION: ColumnSelection = { columns: new Set(), anchor
  * toggles it, and Shift picks every column drawn between the anchor and it (added to the others with Mod).
  * `order` is the columns as drawn, so a range follows what the person sees.
  */
-export const selectColumn = (current: ColumnSelection, order: readonly number[], index: number, click: ColumnClick): ColumnSelection => {
+export function selectColumn(current: ColumnSelection, order: readonly number[], index: number, click: ColumnClick): ColumnSelection {
     const at = order.indexOf(index);
 
     if (at < 0) {
@@ -45,6 +45,8 @@ export const selectColumn = (current: ColumnSelection, order: readonly number[],
     }
 
     return { columns: new Set([index]), anchor: index };
-};
+}
 
-export const shownSelection = (current: ColumnSelection, order: readonly number[]): number[] => order.filter((index) => current.columns.has(index));
+export function shownSelection(current: ColumnSelection, order: readonly number[]): number[] {
+    return order.filter((index) => current.columns.has(index));
+}

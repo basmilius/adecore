@@ -19,22 +19,22 @@ interface Wanted {
     readonly column: number;
 }
 
-const wholeSize = (cell: Shown): number => {
+function wholeSize(cell: Shown): number {
     if (cell === null || typeof cell !== 'object' || cell.kind === 'default') {
         return 0;
     }
 
     return cell.kind === 'longText' ? cell.length : cell.length * 2;
-};
+}
 
 /*
  * A block of cells with every preview replaced by the whole value `load` fetches for it, by its row and
  * column in the block. A cell `load` resolves `undefined` for, or rejects for, stays a preview.
  */
-export const loadWholeCells = async (
+export async function loadWholeCells(
     rows: readonly (readonly Shown[])[],
     load: ((row: number, column: number) => Promise<Value | undefined>) | undefined
-): Promise<WholeCells> => {
+): Promise<WholeCells> {
     const wanted: Wanted[] = [];
     let size = 0;
 
@@ -76,4 +76,4 @@ export const loadWholeCells = async (
     await Promise.all(Array.from({ length: Math.min(PARALLEL_LOADS, wanted.length) }, work));
 
     return { rows: filled, previews, tooLarge: false };
-};
+}

@@ -44,7 +44,10 @@ test('a card that stays up counts the references of its symbol unless the host t
 
 const fileUri = 'file:///work/src/a.ts';
 const SIGNATURE = '```typescript\nfunction salaryFit(): number\n```';
-const range = (line: number, start: number, end: number) => ({ start: { line, character: start }, end: { line, character: end } });
+
+function range(line: number, start: number, end: number) {
+    return { start: { line, character: start }, end: { line, character: end } };
+}
 
 const open: Array<{ dispose(): void }> = [];
 

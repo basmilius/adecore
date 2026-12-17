@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import { findDestructive, type DestructiveKind } from './destructive.ts';
 
-const kinds = (sql: string, engine: 'sqlite' | 'mysql' = 'mysql'): DestructiveKind[] => findDestructive(sql, engine).map(({ kind }) => kind);
+function kinds(sql: string, engine: 'sqlite' | 'mysql' = 'mysql'): DestructiveKind[] {
+    return findDestructive(sql, engine).map(({ kind }) => kind);
+}
 
 describe('findDestructive', () => {
     test('flags a drop and a truncate', () => {

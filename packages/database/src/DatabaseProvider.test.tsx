@@ -41,13 +41,13 @@ function Probe({ report }: { report(value: Seen): void }) {
     return null;
 }
 
-const report = (value: Seen): void => {
+function report(value: Seen): void {
     seen = value;
-};
+}
 
-const render = (node: ReactNode): void => {
+function render(node: ReactNode): void {
     renderToStaticMarkup(<UIProvider i18n={i18n}>{node}</UIProvider>);
-};
+}
 
 describe('DatabaseProvider', () => {
     test('hands the views what it was given', () => {

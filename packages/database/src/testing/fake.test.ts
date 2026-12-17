@@ -3,17 +3,19 @@ import { createDatabaseClient } from '../client/index.ts';
 import type { ColumnInfo, Value } from '../protocol/index.ts';
 import { fakeDatabaseTransport, type FakeDatabase } from './index.ts';
 
-const column = (name: string, kind: ColumnInfo['kind'], extra: Partial<ColumnInfo> = {}): ColumnInfo => ({
-    name,
-    type: kind.toUpperCase(),
-    kind,
-    nullable: false,
-    defaultValue: null,
-    autoIncrement: false,
-    generated: false,
-    comment: null,
-    ...extra
-});
+function column(name: string, kind: ColumnInfo['kind'], extra: Partial<ColumnInfo> = {}): ColumnInfo {
+    return {
+        name,
+        type: kind.toUpperCase(),
+        kind,
+        nullable: false,
+        defaultValue: null,
+        autoIncrement: false,
+        generated: false,
+        comment: null,
+        ...extra
+    };
+}
 
 const users = [
     column('id', 'integer', { autoIncrement: true }),
@@ -23,36 +25,40 @@ const users = [
     column('role', 'text', { defaultValue: "'member'" })
 ];
 
-const rows = (): Value[][] => [
-    [1, 'a@example.com', null, '2026-10-01 10:00:00', 'admin'],
-    [2, 'b'.repeat(40) + '@example.com', { kind: 'binary', hex: '89504e470d0a1a0a' }, '2026-10-02 10:00:00', 'member'],
-    [3, 'c@example.com', null, '2026-10-03 10:00:00', 'member']
-];
+function rows(): Value[][] {
+    return [
+        [1, 'a@example.com', null, '2026-10-01 10:00:00', 'admin'],
+        [2, 'b'.repeat(40) + '@example.com', { kind: 'binary', hex: '89504e470d0a1a0a' }, '2026-10-02 10:00:00', 'member'],
+        [3, 'c@example.com', null, '2026-10-03 10:00:00', 'member']
+    ];
+}
 
-const database = (): FakeDatabase => ({
-    schemas: {
-        main: {
-            users: {
-                columns: users,
-                primaryKey: ['id'],
-                rows: rows(),
-                ddl: 'CREATE TABLE users (...)',
-                indexes: [{ name: 'users_email', columns: ['email'], unique: true, primary: false }]
+function database(): FakeDatabase {
+    return {
+        schemas: {
+            main: {
+                users: {
+                    columns: users,
+                    primaryKey: ['id'],
+                    rows: rows(),
+                    ddl: 'CREATE TABLE users (...)',
+                    indexes: [{ name: 'users_email', columns: ['email'], unique: true, primary: false }]
+                },
+                notes: { columns: [column('body', 'text')], rows: [['one'], ['two']] },
+                active_users: { kind: 'view', columns: users, rows: [] }
             },
-            notes: { columns: [column('body', 'text')], rows: [['one'], ['two']] },
-            active_users: { kind: 'view', columns: users, rows: [] }
-        },
-        archive: { old: { columns: [column('id', 'integer')], rows: [[1]] } }
-    }
-});
+            archive: { old: { columns: [column('id', 'integer')], rows: [[1]] } }
+        }
+    };
+}
 
-const setup = (options: { latencyMs?: number; readOnly?: boolean } = {}) => {
+function setup(options: { latencyMs?: number; readOnly?: boolean } = {}) {
     const data = database();
     const client = createDatabaseClient(fakeDatabaseTransport({ databases: { '/tmp/shop.db': data, db: data }, latencyMs: options.latencyMs }));
     const session = client.session({ id: 'c', name: 'Shop', config: { engine: 'sqlite', path: '/tmp/shop.db', readOnly: options.readOnly } });
 
     return { client, session, data };
-};
+}
 
 describe('opening', () => {
     test('picks a database by sqlite path or mysql host', async () => {

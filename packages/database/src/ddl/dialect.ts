@@ -11,17 +11,19 @@ export interface Dialect {
 
 const VERSION = /(\d+(?:\.\d+)*)/;
 
-export const dialectOf = (server: ServerInfo): Dialect => ({
-    flavor: server.flavor,
-    engine: server.flavor === 'sqlite' ? 'sqlite' : 'mysql',
-    version: (VERSION.exec(server.version)?.[1] ?? '')
-        .split('.')
-        .filter((part) => part !== '')
-        .map(Number)
-});
+export function dialectOf(server: ServerInfo): Dialect {
+    return {
+        flavor: server.flavor,
+        engine: server.flavor === 'sqlite' ? 'sqlite' : 'mysql',
+        version: (VERSION.exec(server.version)?.[1] ?? '')
+            .split('.')
+            .filter((part) => part !== '')
+            .map(Number)
+    };
+}
 
 /* Whether the server is at least this version. A version nobody could read counts as new enough. */
-export const atLeast = (dialect: Dialect, ...wanted: number[]): boolean => {
+export function atLeast(dialect: Dialect, ...wanted: number[]): boolean {
     if (dialect.version.length === 0) {
         return true;
     }
@@ -35,22 +37,28 @@ export const atLeast = (dialect: Dialect, ...wanted: number[]): boolean => {
     }
 
     return true;
-};
+}
 
-export const quote = (dialect: Dialect, name: string): string => quoteIdentifier(dialect.engine, name);
+export function quote(dialect: Dialect, name: string): string {
+    return quoteIdentifier(dialect.engine, name);
+}
 
 /* SQLite reads an unqualified name as `main`, so only an attached schema is spelled out. */
-const schemaOf = (dialect: Dialect, schema: string): string | undefined =>
-    schema === '' || (dialect.engine === 'sqlite' && schema === 'main') ? undefined : schema;
+function schemaOf(dialect: Dialect, schema: string): string | undefined {
+    return schema === '' || (dialect.engine === 'sqlite' && schema === 'main') ? undefined : schema;
+}
 
-export const tableName = (dialect: Dialect, schema: string, table: string): string =>
-    qualifiedName({ engine: dialect.engine, table, schema: schemaOf(dialect, schema) });
+export function tableName(dialect: Dialect, schema: string, table: string): string {
+    return qualifiedName({ engine: dialect.engine, table, schema: schemaOf(dialect, schema) });
+}
 
 /* SQLite puts the schema in front of the name of an index, where MySQL names the table it is on. */
-export const sqliteSchemaPrefix = (dialect: Dialect, schema: string): string => {
+export function sqliteSchemaPrefix(dialect: Dialect, schema: string): string {
     const named = schemaOf(dialect, schema);
 
     return named === undefined ? '' : `${quote(dialect, named)}.`;
-};
+}
 
-export const columnList = (dialect: Dialect, columns: readonly string[]): string => columns.map((column) => quote(dialect, column)).join(', ');
+export function columnList(dialect: Dialect, columns: readonly string[]): string {
+    return columns.map((column) => quote(dialect, column)).join(', ');
+}

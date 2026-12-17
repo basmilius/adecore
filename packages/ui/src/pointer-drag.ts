@@ -23,7 +23,9 @@ interface Drag<T> {
     heldOutside: (() => boolean) | null;
 }
 
-const outsideWindow = (x: number, y: number): boolean => x < 0 || y < 0 || x >= window.innerWidth || y >= window.innerHeight;
+function outsideWindow(x: number, y: number): boolean {
+    return x < 0 || y < 0 || x >= window.innerWidth || y >= window.innerHeight;
+}
 
 /** For the element that is dragged: spread the handlers on it. Mount `PointerDragLayer` once to draw the preview. */
 export function usePointerDrag<T>(options: PointerDragOptions<T>): PointerDragHandlers {

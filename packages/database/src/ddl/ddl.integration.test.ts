@@ -42,7 +42,7 @@ import {
 const HELPER = helperPath();
 
 /* A build from before the protocol last changed would fail every test on the handshake, so it skips them like a missing one. */
-const speaksProtocol = (): boolean => {
+function speaksProtocol(): boolean {
     if (HELPER === null) {
         return false;
     }
@@ -54,7 +54,7 @@ const speaksProtocol = (): boolean => {
     } catch {
         return false;
     }
-};
+}
 
 const available = speaksProtocol();
 
@@ -72,7 +72,7 @@ afterAll(async () => {
     rmSync(folder, { recursive: true, force: true });
 });
 
-const mysqlConfig = (url: string): ConnectionConfig => {
+function mysqlConfig(url: string): ConnectionConfig {
     const parsed = new URL(url);
 
     return {
@@ -82,7 +82,7 @@ const mysqlConfig = (url: string): ConnectionConfig => {
         user: decodeURIComponent(parsed.username),
         password: decodeURIComponent(parsed.password)
     };
-};
+}
 
 interface Target {
     readonly session: DatabaseSession;
@@ -91,39 +91,45 @@ interface Target {
 }
 
 /* MariaDB reports RESTRICT where MySQL reports no action, a display width on an integer and writes `current_timestamp()`; all say what was asked for. */
-const shapeOf = (dialect: Dialect, draft: TableDraft) => ({
-    name: draft.name,
-    columns: draft.columns.map((column) => ({
-        name: column.name,
-        type: column.type.toLowerCase().replace(/^((?:tiny|small|medium|big)?int)\(\d+\)/, '$1'),
-        nullable: column.nullable,
-        defaultValue:
-            column.defaultValue?.replace(/^(current_timestamp)\(\)$/i, '$1').toUpperCase() === 'CURRENT_TIMESTAMP' ? 'CURRENT_TIMESTAMP' : column.defaultValue,
-        autoIncrement: column.autoIncrement,
-        generated: column.generated,
-        comment: dialect.engine === 'sqlite' ? '' : column.comment
-    })),
-    primaryKey: draft.primaryKey,
-    // MySQL makes an index of its own under the name of a foreign key, which stays when the key goes.
-    indexes: draft.indexes
-        .filter((index) => !(dialect.engine === 'mysql' && IMPLICIT_INDEXES.includes(index.name)))
-        .map((index) => ({ name: index.name, columns: index.columns, unique: index.unique }))
-        .sort((left, right) => left.name.localeCompare(right.name)),
-    foreignKeys: draft.foreignKeys
-        .map((key) => ({
-            name: key.name,
-            columns: key.columns,
-            referencedTable: key.referencedTable,
-            referencedColumns: key.referencedColumns,
-            onUpdate: key.onUpdate === 'RESTRICT' ? null : key.onUpdate,
-            onDelete: key.onDelete === 'RESTRICT' ? null : key.onDelete
-        }))
-        .sort((left, right) => `${left.columns}${left.name}`.localeCompare(`${right.columns}${right.name}`))
-});
+function shapeOf(dialect: Dialect, draft: TableDraft) {
+    return {
+        name: draft.name,
+        columns: draft.columns.map((column) => ({
+            name: column.name,
+            type: column.type.toLowerCase().replace(/^((?:tiny|small|medium|big)?int)\(\d+\)/, '$1'),
+            nullable: column.nullable,
+            defaultValue:
+                column.defaultValue?.replace(/^(current_timestamp)\(\)$/i, '$1').toUpperCase() === 'CURRENT_TIMESTAMP'
+                    ? 'CURRENT_TIMESTAMP'
+                    : column.defaultValue,
+            autoIncrement: column.autoIncrement,
+            generated: column.generated,
+            comment: dialect.engine === 'sqlite' ? '' : column.comment
+        })),
+        primaryKey: draft.primaryKey,
+        // MySQL makes an index of its own under the name of a foreign key, which stays when the key goes.
+        indexes: draft.indexes
+            .filter((index) => !(dialect.engine === 'mysql' && IMPLICIT_INDEXES.includes(index.name)))
+            .map((index) => ({ name: index.name, columns: index.columns, unique: index.unique }))
+            .sort((left, right) => left.name.localeCompare(right.name)),
+        foreignKeys: draft.foreignKeys
+            .map((key) => ({
+                name: key.name,
+                columns: key.columns,
+                referencedTable: key.referencedTable,
+                referencedColumns: key.referencedColumns,
+                onUpdate: key.onUpdate === 'RESTRICT' ? null : key.onUpdate,
+                onDelete: key.onDelete === 'RESTRICT' ? null : key.onDelete
+            }))
+            .sort((left, right) => `${left.columns}${left.name}`.localeCompare(`${right.columns}${right.name}`))
+    };
+}
 
 const IMPLICIT_INDEXES = ['fk_notes_author', 'fk_notes_editor'];
 
-const column = (name: string, type: string, extra: Partial<ColumnDraft> = {}): ColumnDraft => ({ ...emptyColumn(name), type, ...extra });
+function column(name: string, type: string, extra: Partial<ColumnDraft> = {}): ColumnDraft {
+    return { ...emptyColumn(name), type, ...extra };
+}
 
 type Snapshot = ReadonlyMap<string, readonly Cell[]>;
 
@@ -524,7 +530,9 @@ function defineSuite(label: string, open: () => Promise<Target>, close: (target:
     });
 }
 
-const folderOf = (name: string): string => join(folder, name);
+function folderOf(name: string): string {
+    return join(folder, name);
+}
 
 defineSuite(
     'SQLite',

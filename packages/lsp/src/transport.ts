@@ -280,7 +280,7 @@ const DRAIN_POLL_MS = 10;
 /* JSON text frames over a WebSocket, which a browser can open and a daemon can serve. */
 export async function connectWebSocket(url: string, options: WebSocketTransportOptions = {}): Promise<LspTransport> {
     if (options.signal?.aborted) {
-        throw new Error('WebSocket connection cancelled');
+        throw new Error('WebSocket connection canceled');
     }
 
     const timeoutMs = options.timeoutMs ?? 10_000;
@@ -329,7 +329,7 @@ export async function connectWebSocket(url: string, options: WebSocketTransportO
 
         const closed = (): void => fail(new Error('LSP WebSocket closed before opening'));
 
-        const abort = (): void => fail(new Error('LSP WebSocket connection cancelled'));
+        const abort = (): void => fail(new Error('LSP WebSocket connection canceled'));
 
         socket.addEventListener('open', open, { once: true });
         socket.addEventListener('error', failed, { once: true });

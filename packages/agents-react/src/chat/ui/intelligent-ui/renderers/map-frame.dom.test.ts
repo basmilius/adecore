@@ -138,11 +138,17 @@ afterEach(async () => {
     Object.defineProperty(globalThis, 'IntersectionObserver', { configurable: true, writable: true, value: original });
 });
 
-const show = async (index: number, visible: boolean) => act(async () => FakeObserver.all[index]!.show(visible));
+async function show(index: number, visible: boolean) {
+    return act(async () => FakeObserver.all[index]!.show(visible));
+}
 
-const buttons = () => [...element.querySelectorAll<HTMLButtonElement>('button')].filter((button) => button.textContent === 'Show map');
+function buttons() {
+    return [...element.querySelectorAll<HTMLButtonElement>('button')].filter((button) => button.textContent === 'Show map');
+}
 
-const live = () => FakeMap.made.filter((map) => !map.removed);
+function live() {
+    return FakeMap.made.filter((map) => !map.removed);
+}
 
 test('draws no map until its frame is near the viewport', async () => {
     expect(FakeObserver.all).toHaveLength(COUNT);

@@ -34,8 +34,9 @@ export interface ToastDeadline {
     pausedAt?: number;
 }
 
-export const elapsedOf = (deadline: ToastDeadline, now: number): number =>
-    Math.min(Math.max((deadline.pausedAt ?? now) - deadline.start, 0), deadline.end - deadline.start);
+export function elapsedOf(deadline: ToastDeadline, now: number): number {
+    return Math.min(Math.max((deadline.pausedAt ?? now) - deadline.start, 0), deadline.end - deadline.start);
+}
 
 /* An app that carries more on a toast extends this and hands its own type to `createToastStore`. */
 export interface Toast {
@@ -94,7 +95,7 @@ export interface ToastStoreOptions<T extends Toast = Toast> {
 const KIND_MS = { success: SUCCESS_MS, deleted: UNDO_MS, error: ERROR_MS } as const;
 
 /* A long action keeps one id from progress to its outcome, so a person never watches two cards for one thing. */
-export const createToastStore = <T extends Toast = Toast>(options: ToastStoreOptions<T> = {}): ToastStoreHook<T> => {
+export function createToastStore<T extends Toast = Toast>(options: ToastStoreOptions<T> = {}): ToastStoreHook<T> {
     const timers = new Map<string, ReturnType<typeof setTimeout>>();
     let counter = 0;
     let held = false;
@@ -248,4 +249,4 @@ export const createToastStore = <T extends Toast = Toast>(options: ToastStoreOpt
     });
 
     return store;
-};
+}

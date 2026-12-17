@@ -12,9 +12,11 @@ export interface HistoryEntry {
 
 export const HISTORY_LIMIT = 200;
 
-export const historyKey = (connectionId: string): string => `database:console-history:${connectionId}`;
+export function historyKey(connectionId: string): string {
+    return `database:console-history:${connectionId}`;
+}
 
-const isEntry = (value: unknown): value is HistoryEntry => {
+function isEntry(value: unknown): value is HistoryEntry {
     if (value === null || typeof value !== 'object') {
         return false;
     }
@@ -28,10 +30,10 @@ const isEntry = (value: unknown): value is HistoryEntry => {
         typeof entry.ok === 'boolean' &&
         (entry.rows === null || typeof entry.rows === 'number')
     );
-};
+}
 
 /* Reads what `serializeHistory` wrote. Anything that does not fit gives an empty list, or leaves out the entries that do not fit. */
-export const parseHistory = (raw: string | null): HistoryEntry[] => {
+export function parseHistory(raw: string | null): HistoryEntry[] {
     if (raw === null) {
         return [];
     }
@@ -43,19 +45,21 @@ export const parseHistory = (raw: string | null): HistoryEntry[] => {
     } catch {
         return [];
     }
-};
+}
 
-export const serializeHistory = (entries: readonly HistoryEntry[]): string => JSON.stringify(entries);
+export function serializeHistory(entries: readonly HistoryEntry[]): string {
+    return JSON.stringify(entries);
+}
 
 /* The list with the run in front. A run of the same SQL as the latest one replaces it. */
-export const addEntry = (entries: readonly HistoryEntry[], entry: HistoryEntry): HistoryEntry[] => {
+export function addEntry(entries: readonly HistoryEntry[], entry: HistoryEntry): HistoryEntry[] {
     const rest = entries[0]?.sql.trim() === entry.sql.trim() ? entries.slice(1) : entries;
 
     return [entry, ...rest].slice(0, HISTORY_LIMIT);
-};
+}
 
 /* The entries whose SQL holds every word of the query, in any case. */
-export const searchHistory = (entries: readonly HistoryEntry[], query: string): readonly HistoryEntry[] => {
+export function searchHistory(entries: readonly HistoryEntry[], query: string): readonly HistoryEntry[] {
     const words = query.toLowerCase().split(/\s+/).filter(Boolean);
 
     if (words.length === 0) {
@@ -67,4 +71,4 @@ export const searchHistory = (entries: readonly HistoryEntry[], query: string): 
 
         return words.every((word) => sql.includes(word));
     });
-};
+}

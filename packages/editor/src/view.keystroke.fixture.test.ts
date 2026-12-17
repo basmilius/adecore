@@ -71,7 +71,9 @@ export const BUDGETS: Record<'code' | 'flat', Budget> = {
 
 const KEYSTROKES = 40;
 
-const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+function pause(ms: number): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 function countingGrammar(): { lines: number; tokenizer: LineTokenizer } {
     const grammar = {

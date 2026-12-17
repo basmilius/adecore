@@ -12,9 +12,9 @@ const cleanup: (() => void)[] = [];
 
 afterEach(() => cleanup.splice(0).forEach((dispose) => dispose()));
 
-const settle = async (): Promise<void> => {
+async function settle(): Promise<void> {
     await new Promise<void>((done) => setImmediate(done));
-};
+}
 
 class Port implements WorkerRequestPort {
     readonly events = new EventTarget();

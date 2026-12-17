@@ -2,15 +2,17 @@ import { describe, expect, test } from 'bun:test';
 import type { KeyLike } from '@adecore/ui';
 import { runScopeOf } from './shortcuts.ts';
 
-const enter = (modifiers: Partial<KeyLike>): KeyLike => ({
-    metaKey: false,
-    ctrlKey: false,
-    altKey: false,
-    shiftKey: false,
-    key: 'Enter',
-    code: 'Enter',
-    ...modifiers
-});
+function enter(modifiers: Partial<KeyLike>): KeyLike {
+    return {
+        metaKey: false,
+        ctrlKey: false,
+        altKey: false,
+        shiftKey: false,
+        key: 'Enter',
+        code: 'Enter',
+        ...modifiers
+    };
+}
 
 describe('runScopeOf', () => {
     test('runs the selection or the statement on Mod+Enter', () => {

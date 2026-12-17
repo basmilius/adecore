@@ -29,7 +29,7 @@ function setup(overrides: Partial<VisualBridgeOptions> = {}) {
     const heights: number[] = [];
     const appearances: VisualAppearance[] = [];
     const opened: string[] = [];
-    const timers: Array<{ ms: number; run: () => void; cancelled: boolean }> = [];
+    const timers: Array<{ ms: number; run: () => void; canceled: boolean }> = [];
     let failures = 0;
     let acting = true;
 
@@ -46,11 +46,11 @@ function setup(overrides: Partial<VisualBridgeOptions> = {}) {
             failures += 1;
         },
         after: (ms, run) => {
-            const timer = { ms, run, cancelled: false };
+            const timer = { ms, run, canceled: false };
             timers.push(timer);
 
             return () => {
-                timer.cancelled = true;
+                timer.canceled = true;
             };
         },
         ...overrides
@@ -233,7 +233,7 @@ describe('VisualBridge', () => {
         await flush();
         late.bridge.loaded();
         late.fromFrame(visualProxyReadyMessage());
-        expect(late.timers[0]!.cancelled).toBe(true);
+        expect(late.timers[0]!.canceled).toBe(true);
         late.timers[0]!.run();
         expect(late.failures()).toBe(0);
     });

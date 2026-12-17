@@ -27,7 +27,9 @@ export const USAGE_PERIODS: readonly { id: UsagePeriod; days: number }[] = [
     { id: '90d', days: 90 }
 ];
 
-const storageKey = (): string => chatStorageKey('usage');
+function storageKey(): string {
+    return chatStorageKey('usage');
+}
 
 export let USAGE_PREFERENCES_KEY = storageKey();
 

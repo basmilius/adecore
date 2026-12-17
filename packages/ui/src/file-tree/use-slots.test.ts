@@ -4,7 +4,7 @@ import { positionPorts, type Port } from './use-slots.ts';
 type Access = 'read' | 'write';
 
 // An element that logs every layout read and every style write, which is all the order of a pass needs.
-const element = (log: Access[]): HTMLElement => {
+function element(log: Access[]): HTMLElement {
     const read = (value: number): number => {
         log.push('read');
 
@@ -48,18 +48,22 @@ const element = (log: Access[]): HTMLElement => {
         getBoundingClientRect: () => ({ width: read(13.5) }),
         querySelector: () => (section ??= element(log))
     } as unknown as HTMLElement;
-};
+}
 
-const port = (log: Access[]): Port => ({
-    rowElement: element(log),
-    control: element(log),
-    decoration: element(log),
-    lightControl: element(log),
-    lightDecoration: element(log)
-});
+function port(log: Access[]): Port {
+    return {
+        rowElement: element(log),
+        control: element(log),
+        decoration: element(log),
+        lightControl: element(log),
+        lightDecoration: element(log)
+    };
+}
 
 // Each turn from reading to writing or back; a read after a write forces a layout.
-const phasesOf = (log: Access[]): Access[] => log.filter((access, i) => access !== log[i - 1]);
+function phasesOf(log: Access[]): Access[] {
+    return log.filter((access, i) => access !== log[i - 1]);
+}
 
 describe('positioning the ports of a file tree', () => {
     test('forces two layouts at most, however many rows are mounted', () => {

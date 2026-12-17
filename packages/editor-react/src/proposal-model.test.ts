@@ -14,7 +14,9 @@ import {
     textInRange
 } from './proposal-model.ts';
 
-const at = (line: number, character: number) => ({ line, character });
+function at(line: number, character: number) {
+    return { line, character };
+}
 
 describe('the answer of an inline edit', () => {
     test('is the replacement block and what was said around it', () => {

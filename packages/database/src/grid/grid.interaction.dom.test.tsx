@@ -20,17 +20,24 @@ const rows: GridRow[] = [
     { key: 'row:1', number: 2, cells: [2, 'Grace'] }
 ];
 
-const rowHeaders = (): HTMLElement[] => findAll('[role=rowheader]');
+function rowHeaders(): HTMLElement[] {
+    return findAll('[role=rowheader]');
+}
 
-const columnHeaders = (): HTMLElement[] => findAll('[role=columnheader]');
+function columnHeaders(): HTMLElement[] {
+    return findAll('[role=columnheader]');
+}
 
-const selectedRows = (): string[] => findAll('[role=row][aria-selected=true]').map((row) => row.getAttribute('aria-rowindex') ?? '');
+function selectedRows(): string[] {
+    return findAll('[role=row][aria-selected=true]').map((row) => row.getAttribute('aria-rowindex') ?? '');
+}
 
 /* The menu closes on the press in a browser, so the click that follows lands on whatever lay under the pointer. */
-const pressIn = (element: Element): Promise<void> =>
-    perform(() => {
+function pressIn(element: Element): Promise<void> {
+    return perform(() => {
         element.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true }));
     });
+}
 
 describe('DataGrid in a DOM', () => {
     let mounted: Mounted;
@@ -127,7 +134,9 @@ const wide: GridColumn[] = [
     { name: 'city', type: 'TEXT', kind: 'text' }
 ];
 
-const widthOf = (element: Element): number => Number.parseFloat((element as HTMLElement).style.width);
+function widthOf(element: Element): number {
+    return Number.parseFloat((element as HTMLElement).style.width);
+}
 
 describe('DataGrid with pinned columns', () => {
     let mounted: Mounted;

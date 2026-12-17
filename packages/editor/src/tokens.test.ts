@@ -4,7 +4,9 @@ import { TokenCache } from './tokens.ts';
 import type { LineTokenizer } from './types.ts';
 
 // A stopped clock, so a slow runner never ends a slice that a test expects to finish.
-const stopped = (): number => 0;
+function stopped(): number {
+    return 0;
+}
 
 /* A grammar with one block comment: a line is colored by whether it starts inside it, and the state is that flag. */
 function commentTokenizer(counter: { lines: number }): LineTokenizer {
@@ -53,7 +55,9 @@ function setup(text: string) {
     return { model, cache, counter, edit };
 }
 
-const colors = (cache: TokenCache, count: number): (string | undefined)[] => Array.from({ length: count }, (_, line) => cache.tokensOf(line)?.[0]?.color);
+function colors(cache: TokenCache, count: number): (string | undefined)[] {
+    return Array.from({ length: count }, (_, line) => cache.tokensOf(line)?.[0]?.color);
+}
 
 describe('TokenCache', () => {
     test('colors lines in order from the top, a slice at a time', () => {

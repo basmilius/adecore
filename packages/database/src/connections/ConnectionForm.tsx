@@ -27,7 +27,7 @@ const MODE_ICONS: Record<ConnectMode, LucideIcon> = { tcp: Network, socket: Plug
 export interface ConnectionFormProps {
     value: Connection;
     onValueChange(next: Connection): void;
-    /* Opens the app's file dialog for a database file or an SSH identity file and resolves with the chosen path, or `null` when the person cancelled. Without it a path is typed. */
+    /* Opens the app's file dialog for a database file or an SSH identity file and resolves with the chosen path, or `null` when the person canceled. Without it a path is typed. */
     onBrowse?(purpose: 'database' | 'identity'): Promise<string | null>;
     className?: string;
     ref?: Ref<HTMLDivElement>;
@@ -46,7 +46,9 @@ interface FieldsProps<Config> {
 type Browse = ConnectionFormProps['onBrowse'];
 
 /* A text field that is empty means "not set" for the optional fields of a config. */
-const optionalText = (text: string): string | undefined => (text === '' ? undefined : text);
+function optionalText(text: string): string | undefined {
+    return text === '' ? undefined : text;
+}
 
 /* One form for one saved connection. Every edit goes out whole through `onValueChange`. */
 export function ConnectionForm({ value, onValueChange, onBrowse, className, ref }: ConnectionFormProps) {

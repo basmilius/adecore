@@ -2,10 +2,11 @@ import { valueOfCell, type Cell, type Value } from '../protocol/index.ts';
 import type { Shown } from './display.ts';
 
 /* The whole value of a cell, or `undefined` when it is only a preview (or a pending DEFAULT, which holds no value). */
-export const wholeValueOf = (cell: Shown): Value | undefined =>
-    cell !== null && typeof cell === 'object' && cell.kind === 'default' ? undefined : valueOfCell(cell as Cell);
+export function wholeValueOf(cell: Shown): Value | undefined {
+    return cell !== null && typeof cell === 'object' && cell.kind === 'default' ? undefined : valueOfCell(cell as Cell);
+}
 
-export const previewValueOf = (cell: Shown): Value => {
+export function previewValueOf(cell: Shown): Value {
     const whole = wholeValueOf(cell);
 
     if (whole !== undefined) {
@@ -23,4 +24,4 @@ export const previewValueOf = (cell: Shown): Value => {
     }
 
     return null;
-};
+}

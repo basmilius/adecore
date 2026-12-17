@@ -6,7 +6,9 @@ import { dirname, join } from 'node:path';
 const ROOT = join(import.meta.dir, '..', '..');
 
 /* The library's own copy of a package, and of what that copy resolves next to it. */
-const copyOf = (name: string, from = ROOT): string => realpathSync(dirname(Bun.resolveSync(`${name}/package.json`, from)));
+function copyOf(name: string, from = ROOT): string {
+    return realpathSync(dirname(Bun.resolveSync(`${name}/package.json`, from)));
+}
 
 /*
  * An app beside the library with React of its own, as a linked checkout meets it: its copies are real
@@ -14,7 +16,7 @@ const copyOf = (name: string, from = ROOT): string => realpathSync(dirname(Bun.r
  */
 let app: string;
 
-const run = (bunfig: string | null): { passed: boolean; output: string } => {
+function run(bunfig: string | null): { passed: boolean; output: string } {
     rmSync(join(app, 'bunfig.toml'), { force: true });
 
     if (bunfig !== null) {
@@ -24,7 +26,7 @@ const run = (bunfig: string | null): { passed: boolean; output: string } => {
     const result = Bun.spawnSync([process.execPath, 'test', '--conditions=source'], { cwd: app, stdout: 'pipe', stderr: 'pipe' });
 
     return { passed: result.exitCode === 0, output: `${result.stdout.toString()}${result.stderr.toString()}` };
-};
+}
 
 beforeAll(() => {
     app = mkdtempSync(join(tmpdir(), 'adecore-ui-dedupe-'));

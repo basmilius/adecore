@@ -116,8 +116,9 @@ export function moveItem<T>(list: readonly T[], from: number, to: number): T[] {
     return next;
 }
 
-const sameSlot = (one: ReorderSlot | null, other: ReorderSlot | null): boolean =>
-    one === null || other === null ? one === other : one.index === other.index && one.side === other.side;
+function sameSlot(one: ReorderSlot | null, other: ReorderSlot | null): boolean {
+    return one === null || other === null ? one === other : one.index === other.index && one.side === other.side;
+}
 
 function rowsOf(document: Document, list: string): HTMLElement[] {
     return [...document.querySelectorAll<HTMLElement>(`[data-reorder-list="${CSS.escape(list)}"]`)];

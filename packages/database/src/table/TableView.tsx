@@ -100,7 +100,7 @@ interface Filters {
 
 const NO_KEYS: ReadonlySet<string> = new Set();
 
-const readOnlyReasonOf = (connection: Connection, structure: TableStructure | null, t: TFunction<'database'>): string | null => {
+function readOnlyReasonOf(connection: Connection, structure: TableStructure | null, t: TFunction<'database'>): string | null {
     if (connection.config.readOnly === true) {
         return t('table.readOnly.connection');
     }
@@ -114,9 +114,9 @@ const readOnlyReasonOf = (connection: Connection, structure: TableStructure | nu
     }
 
     return null;
-};
+}
 
-const transferText = (found: TransferNotice, t: TFunction<'database'>): string => {
+function transferText(found: TransferNotice, t: TFunction<'database'>): string {
     switch (found.kind) {
         case 'exporting':
             return t('table.export.running', { format: found.format.toUpperCase() });
@@ -127,7 +127,7 @@ const transferText = (found: TransferNotice, t: TFunction<'database'>): string =
         case 'failed':
             return found.message;
     }
-};
+}
 
 const MENU_VALUE_LENGTH = 40;
 

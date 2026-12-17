@@ -7,11 +7,11 @@ import { EmptyState } from './EmptyState.tsx';
 import { Field, FormError } from './Field.tsx';
 
 // The classes of the element whose own text is the given words.
-const classesAround = (markup: string, text: string): string[] => {
+function classesAround(markup: string, text: string): string[] {
     const match = markup.match(new RegExp(`<(\\w+)[^>]* class="([^"]*)"[^>]*>${text}</\\1>`));
 
     return match === null ? [] : match[2]!.split(' ');
-};
+}
 
 describe('a message', () => {
     test('lets a person select the error of a form and of a field', () => {

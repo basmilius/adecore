@@ -3,14 +3,14 @@ type Modality = 'keyboard' | 'pointer';
 let current: Modality | null = null;
 let started = false;
 
-const set = (modality: Modality): void => {
+function set(modality: Modality): void {
     if (current === modality) {
         return;
     }
 
     current = modality;
     document.documentElement.dataset.modality = modality;
-};
+}
 
 /* Which device the app was last driven with, as `data-modality` on the root. `:focus-visible` alone
    cannot tell: focus a script moves (Base UI's hovered menu item) keeps matching it once a single

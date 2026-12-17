@@ -126,6 +126,8 @@ const whenIdle: WhenIdle = (run) => {
 };
 
 /* Not in every DOM typing yet, and only Chromium reports it. */
-const savesData = (): boolean => (navigator as { connection?: { saveData?: boolean } }).connection?.saveData === true;
+function savesData(): boolean {
+    return (navigator as { connection?: { saveData?: boolean } }).connection?.saveData === true;
+}
 
 export const prefetcher = /* @__PURE__ */ new Prefetcher(whenIdle, () => !savesData());

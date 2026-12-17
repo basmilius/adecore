@@ -4,7 +4,9 @@ import { diffDocument } from './diff-document.ts';
 import { patchOf } from './patch-of.ts';
 import { parsePatch } from './patch-parser.ts';
 
-const between = (old: string, fresh: string, context = 3) => diffDocument(patchOf(old, fresh, context), { old, new: fresh });
+function between(old: string, fresh: string, context = 3) {
+    return diffDocument(patchOf(old, fresh, context), { old, new: fresh });
+}
 
 describe('diffDisplay', () => {
     test('makes removed and added lines real text with source numbers on each side', () => {

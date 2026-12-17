@@ -127,7 +127,7 @@ describe('Refresher', () => {
             expect(warn).not.toHaveBeenCalled();
         });
 
-        test('stays quiet when the server is not up, lacks the feature, cancelled or saw the content change', async () => {
+        test('stays quiet when the server is not up, lacks the feature, canceled or saw the content change', async () => {
             for (const code of [ErrorCodes.ServerNotInitialized, ErrorCodes.MethodNotFound, ErrorCodes.RequestCancelled, ErrorCodes.ContentModified]) {
                 await failWith(new LspError('quiet', code));
             }

@@ -6,20 +6,25 @@ import { rowKeyOf, type PendingChanges } from './pending.ts';
 
 type RowRef = { readonly kind: 'loaded'; readonly index: number } | { readonly kind: 'inserted'; readonly id: number };
 
-export const loadedRowKey = (index: number): string => `row:${index}`;
+export function loadedRowKey(index: number): string {
+    return `row:${index}`;
+}
 
-export const insertedRowKey = (id: number): string => `new:${id}`;
+export function insertedRowKey(id: number): string {
+    return `new:${id}`;
+}
 
-export const parseRowKey = (key: string): RowRef =>
-    key.startsWith('new:') ? { kind: 'inserted', id: Number(key.slice(4)) } : { kind: 'loaded', index: Number(key.slice(4)) };
+export function parseRowKey(key: string): RowRef {
+    return key.startsWith('new:') ? { kind: 'inserted', id: Number(key.slice(4)) } : { kind: 'loaded', index: Number(key.slice(4)) };
+}
 
-export const buildGridColumns = (loaded: Pick<RowsResult, 'columns'>, structure: TableStructure | null): GridColumn[] => {
+export function buildGridColumns(loaded: Pick<RowsResult, 'columns'>, structure: TableStructure | null): GridColumn[] {
     const keys = { primaryKey: structure?.primaryKey ?? [], foreignKey: structure?.foreignKeys.flatMap((key) => key.columns) ?? [] };
 
     const infoOf = (name: string) => structure?.columns.find((info) => info.name === name);
 
     return loaded.columns.map((column) => gridColumnOf(column, infoOf(column.name), keys));
-};
+}
 
 interface GridRowsInput {
     readonly structure: TableStructure | null;
@@ -29,7 +34,7 @@ interface GridRowsInput {
     readonly offset: number;
 }
 
-export const buildGridRows = ({ structure, loaded, pending, offset }: GridRowsInput): GridRow[] => {
+export function buildGridRows({ structure, loaded, pending, offset }: GridRowsInput): GridRow[] {
     const rows = loaded.rows.map((cells, index): GridRow => {
         const edits = pending.edits[index];
         const edited = new Set<number>();
@@ -68,13 +73,13 @@ export const buildGridRows = ({ structure, loaded, pending, offset }: GridRowsIn
     }));
 
     return [...rows, ...inserted];
-};
+}
 
 /*
  * The values a copy of a row starts from: what the row shows, except the columns the server fills in
  * (an auto-increment key, a generated column) and the cells that are only a preview or a DEFAULT.
  */
-export const cloneValues = (columns: readonly GridColumn[], cells: readonly Shown[]): Record<string, EditValue> => {
+export function cloneValues(columns: readonly GridColumn[], cells: readonly Shown[]): Record<string, EditValue> {
     const values: Record<string, EditValue> = {};
 
     columns.forEach((column, index) => {
@@ -86,4 +91,4 @@ export const cloneValues = (columns: readonly GridColumn[], cells: readonly Show
     });
 
     return values;
-};
+}

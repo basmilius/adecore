@@ -19,7 +19,9 @@ async function settle(): Promise<void> {
     }
 }
 
-const range = (line: number, start: number, end: number) => ({ start: { line, character: start }, end: { line, character: end } });
+function range(line: number, start: number, end: number) {
+    return { start: { line, character: start }, end: { line, character: end } };
+}
 
 interface Setup {
     service: FakeLanguageService;

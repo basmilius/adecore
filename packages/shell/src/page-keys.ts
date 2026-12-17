@@ -13,7 +13,7 @@ export const PAGE_KEY_MS = 1000;
  * Electron says so for every pick that is not a mouse click, such as through accessibility, so only
  * a key the page saw counts. Only Cmd or Ctrl keys, since the menu binds no other.
  */
-export const createPageKeys = (now: () => number = Date.now) => {
+export function createPageKeys(now: () => number = Date.now) {
     // One entry per key, so a held key that repeats before the menu answers the first still answers each.
     let seen: number[] = [];
 
@@ -30,6 +30,6 @@ export const createPageKeys = (now: () => number = Date.now) => {
             return seen.shift() !== undefined;
         }
     };
-};
+}
 
 export type PageKeys = ReturnType<typeof createPageKeys>;

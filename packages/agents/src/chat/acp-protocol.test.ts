@@ -796,6 +796,7 @@ describe('an update of a tool call', () => {
         const output = (id: string, rawOutput: Record<string, unknown>): unknown => {
             const protocol = new AcpProtocol(1, MODES, acpStopWords('Example'));
             const send = (update: Record<string, unknown>) => protocol.update('s', { sessionId: 's', update: { toolCallId: id, ...update } });
+
             send({ sessionUpdate: 'tool_call', title: 'npm test', kind: 'execute', status: 'in_progress', rawInput: { command: 'npm test' } });
 
             return send({ sessionUpdate: 'tool_call_update', status: 'failed', rawOutput }).find((event) => event.type === 'tool.done');

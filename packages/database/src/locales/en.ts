@@ -381,7 +381,7 @@ export default {
         run: 'Run',
         cancel: 'Cancel',
         running: 'Running',
-        cancelled: 'Cancelled.',
+        cancelled: 'Canceled.',
         result: 'Result',
         results: 'Results',
         closeResults: 'Close results',

@@ -28,7 +28,9 @@ const resolveIcon: ReturnType<typeof createFileTreeIconResolver>['resolveIcon'] 
  * The id of a `<symbol>` in the sprite `mountFileIconSprite` puts in the document. A directory gets the
  * generic file icon: the tree marks a folder with its chevron, not a glyph.
  */
-export const fileIconFor = (path: string): string => resolveIcon('file-tree-icon-file', path).name;
+export function fileIconFor(path: string): string {
+    return resolveIcon('file-tree-icon-file', path).name;
+}
 
 let override: ((path: string) => string | null) | null = null;
 let overrideVersion = 0;
@@ -50,7 +52,9 @@ export function subscribeFileIconOverride(onChange: () => void): () => void {
 }
 
 /* A mounted icon reads this so it draws again once the override changes. */
-export const fileIconOverrideVersion = (): number => overrideVersion;
+export function fileIconOverrideVersion(): number {
+    return overrideVersion;
+}
 
 export function fileIconOverrideFor(path: string): string | null {
     return override?.(path) ?? null;
@@ -58,7 +62,8 @@ export function fileIconOverrideFor(path: string): string | null {
 
 /* The tree carries the sprite into its own shadow root, out of reach of anything that draws an
    icon next to it, so the document gets a copy of the same sheet to point `<use>` at. */
-export const mountFileIconSprite = (): void => {
+
+export function mountFileIconSprite(): void {
     if (document.getElementById(SPRITE_ELEMENT_ID) !== null) {
         return;
     }
@@ -73,4 +78,4 @@ export const mountFileIconSprite = (): void => {
 
     sprite.id = SPRITE_ELEMENT_ID;
     (document.body ?? document.documentElement).append(sprite);
-};
+}

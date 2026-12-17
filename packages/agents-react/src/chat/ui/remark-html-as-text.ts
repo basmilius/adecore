@@ -44,8 +44,7 @@ function rewriteHtml(parent: MdastNode, convert: (node: MdastNode) => MdastNode 
 /*
  * Raw HTML in a message as the characters a person typed. react-markdown drops an `html` node, so
  * "the <span> element" without backticks would lose the tag. A line break tag is the one exception and
- * becomes a break. Runs before `remark-breaks`, so the
- * newlines of an HTML block still become line breaks.
+ * becomes a break. Runs before `remark-breaks`, so the newlines of an HTML block still become line breaks.
  */
 export function remarkHtmlAsText() {
     return (tree: MdastNode) => {

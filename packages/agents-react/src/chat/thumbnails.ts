@@ -106,16 +106,16 @@ export function useUploadThumbnail(upload: ChatAttachmentUpload): string | null 
             return;
         }
 
-        let cancelled = false;
+        let canceled = false;
 
         void thumbnailOf(upload).then((url) => {
-            if (!cancelled) {
+            if (!canceled) {
                 setReady({ upload, url });
             }
         });
 
         return () => {
-            cancelled = true;
+            canceled = true;
         };
     }, [upload]);
 

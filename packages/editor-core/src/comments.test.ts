@@ -40,9 +40,13 @@ function run(command: EditorCommand, source: string, expected: string, options: 
     expect(render(model)).toBe(expected);
 }
 
-const line = (source: string, expected: string, options: CommandOptions = {}): void => run('toggleLineComment', source, expected, options);
+function line(source: string, expected: string, options: CommandOptions = {}): void {
+    return run('toggleLineComment', source, expected, options);
+}
 
-const block = (source: string, expected: string, options: CommandOptions = {}): void => run('toggleBlockComment', source, expected, options);
+function block(source: string, expected: string, options: CommandOptions = {}): void {
+    return run('toggleBlockComment', source, expected, options);
+}
 
 describe('line comments', () => {
     it('comments a line and moves the caret down one', () => {

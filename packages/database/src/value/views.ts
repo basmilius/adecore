@@ -4,7 +4,7 @@ import { checkJson, prettyJson } from './json.ts';
 
 export type ViewId = 'text' | 'formatted' | 'hex' | 'utf8' | 'uuid';
 
-export const viewsOf = (source: Source, draft: Draft): ViewId[] => {
+export function viewsOf(source: Source, draft: Draft): ViewId[] {
     if (source.binary) {
         const parsed = parseHex(draft.text);
         const hex = parsed.ok ? parsed.hex : source.original.text;
@@ -13,9 +13,9 @@ export const viewsOf = (source: Source, draft: Draft): ViewId[] => {
     }
 
     return source.json ? ['formatted', 'text'] : ['text'];
-};
+}
 
-export const sizeOf = (source: Source, draft: Draft): { unit: 'bytes' | 'characters'; count: number } | null => {
+export function sizeOf(source: Source, draft: Draft): { unit: 'bytes' | 'characters'; count: number } | null {
     if (draft.mode !== 'value') {
         return null;
     }
@@ -27,7 +27,7 @@ export const sizeOf = (source: Source, draft: Draft): { unit: 'bytes' | 'charact
     const parsed = parseHex(draft.text);
 
     return parsed.ok ? { unit: 'bytes', count: parsed.hex.length / 2 } : null;
-};
+}
 
 /* A read only view stops its dump here; the text view and a copy are not limited. */
 const DUMP_LIMIT_BYTES = 16 * 1024;
@@ -38,7 +38,7 @@ export type Rendered =
     | { readonly kind: 'problem'; readonly problem: DraftProblem };
 
 /* What a read only view shows for the draft. The text view is not here, since it is the editor itself. */
-export const renderView = (view: Exclude<ViewId, 'text'>, draft: Draft): Rendered => {
+export function renderView(view: Exclude<ViewId, 'text'>, draft: Draft): Rendered {
     if (draft.mode !== 'value') {
         return { kind: 'empty' };
     }
@@ -76,4 +76,4 @@ export const renderView = (view: Exclude<ViewId, 'text'>, draft: Draft): Rendere
         text: hexDumpLines(parsed.hex, DUMP_LIMIT_BYTES).join('\n'),
         truncated: total > DUMP_LIMIT_BYTES ? { shown: DUMP_LIMIT_BYTES, total } : undefined
     };
-};
+}

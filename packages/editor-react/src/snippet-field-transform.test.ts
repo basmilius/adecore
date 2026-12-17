@@ -16,9 +16,9 @@ const cleanup: (() => void)[] = [];
 
 afterEach(() => cleanup.splice(0).forEach((dispose) => dispose()));
 
-const settle = async (): Promise<void> => {
+async function settle(): Promise<void> {
     await new Promise<void>((done) => setImmediate(done));
-};
+}
 
 class Port implements WorkerRequestPort {
     readonly events = new EventTarget();
@@ -158,7 +158,7 @@ test('input in a pending mirror skips the whole exit and retains the session', a
     expect(host.feature.isActive).toBe(true);
 });
 
-test('an unrelated field edit maps a pending mirror and its parent without cancelling it', async () => {
+test('an unrelated field edit maps a pending mirror and its parent without canceling it', async () => {
     const host = mount('${1:foo} ${2:z} ${3:${1/(.*)/$1/}}$0');
     host.press('Tab');
     await settle();
@@ -632,7 +632,9 @@ test('a waiting explicit completion excludes output inserted at the end of its a
 
 type Host = ReturnType<typeof mount>;
 
-const snapshot = (host: Host) => ({ text: host.editor.getText(), selections: host.editor.getSelections() });
+function snapshot(host: Host) {
+    return { text: host.editor.getText(), selections: host.editor.getSelections() };
+}
 
 function mountInstances(source: string, count: number): Host {
     const host = mount(source);

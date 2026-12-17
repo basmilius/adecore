@@ -18,7 +18,9 @@ const { document } = parseHTML(`<html><body>
 
 const surface = document.getElementById('surface')!;
 
-const partOf = (id: string) => surfacePartOf(document.getElementById(id), surface);
+function partOf(id: string) {
+    return surfacePartOf(document.getElementById(id), surface);
+}
 
 describe('surfacePartOf', () => {
     test('text and space that do nothing of their own stand in for the field', () => {

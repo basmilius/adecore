@@ -5,7 +5,7 @@ import type { TableKind } from '../protocol/index.ts';
 export type TableChange = 'rename' | 'truncate' | 'drop';
 
 /* The statement for a change; `to` is the new name of a rename. */
-export const statementOf = (dialect: Dialect, change: TableChange, ref: TableRef, kind: TableKind, to = ref.table): string => {
+export function statementOf(dialect: Dialect, change: TableChange, ref: TableRef, kind: TableKind, to = ref.table): string {
     switch (change) {
         case 'rename':
             return renameTableSql(dialect, ref.schema, ref.table, to);
@@ -14,4 +14,4 @@ export const statementOf = (dialect: Dialect, change: TableChange, ref: TableRef
         case 'drop':
             return kind === 'view' ? dropViewSql(dialect, ref.schema, ref.table) : dropTableSql(dialect, ref.schema, ref.table);
     }
-};
+}

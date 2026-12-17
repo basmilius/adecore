@@ -62,7 +62,9 @@ export interface SelectProps<T extends string> {
     ref?: Ref<HTMLButtonElement>;
 }
 
-export const isGroup = <T extends string>(entry: SelectItem<T> | SelectGroup<T>): entry is SelectGroup<T> => Array.isArray((entry as SelectGroup<T>).items);
+export function isGroup<T extends string>(entry: SelectItem<T> | SelectGroup<T>): entry is SelectGroup<T> {
+    return Array.isArray((entry as SelectGroup<T>).items);
+}
 
 export const TRIGGER_SIZE = {
     sm: 'h-7 gap-1 px-2',
@@ -79,8 +81,11 @@ const TRIGGER_VARIANT = {
 const TRIGGER_DISABLED = 'data-disabled:cursor-default data-disabled:opacity-50';
 
 /* The trigger of every select, and of any other picker that stands in a row of selects and has to line up with them. */
-export const triggerClassName = (size: keyof typeof TRIGGER_SIZE, variant: keyof typeof TRIGGER_VARIANT, className?: string): string =>
-    clsx('flex shrink-0 items-center whitespace-nowrap text-xs', TRIGGER_SIZE[size], TRIGGER_VARIANT[variant], TRIGGER_DISABLED, className);
+export function triggerClassName(size: keyof typeof TRIGGER_SIZE, variant: keyof typeof TRIGGER_VARIANT, className?: string): string {
+    return clsx('flex shrink-0 items-center whitespace-nowrap text-xs', TRIGGER_SIZE[size], TRIGGER_VARIANT[variant], TRIGGER_DISABLED, className);
+}
 
 /* A description makes the row two lines high; the box keeps the icon on the label's line. */
-export const rowClassName = (item: SelectItem<string>): string => clsx('menu-item', item.description && 'items-start');
+export function rowClassName(item: SelectItem<string>): string {
+    return clsx('menu-item', item.description && 'items-start');
+}

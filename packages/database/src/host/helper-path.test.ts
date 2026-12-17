@@ -7,10 +7,13 @@ import { helperFileName, helperPath } from './helper-path.ts';
 const CHECKOUT = fileURLToPath(new URL('../../helper/', import.meta.url));
 
 /* Every path exists except in the checkout, so only the platform package can answer. */
-const present = (path: string): boolean => !path.startsWith(CHECKOUT);
+function present(path: string): boolean {
+    return !path.startsWith(CHECKOUT);
+}
 
-const find = (platform: string, arch: string, resolve: ((specifier: string) => string) | undefined, exists: (path: string) => boolean): string | null =>
-    helperPath({ platform, arch, env: {}, resolve, exists });
+function find(platform: string, arch: string, resolve: ((specifier: string) => string) | undefined, exists: (path: string) => boolean): string | null {
+    return helperPath({ platform, arch, env: {}, resolve, exists });
+}
 
 describe('helperFileName', () => {
     test('is the binary of the platform', () => {

@@ -31,12 +31,13 @@ const rows: GridRow[] = Array.from({ length: 2000 }, (_, index) => ({
     cells: columns.map((column) => `${column.name}:${index}`)
 }));
 
-const scrollTo = (top: number): Promise<void> =>
-    perform(() => {
+function scrollTo(top: number): Promise<void> {
+    return perform(() => {
         const grid = find('[role=grid]');
         grid.scrollTop = top;
         grid.dispatchEvent(new Event('scroll'));
     });
+}
 
 describe('scrolling a DataGrid', () => {
     let mounted: Mounted;

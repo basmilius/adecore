@@ -16,32 +16,32 @@ export type SelectionGesture = 'only' | 'toggle' | 'extend';
 
 export const NO_LIST_SELECTION: ListSelection = { keys: [], anchor: null, range: [] };
 
-export const selectionGestureOf = (event: Pick<KeyLike, 'metaKey' | 'ctrlKey' | 'shiftKey'>, apple: boolean): SelectionGesture => {
+export function selectionGestureOf(event: Pick<KeyLike, 'metaKey' | 'ctrlKey' | 'shiftKey'>, apple: boolean): SelectionGesture {
     if (event.shiftKey) {
         return 'extend';
     }
 
     return isModHeld(event, apple) ? 'toggle' : 'only';
-};
+}
 
 /* The keys of `order` that are in `keys`, so a selection always reads top to bottom and drops rows that left the list. */
-const inOrder = (order: readonly string[], keys: Iterable<string>): string[] => {
+function inOrder(order: readonly string[], keys: Iterable<string>): string[] {
     const set = new Set(keys);
 
     return order.filter((key) => set.has(key));
-};
+}
 
-const extendFrom = (order: readonly string[], selection: ListSelection, anchor: string, key: string): ListSelection => {
+function extendFrom(order: readonly string[], selection: ListSelection, anchor: string, key: string): ListSelection {
     const from = order.indexOf(anchor);
     const to = order.indexOf(key);
     const range = order.slice(Math.min(from, to), Math.max(from, to) + 1);
     const kept = selection.anchor === anchor ? selection.keys.filter((entry) => !selection.range.includes(entry) || entry === anchor) : selection.keys;
 
     return { keys: inOrder(order, [...kept, ...range]), anchor, range };
-};
+}
 
 /* The selection after a click on `key`, the way a list on the Mac answers it. */
-export const selectInList = (order: readonly string[], selection: ListSelection, key: string, gesture: SelectionGesture): ListSelection => {
+export function selectInList(order: readonly string[], selection: ListSelection, key: string, gesture: SelectionGesture): ListSelection {
     const only: ListSelection = { keys: [key], anchor: key, range: [] };
 
     if (gesture === 'only' || !order.includes(key)) {
@@ -61,25 +61,27 @@ export const selectInList = (order: readonly string[], selection: ListSelection,
     }
 
     return extendFrom(order, selection, anchor, key);
-};
+}
 
 /* Every row, with the anchor kept where it was. */
-export const selectAllInList = (order: readonly string[], selection: ListSelection): ListSelection => ({
-    keys: [...order],
-    anchor: selection.anchor ?? order[0] ?? null,
-    range: []
-});
+export function selectAllInList(order: readonly string[], selection: ListSelection): ListSelection {
+    return {
+        keys: [...order],
+        anchor: selection.anchor ?? order[0] ?? null,
+        range: []
+    };
+}
 
 /*
  * The selection after ⇧↑ (`step` -1) or ⇧↓ (1) from the row with the focus, and the row the focus moves to. The range
  * grows away from the anchor and shrinks back toward it; without an anchor in the list it starts at the focus.
  */
-export const extendInList = (
+export function extendInList(
     order: readonly string[],
     selection: ListSelection,
     focus: string,
     step: -1 | 1
-): { readonly selection: ListSelection; readonly focus: string } => {
+): { readonly selection: ListSelection; readonly focus: string } {
     const at = order.indexOf(focus);
     const next = order[at + step];
 
@@ -90,4 +92,4 @@ export const extendInList = (
     const anchor = selection.anchor !== null && order.includes(selection.anchor) ? selection.anchor : focus;
 
     return { selection: extendFrom(order, selection, anchor, next), focus: next };
-};
+}

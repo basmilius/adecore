@@ -92,12 +92,16 @@ export interface AppScheme {
     isAppSender(isAppWindow: boolean, frame: SenderFrame | null): boolean;
 }
 
-const notFound = (): Response => new Response('Not found', { status: 404 });
+function notFound(): Response {
+    return new Response('Not found', { status: 404 });
+}
 
-const readWhole = async (file: string): Promise<Response> => new Response(new Uint8Array(await readFile(file)));
+async function readWhole(file: string): Promise<Response> {
+    return new Response(new Uint8Array(await readFile(file)));
+}
 
 /* The segments of a path as the URL carries them, decoded, or null when one could climb out or means nothing on its own. */
-export const segmentsOf = (pathname: string): string[] | null => {
+export function segmentsOf(pathname: string): string[] | null {
     // A slash at the end names the same page, as a link to `/settings/` does.
     const path = pathname.replace(/^\/+/, '').replace(/\/$/, '');
 
@@ -124,7 +128,7 @@ export const segmentsOf = (pathname: string): string[] | null => {
     }
 
     return segments;
-};
+}
 
 /*
  * Registers nothing by itself. The app hands `privileged` to `protocol.registerSchemesAsPrivileged`

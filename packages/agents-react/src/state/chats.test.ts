@@ -289,10 +289,12 @@ describe('the statuses beside the threads', () => {
         expect(useChats.getState().activityByKey).toBe(activities);
 
         useChats.getState().apply(key, { type: 'info', info: info({ status: 'needs-you' }) });
+
         expect(useChats.getState().activityByKey).not.toBe(activities);
         expect(useChats.getState().activityByKey[key]?.info.status).toBe('needs-you');
 
         useChats.getState().forget(key);
+
         expect(useChats.getState().activityByKey[key]).toBeUndefined();
     });
 

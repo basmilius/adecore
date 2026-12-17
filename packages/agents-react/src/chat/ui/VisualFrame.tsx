@@ -47,7 +47,9 @@ function personActsIn(frame: HTMLIFrameElement): boolean {
     return frame.ownerDocument.activeElement === frame && navigator.userActivation?.isActive !== false;
 }
 
-const defaultHeight = (): number => DEFAULT_HEIGHT_PX;
+function defaultHeight(): number {
+    return DEFAULT_HEIGHT_PX;
+}
 
 /* A visual of a chat, its page read from the chat's attachments under the visual's id. */
 export function VisualFrame({ chatId, visual, fill = false, className }: VisualFrameProps) {

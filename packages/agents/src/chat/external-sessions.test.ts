@@ -44,9 +44,13 @@ function memoryFs(files: Record<string, { content: string; mtimeMs?: number }>) 
     return { fs, touched };
 }
 
-const lines = (...entries: unknown[]): string => entries.map((entry) => JSON.stringify(entry)).join('\n');
+function lines(...entries: unknown[]): string {
+    return entries.map((entry) => JSON.stringify(entry)).join('\n');
+}
 
-const userLine = (text: string, extra: Record<string, unknown> = {}) => ({ type: 'user', message: { role: 'user', content: text }, ...extra });
+function userLine(text: string, extra: Record<string, unknown> = {}) {
+    return { type: 'user', message: { role: 'user', content: text }, ...extra };
+}
 
 describe('Claude sessions', () => {
     const folder = '/work/app';
@@ -98,6 +102,7 @@ describe('Claude sessions', () => {
         });
 
         const sessions = await listClaudeSessions({ projectsDir: projects, folder, fs });
+
         expect(sessions.map((session) => session.title)).toEqual(['Find why the login test is flaky']);
     });
 });

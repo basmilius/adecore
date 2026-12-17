@@ -212,7 +212,7 @@ interface DeliverWaitingDeps {
 
 /*
  * Leaves the note in the parent, once. A request that no longer waits (answered, allowed, taken back
- * by its CLI, or cancelled by a restart) is news about nothing, so it says nothing. The preamble waits
+ * by its CLI, or canceled by a restart) is news about nothing, so it says nothing. The preamble waits
  * for the parent's next turn, so it is dropped when the request settled by then; the note stays.
  */
 export function deliverWaitingHandler(deps: DeliverWaitingDeps) {

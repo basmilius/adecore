@@ -42,7 +42,9 @@ function probe(cli: FakeCli, extra: { timer?: ManualClock; onSession?(info: AcpS
     return { ...run, reading };
 }
 
-const agent = (options: FakeAcpOptions = {}): FakeCli => fakeAcpWith(options);
+function agent(options: FakeAcpOptions = {}): FakeCli {
+    return fakeAcpWith(options);
+}
 
 describe('askAcpAccount', () => {
     test('reads a session the agent opens as signed in, in an empty folder of its own', async () => {

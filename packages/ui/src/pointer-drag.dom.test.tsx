@@ -15,8 +15,9 @@ interface Scene {
     readonly onLeaveWindow?: (payload: Card, held: () => boolean) => void;
 }
 
-const pointer = (type: string, clientX = 0, clientY = 0): Event =>
-    Object.assign(new Event(type, { bubbles: true, cancelable: true }), { button: 0, ctrlKey: false, pointerId: 1, clientX, clientY });
+function pointer(type: string, clientX = 0, clientY = 0): Event {
+    return Object.assign(new Event(type, { bubbles: true, cancelable: true }), { button: 0, ctrlKey: false, pointerId: 1, clientX, clientY });
+}
 
 describe('a pointer drag onto a drop target', () => {
     let container: HTMLDivElement;

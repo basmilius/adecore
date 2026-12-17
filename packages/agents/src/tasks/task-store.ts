@@ -123,7 +123,7 @@ export class TaskStore {
 
     /*
      * Ends an open task with its result; null when it was not open any more, which is how the first of
-     * `done`, the end of a turn and an exit wins. A cancelled task wakes nobody.
+     * `done`, the end of a turn and an exit wins. A canceled task wakes nobody.
      */
     async settle(id: string, status: 'done' | 'failed' | 'cancelled', result: TaskResult | null, now: number): Promise<Task | null> {
         const task = this.tasks.get(id);
@@ -172,7 +172,7 @@ export class TaskStore {
         return handed;
     }
 
-    /* Cancels the open tasks of these children, with the reason as the result; a cancelled task wakes nobody. */
+    /* Cancels the open tasks of these children, with the reason as the result; a canceled task wakes nobody. */
     async cancelOpen(childIds: ReadonlySet<string>, reason: string, now: number): Promise<Task[]> {
         const cancelled: Task[] = [];
 
@@ -236,7 +236,7 @@ export class TaskStore {
 
     /*
      * What this project wrote down for ids it no longer has. A task whose parent is gone has nobody to
-     * report to and goes; an open task whose child is gone is cancelled and stays, so its parent sees why.
+     * report to and goes; an open task whose child is gone is canceled and stays, so its parent sees why.
      */
     async prune(projectId: string, ids: ReadonlySet<string>, now: number): Promise<Task[]> {
         const cancelled: Task[] = [];

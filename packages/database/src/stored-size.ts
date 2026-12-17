@@ -1,5 +1,5 @@
 /* A size in pixels a view wrote to the app's storage, or `null` when the text is missing, broken or not at least `minimum`. */
-export const parseStoredSize = (raw: string | null | undefined, minimum: number): number | null => {
+export function parseStoredSize(raw: string | null | undefined, minimum: number): number | null {
     try {
         const value: unknown = JSON.parse(raw ?? 'null');
 
@@ -7,4 +7,4 @@ export const parseStoredSize = (raw: string | null | undefined, minimum: number)
     } catch {
         return null;
     }
-};
+}

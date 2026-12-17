@@ -4,11 +4,11 @@ import type { SnippetTransformInput, SnippetTransformOutput } from './snippet-tr
 import { SnippetTransformQueueError, SnippetTransforms } from './snippet-transform-queue.ts';
 import { ManualTimers } from './timers.ts';
 
-const settle = async (): Promise<void> => {
+async function settle(): Promise<void> {
     for (let index = 0; index < 12; index++) {
         await Promise.resolve();
     }
-};
+}
 
 class Port implements WorkerRequestPort {
     readonly events = new EventTarget();
@@ -31,7 +31,9 @@ class Port implements WorkerRequestPort {
     }
 }
 
-const job = (value: string) => [{ value, pattern: '(.)', flags: '', format: [{ kind: 'capture' as const, index: 1 }] }];
+function job(value: string) {
+    return [{ value, pattern: '(.)', flags: '', format: [{ kind: 'capture' as const, index: 1 }] }];
+}
 
 function setup() {
     const timers = new ManualTimers(),

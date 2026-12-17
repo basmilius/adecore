@@ -3,7 +3,9 @@ import { MENU_BAR_ROLES, MENU_ROLES, type MenuNode, type MenuSpec } from './brid
 import type { PageKeys } from './page-keys.ts';
 
 /* Named instead of the role, because the role follows the focused web contents, which is a guest page as soon as one has the keyboard. */
-export const devToolsAccelerator = (platform: NodeJS.Platform = process.platform): string => (platform === 'darwin' ? 'Alt+Command+I' : 'Ctrl+Shift+I');
+export function devToolsAccelerator(platform: NodeJS.Platform = process.platform): string {
+    return platform === 'darwin' ? 'Alt+Command+I' : 'Ctrl+Shift+I';
+}
 
 export interface MenuTemplateOptions<Action extends string> {
     /* A command picked from the menu; `byKey` when Electron says its accelerator fired it. */
@@ -13,7 +15,7 @@ export interface MenuTemplateOptions<Action extends string> {
     platform?: NodeJS.Platform;
 }
 
-export const menuTemplateOf = <Action extends string>(spec: MenuSpec<Action>, options: MenuTemplateOptions<Action>): MenuItemConstructorOptions[] | null => {
+export function menuTemplateOf<Action extends string>(spec: MenuSpec<Action>, options: MenuTemplateOptions<Action>): MenuItemConstructorOptions[] | null {
     if (!Array.isArray(spec?.menus)) {
         return null;
     }
@@ -54,7 +56,7 @@ export const menuTemplateOf = <Action extends string>(spec: MenuSpec<Action>, op
         ...(menu.role !== undefined && MENU_BAR_ROLES.includes(menu.role) ? { role: menu.role } : {}),
         submenu: itemsOf(menu.items)
     }));
-};
+}
 
 export interface StaticMenuOptions {
     appName: string;
@@ -68,13 +70,15 @@ export interface StaticMenuOptions {
     platform?: NodeJS.Platform;
 }
 
-const withSeparator = (items: MenuItemConstructorOptions[]): MenuItemConstructorOptions[] => (items.length > 0 ? [...items, { type: 'separator' }] : []);
+function withSeparator(items: MenuItemConstructorOptions[]): MenuItemConstructorOptions[] {
+    return items.length > 0 ? [...items, { type: 'separator' }] : [];
+}
 
 /*
  * The menu until the page sends its own, and while no window is open, so Quit is always there. The View
  * menu leaves out reload and zoom: their keys are taken before the page sees them, and a reload drops its state.
  */
-export const staticMenuTemplate = (options: StaticMenuOptions): MenuItemConstructorOptions[] => {
+export function staticMenuTemplate(options: StaticMenuOptions): MenuItemConstructorOptions[] {
     const platform = options.platform ?? process.platform;
     const appItems = options.appItems ?? [];
     const quitItems = options.quitItems ?? [];
@@ -112,7 +116,7 @@ export const staticMenuTemplate = (options: StaticMenuOptions): MenuItemConstruc
     };
 
     return [appMenu, ...fileMenu, { role: 'editMenu' }, viewMenu, { role: 'windowMenu' }];
-};
+}
 
 export interface MenuWindow {
     isMinimized(): boolean;

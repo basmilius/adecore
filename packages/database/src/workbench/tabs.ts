@@ -19,16 +19,23 @@ export const STORAGE_KEY = 'database:workbench';
 
 export const emptyState: WorkbenchState = { tabs: [], activeId: null, serial: 0, consoles: 0 };
 
-export const connectionIdOf = (tab: WorkbenchTab): string => (tab.kind === 'table' ? tab.ref.connectionId : tab.connectionId);
+export function connectionIdOf(tab: WorkbenchTab): string {
+    return tab.kind === 'table' ? tab.ref.connectionId : tab.connectionId;
+}
 
-const tableTabId = (ref: TableRef): string => `table:${ref.connectionId}\u0000${ref.schema}\u0000${ref.table}`;
+function tableTabId(ref: TableRef): string {
+    return `table:${ref.connectionId}\u0000${ref.schema}\u0000${ref.table}`;
+}
 
-const isDesignerOf = (tab: WorkbenchTab, connectionId: string, schema: string, table: string): boolean =>
-    tab.kind === 'designer' && tab.connectionId === connectionId && tab.schema === schema && tab.table === table;
+function isDesignerOf(tab: WorkbenchTab, connectionId: string, schema: string, table: string): boolean {
+    return tab.kind === 'designer' && tab.connectionId === connectionId && tab.schema === schema && tab.table === table;
+}
 
-const add = (state: WorkbenchState, tab: WorkbenchTab): WorkbenchState => ({ ...state, tabs: [...state.tabs, tab], activeId: tab.id });
+function add(state: WorkbenchState, tab: WorkbenchTab): WorkbenchState {
+    return { ...state, tabs: [...state.tabs, tab], activeId: tab.id };
+}
 
-const update = (state: WorkbenchState, id: string, change: (tab: WorkbenchTab) => WorkbenchTab): WorkbenchState => {
+function update(state: WorkbenchState, id: string, change: (tab: WorkbenchTab) => WorkbenchTab): WorkbenchState {
     let changed = false;
 
     const tabs = state.tabs.map((tab) => {
@@ -43,13 +50,14 @@ const update = (state: WorkbenchState, id: string, change: (tab: WorkbenchTab) =
     });
 
     return changed ? { ...state, tabs } : state;
-};
+}
 
-export const focusTab = (state: WorkbenchState, id: string): WorkbenchState =>
-    state.activeId === id || !state.tabs.some((tab) => tab.id === id) ? state : { ...state, activeId: id };
+export function focusTab(state: WorkbenchState, id: string): WorkbenchState {
+    return state.activeId === id || !state.tabs.some((tab) => tab.id === id) ? state : { ...state, activeId: id };
+}
 
 /* A table opens once per table; a filtered one is always a tab of its own, since the filter is what the person asked to see. */
-export const openTable = (state: WorkbenchState, ref: TableRef, view: TableViewMode, where?: string): WorkbenchState => {
+export function openTable(state: WorkbenchState, ref: TableRef, view: TableViewMode, where?: string): WorkbenchState {
     if (where !== undefined && where.trim() !== '') {
         return add({ ...state, serial: state.serial + 1 }, { id: `filtered:${state.serial + 1}`, kind: 'table', ref, view, where });
     }
@@ -62,17 +70,17 @@ export const openTable = (state: WorkbenchState, ref: TableRef, view: TableViewM
     }
 
     return focusTab(setTableView(state, id, view), id);
-};
+}
 
-export const openConsole = (state: WorkbenchState, connectionId: string, schema?: string, sql = ''): WorkbenchState => {
+export function openConsole(state: WorkbenchState, connectionId: string, schema?: string, sql = ''): WorkbenchState {
     const serial = state.serial + 1;
     const consoles = state.consoles + 1;
 
     return add({ ...state, serial, consoles }, { id: `console:${serial}`, kind: 'console', connectionId, schema, sql, number: consoles });
-};
+}
 
 /* A table is designed in one tab; a new table gets a tab each time. */
-export const openDesigner = (state: WorkbenchState, connectionId: string, schema: string, table?: string): WorkbenchState => {
+export function openDesigner(state: WorkbenchState, connectionId: string, schema: string, table?: string): WorkbenchState {
     const existing = table === undefined ? undefined : state.tabs.find((tab) => isDesignerOf(tab, connectionId, schema, table));
 
     if (existing !== undefined) {
@@ -82,15 +90,17 @@ export const openDesigner = (state: WorkbenchState, connectionId: string, schema
     const serial = state.serial + 1;
 
     return add({ ...state, serial }, { id: `designer:${serial}`, kind: 'designer', connectionId, schema, table });
-};
+}
 
-export const setTableView = (state: WorkbenchState, id: string, view: TableViewMode): WorkbenchState =>
-    update(state, id, (tab) => (tab.kind === 'table' && tab.view !== view ? { ...tab, view } : tab));
+export function setTableView(state: WorkbenchState, id: string, view: TableViewMode): WorkbenchState {
+    return update(state, id, (tab) => (tab.kind === 'table' && tab.view !== view ? { ...tab, view } : tab));
+}
 
-export const setConsoleSql = (state: WorkbenchState, id: string, sql: string): WorkbenchState =>
-    update(state, id, (tab) => (tab.kind === 'console' && tab.sql !== sql ? { ...tab, sql } : tab));
+export function setConsoleSql(state: WorkbenchState, id: string, sql: string): WorkbenchState {
+    return update(state, id, (tab) => (tab.kind === 'console' && tab.sql !== sql ? { ...tab, sql } : tab));
+}
 
-export const setDesignerTable = (state: WorkbenchState, id: string, table: string): WorkbenchState => {
+export function setDesignerTable(state: WorkbenchState, id: string, table: string): WorkbenchState {
     const subject = state.tabs.find((tab) => tab.id === id);
 
     if (subject?.kind !== 'designer' || subject.table === table) {
@@ -100,9 +110,9 @@ export const setDesignerTable = (state: WorkbenchState, id: string, table: strin
     const tabs = state.tabs.filter((tab) => tab.id === id || !isDesignerOf(tab, subject.connectionId, subject.schema, table));
 
     return update({ ...state, tabs }, id, (tab) => (tab.kind === 'designer' ? { ...tab, table } : tab));
-};
+}
 
-export const closeTab = (state: WorkbenchState, id: string): WorkbenchState => {
+export function closeTab(state: WorkbenchState, id: string): WorkbenchState {
     const at = state.tabs.findIndex((tab) => tab.id === id);
 
     if (at < 0) {
@@ -112,9 +122,9 @@ export const closeTab = (state: WorkbenchState, id: string): WorkbenchState => {
     const tabs = state.tabs.filter((tab) => tab.id !== id);
 
     return { ...state, tabs, activeId: state.activeId === id ? (tabs[Math.min(at, tabs.length - 1)]?.id ?? null) : state.activeId };
-};
+}
 
-export const pruneTabs = (state: WorkbenchState, connectionIds: ReadonlySet<string>): WorkbenchState => {
+export function pruneTabs(state: WorkbenchState, connectionIds: ReadonlySet<string>): WorkbenchState {
     const tabs = state.tabs.filter((tab) => connectionIds.has(connectionIdOf(tab)));
 
     if (tabs.length === state.tabs.length) {
@@ -122,23 +132,29 @@ export const pruneTabs = (state: WorkbenchState, connectionIds: ReadonlySet<stri
     }
 
     return { ...state, tabs, activeId: tabs.some((tab) => tab.id === state.activeId) ? state.activeId : (tabs.at(-1)?.id ?? null) };
-};
+}
 
-export const serializeState = (state: WorkbenchState): string => JSON.stringify({ version: 1, ...state });
+export function serializeState(state: WorkbenchState): string {
+    return JSON.stringify({ version: 1, ...state });
+}
 
-const isText = (value: unknown): value is string => typeof value === 'string' && value !== '';
+function isText(value: unknown): value is string {
+    return typeof value === 'string' && value !== '';
+}
 
-const isOptionalText = (value: unknown): value is string | undefined => value === undefined || typeof value === 'string';
+function isOptionalText(value: unknown): value is string | undefined {
+    return value === undefined || typeof value === 'string';
+}
 
-const refOf = (value: unknown): TableRef | null => {
+function refOf(value: unknown): TableRef | null {
     const ref = value as Partial<Record<keyof TableRef, unknown>> | null;
 
     return typeof ref === 'object' && ref !== null && isText(ref.connectionId) && isText(ref.schema) && isText(ref.table)
         ? { connectionId: ref.connectionId, schema: ref.schema, table: ref.table }
         : null;
-};
+}
 
-const tabOf = (value: unknown): WorkbenchTab | null => {
+function tabOf(value: unknown): WorkbenchTab | null {
     const raw = value as Record<string, unknown> | null;
 
     if (typeof raw !== 'object' || raw === null || !isText(raw.id)) {
@@ -165,10 +181,10 @@ const tabOf = (value: unknown): WorkbenchTab | null => {
         default:
             return null;
     }
-};
+}
 
 /* What a past run stored, or an empty workbench for anything that is missing or not ours. A tab that is not valid is left out, the rest stays. */
-export const parseState = (raw: string | null): WorkbenchState => {
+export function parseState(raw: string | null): WorkbenchState {
     if (raw === null) {
         return emptyState;
     }
@@ -207,4 +223,4 @@ export const parseState = (raw: string | null): WorkbenchState => {
         serial: Math.max(counter(data.serial), ...tabs.map((tab) => Number(/^(?:filtered|console|designer):(\d+)$/.exec(tab.id)?.[1] ?? 0))),
         consoles: Math.max(counter(data.consoles), ...tabs.map((tab) => (tab.kind === 'console' ? tab.number : 0)))
     };
-};
+}

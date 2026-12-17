@@ -2,8 +2,13 @@ import './test-setup.ts';
 import { describe, expect, test } from 'bun:test';
 import { definitionSnippetOf, distinguishingFolders, highlightedLinesOf, peekFilesOf, snippetOf, visualColumnOf } from './peek-model.ts';
 
-const at = (line: number, character: number) => ({ line, character });
-const place = (uri: string, line: number) => ({ uri, range: { start: at(line, 2), end: at(line, 6) } });
+function at(line: number, character: number) {
+    return { line, character };
+}
+
+function place(uri: string, line: number) {
+    return { uri, range: { start: at(line, 2), end: at(line, 6) } };
+}
 
 describe('the places of a peek', () => {
     test('groups by file with the open file first, the others in the order given, and each file by line', () => {

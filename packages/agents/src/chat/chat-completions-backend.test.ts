@@ -32,11 +32,12 @@ function toolCall(id: string, name: string, args: unknown): () => Response {
 
 const listCall = toolCall('call-1', 'list_files', { path: '.' });
 
-const reply = (text: string) =>
-    stream({
+function reply(text: string) {
+    return stream({
         choices: [{ delta: { content: text }, finish_reason: 'stop' }],
         usage: { prompt_tokens: 120, completion_tokens: 30, prompt_tokens_details: { cached_tokens: 20 }, completion_tokens_details: { reasoning_tokens: 5 } }
     });
+}
 
 /* What a backend reported, with a wait for the first event that fits (one already seen counts). */
 class EventLog {
@@ -168,7 +169,9 @@ async function rig(responses: Array<() => Response>, options: RigOptions = {}) {
     };
 }
 
-const isDone = (event: BackendEvent) => event.type === 'turn.done';
+function isDone(event: BackendEvent) {
+    return event.type === 'turn.done';
+}
 
 describe('a chat on a chat completions API', () => {
     test('a tool runs only after approval and the model hears its result', async () => {

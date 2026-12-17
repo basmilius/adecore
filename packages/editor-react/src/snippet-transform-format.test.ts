@@ -1,7 +1,9 @@
 import { expect, test } from 'bun:test';
 import { applySnippetTransform, compileSnippetTransformFormat, validateSnippetTransformJobs } from './snippet-transform-format.ts';
 
-const job = (value: string, format: string, pattern = '(.*)', flags = '') => ({ value, pattern, flags, format: compileSnippetTransformFormat(format) });
+function job(value: string, format: string, pattern = '(.*)', flags = '') {
+    return { value, pattern, flags, format: compileSnippetTransformFormat(format) };
+}
 
 for (const [operation, source, expected] of [
     ['upcase', 'hello', 'HELLO'],

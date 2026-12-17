@@ -7,7 +7,7 @@ export interface CardContextValue {
     readonly section: RefObject<HTMLElement | null>;
 
     /* False when the caller names the card itself, so the header leaves `aria-labelledby` alone. */
-    readonly labelledByTitle: boolean;
+    readonly labeledByTitle: boolean;
 }
 
 export const CardContext = createContext<CardContextValue | null>(null);

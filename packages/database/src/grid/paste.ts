@@ -7,7 +7,7 @@ export interface PasteWrite {
 }
 
 /* Text as a spreadsheet copies it: a line per row, a tab between cells, and a field with a tab, line break or quote in double quotes. */
-export const parsePasted = (text: string): string[][] => {
+export function parsePasted(text: string): string[][] {
     const lines: string[][] = [];
     let line: string[] = [];
     let field = '';
@@ -53,14 +53,14 @@ export const parsePasted = (text: string): string[][] => {
     }
 
     return lines;
-};
+}
 
 /*
  * What a paste writes into a block. One cell takes the text whole, line breaks and all. A block of several
  * cells takes a line per row from the top, and a line's cells across its columns; a single line or a single
  * value repeats over every row or column, and what is left over on either side stays as it was.
  */
-export const pasteWrites = (text: string, block: RangeBlock): PasteWrite[] => {
+export function pasteWrites(text: string, block: RangeBlock): PasteWrite[] {
     const [first] = block.columns;
 
     if (first === undefined || text === '') {
@@ -91,4 +91,4 @@ export const pasteWrites = (text: string, block: RangeBlock): PasteWrite[] => {
     }
 
     return writes;
-};
+}

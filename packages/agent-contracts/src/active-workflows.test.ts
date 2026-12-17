@@ -25,7 +25,9 @@ function agent(startedAt: number | null, durationMs: number | null): ChatWorkflo
     return { index: 0, label: 'a', phaseIndex: null, agentId: 'a', status: 'done', startedAt, durationMs, lastTool: null };
 }
 
-const ids = (items: readonly ChatItem[]) => activeWorkflows(items).map((item) => item.id);
+function ids(items: readonly ChatItem[]) {
+    return activeWorkflows(items).map((item) => item.id);
+}
 
 describe('activeWorkflows', () => {
     test('a running workflow counts wherever it is, and one after the last message counts whatever its state', () => {

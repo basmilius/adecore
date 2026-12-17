@@ -33,8 +33,13 @@ function move(source: string, command: EditorCommand, options: CommandOptions = 
     return changed ? marked(model.getText(), model.getSelections()) : false;
 }
 
-const down = (source: string, options: CommandOptions = {}) => move(source, 'moveStatementDown', options);
-const up = (source: string, options: CommandOptions = {}) => move(source, 'moveStatementUp', options);
+function down(source: string, options: CommandOptions = {}) {
+    return move(source, 'moveStatementDown', options);
+}
+
+function up(source: string, options: CommandOptions = {}) {
+    return move(source, 'moveStatementUp', options);
+}
 
 describe('Move Statement', () => {
     it('swaps a statement with the one after it or before it', () => {

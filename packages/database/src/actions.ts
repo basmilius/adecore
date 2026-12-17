@@ -53,7 +53,7 @@ export interface DatabaseStorage {
     set(key: string, value: string | null): void;
 }
 
-/* The app's file dialogs, for export and import. Each resolves the chosen absolute path, or `null` when the person cancelled. */
+/* The app's file dialogs, for export and import. Each resolves the chosen absolute path, or `null` when the person canceled. */
 export interface DatabaseFiles {
     save(options: { readonly suggestedName: string; readonly format: 'csv' | 'tsv' | 'json' | 'sql' }): Promise<string | null>;
     open(options: { readonly formats: readonly ('csv' | 'tsv')[] }): Promise<string | null>;

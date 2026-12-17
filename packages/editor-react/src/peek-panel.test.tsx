@@ -50,13 +50,15 @@ const language = {
     peek: { toggleFile: () => undefined, go: () => undefined, select: () => undefined, close: () => undefined }
 } as unknown as EditorLanguage;
 
-const place = (id: string, line: number, text: string, name: { start: number; end: number } | null) => ({
-    id,
-    line,
-    text,
-    name,
-    location: { uri: 'file:///work/src/a.ts', range: { start: { line, character: 0 }, end: { line, character: 3 } } }
-});
+function place(id: string, line: number, text: string, name: { start: number; end: number } | null) {
+    return {
+        id,
+        line,
+        text,
+        name,
+        location: { uri: 'file:///work/src/a.ts', range: { start: { line, character: 0 }, end: { line, character: 3 } } }
+    };
+}
 
 /* What the highlighter of shiki puts out for code: one span per line, tokens inside. */
 function highlighted(code: string): string {

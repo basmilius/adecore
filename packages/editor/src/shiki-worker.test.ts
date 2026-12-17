@@ -236,11 +236,11 @@ describe('diff syntax service', () => {
         const clock = steps();
         const { service, tokens } = harness(highlighter, clock.pause);
         const render = spyOn(highlighter, 'codeToTokensBase');
-        const cancelled = service.handle({ type: 'request', generation: 1, index: 2, document: DOCUMENT });
+        const canceled = service.handle({ type: 'request', generation: 1, index: 2, document: DOCUMENT });
         await clock.paused();
         expect(render).toHaveBeenCalledTimes(1);
         await service.handle({ type: 'cancel', generation: 1 });
-        await cancelled;
+        await canceled;
         expect(tokens()).toEqual([]);
         const resumed = service.handle({ type: 'request', generation: 1, index: 1 });
         clock.next();

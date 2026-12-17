@@ -30,7 +30,9 @@ async function draw(rails: { top?: ReactNode } | undefined): Promise<HTMLElement
     return host;
 }
 
-const rowOfBar = (host: HTMLElement) => host.querySelector('[data-lone-bar]')?.closest('header')?.getAttribute('data-row');
+function rowOfBar(host: HTMLElement) {
+    return host.querySelector('[data-lone-bar]')?.closest('header')?.getAttribute('data-row');
+}
 
 afterEach(() => {
     act(() => root?.unmount());

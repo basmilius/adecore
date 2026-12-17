@@ -5,14 +5,16 @@ import { UNCOMMITTED, authorsText, authorshipOf, mapBlame, shortName } from './c
 import type { GitBlameCommit } from './host-types.ts';
 import dutchWords from './locales/nl.ts';
 
-const commit = (author: string, at: number, summary = 'Change'): GitBlameCommit => ({
-    hash: `${author}${at}`.padEnd(40, '0'),
-    shortHash: `${author}${at}`.slice(0, 7),
-    author,
-    email: `${author.toLowerCase()}@example.com`,
-    at,
-    summary
-});
+function commit(author: string, at: number, summary = 'Change'): GitBlameCommit {
+    return {
+        hash: `${author}${at}`.padEnd(40, '0'),
+        shortHash: `${author}${at}`.slice(0, 7),
+        author,
+        email: `${author.toLowerCase()}@example.com`,
+        at,
+        summary
+    };
+}
 
 const BASE = ['one', 'two', 'three', 'four', 'five'].join('\n') + '\n';
 

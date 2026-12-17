@@ -44,14 +44,15 @@ const MODIFIER_FIELDS: Readonly<Record<string, 'mod' | 'ctrl' | 'meta' | 'alt' |
     Shift: 'shift'
 };
 
-const isKey = (word: string): boolean =>
-    /^[A-Za-z0-9]$/.test(word) || word in PUNCTUATION_CODES || CHARACTER_KEYS.has(word) || NAMED_KEYS.has(word) || FUNCTION_KEY.test(word);
+function isKey(word: string): boolean {
+    return /^[A-Za-z0-9]$/.test(word) || word in PUNCTUATION_CODES || CHARACTER_KEYS.has(word) || NAMED_KEYS.has(word) || FUNCTION_KEY.test(word);
+}
 
 /**
  * Parses `Mod+Shift+K`. Throws on a word it does not know or on two keys, so a typo in a table fails
  * the moment the module loads instead of leaving a shortcut that never fires.
  */
-export const shortcut = (text: string): Shortcut => {
+export function shortcut(text: string): Shortcut {
     // A trailing `++` is the plus key itself, which a plain split would read as two empty words.
     const words = text === '+' ? ['+'] : text.endsWith('++') ? [...text.slice(0, -2).split('+'), '+'] : text.split('+');
     const result: Shortcut = { mod: false, ctrl: false, meta: false, alt: false, shift: false, key: '' };
@@ -75,10 +76,10 @@ export const shortcut = (text: string): Shortcut => {
     }
 
     return result;
-};
+}
 
 // Letters and digits match on `code`: with Shift held `key` says `!` for 1, and Option's dead keys change it on macOS.
-const matchesKey = (key: string, event: KeyLike): boolean => {
+function matchesKey(key: string, event: KeyLike): boolean {
     if (/^[A-Z]$/.test(key)) {
         return event.code === `Key${key}`;
     }
@@ -99,10 +100,10 @@ const matchesKey = (key: string, event: KeyLike): boolean => {
     }
 
     return event.key === key;
-};
+}
 
 /* Strict: every modifier the shortcut does not name has to be up, so Ctrl+K on macOS is not Cmd+K. */
-export const matchesShortcut = (target: Shortcut, event: KeyLike, apple: boolean): boolean => {
+export function matchesShortcut(target: Shortcut, event: KeyLike, apple: boolean): boolean {
     const meta = target.meta || (target.mod && apple);
     const ctrl = target.ctrl || (target.mod && !apple);
 
@@ -111,7 +112,7 @@ export const matchesShortcut = (target: Shortcut, event: KeyLike, apple: boolean
     }
 
     return matchesKey(target.key, event);
-};
+}
 
 /* The punctuation keys by their code, the other way round from `PUNCTUATION_CODES`. */
 const PUNCTUATION_BY_CODE: Readonly<Record<string, string>> = /* @__PURE__ */ Object.fromEntries(
@@ -119,7 +120,7 @@ const PUNCTUATION_BY_CODE: Readonly<Record<string, string>> = /* @__PURE__ */ Ob
 );
 
 /* The key of an event in the words `shortcut()` writes, or null for a key it has no word for. */
-const keyOfEvent = (event: KeyLike): string | null => {
+function keyOfEvent(event: KeyLike): string | null {
     const { code, key } = event;
 
     // An input method's own key press, with the code of the key it was typed on.
@@ -144,22 +145,26 @@ const keyOfEvent = (event: KeyLike): string | null => {
     }
 
     return CHARACTER_KEYS.has(key) || NAMED_KEYS.has(key) || FUNCTION_KEY.test(key) ? key : null;
-};
+}
+
+type RecordedKey = KeyLike & Partial<Pick<KeyboardEvent, 'getModifierState'>>;
 
 /*
- * Windows reports AltGr as Ctrl+Alt, so a character typed with it looks like a shortcut. Option on macOS
- * is never AltGr, and some engines answer `AltGraph` for it, so Cmd and macOS rule it out. A key that
- * types its own letter or digit is Ctrl+Alt+<key> whatever the engine says, and only a different
- * character (`@` on the 2 key) is AltGr text.
+ * Windows reports AltGr as Ctrl+Alt, so a character typed with it looks like a shortcut. Some engines answer
+ * `AltGraph` for Option on macOS, so macOS is ruled out. A key that types its own letter or digit is plain
+ * Ctrl+Alt+<key>, so only a different character (`@` on the 2 key) is AltGr text.
  */
-export const isAltGrText = (event: KeyLike & Partial<Pick<KeyboardEvent, 'getModifierState'>>, apple: boolean): boolean =>
-    !apple &&
-    event.ctrlKey &&
-    event.altKey &&
-    !event.metaKey &&
-    event.getModifierState?.('AltGraph') === true &&
-    event.key.length === 1 &&
-    event.key.toUpperCase() !== keyOfEvent(event);
+export function isAltGrText(event: RecordedKey, apple: boolean): boolean {
+    return (
+        !apple &&
+        event.ctrlKey &&
+        event.altKey &&
+        !event.metaKey &&
+        event.getModifierState?.('AltGraph') === true &&
+        event.key.length === 1 &&
+        event.key.toUpperCase() !== keyOfEvent(event)
+    );
+}
 
 /**
  * Reads a key press as a shortcut, for a screen that records one. The platform's modifier becomes `mod`, so
@@ -167,7 +172,7 @@ export const isAltGrText = (event: KeyLike & Partial<Pick<KeyboardEvent, 'getMod
  * Null for a modifier pressed alone and for a key `shortcut()` cannot write, such as a numpad digit, or `_`
  * where Shift and `-` type it. Also null for a character typed with AltGr, not a shortcut.
  */
-export const shortcutFromEvent = (event: KeyLike & Partial<Pick<KeyboardEvent, 'getModifierState'>>, apple: boolean): Shortcut | null => {
+export function shortcutFromEvent(event: RecordedKey, apple: boolean): Shortcut | null {
     const key = keyOfEvent(event);
 
     if (key === null || isAltGrText(event, apple)) {
@@ -185,10 +190,10 @@ export const shortcutFromEvent = (event: KeyLike & Partial<Pick<KeyboardEvent, '
 
     // What the result would not match is a press `shortcut()` has no word for.
     return matchesShortcut(result, event, apple) ? result : null;
-};
+}
 
 /* Writes a shortcut the way `shortcut()` reads it, such as `Mod+Shift+K`, to keep it as text. */
-export const shortcutText = (target: Shortcut): string => {
+export function shortcutText(target: Shortcut): string {
     const words: string[] = [];
 
     for (const [word, field] of Object.entries(MODIFIER_FIELDS)) {
@@ -202,7 +207,7 @@ export const shortcutText = (target: Shortcut): string => {
     }
 
     return words.join('+');
-};
+}
 
 const KEY_LABELS: Record<string, { apple: string; other: string }> = {
     Enter: { apple: '↩', other: 'Enter' },
@@ -218,7 +223,7 @@ const KEY_LABELS: Record<string, { apple: string; other: string }> = {
 };
 
 /* In the order the platform prints them. */
-export const shortcutParts = (target: Shortcut, apple: boolean): string[] => {
+export function shortcutParts(target: Shortcut, apple: boolean): string[] {
     const parts: string[] = [];
 
     if (apple) {
@@ -261,10 +266,12 @@ export const shortcutParts = (target: Shortcut, apple: boolean): string[] => {
     }
 
     return parts;
-};
+}
 
 /* `⌥⇧⌘K` on macOS, `Ctrl+Alt+Shift+K` elsewhere. */
-export const formatShortcut = (target: Shortcut, apple: boolean): string => shortcutParts(target, apple).join(apple ? '' : '+');
+export function formatShortcut(target: Shortcut, apple: boolean): string {
+    return shortcutParts(target, apple).join(apple ? '' : '+');
+}
 
 /* The browser's own editing shortcuts, which the app only ever prints in a menu. */
 export const EDIT_SHORTCUTS = {
@@ -284,4 +291,6 @@ export const KEY_SHORTCUTS = {
     rename: /* @__PURE__ */ shortcut('F2')
 } as const;
 
-export const isModHeld = (event: Pick<KeyLike, 'metaKey' | 'ctrlKey'>, apple: boolean): boolean => (apple ? event.metaKey : event.ctrlKey);
+export function isModHeld(event: Pick<KeyLike, 'metaKey' | 'ctrlKey'>, apple: boolean): boolean {
+    return apple ? event.metaKey : event.ctrlKey;
+}

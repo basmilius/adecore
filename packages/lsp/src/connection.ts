@@ -43,7 +43,7 @@ interface PendingRequest {
 }
 
 function cancelledError(): LspError {
-    return new LspError('Request cancelled', ErrorCodes.RequestCancelled);
+    return new LspError('Request canceled', ErrorCodes.RequestCancelled);
 }
 
 export class JsonRpcConnection {

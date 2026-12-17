@@ -6,7 +6,10 @@ import { ProjectLanguage } from './project-language.ts';
 import { FakeLanguageService, ManualTimers, settle } from './testing.ts';
 
 const uri = 'file:///work/app/src/a.ts';
-const at = (line: number, character: number) => ({ line, character });
+
+function at(line: number, character: number) {
+    return { line, character };
+}
 
 const open: Array<{ dispose(): void }> = [];
 

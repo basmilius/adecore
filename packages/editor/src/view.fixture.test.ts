@@ -29,7 +29,8 @@ function mount(text: string, settings: Partial<ViewSettings> = {}) {
     return { ...page, model, view, settings: resolved };
 }
 
-const rendered = (host: HTMLElement): string[] =>
-    [...host.querySelectorAll('.se-line')].map((line) => (line as HTMLElement).dataset.line!).sort((left, right) => Number(left) - Number(right));
+function rendered(host: HTMLElement): string[] {
+    return [...host.querySelectorAll('.se-line')].map((line) => (line as HTMLElement).dataset.line!).sort((left, right) => Number(left) - Number(right));
+}
 
 export { SETTINGS, mount, rendered };

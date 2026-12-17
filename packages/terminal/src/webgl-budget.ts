@@ -10,7 +10,7 @@ let Addon: typeof WebglAddon | null = null;
 let addonLoad: Promise<void> | null = null;
 
 /* Probed once for the page; the probe context is released so it does not count against the browser's cap. */
-const hasWebgl2 = (): boolean => {
+function hasWebgl2(): boolean {
     if (webgl2Available === null) {
         const context = document.createElement('canvas').getContext('webgl2');
         webgl2Available = context !== null;
@@ -18,15 +18,16 @@ const hasWebgl2 = (): boolean => {
     }
 
     return webgl2Available;
-};
+}
 
 /* The canvas the addon just added. xterm names the canvas of every render layer it owns
    (`xterm-link-layer`); the WebGL one is the nameless one. */
-const rendererCanvas = (term: Terminal): HTMLCanvasElement | null => {
+
+function rendererCanvas(term: Terminal): HTMLCanvasElement | null {
     const canvases = term.element?.querySelectorAll<HTMLCanvasElement>('.xterm-screen canvas') ?? [];
 
     return [...canvases].filter((canvas) => canvas.classList.length === 0).at(-1) ?? null;
-};
+}
 
 interface Entry {
     term: Terminal;
@@ -191,4 +192,6 @@ class WebglBudget {
 export const webglBudget = /* @__PURE__ */ new WebglBudget();
 
 /* The terminals drawing with WebGL right now, highest ranked first: the focused one, then the ones written to last. */
-export const webglTerminals = (): Terminal[] => webglBudget.holders();
+export function webglTerminals(): Terminal[] {
+    return webglBudget.holders();
+}

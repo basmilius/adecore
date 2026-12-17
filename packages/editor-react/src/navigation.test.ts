@@ -8,8 +8,15 @@ import { ProjectLanguage } from './project-language.ts';
 import { FakeLanguageService, ManualTimers, keyOf, settle } from './testing.ts';
 
 const uri = 'file:///work/app/src/a.ts';
-const at = (line: number, character: number) => ({ line, character });
-const range = (line: number, start: number, end: number) => ({ start: at(line, start), end: at(line, end) });
+
+function at(line: number, character: number) {
+    return { line, character };
+}
+
+function range(line: number, start: number, end: number) {
+    return { start: at(line, start), end: at(line, end) };
+}
+
 const here = { uri, range: range(3, 4, 9) };
 const there = { uri: 'file:///work/app/src/lib/b.ts', range: range(9, 0, 5) };
 const TEXT = 'one\ntwo\nthree\nlet value = 1;';

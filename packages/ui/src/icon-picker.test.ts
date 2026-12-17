@@ -7,10 +7,12 @@ const GROUPS: IconPickerGroup[] = [
     { id: 'infra', label: 'Infrastructure', icons: { server: Server, cloud: Cloud, database: Database } }
 ];
 
-const namesOf = (sections: ReturnType<typeof sectionsOf>): string[][] => sections.map((section) => section.icons.map(([name]) => name));
+function namesOf(sections: ReturnType<typeof sectionsOf>): string[][] {
+    return sections.map((section) => section.icons.map(([name]) => name));
+}
 
 /* Cells of 28 with a gap of 4, `columns` to a row, and a group's heading of 28 above each group. */
-const layout = (groups: number[], columns: number): IconCellBox[] => {
+function layout(groups: number[], columns: number): IconCellBox[] {
     const boxes: IconCellBox[] = [];
     let top = 0;
 
@@ -25,7 +27,7 @@ const layout = (groups: number[], columns: number): IconCellBox[] => {
     }
 
     return boxes;
-};
+}
 
 describe('the sections of an icon picker', () => {
     test('are one section without a heading for a flat set, in the order it was given', () => {

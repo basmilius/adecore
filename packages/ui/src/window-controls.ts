@@ -11,19 +11,25 @@ export interface WindowControlsSource {
 let source: WindowControlsSource = { inset: () => null, subscribe: () => () => {} };
 
 /* Answers the source it replaced, so a test can put that one back. */
-export const setWindowControlsSource = (next: WindowControlsSource): WindowControlsSource => {
+export function setWindowControlsSource(next: WindowControlsSource): WindowControlsSource {
     const previous = source;
     source = next;
 
     return previous;
-};
+}
 
-const subscribe = (onChange: () => void): (() => void) => source.subscribe(onChange);
+function subscribe(onChange: () => void): () => void {
+    return source.subscribe(onChange);
+}
 
-const inset = (): number | null => source.inset();
+function inset(): number | null {
+    return source.inset();
+}
 
 /* How far from the window's left edge what reads it begins, such as a header beside a rail, so the rail is not kept free twice. */
 export const WindowControlsOffsetContext = createContext(0);
 
 /* The width to keep free for the window's own controls, or `undefined` where there are none or they are hidden, as in fullscreen. */
-export const useWindowControlsInset = (): number | undefined => useSyncExternalStore(subscribe, inset, inset) ?? undefined;
+export function useWindowControlsInset(): number | undefined {
+    return useSyncExternalStore(subscribe, inset, inset) ?? undefined;
+}

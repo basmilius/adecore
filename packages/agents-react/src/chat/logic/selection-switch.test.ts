@@ -22,7 +22,9 @@ const models: ModelInfo[] = [
     { slug: 'haiku', name: 'Claude Haiku 5.5', legacy: false, isDefault: false, options: [] }
 ];
 
-const pick = (model: string, level?: string): ModelSelection => ({ model, options: level === undefined ? {} : { effort: level } });
+function pick(model: string, level?: string): ModelSelection {
+    return { model, options: level === undefined ? {} : { effort: level } };
+}
 
 describe('selectionSwitchText', () => {
     test('names only the effort when the model stayed', () => {

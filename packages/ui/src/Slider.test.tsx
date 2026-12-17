@@ -21,7 +21,9 @@ afterEach(() => {
     setFormatSource(previousFormatSource);
 });
 
-const render = (node: ReactNode): string => renderToStaticMarkup(<UIProvider i18n={i18n}>{node}</UIProvider>);
+function render(node: ReactNode): string {
+    return renderToStaticMarkup(<UIProvider i18n={i18n}>{node}</UIProvider>);
+}
 
 describe('a slider', () => {
     test('names its range input after the visible label and says the value with its unit', () => {

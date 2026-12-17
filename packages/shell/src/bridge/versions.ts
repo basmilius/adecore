@@ -7,10 +7,12 @@ const SEMVER = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
 const NUMERIC = /^\d+$/;
 
 /* A `1.2.3` or `1.2.3-beta.1`. A git tag carries a `v` in front of it, which is the tag's and not the version's. */
-export const isVersion = (version: string): boolean => SEMVER.test(version);
+export function isVersion(version: string): boolean {
+    return SEMVER.test(version);
+}
 
 /* Semver's order: part by part, numbers by value and below words, and a shorter list below a longer one it starts. */
-const comparePrereleases = (a: string, b: string): number => {
+function comparePrereleases(a: string, b: string): number {
     const left = a.split('.');
     const right = b.split('.');
 
@@ -32,10 +34,10 @@ const comparePrereleases = (a: string, b: string): number => {
     }
 
     return left.length - right.length;
-};
+}
 
 /* Negative when `a` is older than `b`, a prerelease coming before its own release. A version that is not semver sorts below every one that is. */
-export const compareVersions = (a: string, b: string): number => {
+export function compareVersions(a: string, b: string): number {
     const left = SEMVER.exec(a);
     const right = SEMVER.exec(b);
 
@@ -59,4 +61,4 @@ export const compareVersions = (a: string, b: string): number => {
     }
 
     return comparePrereleases(leftPrerelease, rightPrerelease);
-};
+}

@@ -2,16 +2,18 @@ import { describe, expect, test } from 'bun:test';
 import type { ColumnInfo } from '../protocol/index.ts';
 import { formatOfPath, hasMapping, importableColumns, mapColumn, matchColumns } from './import-mapping.ts';
 
-const column = (name: string, generated = false): ColumnInfo => ({
-    name,
-    type: 'text',
-    kind: 'text',
-    nullable: true,
-    defaultValue: null,
-    autoIncrement: false,
-    generated,
-    comment: null
-});
+function column(name: string, generated = false): ColumnInfo {
+    return {
+        name,
+        type: 'text',
+        kind: 'text',
+        nullable: true,
+        defaultValue: null,
+        autoIncrement: false,
+        generated,
+        comment: null
+    };
+}
 
 describe('importableColumns', () => {
     test('leaves out the generated columns', () => {

@@ -36,7 +36,9 @@ export interface TimelineTreeRow<Span> {
     readonly siblings: number;
 }
 
-const byStart = <Span extends TimelineSpan>(first: Span, second: Span): number => first.start - second.start;
+function byStart<Span extends TimelineSpan>(first: Span, second: Span): number {
+    return first.start - second.start;
+}
 
 /* The spans in the order of the tree, each after its parent and its siblings by start. */
 export function timelineTree<Span extends TimelineSpan>(spans: readonly Span[]): TimelineTreeRow<Span>[] {

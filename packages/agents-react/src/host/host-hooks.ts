@@ -33,7 +33,9 @@ export function useHostExtraPrompts(...args: Parameters<ChatHost['prompts']['use
     return useChatHost().prompts.useExtra(...args);
 }
 
-const useNoUnknownItemWords = (): UnknownItemWords | null => null;
+function useNoUnknownItemWords(): UnknownItemWords | null {
+    return null;
+}
 
 export function useHostUnknownItemWords(): UnknownItemWords | null {
     const useWords = useChatHost().useUnknownItemWords ?? useNoUnknownItemWords;
@@ -61,7 +63,9 @@ function useHostReferableChats(): ReturnType<ChatHost['useReferableChats']> {
     return useChatHost().useReferableChats();
 }
 
-const useReferablesFromChats = (_scopeId: string, _chatId: string): Referables => referablesOfChats(useHostReferableChats());
+function useReferablesFromChats(_scopeId: string, _chatId: string): Referables {
+    return referablesOfChats(useHostReferableChats());
+}
 
 /* A host without views of its own offers its chats. */
 export function useHostReferables(scopeId: string, chatId: string): Referables {
@@ -75,7 +79,10 @@ export function useHostLoginBlocked(...args: Parameters<ChatHost['useLoginBlocke
 }
 
 const NO_EXPANDING: ReturnType<NonNullable<ChatHost['useExpandingCommands']>> = [];
-const noExpanding = (): ReturnType<NonNullable<ChatHost['useExpandingCommands']>> => NO_EXPANDING;
+
+function noExpanding(): ReturnType<NonNullable<ChatHost['useExpandingCommands']>> {
+    return NO_EXPANDING;
+}
 
 export function useHostExpandingCommands(): ReturnType<NonNullable<ChatHost['useExpandingCommands']>> {
     const useExpanding = useChatHost().useExpandingCommands ?? noExpanding;
@@ -84,7 +91,10 @@ export function useHostExpandingCommands(): ReturnType<NonNullable<ChatHost['use
 }
 
 const NO_SKILLS: readonly HostSkill[] = [];
-const noSkills = (): readonly HostSkill[] => NO_SKILLS;
+
+function noSkills(): readonly HostSkill[] {
+    return NO_SKILLS;
+}
 
 export function useHostSkills(scopeId: string, chatId: string): readonly HostSkill[] {
     const useSkills = useChatHost().useSkills ?? noSkills;
@@ -92,7 +102,9 @@ export function useHostSkills(scopeId: string, chatId: string): readonly HostSki
     return useSkills(scopeId, chatId);
 }
 
-const noTaskRow = (): ReactNode => null;
+function noTaskRow(): ReactNode {
+    return null;
+}
 
 export function useHostTaskRow(row: HostTaskRow): ReactNode {
     const useTaskRow = useChatHost().useTaskRow ?? noTaskRow;
@@ -100,7 +112,9 @@ export function useHostTaskRow(row: HostTaskRow): ReactNode {
     return useTaskRow(row);
 }
 
-const noPlatform = (): ProviderPlatform | null => null;
+function noPlatform(): ProviderPlatform | null {
+    return null;
+}
 
 export function useHostMachinePlatform(scopeId: string): ProviderPlatform | null {
     const useMachinePlatform = useChatHost().useMachinePlatform ?? noPlatform;
@@ -138,7 +152,9 @@ export function useHostComposerPlaceholder(...args: Parameters<ChatHost['useComp
 
 const NO_STATUS: readonly ComposerStatusItem[] = [];
 
-const noStatus = (): readonly ComposerStatusItem[] => NO_STATUS;
+function noStatus(): readonly ComposerStatusItem[] {
+    return NO_STATUS;
+}
 
 export function useHostComposerStatus(scopeId: string, chatId: string): readonly ComposerStatusItem[] {
     const useStatus = useChatHost().useComposerStatus ?? noStatus;

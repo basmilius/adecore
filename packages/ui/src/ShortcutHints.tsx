@@ -11,7 +11,7 @@ interface PlacedHint {
 }
 
 /* Whether a person can see the button now: on screen, not faded out, and not under a dialog or another node. */
-const isSeen = (element: Element, rect: DOMRect): boolean => {
+function isSeen(element: Element, rect: DOMRect): boolean {
     if (rect.width === 0 || rect.height === 0 || rect.bottom <= 0 || rect.right <= 0 || rect.top >= window.innerHeight || rect.left >= window.innerWidth) {
         return false;
     }
@@ -23,9 +23,9 @@ const isSeen = (element: Element, rect: DOMRect): boolean => {
     const hit = document.elementFromPoint((rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2);
 
     return hit !== null && element.contains(hit);
-};
+}
 
-const measureHints = (apple: boolean): PlacedHint[] => {
+function measureHints(apple: boolean): PlacedHint[] {
     const viewport = { width: window.innerWidth, height: window.innerHeight };
     const hints: PlacedHint[] = [];
 
@@ -46,7 +46,7 @@ const measureHints = (apple: boolean): PlacedHint[] => {
     }
 
     return hints;
-};
+}
 
 /*
  * The listener sits on the window in the capture phase so a terminal that keeps a key to itself still

@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import type { BrowserWindow } from 'electron';
 import { createTheme, type ControlsWindow } from './theme.ts';
 
-const fakeWindow = (destroyed = false) => {
+function fakeWindow(destroyed = false) {
     const calls: unknown[][] = [];
 
     const window = {
@@ -12,7 +12,7 @@ const fakeWindow = (destroyed = false) => {
     };
 
     return { window: window as unknown as BrowserWindow, calls };
-};
+}
 
 const OVERLAY = { height: 48, colors: { dark: { color: '#1b1b1f', symbolColor: '#ececf1' }, light: { color: '#ffffff', symbolColor: '#18181b' } } };
 const LIGHT = { resolved: 'light', followsSystem: false, background: '#fafafa' } as const;

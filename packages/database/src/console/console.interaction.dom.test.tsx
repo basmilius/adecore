@@ -32,7 +32,9 @@ import { QueryConsole, RESULTS_HEIGHT_KEY } from './QueryConsole.tsx';
 
 const connection: Connection = { id: 'one', name: 'Shop', config: { engine: 'sqlite', path: SHOP_PATH } };
 
-const editor = (): HTMLTextAreaElement => find('textarea[aria-label=SQL]') as HTMLTextAreaElement;
+function editor(): HTMLTextAreaElement {
+    return find('textarea[aria-label=SQL]') as HTMLTextAreaElement;
+}
 
 const SCRIPT = 'SELECT 1;\nSELECT 2;\nSELECT 3';
 
@@ -170,7 +172,7 @@ describe('QueryConsole in a DOM', () => {
         expect(recorded.of('transaction').map((request) => request.params.action)).toEqual(['begin', 'commit']);
     });
 
-    test('a cancelled run shows what ran before the cancel and the transaction it left open', async () => {
+    test('a canceled run shows what ran before the cancel and the transaction it left open', async () => {
         await mounted.unmount();
         await client.dispose();
         const script = 'BEGIN; UPDATE customers SET name = 1 WHERE id = 1; SELECT SLEEP(9)';
@@ -215,7 +217,7 @@ describe('QueryConsole in a DOM', () => {
         await waitFor(() => expect(findAll('[role=tab]')).toHaveLength(3));
         expect(document.body.textContent).toContain('Transaction open');
         await click(findAll('[role=tab]')[2]!);
-        expect(document.body.textContent).toContain('Cancelled.');
+        expect(document.body.textContent).toContain('Canceled.');
     });
 
     test('runs on a session of its own, apart from the one the other views of the connection share', async () => {
@@ -247,7 +249,9 @@ describe('QueryConsole in a DOM', () => {
     });
 });
 
-const results = (): HTMLElement | null => document.querySelector('section[aria-label=Results]');
+function results(): HTMLElement | null {
+    return document.querySelector('section[aria-label=Results]');
+}
 
 describe('the results of a QueryConsole', () => {
     let recorded: RecordedTransport;

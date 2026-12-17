@@ -869,7 +869,7 @@ describe('ClaudeProtocol', () => {
         });
     });
 
-    test('a cancelled request is taken back', () => {
+    test('a canceled request is taken back', () => {
         const protocol = new ClaudeProtocol();
         protocol.handle({ type: 'control_request', request_id: 'r3', request: { subtype: 'can_use_tool', tool_name: 'Edit', input: {} } });
         expect(protocol.handle({ type: 'control_cancel_request', request_id: 'r3' })).toEqual([{ type: 'request.withdrawn', requestId: 'r3' }]);

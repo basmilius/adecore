@@ -19,7 +19,9 @@ function replay(run: ReturnType<typeof rig>, protocol: ClaudeProtocol, slice: re
     }
 }
 
-const turnsOf = (run: ReturnType<typeof rig>) => run.session.thread.list().filter((item) => item.kind === 'turn');
+function turnsOf(run: ReturnType<typeof rig>) {
+    return run.session.thread.list().filter((item) => item.kind === 'turn');
+}
 
 describe('a Monitor that wakes the main agent', () => {
     test('stopped by the agent itself just before its wake turn ends, it ends its row and owes no further wake', async () => {

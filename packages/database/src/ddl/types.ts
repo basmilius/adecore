@@ -39,14 +39,16 @@ const MYSQL_TYPES = [
 ] as const;
 
 /* The types a type field offers; any other text is still allowed, since both engines accept more than a list holds. */
-export const typeSuggestionsOf = (dialect: Dialect): readonly string[] => (dialect.engine === 'sqlite' ? SQLITE_TYPES : MYSQL_TYPES);
+export function typeSuggestionsOf(dialect: Dialect): readonly string[] {
+    return dialect.engine === 'sqlite' ? SQLITE_TYPES : MYSQL_TYPES;
+}
 
 export const MYSQL_ENGINES = ['InnoDB', 'MyISAM', 'MEMORY', 'ARCHIVE', 'CSV'] as const;
 
 export const MYSQL_CHARSETS = ['utf8mb4', 'utf8mb3', 'latin1', 'ascii', 'binary'] as const;
 
 /* Collations to offer for a character set, which is the family it is named after. */
-export const collationSuggestionsOf = (charset: string): readonly string[] => {
+export function collationSuggestionsOf(charset: string): readonly string[] {
     if (charset === '') {
         return [];
     }
@@ -58,6 +60,6 @@ export const collationSuggestionsOf = (charset: string): readonly string[] => {
     const suggestions = [`${charset}_general_ci`, `${charset}_unicode_ci`, `${charset}_bin`];
 
     return charset === 'utf8mb4' ? ['utf8mb4_0900_ai_ci', 'utf8mb4_unicode_520_ci', ...suggestions] : suggestions;
-};
+}
 
 export const FOREIGN_KEY_ACTIONS = ['CASCADE', 'SET NULL', 'RESTRICT', 'NO ACTION', 'SET DEFAULT'] as const;

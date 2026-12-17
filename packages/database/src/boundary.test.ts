@@ -12,26 +12,31 @@ interface Source {
     readonly text: string;
 }
 
-const sources = (): Source[] =>
-    [...new Glob('**/*.{ts,tsx,css,json}').scanSync(HERE)]
+function sources(): Source[] {
+    return [...new Glob('**/*.{ts,tsx,css,json}').scanSync(HERE)]
         .map((path) => path.replaceAll('\\', '/'))
         .map((path) => ({ path, text: readFileSync(join(HERE, path), 'utf8') }));
+}
 
-const isCode = ({ path }: Source): boolean => /\.tsx?$/.test(path) && !/\.test\.tsx?$/.test(path);
+function isCode({ path }: Source): boolean {
+    return /\.tsx?$/.test(path) && !/\.test\.tsx?$/.test(path);
+}
 
-const inside =
-    (folder: string) =>
-    (source: Source): boolean =>
-        source.path.startsWith(`${folder}/`);
+function inside(folder: string) {
+    return (source: Source): boolean => source.path.startsWith(`${folder}/`);
+}
 
 /* The module of every import, export-from and dynamic import in a file. */
-const specifiers = (text: string): string[] => [...text.matchAll(/(?:from|import)\s*\(?\s*['"]([^'"]+)['"]/g)].map((match) => match[1]!);
+function specifiers(text: string): string[] {
+    return [...text.matchAll(/(?:from|import)\s*\(?\s*['"]([^'"]+)['"]/g)].map((match) => match[1]!);
+}
 
-const importing = (folder: string, forbidden: RegExp): string[] =>
-    sources()
+function importing(folder: string, forbidden: RegExp): string[] {
+    return sources()
         .filter((source) => isCode(source) && inside(folder)(source))
         .filter((source) => specifiers(source.text).some((specifier) => forbidden.test(specifier)))
         .map(({ path }) => path);
+}
 
 describe('the boundary of the package', () => {
     test('the code and the readme never name an app that uses the package', () => {

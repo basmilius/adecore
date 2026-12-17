@@ -141,22 +141,22 @@ export function MermaidBlock({ code }: { code: string }) {
             return;
         }
 
-        let cancelled = false;
+        let canceled = false;
 
         // A diagram already drawn stays until the next one is there, so it does not blink.
         layOut(id, code, font).then(
             (image) => {
                 rememberLayout(code, font, image);
 
-                if (!cancelled) {
+                if (!canceled) {
                     setDrawing({ state: 'drawn', image });
                 }
             },
-            () => !cancelled && setDrawing({ state: 'failed' })
+            () => !canceled && setDrawing({ state: 'failed' })
         );
 
         return () => {
-            cancelled = true;
+            canceled = true;
         };
     }, [code, fontFamily, fontMono, fontSize, id, streaming]);
 

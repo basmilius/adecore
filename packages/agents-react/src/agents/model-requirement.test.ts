@@ -2,16 +2,20 @@ import { describe, expect, test } from 'bun:test';
 import type { ModelInfo, ProviderInfo } from '@adecore/agent-contracts';
 import { modelRequirementOf } from './model-requirement';
 
-const model = (minCliVersion?: string): ModelInfo => ({
-    slug: 'claude-opus-9',
-    name: 'Opus 9',
-    legacy: false,
-    isDefault: false,
-    options: [],
-    ...(minCliVersion === undefined ? {} : { minCliVersion })
-});
+function model(minCliVersion?: string): ModelInfo {
+    return {
+        slug: 'claude-opus-9',
+        name: 'Opus 9',
+        legacy: false,
+        isDefault: false,
+        options: [],
+        ...(minCliVersion === undefined ? {} : { minCliVersion })
+    };
+}
 
-const provider = (version: string | null): ProviderInfo => ({ name: 'Claude Code', version }) as ProviderInfo;
+function provider(version: string | null): ProviderInfo {
+    return { name: 'Claude Code', version } as ProviderInfo;
+}
 
 const NONE: ReadonlySet<string> = new Set();
 

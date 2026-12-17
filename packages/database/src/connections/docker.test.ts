@@ -3,17 +3,19 @@ import type { DockerContainer, MysqlConnectionConfig } from '../protocol/index.t
 import { defaultConfig, modeOf } from './connection-config.ts';
 import { composeNameOf, connectionFromContainer, containerPortOf, containerTitle, isMysqlContainer, publishedPortOf, withContainer } from './docker.ts';
 
-const container = (patch: Partial<DockerContainer> = {}): DockerContainer => ({
-    id: 'abc',
-    name: 'shop-db-1',
-    image: 'mariadb:11',
-    engine: 'mysql',
-    ports: [{ container: 3306, host: 32768 }],
-    project: 'shop',
-    service: 'db',
-    suggested: { user: 'app', password: 'secret', database: 'shop' },
-    ...patch
-});
+function container(patch: Partial<DockerContainer> = {}): DockerContainer {
+    return {
+        id: 'abc',
+        name: 'shop-db-1',
+        image: 'mariadb:11',
+        engine: 'mysql',
+        ports: [{ container: 3306, host: 32768 }],
+        project: 'shop',
+        service: 'db',
+        suggested: { user: 'app', password: 'secret', database: 'shop' },
+        ...patch
+    };
+}
 
 const blank = defaultConfig('mysql') as MysqlConnectionConfig;
 

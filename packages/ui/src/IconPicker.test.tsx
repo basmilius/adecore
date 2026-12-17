@@ -27,7 +27,9 @@ afterEach(() => {
     setFormatSource(previousFormatSource);
 });
 
-const render = (node: ReactNode): string => renderToStaticMarkup(<UIProvider i18n={i18n}>{node}</UIProvider>);
+function render(node: ReactNode): string {
+    return renderToStaticMarkup(<UIProvider i18n={i18n}>{node}</UIProvider>);
+}
 
 describe('an icon picker', () => {
     test('offers to clear a chosen icon beside the trigger, and nothing to clear while there is none', () => {

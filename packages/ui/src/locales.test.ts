@@ -2,13 +2,13 @@ import { describe, expect, test } from 'bun:test';
 import en from './locales/en.ts';
 import nl from './locales/nl.ts';
 
-const keysOf = (value: unknown, prefix = ''): string[] => {
+function keysOf(value: unknown, prefix = ''): string[] {
     if (typeof value !== 'object' || value === null || Array.isArray(value)) {
         return [prefix];
     }
 
     return Object.entries(value).flatMap(([key, child]) => keysOf(child, prefix === '' ? key : `${prefix}.${key}`));
-};
+}
 
 describe('the words of the ui namespace', () => {
     test('Dutch has every key English has, and no other', () => {

@@ -3,9 +3,9 @@ import { copyText } from './clipboard.ts';
 
 const original = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
 
-const useClipboard = (clipboard: Partial<Clipboard> | undefined): void => {
+function useClipboard(clipboard: Partial<Clipboard> | undefined): void {
     Object.defineProperty(navigator, 'clipboard', { value: clipboard, configurable: true });
-};
+}
 
 afterEach(() => {
     if (original) {

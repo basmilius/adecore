@@ -257,7 +257,7 @@ export default {
             pausedUntil: 'Paused until {{time}}',
             done: 'Done',
             failed: 'Failed',
-            cancelled: 'Cancelled'
+            cancelled: 'Canceled'
         },
         workflow: {
             notStarted: 'not started',
@@ -553,7 +553,7 @@ export default {
         took: {
             done: 'done in {{duration}}',
             failed: 'failed after {{duration}}',
-            cancelled: 'cancelled after {{duration}}'
+            cancelled: 'canceled after {{duration}}'
         },
         shell: 'Shell',
         monitor: 'Monitor',
@@ -750,7 +750,7 @@ export default {
             paused: 'paused',
             done: 'done',
             failed: 'failed',
-            cancelled: 'cancelled'
+            cancelled: 'canceled'
         }
     },
     code: {

@@ -9,8 +9,15 @@ import { FakeLanguageService, ManualTimers, keyOf, settle } from './testing.ts';
 
 const uri = 'file:///work/app/src/a.ts';
 const bus = 'file:///work/app/src/bus.ts';
-const at = (line: number, character = 0) => ({ line, character });
-const range = (line: number) => ({ start: at(line), end: at(line, 5) });
+
+function at(line: number, character = 0) {
+    return { line, character };
+}
+
+function range(line: number) {
+    return { start: at(line), end: at(line, 5) };
+}
+
 const BOTH = ['textDocument/documentSymbol', 'workspace/symbol'];
 
 const open: Array<{ dispose(): void }> = [];

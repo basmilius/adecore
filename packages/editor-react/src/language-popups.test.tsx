@@ -9,7 +9,9 @@ import { ProjectLanguage } from './project-language.ts';
 import { inPage } from './test-support.ts';
 import { FakeLanguageService, ManualTimers } from './testing.ts';
 
-const at = (line: number, character: number) => ({ line, character });
+function at(line: number, character: number) {
+    return { line, character };
+}
 
 class NamedLanguage extends EditorLanguage {
     readonly label = 'named';

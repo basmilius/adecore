@@ -28,12 +28,13 @@ const client = {
     dispose: () => Promise.resolve()
 } as unknown as DatabaseClient;
 
-const render = (node: ReactNode): string =>
-    renderToStaticMarkup(
+function render(node: ReactNode): string {
+    return renderToStaticMarkup(
         <UIProvider i18n={i18n}>
             <DatabaseProvider client={client}>{node}</DatabaseProvider>
         </UIProvider>
     );
+}
 
 const connection: Connection = { id: 'one', name: 'Shop', config: { engine: 'mysql', host: 'h', user: 'u' } };
 const mysql = dialectOf({ flavor: 'mysql', version: '8.0.36' });
@@ -60,7 +61,7 @@ const structure: TableStructure = {
     ddl: 'CREATE TABLE `orders` (`id` bigint, `total` int, `double` int GENERATED ALWAYS AS (`total` * 2) VIRTUAL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4'
 };
 
-const view = (draft: TableDraft, props: Partial<DesignerViewProps> = {}, from: TableStructure | null = structure): string => {
+function view(draft: TableDraft, props: Partial<DesignerViewProps> = {}, from: TableStructure | null = structure): string {
     const dialect = props.dialect ?? mysql;
 
     return render(
@@ -85,7 +86,7 @@ const view = (draft: TableDraft, props: Partial<DesignerViewProps> = {}, from: T
             {...props}
         />
     );
-};
+}
 
 describe('TableDesigner', () => {
     test('shows a spinner while the table loads, for an existing table and for a new one', () => {

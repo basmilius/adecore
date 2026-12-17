@@ -928,7 +928,7 @@ describe('a question card', () => {
 });
 
 describe('a draft on its way to storage', () => {
-    /* Browser storage and a clock that stands still, for the length of a test; what is stored is read raw, since `readDraft` would flush. */
+    /* Browser storage and a clock that stands still for a test; what is stored is read raw, since `readDraft` would flush. */
     const withStoredDrafts = (): (() => Record<string, { text: string }>) => {
         const items = new Map<string, string>();
         const own = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');

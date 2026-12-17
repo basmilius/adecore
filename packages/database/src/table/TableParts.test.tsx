@@ -17,26 +17,29 @@ const i18n = i18next.createInstance();
 
 await i18n.init({ lng: 'en', fallbackLng: 'en', resources: {}, interpolation: { escapeValue: false } });
 
-const render = (node: ReactNode): string =>
-    renderToStaticMarkup(
+function render(node: ReactNode): string {
+    return renderToStaticMarkup(
         <UIProvider i18n={i18n}>
             <DatabaseProvider client={{} as DatabaseClient}>{node}</DatabaseProvider>
         </UIProvider>
     );
+}
 
-const noop = () => {};
+function noop() {}
 
-const statusBar = (offset: number, rows: number, hasMore: boolean, counted: number | null, selection?: SelectionFigures | null) => (
-    <TableStatusBar
-        elapsedMs={12.34}
-        bounds={pageBounds(offset, rows, hasMore, counted)}
-        counting={false}
-        selection={selection}
-        onCount={noop}
-        onPrevious={noop}
-        onNext={noop}
-    />
-);
+function statusBar(offset: number, rows: number, hasMore: boolean, counted: number | null, selection?: SelectionFigures | null) {
+    return (
+        <TableStatusBar
+            elapsedMs={12.34}
+            bounds={pageBounds(offset, rows, hasMore, counted)}
+            counting={false}
+            selection={selection}
+            onCount={noop}
+            onPrevious={noop}
+            onNext={noop}
+        />
+    );
+}
 
 const columns: CommandColumn[] = [
     { name: 'id', type: 'INTEGER' },

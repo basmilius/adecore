@@ -117,7 +117,7 @@ describe('subagent list', () => {
         expect(badgeCountOf([])).toBe(0);
     });
 
-    test('a cancelled task says so, where the row itself only knows it failed', () => {
+    test('a canceled task says so, where the row itself only knows it failed', () => {
         const row = subagent('task-t1', { origin: 'ruimte', childId: 'child', status: 'failed' });
         expect(statusWordOf(row, task('cancelled'))).toBe('cancelled');
         expect(statusWordOf(row, task('failed'))).toBe('failed');
@@ -182,13 +182,13 @@ describe('the time on the right of an entry', () => {
         expect(entryTimeOf(subagent('a', { status: 'done', startedAt: 0, finishedAt: noon }), null, noon)).toBe('done');
     });
 
-    test("a task's own record gives its times and says it was cancelled", () => {
+    test("a task's own record gives its times and says it was canceled", () => {
         const given = noon - 65_000;
         const task = { createdAt: given, settledAt: null, status: 'open' } as SubagentTask;
         const row = subagent('t', { origin: 'ruimte', childId: 'node-1', startedAt: noon - 1_000 });
         expect(entryTimeOf(row, task, noon)).toBe('1m 5s');
         const settled = { ...task, settledAt: noon - 30_000, status: 'cancelled' } as SubagentTask;
-        expect(entryTimeOf({ ...row, status: 'failed', finishedAt: null }, settled, noon)).toBe('cancelled after 35s');
+        expect(entryTimeOf({ ...row, status: 'failed', finishedAt: null }, settled, noon)).toBe('canceled after 35s');
     });
 
     test('a paused task says until when, or only that it is paused when the limit named no time', () => {
@@ -228,7 +228,7 @@ describe('progressOf', () => {
         expect(progressOf(['done', 'running', 'waiting', 'paused'])).toEqual({ done: 1, total: 4, waiting: 1, active: 3 });
     });
 
-    test('failed and cancelled work is neither done nor active', () => {
+    test('failed and canceled work is neither done nor active', () => {
         expect(progressOf(['failed', 'cancelled', 'done'])).toEqual({ done: 1, total: 3, waiting: 0, active: 0 });
     });
 

@@ -12,16 +12,18 @@ const targets = new Map<Element, HintTarget>();
 let nextId = 0;
 
 /* Called by every `Tooltip` whose `kbd` is a real shortcut; a phrase about a key is no shortcut to print. */
-export const registerShortcutHint = (element: Element, shortcut: Shortcut): (() => void) => {
+export function registerShortcutHint(element: Element, shortcut: Shortcut): () => void {
     nextId += 1;
     targets.set(element, { id: nextId, shortcut });
 
     return () => {
         targets.delete(element);
     };
-};
+}
 
-export const shortcutHintTargets = (): ReadonlyMap<Element, HintTarget> => targets;
+export function shortcutHintTargets(): ReadonlyMap<Element, HintTarget> {
+    return targets;
+}
 
 export type HoldKey = Pick<KeyboardEvent, 'key' | 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey' | 'repeat'>;
 
@@ -104,7 +106,7 @@ const EDGE_ROOM_PX = 48;
 const HINT_HEIGHT_PX = 24;
 
 /* Under the button, centered, and above it where the window ends first. */
-export const placeHint = (rect: HintRect, viewport: { width: number; height: number }): HintPlacement => {
+export function placeHint(rect: HintRect, viewport: { width: number; height: number }): HintPlacement {
     const below = rect.bottom + HINT_GAP_PX + HINT_HEIGHT_PX <= viewport.height;
     const top = Math.round(below ? rect.bottom + HINT_GAP_PX : rect.top - HINT_GAP_PX);
     const translateY = below ? '0' : '-100%';
@@ -119,4 +121,4 @@ export const placeHint = (rect: HintRect, viewport: { width: number; height: num
     }
 
     return { left: Math.round(center), top, translateX: '-50%', translateY };
-};
+}

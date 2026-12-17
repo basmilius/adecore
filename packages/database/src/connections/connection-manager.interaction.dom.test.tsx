@@ -16,9 +16,13 @@ function Controlled() {
     return <ConnectionManager value={value} onValueChange={setValue} />;
 }
 
-const notices = (): HTMLElement[] => findAll('[role=status]');
+function notices(): HTMLElement[] {
+    return findAll('[role=status]');
+}
 
-const row = (name: string): HTMLElement => byText('nav button', new RegExp(`^${name}`));
+function row(name: string): HTMLElement {
+    return byText('nav button', new RegExp(`^${name}`));
+}
 
 describe('the answer of Test connection in a ConnectionManager', () => {
     let mounted: Mounted;

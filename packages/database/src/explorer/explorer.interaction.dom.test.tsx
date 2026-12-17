@@ -29,11 +29,15 @@ import type { ExplorerItem } from './folders.ts';
 
 const connection: Connection = { id: 'one', name: 'Shop', config: { engine: 'sqlite', path: SHOP_PATH } };
 
-const rows = (): HTMLElement[] => findAll('[role=treeitem]');
+function rows(): HTMLElement[] {
+    return findAll('[role=treeitem]');
+}
 
-const labels = (): string[] => rows().map((row) => (row.textContent ?? '').trim());
+function labels(): string[] {
+    return rows().map((row) => (row.textContent ?? '').trim());
+}
 
-const row = (name: string): HTMLElement => {
+function row(name: string): HTMLElement {
     const found = rows().filter((candidate) => (candidate.textContent ?? '').startsWith(name));
 
     if (found.length !== 1) {
@@ -41,7 +45,7 @@ const row = (name: string): HTMLElement => {
     }
 
     return found[0]!;
-};
+}
 
 describe('DatabaseExplorer in a DOM', () => {
     let recorded: RecordedTransport;
@@ -337,7 +341,7 @@ describe('DatabaseExplorer in a DOM', () => {
         expect(changes).toHaveLength(1);
     });
 
-    test('runs nothing when the question is cancelled', async () => {
+    test('runs nothing when the question is canceled', async () => {
         recorded.onExecute((sql) => [done(sql)]);
         await openTables();
         await contextMenu(row('orders'));

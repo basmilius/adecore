@@ -4,17 +4,19 @@ import { alterTableSql, createTableSql, dialectOf, draftOf, emptyColumn, emptyDr
 
 const sqlite = dialectOf({ flavor: 'sqlite', version: '3.45.1' });
 
-const column = (name: string, type: string, extra: Partial<ColumnInfo> = {}): ColumnInfo => ({
-    name,
-    type,
-    kind: 'text',
-    nullable: true,
-    defaultValue: null,
-    autoIncrement: false,
-    generated: false,
-    comment: null,
-    ...extra
-});
+function column(name: string, type: string, extra: Partial<ColumnInfo> = {}): ColumnInfo {
+    return {
+        name,
+        type,
+        kind: 'text',
+        nullable: true,
+        defaultValue: null,
+        autoIncrement: false,
+        generated: false,
+        comment: null,
+        ...extra
+    };
+}
 
 const structure: TableStructure = {
     schema: 'main',
@@ -38,16 +40,24 @@ const structure: TableStructure = {
 
 const base = draftOf(structure);
 
-const alter = (draft: TableDraft, schema = 'main', old = sqlite): string[] => alterTableSql(old, schema, structure, draft);
+function alter(draft: TableDraft, schema = 'main', old = sqlite): string[] {
+    return alterTableSql(old, schema, structure, draft);
+}
 
-const named = (name: string): ColumnDraft => base.columns.find((candidate) => candidate.name === name)!;
+function named(name: string): ColumnDraft {
+    return base.columns.find((candidate) => candidate.name === name)!;
+}
 
-const added = (name: string, type: string, rest: Partial<ColumnDraft> = {}): ColumnDraft => ({ ...emptyColumn(name), type, ...rest });
+function added(name: string, type: string, rest: Partial<ColumnDraft> = {}): ColumnDraft {
+    return { ...emptyColumn(name), type, ...rest };
+}
 
-const replace = (name: string, rest: Partial<ColumnDraft>): TableDraft => ({
-    ...base,
-    columns: base.columns.map((candidate) => (candidate.name === name ? { ...candidate, ...rest } : candidate))
-});
+function replace(name: string, rest: Partial<ColumnDraft>): TableDraft {
+    return {
+        ...base,
+        columns: base.columns.map((candidate) => (candidate.name === name ? { ...candidate, ...rest } : candidate))
+    };
+}
 
 describe('createTableSql for SQLite', () => {
     test('declares AUTOINCREMENT on the key column and the options after the table', () => {

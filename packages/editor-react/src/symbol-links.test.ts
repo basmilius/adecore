@@ -3,8 +3,13 @@ import { describe, expect, test } from 'bun:test';
 import type { SymbolKind } from '@adecore/lsp';
 import { declaredNameOf, isTypeName, linkTypeNames, placesOfName } from './symbol-links.ts';
 
-const range = (line: number) => ({ start: { line, character: 0 }, end: { line, character: 3 } });
-const symbol = (name: string, kind: SymbolKind, uri: string, containerName?: string) => ({ name, kind, containerName, location: { uri, range: range(3) } });
+function range(line: number) {
+    return { start: { line, character: 0 }, end: { line, character: 3 } };
+}
+
+function symbol(name: string, kind: SymbolKind, uri: string, containerName?: string) {
+    return { name, kind, containerName, location: { uri, range: range(3) } };
+}
 
 describe('type names in a snippet', () => {
     test('are the names with a capital and a lowercase letter', () => {

@@ -3,13 +3,15 @@ import { DocumentModel } from '@adecore/editor-core';
 import { FindController, FIND_LIMIT } from './find.ts';
 import type { EditorFindQuery } from './types.ts';
 
-const query = (text: string, options: Partial<EditorFindQuery> = {}): EditorFindQuery => ({
-    text,
-    caseSensitive: false,
-    wholeWord: false,
-    regex: false,
-    ...options
-});
+function query(text: string, options: Partial<EditorFindQuery> = {}): EditorFindQuery {
+    return {
+        text,
+        caseSensitive: false,
+        wholeWord: false,
+        regex: false,
+        ...options
+    };
+}
 
 test('find caches captures by revision, query, flags and scope', () => {
     const model = new DocumentModel('ab1 AB2 ab3');

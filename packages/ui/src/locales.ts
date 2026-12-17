@@ -9,10 +9,10 @@ export const UI_NAMESPACE = 'ui';
 export const UI_RESOURCES: Readonly<Record<string, Record<string, unknown>>> = { en, nl };
 
 /* A language the app already filled keeps its words. */
-export const addUiResources = (i18n: I18n): void => {
+export function addUiResources(i18n: I18n): void {
     for (const [language, words] of Object.entries(UI_RESOURCES)) {
         if (!i18n.hasResourceBundle(language, UI_NAMESPACE)) {
             i18n.addResourceBundle(language, UI_NAMESPACE, words, true, false);
         }
     }
-};
+}

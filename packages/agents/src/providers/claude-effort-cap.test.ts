@@ -30,7 +30,10 @@ function labels(models: readonly ModelInfo[], slug: string): string[] {
     return descriptor?.type === 'select' ? descriptor.choices.map((choice) => choice.label) : [];
 }
 
-const resolveAlias = (alias: string): string | null => ({ opus: 'claude-opus-5-5', sonnet: 'claude-sonnet-5-5' })[alias] ?? null;
+function resolveAlias(alias: string): string | null {
+    return { opus: 'claude-opus-5-5', sonnet: 'claude-sonnet-5-5' }[alias] ?? null;
+}
+
 const MODELS = [model('claude-opus-5-5'), model('claude-sonnet-5-5')];
 
 test.each<[string, ClaudeEffortCapSource[], string, string[]]>([

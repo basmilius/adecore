@@ -127,7 +127,9 @@ const VALUE_AXIS_LINE = 16;
 const RULE_LABEL_ROOM = 20;
 const NO_ENTRIES = new Map<string, never>();
 
-const defaultValue = (value: number): string => (Number.isInteger(value) ? formatNumber(value) : formatRounded(value, 2));
+function defaultValue(value: number): string {
+    return Number.isInteger(value) ? formatNumber(value) : formatRounded(value, 2);
+}
 
 /* The box of a chart: owns the data, the scales, the cursor and the keyboard; each part inside draws one layer. */
 export function ChartRoot<Row>({

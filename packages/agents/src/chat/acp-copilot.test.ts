@@ -125,7 +125,9 @@ function firstIn(chat: ReturnType<typeof open>, passes: (entry: ChatInfo | ChatI
     return chat.log.findIndex(passes);
 }
 
-const isInfo = (entry: ChatInfo | ChatItem): entry is ChatInfo => !('kind' in entry);
+function isInfo(entry: ChatInfo | ChatItem): entry is ChatInfo {
+    return !('kind' in entry);
+}
 
 test("opts into Copilot's foreground events, ends its turn on the root idle while a shell holds the response, and lets the old prompt close no newer turn", async () => {
     const chat = open(copilot(), derived(heldPrompt));

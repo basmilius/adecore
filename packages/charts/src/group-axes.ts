@@ -49,8 +49,13 @@ export function createAxisWidths(): AxisWidths {
     };
 }
 
-const NONE = (): (() => void) => () => {};
-const ZERO = (): number => 0;
+function NONE(): () => void {
+    return () => {};
+}
+
+function ZERO(): number {
+    return 0;
+}
 
 /* The y axes of a chart, widened to the widest of its group; outside a group they stay as they are. */
 export function useAlignedAxes(widths: AxisWidths | null, left: number, right: number): [number, number] {

@@ -11,7 +11,7 @@ import { PROTOCOL_VERSION } from './protocol/index.ts';
 const HELPER = helperPath();
 
 /* A build from before the protocol last changed would fail every test on the handshake, so it skips them like a missing one. */
-const speaksProtocol = (): boolean => {
+function speaksProtocol(): boolean {
     if (HELPER === null) {
         return false;
     }
@@ -23,7 +23,7 @@ const speaksProtocol = (): boolean => {
     } catch {
         return false;
     }
-};
+}
 
 const folder = mkdtempSync(join(tmpdir(), 'adecore-database-'));
 const host = createDatabaseHost({ start: () => spawnHelper(HELPER!) });
@@ -119,7 +119,7 @@ describe.skipIf(!available)('the page, the host and the helper together', () => 
         expect(result?.kind === 'rows' ? result.columns.map((column) => column.kind) : []).toEqual(['integer', 'float', 'text']);
     });
 
-    test('an aborted script is cancelled on the server and answers what it wrote first', async () => {
+    test('an aborted script is canceled on the server and answers what it wrote first', async () => {
         const session = client.session(shop);
         const controller = new AbortController();
 

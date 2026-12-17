@@ -200,7 +200,7 @@ class SmartEditor implements Editor {
             this.model.setSelections([{ anchor: offset, head: offset }]);
 
             if (options.scrollTop === undefined) {
-                // A file opens where it is told to, without travelling there.
+                // A file opens where it is told to, without traveling there.
                 this.view.revealOffset(offset, 'center', false);
             }
         }

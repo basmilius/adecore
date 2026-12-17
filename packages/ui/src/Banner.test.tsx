@@ -3,7 +3,9 @@ import { CircleAlert } from 'lucide-react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { Banner } from './Banner.tsx';
 
-const rootClasses = (markup: string): string[] => markup.match(/^<div[^>]* class="([^"]*)"/)![1]!.split(' ');
+function rootClasses(markup: string): string[] {
+    return markup.match(/^<div[^>]* class="([^"]*)"/)![1]!.split(' ');
+}
 
 describe('a banner', () => {
     test('floats along the top of its parent by default', () => {

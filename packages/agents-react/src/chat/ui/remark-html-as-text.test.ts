@@ -69,6 +69,7 @@ describe('remarkHtmlAsText', () => {
     test.each(['<br>', '<br/>', '<br />', '</br>', '<BR>'])('draws %s in a table cell as a line break', (tag) => {
         const rendered = render(`| a |\n| - |\n| one${tag}two |`);
         const cell = elementsOf(rendered).filter((element) => element.type === 'td');
+
         expect(cell).toHaveLength(1);
         expect(elementsOf(cell[0]!.children).filter((element) => element.type === 'br')).toHaveLength(1);
         expect(textOf(cell[0]!.children)).toBe('one\ntwo');
@@ -76,12 +77,14 @@ describe('remarkHtmlAsText', () => {
 
     test('draws a break tag between words of a paragraph as a line break', () => {
         const rendered = render('one<br>two');
+
         expect(elementsOf(rendered).filter((element) => element.type === 'br')).toHaveLength(1);
         expect(textOf(rendered)).toBe('one\ntwo');
     });
 
     test('keeps every other tag in a table cell as text', () => {
         const rendered = render('| a |\n| - |\n| one<br class="x">two<b>three |');
+
         expect(elementsOf(rendered).some((element) => element.type === 'br')).toBe(false);
         expect(textOf(rendered)).toContain('one<br class="x">two<b>three');
     });

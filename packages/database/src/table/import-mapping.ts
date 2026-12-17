@@ -3,16 +3,20 @@ import type { ColumnInfo } from '../protocol/index.ts';
 export type ImportFormat = 'csv' | 'tsv';
 
 /* The columns an import can fill. The server computes a generated column. */
-export const importableColumns = (columns: readonly ColumnInfo[]): ColumnInfo[] => columns.filter((column) => !column.generated);
+export function importableColumns(columns: readonly ColumnInfo[]): ColumnInfo[] {
+    return columns.filter((column) => !column.generated);
+}
 
-export const formatOfPath = (path: string): ImportFormat => (/\.(tsv|tab)$/i.test(path) ? 'tsv' : 'csv');
+export function formatOfPath(path: string): ImportFormat {
+    return /\.(tsv|tab)$/i.test(path) ? 'tsv' : 'csv';
+}
 
 /*
  * The table column each file column goes to, as a name, or `null` for none. Names match without regard
  * to case and a table column takes at most one file column. A file without a header has no names to
  * match, so its columns go to the table's columns in order.
  */
-export const matchColumns = (fileColumns: readonly string[], tableColumns: readonly string[], header: boolean): (string | null)[] => {
+export function matchColumns(fileColumns: readonly string[], tableColumns: readonly string[], header: boolean): (string | null)[] {
     if (!header) {
         return fileColumns.map((_, index) => tableColumns[index] ?? null);
     }
@@ -31,10 +35,13 @@ export const matchColumns = (fileColumns: readonly string[], tableColumns: reado
 
         return match;
     });
-};
+}
 
 /* Whether anything is mapped, since an import of nothing is no import. */
-export const hasMapping = (mapping: readonly (string | null)[]): boolean => mapping.some((column) => column !== null);
+export function hasMapping(mapping: readonly (string | null)[]): boolean {
+    return mapping.some((column) => column !== null);
+}
 
-export const mapColumn = (mapping: readonly (string | null)[], fileColumn: number, tableColumn: string | null): (string | null)[] =>
-    mapping.map((current, index) => (index === fileColumn ? tableColumn : tableColumn !== null && current === tableColumn ? null : current));
+export function mapColumn(mapping: readonly (string | null)[], fileColumn: number, tableColumn: string | null): (string | null)[] {
+    return mapping.map((current, index) => (index === fileColumn ? tableColumn : tableColumn !== null && current === tableColumn ? null : current));
+}

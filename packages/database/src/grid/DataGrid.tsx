@@ -145,19 +145,31 @@ interface Layout {
 const NO_KEYS: ReadonlySet<string> = new Set();
 const NO_SORTS: readonly GridSort[] = [];
 
-const takesNull = (column: GridColumn): boolean => column.nullable !== false;
+function takesNull(column: GridColumn): boolean {
+    return column.nullable !== false;
+}
 
-const takesDefault = (column: GridColumn): boolean => (column.defaultValue ?? null) !== null || column.autoIncrement === true;
+function takesDefault(column: GridColumn): boolean {
+    return (column.defaultValue ?? null) !== null || column.autoIncrement === true;
+}
 
-const signatureOf = (columns: readonly GridColumn[]): string => columns.map((column) => column.name).join('\u0000');
+function signatureOf(columns: readonly GridColumn[]): string {
+    return columns.map((column) => column.name).join('\u0000');
+}
 
-const textOf = (view: CellView): string => (view.suffix === undefined ? view.text : `${view.text} ${view.suffix}`);
+function textOf(view: CellView): string {
+    return view.suffix === undefined ? view.text : `${view.text} ${view.suffix}`;
+}
 
-const columnTexts = (column: GridColumn, index: number, rows: readonly GridRow[], notation: NumberNotation): string[] =>
-    rows.map((row) => textOf(cellView(row.cells[index] ?? null, column.kind, columnNotation(column, notation))));
+function columnTexts(column: GridColumn, index: number, rows: readonly GridRow[], notation: NumberNotation): string[] {
+    return rows.map((row) => textOf(cellView(row.cells[index] ?? null, column.kind, columnNotation(column, notation))));
+}
 
-const estimateWidths = (columns: readonly GridColumn[], rows: readonly GridRow[], notation: NumberNotation): number[] =>
-    columns.map((column, index) => estimateColumnWidth(column.name, columnTexts(column, index, rows.slice(0, 50), notation), column.primaryKey === true));
+function estimateWidths(columns: readonly GridColumn[], rows: readonly GridRow[], notation: NumberNotation): number[] {
+    return columns.map((column, index) =>
+        estimateColumnWidth(column.name, columnTexts(column, index, rows.slice(0, 50), notation), column.primaryKey === true)
+    );
+}
 
 /*
  * The table of the table view and of the console, and of any rows an app has on its own. It needs no

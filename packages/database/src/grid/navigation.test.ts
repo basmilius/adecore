@@ -3,7 +3,9 @@ import { moveFocus } from './navigation.ts';
 
 const SIZE = { rows: 10, columns: 4, page: 5 };
 
-const key = (name: string, shiftKey = false, mod = false) => ({ key: name, shiftKey, mod });
+function key(name: string, shiftKey = false, mod = false) {
+    return { key: name, shiftKey, mod };
+}
 
 describe('moveFocus', () => {
     test('the first navigation key lands on the first cell', () => {

@@ -15,12 +15,13 @@ await i18n.init({ lng: 'en', fallbackLng: 'en', resources: {}, interpolation: { 
 
 const client = stubClient();
 
-const render = (node: ReactNode): string =>
-    renderToStaticMarkup(
+function render(node: ReactNode): string {
+    return renderToStaticMarkup(
         <UIProvider i18n={i18n}>
             <DatabaseProvider client={client}>{node}</DatabaseProvider>
         </UIProvider>
     );
+}
 
 const sqlite: Connection = { id: 'one', name: 'Notes', config: { engine: 'sqlite', path: '/var/data/notes.sqlite' } };
 const mysql: Connection = { id: 'two', name: 'Shop', config: { engine: 'mysql', host: 'db.test', port: 3307, user: 'root', tls: 'prefer' } };

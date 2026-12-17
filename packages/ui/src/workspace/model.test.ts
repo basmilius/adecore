@@ -2,15 +2,21 @@ import { describe, expect, test } from 'bun:test';
 import { paneRadius, resizeSplit, splitGeometry, tabGapAt, tabRevealScrollLeft } from './geometry.ts';
 import { createSplitLayout, splitPanes, updateSplitLayout, type SplitBranch, type SplitCommand, type SplitLayout, type SplitPane } from './model.ts';
 
-const pane = (id: string, ...views: string[]): SplitPane => ({ type: 'pane', id, views, active: views[0] ?? null });
+function pane(id: string, ...views: string[]): SplitPane {
+    return { type: 'pane', id, views, active: views[0] ?? null };
+}
 
-const initial = (): SplitLayout => ({
-    root: { type: 'split', id: 'columns', axis: 'horizontal', children: [pane('one', 'a', 'b', 'c'), pane('two', 'd')], sizes: [0.5, 0.5] },
-    focused: 'one',
-    maximized: null
-});
+function initial(): SplitLayout {
+    return {
+        root: { type: 'split', id: 'columns', axis: 'horizontal', children: [pane('one', 'a', 'b', 'c'), pane('two', 'd')], sizes: [0.5, 0.5] },
+        focused: 'one',
+        maximized: null
+    };
+}
 
-const apply = (layout: SplitLayout, ...commands: SplitCommand[]): SplitLayout => commands.reduce(updateSplitLayout, layout);
+function apply(layout: SplitLayout, ...commands: SplitCommand[]): SplitLayout {
+    return commands.reduce(updateSplitLayout, layout);
+}
 
 describe('split layout commands', () => {
     test('splits a tab out of its own group at any depth', () => {

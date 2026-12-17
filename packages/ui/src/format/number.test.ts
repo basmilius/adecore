@@ -26,9 +26,9 @@ afterAll(() => {
     setFormatSource(previous);
 });
 
-const inRegion = (region: string): void => {
+function inRegion(region: string): void {
     source.set({ region });
-};
+}
 
 afterEach(() => {
     inRegion(FORMAT_SYSTEM);

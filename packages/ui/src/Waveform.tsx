@@ -17,7 +17,7 @@ const SILENCE = 0.04;
 const PAGE_STEPS = 10;
 
 /* The loudest sample under each bar, or null for a bar past either end of the audio. */
-const barsOf = (levels: readonly number[], duration: number, from: number, to: number, count: number): (number | null)[] => {
+function barsOf(levels: readonly number[], duration: number, from: number, to: number, count: number): (number | null)[] {
     if (count <= 0 || levels.length === 0 || duration <= 0 || to <= from) {
         return [];
     }
@@ -42,7 +42,7 @@ const barsOf = (levels: readonly number[], duration: number, from: number, to: n
 
         return Math.min(1, Math.max(SILENCE, level));
     });
-};
+}
 
 export interface WaveformProps {
     /* Samples spread evenly over the duration, from 0 for silence to 1 for the loudest, at any rate. */

@@ -1723,7 +1723,7 @@ class AcpBackend implements ChatBackend {
         this.emit({ type: 'exit', exitCode, ...(stderr === null ? {} : { stderr }) });
     }
 
-    /* A cancelled turn still spent what it reports. A host that fails to keep it costs the record, never the end of the turn. */
+    /* A canceled turn still spent what it reports. A host that fails to keep it costs the record, never the end of the turn. */
     private report(result: unknown): void {
         const usage = this.spec.onUsage === undefined ? null : promptUsageOf(result);
 

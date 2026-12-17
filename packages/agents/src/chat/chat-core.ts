@@ -259,7 +259,7 @@ export interface ChatCoreOptions {
     visuals?: VisualStore;
     // What the host keeps per chat beside the bookmarks and visuals, which the core keeps with them: out of the chat list, removed with the chat, copied into a fork.
     sidecars?: readonly ChatSidecar[];
-    // Why a cancelled task's note says it was cancelled when the task has no result of its own.
+    // Why a canceled task's note says it was canceled when the task has no result of its own.
     taskRemovedReason?: string;
     // What a running turn says about the plan its CLI runs on; the usage monitor takes it from here.
     onLimits?: (update: LimitsUpdate) => void;

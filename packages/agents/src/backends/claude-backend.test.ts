@@ -91,7 +91,9 @@ function open(cli: FakeCli = fakeClaude, overrides: Partial<BackendLaunch> = {},
     return { backend, events, cli: fake };
 }
 
-const doneTurns = (events: readonly BackendEvent[]): number => events.filter((event) => event.type === 'turn.done').length;
+function doneTurns(events: readonly BackendEvent[]): number {
+    return events.filter((event) => event.type === 'turn.done').length;
+}
 
 function requestOf(events: readonly BackendEvent[], type: 'approval.requested' | 'question.requested'): string {
     const request = events.findLast((event) => event.type === type);

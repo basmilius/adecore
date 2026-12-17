@@ -29,7 +29,9 @@ const scheme = createAppScheme({
     }
 });
 
-const get = (url: string): Promise<Response> => scheme.handle(new Request(url));
+function get(url: string): Promise<Response> {
+    return scheme.handle(new Request(url));
+}
 
 describe('createAppScheme', () => {
     test('serves the built page, with its type and its policy', async () => {

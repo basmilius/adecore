@@ -23,19 +23,21 @@ export interface ColumnResize {
     startResize(event: ReactPointerEvent<HTMLElement>): void;
 }
 
-export const clampColumnSize = (options: Pick<ColumnResizeOptions, 'min' | 'max'>, size: number): number => {
+export function clampColumnSize(options: Pick<ColumnResizeOptions, 'min' | 'max'>, size: number): number {
     const max = Math.max(options.min, options.max?.() ?? Number.MAX_SAFE_INTEGER);
 
     return Math.max(options.min, Math.min(Math.round(size), max));
-};
+}
 
-const along = (from: ColumnEdge, event: { clientX: number; clientY: number }): number => (from === 'left' || from === 'right' ? event.clientX : event.clientY);
+function along(from: ColumnEdge, event: { clientX: number; clientY: number }): number {
+    return from === 'left' || from === 'right' ? event.clientX : event.clientY;
+}
 
 /*
  * The handle takes the pointer capture, so the drag survives leaving the few pixels it is wide, and
  * `[data-resizing]` on the column turns off any transition on that size for as long as it lasts.
  */
-export const useColumnResize = (ref: RefObject<HTMLElement | null>, options: ColumnResizeOptions): ColumnResize => {
+export function useColumnResize(ref: RefObject<HTMLElement | null>, options: ColumnResizeOptions): ColumnResize {
     const startResize = (event: ReactPointerEvent<HTMLElement>): void => {
         event.preventDefault();
         const handle = event.currentTarget;
@@ -75,4 +77,4 @@ export const useColumnResize = (ref: RefObject<HTMLElement | null>, options: Col
     };
 
     return { startResize };
-};
+}

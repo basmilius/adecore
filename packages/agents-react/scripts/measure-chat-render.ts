@@ -92,24 +92,28 @@ class ManualClock {
     private frames = new Map<number, FrameRequestCallback>();
     private timers = new Map<number, Timer>();
 
-    readonly requestAnimationFrame = (callback: FrameRequestCallback): number => {
+    requestAnimationFrame(callback: FrameRequestCallback): number {
         const id = this.nextId++;
         this.frames.set(id, callback);
 
         return id;
-    };
+    }
 
-    readonly cancelAnimationFrame = (id: number): void => {
+    cancelAnimationFrame(id: number): void {
         this.frames.delete(id);
-    };
+    }
 
-    readonly setTimeout = (run: (...args: unknown[]) => void, ms = 0, ...args: unknown[]): number => this.schedule(() => run(...args), ms, null);
+    setTimeout(run: (...args: unknown[]) => void, ms = 0, ...args: unknown[]): number {
+        return this.schedule(() => run(...args), ms, null);
+    }
 
-    readonly setInterval = (run: (...args: unknown[]) => void, ms = 0, ...args: unknown[]): number => this.schedule(() => run(...args), ms, Math.max(1, ms));
+    setInterval(run: (...args: unknown[]) => void, ms = 0, ...args: unknown[]): number {
+        return this.schedule(() => run(...args), ms, Math.max(1, ms));
+    }
 
-    readonly clearTimer = (id: number): void => {
+    clearTimer(id: number): void {
         this.timers.delete(id);
-    };
+    }
 
     private schedule(run: () => void, ms: number, every: number | null): number {
         const id = this.nextId++;
@@ -255,12 +259,12 @@ function installLayoutShims(layout: LayoutModel, clock: ManualClock): () => void
 
     const globals: Record<string, unknown> = {
         ResizeObserver: ManualResizeObserver,
-        requestAnimationFrame: clock.requestAnimationFrame,
-        cancelAnimationFrame: clock.cancelAnimationFrame,
-        setTimeout: clock.setTimeout,
-        clearTimeout: clock.clearTimer,
-        setInterval: clock.setInterval,
-        clearInterval: clock.clearTimer,
+        requestAnimationFrame: clock.requestAnimationFrame.bind(clock),
+        cancelAnimationFrame: clock.cancelAnimationFrame.bind(clock),
+        setTimeout: clock.setTimeout.bind(clock),
+        clearTimeout: clock.clearTimer.bind(clock),
+        setInterval: clock.setInterval.bind(clock),
+        clearInterval: clock.clearTimer.bind(clock),
         getSelection: () => selection
     };
 

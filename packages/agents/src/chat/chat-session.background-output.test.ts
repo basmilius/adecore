@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import { flush, rig } from './chat-session.fixture.test.ts';
 
-const noRow = () => Promise.resolve(null);
+function noRow() {
+    return Promise.resolve(null);
+}
 
 async function startedCommand(outputInRow = false) {
     const run = rig();

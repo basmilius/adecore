@@ -7,7 +7,7 @@ const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 
 /* At the coarsest unit that still says something. The units stay English; only the number bends to the region (`1,5 h`). */
-export const formatDuration = (ms: number): string => {
+export function formatDuration(ms: number): string {
     const seconds = Math.max(0, Math.round(ms / SECOND));
 
     if (seconds < 60) {
@@ -21,13 +21,13 @@ export const formatDuration = (ms: number): string => {
     }
 
     return `${formatDecimal(minutes / 60)} h`;
-};
+}
 
 /*
  * How long a short measurement took, below a second too: `0.4 ms`, `123 ms`, `1.42 s`, and as `formatDuration` from a
  * minute. Each unit rounds before it is chosen, so 999.6 ms reads as `1 s` and not as `1,000 ms`.
  */
-export const formatPreciseDuration = (ms: number): string => {
+export function formatPreciseDuration(ms: number): string {
     const value = Math.max(0, ms);
     const tenths = Math.round(value * 10) / 10;
 
@@ -52,10 +52,10 @@ export const formatPreciseDuration = (ms: number): string => {
     }
 
     return formatDuration(value);
-};
+}
 
 /* How long a window still has, tight enough for the end of a bar: `4d 3h`, `12h 8m`, `9m`. */
-export const formatCountdown = (ms: number): string => {
+export function formatCountdown(ms: number): string {
     const left = Math.max(0, ms);
     // Rounded once before it splits, so a rest that rounds up carries into the unit above: `5h`, never `4h 60m`.
     const minutes = Math.max(1, Math.round(left / MINUTE));
@@ -74,10 +74,10 @@ export const formatCountdown = (ms: number): string => {
     }
 
     return `${formatNumber(minutes)}m`;
-};
+}
 
 /* `12s`, `2m 5s`, `3h 20m`. Anything above zero reads as at least `1s`; only a clock that runs ahead of the start comes out as `0s`. */
-export const formatElapsedShort = (ms: number): string => {
+export function formatElapsedShort(ms: number): string {
     const seconds = ms <= 0 ? 0 : Math.max(1, Math.round(ms / SECOND));
 
     if (seconds < 60) {
@@ -95,10 +95,10 @@ export const formatElapsedShort = (ms: number): string => {
     const minutes = Math.floor((seconds % 3600) / 60);
 
     return minutes === 0 ? `${formatNumber(hours)}h` : `${formatNumber(hours)}h ${formatNumber(minutes)}m`;
-};
+}
 
 /* A stopwatch that is watched while it runs: `00:14`, and `1:02:03` once it passes an hour. */
-export const formatClockDuration = (ms: number): string => {
+export function formatClockDuration(ms: number): string {
     const seconds = Math.max(0, Math.floor(ms / SECOND));
 
     const pad = (value: number): string => String(value).padStart(2, '0');
@@ -107,13 +107,13 @@ export const formatClockDuration = (ms: number): string => {
     const hours = Math.floor(seconds / 3600);
 
     return hours > 0 ? `${formatNumber(hours)}:${clock}` : clock;
-};
+}
 
 const AGO: Intl.RelativeTimeFormatOptions = { style: 'narrow', numeric: 'always' };
 const NOW: Intl.RelativeTimeFormatOptions = { style: 'narrow', numeric: 'auto' };
 
 /* How long ago something was, short enough for the right edge of a row: `3m ago`, `3 min. geleden`. */
-export const formatAgo = (ms: number): string => {
+export function formatAgo(ms: number): string {
     const past = Math.max(0, ms);
 
     if (past < MINUTE) {
@@ -129,4 +129,4 @@ export const formatAgo = (ms: number): string => {
     }
 
     return relativeFormatter(AGO).format(-Math.floor(past / DAY), 'day');
-};
+}

@@ -4,16 +4,20 @@ import { columnList, quote, tableName, type Dialect } from './dialect.ts';
 import type { TableDiff } from './diff.ts';
 import type { ColumnDraft, TableDraft } from './draft.ts';
 
-const positionSql = (dialect: Dialect, after: string | null): string => (after === null ? 'FIRST' : `AFTER ${quote(dialect, after)}`);
+function positionSql(dialect: Dialect, after: string | null): string {
+    return after === null ? 'FIRST' : `AFTER ${quote(dialect, after)}`;
+}
 
-const withPosition = (clause: string, position: string | null): string => (position === null ? clause : `${clause} ${position}`);
+function withPosition(clause: string, position: string | null): string {
+    return position === null ? clause : `${clause} ${position}`;
+}
 
 /*
  * One `ALTER TABLE`, or two when it has to be. A position clause names the columns as they are
  * called after a rename, and a foreign key cannot be dropped and added again under the same name
  * in one statement, so both put the drops and renames in a statement of their own, first.
  */
-export const mysqlAlterSql = (dialect: Dialect, schema: string, original: TableDraft, draft: TableDraft, diff: TableDiff): string[] => {
+export function mysqlAlterSql(dialect: Dialect, schema: string, original: TableDraft, draft: TableDraft, diff: TableDiff): string[] {
     const early: string[] = [];
     const late: string[] = [];
 
@@ -95,4 +99,4 @@ export const mysqlAlterSql = (dialect: Dialect, schema: string, original: TableD
     const statement = (clauses: readonly string[]): string[] => (clauses.length === 0 ? [] : [`ALTER TABLE ${target}\n    ${clauses.join(',\n    ')}`]);
 
     return split ? [...statement(early), ...statement(late)] : statement([...early, ...late]);
-};
+}

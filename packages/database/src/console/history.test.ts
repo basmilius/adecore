@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import { addEntry, HISTORY_LIMIT, historyKey, parseHistory, searchHistory, serializeHistory, type HistoryEntry } from './history.ts';
 
-const entry = (sql: string, at = 1, ok = true): HistoryEntry => ({ sql, at, connection: 'Notes', ok, rows: 1 });
+function entry(sql: string, at = 1, ok = true): HistoryEntry {
+    return { sql, at, connection: 'Notes', ok, rows: 1 };
+}
 
 describe('addEntry', () => {
     test('puts the newest run first', () => {

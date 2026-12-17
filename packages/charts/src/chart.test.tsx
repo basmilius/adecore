@@ -24,7 +24,9 @@ const SCORES: Score[] = [
     { key: 'b-mid', model: 'Beta', effort: 'mid', score: 38 }
 ];
 
-const wrap = (node: ReactNode): ReactNode => <UIProvider i18n={i18n}>{node}</UIProvider>;
+function wrap(node: ReactNode): ReactNode {
+    return <UIProvider i18n={i18n}>{node}</UIProvider>;
+}
 
 test('a sparkline leaves gaps at missing or non-finite samples without losing its total or scale', () => {
     for (const kind of ['line', 'bars'] as const) {

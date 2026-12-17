@@ -19,8 +19,13 @@ import {
     snippetToText
 } from './completion-model.ts';
 
-const at = (line: number, character: number) => ({ line, character });
-const item = (label: string, extra: Partial<CompletionItem> = {}): CompletionItem => ({ label, ...extra });
+function at(line: number, character: number) {
+    return { line, character };
+}
+
+function item(label: string, extra: Partial<CompletionItem> = {}): CompletionItem {
+    return { label, ...extra };
+}
 
 describe('identifierPrefix', () => {
     test('is the word at the end of the text, and empty after a dot or a space', () => {

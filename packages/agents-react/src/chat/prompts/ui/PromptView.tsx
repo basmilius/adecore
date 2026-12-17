@@ -67,10 +67,12 @@ export function PromptView(props: PromptViewProps) {
         ) : null;
 
     if (item.kind === 'approval') {
+        const shell = toolEntry(item.toolName)?.shell === true;
+
         return (
             <PromptCard
                 kind="approval"
-                heading={`${toolEntry(item.toolName)?.shell === true ? t('approval.runCommand') : item.toolName} ${toolEntry(item.toolName)?.shell === true ? '' : toolSummary(item.toolName, item.input)}`}
+                heading={`${shell ? t('approval.runCommand') : item.toolName} ${shell ? '' : toolSummary(item.toolName, item.input)}`}
                 meta={meta}
                 top={top}
                 busy={sending}

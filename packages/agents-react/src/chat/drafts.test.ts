@@ -537,12 +537,12 @@ describe('the text a draft leaves as, beside how the draft was read', () => {
 describe('drafts written while typing', () => {
     let writes = 0;
     let items = new Map<string, string>();
-    let own: PropertyDescriptor | undefined;
+    let ownStorage: PropertyDescriptor | undefined;
 
     beforeEach(() => {
         writes = 0;
         items = new Map();
-        own = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+        ownStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
 
         Object.defineProperty(globalThis, 'localStorage', {
             configurable: true,
@@ -562,10 +562,10 @@ describe('drafts written while typing', () => {
         flushDrafts();
         jest.useRealTimers();
 
-        if (own === undefined) {
+        if (ownStorage === undefined) {
             Reflect.deleteProperty(globalThis, 'localStorage');
         } else {
-            Object.defineProperty(globalThis, 'localStorage', own);
+            Object.defineProperty(globalThis, 'localStorage', ownStorage);
         }
     });
 
@@ -607,6 +607,7 @@ describe('drafts written while typing', () => {
         // The timer went with it: nothing is written twice.
         const done = writes;
         jest.advanceTimersByTime(DRAFT_WRITE_DELAY_MS * 2);
+
         expect(writes).toBe(done);
     });
 

@@ -12,25 +12,28 @@ const i18n = i18next.createInstance();
 
 await i18n.init({ lng: 'en', fallbackLng: 'en', resources: {}, interpolation: { escapeValue: false } });
 
-const render = (node: ReactNode): string =>
-    renderToStaticMarkup(
+function render(node: ReactNode): string {
+    return renderToStaticMarkup(
         <UIProvider i18n={i18n}>
             <DatabaseProvider client={{} as DatabaseClient}>{node}</DatabaseProvider>
         </UIProvider>
     );
+}
 
-const column = (name: string): ColumnInfo => ({
-    name,
-    type: 'text',
-    kind: 'text',
-    nullable: true,
-    defaultValue: null,
-    autoIncrement: false,
-    generated: false,
-    comment: null
-});
+function column(name: string): ColumnInfo {
+    return {
+        name,
+        type: 'text',
+        kind: 'text',
+        nullable: true,
+        defaultValue: null,
+        autoIncrement: false,
+        generated: false,
+        comment: null
+    };
+}
 
-const noop = () => {};
+function noop() {}
 
 const props: ImportFormProps = {
     path: '/tmp/people.csv',

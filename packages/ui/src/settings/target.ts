@@ -10,4 +10,6 @@ interface SettingsTarget {
 
 export const SettingsTargetContext = createContext<SettingsTarget>({ target: null, shown: () => {} });
 
-export const useSettingsTarget = (): SettingsTarget => useContext(SettingsTargetContext);
+export function useSettingsTarget(): SettingsTarget {
+    return useContext(SettingsTargetContext);
+}

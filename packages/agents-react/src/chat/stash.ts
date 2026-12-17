@@ -10,7 +10,9 @@ import { withQuote } from './quote';
 /* Puts the draft away, or takes the last one back on an empty box. */
 export const STASH_SHORTCUT = shortcut('Mod+S');
 
-const storageKey = (): string => chatStorageKey('stash');
+function storageKey(): string {
+    return chatStorageKey('stash');
+}
 
 // Past this the list is an archive nobody reads; the oldest entry makes room for a new one.
 export const STASH_LIMIT = 20;

@@ -67,7 +67,7 @@ const SESSION_VERSION = 1;
  * The states sit in a list of their own beside the keys, at the same places, so a shell from before
  * them still reads the keys and opens the windows without what their pages kept.
  */
-const parseSession = (text: string | null): SessionWindow[] => {
+function parseSession(text: string | null): SessionWindow[] {
     if (text === null) {
         return [];
     }
@@ -98,14 +98,14 @@ const parseSession = (text: string | null): SessionWindow[] => {
     } catch {
         return [];
     }
-};
+}
 
 /*
  * The app's windows, each showing what its key names (a project, say) or nothing yet (null). A key
  * belongs to one window at a time: opening it again raises the window that has it. The page tells
  * the shell what it shows through `claim`, since a window can come to show another key over time.
  */
-export const createWindows = (options: WindowsOptions) => {
+export function createWindows(options: WindowsOptions) {
     const entries = new Map<number, Entry>();
     // Least recently in front first, so the last one is the window in front.
     let order: number[] = [];
@@ -630,6 +630,6 @@ export const createWindows = (options: WindowsOptions) => {
         /* The quit did not go ahead after all. A window that closes leaves the session again. `attach` calls it when `confirmQuit` says no. */
         resume
     };
-};
+}
 
 export type Windows = ReturnType<typeof createWindows>;

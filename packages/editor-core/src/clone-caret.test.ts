@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'bun:test';
 import { DocumentModel } from './document.ts';
 
-const heads = (model: DocumentModel): number[] => model.getSelections().map((selection) => selection.head);
+function heads(model: DocumentModel): number[] {
+    return model.getSelections().map((selection) => selection.head);
+}
 
 describe('adding a caret above or below', () => {
     const text = 'abcdef\nabcdef\nabcdef\nabcdef';

@@ -166,7 +166,9 @@ type ValueLabelSize = keyof typeof LABEL_SIZES;
 const LABEL_AIR = 3;
 
 /* The width a value label is taken to have before it is measured. */
-export const guessLabelWidth = (text: string, size: ValueLabelSize = '2xs'): number => text.length * LABEL_SIZES[size].char;
+export function guessLabelWidth(text: string, size: ValueLabelSize = '2xs'): number {
+    return text.length * LABEL_SIZES[size].char;
+}
 
 /*
  * The baseline of each column's value label: just over its column, or over every label in the way, in the order of the

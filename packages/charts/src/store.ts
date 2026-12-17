@@ -95,16 +95,17 @@ export interface ChartStore {
     setFormat<Axis extends keyof ChartFormats>(axis: Axis, format: ChartFormats[Axis]): void;
 }
 
-const same = (one: unknown, other: unknown): boolean => {
+function same(one: unknown, other: unknown): boolean {
     if (Array.isArray(one) && Array.isArray(other)) {
         return one.length === other.length && one.every((value, i) => Object.is(value, other[i]));
     }
 
     return Object.is(one, other);
-};
+}
 
-const sameEntry = (one: object | undefined, other: object): boolean =>
-    one !== undefined && Object.entries(other).every(([key, value]) => same((one as Record<string, unknown>)[key], value));
+function sameEntry(one: object | undefined, other: object): boolean {
+    return one !== undefined && Object.entries(other).every(([key, value]) => same((one as Record<string, unknown>)[key], value));
+}
 
 /*
  * What the parts tell the root. Each is a snapshot of its own that only changes when what is in it

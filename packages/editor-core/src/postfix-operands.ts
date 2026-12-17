@@ -36,7 +36,10 @@ const TERNARY = 2;
 const LITERAL_LIMIT = 10_000;
 const MAX_OPERATOR_LENGTH = 4;
 
-const binary = (precedence: number, right = false): Operator => ({ kind: 'binary', precedence, right });
+function binary(precedence: number, right = false): Operator {
+    return { kind: 'binary', precedence, right };
+}
+
 const stop: Operator = { kind: 'stop', precedence: 0, right: false };
 
 const SCRIPT_OPERATORS = new Map<string, Operator>([

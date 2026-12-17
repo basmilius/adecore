@@ -24,9 +24,11 @@ export type DraftProblem = { readonly kind: 'json'; readonly reason: string } | 
 
 type Conversion = { readonly ok: true; readonly value: EditValue } | { readonly ok: false; readonly problem: DraftProblem };
 
-const textOf = (value: Exclude<Value, null>): string => (typeof value === 'object' ? value.hex : String(value));
+function textOf(value: Exclude<Value, null>): string {
+    return typeof value === 'object' ? value.hex : String(value);
+}
 
-export const sourceOf = (column: Pick<GridColumn, 'name' | 'type' | 'kind'>, value: Value): Source => {
+export function sourceOf(column: Pick<GridColumn, 'name' | 'type' | 'kind'>, value: Value): Source {
     const binary = column.kind === 'binary' || (value !== null && typeof value === 'object');
     const original: Draft = value === null ? { text: '', mode: 'null' } : { text: textOf(value), mode: 'value' };
 
@@ -38,15 +40,18 @@ export const sourceOf = (column: Pick<GridColumn, 'name' | 'type' | 'kind'>, val
         json: !binary && (column.kind === 'json' ? value !== null : typeof value === 'string' && isJsonDocument(value)),
         original
     };
-};
+}
 
-export const sameSource = (a: Source, b: Source): boolean =>
-    a.name === b.name && a.type === b.type && a.kind === b.kind && a.binary === b.binary && a.json === b.json && sameDraft(a.original, b.original);
+export function sameSource(a: Source, b: Source): boolean {
+    return a.name === b.name && a.type === b.type && a.kind === b.kind && a.binary === b.binary && a.json === b.json && sameDraft(a.original, b.original);
+}
 
-export const sameDraft = (a: Draft, b: Draft): boolean => a.mode === b.mode && (a.mode !== 'value' || a.text === b.text);
+export function sameDraft(a: Draft, b: Draft): boolean {
+    return a.mode === b.mode && (a.mode !== 'value' || a.text === b.text);
+}
 
 /* A draft becomes the value to send. Text goes as text, and a number only where the column holds numbers and the text spells one. */
-export const editValueOf = (draft: Draft, source: Source): Conversion => {
+export function editValueOf(draft: Draft, source: Source): Conversion {
     if (draft.mode === 'null') {
         return { ok: true, value: null };
     }
@@ -70,4 +75,4 @@ export const editValueOf = (draft: Draft, source: Source): Conversion => {
     }
 
     return { ok: true, value: parseDraft(draft.text, source.kind) };
-};
+}

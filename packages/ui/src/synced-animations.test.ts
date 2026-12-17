@@ -6,7 +6,9 @@ interface FakeAnimation {
     startTime: number | null;
 }
 
-const elementWith = (...animations: FakeAnimation[]) => ({ getAnimations: () => animations }) as unknown as EventTarget;
+function elementWith(...animations: FakeAnimation[]) {
+    return { getAnimations: () => animations } as unknown as EventTarget;
+}
 
 describe('a looping animation on the document clock', () => {
     test('starts a spinner hop at the timeline zero, whenever it mounted', () => {

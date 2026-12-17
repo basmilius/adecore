@@ -6,7 +6,9 @@ import { loadWholeCells, WHOLE_COPY_LIMIT } from './whole-cells.ts';
 
 const LONG = 'x'.repeat(5000);
 
-const preview = (text: string): Shown => ({ kind: 'longText', preview: text.slice(0, 1024), length: text.length });
+function preview(text: string): Shown {
+    return { kind: 'longText', preview: text.slice(0, 1024), length: text.length };
+}
 
 describe('loadWholeCells', () => {
     test('copies a long text cell as SQL with all of its characters', async () => {

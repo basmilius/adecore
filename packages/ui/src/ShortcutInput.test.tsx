@@ -136,6 +136,7 @@ describe.skipIf(typeof document === 'undefined')('a shortcut input under the key
         const button = await mount();
         await start(button);
         await press({ key: '@', code: 'Digit2', ctrlKey: true, altKey: true });
+
         expect(changes).toEqual([]);
         expect(status()).toBe('Press a shortcut');
     });

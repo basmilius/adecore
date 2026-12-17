@@ -26,7 +26,7 @@ interface VirtualPaletteRow<ItemValue> {
     item?: ItemValue;
 }
 
-function virtualRowsOf<ItemValue, Group extends { items: readonly ItemValue[] }>(values: readonly (ItemValue | Group)[], labelled: boolean) {
+function virtualRowsOf<ItemValue, Group extends { items: readonly ItemValue[] }>(values: readonly (ItemValue | Group)[], labeled: boolean) {
     const groups: (Group | null)[] = [];
     const rows: VirtualPaletteRow<ItemValue>[] = [];
     const itemRows: number[] = [];
@@ -43,7 +43,7 @@ function virtualRowsOf<ItemValue, Group extends { items: readonly ItemValue[] }>
         const groupIndex = groups.length;
         groups.push(group);
 
-        if (group !== null && labelled) {
+        if (group !== null && labeled) {
             rows.push({ group: groupIndex, index: -1 });
         }
 
@@ -68,8 +68,8 @@ export function CommandPaletteVirtualList<ItemValue, Group extends { items: read
     const scroll = useCommandPaletteVirtualScroll();
     const filtered = Autocomplete.useFilteredItems<ItemValue | Group>();
     const scrollRef = useRef<HTMLDivElement | null>(null);
-    const labelled = groupLabel !== undefined;
-    const { groups, rows, itemRows, count } = useMemo(() => virtualRowsOf<ItemValue, Group>(filtered, labelled), [filtered, labelled]);
+    const labeled = groupLabel !== undefined;
+    const { groups, rows, itemRows, count } = useMemo(() => virtualRowsOf<ItemValue, Group>(filtered, labeled), [filtered, labeled]);
 
     // oxlint-disable-next-line react/incompatible-library
     const virtualizer = useVirtualizer({

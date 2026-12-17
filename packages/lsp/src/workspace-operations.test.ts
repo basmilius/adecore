@@ -8,7 +8,9 @@ const b = 'file:///work/b.ts';
 const c = 'file:///work/c.ts';
 const dir = 'file:///work/dir';
 
-const insert = (text: string) => ({ range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } }, newText: text });
+function insert(text: string) {
+    return { range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } }, newText: text };
+}
 
 interface Rig {
     readonly source: WorkspaceEditSource;

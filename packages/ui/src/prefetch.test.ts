@@ -1,21 +1,21 @@
 import { describe, expect, test } from 'bun:test';
 import { Prefetcher, type Loader, type WhenIdle } from './prefetch.ts';
 
-const eagerIdle = (log: string[]): WhenIdle => {
+function eagerIdle(log: string[]): WhenIdle {
     return (run) => {
         log.push('idle');
         run();
     };
-};
+}
 
 /* A module that takes a turn of the event loop's microtasks to arrive, so an overlap would show. */
-const loader = (name: string, log: string[]): Loader => {
+function loader(name: string, log: string[]): Loader {
     return async () => {
         log.push(`start ${name}`);
         await Promise.resolve();
         log.push(`end ${name}`);
     };
-};
+}
 
 describe('prefetching lazy modules', () => {
     test('loads nothing before the main thread is idle', async () => {

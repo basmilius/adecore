@@ -37,7 +37,7 @@ export type Cell = null | boolean | number | string | BinaryCell | LongTextCell;
 export type ValueKind = 'integer' | 'decimal' | 'float' | 'boolean' | 'text' | 'binary' | 'date' | 'time' | 'datetime' | 'json' | 'other';
 
 /* The value a row key or an update can use for a cell, or `undefined` when the cell is only a preview. */
-export const valueOfCell = (cell: Cell): Value | undefined => {
+export function valueOfCell(cell: Cell): Value | undefined {
     if (cell === null || typeof cell !== 'object') {
         return cell;
     }
@@ -47,4 +47,4 @@ export const valueOfCell = (cell: Cell): Value | undefined => {
     }
 
     return undefined;
-};
+}

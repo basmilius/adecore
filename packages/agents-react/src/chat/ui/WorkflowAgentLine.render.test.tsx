@@ -60,7 +60,9 @@ async function draw(view: WorkflowAgentView, onOpen?: () => void): Promise<HTMLB
     return page.host.querySelector('button')!;
 }
 
-const arrow = () => page.host.querySelector('.lucide-chevron-right');
+function arrow() {
+    return page.host.querySelector('.lucide-chevron-right');
+}
 
 test('a line that opens draws the arrow and opens its agent on a press', async () => {
     const opened: string[] = [];

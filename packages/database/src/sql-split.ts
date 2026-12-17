@@ -17,17 +17,18 @@ interface SqlStatement {
 
 const WHITESPACE = /\s/;
 
-const isWordCode = (code: number): boolean =>
-    (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 95 || code === 36 || code >= 128;
+function isWordCode(code: number): boolean {
+    return (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 95 || code === 36 || code >= 128;
+}
 
-const lineEnd = (text: string, at: number): number => {
+function lineEnd(text: string, at: number): number {
     const newline = text.indexOf('\n', at);
 
     return newline === -1 ? text.length : newline + 1;
-};
+}
 
 /* MySQL wants whitespace after the dashes; SQLite does not. */
-const startsLineComment = (text: string, at: number, engine: Engine): boolean => {
+function startsLineComment(text: string, at: number, engine: Engine): boolean {
     if (text[at] === '-' && text[at + 1] === '-') {
         if (engine === 'sqlite') {
             return true;
@@ -39,10 +40,10 @@ const startsLineComment = (text: string, at: number, engine: Engine): boolean =>
     }
 
     return text[at] === '#' && engine === 'mysql';
-};
+}
 
 /* The index after the closing quote, or the end of the text for one that never closes. */
-const quotedEnd = (text: string, at: number, engine: Engine): number => {
+function quotedEnd(text: string, at: number, engine: Engine): number {
     const quote = text[at]!;
     const backslashEscapes = engine === 'mysql' && quote !== '`';
     let i = at + 1;
@@ -62,10 +63,10 @@ const quotedEnd = (text: string, at: number, engine: Engine): number => {
     }
 
     return text.length;
-};
+}
 
 /* Reads SQL the way the helper's splitter does. Quotes, comments and escapes decide what a semicolon is. */
-export const tokenize = (text: string, engine: Engine): SqlToken[] => {
+export function tokenize(text: string, engine: Engine): SqlToken[] {
     const tokens: SqlToken[] = [];
     let i = 0;
 
@@ -112,7 +113,7 @@ export const tokenize = (text: string, engine: Engine): SqlToken[] => {
     }
 
     return tokens;
-};
+}
 
 /* Follows `CREATE TRIGGER ... BEGIN ... END` so the semicolons inside its body do not end the statement. */
 class TriggerState {
@@ -156,7 +157,7 @@ class TriggerState {
     }
 }
 
-const trimmed = (text: string, from: number, to: number): SqlStatement => {
+function trimmed(text: string, from: number, to: number): SqlStatement {
     let start = from;
     let end = to;
 
@@ -169,14 +170,14 @@ const trimmed = (text: string, from: number, to: number): SqlStatement => {
     }
 
     return { text: text.slice(start, end), start, end };
-};
+}
 
 /*
  * Splits a script at the semicolons outside strings, quoted names and comments, with the rules of the
  * helper's splitter (`helper/src/splitter.rs`). A statement of nothing but comments is dropped, and
  * MySQL's client-side `DELIMITER` command is not understood.
  */
-export const splitStatements = (text: string, engine: Engine): SqlStatement[] => {
+export function splitStatements(text: string, engine: Engine): SqlStatement[] {
     const statements: SqlStatement[] = [];
     let start = 0;
     let hasContent = false;
@@ -207,14 +208,14 @@ export const splitStatements = (text: string, engine: Engine): SqlStatement[] =>
     }
 
     return statements;
-};
+}
 
 /*
  * The statement the caret belongs to. A caret in the gap after a statement belongs to it while it
  * stays on that line (so right after the semicolon is still that statement), and to the next one
  * from the next line on. `null` when the text holds no statement.
  */
-export const statementAt = (text: string, offset: number, engine: Engine): SqlStatement | null => {
+export function statementAt(text: string, offset: number, engine: Engine): SqlStatement | null {
     const statements = splitStatements(text, engine);
 
     for (const [index, statement] of statements.entries()) {
@@ -232,10 +233,10 @@ export const statementAt = (text: string, offset: number, engine: Engine): SqlSt
     }
 
     return statements[0] ?? null;
-};
+}
 
 /* The first word of a statement in upper case, after comments and opening parentheses. */
-export const firstKeyword = (text: string, engine: Engine): string => {
+export function firstKeyword(text: string, engine: Engine): string {
     for (const token of tokenize(text, engine)) {
         if (token.kind === 'comment' || (token.kind === 'punct' && text[token.start] === '(')) {
             continue;
@@ -245,4 +246,4 @@ export const firstKeyword = (text: string, engine: Engine): string => {
     }
 
     return '';
-};
+}

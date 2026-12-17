@@ -16,12 +16,13 @@ await i18n.init({ lng: 'en', fallbackLng: 'en', resources: {}, interpolation: { 
 
 const client = stubClient();
 
-const render = (node: ReactNode): string =>
-    renderToStaticMarkup(
+function render(node: ReactNode): string {
+    return renderToStaticMarkup(
         <UIProvider i18n={i18n}>
             <DatabaseProvider client={client}>{node}</DatabaseProvider>
         </UIProvider>
     );
+}
 
 const connection: Connection = { id: 'one', name: 'Shop', config: { engine: 'mysql', host: 'h', user: 'u' } };
 

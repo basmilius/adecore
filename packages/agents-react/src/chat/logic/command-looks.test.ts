@@ -3,7 +3,9 @@ import type { CommandLook } from '../../host/host';
 import { matchCommandLook } from './command-looks';
 import { EMBEDDED_CODE_LIMIT } from './embedded-code';
 
-const Mark = () => null;
+function Mark() {
+    return null;
+}
 
 /* An invented CLI: `orbit <area> <action> …`, with `orbit help` of its own and nothing for `orbit` alone. */
 const ORBIT: CommandLook = {

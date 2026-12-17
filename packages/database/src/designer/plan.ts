@@ -9,7 +9,7 @@ export interface Plan {
     readonly destructive: boolean;
 }
 
-export const planOf = (dialect: Dialect, schema: string, structure: TableStructure | null, draft: TableDraft): Plan => {
+export function planOf(dialect: Dialect, schema: string, structure: TableStructure | null, draft: TableDraft): Plan {
     const problems = validateDraft(dialect, draft);
 
     if (problems.length > 0) {
@@ -21,6 +21,8 @@ export const planOf = (dialect: Dialect, schema: string, structure: TableStructu
     }
 
     return { problems, statements: alterTableSql(dialect, schema, structure, draft), destructive: dropsColumns(draftOf(structure), draft) };
-};
+}
 
-export const scriptOf = (statements: readonly string[]): string => statements.map((statement) => `${statement};`).join('\n');
+export function scriptOf(statements: readonly string[]): string {
+    return statements.map((statement) => `${statement};`).join('\n');
+}

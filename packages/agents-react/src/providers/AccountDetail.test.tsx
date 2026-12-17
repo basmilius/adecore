@@ -27,14 +27,15 @@ const entry: AccountEntry = {
 
 const scope = { id: 'host' } as ChatScope;
 
-const render = (login: AccountLogin, canOpenLogin = true): string =>
-    renderToStaticMarkup(
+function render(login: AccountLogin, canOpenLogin = true): string {
+    return renderToStaticMarkup(
         createElement(
             ChatScopeContext.Provider,
             { value: scope },
             createElement(AccountDetail, { provider, entry, login, canOpenLogin, loginBlocked: null, secretsAvailable: false, onRemoved: () => {} })
         )
     );
+}
 
 describe('AccountDetail', () => {
     test('an account that signs in from its chat says so and offers no terminal login', () => {

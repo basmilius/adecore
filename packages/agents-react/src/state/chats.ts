@@ -59,8 +59,8 @@ interface ChatsStore {
     statusByKey: ChatStatuses;
     /*
      * `statusByKey`, except that an info differing only in its `usage` leaves the row as it was. The usage
-     * changes after nearly every message, so a reader of what a chat is doing reads this and a new count
-     * does not redraw it. A row's `usage` here may be behind.
+     * changes after nearly every message, so what reads what a chat is doing reads this. A row's `usage`
+     * here may be behind.
      */
     activityByKey: ChatStatuses;
     reset(key: string, info: ChatThreadInfo, items: ChatThreadItem[], page?: ChatPage): void;

@@ -19,16 +19,20 @@ type Dict = Record<string, unknown>;
 
 class InvalidRequest extends Error {}
 
-const fail = (message: string): never => {
+function fail(message: string): never {
     throw new InvalidRequest(message);
-};
+}
 
-export const isDict = (value: unknown): value is Dict => typeof value === 'object' && value !== null && !Array.isArray(value);
+export function isDict(value: unknown): value is Dict {
+    return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
 
-const isRequestId = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && value.length <= MAX_ID_LENGTH;
+function isRequestId(value: unknown): value is string {
+    return typeof value === 'string' && value.length > 0 && value.length <= MAX_ID_LENGTH;
+}
 
 /* Rejects a key nobody asked for, so a typo cannot pass for an option the helper ignores. */
-const shape = (value: unknown, label: string, required: readonly string[], optional: readonly string[] = []): Dict => {
+function shape(value: unknown, label: string, required: readonly string[], optional: readonly string[] = []): Dict {
     if (!isDict(value)) {
         return fail(`"${label}" must be an object.`);
     }
@@ -46,55 +50,59 @@ const shape = (value: unknown, label: string, required: readonly string[], optio
     }
 
     return value;
-};
+}
 
-const filledText = (value: unknown, label: string): void => {
+function filledText(value: unknown, label: string): void {
     if (typeof value !== 'string' || value.length === 0) {
         fail(`"${label}" must be a non-empty string.`);
     }
-};
+}
 
-const anyText = (value: unknown, label: string): void => {
+function anyText(value: unknown, label: string): void {
     if (typeof value !== 'string') {
         fail(`"${label}" must be a string.`);
     }
-};
+}
 
-const flag = (value: unknown, label: string): void => {
+function flag(value: unknown, label: string): void {
     if (typeof value !== 'boolean') {
         fail(`"${label}" must be true or false.`);
     }
-};
+}
 
-const integer = (value: unknown, label: string, min: number, max: number): void => {
+function integer(value: unknown, label: string, min: number, max: number): void {
     if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < min || value > max) {
         fail(`"${label}" must be an integer from ${min} to ${max}.`);
     }
-};
+}
 
-const oneOf = (allowed: readonly string[]) => (value: unknown, label: string) => {
-    if (typeof value !== 'string' || !allowed.includes(value)) {
-        fail(`"${label}" must be one of ${allowed.join(', ')}.`);
-    }
-};
+function oneOf(allowed: readonly string[]) {
+    return (value: unknown, label: string) => {
+        if (typeof value !== 'string' || !allowed.includes(value)) {
+            fail(`"${label}" must be one of ${allowed.join(', ')}.`);
+        }
+    };
+}
 
-const absolutePath = (value: unknown, label: string): void => {
+function absolutePath(value: unknown, label: string): void {
     filledText(value, label);
 
     if (!ABSOLUTE_PATH.test(value as string)) {
         fail(`"${label}" must be an absolute path.`);
     }
-};
+}
 
-const port = (value: unknown, label: string): void => integer(value, label, 1, 65535);
+function port(value: unknown, label: string): void {
+    return integer(value, label, 1, 65535);
+}
 
-const optional = (source: Dict, key: string, label: string, check: (value: unknown, label: string) => void): void => {
+function optional(source: Dict, key: string, label: string, check: (value: unknown, label: string) => void): void {
     if (source[key] !== undefined) {
         check(source[key], `${label}.${key}`);
     }
-};
+}
 
-const value = (input: unknown, label: string): void => {
+function value(input: unknown, label: string): void {
     if (input === null || typeof input === 'boolean' || typeof input === 'string') {
         return;
     }
@@ -116,9 +124,9 @@ const value = (input: unknown, label: string): void => {
     if (typeof binary.hex !== 'string' || !HEX.test(binary.hex)) {
         fail(`"${label}.hex" must be lowercase hex of whole bytes.`);
     }
-};
+}
 
-const editValue = (input: unknown, label: string): void => {
+function editValue(input: unknown, label: string): void {
     if (isDict(input) && input.kind === 'default') {
         shape(input, label, ['kind']);
 
@@ -126,9 +134,9 @@ const editValue = (input: unknown, label: string): void => {
     }
 
     value(input, label);
-};
+}
 
-const values = (input: unknown, label: string, check: (value: unknown, label: string) => void, atLeastOne: boolean): void => {
+function values(input: unknown, label: string, check: (value: unknown, label: string) => void, atLeastOne: boolean): void {
     if (!isDict(input)) {
         fail(`"${label}" must be an object.`);
 
@@ -144,9 +152,9 @@ const values = (input: unknown, label: string, check: (value: unknown, label: st
     for (const [column, entry] of entries) {
         check(entry, `${label}.${column}`);
     }
-};
+}
 
-const tunnel = (input: unknown, label: string): void => {
+function tunnel(input: unknown, label: string): void {
     if (!isDict(input)) {
         fail(`"${label}" must be an object.`);
 
@@ -173,9 +181,9 @@ const tunnel = (input: unknown, label: string): void => {
     }
 
     fail(`"${label}.kind" must be "ssh" or "docker".`);
-};
+}
 
-const connection = (input: unknown, label: string): void => {
+function connection(input: unknown, label: string): void {
     if (!isDict(input)) {
         fail(`"${label}" must be an object.`);
 
@@ -210,9 +218,9 @@ const connection = (input: unknown, label: string): void => {
     }
 
     fail(`"${label}.engine" must be "sqlite" or "mysql".`);
-};
+}
 
-const rowChange = (input: unknown, label: string): void => {
+function rowChange(input: unknown, label: string): void {
     if (!isDict(input)) {
         fail(`"${label}" must be an object.`);
 
@@ -232,9 +240,9 @@ const rowChange = (input: unknown, label: string): void => {
     } else {
         fail(`"${label}.kind" must be "insert", "update" or "delete".`);
     }
-};
+}
 
-const exportSource = (input: unknown, label: string): void => {
+function exportSource(input: unknown, label: string): void {
     if (!isDict(input)) {
         fail(`"${label}" must be an object.`);
 
@@ -260,30 +268,40 @@ const exportSource = (input: unknown, label: string): void => {
     }
 
     fail(`"${label}.kind" must be "table" or "query".`);
-};
+}
 
-const cellLimit = (params: Dict): void => optional(params, 'cellLimit', 'params', (limit, name) => integer(limit, name, 1, MAX_CELL_LIMIT));
+function cellLimit(params: Dict): void {
+    return optional(params, 'cellLimit', 'params', (limit, name) => integer(limit, name, 1, MAX_CELL_LIMIT));
+}
 
-const maxBytes = (params: Dict): void => optional(params, 'maxBytes', 'params', (limit, name) => integer(limit, name, 1, MAX_BYTES));
+function maxBytes(params: Dict): void {
+    return optional(params, 'maxBytes', 'params', (limit, name) => integer(limit, name, 1, MAX_BYTES));
+}
 
-const rowLimit = (params: Dict): void => optional(params, 'limit', 'params', (limit, name) => integer(limit, name, 1, MAX_LIMIT));
+function rowLimit(params: Dict): void {
+    return optional(params, 'limit', 'params', (limit, name) => integer(limit, name, 1, MAX_LIMIT));
+}
 
-const pageWindow = (params: Dict): void => {
+function pageWindow(params: Dict): void {
     integer(params.offset, 'params.offset', 0, Number.MAX_SAFE_INTEGER);
     integer(params.limit, 'params.limit', 1, MAX_LIMIT);
     cellLimit(params);
     maxBytes(params);
-};
+}
 
-const connectionParams = (input: unknown): void => connection(shape(input, 'params', ['connection']).connection, 'params.connection');
+function connectionParams(input: unknown): void {
+    return connection(shape(input, 'params', ['connection']).connection, 'params.connection');
+}
 
-const sessionParams = (input: unknown): void => filledText(shape(input, 'params', ['session']).session, 'params.session');
+function sessionParams(input: unknown): void {
+    return filledText(shape(input, 'params', ['session']).session, 'params.session');
+}
 
-const table = (params: Dict): void => {
+function table(params: Dict): void {
     filledText(params.session, 'params.session');
     filledText(params.schema, 'params.schema');
     filledText(params.table, 'params.table');
-};
+}
 
 const TARGET = ['session', 'schema', 'table'];
 
@@ -399,7 +417,7 @@ const PARAMS: { readonly [M in DatabaseMethod]: (input: unknown) => void } = {
 };
 
 /* Checks the whole request before anything reaches the helper, which then never has to defend itself against a page. */
-export const parseRequest = (input: unknown): ParsedRequest => {
+export function parseRequest(input: unknown): ParsedRequest {
     const id = isDict(input) && isRequestId(input.id) ? input.id : '';
 
     try {
@@ -429,4 +447,4 @@ export const parseRequest = (input: unknown): ParsedRequest => {
 
         throw error;
     }
-};
+}

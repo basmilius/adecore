@@ -23,15 +23,18 @@ export interface IconCellBox {
     width: number;
 }
 
-export const isGrouped = (icons: IconPickerIcons): icons is readonly IconPickerGroup[] => Array.isArray(icons);
+export function isGrouped(icons: IconPickerIcons): icons is readonly IconPickerGroup[] {
+    return Array.isArray(icons);
+}
 
-export const sectionsOf = (icons: IconPickerIcons): IconSection[] =>
-    isGrouped(icons)
+export function sectionsOf(icons: IconPickerIcons): IconSection[] {
+    return isGrouped(icons)
         ? icons.map((group) => ({ id: group.id, label: group.label, icons: Object.entries(group.icons) }))
         : [{ id: '', label: null, icons: Object.entries(icons) }];
+}
 
 /* The icons whose name, keywords or group label hold the query, case-insensitive. A group without one is left out. */
-export const filterSections = (sections: readonly IconSection[], query: string, keywords: Readonly<Record<string, readonly string[]>> = {}): IconSection[] => {
+export function filterSections(sections: readonly IconSection[], query: string, keywords: Readonly<Record<string, readonly string[]>> = {}): IconSection[] {
     const needle = query.trim().toLowerCase();
 
     if (needle === '') {
@@ -49,11 +52,12 @@ export const filterSections = (sections: readonly IconSection[], query: string, 
 
         return icons.length > 0 ? [{ ...section, icons }] : [];
     });
-};
+}
 
 /* The one last focused, else the chosen one, else the first, as long as the search shows it. */
-export const tabStopOf = (visible: readonly string[], focused: string | null, value: string | null): string | null =>
-    [focused, value].find((name) => name !== null && visible.includes(name)) ?? visible[0] ?? null;
+export function tabStopOf(visible: readonly string[], focused: string | null, value: string | null): string | null {
+    return [focused, value].find((name) => name !== null && visible.includes(name)) ?? visible[0] ?? null;
+}
 
 /* Rows lie a few pixels apart at least, so a rounding difference between two cells of one row is no new row. */
 const SAME_ROW = 2;
@@ -62,7 +66,7 @@ const SAME_ROW = 2;
  * Null for a key the grid leaves alone. Up and down go to the nearest cell in the next row drawn, which
  * may belong to another group. At an edge the focus stays, so the key never scrolls the grid instead.
  */
-export const cellForKey = (key: string, boxes: readonly IconCellBox[], from: number): number | null => {
+export function cellForKey(key: string, boxes: readonly IconCellBox[], from: number): number | null {
     const last = boxes.length - 1;
 
     switch (key) {
@@ -113,7 +117,9 @@ export const cellForKey = (key: string, boxes: readonly IconCellBox[], from: num
     });
 
     return nearest;
-};
+}
 
 /* On an empty search Escape is left to whatever else hears it, such as a dialog. */
-export const escapeClearsSearch = (key: string, query: string): boolean => key === 'Escape' && query !== '';
+export function escapeClearsSearch(key: string, query: string): boolean {
+    return key === 'Escape' && query !== '';
+}

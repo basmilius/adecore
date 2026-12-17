@@ -16,10 +16,12 @@ export interface ResultKeys {
 
 type TableName = Pick<ColumnSource, 'schema' | 'table'>;
 
-const tableKey = ({ schema, table }: TableName): string => `${schema}\u0000${table}`;
+function tableKey({ schema, table }: TableName): string {
+    return `${schema}\u0000${table}`;
+}
 
 /* The tables the columns of a result come from, each once, in the order they first appear. */
-export const sourceTablesOf = (columns: readonly ResultColumn[]): TableName[] => {
+export function sourceTablesOf(columns: readonly ResultColumn[]): TableName[] {
     const tables = new Map<string, TableName>();
 
     for (const { source } of columns) {
@@ -29,13 +31,13 @@ export const sourceTablesOf = (columns: readonly ResultColumn[]): TableName[] =>
     }
 
     return [...tables.values()];
-};
+}
 
 /*
  * The keys of a result's columns, from the structures of the tables they come from by key (`schema`, NUL,
  * `table`). A column without a source, or of a table with no structure, is marked as nothing.
  */
-export const resultKeysOf = (engine: Engine, columns: readonly ResultColumn[], structures: ReadonlyMap<string, TableStructure>): ResultKeys => {
+export function resultKeysOf(engine: Engine, columns: readonly ResultColumn[], structures: ReadonlyMap<string, TableStructure>): ResultKeys {
     const structureOf = (column: ResultColumn | undefined): TableStructure | undefined =>
         column?.source === undefined ? undefined : structures.get(tableKey(column.source));
 
@@ -79,7 +81,7 @@ export const resultKeysOf = (engine: Engine, columns: readonly ResultColumn[], s
             return referenceOf(engine, key, asTable, cells);
         }
     };
-};
+}
 
 /*
  * The keys of a result set, once the structures of the tables its columns come from have loaded: each table

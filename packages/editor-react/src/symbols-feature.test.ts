@@ -7,7 +7,10 @@ import { ProjectLanguage } from './project-language.ts';
 import { FakeLanguageService, ManualTimers, settle } from './testing.ts';
 
 const uri = 'file:///work/src/a.ts';
-const range = (start: number, end: number) => ({ start: { line: start, character: 0 }, end: { line: end, character: 1 } });
+
+function range(start: number, end: number) {
+    return { start: { line: start, character: 0 }, end: { line: end, character: 1 } };
+}
 
 const open: Array<{ dispose(): void }> = [];
 

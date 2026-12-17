@@ -233,6 +233,7 @@ describe('Api coding tools', () => {
         await Promise.all(names.map((name) => writeFile(join(project, name), 'x')));
         const parsed = JSON.parse((await executeApiTool(project, list())).output);
         const next = { ...parsed.entries[0] };
+
         expect(parsed.truncated).toBe(true);
         expect(parsed.entries.length).toBeGreaterThan(0);
         expect(parsed.entries.length).toBeLessThan(40);
@@ -243,10 +244,12 @@ describe('Api coding tools', () => {
     test('a search stops where one more match would pass the byte budget', async () => {
         const line = `${'é'.repeat(60)} needle ${'é'.repeat(60)}`;
         await writeFile(join(project, 'matches.txt'), Array.from({ length: 30 }, () => line).join('\n'));
+
         const parsed = JSON.parse(
             (await executeApiTool(project, { type: 'tool.call', id: 'search', name: 'search_files', path: '.', query: 'needle' })).output
         );
         const envelope = { truncated: false, scannedFiles: 1, skippedFiles: 0 };
+
         expect(parsed.truncated).toBe(true);
         expect(parsed.matches.length).toBeLessThan(30);
         expect(Buffer.byteLength(JSON.stringify({ matches: parsed.matches, ...envelope }))).toBeLessThanOrEqual(5900);

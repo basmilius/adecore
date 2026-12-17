@@ -84,7 +84,10 @@ function mouseDown(context: ReturnType<typeof setup>, element: HTMLElement): boo
 }
 
 const rect = { left: 0, top: 0, right: 8, bottom: 16 };
-const row = (label: string) => ({ label, kind: undefined, detail: '', description: '', matches: [], deprecated: false });
+
+function row(label: string) {
+    return { label, kind: undefined, detail: '', description: '', matches: [], deprecated: false };
+}
 
 test('the completion list never keeps the focus, so a key typed after a tool focused its row lands in the text', async () => {
     await withPopup(async (context) => {

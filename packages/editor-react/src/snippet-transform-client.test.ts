@@ -31,11 +31,13 @@ class Port implements WorkerRequestPort {
     }
 }
 
-const jobs = () => [{ value: 'name', pattern: '(.*)', flags: '', format: compileSnippetTransformFormat('${1:/upcase}') }];
+function jobs() {
+    return [{ value: 'name', pattern: '(.*)', flags: '', format: compileSnippetTransformFormat('${1:/upcase}') }];
+}
 
 function setup() {
     const workers: Port[] = [],
-        timers: { callback: () => void; cancelled: boolean }[] = [];
+        timers: { callback: () => void; canceled: boolean }[] = [];
 
     const client = createSnippetTransformClient({
         workerFactory: () => {
@@ -46,11 +48,11 @@ function setup() {
         },
         deadline: 100,
         schedule(callback) {
-            const timer = { callback, cancelled: false };
+            const timer = { callback, canceled: false };
             timers.push(timer);
 
             return () => {
-                timer.cancelled = true;
+                timer.canceled = true;
             };
         }
     });

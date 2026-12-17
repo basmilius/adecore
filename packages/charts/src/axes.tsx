@@ -95,18 +95,23 @@ const ROW_LABEL_SHARE = 0.4;
 const ROW_LABEL_LINE = 16;
 
 /* The height a row of labels takes under the plot, more for a slanted one. */
-const roomOf = (widest: number, angle: number): number => Math.ceil(angle === 0 ? X_LABEL_LINE : widest * Math.sin(SLANT) + X_LABEL_LINE * Math.cos(SLANT));
+function roomOf(widest: number, angle: number): number {
+    return Math.ceil(angle === 0 ? X_LABEL_LINE : widest * Math.sin(SLANT) + X_LABEL_LINE * Math.cos(SLANT));
+}
 
-const textWidth = (node: SVGTextElement): number =>
-    typeof node.getComputedTextLength === 'function' ? node.getComputedTextLength() : (node.textContent?.length ?? 0) * 7;
+function textWidth(node: SVGTextElement): number {
+    return typeof node.getComputedTextLength === 'function' ? node.getComputedTextLength() : (node.textContent?.length ?? 0) * 7;
+}
 
-const widestIn = (group: SVGGElement | null): number => Math.max(0, ...[...(group?.querySelectorAll('text') ?? [])].map(textWidth));
+function widestIn(group: SVGGElement | null): number {
+    return Math.max(0, ...[...(group?.querySelectorAll('text') ?? [])].map(textWidth));
+}
 
 /*
  * The labels, from left to right, with every one left out that comes nearer to the one before it than `spacing`.
  * A label on an end of the axis wins over its neighbor, so both ends stay named.
  */
-const apart = <Label extends { readonly x: number; readonly end?: boolean }>(labels: readonly Label[], spacing: number): Label[] => {
+function apart<Label extends { readonly x: number; readonly end?: boolean }>(labels: readonly Label[], spacing: number): Label[] {
     const kept: Label[] = [];
 
     for (const label of labels) {
@@ -120,7 +125,7 @@ const apart = <Label extends { readonly x: number; readonly end?: boolean }>(lab
     }
 
     return kept;
-};
+}
 
 /* Gridlines on the ticks, a heavier one on the ground. */
 export function ChartGrid({ axis = 'y', dashed = false, lines = 'all', className, ref }: ChartGridProps) {

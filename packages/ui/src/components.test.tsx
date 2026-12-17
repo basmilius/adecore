@@ -45,9 +45,13 @@ afterEach(() => {
     setFormatSource(previousFormatSource);
 });
 
-const render = (node: ReactNode): string => renderToStaticMarkup(<UIProvider i18n={i18n}>{node}</UIProvider>);
+function render(node: ReactNode): string {
+    return renderToStaticMarkup(<UIProvider i18n={i18n}>{node}</UIProvider>);
+}
 
-const classesIn = (markup: string): string[][] => [...markup.matchAll(/class="([^"]*)"/g)].map((match) => match[1]!.split(/\s+/));
+function classesIn(markup: string): string[][] {
+    return [...markup.matchAll(/class="([^"]*)"/g)].map((match) => match[1]!.split(/\s+/));
+}
 
 describe('an icon button', () => {
     test('draws the icon of its size inside the square of its size', () => {

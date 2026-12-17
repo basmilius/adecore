@@ -6,11 +6,13 @@ import { createPageKeys } from './page-keys.ts';
 
 const COMMAND_K = { type: 'keyDown', meta: true, control: false };
 
-const click = (item: MenuItemConstructorOptions, triggeredByAccelerator: boolean): void => {
+function click(item: MenuItemConstructorOptions, triggeredByAccelerator: boolean): void {
     (item.click as (item: unknown, window: unknown, event: { triggeredByAccelerator: boolean }) => void)(null, null, { triggeredByAccelerator });
-};
+}
 
-const submenuOf = (item: MenuItemConstructorOptions | undefined): MenuItemConstructorOptions[] => item?.submenu as MenuItemConstructorOptions[];
+function submenuOf(item: MenuItemConstructorOptions | undefined): MenuItemConstructorOptions[] {
+    return item?.submenu as MenuItemConstructorOptions[];
+}
 
 describe('menuTemplateOf', () => {
     const spec: MenuSpec<'devtools' | 'other'> = {

@@ -41,7 +41,9 @@ function fakeTimer(): PatchTimer & { pending(): number; run(): void } {
     };
 }
 
-const settle = (): Promise<void> => Promise.resolve();
+function settle(): Promise<void> {
+    return Promise.resolve();
+}
 
 describe('decoratePatch', () => {
     test('draws old and new numbers from the hunk header, bars on changed lines and no sign or triangle', () => {

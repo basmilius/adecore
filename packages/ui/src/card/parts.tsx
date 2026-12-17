@@ -51,7 +51,7 @@ export function CardRoot({
         collapsible,
         open,
         section,
-        labelledByTitle: props['aria-labelledby'] === undefined && props['aria-label'] === undefined
+        labeledByTitle: props['aria-labelledby'] === undefined && props['aria-label'] === undefined
     };
 
     const changeOpen = (next: boolean) => {
@@ -106,7 +106,7 @@ export function CardHeader({ title, icon, toggle = 'end', render, className, ref
     const toggleAtStart = collapsible && toggle === 'start';
     const toggleAtEnd = collapsible && toggle === 'end';
     const trailing = (open && children !== undefined) || toggleAtEnd;
-    const labelled = titled && card.labelledByTitle;
+    const labeled = titled && card.labeledByTitle;
 
     const toggleButton = collapsible && (
         <Collapsible.Trigger
@@ -123,14 +123,14 @@ export function CardHeader({ title, icon, toggle = 'end', render, className, ref
     useEffect(() => {
         const section = sectionRef?.current;
 
-        if (!labelled || !section || titleId === undefined) {
+        if (!labeled || !section || titleId === undefined) {
             return;
         }
 
         section.setAttribute('aria-labelledby', titleId);
 
         return () => section.removeAttribute('aria-labelledby');
-    }, [labelled, sectionRef, titleId]);
+    }, [labeled, sectionRef, titleId]);
 
     return useRender({
         render,

@@ -9,12 +9,17 @@ import { ChatPromptFeed } from './pending-prompts';
 
 const APPROVAL = PROMPT_SAMPLES.find((sample) => sample.label === 'Permission · Command')!.items[0]!;
 
-const keyOf = (id: string) => `prompt-feed/${id}`;
+function keyOf(id: string) {
+    return `prompt-feed/${id}`;
+}
 
-const info = (chatId: string, waiting = true): ChatThreadInfo => ({ chatId, provider: 'grok', status: waiting ? 'needs-you' : 'running' }) as ChatThreadInfo;
+function info(chatId: string, waiting = true): ChatThreadInfo {
+    return { chatId, provider: 'grok', status: waiting ? 'needs-you' : 'running' } as ChatThreadInfo;
+}
 
-const child = (childId: string): ChatSubagentItem =>
-    ({ kind: 'subagent', id: `spawn-${childId}`, childId, description: childId, status: 'running' }) as ChatSubagentItem;
+function child(childId: string): ChatSubagentItem {
+    return { kind: 'subagent', id: `spawn-${childId}`, childId, description: childId, status: 'running' } as ChatSubagentItem;
+}
 
 const cleanups: Array<() => void> = [];
 

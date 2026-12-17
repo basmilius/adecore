@@ -14,7 +14,7 @@ interface Word {
     readonly depth: number;
 }
 
-const wordsOf = (sql: string, engine: Engine): Word[] => {
+function wordsOf(sql: string, engine: Engine): Word[] {
     const words: Word[] = [];
     let depth = 0;
 
@@ -31,9 +31,9 @@ const wordsOf = (sql: string, engine: Engine): Word[] => {
     }
 
     return words;
-};
+}
 
-const kindOf = (sql: string, engine: Engine): DestructiveKind | null => {
+function kindOf(sql: string, engine: Engine): DestructiveKind | null {
     const words = wordsOf(sql, engine);
     const first = words[0]?.word;
 
@@ -59,12 +59,13 @@ const kindOf = (sql: string, engine: Engine): DestructiveKind | null => {
     const filtered = words.some(({ word, depth }) => word === 'WHERE' && depth === 0);
 
     return filtered ? null : writer.word === 'DELETE' ? 'delete' : 'update';
-};
+}
 
 /* The statements of a script that drop, truncate, or delete or update without a `WHERE`. */
-export const findDestructive = (sql: string, engine: Engine): DestructiveStatement[] =>
-    splitStatements(sql, engine).flatMap((statement) => {
+export function findDestructive(sql: string, engine: Engine): DestructiveStatement[] {
+    return splitStatements(sql, engine).flatMap((statement) => {
         const kind = kindOf(statement.text, engine);
 
         return kind === null ? [] : [{ sql: statement.text, kind }];
     });
+}

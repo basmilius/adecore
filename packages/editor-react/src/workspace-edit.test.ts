@@ -8,7 +8,10 @@ import { applyWorkspaceEdit, entriesOf, renamesOf, resourceOperationsOf, support
 
 const openUri = 'file:///work/app/src/a.ts';
 const closedUri = 'file:///work/app/src/b.ts';
-const range = (line: number, start: number, end: number) => ({ start: { line, character: start }, end: { line, character: end } });
+
+function range(line: number, start: number, end: number) {
+    return { start: { line, character: start }, end: { line, character: end } };
+}
 
 function setup(closedText = 'let value = 2;\nuse(value);') {
     const editor = new FakeEditorEngine().mount({} as HTMLElement, { text: 'let value = 1;\nvalue + 1;', theme: 'light' });

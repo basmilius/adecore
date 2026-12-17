@@ -7,15 +7,17 @@ function key(name: string, modifiers: Partial<Omit<KeyLike, 'key'>> = {}): KeyLi
     return { key: name, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, ...modifiers };
 }
 
-const chord = (name: string, modifiers: Partial<KeyChord> = {}): KeyChord => ({
-    mod: false,
-    ctrl: false,
-    meta: false,
-    alt: false,
-    shift: false,
-    key: name,
-    ...modifiers
-});
+function chord(name: string, modifiers: Partial<KeyChord> = {}): KeyChord {
+    return {
+        mod: false,
+        ctrl: false,
+        meta: false,
+        alt: false,
+        shift: false,
+        key: name,
+        ...modifiers
+    };
+}
 
 describe('chordMatches', () => {
     describe('Ctrl and Alt together', () => {

@@ -2,26 +2,30 @@ import { describe, expect, test } from 'bun:test';
 import type { ResultColumn, TableStructure } from '../protocol/index.ts';
 import { resultKeysOf, sourceTablesOf } from './result-keys.ts';
 
-const from = (table: string, column: string, name = column): ResultColumn => ({
-    name,
-    type: 'INT',
-    kind: 'integer',
-    source: { schema: 'shop', table, column }
-});
+function from(table: string, column: string, name = column): ResultColumn {
+    return {
+        name,
+        type: 'INT',
+        kind: 'integer',
+        source: { schema: 'shop', table, column }
+    };
+}
 
 const computed: ResultColumn = { name: 'total', type: '', kind: 'integer' };
 
-const structure = (name: string, primaryKey: string[], foreignKeys: TableStructure['foreignKeys'] = []): TableStructure => ({
-    schema: 'shop',
-    name,
-    kind: 'table',
-    columns: [],
-    primaryKey,
-    rowKey: primaryKey,
-    indexes: [],
-    foreignKeys,
-    ddl: null
-});
+function structure(name: string, primaryKey: string[], foreignKeys: TableStructure['foreignKeys'] = []): TableStructure {
+    return {
+        schema: 'shop',
+        name,
+        kind: 'table',
+        columns: [],
+        primaryKey,
+        rowKey: primaryKey,
+        indexes: [],
+        foreignKeys,
+        ddl: null
+    };
+}
 
 const structures = new Map([
     [

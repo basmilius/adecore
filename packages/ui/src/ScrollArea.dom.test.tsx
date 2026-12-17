@@ -11,11 +11,11 @@ interface Box {
     scrollHeight: number;
 }
 
-const sized = (element: Element, box: Partial<Box>): void => {
+function sized(element: Element, box: Partial<Box>): void {
     for (const [key, value] of Object.entries(box)) {
         Object.defineProperty(element, key, { configurable: true, value });
     }
-};
+}
 
 describe('a scroll area in a window', () => {
     let container: HTMLDivElement;

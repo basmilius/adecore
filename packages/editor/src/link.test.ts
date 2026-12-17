@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import { mountEditor } from './testing.ts';
 
-const range = (line: number, start: number, end: number) => ({ start: { line, character: start }, end: { line, character: end } });
+function range(line: number, start: number, end: number) {
+    return { start: { line, character: start }, end: { line, character: end } };
+}
 
 describe('setLink', () => {
     test('underlines a range with the pointer on it, until it is taken away or the text is edited', () => {

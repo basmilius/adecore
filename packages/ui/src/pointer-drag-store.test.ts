@@ -2,13 +2,17 @@ import { describe, expect, test } from 'bun:test';
 import { createPointerDragStore, type DropRegistration } from './pointer-drag-store.ts';
 
 /* An element as far as the store walks it: up through its parents. */
-const node = (parentElement: Element | null = null): Element => ({ parentElement }) as Element;
+function node(parentElement: Element | null = null): Element {
+    return { parentElement } as Element;
+}
 
-const target = (kind: string, accepts = true, drops: unknown[] = []): DropRegistration => ({
-    kind,
-    accepts: () => accepts,
-    drop: (payload) => drops.push(payload)
-});
+function target(kind: string, accepts = true, drops: unknown[] = []): DropRegistration {
+    return {
+        kind,
+        accepts: () => accepts,
+        drop: (payload) => drops.push(payload)
+    };
+}
 
 describe('the targets of pointer drags', () => {
     test('finds the nearest target of the drag kind, past targets of other kinds', () => {

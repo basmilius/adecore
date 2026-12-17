@@ -31,14 +31,18 @@ interface ExplorerLoads {
     reset(target: LoadTarget): void;
 }
 
-const within = (reset: LoadTarget, target: LoadTarget): boolean =>
-    reset.connectionId === target.connectionId &&
-    (reset.schema === undefined || reset.schema === target.schema) &&
-    (reset.table === undefined || reset.table === target.table);
+function within(reset: LoadTarget, target: LoadTarget): boolean {
+    return (
+        reset.connectionId === target.connectionId &&
+        (reset.schema === undefined || reset.schema === target.schema) &&
+        (reset.table === undefined || reset.table === target.table)
+    );
+}
 
 /* A change to a schema also changes the schema list, and one without a schema changes every list of the connection. */
-const touches = (change: SchemaChange, target: LoadTarget): boolean =>
-    change.connectionId === target.connectionId && (change.schema === undefined || target.schema === undefined || change.schema === target.schema);
+function touches(change: SchemaChange, target: LoadTarget): boolean {
+    return change.connectionId === target.connectionId && (change.schema === undefined || target.schema === undefined || change.schema === target.schema);
+}
 
 export function useExplorerLoads(connections: readonly Connection[]): ExplorerLoads {
     const client = useDatabaseClient();
