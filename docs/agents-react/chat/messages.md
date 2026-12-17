@@ -47,11 +47,11 @@ The block's outer element says how far the diagram is in `data-diagram-state`, f
 
 | Value | When |
 | --- | --- |
-| `pending` | The fence is still open, or the source and font the block shows now are not laid out yet. An older drawing may stay on screen meanwhile; a note that an older source could not be drawn does not. The block is `aria-busy`, also while it shows its source. |
-| `ready` | The current source is drawn in the current font. A diagram laid out before is ready on its first paint. |
-| `failed` | Pele cannot draw the current source, which shows as source with a note. A diagram that throws while it draws shows a message in its place, which carries `failed` as well. |
+| `pending` | The fence is still open, the source and font the block shows now are not laid out yet, or the diagram's image has not loaded. An older drawing may stay on screen meanwhile; a note that an older source could not be drawn does not. The block is `aria-busy`, also while it shows its source. |
+| `ready` | The current source is drawn in the current font and colors, and its image has loaded. A diagram laid out before is on screen at its first paint and ready once its image loads. While the block shows its source, `ready` comes once the source is laid out. |
+| `failed` | Pele cannot draw the current source, or its image does not load, and the block shows the source with a note. A diagram that throws while it draws shows a message in its place, which carries `failed` as well. |
 
-The state follows the source and the font only; it sets no timer of its own. A page that waits for `ready` or `failed` on every `[data-diagram-state]` knows each diagram is done.
+The state follows the source, the font, the colors and the image's `load` or `error` event; it sets no timer of its own. A new color or a switch back from the source draws a new image, which is `pending` until it loads. A page that waits for `ready` or `failed` on every `[data-diagram-state]` knows each diagram is done.
 
 The drawing is an SVG `data:` image without links, images or scripts. A Content Security Policy needs `data:` in `img-src`, and no `'unsafe-eval'`.
 

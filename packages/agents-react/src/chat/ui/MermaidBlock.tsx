@@ -25,16 +25,23 @@ type Drawing = { state: 'drawing' } | { state: 'drawn'; key: string; image: Diag
 
 /*
  * What a page that waits on the diagram reads from `data-diagram-state`: `pending` until the source and font it
- * shows now are laid out, also while an older drawing stays on screen, then `ready` or `failed`.
+ * shows now are laid out and its image loaded, also while an older drawing stays on screen, then `ready` or `failed`.
  */
 type DiagramState = 'pending' | 'ready' | 'failed';
 
-function diagramState(drawing: Drawing, key: string | null): DiagramState {
+/* Which image the `<img>` loaded or could not load, so a new image, in a new color or of a new source, is pending again. */
+type ImageLoad = { src: string; state: 'ready' | 'failed' };
+
+function layoutState(drawing: Drawing, key: string | null): DiagramState {
     if (key === null || drawing.state === 'drawing' || drawing.key !== key) {
         return 'pending';
     }
 
     return drawing.state === 'drawn' ? 'ready' : 'failed';
+}
+
+function imageState(load: ImageLoad | null, src: string | null): DiagramState {
+    return src !== null && load?.src === src ? load.state : 'pending';
 }
 
 let probeCanvas: HTMLCanvasElement | null = null;
@@ -116,6 +123,7 @@ export function MermaidBlock({ code }: { code: string }) {
     const [source, setSource] = useState(false);
     const [drawing, setDrawing] = useState<Drawing>({ state: 'drawing' });
     const [look, setLook] = useState<DiagramLook | null>(null);
+    const [load, setLoad] = useState<ImageLoad | null>(null);
 
     // Read before the first paint, and from the element itself: a diagram takes the font and the colors of where it stands.
     useLayoutEffect(() => {
@@ -178,17 +186,26 @@ export function MermaidBlock({ code }: { code: string }) {
     }, [code, fontFamily, fontMono, fontSize, id, streaming]);
 
     const image = drawing.state === 'drawn' && look !== null ? { ...drawing.image, svg: themedSvg(drawing.image.svg, look.colors) } : null;
-    const state = diagramState(drawing, streaming || look === null ? null : layoutKey(code, look.font));
+    const src = image === null ? null : svgDataUrl(image.svg);
+    const laidOut = layoutState(drawing, streaming || look === null ? null : layoutKey(code, look.font));
+    const imageFailed = imageState(load, src) === 'failed';
     // The source stays while the last attempt failed, so a block does not jump to an empty frame; only the note belongs to the current source.
-    const showsDiagram = !streaming && !source && drawing.state !== 'failed';
+    const showsDiagram = !streaming && !source && drawing.state !== 'failed' && !imageFailed;
+    const state = laidOut === 'ready' && (showsDiagram || imageFailed) ? imageState(load, src) : laidOut;
+
+    // The diagram comes back in a new `<img>`, which has to load before the block is ready again.
+    const toggleSource = () => {
+        setSource((shown) => !shown);
+        setLoad(null);
+    };
 
     const toggle =
-        streaming || drawing.state === 'failed' ? undefined : (
+        streaming || drawing.state === 'failed' || imageFailed ? undefined : (
             <IconButton
                 icon={source ? Workflow : Code}
                 size="sm"
                 label={source ? t('code.mermaid.showDiagram') : t('code.mermaid.showSource')}
-                onClick={() => setSource((shown) => !shown)}
+                onClick={toggleSource}
             />
         );
 
@@ -202,7 +219,7 @@ export function MermaidBlock({ code }: { code: string }) {
                         group: 'view',
                         label: source ? t('code.mermaid.showDiagram') : t('code.mermaid.showSource'),
                         icon: source ? Workflow : Code,
-                        run: () => setSource((shown) => !shown)
+                        run: toggleSource
                     }
                 ])}
             >
@@ -213,14 +230,16 @@ export function MermaidBlock({ code }: { code: string }) {
                     view={
                         showsDiagram ? (
                             <ScrollArea axis="x" viewportClassName="p-3">
-                                {image !== null && (
+                                {image !== null && src !== null && (
                                     <img
-                                        src={svgDataUrl(image.svg)}
+                                        src={src}
                                         width={image.width}
                                         height={image.height}
                                         alt={t('code.mermaid.diagram')}
                                         className="m-0 max-w-none"
                                         draggable={false}
+                                        onLoad={() => setLoad({ src, state: 'ready' })}
+                                        onError={() => setLoad({ src, state: 'failed' })}
                                     />
                                 )}
                             </ScrollArea>
