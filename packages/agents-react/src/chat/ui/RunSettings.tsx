@@ -479,7 +479,10 @@ export function RunSettings({
                             </Menu.SubmenuTrigger>
                             <Menu.Popup className="w-72">
                                 {permissionHint !== null && <p className="px-2.5 py-2 text-xs text-text-muted">{permissionHint}</p>}
-                                <Menu.RadioGroup value={isKnownRuntimeMode(runtimeMode) ? runtimeMode : null} onValueChange={(mode) => mode !== null && onMode(mode)}>
+                                <Menu.RadioGroup
+                                    value={isKnownRuntimeMode(runtimeMode) ? runtimeMode : null}
+                                    onValueChange={(mode) => mode !== null && onMode(mode)}
+                                >
                                     {RUNTIME_MODES.map((mode) => (
                                         <Menu.RadioItem key={mode} value={mode} className="items-start">
                                             {/* The hint makes the row two lines high; the box keeps the icon on the label's line. */}
