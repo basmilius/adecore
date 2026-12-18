@@ -95,7 +95,7 @@ export function ZoomControls({
                     </MenuTrigger>
                 </Tooltip>
                 <MenuPopup side={side} sideOffset={10} align="center" className="min-w-44">
-                    <MenuRadioGroup value={preset} onValueChange={(value: number) => onZoomChange(value / 100)}>
+                    <MenuRadioGroup value={preset} onValueChange={(value) => value !== null && onZoomChange(value / 100)}>
                         {presets.map((percent) => (
                             <MenuRadioItem key={percent} value={percent}>
                                 <span className="tabular-nums">{percent}%</span>
