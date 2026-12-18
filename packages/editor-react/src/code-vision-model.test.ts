@@ -5,7 +5,9 @@ import i18next from 'i18next';
 import { declarationsOf, startAfterComments, usagesText, type DeclarationSource } from './code-vision-model.ts';
 import dutchWords from './locales/nl.ts';
 
-const at = (line: number, character = 0) => ({ line, character });
+function at(line: number, character = 0) {
+    return { line, character };
+}
 
 function sourceOf(text: string, languageId = 'typescript'): DeclarationSource {
     const lines = text.split('\n');

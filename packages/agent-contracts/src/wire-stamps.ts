@@ -1,3 +1,4 @@
+import { isRecord } from '@adecore/utils/record';
 import { z } from 'zod';
 
 /*
@@ -235,10 +236,6 @@ function strictly(schema: z.core.$ZodType, input: unknown): Walked {
     const parsed = z.safeParse(schema, input);
 
     return parsed.success ? { value: parsed.data } : FAILED;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-    return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function walk(schema: z.core.$ZodType, input: unknown, path: (string | number)[], degraded: WireDegradation[]): Walked {

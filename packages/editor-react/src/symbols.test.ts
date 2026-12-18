@@ -26,7 +26,9 @@ const SOURCE = [
     ''
 ].join('\n');
 
-const location = (start: number, end: number) => ({ uri: 'file:///a.php', range: { start: { line: start, character: 0 }, end: { line: end, character: 1 } } });
+function location(start: number, end: number) {
+    return { uri: 'file:///a.php', range: { start: { line: start, character: 0 }, end: { line: end, character: 1 } } };
+}
 
 describe('blocks of document symbols', () => {
     test('a flat list whose ranges begin at the doc comment is headed by the declaration line', () => {

@@ -76,21 +76,27 @@ interface TableContextValue {
 const TableContext = createContext<TableContextValue>({ columns: [], density: 'regular', scrolls: false });
 const ColumnIndexContext = createContext(-1);
 
-const templateOf = (columns: readonly TableColumnLayout[]): string => columns.map((column) => column.width).join(' ');
+function templateOf(columns: readonly TableColumnLayout[]): string {
+    return columns.map((column) => column.width).join(' ');
+}
 
 /* Below a breakpoint every column that hides at it or at a wider one is gone. */
-const visibleBelow = (columns: readonly TableColumnLayout[], breakpoint: TableBreakpoint): TableColumnLayout[] =>
-    columns.filter((column) => column.hideBelow === undefined || BREAKPOINTS.indexOf(column.hideBelow) < BREAKPOINTS.indexOf(breakpoint));
+function visibleBelow(columns: readonly TableColumnLayout[], breakpoint: TableBreakpoint): TableColumnLayout[] {
+    return columns.filter((column) => column.hideBelow === undefined || BREAKPOINTS.indexOf(column.hideBelow) < BREAKPOINTS.indexOf(breakpoint));
+}
 
 /* A cell knows its column by its place in the row, so cells are the row's direct children. */
-const indexed = (children: ReactNode): ReactNode => Children.map(children, (child, index) => <ColumnIndexContext value={index}>{child}</ColumnIndexContext>);
+function indexed(children: ReactNode): ReactNode {
+    return Children.map(children, (child, index) => <ColumnIndexContext value={index}>{child}</ColumnIndexContext>);
+}
 
-const columnClass = (column: TableColumnLayout | undefined): string =>
-    clsx(
+function columnClass(column: TableColumnLayout | undefined): string {
+    return clsx(
         'flex min-w-0 items-center gap-2',
         column?.align === 'end' && 'justify-end text-end tabular-nums',
         column?.hideBelow && HIDDEN_BELOW[column.hideBelow]
     );
+}
 
 function useColumn(): TableColumnLayout | undefined {
     const { columns } = useContext(TableContext);
@@ -226,7 +232,7 @@ export type TableRowProps = useRender.ComponentProps<'div'> & {
     focusable?: boolean;
 };
 
-const fromControl = (event: MouseEvent<HTMLElement>): boolean => {
+function fromControl(event: MouseEvent<HTMLElement>): boolean {
     const row = event.currentTarget;
     const target = event.target;
 
@@ -238,7 +244,7 @@ const fromControl = (event: MouseEvent<HTMLElement>): boolean => {
     const control = target.closest(CONTROLS);
 
     return control !== null && control !== row && row.contains(control);
-};
+}
 
 /* With `onClick` the row is a tab stop that Enter and Space press, unless `focusable` is false, and a click on a control inside it stays the control's. */
 export function TableRow({ selected = false, muted = false, focusable = true, onClick, onKeyDown, render, className, ref, children, ...props }: TableRowProps) {
@@ -294,10 +300,13 @@ export type TableCellProps = useRender.ComponentProps<'div'> & {
     mono?: boolean;
 };
 
-const isText = (children: ReactNode): boolean =>
-    typeof children === 'string' ||
-    typeof children === 'number' ||
-    (Array.isArray(children) && children.every((child) => typeof child === 'string' || typeof child === 'number'));
+function isText(children: ReactNode): boolean {
+    return (
+        typeof children === 'string' ||
+        typeof children === 'number' ||
+        (Array.isArray(children) && children.every((child) => typeof child === 'string' || typeof child === 'number'))
+    );
+}
 
 /* Takes its column's alignment and hiding. Any content may sit inside: a pill, a switch, a checkbox, an input or a menu button. */
 export function TableCell({ truncate = true, mono = false, render, className, ref, children, ...props }: TableCellProps) {

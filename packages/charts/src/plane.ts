@@ -34,7 +34,9 @@ export interface ChartPlane {
 }
 
 /* A line one pixel wide is drawn on the middle of a pixel, so it stays sharp. */
-export const crisp = (pixel: number): number => Math.round(pixel) + 0.5;
+export function crisp(pixel: number): number {
+    return Math.round(pixel) + 0.5;
+}
 
 /* Room a label needs above its line before it moves under it instead. */
 const RULE_LABEL = 18;
@@ -43,9 +45,13 @@ const RULE_GAP = 7;
 /* Between the line and the label it carries, beside it. */
 const RULE_SIDE = 4;
 
-const across = (plot: ChartRect, pixel: number): PlotLine => ({ x1: plot.left, x2: plot.right, y1: pixel, y2: pixel });
+function across(plot: ChartRect, pixel: number): PlotLine {
+    return { x1: plot.left, x2: plot.right, y1: pixel, y2: pixel };
+}
 
-const upright = (plot: ChartRect, pixel: number): PlotLine => ({ x1: pixel, x2: pixel, y1: plot.top, y2: plot.bottom });
+function upright(plot: ChartRect, pixel: number): PlotLine {
+    return { x1: pixel, x2: pixel, y1: plot.top, y2: plot.bottom };
+}
 
 /* The buckets are columns along the bottom and the values run up. */
 export const COLUMNS: ChartPlane = {

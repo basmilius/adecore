@@ -24,9 +24,11 @@ export const BINARY_PREVIEW_BYTES = 8;
 
 const ELLIPSIS = '…';
 
-const isObject = (cell: Shown): cell is Exclude<Shown, null | boolean | number | string> => cell !== null && typeof cell === 'object';
+function isObject(cell: Shown): cell is Exclude<Shown, null | boolean | number | string> {
+    return cell !== null && typeof cell === 'object';
+}
 
-export const isPreview = (cell: Shown): boolean => {
+export function isPreview(cell: Shown): boolean {
     if (!isObject(cell)) {
         return false;
     }
@@ -36,9 +38,9 @@ export const isPreview = (cell: Shown): boolean => {
     }
 
     return cell.kind === 'binary' && cell.hex.length < cell.length * 2;
-};
+}
 
-export const numeralText = (numeral: string | number, notation: NumberNotation): string => {
+export function numeralText(numeral: string | number, notation: NumberNotation): string {
     if (notation === 'database') {
         return String(numeral);
     }
@@ -46,7 +48,7 @@ export const numeralText = (numeral: string | number, notation: NumberNotation):
     const formatted = formatNumeral(numeral);
 
     return formatted === String(numeral).trim() ? String(numeral) : formatted;
-};
+}
 
 /* Identifiers are labels, even when the database stores their characters as a number. */
 export function columnNotation(column: GridColumn, notation: NumberNotation): NumberNotation {
@@ -61,9 +63,11 @@ export function columnNotation(column: GridColumn, notation: NumberNotation): Nu
         : notation;
 }
 
-const cut = (text: string): string => (text.length > DISPLAY_LIMIT ? `${text.slice(0, DISPLAY_LIMIT)}${ELLIPSIS}` : text);
+function cut(text: string): string {
+    return text.length > DISPLAY_LIMIT ? `${text.slice(0, DISPLAY_LIMIT)}${ELLIPSIS}` : text;
+}
 
-export const cellView = (cell: Shown, kind: ValueKind, notation: NumberNotation = 'database'): CellView => {
+export function cellView(cell: Shown, kind: ValueKind, notation: NumberNotation = 'database'): CellView {
     const numeric = isNumericKind(kind);
     const align = numeric ? 'end' : 'start';
 
@@ -95,9 +99,9 @@ export const cellView = (cell: Shown, kind: ValueKind, notation: NumberNotation 
             return { text: `0x${shown}${truncated ? ELLIPSIS : ''}`, tone: 'value', align: 'start', suffix: formatBytes(cell.length) };
         }
     }
-};
+}
 
-export const copyTextOf = (cell: Shown): string => {
+export function copyTextOf(cell: Shown): string {
     if (cell === null) {
         return 'NULL';
     }
@@ -114,12 +118,12 @@ export const copyTextOf = (cell: Shown): string => {
         case 'binary':
             return `0x${cell.hex}`;
     }
-};
+}
 
-export const shownOfEdit = (value: EditValue): Shown => {
+export function shownOfEdit(value: EditValue): Shown {
     if (value !== null && typeof value === 'object' && value.kind === 'binary') {
         return { kind: 'binary', hex: value.hex, length: value.hex.length / 2 };
     }
 
     return value as Shown;
-};
+}

@@ -3,7 +3,9 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { setWindowControlsSource, type WindowControlsSource } from './window-controls.ts';
 import { WindowControlsSpacer } from './WindowControlsSpacer.tsx';
 
-const sourceOf = (inset: number | null): WindowControlsSource => ({ inset: () => inset, subscribe: () => () => {} });
+function sourceOf(inset: number | null): WindowControlsSource {
+    return { inset: () => inset, subscribe: () => () => {} };
+}
 
 describe('a window controls spacer', () => {
     let previous: WindowControlsSource | undefined;

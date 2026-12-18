@@ -1,11 +1,12 @@
 import { expect, test } from 'bun:test';
 import { planReview, reviewEntries, reviewSize } from './review-plan';
 
-const edits = (count: number) =>
-    reviewEntries(
+function edits(count: number) {
+    return reviewEntries(
         [],
         Array.from({ length: count }, (_, index) => ({ path: `file-${index}.txt`, before: 'old', after: 'new' }))
     );
+}
 
 test('review groups admit three small entries and defer the rest', () => {
     const plan = planReview(edits(12), null);

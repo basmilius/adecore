@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import { overlayTokens } from './semantic.ts';
 
-const token = (length: number, color: string, fontStyle = 0) => ({ length, color, fontStyle });
+function token(length: number, color: string, fontStyle = 0) {
+    return { length, color, fontStyle };
+}
 
 describe('overlayTokens', () => {
     test('colors a span inside one token and keeps the rest of it', () => {

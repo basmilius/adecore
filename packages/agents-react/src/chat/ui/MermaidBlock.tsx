@@ -29,7 +29,7 @@ type Drawing = { state: 'drawing' } | { state: 'drawn'; key: string; image: Diag
  */
 type DiagramState = 'pending' | 'ready' | 'failed';
 
-/* Which image the `<img>` loaded or could not load, so a new image, in a new color or of a new source, is pending again. */
+/* Which image the `<img>` loaded or could not load, so a new image is pending again. */
 type ImageLoad = { src: string; state: 'ready' | 'failed' };
 
 function layoutState(drawing: Drawing, key: string | null): DiagramState {
@@ -166,22 +166,22 @@ export function MermaidBlock({ code }: { code: string }) {
             return;
         }
 
-        let cancelled = false;
+        let canceled = false;
 
         // A diagram already drawn stays until the next one is there, so it does not blink.
         layOut(id, code, font).then(
             (image) => {
                 rememberLayout(code, font, image);
 
-                if (!cancelled) {
+                if (!canceled) {
                     setDrawing({ state: 'drawn', key, image });
                 }
             },
-            () => !cancelled && setDrawing({ state: 'failed', key })
+            () => !canceled && setDrawing({ state: 'failed', key })
         );
 
         return () => {
-            cancelled = true;
+            canceled = true;
         };
     }, [code, fontFamily, fontMono, fontSize, id, streaming]);
 
@@ -254,7 +254,7 @@ export function MermaidBlock({ code }: { code: string }) {
 
 const CRASHED = { 'data-diagram-state': 'failed' } as const;
 
-/* A diagram in a boundary of its own, whose message tells a page that waits on the diagram that it failed, as a source Pele cannot draw does. */
+/* A diagram in a boundary of its own, whose message reads `failed` as a source Pele cannot draw does. */
 export function MermaidDiagram({ code }: { code: string }) {
     const { t } = useTranslation('agent-chat');
 

@@ -24,15 +24,18 @@ export type ConfigProblem =
 export type ConfigProblems = Partial<Record<'path' | 'host' | 'port' | 'socket' | 'sshHost' | 'sshPort' | 'container' | 'containerPort', ConfigProblem>>;
 
 /* A config of this engine with every field at what a new connection starts with. */
-export const defaultConfig = (engine: Engine): ConnectionConfig =>
-    engine === 'sqlite'
+export function defaultConfig(engine: Engine): ConnectionConfig {
+    return engine === 'sqlite'
         ? { engine: 'sqlite', path: '', create: false, readOnly: false }
         : { engine: 'mysql', host: DEFAULT_HOST, port: DEFAULT_MYSQL_PORT, user: '', password: '', tls: 'prefer', readOnly: false };
+}
 
 /* A POSIX path, a Windows drive path or a UNC path. A relative one would resolve against the helper's working directory. */
-export const isAbsolutePath = (path: string): boolean => /^(?:\/|[A-Za-z]:[\\/]|\\\\)/.test(path);
+export function isAbsolutePath(path: string): boolean {
+    return /^(?:\/|[A-Za-z]:[\\/]|\\\\)/.test(path);
+}
 
-const sqliteProblems = (config: SqliteConnectionConfig): ConfigProblems => {
+function sqliteProblems(config: SqliteConnectionConfig): ConfigProblems {
     const path = config.path.trim();
 
     if (path === '') {
@@ -40,20 +43,22 @@ const sqliteProblems = (config: SqliteConnectionConfig): ConfigProblems => {
     }
 
     return isAbsolutePath(path) ? {} : { path: 'path-relative' };
-};
+}
 
-const isPort = (port: number): boolean => Number.isInteger(port) && port >= 1 && port <= 65535;
+function isPort(port: number): boolean {
+    return Number.isInteger(port) && port >= 1 && port <= 65535;
+}
 
 /* The mode is in the config. A socket means the socket mode, even while its path is still empty, and a tunnel names its own. */
-export const modeOf = (config: MysqlConnectionConfig): ConnectMode => {
+export function modeOf(config: MysqlConnectionConfig): ConnectMode {
     if (config.tunnel !== undefined) {
         return config.tunnel.kind;
     }
 
     return config.socket === undefined ? 'tcp' : 'socket';
-};
+}
 
-const mysqlProblems = (config: MysqlConnectionConfig): ConfigProblems => {
+function mysqlProblems(config: MysqlConnectionConfig): ConfigProblems {
     const problems: { -readonly [K in keyof ConfigProblems]: ConfigProblems[K] } = {};
     const tunnel = config.tunnel;
     const mode = modeOf(config);
@@ -91,21 +96,25 @@ const mysqlProblems = (config: MysqlConnectionConfig): ConfigProblems => {
     }
 
     return problems;
-};
+}
 
 /* What is wrong with a config, field by field: the codes the form shows. Empty for a config with nothing to fix. */
-export const configProblems = (config: ConnectionConfig): ConfigProblems => (config.engine === 'sqlite' ? sqliteProblems(config) : mysqlProblems(config));
+export function configProblems(config: ConnectionConfig): ConfigProblems {
+    return config.engine === 'sqlite' ? sqliteProblems(config) : mysqlProblems(config);
+}
 
 /* Whether a connection can be saved, rather than a draft a person is still filling in. */
-export const isValidConfig = (config: ConnectionConfig): boolean => Object.keys(configProblems(config)).length === 0;
+export function isValidConfig(config: ConnectionConfig): boolean {
+    return Object.keys(configProblems(config)).length === 0;
+}
 
-const lastSegment = (path: string): string => {
+function lastSegment(path: string): string {
     const segments = path.split(/[\\/]/).filter((segment) => segment !== '');
 
     return segments[segments.length - 1] ?? path;
-};
+}
 
-const targetWhere = (config: MysqlConnectionConfig): string => {
+function targetWhere(config: MysqlConnectionConfig): string {
     const tunnel = config.tunnel;
 
     if (tunnel?.kind === 'docker') {
@@ -121,10 +130,10 @@ const targetWhere = (config: MysqlConnectionConfig): string => {
     }
 
     return `${config.host}:${config.port ?? DEFAULT_MYSQL_PORT}`;
-};
+}
 
 /* The short line under a connection's name: the file name of a database file, or `user@host:port`, `user@host via <ssh host>` and `user@container (Docker)`. */
-export const targetOf = (connection: Connection): string => {
+export function targetOf(connection: Connection): string {
     const config = connection.config;
 
     if (config.engine === 'sqlite') {
@@ -134,10 +143,10 @@ export const targetOf = (connection: Connection): string => {
     const where = targetWhere(config);
 
     return config.user === '' || where === '' ? where : `${config.user}@${where}`;
-};
+}
 
 /* Moves to another way of reaching the server. What the person typed for the user, the password and the database stays. */
-export const withMode = (config: MysqlConnectionConfig, mode: ConnectMode): MysqlConnectionConfig => {
+export function withMode(config: MysqlConnectionConfig, mode: ConnectMode): MysqlConnectionConfig {
     if (modeOf(config) === mode) {
         return config;
     }
@@ -159,8 +168,9 @@ export const withMode = (config: MysqlConnectionConfig, mode: ConnectMode): Mysq
         case 'docker':
             return { ...base, tunnel: { kind: 'docker', container: '', port: DEFAULT_MYSQL_PORT } };
     }
-};
+}
 
 /* Moves to another engine, which keeps who the connection is and drops how it connects. */
-export const withEngine = (connection: Connection, engine: Engine): Connection =>
-    connection.config.engine === engine ? connection : { id: connection.id, name: connection.name, config: defaultConfig(engine) };
+export function withEngine(connection: Connection, engine: Engine): Connection {
+    return connection.config.engine === engine ? connection : { id: connection.id, name: connection.name, config: defaultConfig(engine) };
+}

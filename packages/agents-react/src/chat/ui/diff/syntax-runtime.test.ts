@@ -149,11 +149,11 @@ describe('diff syntax runtime', () => {
         const runtime = createDiffSyntaxRuntime({ themes: [], workerFactory: () => worker.worker() });
         const one = runtime.open(DOCUMENT);
         const two = runtime.open(DOCUMENT);
-        const cancelled = one.request(0);
+        const canceled = one.request(0);
         const active = two.request(0);
         one.cancel();
         one.dispose();
-        expect(await cancelled).toBeNull();
+        expect(await canceled).toBeNull();
         const requests = worker.requests();
         worker.emit(packet({ generation: requests[0]!.generation, index: 0 }));
         worker.emit(packet({ generation: requests[1]!.generation, index: 0 }));

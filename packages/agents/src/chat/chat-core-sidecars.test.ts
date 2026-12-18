@@ -162,7 +162,7 @@ describe('the task rows of ChatCore', () => {
         expect(JSON.stringify(rowsOf(chats, 'parent'))).toBe(before);
     });
 
-    test('say once why a cancelled task failed, in the words of the host when the task has none', async () => {
+    test('say once why a canceled task failed, in the words of the host when the task has none', async () => {
         const chats = open({ hooks: hooksFor(() => []), taskRemovedReason: 'its node was removed' });
         await chats.create({ chatId: 'parent', cwd: home });
 
@@ -175,7 +175,7 @@ describe('the task rows of ChatCore', () => {
             .thread.list()
             .filter((item: ChatItem) => item.kind === 'note');
         expect(notes.map((note) => note.id)).toEqual(['task-t1-cancelled']);
-        expect(notes[0]).toMatchObject({ level: 'warning', text: 'The task "Task t1" was cancelled: its node was removed' });
+        expect(notes[0]).toMatchObject({ level: 'warning', text: 'The task "Task t1" was canceled: its node was removed' });
     });
 
     test('stay hidden after a clear, also in a core that loads the chat from disk', async () => {

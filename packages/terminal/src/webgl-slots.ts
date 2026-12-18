@@ -22,7 +22,9 @@ interface Member {
     blocked: boolean;
 }
 
-const nothing = (): SlotChange => ({ granted: [], revoked: [] });
+function nothing(): SlotChange {
+    return { granted: [], revoked: [] };
+}
 
 /**
  * Hands a fixed number of WebGL contexts to the focused terminal first, then the ones most recently

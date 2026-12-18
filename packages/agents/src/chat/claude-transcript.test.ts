@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { claudeProjectSlug, findClaudeSession, findSubagentsDir } from './claude-transcript.ts';
+import { claudeProjectSlug, findClaudeSession, findSubagentsDir, TranscriptProjection } from './claude-transcript.ts';
 
 const SESSION = '0b6f3c1e-4a2d-4f7e-9c8b-1d2e3f4a5b6c';
 
@@ -64,5 +64,29 @@ describe('findSubagentsDir', () => {
         const dir = join(transcript, '..', SESSION, 'subagents');
         await mkdir(dir, { recursive: true });
         expect(await findSubagentsDir(projects, '/work/demo', SESSION)).toBe(dir);
+    });
+});
+
+describe('TranscriptProjection', () => {
+    test('shows what was said to the agent, and no notice or message Claude Code wrote on a user line', async () => {
+        const path = join(projects, 'agent-a.jsonl');
+        const user = (text: string, extra: Record<string, unknown> = {}) => ({ type: 'user', uuid: text, message: { role: 'user', content: text }, ...extra });
+
+        const lines = [
+            user('Find why the login test is flaky'),
+            user('<task-notification>\n<task-id>b1</task-id>\n</task-notification>', { origin: { kind: 'task-notification' }, promptSource: 'system' }),
+            user('<agent-message from="a7997689">The retry waits 50 ms</agent-message>'),
+            user('Summary of the earlier work', { isCompactSummary: true }),
+            user('Check the retry logic too')
+        ];
+
+        await writeFile(path, `${lines.map((line) => JSON.stringify(line)).join('\n')}\n`);
+        const projection = new TranscriptProjection(path);
+        await projection.refresh();
+
+        expect(projection.items().flatMap((item) => (item.kind === 'user' ? [item.text] : []))).toEqual([
+            'Find why the login test is flaky',
+            'Check the retry logic too'
+        ]);
     });
 });

@@ -3,7 +3,8 @@
  * rules they draw with. Imported right after `@adecore/ui/theme.css`; the app scans the package with
  * `@source` and loads `@tailwindcss/typography`, which the markdown of a thread builds on.
  */
-:root, [data-theme="light"] {
+:root,
+[data-theme='light'] {
     /* Skills read as a second kind of token next to a file mention, so they get their own hue. */
     --skill: #9333ea;
     --skill-soft: #f7eeff;
@@ -36,7 +37,7 @@
     --chat-ui-hatch: var(--separator);
 }
 
-[data-theme="dark"] {
+[data-theme='dark'] {
     --skill: #c084fc;
     --skill-soft: #2f2350;
     --chart-claude: #ff9f0a;
@@ -61,7 +62,8 @@
 
 /* Output and diffs take the terminal's colors when the app loads `@adecore/terminal/terminal.css`,
    and the base theme's otherwise. Declared on every themed element, so a nested theme resolves its own. */
-:root, [data-theme] {
+:root,
+[data-theme] {
     --chat-code-bg: var(--term-bg, var(--surface-sunken));
     --chat-output: var(--term-fg, var(--text));
     --chat-added: var(--term-ansi-green, var(--positive));
@@ -105,9 +107,22 @@
        and the wider step from the end of one turn to the next question. A view of its own gets more
        of both, the way its type does. The block gap is the step inside a turn, where a run of tool
        lines meets prose or a card. */
-    .chat-thread { user-select: text; text-wrap-style: auto; --chat-answer-gap: 16px; --chat-turn-gap: 24px; --chat-block-gap: 12px; }
-    .chat-column .chat-thread { --chat-answer-gap: 20px; --chat-turn-gap: 32px; --chat-block-gap: 16px; }
-    .chat-thread button, .chat-thread kbd { user-select: none; }
+    .chat-thread {
+        user-select: text;
+        text-wrap-style: auto;
+        --chat-answer-gap: 16px;
+        --chat-turn-gap: 24px;
+        --chat-block-gap: 12px;
+    }
+    .chat-column .chat-thread {
+        --chat-answer-gap: 20px;
+        --chat-turn-gap: 32px;
+        --chat-block-gap: 16px;
+    }
+    .chat-thread button,
+    .chat-thread kbd {
+        user-select: none;
+    }
 
     /*
      * A chat that is a view of its own reads in a column. The scroller keeps the full width of the
@@ -115,16 +130,30 @@
      * thread grows past a screenful; only the rows and the composer inside it are centered. The
      * width is the person's reading width (`chat/reading-width.ts`).
      */
-    .chat-column .chat-column-content { margin-inline: auto; max-width: var(--chat-measure, 768px); }
+    .chat-column .chat-column-content {
+        margin-inline: auto;
+        max-width: var(--chat-measure, 768px);
+    }
     /* Wide pages clear the scrubber even when the reply column needs no extra padding. */
-    .chat-wide-content { max-width: min(calc(100% - 2 * var(--chat-wide-inset, 0px)), var(--chat-wide-measure, 100%)); }
+    .chat-wide-content {
+        max-width: min(calc(100% - 2 * var(--chat-wide-inset, 0px)), var(--chat-wide-measure, 100%));
+    }
     /* Wider by the input's inset (`.composer-input .cm-content` padding plus the card's border), so what is typed lines up with the thread. */
-    .chat-column .chat-composer-content { margin-inline: auto; max-width: calc(var(--chat-measure, 768px) + 2 * 21px); }
+    .chat-column .chat-composer-content {
+        margin-inline: auto;
+        max-width: calc(var(--chat-measure, 768px) + 2 * 21px);
+    }
 
     /* A diff inside a chat tool block; the library paints its own colors inside a shadow root and
        takes the face it draws them in through these variables. */
-    .chat-diff { font-size: var(--text-code); --diffs-font-size: var(--text-code); --diffs-font-family: var(--font-mono); }
-    .chat-diff + .chat-diff { border-top: 1px solid var(--border); }
+    .chat-diff {
+        font-size: var(--text-code);
+        --diffs-font-size: var(--text-code);
+        --diffs-font-family: var(--font-mono);
+    }
+    .chat-diff + .chat-diff {
+        border-top: 1px solid var(--border);
+    }
 
     /* Live tool rows shine once across; a paused animation costs nothing. A background position is
        painted on the main thread, so a smooth shine repaints the row every frame; 30 steps keep it
@@ -137,7 +166,14 @@
         color: transparent;
         animation: chat-shine 1.6s steps(30) infinite;
     }
-    @keyframes chat-shine { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+    @keyframes chat-shine {
+        from {
+            background-position: 200% 0;
+        }
+        to {
+            background-position: -200% 0;
+        }
+    }
 
     /* What shows through a transparent image: a checkerboard of two grounds, so its edges read in both themes. */
     .chat-checkerboard {
@@ -146,64 +182,122 @@
 
     /* A word of a reply that just arrived. The duration is REVEAL_FADE_MS in chat/ui/reveal.ts, which
        keeps the spans until it is over; ease-in-out, because ease-out jumps up and then trails. */
-    .chat-fade { animation: chat-fade 300ms ease-in-out both; }
+    .chat-fade {
+        animation: chat-fade 300ms ease-in-out both;
+    }
     /* A reply keeps its spans once the reveal is over; without the animation, a thread hidden and shown
        again does not fade the whole reply in a second time. */
-    .chat-markdown[data-faded-in] .chat-fade { animation: none; }
+    .chat-markdown[data-faded-in] .chat-fade {
+        animation: none;
+    }
     /* A whole reply that was written out of sight. */
-    .chat-fade-whole { animation: chat-fade 220ms ease-out both; }
+    .chat-fade-whole {
+        animation: chat-fade 220ms ease-out both;
+    }
     /* A block of a reply streamed a block at a time, faded in when it is inserted and never when a
        finished thread opens, which carries no `data-arriving`. */
     .chat-markdown[data-arriving] > * {
         transition: opacity 300ms ease-in-out;
-        @starting-style { opacity: 0; }
+        @starting-style {
+            opacity: 0;
+        }
     }
-    @keyframes chat-fade { from { opacity: 0; } to { opacity: 1; } }
+    @keyframes chat-fade {
+        from {
+            opacity: 0;
+        }
+        to {
+            opacity: 1;
+        }
+    }
     /* A node of an intelligent UI block that lands inside another, such as a step or a row: 160ms like
        the card's own children, but only a fade, so a parent arriving with its children rises once. */
-    .chat-ui-nodes > *, .chat-ui-nodes > .chat-ui-live > * {
+    .chat-ui-nodes > *,
+    .chat-ui-nodes > .chat-ui-live > * {
         transition: opacity 160ms ease-out;
-        @starting-style { opacity: 0; }
+        @starting-style {
+            opacity: 0;
+        }
     }
     /* A node whose live read failed dims its last value until a read succeeds. The wrapper draws no box of its
        own, so its child dims; one stale inside another stays at the parent's opacity rather than dimming twice. */
-    .chat-ui-stale.chat-ui-live > *, .chat-ui-stale.chat-ui-live-text { opacity: 0.5; transition: opacity 160ms ease-out; }
-    .chat-ui-stale .chat-ui-stale.chat-ui-live > *, .chat-ui-stale .chat-ui-stale.chat-ui-live-text { opacity: 1; }
+    .chat-ui-stale.chat-ui-live > *,
+    .chat-ui-stale.chat-ui-live-text {
+        opacity: 0.5;
+        transition: opacity 160ms ease-out;
+    }
+    .chat-ui-stale .chat-ui-stale.chat-ui-live > *,
+    .chat-ui-stale .chat-ui-stale.chat-ui-live-text {
+        opacity: 1;
+    }
     /* A value a live reading changed lights up in the accent once and settles back in 800ms. A tag keeps a
        color of its own, so the light runs on the direct child too. */
-    .chat-ui-changed, .chat-ui-changed > * { animation: chat-ui-changed 800ms ease-out; }
-    @keyframes chat-ui-changed { from { color: var(--accent); } }
+    .chat-ui-changed,
+    .chat-ui-changed > * {
+        animation: chat-ui-changed 800ms ease-out;
+    }
+    @keyframes chat-ui-changed {
+        from {
+            color: var(--accent);
+        }
+    }
     @media (prefers-reduced-motion: reduce) {
-        .chat-ui-changed, .chat-ui-changed > * { animation: none; }
+        .chat-ui-changed,
+        .chat-ui-changed > * {
+            animation: none;
+        }
     }
     /*
      * A block stands in a band across the whole thread, hatched above and below, with its tiles at the
      * reading width. The thread's scroller is the container the band measures, so a block anywhere
      * else keeps the width of its column.
      */
-    .chat-scroll { container-type: inline-size; }
-    .chat-ui-band { position: relative; padding-block: 14px; }
-    .chat-ui-band::before, .chat-ui-band::after {
-        content: "";
+    .chat-scroll {
+        container-type: inline-size;
+    }
+    .chat-ui-band {
+        position: relative;
+        padding-block: 14px;
+    }
+    .chat-ui-band::before,
+    .chat-ui-band::after {
+        content: '';
         position: absolute;
         inset-inline: 0;
         height: 14px;
         border-block: 1px solid var(--border);
         background-image: repeating-linear-gradient(-45deg, var(--chat-ui-hatch) 0 1px, transparent 1px 7px);
     }
-    .chat-ui-band::before { top: 0; }
-    .chat-ui-band::after { bottom: 0; }
-    .chat-scroll .chat-ui-band::before, .chat-scroll .chat-ui-band::after { inset-inline: calc(50% - 50cqw); }
+    .chat-ui-band::before {
+        top: 0;
+    }
+    .chat-ui-band::after {
+        bottom: 0;
+    }
+    .chat-scroll .chat-ui-band::before,
+    .chat-scroll .chat-ui-band::after {
+        inset-inline: calc(50% - 50cqw);
+    }
     /* A source row a citation revealed. The row only takes focus from code, since its own button takes a click. */
-    .chat-ui-source:focus { animation: chat-flash 1600ms ease-out both; }
+    .chat-ui-source:focus {
+        animation: chat-flash 1600ms ease-out both;
+    }
     /* A visual still on its way says so only once it takes long enough to be noticed. */
-    .chat-visual-wait { animation: chat-fade 200ms ease-out 600ms both; }
+    .chat-visual-wait {
+        animation: chat-fade 200ms ease-out 600ms both;
+    }
 
     /* The row a jump from outside the chat (the card of a change in a file) landed on. */
-    .chat-flash { animation: chat-flash 1600ms ease-out both; }
+    .chat-flash {
+        animation: chat-flash 1600ms ease-out both;
+    }
     @keyframes chat-flash {
-        from { background: color-mix(in srgb, var(--accent) 18%, transparent); }
-        to { background: transparent; }
+        from {
+            background: color-mix(in srgb, var(--accent) 18%, transparent);
+        }
+        to {
+            background: transparent;
+        }
     }
 }
 
@@ -244,122 +338,420 @@
     --tw-prose-pre-code: var(--text-muted);
 }
 /* Headings stay on the app's scale, which is flatter than the one prose brings. */
-.chat-markdown :is(h1, h2, h3, h4) { font-weight: 600; line-height: round(1.3em, 1px); }
-.chat-markdown h1 { font-size: var(--text-lg); }
-.chat-markdown h2 { font-size: var(--text-base); }
-.chat-markdown :is(h3, h4) { font-size: var(--text-sm); }
-.chat-markdown a { text-underline-offset: 2px; }
+.chat-markdown :is(h1, h2, h3, h4) {
+    font-weight: 600;
+    line-height: round(1.3em, 1px);
+}
+.chat-markdown h1 {
+    font-size: var(--text-lg);
+}
+.chat-markdown h2 {
+    font-size: var(--text-base);
+}
+.chat-markdown :is(h3, h4) {
+    font-size: var(--text-sm);
+}
+.chat-markdown a {
+    text-underline-offset: 2px;
+}
 /* Code is the app's own: `--text-code` at every depth, and none of the quotes prose puts around
    inline code, since the chip the component draws already says what it is. */
-.chat-markdown code { font-size: var(--text-code); font-weight: 400; }
-.chat-markdown code::before, .chat-markdown code::after { content: none; }
+.chat-markdown code {
+    font-size: var(--text-code);
+    font-weight: 400;
+}
+.chat-markdown code::before,
+.chat-markdown code::after {
+    content: none;
+}
 /* A checked box is the marker; prose would put a bullet next to it. */
-.chat-markdown li:has(> input[type="checkbox"]) { list-style: none; }
-.chat-markdown input[type="checkbox"] { margin-right: 6px; accent-color: var(--accent); }
+.chat-markdown li:has(> input[type='checkbox']) {
+    list-style: none;
+}
+.chat-markdown input[type='checkbox'] {
+    margin-right: 6px;
+    accent-color: var(--accent);
+}
 /* A wide table scrolls in its own `ScrollArea` instead of stretching the column it sits in. The
    air around the table sits on that frame, not inside the part that scrolls. */
-.chat-table { margin-block: 2em; }
-.chat-markdown table { margin: 0; border-collapse: collapse; font-size: var(--text-xs); }
-.chat-markdown :is(th, td) { border: 1px solid var(--tw-prose-td-borders); padding: 4px 8px; text-align: left; }
+.chat-table {
+    margin-block: 2em;
+}
+.chat-markdown table {
+    margin: 0;
+    border-collapse: collapse;
+    font-size: var(--text-xs);
+}
+.chat-markdown :is(th, td) {
+    border: 1px solid var(--tw-prose-td-borders);
+    padding: 4px 8px;
+    text-align: left;
+}
 
 /* A code block is shiki's own `<pre>`, which brings a background of its own to override. */
-.chat-code { position: relative; min-height: 38px; border-radius: 8px; border: 1px solid var(--border); background: var(--chat-code-bg); overflow: hidden; }
+.chat-code {
+    position: relative;
+    min-height: 38px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--chat-code-bg);
+    overflow: hidden;
+}
 /* A code block in an intelligent UI block is a card inset in its tile. */
-.chat-ui-code .chat-code { background: var(--chat-ui-inset); }
+.chat-ui-code .chat-code {
+    background: var(--chat-ui-inset);
+}
 /* Inside a Section the section is the tile. A tile that only frames its parts goes flat, so they keep the
    section's own margin, and a card among them takes the inset ground so it still reads as one. Unlayered, so it outweighs
    the utilities it overrides. */
-.chat-ui-section-body .bg-ui-tile { background-color: var(--chat-ui-inset); }
-.chat-ui-section-body .chat-ui-flat { background-color: transparent; padding: 0; }
-.chat-ui-section-body .chat-ui-flat .chat-ui-flat-inner { padding-inline: 0; }
-.chat-ui-section-body .chat-ui-flat thead { background-color: var(--chat-ui-tile); }
-.chat-code pre { margin: 0; padding: round(0.625rem, 1px) round(0.75rem, 1px); user-select: text; background: transparent !important; font-family: var(--font-mono); font-size: var(--text-code); line-height: var(--text-code--line-height); }
-.chat-code code { font-family: inherit; }
+.chat-ui-section-body .bg-ui-tile {
+    background-color: var(--chat-ui-inset);
+}
+.chat-ui-section-body .chat-ui-flat {
+    background-color: transparent;
+    padding: 0;
+}
+.chat-ui-section-body .chat-ui-flat .chat-ui-flat-inner {
+    padding-inline: 0;
+}
+.chat-ui-section-body .chat-ui-flat thead {
+    background-color: var(--chat-ui-tile);
+}
+.chat-code pre {
+    margin: 0;
+    padding: round(0.625rem, 1px) round(0.75rem, 1px);
+    user-select: text;
+    background: transparent !important;
+    font-family: var(--font-mono);
+    font-size: var(--text-code);
+    line-height: var(--text-code--line-height);
+}
+.chat-code code {
+    font-family: inherit;
+}
 /* Numbered or marked lines each fill the width, so a mark is a band from edge to edge: the padding moves from the block
    onto its lines. A number is generated content, which a selection never copies. */
-.chat-code pre[data-lined] { padding-inline: 0; }
-.chat-code pre[data-lined] .line { display: inline-block; box-sizing: border-box; min-width: 100%; vertical-align: top; min-height: 1lh; padding-inline: round(0.75rem, 1px); }
-.chat-code pre[data-lined] .line[data-line]::before { content: attr(data-line); display: inline-block; width: calc(var(--chat-code-digits, 1) * 1ch); margin-right: round(0.75rem, 1px); color: var(--text-faint); text-align: right; user-select: none; }
-.chat-code pre[data-lined] .line[data-marked] { background: var(--accent-soft); }
-.chat-code-actions { position: absolute; top: 4px; right: 4px; border-radius: 6px; background: var(--surface-raised); color: var(--text-muted); box-shadow: 0 0 0 1px var(--border); }
-.chat-code-error { margin: 0; padding: 0 12px 10px; color: var(--status-error); font-size: var(--text-sm); }
+.chat-code pre[data-lined] {
+    padding-inline: 0;
+}
+.chat-code pre[data-lined] .line {
+    display: inline-block;
+    box-sizing: border-box;
+    min-width: 100%;
+    vertical-align: top;
+    min-height: 1lh;
+    padding-inline: round(0.75rem, 1px);
+}
+.chat-code pre[data-lined] .line[data-line]::before {
+    content: attr(data-line);
+    display: inline-block;
+    width: calc(var(--chat-code-digits, 1) * 1ch);
+    margin-right: round(0.75rem, 1px);
+    color: var(--text-faint);
+    text-align: right;
+    user-select: none;
+}
+.chat-code pre[data-lined] .line[data-marked] {
+    background: var(--accent-soft);
+}
+.chat-code-actions {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    border-radius: 6px;
+    background: var(--surface-raised);
+    color: var(--text-muted);
+    box-shadow: 0 0 0 1px var(--border);
+}
+.chat-code-error {
+    margin: 0;
+    padding: 0 12px 10px;
+    color: var(--status-error);
+    font-size: var(--text-sm);
+}
 @media (hover: hover) and (pointer: fine) {
-    .chat-code-actions { opacity: 0; pointer-events: none; }
-    .chat-code:hover .chat-code-actions, .chat-code:focus-within .chat-code-actions,
-    .chat-code[data-copy-state="failed"] .chat-code-actions, .chat-code-actions:has([aria-busy="true"]) { opacity: 1; pointer-events: auto; }
+    .chat-code-actions {
+        opacity: 0;
+        pointer-events: none;
+    }
+    .chat-code:hover .chat-code-actions,
+    .chat-code:focus-within .chat-code-actions,
+    .chat-code[data-copy-state='failed'] .chat-code-actions,
+    .chat-code-actions:has([aria-busy='true']) {
+        opacity: 1;
+        pointer-events: auto;
+    }
 }
 @media (pointer: coarse) {
-    .chat-code { min-height: 54px; }
-    .chat-code-actions { padding: 8px; gap: 17px; }
-    .chat-code-actions .icon-btn { position: relative; }
-    .chat-code-actions .icon-btn::after { content: ''; position: absolute; inset: -8px; }
+    .chat-code {
+        min-height: 54px;
+    }
+    .chat-code-actions {
+        padding: 8px;
+        gap: 17px;
+    }
+    .chat-code-actions .icon-btn {
+        position: relative;
+    }
+    .chat-code-actions .icon-btn::after {
+        content: '';
+        position: absolute;
+        inset: -8px;
+    }
 }
 @media (prefers-reduced-motion: reduce) {
-    .chat-code-actions .icon-btn { transition: none; }
-    .chat-code-actions .icon-btn:active { scale: 1; }
+    .chat-code-actions .icon-btn {
+        transition: none;
+    }
+    .chat-code-actions .icon-btn:active {
+        scale: 1;
+    }
 }
 
 /* The chat composer is a CodeMirror editor, whose base theme lands in an unlayered style tag at
    mount. These rules stay unlayered too, and carry one class more than the theme's selectors. */
-.composer-input .cm-editor { max-height: 200px; }
-.composer-input .cm-editor.cm-focused { outline: none; }
-.composer-input .cm-editor .cm-scroller { overflow: auto; font-family: inherit; line-height: inherit; }
-.composer-input .cm-editor .cm-scroller .cm-content { padding: 18px 14px 6px 20px; caret-color: var(--text); }
-.composer-input .cm-scroller .cm-content .cm-line { padding: 0; }
-.composer-input .cm-scroller .cm-content .cm-placeholder { color: var(--text-faint); }
+.composer-input .cm-editor {
+    max-height: 200px;
+}
+.composer-input .cm-editor.cm-focused {
+    outline: none;
+}
+.composer-input .cm-editor .cm-scroller {
+    overflow: auto;
+    font-family: inherit;
+    line-height: inherit;
+}
+.composer-input .cm-editor .cm-scroller .cm-content {
+    padding: 18px 14px 6px 20px;
+    caret-color: var(--text);
+}
+.composer-input .cm-scroller .cm-content .cm-line {
+    padding: 0;
+}
+.composer-input .cm-scroller .cm-content .cm-placeholder {
+    color: var(--text-faint);
+}
 /* The same editor as a form field (`PromptEditor`): the field's inset, and room for a few lines before it scrolls. */
-.composer-input.prompt-editor .cm-editor { max-height: 240px; }
-.composer-input.prompt-editor .cm-editor .cm-scroller .cm-content { min-height: 80px; padding: 6px 10px; }
-.composer-hints, .composer-hints-extra, .composer-hint { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+.composer-input.prompt-editor .cm-editor {
+    max-height: 240px;
+}
+.composer-input.prompt-editor .cm-editor .cm-scroller .cm-content {
+    min-height: 80px;
+    padding: 6px 10px;
+}
+.composer-hints,
+.composer-hints-extra,
+.composer-hint {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    white-space: nowrap;
+}
 /* The joiner starts with its own comma, so it sits against the lead without the gap. */
-.composer-hints-extra { margin-left: -8px; }
+.composer-hints-extra {
+    margin-left: -8px;
+}
 /* A predicted prompt wraps like the text it stands for; its key has no joiner to lean on. */
-.composer-hints.composer-suggestion { display: inline; white-space: normal; }
-.composer-suggestion .composer-hints-extra { margin-left: 8px; }
-.composer-hints kbd { padding: 0 6px; border-radius: 5px; background: var(--surface-active); color: var(--text-muted); font-family: var(--font-mono); font-size: var(--text-code); line-height: var(--text-code--line-height); }
+.composer-hints.composer-suggestion {
+    display: inline;
+    white-space: normal;
+}
+.composer-suggestion .composer-hints-extra {
+    margin-left: 8px;
+}
+.composer-hints kbd {
+    padding: 0 6px;
+    border-radius: 5px;
+    background: var(--surface-active);
+    color: var(--text-muted);
+    font-family: var(--font-mono);
+    font-size: var(--text-code);
+    line-height: var(--text-code--line-height);
+}
 /* The widths of Tailwind's `@md` container variant, which the rest of the composer narrows at. */
 @container composer (width < 28rem) {
-    .composer-input .cm-editor .cm-scroller .cm-content { padding: 14px 12px 4px 14px; }
+    .composer-input .cm-editor .cm-scroller .cm-content {
+        padding: 14px 12px 4px 14px;
+    }
 }
 /* The hints stay on the line of the lead or go; wrapped, they would start left of the text. */
 @container composer (width < 36rem) {
-    .composer-hints-extra { display: none; }
+    .composer-hints-extra {
+        display: none;
+    }
 }
 /* The longest line, in Dutch on a 14px root, needs 38rem; until then `#` goes first and the rest stay. */
 @container composer (width < 39rem) {
-    .composer-hint-references { display: none; }
+    .composer-hint-references {
+        display: none;
+    }
 }
 /* Markdown stays source while you type: the markers stay put and dim, and what they wrap takes its look. */
-.composer-input .cm-md-mark { color: var(--text-faint); }
-.composer-input .cm-md-strong, .composer-input .cm-md-heading { font-weight: 600; }
-.composer-input .cm-md-emphasis { font-style: italic; }
-.composer-input .cm-md-strike { text-decoration: line-through; }
-.composer-input .cm-md-link { color: var(--accent); text-decoration: underline; }
-.composer-input .cm-md-code { padding: 1px 2px; border-radius: 4px; background: var(--surface-sunken); font-family: var(--font-mono); font-size: var(--text-code); }
-.composer-input .cm-content .cm-line.cm-md-fence { padding: 0 8px; background: var(--surface-sunken); font-family: var(--font-mono); font-size: var(--text-code); }
-.composer-input .cm-content .cm-line.cm-md-fence-start { padding-top: 4px; border-top-left-radius: 6px; border-top-right-radius: 6px; }
-.composer-input .cm-content .cm-line.cm-md-fence-end { padding-bottom: 4px; border-bottom-left-radius: 6px; border-bottom-right-radius: 6px; }
+.composer-input .cm-md-mark {
+    color: var(--text-faint);
+}
+.composer-input .cm-md-strong,
+.composer-input .cm-md-heading {
+    font-weight: 600;
+}
+.composer-input .cm-md-emphasis {
+    font-style: italic;
+}
+.composer-input .cm-md-strike {
+    text-decoration: line-through;
+}
+.composer-input .cm-md-link {
+    color: var(--accent);
+    text-decoration: underline;
+}
+.composer-input .cm-md-code {
+    padding: 1px 2px;
+    border-radius: 4px;
+    background: var(--surface-sunken);
+    font-family: var(--font-mono);
+    font-size: var(--text-code);
+}
+.composer-input .cm-content .cm-line.cm-md-fence {
+    padding: 0 8px;
+    background: var(--surface-sunken);
+    font-family: var(--font-mono);
+    font-size: var(--text-code);
+}
+.composer-input .cm-content .cm-line.cm-md-fence-start {
+    padding-top: 4px;
+    border-top-left-radius: 6px;
+    border-top-right-radius: 6px;
+}
+.composer-input .cm-content .cm-line.cm-md-fence-end {
+    padding-bottom: 4px;
+    border-bottom-left-radius: 6px;
+    border-bottom-right-radius: 6px;
+}
 
 /* The empty thread's scene: a question that goes out, and the model typing before its answer stands. */
-@keyframes chat-scene-send { 0%, 3% { transform: translateY(16px); opacity: 0; } 12%, 100% { transform: none; opacity: 1; } }
-@keyframes chat-scene-typing { 0%, 18% { opacity: 0; } 20%, 32% { opacity: 1; } 34%, 100% { opacity: 0; } }
+@keyframes chat-scene-send {
+    0%,
+    3% {
+        transform: translateY(16px);
+        opacity: 0;
+    }
+    12%,
+    100% {
+        transform: none;
+        opacity: 1;
+    }
+}
+@keyframes chat-scene-typing {
+    0%,
+    18% {
+        opacity: 0;
+    }
+    20%,
+    32% {
+        opacity: 1;
+    }
+    34%,
+    100% {
+        opacity: 0;
+    }
+}
 /* The dots hop twice while they show and stand still for the rest of the loop. */
-@keyframes chat-scene-bounce { 0%, 20% { transform: none; } 23% { transform: translateY(-3px); } 26%, 27% { transform: none; } 30% { transform: translateY(-3px); } 33%, 100% { transform: none; } }
-@keyframes chat-scene-type-5 { 0%, 33% { transform: translateX(-100%); } 40%, 100% { transform: none; } }
-@keyframes chat-scene-type-7 { 0%, 45% { transform: translateX(-100%); } 52%, 100% { transform: none; } }
-@keyframes chat-scene-type-9 { 0%, 57% { transform: translateX(-100%); } 64%, 100% { transform: none; } }
-.chat-scene { position: relative; flex: none; width: 160px; height: 104px; }
-.chat-scene-typing { opacity: 0; }
+@keyframes chat-scene-bounce {
+    0%,
+    20% {
+        transform: none;
+    }
+    23% {
+        transform: translateY(-3px);
+    }
+    26%,
+    27% {
+        transform: none;
+    }
+    30% {
+        transform: translateY(-3px);
+    }
+    33%,
+    100% {
+        transform: none;
+    }
+}
+@keyframes chat-scene-type-5 {
+    0%,
+    33% {
+        transform: translateX(-100%);
+    }
+    40%,
+    100% {
+        transform: none;
+    }
+}
+@keyframes chat-scene-type-7 {
+    0%,
+    45% {
+        transform: translateX(-100%);
+    }
+    52%,
+    100% {
+        transform: none;
+    }
+}
+@keyframes chat-scene-type-9 {
+    0%,
+    57% {
+        transform: translateX(-100%);
+    }
+    64%,
+    100% {
+        transform: none;
+    }
+}
+.chat-scene {
+    position: relative;
+    flex: none;
+    width: 160px;
+    height: 104px;
+}
+.chat-scene-typing {
+    opacity: 0;
+}
 /* A line is cut to its own round ends, so the ink that slides in under it keeps a round start. */
-.chat-scene-line { position: absolute; left: 38px; height: 4px; overflow: hidden; border-radius: 2px; }
-.chat-scene-ink { width: 100%; height: 100%; border-radius: 2px; background: var(--scene-text); }
+.chat-scene-line {
+    position: absolute;
+    left: 38px;
+    height: 4px;
+    overflow: hidden;
+    border-radius: 2px;
+}
+.chat-scene-ink {
+    width: 100%;
+    height: 100%;
+    border-radius: 2px;
+    background: var(--scene-text);
+}
 @media (prefers-reduced-motion: no-preference) {
-    .chat-scene-send { animation: chat-scene-send 8s var(--scene-arrive) infinite; }
-    .chat-scene-typing { animation: chat-scene-typing 8s infinite; }
-    .chat-scene-bounce { animation: chat-scene-bounce 8s ease-in-out infinite; }
-    .chat-scene-bounce:nth-child(2) { animation-delay: 0.12s; }
-    .chat-scene-bounce:nth-child(3) { animation-delay: 0.24s; }
-    .chat-scene-type-5 { animation: chat-scene-type-5 8s steps(5, jump-none) infinite; }
-    .chat-scene-type-7 { animation: chat-scene-type-7 8s steps(5, jump-none) infinite; }
-    .chat-scene-type-9 { animation: chat-scene-type-9 8s steps(5, jump-none) infinite; }
+    .chat-scene-send {
+        animation: chat-scene-send 8s var(--scene-arrive) infinite;
+    }
+    .chat-scene-typing {
+        animation: chat-scene-typing 8s infinite;
+    }
+    .chat-scene-bounce {
+        animation: chat-scene-bounce 8s ease-in-out infinite;
+    }
+    .chat-scene-bounce:nth-child(2) {
+        animation-delay: 0.12s;
+    }
+    .chat-scene-bounce:nth-child(3) {
+        animation-delay: 0.24s;
+    }
+    .chat-scene-type-5 {
+        animation: chat-scene-type-5 8s steps(5, jump-none) infinite;
+    }
+    .chat-scene-type-7 {
+        animation: chat-scene-type-7 8s steps(5, jump-none) infinite;
+    }
+    .chat-scene-type-9 {
+        animation: chat-scene-type-9 8s steps(5, jump-none) infinite;
+    }
 }

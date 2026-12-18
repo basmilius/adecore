@@ -18,9 +18,18 @@ function fakeIpcMain() {
 const APP_PAGE = { id: 1 } as WebContents;
 const OTHER_PAGE = { id: 2 } as WebContents;
 const WINDOW = { id: 10 } as BrowserWindow;
-const eventFrom = (sender: WebContents) => ({ sender }) as IpcMainInvokeEvent & IpcMainEvent;
-const fromAppWindow = (event: IpcMainEvent | IpcMainInvokeEvent) => event.sender === APP_PAGE;
-const windowOf = (contents: WebContents) => (contents === APP_PAGE ? WINDOW : null);
+
+function eventFrom(sender: WebContents) {
+    return { sender } as IpcMainInvokeEvent & IpcMainEvent;
+}
+
+function fromAppWindow(event: IpcMainEvent | IpcMainInvokeEvent) {
+    return event.sender === APP_PAGE;
+}
+
+function windowOf(contents: WebContents) {
+    return contents === APP_PAGE ? WINDOW : null;
+}
 
 describe('createAppIpc', () => {
     test('answers a request from the app page and refuses any other page', async () => {

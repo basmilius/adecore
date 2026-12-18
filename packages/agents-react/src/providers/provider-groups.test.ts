@@ -18,7 +18,9 @@ function accountsOf(...statuses: ProviderAccountStatus[]): ProviderAccounts {
     } as ProviderAccounts;
 }
 
-const kindsOf = (rows: ReadonlyArray<{ provider: ProviderInfo }>): string[] => rows.map((row) => row.provider.kind);
+function kindsOf(rows: ReadonlyArray<{ provider: ProviderInfo }>): string[] {
+    return rows.map((row) => row.provider.kind);
+}
 
 describe('groupProviders', () => {
     test('a CLI with a ready account is ready and shows the plan of its one account', () => {

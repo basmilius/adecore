@@ -5,20 +5,23 @@ import type { Dialect } from './dialect.ts';
 import { diffOf, type TableDiff } from './diff.ts';
 import { draftOf, type TableDraft } from './draft.ts';
 
-const unchanged = (diff: TableDiff): boolean =>
-    !diff.renamed &&
-    !diff.optionsChanged &&
-    !diff.primaryKeyChanged &&
-    diff.droppedColumns.length === 0 &&
-    diff.addedColumns.length === 0 &&
-    diff.keptColumns.every((kept) => !kept.renamed && !kept.redefined && !kept.moved) &&
-    diff.droppedIndexes.length === 0 &&
-    diff.addedIndexes.length === 0 &&
-    diff.renamedIndexes.length === 0 &&
-    diff.droppedForeignKeys.length === 0 &&
-    diff.addedForeignKeys.length === 0;
+function unchanged(diff: TableDiff): boolean {
+    return (
+        !diff.renamed &&
+        !diff.optionsChanged &&
+        !diff.primaryKeyChanged &&
+        diff.droppedColumns.length === 0 &&
+        diff.addedColumns.length === 0 &&
+        diff.keptColumns.every((kept) => !kept.renamed && !kept.redefined && !kept.moved) &&
+        diff.droppedIndexes.length === 0 &&
+        diff.addedIndexes.length === 0 &&
+        diff.renamedIndexes.length === 0 &&
+        diff.droppedForeignKeys.length === 0 &&
+        diff.addedForeignKeys.length === 0
+    );
+}
 
-export const alterTableSql = (dialect: Dialect, schema: string, structure: TableStructure, draft: TableDraft): string[] => {
+export function alterTableSql(dialect: Dialect, schema: string, structure: TableStructure, draft: TableDraft): string[] {
     const original = draftOf(structure);
     const diff = diffOf(dialect, original, draft);
 
@@ -27,4 +30,4 @@ export const alterTableSql = (dialect: Dialect, schema: string, structure: Table
     }
 
     return dialect.engine === 'sqlite' ? sqliteAlterSql(dialect, schema, original, draft, diff) : mysqlAlterSql(dialect, schema, original, draft, diff);
-};
+}

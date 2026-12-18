@@ -51,6 +51,8 @@ describe('prompt card keys', () => {
         expect(choiceKey(key('Enter', { metaKey: true }), single)).toBeNull();
         expect(choiceKey(key('ArrowDown', { altKey: true }), single)).toBeNull();
         expect(choiceKey(key('Enter', { isComposing: true }), single)).toBeNull();
+        expect(choiceKey(key('Enter', { keyCode: 229 }), single)).toBeNull();
+        expect(choiceKey(key('Process'), single)).toBeNull();
     });
 
     test('a written answer leaves upward only from the very start and sends on Enter', () => {

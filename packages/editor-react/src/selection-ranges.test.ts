@@ -7,8 +7,15 @@ import { selectionChainOf } from './selection-ranges.ts';
 import { FakeLanguageService, ManualTimers } from './testing.ts';
 
 const uri = 'file:///work/src/a.ts';
-const at = (line: number, character: number) => ({ line, character });
-const range = (line: number, start: number, end: number) => ({ start: at(line, start), end: at(line, end) });
+
+function at(line: number, character: number) {
+    return { line, character };
+}
+
+function range(line: number, start: number, end: number) {
+    return { start: at(line, start), end: at(line, end) };
+}
+
 const CHAIN = { range: range(0, 4, 9), parent: { range: range(0, 0, 14), parent: { range: range(0, 0, 20) } } };
 
 const open: Array<{ dispose(): void }> = [];

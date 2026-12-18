@@ -55,8 +55,13 @@ async function mount(items: ChatUserItem[], useUrl: ChatHost['attachments']['use
     return container;
 }
 
-const labels = (row: Element, selector: string) => [...row.querySelectorAll(`${selector} .sr-only`)].map((node) => node.textContent);
-const links = (row: Element) => [...row.querySelectorAll(`${card} a`)].map((node) => node.getAttribute('href'));
+function labels(row: Element, selector: string) {
+    return [...row.querySelectorAll(`${selector} .sr-only`)].map((node) => node.textContent);
+}
+
+function links(row: Element) {
+    return [...row.querySelectorAll(`${card} a`)].map((node) => node.getAttribute('href'));
+}
 
 test('numbers the files apart from the pictures and pairs each pill with its card in attachment order', async () => {
     const row = await mount([

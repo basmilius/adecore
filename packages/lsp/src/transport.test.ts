@@ -229,6 +229,6 @@ describe('WebSocket transport', () => {
         await expect(first).rejects.toThrow('before opening');
         const controller = new AbortController();
         controller.abort();
-        await expect(connectWebSocket('ws://example.test', { signal: controller.signal })).rejects.toThrow('cancelled');
+        await expect(connectWebSocket('ws://example.test', { signal: controller.signal })).rejects.toThrow('canceled');
     });
 });

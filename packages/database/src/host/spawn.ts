@@ -12,7 +12,7 @@ export interface SpawnHelperOptions {
  * Cuts a stream into lines. A line can be megabytes, so pieces wait in a list and only the new chunk is
  * searched for a break; joining a growing string on every chunk would make a large line quadratic.
  */
-const createLineSplitter = (onLine: (line: string) => void) => {
+function createLineSplitter(onLine: (line: string) => void) {
     let pieces: string[] = [];
 
     const emit = (line: string): void => {
@@ -47,9 +47,9 @@ const createLineSplitter = (onLine: (line: string) => void) => {
             emit(line);
         }
     };
-};
+}
 
-export const spawnHelper = (path: string, options: SpawnHelperOptions = {}): HelperProcess => {
+export function spawnHelper(path: string, options: SpawnHelperOptions = {}): HelperProcess {
     const lineListeners: ((line: string) => void)[] = [];
     const exitListeners: ((code: number | null, signal: string | null) => void)[] = [];
     let finished = false;
@@ -123,4 +123,4 @@ export const spawnHelper = (path: string, options: SpawnHelperOptions = {}): Hel
             child.kill();
         }
     };
-};
+}

@@ -60,7 +60,7 @@ class SearchWorker {
 
 function setup() {
     const workers: SearchWorker[] = [];
-    const timers: Array<{ callback: () => void; delay: number; cancelled: boolean }> = [];
+    const timers: Array<{ callback: () => void; delay: number; canceled: boolean }> = [];
 
     const options: EditorSearchClientOptions = {
         workerFactory: () => {
@@ -70,11 +70,11 @@ function setup() {
             return worker as unknown as Worker;
         },
         schedule(callback, delay) {
-            const timer = { callback, delay, cancelled: false };
+            const timer = { callback, delay, canceled: false };
             timers.push(timer);
 
             return () => {
-                timer.cancelled = true;
+                timer.canceled = true;
             };
         }
     };
@@ -124,7 +124,7 @@ test('a search client starts lazily, coalesces bursts and reuses its snapshot', 
     expect(host.workers[0]!.messages[2]).toHaveProperty('text', 'next');
     host.result();
     await edited;
-    expect(host.timers.every((timer) => timer.cancelled)).toBe(true);
+    expect(host.timers.every((timer) => timer.canceled)).toBe(true);
     host.client.dispose();
     expect(host.workers[0]!.stopped).toBe(1);
 });
@@ -148,7 +148,7 @@ test('superseding a running regex terminates it and ignores replies from the old
         listener({ data: { type: 'matches', id: message.id, revision: message.revision, ranges: new Uint32Array(), limited: false } } as MessageEvent);
     }
 
-    expect(host.timers[1]!.cancelled).toBe(false);
+    expect(host.timers[1]!.canceled).toBe(false);
     host.result();
     expect((await current).revision).toBe(1);
     host.client.dispose();
@@ -180,7 +180,7 @@ test('unknown ids and revisions cannot settle the current search', async () => {
     const message = worker.messages[0]!;
     worker.reply({ type: 'matches', id: message.id + 1, revision: 0, ranges: new Uint32Array(), limited: false });
     worker.reply({ type: 'matches', id: message.id, revision: 1, ranges: new Uint32Array(), limited: false });
-    expect(host.timers[0]!.cancelled).toBe(false);
+    expect(host.timers[0]!.canceled).toBe(false);
     host.result();
     await pending;
     host.client.dispose();
@@ -284,7 +284,7 @@ test('a message decode error fails immediately and a later query gets a fresh wo
     await Promise.resolve();
     host.workers[0]!.emit('messageerror', {} as MessageEvent);
     expect((await failed).kind).toBe('error');
-    expect(host.timers[0]!.cancelled).toBe(true);
+    expect(host.timers[0]!.canceled).toBe(true);
     const next = host.client.search(snapshot, query);
     await Promise.resolve();
     expect(host.workers).toHaveLength(2);
@@ -364,7 +364,7 @@ test('a stale or different match range cannot become a retained match', async ()
     const worker = host.workers[0]!;
     const message = worker.messages[0]!;
     worker.reply({ type: 'match', id: message.id, revision: 1, match: { from: 0, to: 4, captures: [], regex: true } });
-    expect(host.timers[0]!.cancelled).toBe(false);
+    expect(host.timers[0]!.canceled).toBe(false);
     worker.reply({ type: 'match', id: message.id, revision: 0, match: { from: 0, to: 3, captures: [], regex: true } });
     expect((await failure).kind).toBe('error');
     host.client.dispose();
@@ -378,7 +378,7 @@ test('cursor requests reuse the snapshot and keep revision and direction guards'
     const message = worker.messages[0]!;
     expect(message).toMatchObject({ type: 'next', offset: 2, backwards: true, wrap: false, text: 'word' });
     worker.reply({ type: 'next', id: message.id, revision: 1, range: { from: 0, to: 4 } });
-    expect(host.timers[0]!.cancelled).toBe(false);
+    expect(host.timers[0]!.canceled).toBe(false);
     worker.reply({ type: 'next', id: message.id, revision: 0, range: null });
     expect(await first).toBeNull();
     host.client.dispose();

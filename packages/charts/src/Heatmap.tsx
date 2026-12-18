@@ -51,18 +51,23 @@ export interface HeatmapProps {
 const OFFSET = 8;
 
 // The React Compiler cannot compile optional chaining inside a condition, so the comparison lives out here.
-const sameCell = (one: HeatCell | null, other: HeatCell | null): boolean =>
-    one === null || other === null ? one === other : one.row === other.row && one.column === other.column;
+function sameCell(one: HeatCell | null, other: HeatCell | null): boolean {
+    return one === null || other === null ? one === other : one.row === other.row && one.column === other.column;
+}
 
-const shade = (color: string, share: number): string | undefined => (share === 0 ? undefined : `color-mix(in srgb, ${color} ${share}%, transparent)`);
+function shade(color: string, share: number): string | undefined {
+    return share === 0 ? undefined : `color-mix(in srgb, ${color} ${share}%, transparent)`;
+}
 
 /* The card hangs toward the side of the grid with the most room, so it covers neither the cell nor the edge. */
-const cardPlace = (toRight: boolean, down: boolean): CSSProperties => ({
-    left: toRight ? `calc(100% + ${OFFSET}px)` : undefined,
-    right: toRight ? undefined : `calc(100% + ${OFFSET}px)`,
-    top: down ? 0 : undefined,
-    bottom: down ? undefined : 0
-});
+function cardPlace(toRight: boolean, down: boolean): CSSProperties {
+    return {
+        left: toRight ? `calc(100% + ${OFFSET}px)` : undefined,
+        right: toRight ? undefined : `calc(100% + ${OFFSET}px)`,
+        top: down ? 0 : undefined,
+        bottom: down ? undefined : 0
+    };
+}
 
 interface HeatmapGridProps extends Pick<HeatmapProps, 'rows' | 'columns' | 'values' | 'valueLabel'> {
     readonly cursor: HeatmapCursor;

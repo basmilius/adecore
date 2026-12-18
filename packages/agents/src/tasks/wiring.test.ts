@@ -82,7 +82,7 @@ beforeEach(async () => {
         titleFor: (nodeId) => (nodeId === 'lead' ? 'Lead' : null),
         alert: () => undefined,
         changed: (task) => changed.push(task),
-        words: { app: 'Motion', cli: 'motion-context' },
+        words: { app: 'Motion', cli: 'motion-context', readResult: (task) => `motion-context result ${task.id}` },
         now: () => clock.now()
     });
 
@@ -122,7 +122,7 @@ test('a chat child settles its task on the end of its turn, and the parent is wo
         .find((item) => item.kind === 'assistant');
 
     expect(heard?.kind === 'assistant' ? heard.text : '').toStartWith(
-        `echo: A task you gave has settled. Its result:\n\n## Lexer (node child, task ${task.id}): done`
+        `echo: A task you gave has settled.\n\n## Lexer (node child, task ${task.id}): done\nmotion-context result ${task.id}`
     );
     expect(changed.map((written) => [written.status, written.wake])).toEqual([
         ['open', 'pending'],

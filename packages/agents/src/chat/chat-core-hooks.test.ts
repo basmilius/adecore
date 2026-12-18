@@ -67,7 +67,9 @@ function storedInfo(chatId: string): ChatInfo {
     };
 }
 
-const said = (text: string): ChatItem => ({ id: `user-${text}`, kind: 'user', createdAt: 1, turnId: null, text });
+function said(text: string): ChatItem {
+    return { id: `user-${text}`, kind: 'user', createdAt: 1, turnId: null, text };
+}
 
 // The fake backend does no I/O, so a few event-loop turns drain what a send sets going.
 async function settle(): Promise<void> {

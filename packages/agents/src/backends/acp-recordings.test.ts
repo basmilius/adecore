@@ -140,8 +140,13 @@ function at(frames: readonly AcpTimedFrame[], match: (frame: Frame) => boolean):
     return frames.find((entry) => entry.dir !== 'in' && match(entry.frame))!.t;
 }
 
-const isPromptAnswer = (frame: Frame): boolean => frame.method === undefined && (frame.result as Frame | undefined)?.stopReason !== undefined;
-const isUsage = (frame: Frame): boolean => ((frame.params as Frame | undefined)?.update as Frame | undefined)?.sessionUpdate === 'usage_update';
+function isPromptAnswer(frame: Frame): boolean {
+    return frame.method === undefined && (frame.result as Frame | undefined)?.stopReason !== undefined;
+}
+
+function isUsage(frame: Frame): boolean {
+    return ((frame.params as Frame | undefined)?.update as Frame | undefined)?.sessionUpdate === 'usage_update';
+}
 
 /* The texts and turn ends of a run, in order; a turn the agent opened itself ends without a prompt id. */
 function timeline(events: readonly BackendEvent[]): string[] {

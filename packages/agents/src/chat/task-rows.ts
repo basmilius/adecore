@@ -1,13 +1,13 @@
 import { HOST_TASK_ORIGIN, taskRowId, type ChatItem, type ChatSubagentItem, type Task } from '@adecore/agent-contracts';
 import type { ChatSession } from './chat-session.ts';
 
-/* The cancelled note's reason for a task that was cancelled without a result. */
+/* The canceled note's reason for a task that was canceled without a result. */
 export const DEFAULT_TASK_REMOVED_REASON = 'it was removed';
 
 /*
  * The subagent row of a task in the thread of the chat that gave it, written from the task alone so
  * writing it twice changes nothing. A new row joins the turn that is running, which is the turn that
- * ran the tool; a cancelled task gets one note saying why its row failed.
+ * ran the tool; a canceled task gets one note saying why its row failed.
  */
 export function taskRowItems(session: Pick<ChatSession, 'thread' | 'info'>, task: Task, removedReason: string = DEFAULT_TASK_REMOVED_REASON): ChatItem[] {
     const id = taskRowId(task.id);
@@ -47,7 +47,7 @@ export function taskRowItems(session: Pick<ChatSession, 'thread' | 'info'>, task
             createdAt: task.settledAt ?? task.createdAt,
             turnId: null,
             level: 'warning',
-            text: `The task "${task.title}" was cancelled: ${task.result?.text ?? removedReason}`
+            text: `The task "${task.title}" was canceled: ${task.result?.text ?? removedReason}`
         }
     ];
 }

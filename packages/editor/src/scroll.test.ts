@@ -19,8 +19,9 @@ function request(line: number, view: { x?: number; y: number }, extra: Partial<S
     };
 }
 
-const at = (kind: ScrollKind, line: number, viewY: number, extra: Partial<ScrollRequest> = {}): number =>
-    scrollPosition(request(line, { y: viewY }, extra), kind).y;
+function at(kind: ScrollKind, line: number, viewY: number, extra: Partial<ScrollRequest> = {}): number {
+    return scrollPosition(request(line, { y: viewY }, extra), kind).y;
+}
 
 describe('keeping a target in view', () => {
     test('leaves it where it is while a line of margin is in view on both sides', () => {

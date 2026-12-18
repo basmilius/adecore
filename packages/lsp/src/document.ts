@@ -296,7 +296,7 @@ export class LspDocument {
         return this.feature('textDocument/prepareCallHierarchy', { position }, options);
     }
 
-    /* The callers of an item the server gave. Neighbouring expansions run beside each other, so a newer one does not cancel an older unless `cancelPrevious` says so. */
+    /* The callers of an item the server gave. Neighboring expansions run beside each other, so a newer one does not cancel an older unless `cancelPrevious` says so. */
     incomingCalls(item: CallHierarchyItem, options?: DocumentRequestOptions): Promise<CallHierarchyIncomingCall[] | null> {
         return this.perform('callHierarchy/incomingCalls', { item }, { cancelPrevious: false, ...options });
     }

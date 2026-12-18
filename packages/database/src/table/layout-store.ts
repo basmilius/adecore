@@ -19,17 +19,24 @@ export interface StoredLayout extends GridLayout {
 
 export const EMPTY_LAYOUT: StoredLayout = { widths: {}, hidden: [], pinned: [], pageSize: null, where: '', orderBy: '', filters: [] };
 
-export const layoutStorageKey = (connectionId: string, schema: string, table: string): string => `database:table:${connectionId}:${schema}.${table}`;
+export function layoutStorageKey(connectionId: string, schema: string, table: string): string {
+    return `database:table:${connectionId}:${schema}.${table}`;
+}
 
-const isStringList = (value: unknown): value is string[] => Array.isArray(value) && value.every((item) => typeof item === 'string');
+function isStringList(value: unknown): value is string[] {
+    return Array.isArray(value) && value.every((item) => typeof item === 'string');
+}
 
-const isStoredFilter = (value: unknown): value is StoredFilter =>
-    isRecord(value) && typeof value.text === 'string' && typeof value.sql === 'string' && value.sql.trim() !== '';
+function isStoredFilter(value: unknown): value is StoredFilter {
+    return isRecord(value) && typeof value.text === 'string' && typeof value.sql === 'string' && value.sql.trim() !== '';
+}
 
-export const serializeLayout = (layout: StoredLayout): string => JSON.stringify({ version: LAYOUT_VERSION, ...layout });
+export function serializeLayout(layout: StoredLayout): string {
+    return JSON.stringify({ version: LAYOUT_VERSION, ...layout });
+}
 
 /* The layout a stored text holds, or `null` when it is missing, broken or from another version. A field that is off is dropped alone. */
-export const parseStoredLayout = (text: string | null): StoredLayout | null => {
+export function parseStoredLayout(text: string | null): StoredLayout | null {
     if (text === null) {
         return null;
     }
@@ -67,4 +74,4 @@ export const parseStoredLayout = (text: string | null): StoredLayout | null => {
         orderBy: typeof data.orderBy === 'string' ? data.orderBy : '',
         filters: Array.isArray(data.filters) ? data.filters.filter(isStoredFilter).map((filter) => ({ text: filter.text, sql: filter.sql })) : []
     };
-};
+}

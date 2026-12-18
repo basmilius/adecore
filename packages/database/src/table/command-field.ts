@@ -60,19 +60,29 @@ const IS_TEST = /^IS\s+(?:NOT\s+)?(?:NULL|TRUE|FALSE)$/i;
 /* A name being typed, or one that opened a quote. Whitespace after it means an operator is coming. */
 const NAME_BEING_TYPED = /^\s*(?:[\w$]*|[`"][^`"]*[`"]?)$/;
 
-const chipKey = (chip: Chip): string => (chip.kind === 'sort' ? `sort:${chip.column}` : `${chip.kind}:${chip.kind === 'filter' ? chip.sql : chip.text}`);
+function chipKey(chip: Chip): string {
+    return chip.kind === 'sort' ? `sort:${chip.column}` : `${chip.kind}:${chip.kind === 'filter' ? chip.sql : chip.text}`;
+}
 
-const isFilter = (chip: Chip): chip is FilterChip => chip.kind === 'filter';
+function isFilter(chip: Chip): chip is FilterChip {
+    return chip.kind === 'filter';
+}
 
-const isSort = (chip: Chip): chip is SortChip => chip.kind === 'sort';
+function isSort(chip: Chip): chip is SortChip {
+    return chip.kind === 'sort';
+}
 
-const sortChip = (sort: ColumnSort): SortChip => ({ kind: 'sort', column: sort.column, direction: sort.direction });
+function sortChip(sort: ColumnSort): SortChip {
+    return { kind: 'sort', column: sort.column, direction: sort.direction };
+}
 
 /* A name as typed in SQL: bare when it can be, else in double quotes. The quotes are only for the text of a chip; `sql` quotes per engine. */
-export const identifierText = (name: string): string => (BARE_NAME.test(name) ? name : `"${name.replaceAll('"', '""')}"`);
+export function identifierText(name: string): string {
+    return BARE_NAME.test(name) ? name : `"${name.replaceAll('"', '""')}"`;
+}
 
 /* The conditions AND-ed together, each in parentheses when it holds an OR and there is more than one. */
-export const chipsToWhere = (chips: readonly Chip[]): string => {
+export function chipsToWhere(chips: readonly Chip[]): string {
     const conditions = chips
         .filter(isFilter)
         .map((chip) => chip.sql.trim())
@@ -83,11 +93,11 @@ export const chipsToWhere = (chips: readonly Chip[]): string => {
     }
 
     return conditions.map((sql) => (OR.test(sql) ? `(${sql})` : sql)).join(' AND ');
-};
+}
 
 /* The sort chips in order, each quoted for the engine; a raw ORDER BY keeps its place among them. */
-export const chipsToOrderBy = (engine: Engine, chips: readonly Chip[]): string =>
-    chips
+export function chipsToOrderBy(engine: Engine, chips: readonly Chip[]): string {
+    return chips
         .flatMap((chip) => {
             if (chip.kind === 'sort') {
                 return [orderByClause(engine, [chip])];
@@ -97,34 +107,44 @@ export const chipsToOrderBy = (engine: Engine, chips: readonly Chip[]): string =
         })
         .filter((part) => part !== '')
         .join(', ');
+}
 
-export const sortsOf = (chips: readonly Chip[]): ColumnSort[] => chips.filter(isSort).map(({ column, direction }) => ({ column, direction }));
+export function sortsOf(chips: readonly Chip[]): ColumnSort[] {
+    return chips.filter(isSort).map(({ column, direction }) => ({ column, direction }));
+}
 
-export const withSorts = (chips: readonly Chip[], sorts: readonly ColumnSort[]): Chip[] => [...chips.filter(isFilter), ...sorts.map(sortChip)];
+export function withSorts(chips: readonly Chip[], sorts: readonly ColumnSort[]): Chip[] {
+    return [...chips.filter(isFilter), ...sorts.map(sortChip)];
+}
 
-export const toggleSort = (chips: readonly Chip[], column: string): Chip[] => {
+export function toggleSort(chips: readonly Chip[], column: string): Chip[] {
     if (!chips.some((chip) => isSort(chip) && chip.column === column)) {
         return [...chips, { kind: 'sort', column, direction: 'asc' }];
     }
 
     return chips.map((chip) => (isSort(chip) && chip.column === column ? { ...chip, direction: chip.direction === 'asc' ? 'desc' : 'asc' } : chip));
-};
+}
 
-export const addChip = (chips: readonly Chip[], chip: Chip): Chip[] =>
-    chips.some((other) => chipKey(other) === chipKey(chip)) ? [...chips] : [...chips, chip];
+export function addChip(chips: readonly Chip[], chip: Chip): Chip[] {
+    return chips.some((other) => chipKey(other) === chipKey(chip)) ? [...chips] : [...chips, chip];
+}
 
-export const removeChipAt = (chips: readonly Chip[], index: number): Chip[] => chips.filter((_, at) => at !== index);
+export function removeChipAt(chips: readonly Chip[], index: number): Chip[] {
+    return chips.filter((_, at) => at !== index);
+}
 
-export const replaceChipAt = (chips: readonly Chip[], index: number, chip: Chip): Chip[] => {
+export function replaceChipAt(chips: readonly Chip[], index: number, chip: Chip): Chip[] {
     const duplicate = chips.some((other, at) => at !== index && chipKey(other) === chipKey(chip));
 
     return duplicate ? removeChipAt(chips, index) : chips.map((other, at) => (at === index ? chip : other));
-};
+}
 
-const rawFilter = (text: string): FilterChip => ({ kind: 'filter', text, sql: text });
+function rawFilter(text: string): FilterChip {
+    return { kind: 'filter', text, sql: text };
+}
 
 /* The WHERE of a layout or of a jump as chips: the remembered ones when they still say that text, else the text as one raw chip. */
-export const filterChipsOf = (where: string, remembered: readonly StoredFilter[] = []): Chip[] => {
+export function filterChipsOf(where: string, remembered: readonly StoredFilter[] = []): Chip[] {
     const text = where.trim();
 
     if (text === '') {
@@ -134,10 +154,10 @@ export const filterChipsOf = (where: string, remembered: readonly StoredFilter[]
     const kept = remembered.map((filter): FilterChip => ({ kind: 'filter', text: filter.text, sql: filter.sql }));
 
     return chipsToWhere(kept) === text ? kept : [rawFilter(text)];
-};
+}
 
 /* A plain list of columns becomes sort chips; anything else is one chip that keeps the text. */
-export const sortChipsOf = (engine: Engine, orderBy: string): Chip[] => {
+export function sortChipsOf(engine: Engine, orderBy: string): Chip[] {
     const text = orderBy.trim();
 
     if (text === '') {
@@ -147,7 +167,7 @@ export const sortChipsOf = (engine: Engine, orderBy: string): Chip[] => {
     const sorts = parseOrderByLoose(engine, text);
 
     return sorts === null ? [{ kind: 'order', text }] : sorts.map(sortChip);
-};
+}
 
 interface ChipSource {
     readonly where: string;
@@ -155,12 +175,11 @@ interface ChipSource {
     readonly remembered?: readonly StoredFilter[];
 }
 
-export const chipsFromQuery = (engine: Engine, { where, orderBy, remembered }: ChipSource): Chip[] => [
-    ...filterChipsOf(where, remembered),
-    ...sortChipsOf(engine, orderBy)
-];
+export function chipsFromQuery(engine: Engine, { where, orderBy, remembered }: ChipSource): Chip[] {
+    return [...filterChipsOf(where, remembered), ...sortChipsOf(engine, orderBy)];
+}
 
-const isClosed = (operand: string): boolean => {
+function isClosed(operand: string): boolean {
     let quote: string | null = null;
     let depth = 0;
 
@@ -181,11 +200,13 @@ const isClosed = (operand: string): boolean => {
     }
 
     return quote === null && depth === 0;
-};
+}
 
-const upper = (keyword: string): string => keyword.replace(/\s+/g, ' ').toUpperCase();
+function upper(keyword: string): string {
+    return keyword.replace(/\s+/g, ' ').toUpperCase();
+}
 
-const readOperation = (rest: string): string | null => {
+function readOperation(rest: string): string | null {
     const compare = COMPARE.exec(rest);
 
     if (compare !== null) {
@@ -209,13 +230,13 @@ const readOperation = (rest: string): string | null => {
     }
 
     return IS_TEST.test(rest) ? upper(rest) : null;
-};
+}
 
 /*
  * The chip a typed text makes when it already reads as a condition: a column of the table, an
  * operator and what it needs after it. A text that is anything else stays for the person to finish or to hand over as SQL.
  */
-export const parseCondition = (engine: Engine, text: string, columns: readonly string[]): FilterChip | null => {
+export function parseCondition(engine: Engine, text: string, columns: readonly string[]): FilterChip | null {
     const match = WORD.exec(text.trim());
 
     if (match === null) {
@@ -230,18 +251,18 @@ export const parseCondition = (engine: Engine, text: string, columns: readonly s
     }
 
     return { kind: 'filter', text: `${match[1]} ${operation}`, sql: `${quoteIdentifier(engine, column)} ${operation}` };
-};
+}
 
 /* `column = value` or `column <> value` for the cell a menu was opened on; NULL reads as IS NULL and IS NOT NULL. */
-export const cellChip = (engine: Engine, column: string, value: LiteralValue, kind: ValueKind | undefined, exclude: boolean): FilterChip => {
+export function cellChip(engine: Engine, column: string, value: LiteralValue, kind: ValueKind | undefined, exclude: boolean): FilterChip {
     const name = identifierText(column);
     const text = value === null ? `${name} IS ${exclude ? 'NOT ' : ''}NULL` : `${name} ${exclude ? '<>' : '='} ${sqlLiteral(engine, value, kind)}`;
 
     return { kind: 'filter', text, sql: exclude ? notEqualsCondition(engine, column, value, kind) : equalsCondition(engine, column, value, kind) };
-};
+}
 
 /* A filter on the values of several cells of one column: `IN (…)` once they hold more than one distinct value. */
-export const cellsChip = (engine: Engine, column: string, values: readonly LiteralValue[], kind: ValueKind | undefined, exclude: boolean): FilterChip => {
+export function cellsChip(engine: Engine, column: string, values: readonly LiteralValue[], kind: ValueKind | undefined, exclude: boolean): FilterChip {
     const literals = [...new Set(values.filter((value) => value !== null).map((value) => sqlLiteral(engine, value, kind)))];
     const hasNull = values.includes(null);
 
@@ -254,12 +275,14 @@ export const cellsChip = (engine: Engine, column: string, values: readonly Liter
         text: memberCondition(identifierText(column), literals, hasNull, exclude),
         sql: memberCondition(quoteIdentifier(engine, column), literals, hasNull, exclude)
     };
-};
+}
 
-export const shorten = (text: string, limit: number): string => (text.length > limit ? `${text.slice(0, limit - 1)}…` : text);
+export function shorten(text: string, limit: number): string {
+    return text.length > limit ? `${text.slice(0, limit - 1)}…` : text;
+}
 
 /* How well a name matches what is typed: 0 is the name itself, then its start, a word of it, anywhere in it; `null` is no match. */
-const rankOf = (name: string, token: string): number | null => {
+function rankOf(name: string, token: string): number | null {
     const lower = name.toLowerCase();
 
     if (lower === token) {
@@ -275,9 +298,9 @@ const rankOf = (name: string, token: string): number | null => {
     }
 
     return lower.includes(token) ? 3 : null;
-};
+}
 
-export const matchColumns = (columns: readonly CommandColumn[], typed: string, limit = SUGGESTED_COLUMNS): CommandColumn[] => {
+export function matchColumns(columns: readonly CommandColumn[], typed: string, limit = SUGGESTED_COLUMNS): CommandColumn[] {
     const token = typed.trim().replace(/^[`"]/, '').replace(/[`"]$/, '').toLowerCase();
 
     if (token === '') {
@@ -290,13 +313,13 @@ export const matchColumns = (columns: readonly CommandColumn[], typed: string, l
         .sort((left, right) => left.rank - right.rank || left.order - right.order)
         .slice(0, limit)
         .map((entry) => entry.column);
-};
+}
 
 /*
  * What the popup under the field offers for the text: the condition it already is, then for each
  * matching column to filter, sort or jump to it, and last the text as plain SQL. Empty text offers nothing.
  */
-export const suggest = (engine: Engine, text: string, columns: readonly CommandColumn[], limit = SUGGESTED_COLUMNS): Suggestion[] => {
+export function suggest(engine: Engine, text: string, columns: readonly CommandColumn[], limit = SUGGESTED_COLUMNS): Suggestion[] {
     const typed = text.trim();
 
     if (typed === '') {
@@ -324,7 +347,9 @@ export const suggest = (engine: Engine, text: string, columns: readonly CommandC
     suggestions.push({ kind: 'sql', chip: rawFilter(typed) });
 
     return suggestions;
-};
+}
 
 /* What the input holds after "Filter on <column>" is picked, ready for an operator and a value. */
-export const filterStartText = (column: CommandColumn): string => `${identifierText(column.name)} `;
+export function filterStartText(column: CommandColumn): string {
+    return `${identifierText(column.name)} `;
+}

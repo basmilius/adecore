@@ -9,7 +9,7 @@ export const UPDATE_INTERVAL_MS = 60 * 60 * 1000;
  * header, the session cookie among them. Only the first line travels. The words are the page's, in
  * the person's language, so the shell sends a code beside that line and no sentence of its own.
  */
-export const describeUpdateError = (message: string): { code: UpdateErrorCode; detail: string | null } => {
+export function describeUpdateError(message: string): { code: UpdateErrorCode; detail: string | null } {
     const first = message.split('\n')[0]?.trim();
 
     if (!first) {
@@ -20,7 +20,7 @@ export const describeUpdateError = (message: string): { code: UpdateErrorCode; d
         code: first.startsWith('404') ? 'no-feed' : 'failed',
         detail: first.length > 200 ? `${first.slice(0, 200)}…` : first
     };
-};
+}
 
 export interface UpdaterOptions {
     currentVersion: string;
@@ -47,7 +47,7 @@ export interface UpdaterOptions {
  * The updater as a state machine the page watches, not a dialog that interrupts. In a checkout the
  * state stays `unsupported`, so nothing in the page offers to update.
  */
-export const createUpdater = (options: UpdaterOptions) => {
+export function createUpdater(options: UpdaterOptions) {
     const log = options.log ?? ((message, error) => console.error(message, error));
     const every = options.setInterval ?? ((run, ms) => setInterval(run, ms));
     let state: UpdateState = { status: 'unsupported', currentVersion: options.currentVersion };
@@ -247,6 +247,6 @@ export const createUpdater = (options: UpdaterOptions) => {
             }
         }
     };
-};
+}
 
 export type Updater = ReturnType<typeof createUpdater>;

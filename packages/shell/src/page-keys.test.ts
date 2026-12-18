@@ -3,11 +3,11 @@ import { createPageKeys, PAGE_KEY_MS } from './page-keys.ts';
 
 const COMMAND_T = { type: 'keyDown', meta: true, control: false };
 
-const at = (start: number) => {
+function at(start: number) {
     let time = start;
 
     return { now: () => time, pass: (ms: number) => (time += ms) };
-};
+}
 
 describe('whether the page had the key that fired a menu item', () => {
     test('yes right after it had a key with Cmd', () => {

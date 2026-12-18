@@ -3,7 +3,9 @@ import { menuGroupsOf } from './context-menu-rows.ts';
 import en from './locales/en.ts';
 import nl from './locales/nl.ts';
 
-const ids = (rows: readonly { id: string }[]): string[] => rows.map((row) => row.id);
+function ids(rows: readonly { id: string }[]): string[] {
+    return rows.map((row) => row.id);
+}
 
 describe('the rows of the editor context menu', () => {
     test('put every way to jump in the Go to group, declaration among them', () => {

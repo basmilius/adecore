@@ -2,7 +2,10 @@ import './test-setup.ts';
 import { describe, expect, test } from 'bun:test';
 import { NavigationHistory, type Place } from './navigation-history.ts';
 
-const place = (uri: string, line: number, character = 0): Place => ({ uri, position: { line, character } });
+function place(uri: string, line: number, character = 0): Place {
+    return { uri, position: { line, character } };
+}
+
 const a = 'file:///work/a.ts';
 const b = 'file:///work/b.ts';
 

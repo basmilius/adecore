@@ -51,6 +51,20 @@ export async function existing(path: string): Promise<Existing> {
     }
 }
 
+/* Links `name` of `shared` into `own` when nothing is there yet. What is in the way is reported and left alone. */
+export async function linkEntry(shared: string, own: string, name: string, report: Pick<ShadowHomeReport, 'linked' | 'unshared'>): Promise<void> {
+    const target = join(shared, name);
+    const link = join(own, name);
+    const found = await existing(link);
+
+    if (found.kind === 'missing') {
+        await symlink(target, link);
+        report.linked.push(name);
+    } else if (found.kind === 'real' || resolve(own, found.target) !== target) {
+        report.unshared.push(name);
+    }
+}
+
 /*
  * Links every shared entry of `home` into `shadow` that is not there yet. Never overwrites and never
  * removes anything, so it runs again whenever it likes and picks up what Codex added to `home` since.
@@ -79,16 +93,7 @@ export async function prepareShadowHome(home: string, shadow: string): Promise<S
     const names = (await readdir(shared)).filter((name) => !PRIVATE_ENTRIES.has(name) && !LOCAL_ENTRIES.has(name) && !isJournal(name));
 
     for (const name of names.sort()) {
-        const target = join(shared, name);
-        const link = join(own, name);
-        const found = await existing(link);
-
-        if (found.kind === 'missing') {
-            await symlink(target, link);
-            report.linked.push(name);
-        } else if (found.kind === 'real' || resolve(own, found.target) !== target) {
-            report.unshared.push(name);
-        }
+        await linkEntry(shared, own, name, report);
     }
 
     return report;

@@ -2,7 +2,9 @@ import { describe, expect, test } from 'bun:test';
 import { MIDDLE_ELLIPSIS, fitMiddle } from './middle-truncate.ts';
 
 // One unit per code point, the way a monospaced face measures.
-const measure = (text: string): number => Array.from(text).length;
+function measure(text: string): number {
+    return Array.from(text).length;
+}
 
 describe('fitMiddle', () => {
     test('a text that fits is not cut', () => {

@@ -166,5 +166,7 @@ export class DatabaseRequestError extends Error {
     }
 }
 
-/* Whether a request failed because it was cancelled, which is no failure to show. */
-export const isCancelled = (error: unknown): boolean => error instanceof DatabaseRequestError && error.code === 'cancelled';
+/* Whether a request failed because it was canceled, which is no failure to show. */
+export function isCancelled(error: unknown): boolean {
+    return error instanceof DatabaseRequestError && error.code === 'cancelled';
+}

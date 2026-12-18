@@ -3,7 +3,7 @@ import type { AppUpdater } from 'electron-updater';
 import type { UpdateState } from './bridge/update.ts';
 import { createUpdater, describeUpdateError, UPDATE_INTERVAL_MS } from './updater.ts';
 
-const fakeUpdater = () => {
+function fakeUpdater() {
     const listeners = new Map<string, (...args: never[]) => void>();
     const calls: string[] = [];
     let cancels = 0;
@@ -42,9 +42,9 @@ const fakeUpdater = () => {
     const emit = (event: string, ...args: unknown[]): void => (listeners.get(event) as (...args: unknown[]) => void)(...args);
 
     return { updater: fake as unknown as AppUpdater, fake, emit, calls };
-};
+}
 
-const setup = (packaged = true) => {
+function setup(packaged = true) {
     const fake = fakeUpdater();
     const published: UpdateState[] = [];
     const intervals: { run: () => void; ms: number }[] = [];
@@ -62,7 +62,7 @@ const setup = (packaged = true) => {
     });
 
     return { ...fake, updater, published, intervals, logged, beforeChecks: () => beforeChecks };
-};
+}
 
 describe('createUpdater', () => {
     test('a checkout stays unsupported and never loads the updater', () => {

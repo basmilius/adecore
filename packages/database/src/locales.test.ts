@@ -2,18 +2,19 @@ import { describe, expect, test } from 'bun:test';
 import en from './locales/en.ts';
 import nl from './locales/nl.ts';
 
-const leavesOf = (value: unknown, prefix = ''): [string, unknown][] => {
+function leavesOf(value: unknown, prefix = ''): [string, unknown][] {
     if (typeof value !== 'object' || value === null || Array.isArray(value)) {
         return [[prefix, value]];
     }
 
     return Object.entries(value).flatMap(([key, child]) => leavesOf(child, prefix === '' ? key : `${prefix}.${key}`));
-};
+}
 
-const keysOf = (value: unknown): string[] =>
-    leavesOf(value)
+function keysOf(value: unknown): string[] {
+    return leavesOf(value)
         .map(([key]) => key)
         .sort();
+}
 
 describe('the words of the database namespace', () => {
     test('Dutch has every key English has, and no other', () => {

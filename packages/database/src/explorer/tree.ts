@@ -32,39 +32,59 @@ export interface LoadTarget {
 
 const SEPARATOR = '\u0000';
 
-export const connectionKey = (connectionId: string): string => `c:${connectionId}`;
+export function connectionKey(connectionId: string): string {
+    return `c:${connectionId}`;
+}
 
-export const schemaKey = (connectionId: string, schema: string): string => `s:${connectionId}${SEPARATOR}${schema}`;
+export function schemaKey(connectionId: string, schema: string): string {
+    return `s:${connectionId}${SEPARATOR}${schema}`;
+}
 
-export const folderKey = (connectionId: string, schema: string, group: TableKind): string => `f:${connectionId}${SEPARATOR}${schema}${SEPARATOR}${group}`;
+export function folderKey(connectionId: string, schema: string, group: TableKind): string {
+    return `f:${connectionId}${SEPARATOR}${schema}${SEPARATOR}${group}`;
+}
 
-export const tableKey = (ref: TableRef): string => `t:${ref.connectionId}${SEPARATOR}${ref.schema}${SEPARATOR}${ref.table}`;
+export function tableKey(ref: TableRef): string {
+    return `t:${ref.connectionId}${SEPARATOR}${ref.schema}${SEPARATOR}${ref.table}`;
+}
 
 const PARTS = ['columns', 'keys', 'foreignKeys', 'indexes', 'checks', 'triggers'] as const;
 
 export type TablePart = (typeof PARTS)[number];
 
-export const partKey = (ref: TableRef, part: TablePart): string => `p:${ref.connectionId}${SEPARATOR}${ref.schema}${SEPARATOR}${ref.table}${SEPARATOR}${part}`;
+export function partKey(ref: TableRef, part: TablePart): string {
+    return `p:${ref.connectionId}${SEPARATOR}${ref.schema}${SEPARATOR}${ref.table}${SEPARATOR}${part}`;
+}
 
 /* A folder of a schema, and the columns of a table, are open until the person closes them; everything else is closed until they open it. */
-export const startsOpen = (key: string): boolean => key.startsWith('f:') || (key.startsWith('p:') && key.endsWith(`${SEPARATOR}columns`));
+export function startsOpen(key: string): boolean {
+    return key.startsWith('f:') || (key.startsWith('p:') && key.endsWith(`${SEPARATOR}columns`));
+}
 
-export const connectionOfKey = (key: string): string => {
+export function connectionOfKey(key: string): string {
     const rest = key.slice(2);
     const end = rest.indexOf(SEPARATOR);
 
     return end === -1 ? rest : rest.slice(0, end);
-};
+}
 
-export const columnKey = (ref: TableRef, column: string): string => `${tableKey(ref)}${SEPARATOR}${column}`;
+export function columnKey(ref: TableRef, column: string): string {
+    return `${tableKey(ref)}${SEPARATOR}${column}`;
+}
 
-export const appFolderKey = (connectionId: string, folder: string): string => `x:${connectionId}${SEPARATOR}${folder}`;
+export function appFolderKey(connectionId: string, folder: string): string {
+    return `x:${connectionId}${SEPARATOR}${folder}`;
+}
 
-const appItemKey = (connectionId: string, folder: string, item: string): string => `${appFolderKey(connectionId, folder)}${SEPARATOR}${item}`;
+function appItemKey(connectionId: string, folder: string, item: string): string {
+    return `${appFolderKey(connectionId, folder)}${SEPARATOR}${item}`;
+}
 
-const entryKey = (ref: TableRef, part: TablePart, index: number): string => `${partKey(ref, part)}${SEPARATOR}${index}`;
+function entryKey(ref: TableRef, part: TablePart, index: number): string {
+    return `${partKey(ref, part)}${SEPARATOR}${index}`;
+}
 
-export const loadKey = (target: LoadTarget): string => {
+export function loadKey(target: LoadTarget): string {
     if (target.schema === undefined) {
         return connectionKey(target.connectionId);
     }
@@ -72,7 +92,7 @@ export const loadKey = (target: LoadTarget): string => {
     return target.table === undefined
         ? schemaKey(target.connectionId, target.schema)
         : tableKey({ connectionId: target.connectionId, schema: target.schema, table: target.table });
-};
+}
 
 export const GROUPS: readonly TableKind[] = ['table', 'view'];
 
@@ -200,23 +220,30 @@ export type TreeRow =
 
 export type ExpandableRow = ConnectionRow | SchemaRow | FolderRow | TableRow | PartRow | AppFolderRow;
 
-export const isExpandable = (row: TreeRow): row is ExpandableRow =>
-    row.kind === 'connection' || row.kind === 'schema' || row.kind === 'folder' || row.kind === 'table' || row.kind === 'part' || row.kind === 'appFolder';
+export function isExpandable(row: TreeRow): row is ExpandableRow {
+    return (
+        row.kind === 'connection' || row.kind === 'schema' || row.kind === 'folder' || row.kind === 'table' || row.kind === 'part' || row.kind === 'appFolder'
+    );
+}
 
-export const tableOf = (row: TreeRow): TableRef | null => (row.kind === 'table' || row.kind === 'column' || row.kind === 'entry' ? row.ref : null);
+export function tableOf(row: TreeRow): TableRef | null {
+    return row.kind === 'table' || row.kind === 'column' || row.kind === 'entry' ? row.ref : null;
+}
 
 /* The table activating a row opens: its own, or for a foreign key the table it references. */
-export const openedTableOf = (row: TreeRow): TableRef | null =>
-    row.kind === 'entry' && row.entry.type === 'foreignKey'
+export function openedTableOf(row: TreeRow): TableRef | null {
+    return row.kind === 'entry' && row.entry.type === 'foreignKey'
         ? { connectionId: row.ref.connectionId, schema: row.entry.foreignKey.referencedSchema, table: row.entry.foreignKey.referencedTable }
         : tableOf(row);
+}
 
 /* Whether a list of tables holds `name` as a table or a view; `undefined` while the list has not loaded or lacks it. */
-export const tableKindIn = (tables: Load<readonly TableInfo[]>, name: string): TableKind | undefined =>
-    tables.status === 'ready' ? tables.value.find((table) => table.name === name)?.kind : undefined;
+export function tableKindIn(tables: Load<readonly TableInfo[]>, name: string): TableKind | undefined {
+    return tables.status === 'ready' ? tables.value.find((table) => table.name === name)?.kind : undefined;
+}
 
 /* What picking a row selects: its connection, its schema, or its table (a column stands for its table). Status rows select nothing. */
-export const selectionOf = (row: TreeRow): ExplorerSelection | null => {
+export function selectionOf(row: TreeRow): ExplorerSelection | null {
     switch (row.kind) {
         case 'connection':
             return { connectionId: row.connection.id };
@@ -231,24 +258,33 @@ export const selectionOf = (row: TreeRow): ExplorerSelection | null => {
         default:
             return null;
     }
-};
+}
 
 /* The key of the row a selection points at: its table, else its schema, else its connection. */
-export const selectionKey = (selection: ExplorerSelection): string => loadKey(selection);
+export function selectionKey(selection: ExplorerSelection): string {
+    return loadKey(selection);
+}
 
-export const hasMenu = (row: TreeRow): boolean =>
-    row.kind === 'connection' ||
-    row.kind === 'schema' ||
-    row.kind === 'folder' ||
-    row.kind === 'table' ||
-    row.kind === 'column' ||
-    (row.kind === 'appItem' && row.item.menu !== undefined);
+export function hasMenu(row: TreeRow): boolean {
+    return (
+        row.kind === 'connection' ||
+        row.kind === 'schema' ||
+        row.kind === 'folder' ||
+        row.kind === 'table' ||
+        row.kind === 'column' ||
+        (row.kind === 'appItem' && row.item.menu !== undefined)
+    );
+}
 
 /* Only the rows a selection can point at are drawn selected; a folder or a column leaves that to the row above it. */
-export const isSelectable = (row: TreeRow): boolean => row.kind === 'connection' || row.kind === 'schema' || row.kind === 'table';
+export function isSelectable(row: TreeRow): boolean {
+    return row.kind === 'connection' || row.kind === 'schema' || row.kind === 'table';
+}
 
 /* The statement behind New console here on a table: every row, as the engine quotes it. */
-export const selectAllSql = (engine: Engine, ref: TableRef): string => `SELECT * FROM ${qualifiedName({ engine, schema: ref.schema, table: ref.table })}`;
+export function selectAllSql(engine: Engine, ref: TableRef): string {
+    return `SELECT * FROM ${qualifiedName({ engine, schema: ref.schema, table: ref.table })}`;
+}
 
 export interface TreeInput {
     readonly connections: readonly Connection[];
@@ -264,11 +300,14 @@ export interface TreeInput {
     folders?(connectionId: string): readonly ExplorerFolder[];
 }
 
-const visibleSchemas = (schemas: readonly SchemaInfo[], showSystemSchemas: boolean): readonly SchemaInfo[] =>
-    showSystemSchemas ? schemas : schemas.filter((schema) => !schema.system);
+function visibleSchemas(schemas: readonly SchemaInfo[], showSystemSchemas: boolean): readonly SchemaInfo[] {
+    return showSystemSchemas ? schemas : schemas.filter((schema) => !schema.system);
+}
 
 /* One schema is no level worth a row, so its folders hang straight under the connection. */
-const soleSchema = (visible: readonly SchemaInfo[]): string | null => (visible.length === 1 ? visible[0]!.name : null);
+function soleSchema(visible: readonly SchemaInfo[]): string | null {
+    return visible.length === 1 ? visible[0]!.name : null;
+}
 
 interface Place {
     readonly posInSet: number;
@@ -281,21 +320,28 @@ interface Draft {
     readonly below: readonly TreeRow[];
 }
 
-const settle = (drafts: readonly Draft[]): TreeRow[] => drafts.flatMap((draft, i) => [draft.make({ posInSet: i + 1, setSize: drafts.length }), ...draft.below]);
+function settle(drafts: readonly Draft[]): TreeRow[] {
+    return drafts.flatMap((draft, i) => [draft.make({ posInSet: i + 1, setSize: drafts.length }), ...draft.below]);
+}
 
 type StatusRow = { kind: 'loading' } | { kind: 'empty'; of: EmptyRow['of'] } | { kind: 'error'; message: string; retry: LoadTarget };
 
-const statusDraft = (row: StatusRow, level: number, parent: string, focusable: boolean): Draft => ({
-    make: (place) => ({ ...row, key: `${row.kind}:${parent}`, level, parent, focusable, ...place }),
-    below: []
-});
+function statusDraft(row: StatusRow, level: number, parent: string, focusable: boolean): Draft {
+    return {
+        make: (place) => ({ ...row, key: `${row.kind}:${parent}`, level, parent, focusable, ...place }),
+        below: []
+    };
+}
 
-const pendingDraft = (load: Exclude<Load<unknown>, { status: 'ready' }>, retry: LoadTarget, level: number, parent: string): Draft =>
-    statusDraft(load.status === 'error' ? { kind: 'error', message: load.message, retry } : { kind: 'loading' }, level, parent, load.status === 'error');
+function pendingDraft(load: Exclude<Load<unknown>, { status: 'ready' }>, retry: LoadTarget, level: number, parent: string): Draft {
+    return statusDraft(load.status === 'error' ? { kind: 'error', message: load.message, retry } : { kind: 'loading' }, level, parent, load.status === 'error');
+}
 
-const matches = (name: string, query: string): boolean => name.toLowerCase().includes(query);
+function matches(name: string, query: string): boolean {
+    return name.toLowerCase().includes(query);
+}
 
-const tableEntries = (structure: TableStructure): Readonly<Record<Exclude<TablePart, 'columns'>, readonly TableEntry[]>> => {
+function tableEntries(structure: TableStructure): Readonly<Record<Exclude<TablePart, 'columns'>, readonly TableEntry[]>> {
     const primaryIndex = structure.indexes.find((index) => index.primary);
 
     const primary: TableEntry[] =
@@ -312,13 +358,13 @@ const tableEntries = (structure: TableStructure): Readonly<Record<Exclude<TableP
         checks: (structure.checks ?? []).map((check) => ({ type: 'check', check })),
         triggers: (structure.triggers ?? []).map((trigger) => ({ type: 'trigger', trigger }))
     };
-};
+}
 
 /*
  * The rows a tree shows, top to bottom. With a filter only the loaded tables that match stay, under
  * their folder, schema and connection, which then count as open whatever the person left them at.
  */
-export const flattenTree = (input: TreeInput): TreeRow[] => {
+export function flattenTree(input: TreeInput): TreeRow[] {
     const query = input.filter.trim().toLowerCase();
     const filtering = query !== '';
 
@@ -563,9 +609,9 @@ export const flattenTree = (input: TreeInput): TreeRow[] => {
     };
 
     return settle(input.connections.flatMap((connection) => connectionDraft(connection) ?? []));
-};
+}
 
-export const neededLoads = (input: Omit<TreeInput, 'filter'>): LoadTarget[] => {
+export function neededLoads(input: Omit<TreeInput, 'filter'>): LoadTarget[] {
     const needed: LoadTarget[] = [];
 
     for (const connection of input.connections) {
@@ -614,7 +660,7 @@ export const neededLoads = (input: Omit<TreeInput, 'filter'>): LoadTarget[] => {
     }
 
     return needed;
-};
+}
 
 type TreeAction =
     | { readonly type: 'focus'; readonly key: string }
@@ -623,7 +669,7 @@ type TreeAction =
     /* Enter or Space: opens a table (or the table of a column), toggles a node, retries a failed load. */
     | { readonly type: 'activate'; readonly key: string };
 
-export const navigate = (rows: readonly TreeRow[], activeKey: string | null, pressed: string): TreeAction | null => {
+export function navigate(rows: readonly TreeRow[], activeKey: string | null, pressed: string): TreeAction | null {
     const stops = rows.filter((row) => row.focusable);
 
     if (stops.length === 0) {
@@ -672,10 +718,10 @@ export const navigate = (rows: readonly TreeRow[], activeKey: string | null, pre
         default:
             return null;
     }
-};
+}
 
 /* The row that takes the tab stop: the one with the focus, else the selected table, else the first. */
-export const tabStop = (rows: readonly TreeRow[], activeKey: string | null, selectedKey: string | null): string | null => {
+export function tabStop(rows: readonly TreeRow[], activeKey: string | null, selectedKey: string | null): string | null {
     for (const key of [activeKey, selectedKey]) {
         if (key !== null && rows.some((row) => row.key === key && row.focusable)) {
             return key;
@@ -683,4 +729,4 @@ export const tabStop = (rows: readonly TreeRow[], activeKey: string | null, sele
     }
 
     return rows.find((row) => row.focusable)?.key ?? null;
-};
+}

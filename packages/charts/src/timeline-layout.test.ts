@@ -9,7 +9,9 @@ const SPANS: TimelineSpan[] = [
     { id: 'lost', parent: 'gone', label: 'orphan', start: 1400, duration: 10 }
 ];
 
-const ids = (rows: readonly { span: TimelineSpan }[]): string[] => rows.map((row) => row.span.id);
+function ids(rows: readonly { span: TimelineSpan }[]): string[] {
+    return rows.map((row) => row.span.id);
+}
 
 describe('timelineTree', () => {
     test('puts every span after its parent, siblings by start, and a span without a known parent at the top', () => {

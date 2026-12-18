@@ -6,6 +6,8 @@ describe('attachment images', () => {
         ['shot', 'IMAGE/PNG; charset=binary', 'image/png'],
         ['shot.JPG', 'application/octet-stream', 'image/jpeg'],
         ['shot.webp', '', 'image/webp'],
+        ['photo', 'image/jpg', 'image/jpeg'],
+        ['photo.jpg', 'IMAGE/JPG; charset=binary', 'image/jpeg'],
         ['shot.gif', 'image/gif', 'image/gif'],
         ['drawing.svg', 'image/svg+xml', null],
         ['photo.heic', 'image/heic', null],

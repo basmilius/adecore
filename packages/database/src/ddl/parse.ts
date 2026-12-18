@@ -56,7 +56,7 @@ export interface Definition {
     readonly tail: string;
 }
 
-export const definitionOf = (ddl: string | null): Definition | null => {
+export function definitionOf(ddl: string | null): Definition | null {
     if (ddl === null) {
         return null;
     }
@@ -91,9 +91,9 @@ export const definitionOf = (ddl: string | null): Definition | null => {
         items: bounds.slice(1).map((end, at) => ddl.slice(bounds[at]! + 1, end).trim()),
         tail: ddl.slice(close + 1)
     };
-};
+}
 
-const leadingName = (item: string): string | null => {
+function leadingName(item: string): string | null {
     const mark = item[0];
 
     if (mark === '`' || mark === '"') {
@@ -109,12 +109,12 @@ const leadingName = (item: string): string | null => {
     }
 
     return /^[^\s(]+/.exec(item)?.[0] ?? null;
-};
+}
 
 const AS_OPEN = /\b(?:GENERATED\s+ALWAYS\s+)?AS\s*\(/i;
 const AS_SUFFIX = /^\s*(?:VIRTUAL|STORED|PERSISTENT)\b/i;
 
-const generatedClauseOf = (item: string): string | null => {
+function generatedClauseOf(item: string): string | null {
     // A default or a comment may hold the words, so the strings are blanked before the search.
     const masked = item.replace(/'(?:[^']|'')*'/g, (text) => ' '.repeat(text.length));
     const start = AS_OPEN.exec(masked);
@@ -141,9 +141,9 @@ const generatedClauseOf = (item: string): string | null => {
     const suffix = AS_SUFFIX.exec(masked.slice(end));
 
     return item.slice(start.index, end + (suffix?.[0].length ?? 0)).trim();
-};
+}
 
-export const generatedClausesOf = (ddl: string | null): ReadonlyMap<string, string> => {
+export function generatedClausesOf(ddl: string | null): ReadonlyMap<string, string> {
     const clauses = new Map<string, string>();
 
     for (const item of definitionOf(ddl)?.items ?? []) {
@@ -156,7 +156,7 @@ export const generatedClausesOf = (ddl: string | null): ReadonlyMap<string, stri
     }
 
     return clauses;
-};
+}
 
 /* What the options of a table say, in the terms of both engines; the ones an engine has no word for stay empty. */
 export interface TableOptions {
@@ -170,7 +170,7 @@ export interface TableOptions {
 
 export const NO_OPTIONS: TableOptions = { engine: '', charset: '', collation: '', comment: '', withoutRowid: false, strict: false };
 
-export const optionsOf = (structure: Pick<TableStructure, 'ddl'>): TableOptions => {
+export function optionsOf(structure: Pick<TableStructure, 'ddl'>): TableOptions {
     const tail = definitionOf(structure.ddl)?.tail ?? '';
 
     const word = (pattern: RegExp): string => pattern.exec(tail)?.[1] ?? '';
@@ -185,4 +185,4 @@ export const optionsOf = (structure: Pick<TableStructure, 'ddl'>): TableOptions 
         withoutRowid: /\bWITHOUT\s+ROWID\b/i.test(tail),
         strict: /\bSTRICT\b/i.test(tail)
     };
-};
+}

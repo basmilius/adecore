@@ -1,24 +1,28 @@
 import type { Connection, DatabaseClient, DatabaseSession } from '../client/types.ts';
 
-const refuse = <T>(): Promise<T> => Promise.reject(new Error('stub'));
+function refuse<T>(): Promise<T> {
+    return Promise.reject(new Error('stub'));
+}
 
 /* A client for a render test that never reaches the server; whatever a test needs it overrides. Internal, not exported from the testing entry. */
-export const stubClient = (overrides: Partial<DatabaseClient> = {}): DatabaseClient => ({
-    test: refuse,
-    discover: refuse,
-    sample: refuse,
-    notifySchemaChange: () => {},
-    onSchemaChange: () => () => {},
-    session: () => {
-        throw new Error('stub');
-    },
-    disconnect: () => Promise.resolve(),
-    dispose: () => Promise.resolve(),
-    ...overrides
-});
+export function stubClient(overrides: Partial<DatabaseClient> = {}): DatabaseClient {
+    return {
+        test: refuse,
+        discover: refuse,
+        sample: refuse,
+        notifySchemaChange: () => {},
+        onSchemaChange: () => () => {},
+        session: () => {
+            throw new Error('stub');
+        },
+        disconnect: () => Promise.resolve(),
+        dispose: () => Promise.resolve(),
+        ...overrides
+    };
+}
 
 /* A session whose requests never settle, which is what a view shows while it loads. */
-export const stubSession = (connection: Connection, overrides: Partial<DatabaseSession> = {}): DatabaseSession => {
+export function stubSession(connection: Connection, overrides: Partial<DatabaseSession> = {}): DatabaseSession {
     const pending = <T>(): Promise<T> => new Promise<T>(() => {});
 
     return {
@@ -39,4 +43,4 @@ export const stubSession = (connection: Connection, overrides: Partial<DatabaseS
         close: () => Promise.resolve(),
         ...overrides
     };
-};
+}

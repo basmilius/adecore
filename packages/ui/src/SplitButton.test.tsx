@@ -3,7 +3,9 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import * as Menu from './menu/index.parts.ts';
 import { SplitButton } from './SplitButton.tsx';
 
-const classesOf = (markup: string): string[][] => [...markup.matchAll(/<button[^>]*class="([^"]+)"/g)].map((match) => match[1]!.split(' '));
+function classesOf(markup: string): string[][] {
+    return [...markup.matchAll(/<button[^>]*class="([^"]+)"/g)].map((match) => match[1]!.split(' '));
+}
 
 describe('a split button', () => {
     test('draws one shape around both halves, with a short line between them', () => {

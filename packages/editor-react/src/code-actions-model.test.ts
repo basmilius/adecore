@@ -2,7 +2,10 @@ import './test-setup.ts';
 import { describe, expect, test } from 'bun:test';
 import { REFACTOR_GROUPS, actionsOf, diagnosticsAt, fixableOnLine, groupOf, mergeEntries, previewOf } from './code-actions-model.ts';
 
-const range = (line: number, start: number, end: number) => ({ start: { line, character: start }, end: { line, character: end } });
+function range(line: number, start: number, end: number) {
+    return { start: { line, character: start }, end: { line, character: end } };
+}
+
 const uri = 'file:///work/a.ts';
 
 describe('code action groups', () => {

@@ -14,7 +14,7 @@ interface SearchJob {
     readonly run: (client: EditorSearchClient, isCurrent: () => boolean) => Promise<unknown>;
     readonly resolve: (value: unknown) => void;
     readonly reject: (error: unknown) => void;
-    cancelled: boolean;
+    canceled: boolean;
 }
 
 export function scheduleFind(callback: () => void, delay: number): () => void {
@@ -58,7 +58,7 @@ export class FindSearchQueue {
         return new Promise((resolve, reject) => {
             this.pending = this.pending.filter((job) => {
                 if (job.kind !== 'command' && (job.kind === kind || (kind !== 'preview' && job.kind === 'preview'))) {
-                    job.cancelled = true;
+                    job.canceled = true;
                     job.reject(superseded());
 
                     return false;
@@ -67,7 +67,7 @@ export class FindSearchQueue {
                 return true;
             });
 
-            this.pending.push({ kind, valid, run, resolve: (value) => resolve(value as Result), reject, cancelled: false });
+            this.pending.push({ kind, valid, run, resolve: (value) => resolve(value as Result), reject, canceled: false });
             this.pending.sort((left, right) => priority(left.kind) - priority(right.kind));
 
             if (this.active === undefined) {
@@ -82,7 +82,7 @@ export class FindSearchQueue {
                         this.cancelTimer = undefined;
 
                         if (this.pending.length > 0 && this.active !== undefined && (this.active.kind !== 'command' || this.active.valid?.() === false)) {
-                            this.active.cancelled = true;
+                            this.active.canceled = true;
                             this.active.reject(superseded());
                             this.client?.cancel();
                         }
@@ -112,7 +112,7 @@ export class FindSearchQueue {
         this.started = this.now();
         const epoch = this.epoch;
 
-        const alive = (): boolean => !this.disposed && epoch === this.epoch && !job.cancelled;
+        const alive = (): boolean => !this.disposed && epoch === this.epoch && !job.canceled;
 
         const isCurrent = (): boolean => alive() && job.valid?.() !== false;
 
@@ -162,7 +162,7 @@ export class FindSearchQueue {
         this.active?.reject(superseded());
 
         for (const job of this.pending) {
-            job.cancelled = true;
+            job.canceled = true;
             job.reject(superseded());
         }
 

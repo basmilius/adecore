@@ -5,7 +5,7 @@ import { CASCADE, createWindows, type QuitRequest, type WindowOrigin } from './w
 
 const DISPLAY = { workArea: { x: 0, y: 25, width: 2560, height: 1415 } };
 
-const memory = (text: string | null = null) => {
+function memory(text: string | null = null) {
     let current = text;
 
     const storage: WindowStateStorage = {
@@ -16,11 +16,11 @@ const memory = (text: string | null = null) => {
     };
 
     return { storage, keys: () => (JSON.parse(current!) as { windows: (string | null)[] }).windows };
-};
+}
 
 type Listener = (...args: unknown[]) => void;
 
-const emitter = () => {
+function emitter() {
     const listeners = new Map<string, Listener[]>();
 
     const on = (event: string, listener: Listener) => {
@@ -34,10 +34,10 @@ const emitter = () => {
     };
 
     return { on, once: on, emit };
-};
+}
 
 /* An Electron event a listener can prevent, as `before-quit` and a window's `close` hand out. */
-const preventable = () => {
+function preventable() {
     const event = {
         defaultPrevented: false,
         preventDefault: () => {
@@ -46,11 +46,11 @@ const preventable = () => {
     };
 
     return event;
-};
+}
 
 let nextId = 1;
 
-const fakeWindow = (bounds: Rectangle) => {
+function fakeWindow(bounds: Rectangle) {
     const events = emitter();
     const contentsEvents = emitter();
     const sent: unknown[][] = [];
@@ -103,11 +103,11 @@ const fakeWindow = (bounds: Rectangle) => {
     };
 
     return { window: window as unknown as BrowserWindow, contents: contents as unknown as WebContents, events, contentsEvents, sent, calls, state, close };
-};
+}
 
 type Fake = ReturnType<typeof fakeWindow>;
 
-const setup = (sessionText: string | null = null, stateText: string | null = null, platform: NodeJS.Platform = 'darwin') => {
+function setup(sessionText: string | null = null, stateText: string | null = null, platform: NodeJS.Platform = 'darwin') {
     const session = memory(sessionText);
 
     const state = createWindowState({
@@ -137,12 +137,12 @@ const setup = (sessionText: string | null = null, stateText: string | null = nul
     });
 
     return { windows, created, session, fronts };
-};
+}
 
 type AttachedApp = Parameters<ReturnType<typeof createWindows>['attach']>[0];
 
 /* Listeners in the order they were added, as Electron calls them; `quit` only counts, a test emits what follows. */
-const fakeApp = () => {
+function fakeApp() {
     const events = emitter();
     let quits = 0;
     const app = { on: events.on, quit: () => void quits++ } as unknown as AttachedApp;
@@ -155,9 +155,9 @@ const fakeApp = () => {
     };
 
     return { app, events, beforeQuit, quits: () => quits };
-};
+}
 
-const manualTimer = () => {
+function manualTimer() {
     const pending: (() => void)[] = [];
 
     return {
@@ -168,9 +168,9 @@ const manualTimer = () => {
             }
         }
     };
-};
+}
 
-const setupAttached = (platform: NodeJS.Platform = 'darwin') => {
+function setupAttached(platform: NodeJS.Platform = 'darwin') {
     const timer = manualTimer();
     const session = memory();
 
@@ -197,11 +197,15 @@ const setupAttached = (platform: NodeJS.Platform = 'darwin') => {
     });
 
     return { windows, created, session, timer, ...fakeApp() };
-};
+}
 
-const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+function settle(): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, 0));
+}
 
-const sessionOf = (keys: (string | null)[]): string => JSON.stringify({ version: 1, windows: keys });
+function sessionOf(keys: (string | null)[]): string {
+    return JSON.stringify({ version: 1, windows: keys });
+}
 
 describe('createWindows', () => {
     test('a first start opens one window without a key', () => {

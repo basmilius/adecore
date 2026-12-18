@@ -233,14 +233,14 @@ export function ShellCommand({
             return;
         }
 
-        let cancelled = false;
+        let canceled = false;
 
         Promise.all([highlighter.loadTheme(theme, custom), ...[...languagesOf(command, code)].map((lang) => highlighter.loadLanguage(lang))])
-            .then(() => !cancelled && setLoads((count) => count + 1))
+            .then(() => !canceled && setLoads((count) => count + 1))
             .catch(() => undefined);
 
         return () => {
-            cancelled = true;
+            canceled = true;
         };
     }, [highlighter, command, code, theme, custom, runs, uncolored]);
 

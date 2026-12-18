@@ -24,7 +24,7 @@
     },
     "devDependencies": {
         "@types/bun": "^1.4.5",
-        "typescript": "^7.0.2"
+        "typescript": "^7.1.2"
     },
     "license": "FSL-1.1-MIT",
     "author": "Bas Milius",

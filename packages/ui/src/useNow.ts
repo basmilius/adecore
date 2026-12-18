@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 
 /* Starts at the time it was mounted, so a panel that comes back mid-session does not read zero for a second first. */
-export const useNow = (intervalMs: number, ticking = true): number => {
+export function useNow(intervalMs: number, ticking = true): number {
     const [now, setNow] = useState(Date.now);
 
     useEffect(() => {
@@ -15,10 +15,10 @@ export const useNow = (intervalMs: number, ticking = true): number => {
     }, [intervalMs, ticking]);
 
     return now;
-};
+}
 
 /* Written straight into the node: a thread that re-renders every second re-renders every row it draws with it. */
-export const useTickingText = (render: () => string, intervalMs = 1000): RefObject<HTMLSpanElement | null> => {
+export function useTickingText(render: () => string, intervalMs = 1000): RefObject<HTMLSpanElement | null> {
     const ref = useRef<HTMLSpanElement>(null);
     const latest = useRef(render);
 
@@ -41,4 +41,4 @@ export const useTickingText = (render: () => string, intervalMs = 1000): RefObje
     });
 
     return ref;
-};
+}

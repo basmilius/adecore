@@ -21,14 +21,15 @@ await i18n.init({ lng: 'en', fallbackLng: 'en', resources: {}, interpolation: { 
 
 const client = { session: () => ({}) } as unknown as DatabaseClient;
 
-const render = (node: ReactNode, storage?: DatabaseStorage): string =>
-    renderToStaticMarkup(
+function render(node: ReactNode, storage?: DatabaseStorage): string {
+    return renderToStaticMarkup(
         <UIProvider i18n={i18n}>
             <DatabaseProvider client={client} storage={storage}>
                 {node}
             </DatabaseProvider>
         </UIProvider>
     );
+}
 
 const connection: Connection = { id: 'one', name: 'Notes', config: { engine: 'sqlite', path: '/var/data/notes.sqlite' } };
 

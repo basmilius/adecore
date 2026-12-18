@@ -10,7 +10,7 @@ interface Loaded extends Expansion {
     readonly loaded: ReadonlySet<string>;
 }
 
-const restore = (storage: DatabaseStorage | undefined, connections: readonly Connection[], from: Loaded): Loaded => {
+function restore(storage: DatabaseStorage | undefined, connections: readonly Connection[], from: Loaded): Loaded {
     const expanded = new Set(from.expanded);
     const collapsed = new Set(from.collapsed);
     const loaded = new Set(from.loaded);
@@ -27,7 +27,7 @@ const restore = (storage: DatabaseStorage | undefined, connections: readonly Con
     }
 
     return { expanded, collapsed, loaded };
-};
+}
 
 interface StoredExpansion extends Expansion {
     setExpanded(update: Update): void;

@@ -34,20 +34,24 @@ interface Entry {
     released: boolean;
 }
 
-const failure = (id: string, code: DatabaseErrorCode, message: string): DatabaseResponse => ({ id, ok: false, error: { code, message } });
+function failure(id: string, code: DatabaseErrorCode, message: string): DatabaseResponse {
+    return { id, ok: false, error: { code, message } };
+}
 
-const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+function messageOf(error: unknown): string {
+    return error instanceof Error ? error.message : String(error);
+}
 
-const parseLine = (line: string): unknown => {
+function parseLine(line: string): unknown {
     try {
         return JSON.parse(line);
     } catch {
         return undefined;
     }
-};
+}
 
 /* Settles when every promise has, or after the grace period; a helper that hangs must not hold up an app that quits. */
-const settleWithin = async (promises: readonly Promise<unknown>[]): Promise<void> => {
+async function settleWithin(promises: readonly Promise<unknown>[]): Promise<void> {
     let timer: ReturnType<typeof setTimeout> | undefined;
 
     const grace = new Promise<void>((resolve) => {
@@ -59,9 +63,9 @@ const settleWithin = async (promises: readonly Promise<unknown>[]): Promise<void
     } finally {
         clearTimeout(timer);
     }
-};
+}
 
-const normalize = (id: string, message: Record<string, unknown>): DatabaseResponse => {
+function normalize(id: string, message: Record<string, unknown>): DatabaseResponse {
     if (message.ok === true) {
         return { id, ok: true, result: message.result ?? null } as DatabaseResponse;
     }
@@ -73,9 +77,9 @@ const normalize = (id: string, message: Record<string, unknown>): DatabaseRespon
     }
 
     return failure(id, 'internal', 'The helper sent a response that is not part of the protocol.');
-};
+}
 
-export const createDatabaseHost = (options: DatabaseHostOptions): DatabaseHost => {
+export function createDatabaseHost(options: DatabaseHostOptions): DatabaseHost {
     const readyTimeoutMs = options.readyTimeoutMs ?? DEFAULT_READY_TIMEOUT_MS;
     // Session id to the owner that opened it.
     const sessions = new Map<string, string>();
@@ -467,4 +471,4 @@ export const createDatabaseHost = (options: DatabaseHostOptions): DatabaseHost =
     };
 
     return { handle, release, dispose };
-};
+}

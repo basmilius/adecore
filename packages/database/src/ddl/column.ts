@@ -9,7 +9,7 @@ const KEYWORD = /^(?:NULL|TRUE|FALSE|CURRENT_DATE|CURRENT_TIME(?:\(\d*\))?|CURRE
  * The text after `DEFAULT`. A literal and the few keywords both engines take stand as written; any
  * other expression goes in parentheses, which SQLite and MySQL 8 need for one that is not constant.
  */
-export const defaultClause = (expression: string): string => {
+export function defaultClause(expression: string): string {
     const text = expression.trim();
 
     if (NUMERIC_TEXT.test(text) || STRING.test(text) || KEYWORD.test(text)) {
@@ -17,14 +17,14 @@ export const defaultClause = (expression: string): string => {
     }
 
     return text.startsWith('(') && text.endsWith(')') ? text : `(${text})`;
-};
+}
 
 interface ColumnSqlOptions {
     /* SQLite only: the column is the whole primary key, which an `AUTOINCREMENT` has to be declared on. */
     readonly inlinePrimaryKey?: boolean;
 }
 
-export const columnSpecSql = (dialect: Dialect, column: ColumnDraft, { inlinePrimaryKey = false }: ColumnSqlOptions = {}): string => {
+export function columnSpecSql(dialect: Dialect, column: ColumnDraft, { inlinePrimaryKey = false }: ColumnSqlOptions = {}): string {
     const mysql = dialect.engine === 'mysql';
     const parts: string[] = [];
 
@@ -65,18 +65,24 @@ export const columnSpecSql = (dialect: Dialect, column: ColumnDraft, { inlinePri
     }
 
     return parts.join(' ');
-};
+}
 
-export const columnSql = (dialect: Dialect, column: ColumnDraft, options?: ColumnSqlOptions): string =>
-    `${quote(dialect, column.name)} ${columnSpecSql(dialect, column, options)}`.trimEnd();
+export function columnSql(dialect: Dialect, column: ColumnDraft, options?: ColumnSqlOptions): string {
+    return `${quote(dialect, column.name)} ${columnSpecSql(dialect, column, options)}`.trimEnd();
+}
 
-const typeKey = (type: string): string => type.toLowerCase().replace(/\s+/g, ' ').trim();
+function typeKey(type: string): string {
+    return type.toLowerCase().replace(/\s+/g, ' ').trim();
+}
 
 /* Whether two columns are defined alike, whatever their names. SQLite keeps no comments, so they never differ there. */
-export const sameDefinition = (dialect: Dialect, left: ColumnDraft, right: ColumnDraft): boolean =>
-    typeKey(left.type) === typeKey(right.type) &&
-    left.nullable === right.nullable &&
-    (left.defaultValue ?? '').trim() === (right.defaultValue ?? '').trim() &&
-    left.autoIncrement === right.autoIncrement &&
-    (dialect.engine === 'sqlite' || left.comment === right.comment) &&
-    left.generatedClause === right.generatedClause;
+export function sameDefinition(dialect: Dialect, left: ColumnDraft, right: ColumnDraft): boolean {
+    return (
+        typeKey(left.type) === typeKey(right.type) &&
+        left.nullable === right.nullable &&
+        (left.defaultValue ?? '').trim() === (right.defaultValue ?? '').trim() &&
+        left.autoIncrement === right.autoIncrement &&
+        (dialect.engine === 'sqlite' || left.comment === right.comment) &&
+        left.generatedClause === right.generatedClause
+    );
+}

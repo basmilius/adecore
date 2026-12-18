@@ -45,9 +45,13 @@ export interface WorkspaceProps extends useRender.ComponentProps<'div'> {
 
 const SHEET_RADIUS = 12;
 
-const isPresent = (node: ReactNode): boolean => node !== undefined && node !== null && node !== false;
+function isPresent(node: ReactNode): boolean {
+    return node !== undefined && node !== null && node !== false;
+}
 
-const ignore = () => undefined;
+function ignore() {
+    return undefined;
+}
 
 /** The sidebar, the toolbar and the content on one raised sheet, with the side panel and the rails behind it. */
 export function Workspace({

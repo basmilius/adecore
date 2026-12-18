@@ -36,9 +36,13 @@ const base: ColorWheelPickerProps<Tone> = {
     labelOf: (id) => NAMES[id]
 };
 
-const render = (node: ReactNode): string => renderToStaticMarkup(<UIProvider i18n={i18n}>{node}</UIProvider>);
+function render(node: ReactNode): string {
+    return renderToStaticMarkup(<UIProvider i18n={i18n}>{node}</UIProvider>);
+}
 
-const classOf = (markup: string): string | undefined => /<button[^>]*class="([^"]+)"/.exec(markup)?.[1];
+function classOf(markup: string): string | undefined {
+    return /<button[^>]*class="([^"]+)"/.exec(markup)?.[1];
+}
 
 describe('a color wheel picker', () => {
     test('draws the trigger of an outlined select, with the swatch and the name of the color in use', () => {

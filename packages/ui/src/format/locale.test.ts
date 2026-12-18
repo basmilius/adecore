@@ -13,9 +13,9 @@ afterAll(() => {
     setFormatSource(previous);
 });
 
-const inLanguage = (language: string): void => {
+function inLanguage(language: string): void {
     source.set({ language });
-};
+}
 
 afterEach(() => {
     inLanguage('en');

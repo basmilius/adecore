@@ -11,14 +11,15 @@ const i18n = i18next.createInstance();
 
 await i18n.init({ lng: 'en', fallbackLng: 'en', resources: {}, interpolation: { escapeValue: false } });
 
-const render = (node: ReactNode): string =>
-    renderToStaticMarkup(
+function render(node: ReactNode): string {
+    return renderToStaticMarkup(
         <UIProvider i18n={i18n}>
             <DatabaseProvider client={{} as DatabaseClient}>{node}</DatabaseProvider>
         </UIProvider>
     );
+}
 
-const noop = () => {};
+function noop() {}
 
 const props: GridHeaderCellProps = {
     column: { name: 'quantity', type: 'INTEGER', kind: 'integer' },

@@ -9,7 +9,9 @@ beforeEach(() => setSystemTime(Date.now()));
 afterEach(() => setSystemTime());
 
 // A stopped clock, so a slow runner never ends a slice that a test expects to finish.
-const stopped = (): number => 0;
+function stopped(): number {
+    return 0;
+}
 
 const THEME = 'github-dark';
 /* The theme's plain text color; a token in it was not colored by a grammar. */

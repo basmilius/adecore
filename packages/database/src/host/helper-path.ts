@@ -16,7 +16,9 @@ export interface HelperPathOptions {
 }
 
 /* The file name of the helper binary, which an app that packages it beside its own binary has to use as well. */
-export const helperFileName = (platform: string = process.platform): string => (platform === 'win32' ? 'adecore-database.exe' : 'adecore-database');
+export function helperFileName(platform: string = process.platform): string {
+    return platform === 'win32' ? 'adecore-database.exe' : 'adecore-database';
+}
 
 /*
  * Finds the helper for this machine, or null when there is none. In order: the path in `ADECORE_DATABASE_HELPER`;
@@ -28,13 +30,13 @@ export const helperFileName = (platform: string = process.platform): string => (
  * `app.asar.unpacked`, so the app must unpack the packages (electron-builder: `asarUnpack` with
  * `node_modules/@adecore/database-*` followed by `/**`).
  */
-export const helperPath = ({
+export function helperPath({
     platform = process.platform,
     arch = process.arch,
     env = process.env,
     resolve = (specifier) => createRequire(import.meta.url).resolve(specifier),
     exists = existsSync
-}: HelperPathOptions = {}): string | null => {
+}: HelperPathOptions = {}): string | null {
     const override = env.ADECORE_DATABASE_HELPER;
 
     // Not checked for existence, so a wrong override fails loudly at spawn instead of quietly running another helper.
@@ -45,15 +47,15 @@ export const helperPath = ({
     const binary = helperFileName(platform);
 
     return packagedHelper(platform, arch, binary, resolve, exists) ?? checkoutHelper(binary, exists);
-};
+}
 
-const packagedHelper = (
+function packagedHelper(
     platform: string,
     arch: string,
     binary: string,
     resolve: (specifier: string) => string,
     exists: (path: string) => boolean
-): string | null => {
+): string | null {
     let manifest: string;
 
     try {
@@ -65,10 +67,10 @@ const packagedHelper = (
     const unpacked = join(dirname(manifest), 'bin', binary).replace(`.asar${sep}`, `.asar.unpacked${sep}`);
 
     return exists(unpacked) ? unpacked : null;
-};
+}
 
 // The published package ships `src` without `helper`, so `Cargo.toml` is what tells a checkout apart from an install.
-const checkoutHelper = (binary: string, exists: (path: string) => boolean): string | null => {
+function checkoutHelper(binary: string, exists: (path: string) => boolean): string | null {
     const here = new URL('.', import.meta.url);
 
     if (here.protocol !== 'file:' || !here.pathname.endsWith('/src/host/')) {
@@ -79,4 +81,4 @@ const checkoutHelper = (binary: string, exists: (path: string) => boolean): stri
     const built = fileURLToPath(new URL(`target/release/${binary}`, helper));
 
     return exists(fileURLToPath(new URL('Cargo.toml', helper))) && exists(built) ? built : null;
-};
+}

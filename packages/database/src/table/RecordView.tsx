@@ -64,7 +64,7 @@ interface Editing {
 const PREVIOUS_ROW = shortcut('Mod+ArrowUp');
 const NEXT_ROW = shortcut('Mod+ArrowDown');
 
-const textOf = (cell: GridRow['cells'][number], kind: GridColumn['kind'], notation: NumberNotation, readOnly: boolean): string => {
+function textOf(cell: GridRow['cells'][number], kind: GridColumn['kind'], notation: NumberNotation, readOnly: boolean): string {
     if (isPreview(cell)) {
         return cellView(cell, kind, notation).text;
     }
@@ -79,11 +79,12 @@ const textOf = (cell: GridRow['cells'][number], kind: GridColumn['kind'], notati
     }
 
     return draftOf(cell);
-};
+}
 
 /* A value that a field is too small for: a long text, JSON or binary, which opens up in place to the whole of it. */
-const opensUp = (cell: GridRow['cells'][number], kind: GridColumn['kind']): boolean =>
-    kind === 'json' || kind === 'binary' || isPreview(cell) || (typeof cell === 'string' && cell.includes('\n'));
+function opensUp(cell: GridRow['cells'][number], kind: GridColumn['kind']): boolean {
+    return kind === 'json' || kind === 'binary' || isPreview(cell) || (typeof cell === 'string' && cell.includes('\n'));
+}
 
 /*
  * The row of the grid's focused cell as a list of fields, beside the grid. It follows the grid's focus, and

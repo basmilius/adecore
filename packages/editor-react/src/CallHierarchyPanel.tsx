@@ -10,7 +10,7 @@ import { CALL_HIERARCHY_HEIGHT } from './call-hierarchy.ts';
 import type { EditorLanguage } from './editor-language.ts';
 import { PANEL_BODY_HEIGHT } from './panel-size.ts';
 import { PanelResizeHandle } from './PanelResizeHandle.tsx';
-import { basenameOf, relativeTo } from './paths.ts';
+import { basenameOf, folderOf, relativeTo } from './paths.ts';
 import { PathText } from './PathText.tsx';
 import { Preview } from './PeekPanel.tsx';
 import { useInputPopup } from './popup-focus.ts';
@@ -22,10 +22,6 @@ const INDENT = 14;
 const BASE_INDENT = 8;
 
 type NodeRow = Extract<CallRow, { kind: 'node' }>;
-
-function folderOf(path: string): string {
-    return path.slice(0, Math.max(0, path.lastIndexOf('/')));
-}
 
 interface LineProps {
     row: CallRow;

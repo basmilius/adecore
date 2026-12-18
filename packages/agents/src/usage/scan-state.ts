@@ -24,7 +24,8 @@ interface HistoryMark {
     bytes: number;
 }
 
-interface StateRow {
+/* The stored form of one file's scan state, which the old single index kept in its rows as well. */
+export interface StateRow {
     p: UsageProvider;
     s: number;
     m: number;
@@ -41,20 +42,47 @@ interface StateFile {
     files: Record<string, StateRow>;
 }
 
+export function encodeScan(file: ScanState): StateRow {
+    return {
+        p: file.provider,
+        s: file.size,
+        m: file.mtimeMs,
+        o: file.offset,
+        c: file.codex,
+        ...(file.head === null ? {} : { h: file.head }),
+        ...(file.parserVersion === undefined ? {} : { v: file.parserVersion }),
+        ...(file.compressed === undefined ? {} : { z: file.compressed })
+    };
+}
+
+/* Null for a row that does not read, so one entry never costs more than a read of its transcript. */
+export function decodeScan(row: StateRow): ScanState | null {
+    // Every provider the schema knows, so a new one is never dropped from the state it was saved in.
+    if (!UsageProviderSchema.safeParse(row.p).success) {
+        return null;
+    }
+
+    if (typeof row.s !== 'number' || typeof row.m !== 'number' || typeof row.o !== 'number' || row.o < 0) {
+        return null;
+    }
+
+    return {
+        provider: row.p,
+        size: row.s,
+        mtimeMs: row.m,
+        offset: row.o,
+        codex: row.c ?? null,
+        head: typeof row.h === 'string' ? row.h : null,
+        ...(typeof row.v === 'number' ? { parserVersion: row.v } : {}),
+        ...(typeof row.z === 'boolean' ? { compressed: row.z } : {})
+    };
+}
+
 export function encodeState(state: ReadonlyMap<string, ScanState>, history: HistoryMark): string {
     const files: Record<string, StateRow> = {};
 
     for (const [path, file] of state) {
-        files[path] = {
-            p: file.provider,
-            s: file.size,
-            m: file.mtimeMs,
-            o: file.offset,
-            c: file.codex,
-            ...(file.head === null ? {} : { h: file.head }),
-            ...(file.parserVersion === undefined ? {} : { v: file.parserVersion }),
-            ...(file.compressed === undefined ? {} : { z: file.compressed })
-        };
+        files[path] = encodeScan(file);
     }
 
     const document: StateFile = { version: STATE_VERSION, history, files };
@@ -81,24 +109,11 @@ export function decodeState(text: string): { history: HistoryMark; files: Map<st
     const files = new Map<string, ScanState>();
 
     for (const [path, file] of Object.entries(document.files ?? {})) {
-        if (!UsageProviderSchema.safeParse(file.p).success) {
-            continue;
-        }
+        const scan = decodeScan(file);
 
-        if (typeof file.s !== 'number' || typeof file.m !== 'number' || typeof file.o !== 'number' || file.o < 0) {
-            continue;
+        if (scan !== null) {
+            files.set(path, scan);
         }
-
-        files.set(path, {
-            provider: file.p,
-            size: file.s,
-            mtimeMs: file.m,
-            offset: file.o,
-            codex: file.c ?? null,
-            head: typeof file.h === 'string' ? file.h : null,
-            ...(typeof file.v === 'number' ? { parserVersion: file.v } : {}),
-            ...(typeof file.z === 'boolean' ? { compressed: file.z } : {})
-        });
     }
 
     return { history: { gen: history.gen, bytes: history.bytes }, files };

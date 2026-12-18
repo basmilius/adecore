@@ -66,10 +66,10 @@ describe('parseToolInput', () => {
     });
 
     test('a field the tool does not have is refused with the fields it does', async () => {
-        const refusal = await refusalOf(() => parseToolInput(write, { text: 'Hi', colour: 'red' }));
+        const refusal = await refusalOf(() => parseToolInput(write, { text: 'Hi', color: 'red' }));
 
         expect(refusal.code).toBe('bad-arguments');
-        expect(refusal.message).toBe('note_write takes no colour');
+        expect(refusal.message).toBe('note_write takes no color');
         expect(refusal.lines).toEqual(['fields\ttext\ttail']);
     });
 

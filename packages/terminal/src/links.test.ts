@@ -63,7 +63,7 @@ describe('terminal web link callbacks', () => {
         expect(second.providers()).toBe(0);
     });
 
-    test('selection, drags, cancelled presses and non-web targets never activate', () => {
+    test('selection, drags, canceled presses and non-web targets never activate', () => {
         const fixture = terminal();
         const opened: string[] = [];
         const dispose = bindTerminalLinks(fixture.term, () => ({ onOpenLink: (uri) => opened.push(uri) }));

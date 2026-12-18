@@ -17,7 +17,7 @@ interface ColumnState {
 }
 
 /* The state of a grid for columns it has, from a layout. Names it does not have are skipped; a layout that would hide every column hides none. */
-export const restoreLayout = (columns: readonly { readonly name: string }[], layout: GridLayout | undefined): ColumnState => {
+export function restoreLayout(columns: readonly { readonly name: string }[], layout: GridLayout | undefined): ColumnState {
     const resized: Record<number, number> = {};
     const hidden = new Set<number>();
     const pinned: number[] = [];
@@ -45,9 +45,9 @@ export const restoreLayout = (columns: readonly { readonly name: string }[], lay
     }
 
     return { resized, view: { hidden: hidden.size >= columns.length ? new Set() : hidden, pinned } };
-};
+}
 
-export const captureLayout = (columns: readonly { readonly name: string }[], state: ColumnState): GridLayout => {
+export function captureLayout(columns: readonly { readonly name: string }[], state: ColumnState): GridLayout {
     const widths: Record<string, number> = {};
 
     for (const [index, width] of Object.entries(state.resized)) {
@@ -65,9 +65,9 @@ export const captureLayout = (columns: readonly { readonly name: string }[], sta
         hidden: namesOf([...state.view.hidden].sort((a, b) => a - b)),
         pinned: namesOf(state.view.pinned)
     };
-};
+}
 
-export const sameLayout = (a: GridLayout, b: GridLayout): boolean => {
+export function sameLayout(a: GridLayout, b: GridLayout): boolean {
     const names = Object.keys(a.widths);
 
     return (
@@ -76,4 +76,4 @@ export const sameLayout = (a: GridLayout, b: GridLayout): boolean => {
         sameList(a.hidden, b.hidden) &&
         sameList(a.pinned, b.pinned)
     );
-};
+}

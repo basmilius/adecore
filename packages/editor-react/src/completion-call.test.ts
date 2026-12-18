@@ -3,8 +3,13 @@ import { describe, expect, test } from 'bun:test';
 import type { CompletionItem } from '@adecore/lsp';
 import { hasParameters, planCall, withParentheses, type CallSite } from './completion-call.ts';
 
-const at = (line: number, character: number) => ({ line, character });
-const method = (extra: Partial<CompletionItem> = {}): CompletionItem => ({ label: 'open', kind: 2, ...extra });
+function at(line: number, character: number) {
+    return { line, character };
+}
+
+function method(extra: Partial<CompletionItem> = {}): CompletionItem {
+    return { label: 'open', kind: 2, ...extra };
+}
 
 function site(extra: Partial<CallSite> = {}): CallSite {
     return {

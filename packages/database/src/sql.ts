@@ -23,35 +23,42 @@ const NUMERIC_KINDS: ReadonlySet<ValueKind> = new Set(['integer', 'decimal', 'fl
 export const NUMERIC_TEXT = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
 
 /* Whether a value of this kind is a number, which a grid aligns against the end of its cell. */
-export const isNumericKind = (kind: ValueKind): boolean => NUMERIC_KINDS.has(kind);
+export function isNumericKind(kind: ValueKind): boolean {
+    return NUMERIC_KINDS.has(kind);
+}
 
 const ORDER_ITEM = /\s*(`(?:[^`]|``)+`|"(?:[^"]|"")+"|[A-Za-z_][\w$]*)(?:\s+(asc|desc))?\s*(,|$)/iy;
 
-const markOf = (engine: Engine): string => (engine === 'mysql' ? '`' : '"');
+function markOf(engine: Engine): string {
+    return engine === 'mysql' ? '`' : '"';
+}
 
-export const quoteIdentifier = (engine: Engine, name: string): string => {
+export function quoteIdentifier(engine: Engine, name: string): string {
     const mark = markOf(engine);
 
     return `${mark}${name.replaceAll(mark, mark + mark)}${mark}`;
-};
+}
 
 /* `schema.table` with both parts quoted, or the table alone. */
-export const qualifiedName = (target: SqlTarget): string =>
-    target.schema === undefined || target.schema === ''
+export function qualifiedName(target: SqlTarget): string {
+    return target.schema === undefined || target.schema === ''
         ? quoteIdentifier(target.engine, target.table)
         : `${quoteIdentifier(target.engine, target.schema)}.${quoteIdentifier(target.engine, target.table)}`;
+}
 
-const stringLiteral = (engine: Engine, text: string): string => {
+function stringLiteral(engine: Engine, text: string): string {
     // MySQL reads a backslash as an escape unless the server runs with NO_BACKSLASH_ESCAPES.
     const escaped = engine === 'mysql' ? text.replaceAll('\\', '\\\\') : text;
 
     return `'${escaped.replaceAll("'", "''")}'`;
-};
+}
 
-const binaryLiteral = (engine: Engine, hex: string): string => (engine === 'mysql' && hex !== '' ? `0x${hex}` : `X'${hex}'`);
+function binaryLiteral(engine: Engine, hex: string): string {
+    return engine === 'mysql' && hex !== '' ? `0x${hex}` : `X'${hex}'`;
+}
 
 /* A value as SQL source. `kind` lets a number that arrived as text (a decimal, a big integer) stay a number. */
-export const sqlLiteral = (engine: Engine, value: LiteralValue, kind?: ValueKind): string => {
+export function sqlLiteral(engine: Engine, value: LiteralValue, kind?: ValueKind): string {
     if (value === null) {
         return 'NULL';
     }
@@ -76,21 +83,23 @@ export const sqlLiteral = (engine: Engine, value: LiteralValue, kind?: ValueKind
         case 'longText':
             return stringLiteral(engine, value.preview);
     }
-};
+}
 
 /* `col = literal`, or `col IS NULL` since `= NULL` never matches. */
-export const equalsCondition = (engine: Engine, column: string, value: LiteralValue, kind?: ValueKind): string =>
-    value === null ? `${quoteIdentifier(engine, column)} IS NULL` : `${quoteIdentifier(engine, column)} = ${sqlLiteral(engine, value, kind)}`;
+export function equalsCondition(engine: Engine, column: string, value: LiteralValue, kind?: ValueKind): string {
+    return value === null ? `${quoteIdentifier(engine, column)} IS NULL` : `${quoteIdentifier(engine, column)} = ${sqlLiteral(engine, value, kind)}`;
+}
 
 /* `col <> literal`, or `col IS NOT NULL` since `<> NULL` never matches. */
-export const notEqualsCondition = (engine: Engine, column: string, value: LiteralValue, kind?: ValueKind): string =>
-    value === null ? `${quoteIdentifier(engine, column)} IS NOT NULL` : `${quoteIdentifier(engine, column)} <> ${sqlLiteral(engine, value, kind)}`;
+export function notEqualsCondition(engine: Engine, column: string, value: LiteralValue, kind?: ValueKind): string {
+    return value === null ? `${quoteIdentifier(engine, column)} IS NOT NULL` : `${quoteIdentifier(engine, column)} <> ${sqlLiteral(engine, value, kind)}`;
+}
 
 /*
  * `col IN (…)` over literals already written as SQL, for a name already quoted. A NULL among the values adds
  * `OR col IS NULL`, since `IN (NULL)` never matches; `NOT IN` leaves NULL out by itself.
  */
-export const memberCondition = (name: string, literals: readonly string[], hasNull: boolean, exclude: boolean): string => {
+export function memberCondition(name: string, literals: readonly string[], hasNull: boolean, exclude: boolean): string {
     if (literals.length === 0) {
         return `${name} IS ${exclude ? 'NOT ' : ''}NULL`;
     }
@@ -100,7 +109,7 @@ export const memberCondition = (name: string, literals: readonly string[], hasNu
     }
 
     return hasNull ? `${name} IN (${literals.join(', ')}) OR ${name} IS NULL` : `${name} IN (${literals.join(', ')})`;
-};
+}
 
 export interface ColumnMatch {
     readonly column: string;
@@ -109,14 +118,16 @@ export interface ColumnMatch {
 }
 
 /* `a = 1 AND b IS NULL` for the columns of a key; the text a WHERE field holds. */
-export const matchCondition = (engine: Engine, matches: readonly ColumnMatch[]): string =>
-    matches.map((match) => equalsCondition(engine, match.column, match.value, match.kind)).join(' AND ');
+export function matchCondition(engine: Engine, matches: readonly ColumnMatch[]): string {
+    return matches.map((match) => equalsCondition(engine, match.column, match.value, match.kind)).join(' AND ');
+}
 
 /* The text after `ORDER BY`: every column quoted, every direction spelled out. */
-export const orderByClause = (engine: Engine, sorts: readonly ColumnSort[]): string =>
-    sorts.map((sort) => `${quoteIdentifier(engine, sort.column)} ${sort.direction === 'asc' ? 'ASC' : 'DESC'}`).join(', ');
+export function orderByClause(engine: Engine, sorts: readonly ColumnSort[]): string {
+    return sorts.map((sort) => `${quoteIdentifier(engine, sort.column)} ${sort.direction === 'asc' ? 'ASC' : 'DESC'}`).join(', ');
+}
 
-const unquote = (engine: Engine, word: string): string | null => {
+function unquote(engine: Engine, word: string): string | null {
     const mark = word[0]!;
 
     if (mark !== '`' && mark !== '"') {
@@ -129,9 +140,9 @@ const unquote = (engine: Engine, word: string): string | null => {
     }
 
     return word.slice(1, -1).replaceAll(mark + mark, mark);
-};
+}
 
-const readOrderBy = (engine: Engine, text: string, resolve: (word: string) => string | undefined): ColumnSort[] | null => {
+function readOrderBy(engine: Engine, text: string, resolve: (word: string) => string | undefined): ColumnSort[] | null {
     const source = text.trim();
 
     if (source === '') {
@@ -169,25 +180,29 @@ const readOrderBy = (engine: Engine, text: string, resolve: (word: string) => st
     }
 
     return sorts;
-};
+}
 
-const matchColumn = (columns: readonly string[], word: string): string | undefined =>
-    columns.find((name) => name === word) ?? columns.find((name) => name.toLowerCase() === word.toLowerCase());
+function matchColumn(columns: readonly string[], word: string): string | undefined {
+    return columns.find((name) => name === word) ?? columns.find((name) => name.toLowerCase() === word.toLowerCase());
+}
 
 /*
  * The sorts an ORDER BY text says, or `null` when it is anything but a plain list of the given
  * columns, each with an optional direction. Empty text is an empty list. A column is found without
  * regard to case, since both engines treat names that way.
  */
-export const parseOrderBy = (engine: Engine, text: string, columns: readonly string[]): ColumnSort[] | null =>
-    readOrderBy(engine, text, (word) => matchColumn(columns, word));
+export function parseOrderBy(engine: Engine, text: string, columns: readonly string[]): ColumnSort[] | null {
+    return readOrderBy(engine, text, (word) => matchColumn(columns, word));
+}
 
 /* The same for a text read before the columns are known, so a column keeps the spelling the text gave it. */
-export const parseOrderByLoose = (engine: Engine, text: string): ColumnSort[] | null => readOrderBy(engine, text, (word) => word);
+export function parseOrderByLoose(engine: Engine, text: string): ColumnSort[] | null {
+    return readOrderBy(engine, text, (word) => word);
+}
 
 /* The column a word names, which may be quoted the way the engine quotes, or `undefined` when none of the columns is meant. */
-export const findColumn = (engine: Engine, word: string, columns: readonly string[]): string | undefined => {
+export function findColumn(engine: Engine, word: string, columns: readonly string[]): string | undefined {
     const bare = unquote(engine, word);
 
     return bare === null ? undefined : matchColumn(columns, bare);
-};
+}

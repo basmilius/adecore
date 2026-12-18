@@ -11,14 +11,16 @@ const fixtures = readdirSync(FIXTURES)
 
 const tableTarget = { session: 's1', schema: 'main', table: 'users' };
 
-const rejection = (value: unknown): string => {
+function rejection(value: unknown): string {
     const parsed = parseRequest(value);
     expect(parsed.ok).toBe(false);
 
     return parsed.ok ? '' : parsed.error.message;
-};
+}
 
-const request = (method: string, params: unknown, id = 'r1') => ({ id, method, params });
+function request(method: string, params: unknown, id = 'r1') {
+    return { id, method, params };
+}
 
 describe('the fixtures', () => {
     for (const fixture of fixtures.filter(({ name }) => name !== 'invalid.json')) {

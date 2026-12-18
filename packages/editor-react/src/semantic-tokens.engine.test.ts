@@ -39,7 +39,9 @@ interface Setup {
 }
 
 /* A token of type `class` on a line, with its position relative to the token before. */
-const classOn = (deltaLine: number, deltaStart = 0): number[] => [deltaLine, deltaStart, 3, 0, 0];
+function classOn(deltaLine: number, deltaStart = 0): number[] {
+    return [deltaLine, deltaStart, 3, 0, 0];
+}
 
 async function setup(config: Setup) {
     const service = new FakeLanguageService();

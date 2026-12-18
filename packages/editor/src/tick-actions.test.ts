@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import { mountEditor } from './testing.ts';
 
-const range = (line: number, start: number, end: number) => ({ start: { line, character: start }, end: { line, character: end } });
+function range(line: number, start: number, end: number) {
+    return { start: { line, character: start }, end: { line, character: end } };
+}
 
 function setup() {
     const text = Array.from({ length: 40 }, (_, index) => `let value${index} = ${index};`).join('\n');

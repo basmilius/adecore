@@ -6,7 +6,7 @@ import type { TableOptions } from './parse.ts';
 
 const INDENT = '    ';
 
-export const foreignKeySql = (dialect: Dialect, schema: string, foreignKey: ForeignKeyDraft): string => {
+export function foreignKeySql(dialect: Dialect, schema: string, foreignKey: ForeignKeyDraft): string {
     const sqlite = dialect.engine === 'sqlite';
 
     // SQLite cannot name another schema in a reference, and MySQL needs one only for another database.
@@ -30,10 +30,10 @@ export const foreignKeySql = (dialect: Dialect, schema: string, foreignKey: Fore
     }
 
     return parts.join(' ');
-};
+}
 
 /* `ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 ...`: the options that say something, and with `against` only those that differ from it. */
-export const mysqlOptionsSql = (options: TableOptions, against?: TableOptions): string[] => {
+export function mysqlOptionsSql(options: TableOptions, against?: TableOptions): string[] {
     // Only a comment can be emptied; an engine, a character set or a collation has no empty value to ask for.
     const changed = (field: 'engine' | 'charset' | 'collation' | 'comment'): boolean =>
         options[field] !== against?.[field] && (options[field] !== '' || (field === 'comment' && against !== undefined));
@@ -44,15 +44,23 @@ export const mysqlOptionsSql = (options: TableOptions, against?: TableOptions): 
         ...(changed('collation') ? [`COLLATE=${options.collation}`] : []),
         ...(changed('comment') ? [`COMMENT=${sqlLiteral('mysql', options.comment)}`] : [])
     ];
-};
+}
 
-const sqliteOptionsSql = (options: TableOptions): string[] => [...(options.strict ? ['STRICT'] : []), ...(options.withoutRowid ? ['WITHOUT ROWID'] : [])];
+function sqliteOptionsSql(options: TableOptions): string[] {
+    return [...(options.strict ? ['STRICT'] : []), ...(options.withoutRowid ? ['WITHOUT ROWID'] : [])];
+}
 
-export const inlineIndexSql = (dialect: Dialect, index: IndexDraft): string =>
-    [index.unique ? 'UNIQUE INDEX' : 'INDEX', ...(index.name === '' ? [] : [quote(dialect, index.name)]), `(${columnList(dialect, index.columns)})`].join(' ');
+export function inlineIndexSql(dialect: Dialect, index: IndexDraft): string {
+    return [
+        index.unique ? 'UNIQUE INDEX' : 'INDEX',
+        ...(index.name === '' ? [] : [quote(dialect, index.name)]),
+        `(${columnList(dialect, index.columns)})`
+    ].join(' ');
+}
 
-export const createIndexSql = (dialect: Dialect, schema: string, table: string, index: Pick<IndexDraft, 'name' | 'columns' | 'unique'>): string =>
-    `CREATE ${index.unique ? 'UNIQUE ' : ''}INDEX ${dialect.engine === 'sqlite' ? sqliteSchemaPrefix(dialect, schema) : ''}${quote(dialect, index.name)} ON ${tableName(dialect, dialect.engine === 'sqlite' ? '' : schema, table)} (${columnList(dialect, index.columns)})`;
+export function createIndexSql(dialect: Dialect, schema: string, table: string, index: Pick<IndexDraft, 'name' | 'columns' | 'unique'>): string {
+    return `CREATE ${index.unique ? 'UNIQUE ' : ''}INDEX ${dialect.engine === 'sqlite' ? sqliteSchemaPrefix(dialect, schema) : ''}${quote(dialect, index.name)} ON ${tableName(dialect, dialect.engine === 'sqlite' ? '' : schema, table)} (${columnList(dialect, index.columns)})`;
+}
 
 interface CreateParts {
     readonly table: string;
@@ -61,7 +69,7 @@ interface CreateParts {
 }
 
 /* The `CREATE TABLE` of a draft under a name of the caller's choosing, which a rebuild uses for the table it fills before the swap. */
-export const createTableParts = (dialect: Dialect, schema: string, draft: TableDraft, name: string): CreateParts => {
+export function createTableParts(dialect: Dialect, schema: string, draft: TableDraft, name: string): CreateParts {
     const sqlite = dialect.engine === 'sqlite';
 
     // SQLite declares AUTOINCREMENT on the column itself, which then is the whole primary key; a WITHOUT ROWID table has no rowid to count.
@@ -96,10 +104,10 @@ export const createTableParts = (dialect: Dialect, schema: string, draft: TableD
     const head = `CREATE TABLE ${tableName(dialect, schema, name)} (\n${lines.map((line) => INDENT + line).join(',\n')}\n)`;
 
     return { table: options === '' ? head : `${head} ${options}`, indexes: separate };
-};
+}
 
-export const createTableSql = (dialect: Dialect, schema: string, draft: TableDraft): string[] => {
+export function createTableSql(dialect: Dialect, schema: string, draft: TableDraft): string[] {
     const { table, indexes } = createTableParts(dialect, schema, draft, draft.name);
 
     return [table, ...indexes.map((index) => createIndexSql(dialect, schema, draft.name, index))];
-};
+}

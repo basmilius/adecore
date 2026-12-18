@@ -8,7 +8,9 @@ const COPY_FORMATS: readonly CopyFormat[] = ['tsv', 'csv', 'json', 'sql', 'list'
 const PLAIN_FORMATS: readonly CopyFormat[] = ['tsv', 'csv', 'json'];
 
 /* SQL and a list of literals quote per engine, so they are only offered for rows whose engine is known. */
-export const copyFormatsFor = (target: SqlTarget | undefined): readonly CopyFormat[] => (target === undefined ? PLAIN_FORMATS : COPY_FORMATS);
+export function copyFormatsFor(target: SqlTarget | undefined): readonly CopyFormat[] {
+    return target === undefined ? PLAIN_FORMATS : COPY_FORMATS;
+}
 
 interface CopyColumn {
     readonly name: string;
@@ -24,16 +26,24 @@ export interface CopyInput {
 
 const JSON_NUMBER = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/;
 
-const quoteField = (text: string): string => `"${text.replaceAll('"', '""')}"`;
+function quoteField(text: string): string {
+    return `"${text.replaceAll('"', '""')}"`;
+}
 
 /* Tabs and line breaks would split a cell on paste, so a cell that holds one is quoted the way a spreadsheet does. */
-const tsvField = (text: string): string => (/[\t\r\n"]/.test(text) ? quoteField(text) : text);
+function tsvField(text: string): string {
+    return /[\t\r\n"]/.test(text) ? quoteField(text) : text;
+}
 
-const csvField = (text: string): string => (/[",\r\n]/.test(text) ? quoteField(text) : text);
+function csvField(text: string): string {
+    return /[",\r\n]/.test(text) ? quoteField(text) : text;
+}
 
-const csvText = (cell: Shown): string => (cell === null ? '' : copyTextOf(cell));
+function csvText(cell: Shown): string {
+    return cell === null ? '' : copyTextOf(cell);
+}
 
-const jsonOf = (cell: Shown, kind: ValueKind): string => {
+function jsonOf(cell: Shown, kind: ValueKind): string {
     if (cell === null) {
         return 'null';
     }
@@ -67,16 +77,19 @@ const jsonOf = (cell: Shown, kind: ValueKind): string => {
     }
 
     return cell.kind === 'default' ? 'null' : JSON.stringify(copyTextOf(cell));
-};
+}
 
-const toTsv = ({ rows }: CopyInput): string => rows.map((row) => row.map((cell) => tsvField(copyTextOf(cell))).join('\t')).join('\n');
+function toTsv({ rows }: CopyInput): string {
+    return rows.map((row) => row.map((cell) => tsvField(copyTextOf(cell))).join('\t')).join('\n');
+}
 
-const toCsv = ({ columns, rows }: CopyInput): string =>
-    [columns.map((column) => csvField(column.name)), ...rows.map((row) => row.map((cell) => csvField(csvText(cell))))]
+function toCsv({ columns, rows }: CopyInput): string {
+    return [columns.map((column) => csvField(column.name)), ...rows.map((row) => row.map((cell) => csvField(csvText(cell))))]
         .map((line) => line.join(','))
         .join('\r\n');
+}
 
-const toJson = ({ columns, rows }: CopyInput): string => {
+function toJson({ columns, rows }: CopyInput): string {
     if (rows.length === 0) {
         return '[]';
     }
@@ -92,9 +105,9 @@ const toJson = ({ columns, rows }: CopyInput): string => {
     });
 
     return `[\n${objects.join(',\n')}\n]`;
-};
+}
 
-const toSql = ({ columns, rows, target }: CopyInput): string => {
+function toSql({ columns, rows, target }: CopyInput): string {
     if (target === undefined) {
         throw new Error('Copying as SQL needs the table the rows belong to.');
     }
@@ -102,10 +115,10 @@ const toSql = ({ columns, rows, target }: CopyInput): string => {
     const head = `INSERT INTO ${qualifiedName(target)} (${columns.map((column) => quoteIdentifier(target.engine, column.name)).join(', ')}) VALUES`;
 
     return rows.map((row) => `${head} (${columns.map((column, index) => sqlLiteral(target.engine, row[index] ?? null, column.kind)).join(', ')});`).join('\n');
-};
+}
 
 /* Ready to paste between the parentheses of `IN (…)`: the values of one column, or a tuple per row for several. */
-const toList = ({ columns, rows, target }: CopyInput): string => {
+function toList({ columns, rows, target }: CopyInput): string {
     if (target === undefined) {
         throw new Error('Copying as a list needs the engine the rows come from.');
     }
@@ -113,14 +126,14 @@ const toList = ({ columns, rows, target }: CopyInput): string => {
     const literalsOf = (row: readonly Shown[]): string => columns.map((column, index) => sqlLiteral(target.engine, row[index] ?? null, column.kind)).join(', ');
 
     return rows.map((row) => (columns.length === 1 ? literalsOf(row) : `(${literalsOf(row)})`)).join(', ');
-};
+}
 
 /*
  * A block of cells as text. TSV is what a spreadsheet pastes and has no header; CSV follows RFC 4180
  * with a header and leaves NULL empty; JSON is an array of objects that keeps numbers, booleans and
  * NULL as what they are; SQL is one INSERT per row; a list is SQL literals separated by commas.
  */
-export const formatCopy = (format: CopyFormat, input: CopyInput): string => {
+export function formatCopy(format: CopyFormat, input: CopyInput): string {
     switch (format) {
         case 'tsv':
             return toTsv(input);
@@ -133,4 +146,4 @@ export const formatCopy = (format: CopyFormat, input: CopyInput): string => {
         case 'list':
             return toList(input);
     }
-};
+}

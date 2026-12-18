@@ -1,17 +1,19 @@
 import type { ColumnInfo } from '../../protocol/index.ts';
 import type { FakeDatabase } from '../fake.ts';
 
-const column = (name: string, type: string, extra: Partial<ColumnInfo> = {}): ColumnInfo => ({
-    name,
-    type,
-    kind: type === 'INTEGER' ? 'integer' : 'text',
-    nullable: false,
-    defaultValue: null,
-    autoIncrement: false,
-    generated: false,
-    comment: null,
-    ...extra
-});
+function column(name: string, type: string, extra: Partial<ColumnInfo> = {}): ColumnInfo {
+    return {
+        name,
+        type,
+        kind: type === 'INTEGER' ? 'integer' : 'text',
+        nullable: false,
+        defaultValue: null,
+        autoIncrement: false,
+        generated: false,
+        comment: null,
+        ...extra
+    };
+}
 
 /* Two small tables in `main`, the connection path `/shop.sqlite` of the fake transport. */
 export const shopDatabase: FakeDatabase = {

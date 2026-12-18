@@ -2,17 +2,21 @@ import { expect, test } from 'bun:test';
 import type { ChatItem } from '@adecore/agent-contracts';
 import { searchThreadItems } from './thread-search.ts';
 
-const user = (id: string, text: string): ChatItem => ({ id, kind: 'user', createdAt: 1, turnId: 't1', text });
+function user(id: string, text: string): ChatItem {
+    return { id, kind: 'user', createdAt: 1, turnId: 't1', text };
+}
 
-const assistant = (id: string, text: string, parentToolUseId?: string): ChatItem => ({
-    id,
-    kind: 'assistant',
-    createdAt: 2,
-    turnId: 't1',
-    streaming: false,
-    text,
-    ...(parentToolUseId === undefined ? {} : { parentToolUseId })
-});
+function assistant(id: string, text: string, parentToolUseId?: string): ChatItem {
+    return {
+        id,
+        kind: 'assistant',
+        createdAt: 2,
+        turnId: 't1',
+        streaming: false,
+        text,
+        ...(parentToolUseId === undefined ? {} : { parentToolUseId })
+    };
+}
 
 test('matches without regard to case and names who said it', () => {
     const hits = searchThreadItems([user('u', 'Where is the Cache?'), assistant('a', 'The cache is per machine.')], 'CACHE', { limit: 10 });

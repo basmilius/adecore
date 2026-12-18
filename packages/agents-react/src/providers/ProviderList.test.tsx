@@ -7,8 +7,9 @@ import type { Picked } from './pane-target';
 import type { ProviderGroups, ProviderRow } from './provider-groups';
 import { ProviderList } from './ProviderList';
 
-const providerOf = (kind: string, name: string, installed = true): ProviderInfo =>
-    ({ kind, name, installed, version: '2.1.0', models: [], capabilities: { terminal: true } }) as unknown as ProviderInfo;
+function providerOf(kind: string, name: string, installed = true): ProviderInfo {
+    return { kind, name, installed, version: '2.1.0', models: [], capabilities: { terminal: true } } as unknown as ProviderInfo;
+}
 
 function entryOf(id: string, label: string | undefined, plan: string | null, isDefault: boolean): AccountEntry {
     return {
@@ -27,7 +28,9 @@ function render(groups: Partial<ProviderGroups>, current: Picked | null = null, 
     );
 }
 
-const sectionsIn = (markup: string): string[] => [...markup.matchAll(/<section aria-label="([^"]+)"/g)].map((match) => match[1]!);
+function sectionsIn(markup: string): string[] {
+    return [...markup.matchAll(/<section aria-label="([^"]+)"/g)].map((match) => match[1]!);
+}
 
 describe('ProviderList', () => {
     test('each group has its label, and a group without providers is left out', () => {

@@ -7,7 +7,7 @@ import type { TableColumnLayout } from './parts.tsx';
 
 const COLUMNS: TableColumnLayout[] = [{ width: 'minmax(0,2fr)' }, { width: 'auto', align: 'end', hideBelow: 'md' }, { width: '120px', hideBelow: 'sm' }];
 
-const tagOf = (markup: string, pattern: RegExp): string => {
+function tagOf(markup: string, pattern: RegExp): string {
     const tag = markup.match(new RegExp(`<div[^>]*${pattern.source}[^>]*>`))?.[0];
 
     if (tag === undefined) {
@@ -15,9 +15,11 @@ const tagOf = (markup: string, pattern: RegExp): string => {
     }
 
     return tag;
-};
+}
 
-const classesOf = (tag: string): string[] => /class="([^"]*)"/.exec(tag)?.[1]?.split(' ') ?? [];
+function classesOf(tag: string): string[] {
+    return /class="([^"]*)"/.exec(tag)?.[1]?.split(' ') ?? [];
+}
 
 describe('a table', () => {
     test('names itself and gives every part its role, with aria-sort only on a sortable column', () => {

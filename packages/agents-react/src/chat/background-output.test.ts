@@ -3,7 +3,9 @@ import type { ChatBackgroundOutputResult } from '@adecore/agent-contracts';
 import { ChatTransportError } from '../transport';
 import { BACKGROUND_POLL_MS, followBackgroundOutput, type BackgroundOutputState } from './background-output';
 
-const running = (output: string): ChatBackgroundOutputResult => ({ output, size: output.length, truncated: false, ended: false });
+function running(output: string): ChatBackgroundOutputResult {
+    return { output, size: output.length, truncated: false, ended: false };
+}
 
 async function settle(): Promise<void> {
     for (let i = 0; i < 5; i++) {

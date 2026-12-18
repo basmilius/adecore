@@ -19,7 +19,9 @@ import {
     type ImageRef
 } from './image-refs';
 
-const upload = (name: string, mime = 'image/png'): ChatAttachmentUpload => ({ name, mime, data: 'AAAA' });
+function upload(name: string, mime = 'image/png'): ChatAttachmentUpload {
+    return { name, mime, data: 'AAAA' };
+}
 
 /* A draft written the way a person reads it: `{a}` is a pill of the upload under that letter. */
 function draftOf(template: string, uploads: Record<string, ChatAttachmentUpload>, loose: ChatAttachmentUpload[] = []) {

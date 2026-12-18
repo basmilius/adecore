@@ -4,7 +4,7 @@ const INDENT = '  ';
 
 type JsonCheck = { readonly ok: true } | { readonly ok: false; readonly reason: string };
 
-export const checkJson = (text: string): JsonCheck => {
+export function checkJson(text: string): JsonCheck {
     try {
         JSON.parse(text);
 
@@ -12,16 +12,16 @@ export const checkJson = (text: string): JsonCheck => {
     } catch (error) {
         return { ok: false, reason: error instanceof Error ? error.message : String(error) };
     }
-};
+}
 
 /* Whether a string is a JSON object or array. A scalar such as `42` or `"x"` is a plain value, not a document. */
-export const isJsonDocument = (text: string): boolean => {
+export function isJsonDocument(text: string): boolean {
     const start = text.trimStart()[0];
 
     return (start === '{' || start === '[') && checkJson(text).ok;
-};
+}
 
-export const prettyJson = (text: string): string | null => {
+export function prettyJson(text: string): string | null {
     if (!checkJson(text).ok) {
         return null;
     }
@@ -86,4 +86,4 @@ export const prettyJson = (text: string): string | null => {
     }
 
     return output.trim();
-};
+}

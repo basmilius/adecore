@@ -15,12 +15,13 @@ const i18n = i18next.createInstance();
 
 await i18n.init({ lng: 'en', fallbackLng: 'en', resources: {}, interpolation: { escapeValue: false } });
 
-const render = (node: ReactNode): string =>
-    renderToStaticMarkup(
+function render(node: ReactNode): string {
+    return renderToStaticMarkup(
         <UIProvider i18n={i18n}>
             <DatabaseProvider client={{} as DatabaseClient}>{node}</DatabaseProvider>
         </UIProvider>
     );
+}
 
 const columns: GridColumn[] = [
     { name: 'id', type: 'int', kind: 'integer', primaryKey: true },
@@ -35,18 +36,20 @@ const rows: GridRow[] = [
     { key: 'new:1', number: null, cells: [{ kind: 'default' }, 'New', 'draft', null], state: 'inserted' }
 ];
 
-const view = (index: number, extra: Partial<Parameters<typeof RecordView>[0]> = {}) => (
-    <RecordView
-        label="Fields of users"
-        columns={columns}
-        rows={rows}
-        index={index}
-        onIndexChange={() => {}}
-        focusedColumn={null}
-        onClose={() => {}}
-        {...extra}
-    />
-);
+function view(index: number, extra: Partial<Parameters<typeof RecordView>[0]> = {}) {
+    return (
+        <RecordView
+            label="Fields of users"
+            columns={columns}
+            rows={rows}
+            index={index}
+            onIndexChange={() => {}}
+            focusedColumn={null}
+            onClose={() => {}}
+            {...extra}
+        />
+    );
+}
 
 describe('RecordView', () => {
     test('lists every column with its type and a field for its value', () => {

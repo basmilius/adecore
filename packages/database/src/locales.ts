@@ -10,10 +10,10 @@ export const DATABASE_NAMESPACE = 'database';
 export const DATABASE_RESOURCES: Readonly<Record<string, Record<string, unknown>>> = { en, nl };
 
 /* Adds the `database` namespace in every language to an i18next instance. A language the app already filled keeps its words. */
-export const addDatabaseResources = (i18n: I18n): void => {
+export function addDatabaseResources(i18n: I18n): void {
     for (const [language, words] of Object.entries(DATABASE_RESOURCES)) {
         if (!i18n.hasResourceBundle(language, DATABASE_NAMESPACE)) {
             i18n.addResourceBundle(language, DATABASE_NAMESPACE, words, true, false);
         }
     }
-};
+}

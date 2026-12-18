@@ -2,9 +2,13 @@ import { describe, expect, test } from 'bun:test';
 import type { ModelInfo, ProviderInfo } from '@adecore/agent-contracts';
 import { favoritesFirst, pickerEntriesOf, searchModels, shortlistOf, wantsModelSearch } from './picker-entries';
 
-const model = (slug: string, extra: Partial<ModelInfo> = {}): ModelInfo => ({ slug, name: slug, legacy: false, isDefault: false, options: [], ...extra });
+function model(slug: string, extra: Partial<ModelInfo> = {}): ModelInfo {
+    return { slug, name: slug, legacy: false, isDefault: false, options: [], ...extra };
+}
 
-const provider = (models: ModelInfo[]): ProviderInfo => ({ kind: 'claude', name: 'Claude Code', version: '1.0.0', models }) as ProviderInfo;
+function provider(models: ModelInfo[]): ProviderInfo {
+    return { kind: 'claude', name: 'Claude Code', version: '1.0.0', models } as ProviderInfo;
+}
 
 describe('pickerEntriesOf', () => {
     test('a search for only a model an old CLI cannot run still finds its row', () => {
@@ -21,10 +25,11 @@ describe('pickerEntriesOf', () => {
     });
 });
 
-const many = (count: number, vendors: string[] = []): ModelInfo[] =>
-    Array.from({ length: count }, (_, i) =>
+function many(count: number, vendors: string[] = []): ModelInfo[] {
+    return Array.from({ length: count }, (_, i) =>
         model(`m${String(i).padStart(2, '0')}`, { name: `Model ${i}`, ...(vendors.length === 0 ? {} : { vendor: vendors[i % vendors.length]! }) })
     );
+}
 
 describe('a provider with many models', () => {
     const big = provider(many(12, ['Qwen', 'Moonshot AI', 'DeepSeek']).map((entry, i) => (i === 3 ? { ...entry, isDefault: true } : entry)));

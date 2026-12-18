@@ -49,7 +49,7 @@ export interface IconPickerProps {
 }
 
 /* Only a stuck heading draws a line under it. */
-const markStuckHeadings = (area: HTMLElement): void => {
+function markStuckHeadings(area: HTMLElement): void {
     const top = area.scrollTop;
 
     for (const heading of area.querySelectorAll<HTMLElement>('[data-icon-heading]')) {
@@ -57,7 +57,7 @@ const markStuckHeadings = (area: HTMLElement): void => {
         const stuck = group !== null && top > 0 && group.offsetTop <= top && group.offsetTop + group.offsetHeight > top;
         heading.toggleAttribute('data-stuck', stuck);
     }
-};
+}
 
 /* The grid is one tab stop: arrows move the focus and only Enter, Space or a click chooses, since a caller may save every choice at once. */
 export function IconPicker({

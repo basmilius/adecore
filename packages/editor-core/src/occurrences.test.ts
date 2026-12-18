@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'bun:test';
 import { DocumentModel } from './document.ts';
 
-const heads = (model: DocumentModel): number[] => model.getSelections().map((selection) => selection.head);
+function heads(model: DocumentModel): number[] {
+    return model.getSelections().map((selection) => selection.head);
+}
 
 describe('select next occurrence', () => {
     const text = 'foo foobar foo Foo foo';

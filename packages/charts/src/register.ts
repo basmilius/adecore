@@ -12,7 +12,7 @@ interface Entries {
     rule: RuleEntry;
 }
 
-const write = <Kind extends keyof Entries>(store: ChartStore, kind: Kind, id: string, entry: Entries[Kind] | null): void => {
+function write<Kind extends keyof Entries>(store: ChartStore, kind: Kind, id: string, entry: Entries[Kind] | null): void {
     if (kind === 'series') {
         store.setSeries(id, entry as SeriesEntry | null);
     } else if (kind === 'marker') {
@@ -22,7 +22,7 @@ const write = <Kind extends keyof Entries>(store: ChartStore, kind: Kind, id: st
     } else {
         store.setBand(id, entry as BandEntry | null);
     }
-};
+}
 
 /*
  * Tells the root about a part on every render, before paint, and takes it out on unmount. The removal

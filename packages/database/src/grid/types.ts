@@ -28,19 +28,21 @@ export interface GridRow {
     readonly locked?: boolean;
 }
 
-export const gridColumnOf = (
+export function gridColumnOf(
     column: ResultColumn,
     info: ColumnInfo | undefined,
     keys: { readonly primaryKey: readonly string[]; readonly foreignKey: readonly string[] }
-): GridColumn => ({
-    ...column,
-    primaryKey: keys.primaryKey.includes(column.name),
-    foreignKey: keys.foreignKey.includes(column.name),
-    nullable: info?.nullable,
-    readOnly: info?.generated === true,
-    defaultValue: info?.defaultValue,
-    autoIncrement: info?.autoIncrement
-});
+): GridColumn {
+    return {
+        ...column,
+        primaryKey: keys.primaryKey.includes(column.name),
+        foreignKey: keys.foreignKey.includes(column.name),
+        nullable: info?.nullable,
+        readOnly: info?.generated === true,
+        defaultValue: info?.defaultValue,
+        autoIncrement: info?.autoIncrement
+    };
+}
 
 /* The cell that holds the focus, named by its row's key and its column's index in the columns the grid was given. */
 export interface FocusedCell {

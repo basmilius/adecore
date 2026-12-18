@@ -10,12 +10,12 @@ import { treeRowStyle } from './style.ts';
 import { TREE_ROWS, useTreeShift } from './use-tree-shift.tsx';
 
 /* A handler that keeps the event to the control, so the row under it never sees the press. */
-const stopped =
-    <Event extends { stopPropagation(): void }>(handler?: (event: Event) => void) =>
-    (event: Event): void => {
+function stopped<Event extends { stopPropagation(): void }>(handler?: (event: Event) => void) {
+    return (event: Event): void => {
         event.stopPropagation();
         handler?.(event);
     };
+}
 
 export type TreeRootProps = useRender.ComponentProps<'div'> & {
     /* What a row wider than the tree does: cut its name off at the end, or keep the row whole and let every row slide sideways together, as a file tree does. */

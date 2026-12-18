@@ -8,8 +8,14 @@ import { useChats } from '../../state/chats';
 import type { ReferenceLookup } from './reference-lookup';
 
 const referencedOf = new WeakMap<Record<string, ChatThreadItem>, string>();
-const NOOP_SUBSCRIBE = () => () => {};
-const EMPTY_KEY = (): string => '';
+
+function NOOP_SUBSCRIBE() {
+    return () => {};
+}
+
+function EMPTY_KEY(): string {
+    return '';
+}
 
 export interface ProvidedReferenceLookup {
     readonly scopeId: string;

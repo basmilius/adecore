@@ -27,7 +27,7 @@ export interface Aggregates {
     readonly numeric: NumericAggregates | null;
 }
 
-const numberOf = (cell: Shown): { value: number; text: string } | null => {
+function numberOf(cell: Shown): { value: number; text: string } | null {
     if (typeof cell === 'number') {
         return Number.isFinite(cell) ? { value: cell, text: String(cell) } : null;
     }
@@ -39,16 +39,18 @@ const numberOf = (cell: Shown): { value: number; text: string } | null => {
     }
 
     return null;
-};
+}
 
 /* The size of a block in cells, which a footer shows aggregates for once it passes one. */
-export const blockSize = (block: RangeBlock): number => Math.max(0, block.bottom - block.top + 1) * block.columns.length;
+export function blockSize(block: RangeBlock): number {
+    return Math.max(0, block.bottom - block.top + 1) * block.columns.length;
+}
 
 /*
  * The count of a block, and for the cells in numeric columns their sum, average, minimum and maximum.
  * Only the rows the grid has are counted, which is the loaded page.
  */
-export const aggregateBlock = (rows: readonly (readonly Shown[])[], kinds: readonly ValueKind[], block: RangeBlock): Aggregates => {
+export function aggregateBlock(rows: readonly (readonly Shown[])[], kinds: readonly ValueKind[], block: RangeBlock): Aggregates {
     let count = 0;
     let numbers = 0;
     let sum = 0;
@@ -100,4 +102,4 @@ export const aggregateBlock = (rows: readonly (readonly Shown[])[], kinds: reado
             maximumText: maximum.text
         }
     };
-};
+}

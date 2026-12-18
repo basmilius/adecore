@@ -12,17 +12,21 @@ const i18n = i18next.createInstance();
 
 await i18n.init({ lng: 'en', fallbackLng: 'en', resources: {}, interpolation: { escapeValue: false } });
 
-const render = (node: ReactNode): string =>
-    renderToStaticMarkup(
+function render(node: ReactNode): string {
+    return renderToStaticMarkup(
         <UIProvider i18n={i18n}>
             <DatabaseProvider client={{} as DatabaseClient}>{node}</DatabaseProvider>
         </UIProvider>
     );
+}
 
-const column = (kind: GridColumn['kind'], extra: Partial<GridColumn> = {}): GridColumn => ({ name: 'body', type: 'TEXT', kind, ...extra });
+function column(kind: GridColumn['kind'], extra: Partial<GridColumn> = {}): GridColumn {
+    return { name: 'body', type: 'TEXT', kind, ...extra };
+}
 
-const panel = (props: Partial<ValuePanelProps>): string =>
-    render(<ValuePanel column={column('text')} value="hello" loading={false} editable={false} onClose={() => {}} {...props} />);
+function panel(props: Partial<ValuePanelProps>): string {
+    return render(<ValuePanel column={column('text')} value="hello" loading={false} editable={false} onClose={() => {}} {...props} />);
+}
 
 describe('ValuePanel', () => {
     test('asks for a cell while none is focused', () => {

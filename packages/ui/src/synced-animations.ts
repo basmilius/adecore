@@ -9,7 +9,9 @@ interface AnimationStart {
     readonly target: EventTarget | null;
 }
 
-const isCssAnimation = (animation: Animation): animation is CSSAnimation => 'animationName' in animation;
+function isCssAnimation(animation: Animation): animation is CSSAnimation {
+    return 'animationName' in animation;
+}
 
 /* Adds looping animations by their `@keyframes` name. A one-off animation does not belong here: on the
    document's clock it would start long over. Neither does one that restarts on purpose, such as a caret's blink. */

@@ -28,23 +28,28 @@ export interface WindowDisplay {
 /* How much of a window has to stay on a display to count as reachable: enough of the title bar to grab it. */
 const VISIBLE_EDGE = { width: 100, height: 40 };
 
-const overlap = (a: Rectangle, b: Rectangle): WindowSize => ({
-    width: Math.max(0, Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x)),
-    height: Math.max(0, Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y))
-});
+function overlap(a: Rectangle, b: Rectangle): WindowSize {
+    return {
+        width: Math.max(0, Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x)),
+        height: Math.max(0, Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y))
+    };
+}
 
-export const reachableOn = (bounds: Rectangle, displays: readonly WindowDisplay[]): WindowDisplay | null =>
-    displays.find(({ workArea }) => {
-        const shared = overlap(bounds, workArea);
+export function reachableOn(bounds: Rectangle, displays: readonly WindowDisplay[]): WindowDisplay | null {
+    return (
+        displays.find(({ workArea }) => {
+            const shared = overlap(bounds, workArea);
 
-        return shared.width >= Math.min(VISIBLE_EDGE.width, bounds.width) && shared.height >= Math.min(VISIBLE_EDGE.height, bounds.height);
-    }) ?? null;
+            return shared.width >= Math.min(VISIBLE_EDGE.width, bounds.width) && shared.height >= Math.min(VISIBLE_EDGE.height, bounds.height);
+        }) ?? null
+    );
+}
 
 /*
  * Saved bounds stand while a display still shows enough of them to grab, shrunk to its work area;
  * otherwise, or for null, the window opens at its default size, which Electron centers.
  */
-export const fitBounds = (saved: Rectangle | null, displays: readonly WindowDisplay[], defaults: WindowSize): Partial<Rectangle> & WindowSize => {
+export function fitBounds(saved: Rectangle | null, displays: readonly WindowDisplay[], defaults: WindowSize): Partial<Rectangle> & WindowSize {
     if (saved) {
         const display = reachableOn(saved, displays);
 
@@ -63,7 +68,7 @@ export const fitBounds = (saved: Rectangle | null, displays: readonly WindowDisp
     }
 
     return { width: defaults.width, height: defaults.height };
-};
+}
 
 export type StateWindow = Pick<
     BrowserWindow,
@@ -91,7 +96,7 @@ export function saveWindowFile(storage: WindowStateStorage, kind: 'bounds' | 'se
 }
 
 /* Every write takes a temp name of its own, so one a hard kill left behind is never overwritten; the storage clears them before its first write. */
-const removeLeftoverTemps = (path: string): void => {
+function removeLeftoverTemps(path: string): void {
     const name = basename(path);
     const folder = dirname(path);
 
@@ -104,10 +109,10 @@ const removeLeftoverTemps = (path: string): void => {
     } catch {
         // A folder that is not there yet holds nothing to clear.
     }
-};
+}
 
 /* A JSON file, written through a file beside it so a crash halfway leaves the last whole one. */
-export const fileStorage = (path: string): WindowStateStorage => {
+export function fileStorage(path: string): WindowStateStorage {
     removeLeftoverTemps(path);
 
     return {
@@ -121,7 +126,7 @@ export const fileStorage = (path: string): WindowStateStorage => {
         // The write runs in a timer of the main process, which has no promise to wait on.
         write: (text) => writeAtomicSync(path, text, 0o666)
     };
-};
+}
 
 export interface WindowStateOptions {
     storage: WindowStateStorage;
@@ -136,7 +141,7 @@ export interface WindowStateOptions {
 
 const FILE_VERSION = 1;
 
-const isSaved = (value: unknown): value is SavedWindow => {
+function isSaved(value: unknown): value is SavedWindow {
     if (typeof value !== 'object' || value === null) {
         return false;
     }
@@ -146,9 +151,9 @@ const isSaved = (value: unknown): value is SavedWindow => {
     const whole = (key: string): boolean => Number.isInteger(saved[key]);
 
     return whole('x') && whole('y') && whole('width') && whole('height') && (saved.width as number) > 0 && (saved.height as number) > 0;
-};
+}
 
-const parse = (text: string | null): Map<string, SavedWindow> => {
+function parse(text: string | null): Map<string, SavedWindow> {
     const windows = new Map<string, SavedWindow>();
 
     if (text === null) {
@@ -172,10 +177,10 @@ const parse = (text: string | null): Map<string, SavedWindow> => {
     }
 
     return windows;
-};
+}
 
 /* Keeps where each window stood by a key the app chooses, written a moment after it stops moving and when it closes. */
-export const createWindowState = (options: WindowStateOptions) => {
+export function createWindowState(options: WindowStateOptions) {
     const delayMs = options.delayMs ?? 500;
     const later = options.setTimeout ?? ((run, ms) => setTimeout(run, ms));
     const cancel = options.clearTimeout ?? ((timer) => clearTimeout(timer as ReturnType<typeof setTimeout>));
@@ -267,6 +272,6 @@ export const createWindowState = (options: WindowStateOptions) => {
             }
         }
     };
-};
+}
 
 export type WindowState = ReturnType<typeof createWindowState>;

@@ -101,7 +101,7 @@ interface TimelineContextValue {
 
 const TimelineContext = createContext<TimelineContextValue | null>(null);
 
-const useTimeline = (part: string): TimelineContextValue => {
+function useTimeline(part: string): TimelineContextValue {
     const context = useContext(TimelineContext);
 
     if (context === null) {
@@ -109,7 +109,7 @@ const useTimeline = (part: string): TimelineContextValue => {
     }
 
     return context;
-};
+}
 
 /* Two columns, the labels and the bars, from the width a row of both needs; one above the other below it. */
 const COLUMNS = 'grid grid-cols-1 @xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]';

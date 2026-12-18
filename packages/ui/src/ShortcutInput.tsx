@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type Ref } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Keys } from './Kbd.tsx';
 import { isApplePlatform } from './platform.ts';
-import { formatShortcut, shortcutFromEvent, type Shortcut } from './shortcut.ts';
+import { formatShortcut, isAltGrText, shortcutFromEvent, type Shortcut } from './shortcut.ts';
 
 /* The words, when the app wants its own; each falls back to the library's. */
 export interface ShortcutInputLabels {
@@ -79,7 +79,7 @@ export function ShortcutInput({ value, onChange, label, validate, onRecordingCha
             event.preventDefault();
             event.stopImmediatePropagation();
 
-            if (event.repeat || event.isComposing || MODIFIER_KEYS.has(event.key)) {
+            if (event.repeat || event.isComposing || MODIFIER_KEYS.has(event.key) || isAltGrText(event, apple)) {
                 return;
             }
 

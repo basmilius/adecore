@@ -9,7 +9,7 @@ const RENAME_COLUMN = [3, 25];
 const DROP_COLUMN = [3, 35];
 
 /* Whether `ALTER TABLE .. ADD COLUMN` takes the column; it refuses a key, a stored computed value, or a NOT NULL column with nothing to fill the rows with. */
-const addable = (column: ColumnDraft): boolean => {
+function addable(column: ColumnDraft): boolean {
     if (column.autoIncrement || (column.generated && column.generatedClause !== null && /\bSTORED\b/i.test(column.generatedClause))) {
         return false;
     }
@@ -24,9 +24,9 @@ const addable = (column: ColumnDraft): boolean => {
     const clause = defaultClause(expression);
 
     return !clause.startsWith('(') && !/^CURRENT_|^LOCALTIME|^NOW/i.test(clause) && (column.nullable || !/^NULL$/i.test(clause));
-};
+}
 
-const needsRebuild = (dialect: Dialect, original: TableDraft, diff: TableDiff): boolean => {
+function needsRebuild(dialect: Dialect, original: TableDraft, diff: TableDiff): boolean {
     if (diff.optionsChanged || diff.primaryKeyChanged || diff.droppedForeignKeys.length > 0 || diff.addedForeignKeys.length > 0) {
         return true;
     }
@@ -50,10 +50,10 @@ const needsRebuild = (dialect: Dialect, original: TableDraft, diff: TableDiff): 
     }
 
     return [...diff.droppedIndexes, ...diff.renamedIndexes.map(({ from }) => from)].some((index) => isAutoIndex(index.name));
-};
+}
 
 /* The steps of https://www.sqlite.org/lang_altertable.html under "Making Other Kinds Of Table Schema Changes", which keep the rows, the indexes and the foreign keys of other tables intact. */
-const rebuildSql = (dialect: Dialect, schema: string, original: TableDraft, draft: TableDraft, diff: TableDiff): string[] => {
+function rebuildSql(dialect: Dialect, schema: string, original: TableDraft, draft: TableDraft, diff: TableDiff): string[] {
     const temporary = `new_${draft.name}`;
     const { table, indexes } = createTableParts(dialect, schema, draft, temporary);
     const copied = diff.keptColumns.filter((kept) => !kept.column.generated);
@@ -75,9 +75,9 @@ const rebuildSql = (dialect: Dialect, schema: string, original: TableDraft, draf
     );
 
     return statements;
-};
+}
 
-export const sqliteAlterSql = (dialect: Dialect, schema: string, original: TableDraft, draft: TableDraft, diff: TableDiff): string[] => {
+export function sqliteAlterSql(dialect: Dialect, schema: string, original: TableDraft, draft: TableDraft, diff: TableDiff): string[] {
     if (needsRebuild(dialect, original, diff)) {
         return rebuildSql(dialect, schema, original, draft, diff);
     }
@@ -110,4 +110,4 @@ export const sqliteAlterSql = (dialect: Dialect, schema: string, original: Table
     }
 
     return statements;
-};
+}

@@ -26,7 +26,9 @@ const VALUES = [
     [null, 50, 4]
 ];
 
-const wrap = (node: ReactNode): ReactNode => <UIProvider i18n={i18n}>{node}</UIProvider>;
+function wrap(node: ReactNode): ReactNode {
+    return <UIProvider i18n={i18n}>{node}</UIProvider>;
+}
 
 const heatmap = <Heatmap rows={ROWS} columns={COLUMNS} values={VALUES} label="Events per weekday and hour" valueLabel="Events" />;
 

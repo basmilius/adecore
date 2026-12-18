@@ -14,7 +14,9 @@ function machine(accounts: ProviderAccounts['accounts']): ProviderAccounts {
     return { accounts, statuses: [] };
 }
 
-const loaded = (accounts: ProviderAccounts | null): ProviderAccountsRow => ({ accounts, loaded: true });
+function loaded(accounts: ProviderAccounts | null): ProviderAccountsRow {
+    return { accounts, loaded: true };
+}
 
 const defaultOff = machine({
     claude: { kind: 'claude', enabled: false },
@@ -24,7 +26,9 @@ const defaultOff = machine({
     codex: { kind: 'codex' }
 });
 
-const ids = (choice: NewAccountChoice): string[] | null => (choice.status === 'ready' ? choice.offered.map((entry) => entry.id) : null);
+function ids(choice: NewAccountChoice): string[] | null {
+    return choice.status === 'ready' ? choice.offered.map((entry) => entry.id) : null;
+}
 
 describe('the account choice of a new chat', () => {
     test('offers only the accounts that are on, with two or more of them', () => {

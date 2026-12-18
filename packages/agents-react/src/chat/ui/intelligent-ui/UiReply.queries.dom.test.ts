@@ -416,13 +416,13 @@ async function mountLive(scopeId: string, source: string, frozen?: unknown) {
     };
 }
 
-const fresh =
-    (value: unknown, id: string): Reader =>
-    async () => ({ state: 'fresh', value, readId: id, readAt: Date.now() });
+function fresh(value: unknown, id: string): Reader {
+    return async () => ({ state: 'fresh', value, readId: id, readAt: Date.now() });
+}
 
-const failed =
-    (code: string): Reader =>
-    async () => ({ state: 'failed', readAt: Date.now(), code });
+function failed(code: string): Reader {
+    return async () => ({ state: 'failed', readAt: Date.now(), code });
+}
 
 const STAT = '$data = @Query("status", {})\n<Stats><Stat label="Count" value={$data.count}/></Stats>';
 

@@ -93,8 +93,8 @@ const DEFAULT_EXECUTE_LIMIT = 500;
 const DEFAULT_EXECUTE_CELL_LIMIT = 65536;
 const DEFAULT_MAX_BYTES = 8388608;
 
-const toTables = (database: FakeDatabase): Map<string, Map<string, Table>> =>
-    new Map(
+function toTables(database: FakeDatabase): Map<string, Map<string, Table>> {
+    return new Map(
         Object.entries(database.schemas).map(([schema, tables]) => [
             schema,
             new Map(
@@ -117,8 +117,9 @@ const toTables = (database: FakeDatabase): Map<string, Map<string, Table>> =>
             )
         ])
     );
+}
 
-const findSchema = (session: Session, schema: string): Map<string, Table> => {
+function findSchema(session: Session, schema: string): Map<string, Table> {
     const tables = session.schemas.get(schema);
 
     if (tables === undefined) {
@@ -126,9 +127,9 @@ const findSchema = (session: Session, schema: string): Map<string, Table> => {
     }
 
     return tables;
-};
+}
 
-const findTable = (session: Session, schema: string, name: string): Table => {
+function findTable(session: Session, schema: string, name: string): Table {
     const table = findSchema(session, schema).get(name);
 
     if (table === undefined) {
@@ -136,9 +137,9 @@ const findTable = (session: Session, schema: string, name: string): Table => {
     }
 
     return table;
-};
+}
 
-const rowKeyOf = (table: Table): string[] | null => {
+function rowKeyOf(table: Table): string[] | null {
     if (table.primaryKey.length > 0) {
         return table.primaryKey;
     }
@@ -148,9 +149,9 @@ const rowKeyOf = (table: Table): string[] | null => {
     );
 
     return unique === undefined ? null : [...unique.columns];
-};
+}
 
-const columnIndex = (table: Table, name: string): number => {
+function columnIndex(table: Table, name: string): number {
     const index = table.columns.findIndex((column) => column.name === name);
 
     if (index === -1) {
@@ -158,20 +159,21 @@ const columnIndex = (table: Table, name: string): number => {
     }
 
     return index;
-};
+}
 
-const isSameValue = (left: Value, right: Value): boolean => {
+function isSameValue(left: Value, right: Value): boolean {
     if (left !== null && right !== null && typeof left === 'object' && typeof right === 'object') {
         return left.hex === right.hex;
     }
 
     return left === right;
-};
+}
 
-const matches = (table: Table, row: readonly Value[], key: RowKey): boolean =>
-    Object.entries(key).every(([name, value]) => isSameValue(row[columnIndex(table, name)]!, value));
+function matches(table: Table, row: readonly Value[], key: RowKey): boolean {
+    return Object.entries(key).every(([name, value]) => isSameValue(row[columnIndex(table, name)]!, value));
+}
 
-const toCell = (value: Value, cellLimit: number): Cell => {
+function toCell(value: Value, cellLimit: number): Cell {
     if (typeof value === 'string' && value.length > cellLimit) {
         return { kind: 'longText', preview: value.slice(0, cellLimit), length: value.length };
     }
@@ -183,17 +185,18 @@ const toCell = (value: Value, cellLimit: number): Cell => {
     }
 
     return value;
-};
+}
 
-const toResultColumns = (table: Table): ResultColumn[] =>
-    table.columns.map(({ name, type, kind }) => ({ name, type, kind, source: { schema: table.schema, table: table.name, column: name } }));
+function toResultColumns(table: Table): ResultColumn[] {
+    return table.columns.map(({ name, type, kind }) => ({ name, type, kind, source: { schema: table.schema, table: table.name, column: name } }));
+}
 
 /* What the rows of one response may still take, shared by the results of a script as the helper does. */
 interface ByteBudget {
     left: number;
 }
 
-const toRowsResult = (table: Table, rows: readonly (readonly Value[])[], offset: number, limit: number, cellLimit: number, budget: ByteBudget): RowsResult => {
+function toRowsResult(table: Table, rows: readonly (readonly Value[])[], offset: number, limit: number, cellLimit: number, budget: ByteBudget): RowsResult {
     const page: Cell[][] = [];
 
     for (const row of rows.slice(offset, offset + limit)) {
@@ -210,9 +213,9 @@ const toRowsResult = (table: Table, rows: readonly (readonly Value[])[], offset:
     }
 
     return { columns: toResultColumns(table), rows: page, hasMore: rows.length > offset + limit, elapsedMs: 0 };
-};
+}
 
-const defaultOf = (column: ColumnInfo, table: Table): Value => {
+function defaultOf(column: ColumnInfo, table: Table): Value {
     if (column.autoIncrement) {
         const index = table.columns.indexOf(column);
 
@@ -246,9 +249,9 @@ const defaultOf = (column: ColumnInfo, table: Table): Value => {
     }
 
     return expression;
-};
+}
 
-const resolveEdit = (column: ColumnInfo, table: Table, value: Value | { readonly kind: 'default' }): Value => {
+function resolveEdit(column: ColumnInfo, table: Table, value: Value | { readonly kind: 'default' }): Value {
     const resolved = value !== null && typeof value === 'object' && value.kind === 'default' ? defaultOf(column, table) : (value as Value);
 
     if (resolved === null && !column.nullable && !column.autoIncrement) {
@@ -256,10 +259,10 @@ const resolveEdit = (column: ColumnInfo, table: Table, value: Value | { readonly
     }
 
     return resolved;
-};
+}
 
 /* Applies the changes to a copy of the rows, so a failed change leaves the table as it was. */
-const applyChanges = (table: Table, changes: DatabaseParams<'apply'>['changes']): number => {
+function applyChanges(table: Table, changes: DatabaseParams<'apply'>['changes']): number {
     if (table.kind === 'view') {
         throw new FakeError('unsupported', 'A view cannot be edited.');
     }
@@ -320,12 +323,12 @@ const applyChanges = (table: Table, changes: DatabaseParams<'apply'>['changes'])
     table.rows = draft.rows;
 
     return changes.length;
-};
+}
 
 const SELECT_ALL = /^select\s+\*\s+from\s+(\S+)$/i;
 
 /* The table of a `SELECT * FROM <table>`, the only statement the fake runs. */
-const selectedTable = (session: Session, sql: string): Table => {
+function selectedTable(session: Session, sql: string): Table {
     const name = SELECT_ALL.exec(sql.trim().replace(/;+$/, ''))?.[1]?.replace(/^[`"]|[`"]$/g, '');
 
     if (name === undefined) {
@@ -333,9 +336,9 @@ const selectedTable = (session: Session, sql: string): Table => {
     }
 
     return findTable(session, session.schema ?? session.schemas.keys().next().value ?? '', name);
-};
+}
 
-const runStatement = (session: Session, sql: string, limit: number, cellLimit: number, budget: ByteBudget): StatementResult => {
+function runStatement(session: Session, sql: string, limit: number, cellLimit: number, budget: ByteBudget): StatementResult {
     try {
         const table = selectedTable(session, sql);
 
@@ -352,16 +355,16 @@ const runStatement = (session: Session, sql: string, limit: number, cellLimit: n
 
         throw error;
     }
-};
+}
 
-const selectSchema = (session: Session, schema: string | undefined): void => {
+function selectSchema(session: Session, schema: string | undefined): void {
     if (schema === undefined) {
         return;
     }
 
     findSchema(session, schema);
     session.schema = schema;
-};
+}
 
 type Handlers = { readonly [M in DatabaseMethod]: (params: DatabaseParams<M>) => DatabaseResult<M> };
 
@@ -374,7 +377,7 @@ type Handlers = { readonly [M in DatabaseMethod]: (params: DatabaseParams<M>) =>
  * `transaction` only raises a flag that `execute` reports, and a rollback does not undo a change. There
  * are no files, so `export`, `import` and `sample` answer `unsupported`.
  */
-export const fakeDatabaseTransport = (options: FakeDatabaseTransportOptions): DatabaseTransport => {
+export function fakeDatabaseTransport(options: FakeDatabaseTransportOptions): DatabaseTransport {
     const databases = new Map(Object.entries(options.databases).map(([name, database]) => [name, toTables(database)]));
     const sessions = new Map<string, Session>();
     const waiting = new Map<string, () => void>();
@@ -577,4 +580,4 @@ export const fakeDatabaseTransport = (options: FakeDatabaseTransportOptions): Da
             });
         });
     };
-};
+}

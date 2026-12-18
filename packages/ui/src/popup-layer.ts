@@ -33,4 +33,6 @@ function LayerPositioner({ open: isOpen, ...props }: ComponentProps<'div'> & { r
     return createElement('div', props);
 }
 
-export const renderPositioner = (props: ComponentProps<'div'>, state: { open: boolean }) => createElement(LayerPositioner, { ...props, open: state.open });
+export function renderPositioner(props: ComponentProps<'div'>, state: { open: boolean }) {
+    return createElement(LayerPositioner, { ...props, open: state.open });
+}

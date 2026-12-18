@@ -17,12 +17,12 @@ export interface FormatSource {
 let source: FormatSource = { language: () => 'en', region: () => FORMAT_LANGUAGE, subscribe: () => () => {} };
 
 /* Answers the source it replaced, so a test can put that one back. */
-export const setFormatSource = (next: FormatSource): FormatSource => {
+export function setFormatSource(next: FormatSource): FormatSource {
     const previous = source;
     source = next;
 
     return previous;
-};
+}
 
 /* The country most of a language's speakers are in. */
 const LANGUAGE_REGIONS: Record<string, string> = { en: 'en-US', nl: 'nl-NL' };
@@ -31,10 +31,12 @@ const LANGUAGE_REGIONS: Record<string, string> = { en: 'en-US', nl: 'nl-NL' };
 const FALLBACK_LOCALE = 'en-US';
 
 /* A month and a weekday are words, so they come from the language; the order, the separators and the clock come from the region. */
-const wordLocale = (): string => source.language();
+function wordLocale(): string {
+    return source.language();
+}
 
 /* macOS hands out locales with overrides attached, and a formatter built on one `Intl` does not know throws. */
-const usable = (tag: string | undefined): string | null => {
+function usable(tag: string | undefined): string | null {
     if (tag === undefined || tag === '') {
         return null;
     }
@@ -44,13 +46,13 @@ const usable = (tag: string | undefined): string | null => {
     } catch {
         return null;
     }
-};
+}
 
 /*
  * In a desktop shell Chromium's locale is the language of the app bundle, so an English bundle on a
  * Dutch Mac would write `08:00 AM`; the shell passes the system's region in instead (`systemLocale`).
  */
-export const systemLocale = (): string => {
+export function systemLocale(): string {
     const fromShell = usable(source.systemLocale?.());
 
     if (fromShell !== null) {
@@ -62,30 +64,36 @@ export const systemLocale = (): string => {
     }
 
     return usable(navigator.languages?.[0] ?? navigator.language) ?? FALLBACK_LOCALE;
-};
+}
 
 /* The system's own region when it already speaks the language, so Dutch in Belgium keeps writing dates the Belgian way. */
-const regionOfLanguage = (): string => {
+function regionOfLanguage(): string {
     const language = source.language();
     const system = systemLocale();
 
     return system.toLowerCase().startsWith(language) ? system : (LANGUAGE_REGIONS[language] ?? language);
-};
+}
 
-const resolve = (region: string): string => {
+function resolve(region: string): string {
     if (region === FORMAT_LANGUAGE) {
         return regionOfLanguage();
     }
 
     return region === FORMAT_SYSTEM ? systemLocale() : region;
-};
+}
 
 /* Read outside React as well, so it is a plain function rather than a hook. */
-export const formatLocale = (): string => resolve(source.region());
+export function formatLocale(): string {
+    return resolve(source.region());
+}
 
-const subscribe = (onChange: () => void): (() => void) => source.subscribe(onChange);
+function subscribe(onChange: () => void): () => void {
+    return source.subscribe(onChange);
+}
 
-export const useFormatLocale = (): string => useSyncExternalStore(subscribe, formatLocale, formatLocale);
+export function useFormatLocale(): string {
+    return useSyncExternalStore(subscribe, formatLocale, formatLocale);
+}
 
 interface Cached<T> {
     locale: string | undefined;
@@ -93,12 +101,12 @@ interface Cached<T> {
 }
 
 /* A module-level options object shares its formatter across rows; a changed locale replaces it. */
-const cacheFor = <O extends object, T>(
+function cacheFor<O extends object, T>(
     store: WeakMap<O, Cached<T>>,
     options: O,
     locale: string | undefined,
     build: (locale: string | undefined, options: O) => T
-): T => {
+): T {
     const hit = store.get(options);
 
     if (hit !== undefined && hit.locale === locale) {
@@ -109,7 +117,7 @@ const cacheFor = <O extends object, T>(
     store.set(options, { locale, formatter });
 
     return formatter;
-};
+}
 
 const numbers = new WeakMap<Intl.NumberFormatOptions, Cached<Intl.NumberFormat>>();
 const dates = new WeakMap<Intl.DateTimeFormatOptions, Cached<Intl.DateTimeFormat>>();
@@ -117,28 +125,33 @@ const words = new WeakMap<Intl.DateTimeFormatOptions, Cached<Intl.DateTimeFormat
 const relatives = new WeakMap<Intl.RelativeTimeFormatOptions, Cached<Intl.RelativeTimeFormat>>();
 const names = new WeakMap<Intl.CollatorOptions, Cached<Intl.Collator>>();
 
-export const numberFormatter = (options: Intl.NumberFormatOptions): Intl.NumberFormat =>
-    cacheFor(numbers, options, formatLocale(), (locale, spec) => new Intl.NumberFormat(locale, spec));
+export function numberFormatter(options: Intl.NumberFormatOptions): Intl.NumberFormat {
+    return cacheFor(numbers, options, formatLocale(), (locale, spec) => new Intl.NumberFormat(locale, spec));
+}
 
-export const dateFormatter = (options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat =>
-    cacheFor(dates, options, formatLocale(), (locale, spec) => new Intl.DateTimeFormat(locale, spec));
+export function dateFormatter(options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
+    return cacheFor(dates, options, formatLocale(), (locale, spec) => new Intl.DateTimeFormat(locale, spec));
+}
 
 /* Never shown whole: only its month, weekday, era and day period are lifted out of it. */
-export const wordFormatter = (options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat =>
-    cacheFor(words, options, wordLocale(), (locale, spec) => new Intl.DateTimeFormat(locale, spec));
+export function wordFormatter(options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
+    return cacheFor(words, options, wordLocale(), (locale, spec) => new Intl.DateTimeFormat(locale, spec));
+}
 
 /* `3 min. geleden` is words as much as a number, so the language writes it, the way it writes a month. */
-export const relativeFormatter = (options: Intl.RelativeTimeFormatOptions): Intl.RelativeTimeFormat =>
-    cacheFor(relatives, options, wordLocale(), (locale, spec) => new Intl.RelativeTimeFormat(locale, spec));
+export function relativeFormatter(options: Intl.RelativeTimeFormatOptions): Intl.RelativeTimeFormat {
+    return cacheFor(relatives, options, wordLocale(), (locale, spec) => new Intl.RelativeTimeFormat(locale, spec));
+}
 
 /* Proper names keep the runtime locale; a shared options object reuses its collator. */
-export const nameCollator = (options: Intl.CollatorOptions): Intl.Collator =>
-    cacheFor(names, options, undefined, (locale, spec) => new Intl.Collator(locale, spec));
+export function nameCollator(options: Intl.CollatorOptions): Intl.Collator {
+    return cacheFor(names, options, undefined, (locale, spec) => new Intl.Collator(locale, spec));
+}
 
 const collators = new Map<string, Intl.Collator>();
 
 /* Labels are words, so the language sorts them: Dutch puts Tekening after Terminal where English puts Drawing before it. */
-export const labelCollator = (): Intl.Collator => {
+export function labelCollator(): Intl.Collator {
     const locale = wordLocale();
     let collator = collators.get(locale);
 
@@ -148,13 +161,13 @@ export const labelCollator = (): Intl.Collator => {
     }
 
     return collator;
-};
+}
 
 let nameCollators: { loose: Intl.Collator; exact: Intl.Collator } | null = null;
 
 /* For names that are no words, such as files: what `localeCompare` did, without a collator built on every call. */
-export const nameOrder = (left: string, right: string): number => {
+export function nameOrder(left: string, right: string): number {
     nameCollators ??= { loose: new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' }), exact: new Intl.Collator() };
 
     return nameCollators.loose.compare(left, right) || nameCollators.exact.compare(left, right);
-};
+}

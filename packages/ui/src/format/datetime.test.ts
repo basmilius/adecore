@@ -30,13 +30,13 @@ afterAll(() => {
 
 const AT = new Date(2026, 8, 19, 8, 5);
 
-const inRegion = (region: string): void => {
+function inRegion(region: string): void {
     source.set({ region });
-};
+}
 
-const inLanguage = (language: string): void => {
+function inLanguage(language: string): void {
     source.set({ language });
-};
+}
 
 afterEach(() => {
     source.set({ region: FORMAT_LANGUAGE, language: 'en' });

@@ -199,7 +199,7 @@ export function useTabDrag(options: TabDragOptions): TabDrag {
         setInsertion(held.landing === null ? null : insertionLeft(strip.current, others, held.landing));
     };
 
-    const onPointerEnd = (event: PointerEvent<HTMLElement>, cancelled: boolean): void => {
+    const onPointerEnd = (event: PointerEvent<HTMLElement>, canceled: boolean): void => {
         const held = press.current;
 
         if (held === null || held.pointerId !== event.pointerId || held.mode === 'out' || held.mode === 'window') {
@@ -209,7 +209,7 @@ export function useTabDrag(options: TabDragOptions): TabDrag {
         press.current = null;
         setInsertion(null);
 
-        if (held.mode !== 'reorder' || cancelled) {
+        if (held.mode !== 'reorder' || canceled) {
             return;
         }
 

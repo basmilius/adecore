@@ -12,7 +12,9 @@ const i18n = i18next.createInstance();
 
 await i18n.init({ lng: 'en', fallbackLng: 'en', resources: {}, interpolation: { escapeValue: false } });
 
-const render = (node: ReactNode): string => renderToStaticMarkup(<UIProvider i18n={i18n}>{node}</UIProvider>);
+function render(node: ReactNode): string {
+    return renderToStaticMarkup(<UIProvider i18n={i18n}>{node}</UIProvider>);
+}
 
 const project: ProjectSwitcherItem = { id: 'studio', name: 'Studio', icon: <span aria-hidden>Folder</span> };
 

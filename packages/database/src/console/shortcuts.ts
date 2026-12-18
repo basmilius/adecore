@@ -6,7 +6,7 @@ export const RUN_SHORTCUT = /* @__PURE__ */ shortcut('Mod+Enter');
 export const RUN_ALL_SHORTCUT = /* @__PURE__ */ shortcut('Mod+Shift+Enter');
 
 /* The run a key event asks for, or null when it is neither run key. `apple` is the one `matchesShortcut` takes. */
-export const runScopeOf = (event: KeyLike, apple: boolean): QueryConsoleRunScope | null => {
+export function runScopeOf(event: KeyLike, apple: boolean): QueryConsoleRunScope | null {
     if (matchesShortcut(RUN_ALL_SHORTCUT, event, apple)) {
         return 'all';
     }
@@ -16,4 +16,4 @@ export const runScopeOf = (event: KeyLike, apple: boolean): QueryConsoleRunScope
     }
 
     return null;
-};
+}

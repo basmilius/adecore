@@ -1,7 +1,6 @@
-import { UsageProviderSchema, type UsageProvider } from '@adecore/agent-contracts';
-import type { CodexParserState } from './readers/codex.ts';
 import type { UsageRecord } from './record.ts';
 import { CURRENT_ROW, decodeRows, RowWriter, type RecordRow } from './rows.ts';
+import { decodeScan, encodeScan, type ScanState, type StateRow } from './scan-state.ts';
 
 /*
  * The single index usage was kept in before history and scan state went apart. The store reads it
@@ -11,32 +10,16 @@ const INDEX_VERSION = 3;
 /* Before accounts: every record was the default account's, so it reads as that without a scan. */
 const ACCOUNTLESS_VERSION = 1;
 
-export interface IndexedFile {
-    provider: UsageProvider;
-    size: number;
-    mtimeMs: number;
-    offset: number;
+export interface IndexedFile extends ScanState {
     records: UsageRecord[];
     tail: UsageRecord[];
-    codex: CodexParserState | null;
-    head: string | null;
-    parserVersion?: number;
-    compressed?: boolean;
 }
 
 export type UsageIndex = Map<string, IndexedFile>;
 
-interface FileRow {
-    p: UsageProvider;
-    s: number;
-    m: number;
-    o: number;
+interface FileRow extends StateRow {
     r: RecordRow[];
     t: RecordRow[];
-    c: CodexParserState | null;
-    h?: string;
-    v?: number;
-    z?: boolean;
 }
 
 interface IndexFile {
@@ -54,16 +37,9 @@ export function encodeIndex(index: UsageIndex): string {
 
     for (const [path, file] of index) {
         files[path] = {
-            p: file.provider,
-            s: file.size,
-            m: file.mtimeMs,
-            o: file.offset,
-            c: file.codex,
+            ...encodeScan(file),
             r: file.records.map((record) => writer.row(record)),
-            t: file.tail.map((record) => writer.row(record)),
-            ...(file.head === null ? {} : { h: file.head }),
-            ...(file.parserVersion === undefined ? {} : { v: file.parserVersion }),
-            ...(file.compressed === undefined ? {} : { z: file.compressed })
+            t: file.tail.map((record) => writer.row(record))
         };
     }
 
@@ -101,12 +77,9 @@ export function decodeIndex(text: string): UsageIndex | null {
     const shape = { accountless: version === ACCOUNTLESS_VERSION, maxLength: version === INDEX_VERSION ? CURRENT_ROW.maxLength : 14 };
 
     for (const [path, file] of Object.entries(document.files ?? {})) {
-        // Every provider the schema knows, so a new one is never dropped from the index it was saved in.
-        if (!UsageProviderSchema.safeParse(file.p).success) {
-            continue;
-        }
+        const scan = decodeScan(file);
 
-        if (typeof file.s !== 'number' || typeof file.m !== 'number' || typeof file.o !== 'number' || file.o < 0) {
+        if (scan === null) {
             continue;
         }
 
@@ -117,18 +90,7 @@ export function decodeIndex(text: string): UsageIndex | null {
             continue;
         }
 
-        index.set(path, {
-            provider: file.p,
-            size: file.s,
-            mtimeMs: file.m,
-            offset: file.o,
-            records,
-            tail,
-            codex: file.c ?? null,
-            head: typeof file.h === 'string' ? file.h : null,
-            ...(typeof file.v === 'number' ? { parserVersion: file.v } : {}),
-            ...(typeof file.z === 'boolean' ? { compressed: file.z } : {})
-        });
+        index.set(path, { ...scan, records, tail });
     }
 
     return index;

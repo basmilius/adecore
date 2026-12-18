@@ -32,14 +32,16 @@ interface VisibleRange {
     readonly end: number;
 }
 
-export const scrollBlock = (top: number): number => Math.floor(Math.max(0, top) / (ROW_BLOCK * ROW_HEIGHT));
+export function scrollBlock(top: number): number {
+    return Math.floor(Math.max(0, top) / (ROW_BLOCK * ROW_HEIGHT));
+}
 
 /*
  * The rows to draw while the top of a viewport `height` pixels tall is in `block`: those in view and a
  * viewport more on each side, rounded out to whole blocks. A fast scroll finds its next rows drawn, and
  * the window moves, and the grid draws, once per block instead of once per row.
  */
-export const drawnRange = (block: number, height: number, count: number): VisibleRange => {
+export function drawnRange(block: number, height: number, count: number): VisibleRange {
     if (count <= 0 || height <= 0) {
         return { start: 0, end: 0 };
     }
@@ -50,13 +52,13 @@ export const drawnRange = (block: number, height: number, count: number): Visibl
     const end = Math.min(count, Math.ceil((top + ROW_BLOCK + 2 * page) / ROW_BLOCK) * ROW_BLOCK);
 
     return { start: Math.min(start, end), end };
-};
+}
 
 /*
  * Where to scroll so that an item at `start` that is `size` long is in view. `leading` is the part of
  * the viewport a sticky header or gutter covers. Returns `scroll` itself when the item is already visible.
  */
-export const scrollToReveal = (start: number, size: number, scroll: number, viewport: number, leading: number): number => {
+export function scrollToReveal(start: number, size: number, scroll: number, viewport: number, leading: number): number {
     if (start < scroll + leading) {
         return Math.max(0, start - leading);
     }
@@ -66,9 +68,9 @@ export const scrollToReveal = (start: number, size: number, scroll: number, view
     }
 
     return scroll;
-};
+}
 
-export const columnOffsets = (widths: readonly number[]): number[] => {
+export function columnOffsets(widths: readonly number[]): number[] {
     let offset = 0;
 
     return widths.map((width) => {
@@ -77,26 +79,40 @@ export const columnOffsets = (widths: readonly number[]): number[] => {
 
         return left;
     });
-};
+}
 
-export const gutterWidth = (rowCount: number): number => Math.max(GUTTER_MIN_WIDTH, String(Math.max(rowCount, 1)).length * CHARACTER_WIDTH + CELL_PADDING);
+export function gutterWidth(rowCount: number): number {
+    return Math.max(GUTTER_MIN_WIDTH, String(Math.max(rowCount, 1)).length * CHARACTER_WIDTH + CELL_PADDING);
+}
 
-export const clampColumnWidth = (width: number): number => Math.max(MIN_COLUMN_WIDTH, Math.min(Math.ceil(width), MAX_COLUMN_WIDTH));
+export function clampColumnWidth(width: number): number {
+    return Math.max(MIN_COLUMN_WIDTH, Math.min(Math.ceil(width), MAX_COLUMN_WIDTH));
+}
 
-const bodyWidth = (texts: readonly string[]): number => texts.reduce((longest, text) => Math.max(longest, text.length), 0) * CHARACTER_WIDTH;
+function bodyWidth(texts: readonly string[]): number {
+    return texts.reduce((longest, text) => Math.max(longest, text.length), 0) * CHARACTER_WIDTH;
+}
 
-const headerWidth = (header: string, keyed: boolean): number => header.length * CHARACTER_WIDTH + (keyed ? KEY_ICON_ROOM : 0) + SORT_ROOM;
+function headerWidth(header: string, keyed: boolean): number {
+    return header.length * CHARACTER_WIDTH + (keyed ? KEY_ICON_ROOM : 0) + SORT_ROOM;
+}
 
-export const estimateColumnWidth = (header: string, samples: readonly string[], keyed: boolean): number =>
-    clampColumnWidth(Math.max(bodyWidth(samples.slice(0, SAMPLE_ROWS)), headerWidth(header, keyed)) + CELL_PADDING);
+export function estimateColumnWidth(header: string, samples: readonly string[], keyed: boolean): number {
+    return clampColumnWidth(Math.max(bodyWidth(samples.slice(0, SAMPLE_ROWS)), headerWidth(header, keyed)) + CELL_PADDING);
+}
 
-export const fitColumnWidth = (header: string, texts: readonly string[], keyed: boolean): number =>
-    Math.max(MIN_COLUMN_WIDTH, Math.min(Math.ceil(Math.max(bodyWidth(texts), headerWidth(header, keyed)) + CELL_PADDING), MAX_FIT_WIDTH));
+export function fitColumnWidth(header: string, texts: readonly string[], keyed: boolean): number {
+    return Math.max(MIN_COLUMN_WIDTH, Math.min(Math.ceil(Math.max(bodyWidth(texts), headerWidth(header, keyed)) + CELL_PADDING), MAX_FIT_WIDTH));
+}
 
-export const isDoubleClick = (previous: number | null, now: number): boolean => previous !== null && now - previous <= DOUBLE_CLICK_MS;
+export function isDoubleClick(previous: number | null, now: number): boolean {
+    return previous !== null && now - previous <= DOUBLE_CLICK_MS;
+}
 
 /*
  * The estimated widths of a new page, never narrower than they were. A page with longer content widens
  * a column; a page with shorter content leaves it, so a sort does not make columns jump.
  */
-export const growWidths = (previous: readonly number[], next: readonly number[]): number[] => next.map((width, index) => Math.max(width, previous[index] ?? 0));
+export function growWidths(previous: readonly number[], next: readonly number[]): number[] {
+    return next.map((width, index) => Math.max(width, previous[index] ?? 0));
+}

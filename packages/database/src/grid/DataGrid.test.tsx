@@ -17,12 +17,13 @@ await i18n.init({ lng: 'en', fallbackLng: 'en', resources: {}, interpolation: { 
 
 const client = { session: () => ({}) } as unknown as DatabaseClient;
 
-const render = (node: ReactNode): string =>
-    renderToStaticMarkup(
+function render(node: ReactNode): string {
+    return renderToStaticMarkup(
         <UIProvider i18n={i18n}>
             <DatabaseProvider client={client}>{node}</DatabaseProvider>
         </UIProvider>
     );
+}
 
 const columns: GridColumn[] = [
     { name: 'id', type: 'INTEGER', kind: 'integer', primaryKey: true },

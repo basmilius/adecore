@@ -24,7 +24,7 @@ async function flush(): Promise<void> {
 }
 
 function setup(text = 'word word') {
-    const timers: Array<{ callback: () => void; delay: number; cancelled: boolean }> = [];
+    const timers: Array<{ callback: () => void; delay: number; canceled: boolean }> = [];
 
     const searches: Array<{
         snapshot: { revision: number; text: string };
@@ -35,7 +35,7 @@ function setup(text = 'word word') {
 
     const captures: Array<{ range: { from: number; to: number }; result: ReturnType<typeof deferred<Awaited<ReturnType<EditorSearchClient['match']>>>> }> = [];
 
-    let cancelled = 0,
+    let canceled = 0,
         released = 0,
         disposed = 0,
         changed = 0;
@@ -54,8 +54,8 @@ function setup(text = 'word word') {
             return result.promise;
         },
         cancel() {
-            cancelled++;
-            searches.at(-1)?.result.reject(new EditorSearchError('superseded', 'cancelled'));
+            canceled++;
+            searches.at(-1)?.result.reject(new EditorSearchError('superseded', 'canceled'));
         },
         release() {
             released++;
@@ -72,11 +72,11 @@ function setup(text = 'word word') {
     const options = {
         createClient: () => client,
         schedule(callback: () => void, delay: number) {
-            const timer = { callback, delay, cancelled: false };
+            const timer = { callback, delay, canceled: false };
             timers.push(timer);
 
             return () => {
-                timer.cancelled = true;
+                timer.canceled = true;
             };
         },
         now: () => 0,
@@ -88,13 +88,13 @@ function setup(text = 'word word') {
     const find = new FindController(model, options);
 
     const fire = (delay: number): void => {
-        const timer = timers.find((timer) => !timer.cancelled && timer.delay === delay);
+        const timer = timers.find((timer) => !timer.canceled && timer.delay === delay);
 
         if (!timer) {
             throw new Error(`Missing timer ${delay}`);
         }
 
-        timer.cancelled = true;
+        timer.canceled = true;
         timer.callback();
     };
 
@@ -103,7 +103,7 @@ function setup(text = 'word word') {
         request.result.resolve({ revision: request.snapshot.revision, ranges: Uint32Array.from(ranges), limited });
     };
 
-    return { model, find, searches, captures, client, options, timers, fire, reply, counts: () => ({ cancelled, released, disposed, changed }) };
+    return { model, find, searches, captures, client, options, timers, fire, reply, counts: () => ({ canceled, released, disposed, changed }) };
 }
 
 const query: EditorFindQuery = { text: 'word', regex: true, caseSensitive: false, wholeWord: false };
@@ -137,7 +137,7 @@ test('new queries wait for a short active search and discard its obsolete result
     host.fire(0);
     await flush();
     expect(host.searches).toHaveLength(1);
-    expect(host.counts().cancelled).toBe(0);
+    expect(host.counts().canceled).toBe(0);
     host.reply();
     await flush();
     expect(host.find.state.count).toBe(0);
@@ -149,7 +149,7 @@ test('new queries wait for a short active search and discard its obsolete result
     host.find.dispose();
 });
 
-test('a long obsolete search is cancelled after the short-request grace period', async () => {
+test('a long obsolete search is canceled after the short-request grace period', async () => {
     const host = setup();
     host.find.set(query);
     host.fire(0);
@@ -159,7 +159,7 @@ test('a long obsolete search is cancelled after the short-request grace period',
     await flush();
     host.fire(200);
     await flush();
-    expect(host.counts().cancelled).toBe(1);
+    expect(host.counts().canceled).toBe(1);
     expect(host.searches).toHaveLength(2);
     host.reply([]);
     await flush();
@@ -231,7 +231,7 @@ test('timeout does not retry on edits; an explicit step retries', async () => {
     }
 
     expect(host.searches).toHaveLength(1);
-    expect(host.timers.filter((timer) => !timer.cancelled)).toHaveLength(0);
+    expect(host.timers.filter((timer) => !timer.canceled)).toHaveLength(0);
     host.find.step(1);
     host.fire(0);
     await flush();
@@ -363,12 +363,12 @@ test('a capture timeout is visible and does not trigger an automatic retry', asy
     expect(host.find.state.failed).toBeUndefined();
     expect(host.find.state.captureFailed).toBe('timeout');
     host.find.setPreview(true);
-    expect(host.timers.filter((timer) => !timer.cancelled)).toHaveLength(0);
+    expect(host.timers.filter((timer) => !timer.canceled)).toHaveLength(0);
     host.find.step(1);
     expect(host.find.state.current).toBe(1);
     expect(host.find.state.captureFailed).toBeUndefined();
     expect(host.searches).toHaveLength(1);
-    expect(host.timers.filter((timer) => !timer.cancelled)).toHaveLength(1);
+    expect(host.timers.filter((timer) => !timer.canceled)).toHaveLength(1);
     host.find.dispose();
 });
 
@@ -382,11 +382,11 @@ test('repeated explicit steps wait for the same search and keep the latest direc
     host.find.step(-1);
     host.find.step(-1);
     expect(host.searches).toHaveLength(1);
-    expect(host.timers.filter((timer) => !timer.cancelled)).toHaveLength(0);
+    expect(host.timers.filter((timer) => !timer.canceled)).toHaveLength(0);
     host.reply();
     await flush();
     expect(host.find.state.current).toBe(0);
-    expect(host.counts().cancelled).toBe(0);
+    expect(host.counts().canceled).toBe(0);
     host.find.dispose();
 });
 
@@ -419,7 +419,7 @@ test('a command cannot be displaced by live queries or preview lookups', async (
     }, 'live');
 
     expect(await preview).toBe('superseded');
-    expect(host.timers.filter((timer) => !timer.cancelled)).toHaveLength(0);
+    expect(host.timers.filter((timer) => !timer.canceled)).toHaveLength(0);
     command.resolve(1);
     expect(await first).toBe(1);
     expect(await live).toBe(3);

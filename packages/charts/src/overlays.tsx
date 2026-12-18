@@ -78,22 +78,25 @@ const EDGE = 4;
 const POINT_ROOM = 8;
 
 /* The color a series has in a row: its own per row, else on a point chart the color of the row's series. */
-const colorAt = (chart: ChartContextValue, id: string, entry: SeriesEntry, index: number): string =>
-    entry.rowColors?.[index] ?? (chart.points ? (entry.color ?? chart.groupColorOf(index)) : chart.colors.get(id)!);
+function colorAt(chart: ChartContextValue, id: string, entry: SeriesEntry, index: number): string {
+    return entry.rowColors?.[index] ?? (chart.points ? (entry.color ?? chart.groupColorOf(index)) : chart.colors.get(id)!);
+}
 
-const bucketOf = <Row,>(chart: ChartContextValue, index: number): ChartBucket<Row> => ({
-    index,
-    x: chart.xs[index]!,
-    row: chart.data[index] as Row,
-    group: chart.groupKeys?.[index] ?? null,
-    groupLabel: chart.groupLabels?.[index] ?? null,
-    values: chart.readable.flatMap(([id, entry]) => {
-        const value = entry.values[index];
+function bucketOf<Row>(chart: ChartContextValue, index: number): ChartBucket<Row> {
+    return {
+        index,
+        x: chart.xs[index]!,
+        row: chart.data[index] as Row,
+        group: chart.groupKeys?.[index] ?? null,
+        groupLabel: chart.groupLabels?.[index] ?? null,
+        values: chart.readable.flatMap(([id, entry]) => {
+            const value = entry.values[index];
 
-        return value === null || value === undefined ? [] : [{ label: entry.label, color: colorAt(chart, id, entry, index), value }];
-    }),
-    notes: chart.notesAt(index)
-});
+            return value === null || value === undefined ? [] : [{ label: entry.label, color: colorAt(chart, id, entry, index), value }];
+        }),
+        notes: chart.notesAt(index)
+    };
+}
 
 /*
  * Where the card stands in a horizontal chart. Beside the cursor, it follows the end of the row's longest bar and its

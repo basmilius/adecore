@@ -6,7 +6,7 @@ export interface FakeFormatSource extends FormatSource {
 }
 
 /* A source a test sets by hand: English, the region of the language, and no system locale of a shell. */
-export const fakeFormatSource = (): FakeFormatSource => {
+export function fakeFormatSource(): FakeFormatSource {
     let language = 'en';
     let region: string = FORMAT_LANGUAGE;
 
@@ -19,4 +19,4 @@ export const fakeFormatSource = (): FakeFormatSource => {
             region = settings.region ?? region;
         }
     };
-};
+}

@@ -1,6 +1,6 @@
 const WORD_START = /[\s\-_./:]/;
 
-const startsWord = (text: string, query: string): boolean => {
+function startsWord(text: string, query: string): boolean {
     let at = text.indexOf(query);
 
     while (at !== -1) {
@@ -12,9 +12,9 @@ const startsWord = (text: string, query: string): boolean => {
     }
 
     return false;
-};
+}
 
-const lettersInOrder = (text: string, query: string): boolean => {
+function lettersInOrder(text: string, query: string): boolean {
     let at = 0;
 
     for (const letter of query.replace(/\s+/g, '')) {
@@ -28,7 +28,7 @@ const lettersInOrder = (text: string, query: string): boolean => {
     }
 
     return true;
-};
+}
 
 /*
  * How well `text` answers to what a person typed, ignoring case: 5 when it starts with the query,

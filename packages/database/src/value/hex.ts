@@ -12,7 +12,7 @@ const NOT_HEX = /[^0-9a-f]/;
 const UUID_BYTES = 16;
 
 /* Spaces and newlines may separate the digits, and a leading `0x` is the way the grid writes a binary value. */
-export const parseHex = (text: string): ParsedHex => {
+export function parseHex(text: string): ParsedHex {
     const stripped = text.replace(/\s+/g, '').toLowerCase();
     const hex = stripped.startsWith('0x') ? stripped.slice(2) : stripped;
 
@@ -21,9 +21,9 @@ export const parseHex = (text: string): ParsedHex => {
     }
 
     return hex.length % 2 === 0 ? { ok: true, hex } : { ok: false, problem: 'odd' };
-};
+}
 
-export const bytesOf = (hex: string): Uint8Array => {
+export function bytesOf(hex: string): Uint8Array {
     const bytes = new Uint8Array(hex.length / 2);
 
     for (let i = 0; i < bytes.length; i++) {
@@ -31,28 +31,33 @@ export const bytesOf = (hex: string): Uint8Array => {
     }
 
     return bytes;
-};
+}
 
 /* Bytes that are not valid UTF-8 become replacement characters rather than an error. */
-export const decodeUtf8 = (hex: string): string => new TextDecoder('utf-8').decode(bytesOf(hex));
+export function decodeUtf8(hex: string): string {
+    return new TextDecoder('utf-8').decode(bytesOf(hex));
+}
 
-export const formatUuid = (hex: string): string | null => {
+export function formatUuid(hex: string): string | null {
     if (hex.length !== UUID_BYTES * 2) {
         return null;
     }
 
     return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
-};
+}
 
-const isPrintable = (byte: number): boolean => byte >= 0x20 && byte <= 0x7e;
+function isPrintable(byte: number): boolean {
+    return byte >= 0x20 && byte <= 0x7e;
+}
 
-const slotsOf = (bytes: Uint8Array, from: number, to: number): string =>
-    Array.from(bytes.subarray(from, to), (byte) => byte.toString(16).padStart(2, '0'))
+function slotsOf(bytes: Uint8Array, from: number, to: number): string {
+    return Array.from(bytes.subarray(from, to), (byte) => byte.toString(16).padStart(2, '0'))
         .join(' ')
         .padEnd(GROUP_WIDTH);
+}
 
 /* One line per 16 bytes: the offset, the bytes in two groups of eight, and the same bytes as ASCII with `.` for what does not print. */
-export const hexDumpLines = (hex: string, maxBytes = Number.POSITIVE_INFINITY): string[] => {
+export function hexDumpLines(hex: string, maxBytes = Number.POSITIVE_INFINITY): string[] {
     const bytes = bytesOf(hex.slice(0, Math.min(hex.length, maxBytes * 2)));
     const lines: string[] = [];
 
@@ -66,4 +71,4 @@ export const hexDumpLines = (hex: string, maxBytes = Number.POSITIVE_INFINITY): 
     }
 
     return lines;
-};
+}

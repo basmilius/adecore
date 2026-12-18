@@ -32,36 +32,37 @@ interface Copy {
     ours: string;
 }
 
-const manifestOf = (folder: string): Manifest | null => {
+function manifestOf(folder: string): Manifest | null {
     const path = join(folder, 'package.json');
 
     return existsSync(path) ? (JSON.parse(readFileSync(path, 'utf8')) as Manifest) : null;
-};
+}
 
-const dependsOnLibrary = (manifest: Manifest | null): boolean =>
-    manifest !== null && [manifest.dependencies, manifest.devDependencies, manifest.peerDependencies].some((deps) => deps !== undefined && NAME in deps);
+function dependsOnLibrary(manifest: Manifest | null): boolean {
+    return manifest !== null && [manifest.dependencies, manifest.devDependencies, manifest.peerDependencies].some((deps) => deps !== undefined && NAME in deps);
+}
 
-const membersOf = (root: string, manifest: Manifest | null): string[] => {
+function membersOf(root: string, manifest: Manifest | null): string[] {
     const workspaces = manifest?.workspaces;
     const patterns = (Array.isArray(workspaces) ? workspaces : workspaces?.packages) ?? [];
 
     return patterns
         .flatMap((pattern) => [...new Glob(`${pattern}/package.json`).scanSync({ cwd: root, onlyFiles: true })])
         .map((path) => join(root, dirname(path)));
-};
+}
 
 /*
  * Where the app's copies are found: the folder the tests run in, then each workspace of it that
  * depends on the library. With an isolated install the root of a monorepo has no React of its own.
  */
-const appFolders = (): string[] => {
+function appFolders(): string[] {
     const root = process.cwd();
 
     return [root, ...membersOf(root, manifestOf(root)).filter((folder) => dependsOnLibrary(manifestOf(folder)))];
-};
+}
 
 /* Where the checkout keeps its copies: the library's other packages in the same monorepo bring their own. */
-const checkoutFolders = (): string[] => {
+function checkoutFolders(): string[] {
     for (let folder = dirname(library); dirname(folder) !== folder; folder = dirname(folder)) {
         const manifest = manifestOf(folder);
 
@@ -73,9 +74,9 @@ const checkoutFolders = (): string[] => {
     }
 
     return [library];
-};
+}
 
-const namesIn = (folder: string, pattern: string): string[] => {
+function namesIn(folder: string, pattern: string): string[] {
     if (!pattern.endsWith('/*')) {
         return [pattern];
     }
@@ -88,10 +89,10 @@ const namesIn = (folder: string, pattern: string): string[] => {
               .filter((entry) => !entry.startsWith('.'))
               .map((entry) => `${scope}/${entry}`)
         : [];
-};
+}
 
 /* Walks up the node_modules folders as Node does. */
-const copyFrom = (from: string, name: string): string | null => {
+function copyFrom(from: string, name: string): string | null {
     for (let folder = from; ; folder = dirname(folder)) {
         const candidate = join(folder, 'node_modules', name);
 
@@ -103,9 +104,9 @@ const copyFrom = (from: string, name: string): string | null => {
             return null;
         }
     }
-};
+}
 
-const findCopies = (): Copy[] => {
+function findCopies(): Copy[] {
     const checkout = checkoutFolders();
 
     const inside = (path: string): boolean => path === checkout[0] || path.startsWith(`${checkout[0]}${sep}`);
@@ -141,12 +142,14 @@ const findCopies = (): Copy[] => {
 
         return [...theirs].filter((real) => real !== ours).map((real) => ({ theirs: `${real}${sep}`, ours: `${ours}${sep}` }));
     });
-};
+}
 
 // From the registry the package manager already decided what to share; a copy nested in the library is on purpose.
 const copies = library.split(sep).includes('node_modules') ? [] : findCopies();
 
-const escape = (text: string): string => text.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+function escape(text: string): string {
+    return text.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+}
 
 let transpiler: Bun.Transpiler | null = null;
 
@@ -154,14 +157,14 @@ let transpiler: Bun.Transpiler | null = null;
  * Re-exports the app's file without running it: `require` refuses an ES module of the app that is
  * still loading. `export *` skips the default, which CommonJS always has and an ES module only when it says so.
  */
-const standIn = (path: string): string => {
+function standIn(path: string): string {
     transpiler ??= new Bun.Transpiler({ loader: 'js' });
     const { exports, imports } = transpiler.scan(readFileSync(path, 'utf8'));
     const esm = exports.length > 0 || imports.some((entry) => entry.kind === 'import-statement');
     const target = JSON.stringify(path);
 
     return [`export * from ${target};`, ...(!esm || exports.includes('default') ? [`export { default } from ${target};`] : [])].join('\n');
-};
+}
 
 if (copies.length > 0) {
     plugin({

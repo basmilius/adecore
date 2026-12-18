@@ -46,7 +46,9 @@ export function accountNote(status: ProviderAccountStatus | null): ProviderSetup
 }
 
 // An account still being checked counts as usable, so a provider does not hop between groups while the checks run.
-const usable = (entry: AccountEntry): boolean => entry.status === null || entry.status.state === 'ready' || entry.status.state === 'checking';
+function usable(entry: AccountEntry): boolean {
+    return entry.status === null || entry.status.state === 'ready' || entry.status.state === 'checking';
+}
 
 /*
  * The providers in the three groups of the list. A provider the host says is not set up needs setup whatever

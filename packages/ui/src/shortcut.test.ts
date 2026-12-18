@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import { formatShortcut, matchesShortcut, shortcut, shortcutFromEvent, shortcutParts, shortcutText, type KeyLike } from './shortcut.ts';
 
-const event = (patch: Partial<KeyLike>): KeyLike => ({ metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, key: '', code: '', ...patch });
+function event(patch: Partial<KeyLike>): KeyLike {
+    return { metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, key: '', code: '', ...patch };
+}
 
 describe('shortcut', () => {
     test('reads every modifier word', () => {
@@ -64,6 +66,14 @@ describe('matchesShortcut', () => {
 
     test('modifiers alone never match a key', () => {
         expect(matchesShortcut(shortcut('Mod'), event({ metaKey: true, key: 'Meta', code: 'MetaLeft' }), true)).toBe(false);
+    });
+
+    test('a numpad digit matches the binding of its digit and keeps the modifiers strict', () => {
+        const binding = shortcut('Mod+1');
+
+        expect(matchesShortcut(binding, event({ ctrlKey: true, key: '1', code: 'Numpad1' }), false)).toBe(true);
+        expect(matchesShortcut(binding, event({ ctrlKey: true, key: '2', code: 'Numpad2' }), false)).toBe(false);
+        expect(matchesShortcut(binding, event({ key: '1', code: 'Numpad1' }), false)).toBe(false);
     });
 });
 
@@ -166,6 +176,24 @@ describe('shortcutFromEvent', () => {
         for (const [press, apple] of presses) {
             expect(matchesShortcut(shortcutFromEvent(press, apple)!, press, apple)).toBe(true);
         }
+    });
+
+    test('is null for a character typed with AltGr, which Windows reports as Ctrl+Alt, and not for the letter itself', () => {
+        const altGr = { getModifierState: (name: string) => name === 'AltGraph' };
+        const typed = event({ ctrlKey: true, altKey: true, key: '@', code: 'Digit2' });
+
+        expect(shortcutFromEvent({ ...typed, ...altGr }, false)).toBeNull();
+        expect(shortcutFromEvent({ ...typed, getModifierState: () => false }, false)).toEqual(shortcut('Mod+Alt+2'));
+        expect(shortcutFromEvent({ ...event({ ctrlKey: true, altKey: true, key: 'y', code: 'KeyY' }), ...altGr }, false)).toEqual(shortcut('Mod+Alt+Y'));
+    });
+
+    test('never reads AltGr on macOS, where an engine may answer it for Option', () => {
+        const altGr = { getModifierState: () => true };
+
+        expect(shortcutFromEvent({ ...event({ metaKey: true, altKey: true, key: 'y', code: 'KeyY' }), ...altGr }, true)).toEqual(shortcut('Mod+Alt+Y'));
+        expect(shortcutFromEvent({ ...event({ ctrlKey: true, altKey: true, key: 'y', code: 'KeyY' }), ...altGr }, true)).toEqual(shortcut('Ctrl+Alt+Y'));
+        expect(shortcutFromEvent({ ...event({ altKey: true, key: 'y', code: 'KeyY' }), ...altGr }, false)).toEqual(shortcut('Alt+Y'));
+        expect(shortcutFromEvent({ ...event({ ctrlKey: true, metaKey: true, altKey: true, key: 'y', code: 'KeyY' }), ...altGr }, false)).not.toBeNull();
     });
 });
 

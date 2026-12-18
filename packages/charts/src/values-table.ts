@@ -8,4 +8,6 @@ const TABLE_CLASSES = {
     cell: 'h-8 px-2 text-right whitespace-nowrap text-text'
 };
 
-export const tableClasses = (shown: boolean): Partial<typeof TABLE_CLASSES> => (shown ? TABLE_CLASSES : {});
+export function tableClasses(shown: boolean): Partial<typeof TABLE_CLASSES> {
+    return shown ? TABLE_CLASSES : {};
+}

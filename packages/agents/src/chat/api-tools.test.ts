@@ -228,6 +228,34 @@ describe('Api coding tools', () => {
         expect(Buffer.byteLength(result.output)).toBeLessThanOrEqual(6000);
     });
 
+    test('a listing stops where one more entry would pass the byte budget, counting bytes and not characters', async () => {
+        const names = Array.from({ length: 40 }, (_, index) => `${'é'.repeat(100)}${String(index).padStart(2, '0')}.txt`);
+        await Promise.all(names.map((name) => writeFile(join(project, name), 'x')));
+        const parsed = JSON.parse((await executeApiTool(project, list())).output);
+        const next = { ...parsed.entries[0] };
+
+        expect(parsed.truncated).toBe(true);
+        expect(parsed.entries.length).toBeGreaterThan(0);
+        expect(parsed.entries.length).toBeLessThan(40);
+        expect(Buffer.byteLength(JSON.stringify({ path: '.', entries: parsed.entries, truncated: false }))).toBeLessThanOrEqual(6000);
+        expect(Buffer.byteLength(JSON.stringify({ path: '.', entries: [...parsed.entries, next], truncated: false }))).toBeGreaterThan(6000);
+    });
+
+    test('a search stops where one more match would pass the byte budget', async () => {
+        const line = `${'é'.repeat(60)} needle ${'é'.repeat(60)}`;
+        await writeFile(join(project, 'matches.txt'), Array.from({ length: 30 }, () => line).join('\n'));
+
+        const parsed = JSON.parse(
+            (await executeApiTool(project, { type: 'tool.call', id: 'search', name: 'search_files', path: '.', query: 'needle' })).output
+        );
+        const envelope = { truncated: false, scannedFiles: 1, skippedFiles: 0 };
+
+        expect(parsed.truncated).toBe(true);
+        expect(parsed.matches.length).toBeLessThan(30);
+        expect(Buffer.byteLength(JSON.stringify({ matches: parsed.matches, ...envelope }))).toBeLessThanOrEqual(5900);
+        expect(Buffer.byteLength(JSON.stringify({ matches: [...parsed.matches, parsed.matches[0]], ...envelope }))).toBeGreaterThan(5900);
+    });
+
     test('creates a new file and reports the change, but refuses an overwrite', async () => {
         const call: ApiToolCall = { type: 'tool.call', id: 'write', name: 'write_file', path: 'new.txt', content: 'new contents\n' };
         const result = await executeApiTool(project, call);

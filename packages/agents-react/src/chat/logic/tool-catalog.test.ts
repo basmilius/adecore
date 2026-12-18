@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import i18next from 'i18next';
-import { TOOL_CATALOG } from './tool-catalog';
+import { TOOL_CATALOG, toolSentenceKey } from './tool-catalog';
 import { isFileChange, readImagePath, toolSummary, toolSummaryIsPath } from './tools';
 
 describe('the tool catalog', () => {
@@ -10,7 +10,7 @@ describe('the tool catalog', () => {
                 continue;
             }
 
-            expect(i18next.exists(`agent-chat:group.tools.${name}`, { count: 2 }), name).toBe(true);
+            expect(i18next.exists(toolSentenceKey(name), { count: 2 }), name).toBe(true);
         }
 
         // The one name that says it has none, so the check above is not passing on an empty answer.
@@ -22,6 +22,12 @@ describe('the tool catalog', () => {
         expect(toolSummary('ApplyPatch', { summary: 'a.ts, b.ts', changes: [] })).toBe('a.ts, b.ts');
         expect(toolSummary('TodoWrite', { todos: [{ content: 'write the thing' }] })).toBe('');
         expect(toolSummary('Bash', { description: 'run the tests', command: 'bun test' })).toBe('run the tests');
+    });
+
+    test('reads PowerShell as a shell, in the sentence of Bash', () => {
+        expect(toolSummary('PowerShell', { command: 'Get-ChildItem', description: 'List files' })).toBe('List files');
+        expect(toolSentenceKey('PowerShell')).toBe('agent-chat:group.tools.Bash');
+        expect(toolSentenceKey('Read')).toBe('agent-chat:group.tools.Read');
     });
 
     // An MCP tool is never in the table, and the first string it was given still beats nothing.

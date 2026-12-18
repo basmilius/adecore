@@ -62,22 +62,22 @@ function HighlightedCode({ code, lang, lines }: { code: string; lang: string; li
             return;
         }
 
-        let cancelled = false;
+        let canceled = false;
 
         Promise.all([highlighter.loadLanguage(lang), highlighter.loadTheme(theme, custom)])
             .then(() => {
-                if (!cancelled) {
+                if (!canceled) {
                     setSettled({ highlighter, lang, theme, tokenizer: highlighter.tokenizer(lang, theme), failed: false });
                 }
             })
             .catch(() => {
-                if (!cancelled) {
+                if (!canceled) {
                     setSettled({ highlighter, lang, theme, tokenizer: null, failed: true });
                 }
             });
 
         return () => {
-            cancelled = true;
+            canceled = true;
         };
     }, [highlighter, lang, theme, custom, tokenizer]);
 

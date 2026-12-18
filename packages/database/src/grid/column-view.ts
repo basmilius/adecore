@@ -7,9 +7,11 @@ export interface ColumnView {
 
 export const NO_COLUMN_VIEW: ColumnView = { hidden: new Set(), pinned: [] };
 
-const shownPins = (count: number, view: ColumnView): number[] => view.pinned.filter((index) => index < count && !view.hidden.has(index));
+function shownPins(count: number, view: ColumnView): number[] {
+    return view.pinned.filter((index) => index < count && !view.hidden.has(index));
+}
 
-export const displayOrder = (count: number, view: ColumnView): number[] => {
+export function displayOrder(count: number, view: ColumnView): number[] {
     const pinned = shownPins(count, view);
     const rest: number[] = [];
 
@@ -20,18 +22,26 @@ export const displayOrder = (count: number, view: ColumnView): number[] => {
     }
 
     return [...pinned, ...rest];
-};
+}
 
-export const hideColumn = (view: ColumnView, index: number): ColumnView => ({
-    hidden: new Set([...view.hidden, index]),
-    pinned: view.pinned.filter((pinned) => pinned !== index)
-});
+export function hideColumn(view: ColumnView, index: number): ColumnView {
+    return {
+        hidden: new Set([...view.hidden, index]),
+        pinned: view.pinned.filter((pinned) => pinned !== index)
+    };
+}
 
-export const showAllColumns = (view: ColumnView): ColumnView => ({ ...view, hidden: new Set() });
+export function showAllColumns(view: ColumnView): ColumnView {
+    return { ...view, hidden: new Set() };
+}
 
-export const togglePin = (view: ColumnView, index: number): ColumnView => ({
-    ...view,
-    pinned: view.pinned.includes(index) ? view.pinned.filter((pinned) => pinned !== index) : [...view.pinned, index]
-});
+export function togglePin(view: ColumnView, index: number): ColumnView {
+    return {
+        ...view,
+        pinned: view.pinned.includes(index) ? view.pinned.filter((pinned) => pinned !== index) : [...view.pinned, index]
+    };
+}
 
-export const pinnedCount = (count: number, view: ColumnView): number => shownPins(count, view).length;
+export function pinnedCount(count: number, view: ColumnView): number {
+    return shownPins(count, view).length;
+}

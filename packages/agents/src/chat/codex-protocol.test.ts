@@ -682,6 +682,31 @@ describe('CodexProtocol', () => {
         });
     });
 
+    test('a file Codex moved keeps its old name in the diff, with or without an edit', () => {
+        const protocol = new CodexProtocol(1);
+
+        const changes = [
+            { path: 'src/old.ts', kind: { type: 'update', move_path: 'src/new.ts' }, diff: '@@ -1 +1 @@\n-x\n+y\n\n\nMoved to: src/new.ts' },
+            { path: 'src/kept.ts', kind: { type: 'update', move_path: 'lib/kept.ts' }, diff: '\n\nMoved to: lib/kept.ts' }
+        ];
+
+        expect(
+            protocol.handle({ method: 'item/started', params: { ...ids, item: { type: 'fileChange', id: 'move', changes, status: 'inProgress' } } })
+        ).toEqual([
+            {
+                type: 'tool.started',
+                ref: 'move',
+                name: 'ApplyPatch',
+                input: { summary: 'src/new.ts, lib/kept.ts' },
+                parentRef: null,
+                changes: [
+                    { path: 'src/new.ts', kind: 'update', diff: '--- a/src/old.ts\n+++ b/src/new.ts\n@@ -1 +1 @@\n-x\n+y\n' },
+                    { path: 'lib/kept.ts', kind: 'update', diff: '--- a/src/kept.ts\n+++ b/lib/kept.ts\n' }
+                ]
+            }
+        ]);
+    });
+
     test('a collab agent call is a tool row, and spawning one reads as a delegation', () => {
         const protocol = new CodexProtocol(1);
 

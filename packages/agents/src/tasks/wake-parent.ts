@@ -4,41 +4,25 @@ import type { OutboxOutcome } from '../outbox/outbox-worker.ts';
 import type { TaskStore } from './task-store.ts';
 import type { TaskWork, WakeParentEntry } from './task-work.ts';
 
-/* What the parent reads of one result; the rest stays with the child, whose id is right beside it. */
-export const RESULT_PREVIEW_BYTES = 8 * 1024;
-
-const encoder = new TextEncoder();
-const decoder = new TextDecoder();
-
-/* The first `bytes` of a text without cutting a character in half, and whether anything was left off. */
-function cutAt(text: string, bytes: number): { text: string; cut: boolean } {
-    const encoded = encoder.encode(text);
-
-    if (encoded.length <= bytes) {
-        return { text, cut: false };
-    }
-
-    return { text: decoder.decode(encoded.slice(0, bytes)).replace(/\uFFFD$/, ''), cut: true };
+export interface WakeWords {
+    /* How the parent reads the whole result of one task. */
+    readResult: (task: Task) => string;
+    /* How to give a node that settled more work, as the last line of the wake. */
+    followUp?: string;
 }
 
 /*
- * The prompt a woken chat's CLI gets. Every task is named with its child's id, so the agent can go
- * on with that node (read it, notify it) without asking which one it was. `restOf` says where the rest
- * of a result that was cut is to be read, and `followUp` how to give one of those nodes more work.
+ * The prompt a woken chat's CLI gets. It names every task with its child's id and says how to read
+ * the result, but never carries the result: a CLI keeps a prompt verbatim through compaction (Codex
+ * does), so results pasted in pile up in a long-running parent until it has no room left to work.
  */
-export function wakePrompt(tasks: readonly Task[], teamsOut = 0, restOf?: (childId: string) => string, followUp?: string): string {
-    const head = tasks.length === 1 ? 'A task you gave has settled. Its result:' : `${tasks.length} tasks you gave have settled. Their results:`;
+export function wakePrompt(tasks: readonly Task[], words: WakeWords, teamsOut = 0): string {
+    const head = tasks.length === 1 ? 'A task you gave has settled.' : `${tasks.length} tasks you gave have settled.`;
 
     const sections = tasks.map((task) => {
-        const { text, cut } = cutAt(task.result?.text ?? '', RESULT_PREVIEW_BYTES);
-        const lines = [`## ${task.title} (node ${task.childId}, task ${task.id}): ${task.status}`, '', text === '' ? '(no result text)' : text];
+        const empty = (task.result?.text ?? '') === '';
 
-        if (cut) {
-            const rest = restOf === undefined ? '' : ` ${restOf(task.childId)}`;
-            lines.push('', `[The result was cut at ${RESULT_PREVIEW_BYTES / 1024} KiB.${rest}]`);
-        }
-
-        return lines.join('\n');
+        return `## ${task.title} (node ${task.childId}, task ${task.id}): ${task.status}\n${empty ? 'It left no result text.' : words.readResult(task)}`;
     });
 
     const together = tasks.some((task) => task.batchId !== undefined)
@@ -52,7 +36,7 @@ export function wakePrompt(tasks: readonly Task[], teamsOut = 0, restOf?: (child
                   `${teamsOut === 1 ? 'A team you gave is' : `${teamsOut} teams you gave are`} still out: you are woken with all of a team's results once its last task settles.`
               ];
 
-    return [head, ...sections, ...together, ...out, ...(followUp === undefined ? [] : [followUp])].join('\n\n');
+    return [head, ...sections, ...together, ...out, ...(words.followUp === undefined ? [] : [words.followUp])].join('\n\n');
 }
 
 /* The label of the turn a wake opens: what a person reads above it in the thread. */
@@ -87,10 +71,7 @@ interface WakeParentDeps {
     tasks: Pick<TaskStore, 'pendingWake' | 'readyWake' | 'openBatches' | 'markWoken' | 'dropWake'>;
     /* The chat as it is now, loading it from disk when nobody has; null for a chat that has no thread any more. */
     chat(chatId: string): Promise<WakeChat | null>;
-    /* Where the rest of a result that was cut is read, after the line that says so. */
-    restOf?: (childId: string) => string;
-    /* How to give a node that settled more work, as the last line of the wake. */
-    followUp?: string;
+    words: WakeWords;
 }
 
 /*
@@ -144,7 +125,7 @@ export function wakeParentHandler(deps: WakeParentDeps) {
 
         if (
             !chat.wake({
-                text: wakePrompt(tasks, teamsOut, deps.restOf, deps.followUp),
+                text: wakePrompt(tasks, deps.words, teamsOut),
                 label: wakeLabel(tasks),
                 note: wakeNote(tasks),
                 taskIds: tasks.map((task) => task.id)

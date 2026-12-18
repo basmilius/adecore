@@ -7,7 +7,10 @@ import { ProjectLanguage } from './project-language.ts';
 import { FakeLanguageService, ManualTimers, settle, type LanguageCall } from './testing.ts';
 
 const uri = 'file:///work/src/a.ts';
-const at = (line: number, character = 0) => ({ line, character });
+
+function at(line: number, character = 0) {
+    return { line, character };
+}
 
 function functionSymbol(name: string, line: number, end = line) {
     return { name, kind: 12, range: { start: at(line), end: at(end, 20) }, selectionRange: { start: at(line, 9), end: at(line, 9 + name.length) } };
@@ -56,7 +59,9 @@ async function setup(names: string[], options: SetupOptions = {}) {
     return { service, editor, language, timers, asked, places, names: state };
 }
 
-const wordsOf = (editor: FakeEditor): string[][] => editor.codeVision.map((row) => row.entries.map((entry) => entry.text));
+function wordsOf(editor: FakeEditor): string[][] {
+    return editor.codeVision.map((row) => row.entries.map((entry) => entry.text));
+}
 
 describe('usages', () => {
     test('reserve a row for each declaration as soon as the symbols are in, and fill them as the counts arrive', async () => {

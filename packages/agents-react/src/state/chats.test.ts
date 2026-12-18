@@ -274,6 +274,30 @@ describe('the statuses beside the threads', () => {
         expect(useChats.getState().statusByKey[key]).toBeUndefined();
     });
 
+    test('keep the activity the same object while only the usage moves, and change it with anything else', () => {
+        const key = 'activity-test/chat-1';
+        useChats.getState().reset(key, info({ status: 'running' }), []);
+        const activities = useChats.getState().activityByKey;
+
+        for (let turn = 1; turn <= 20; turn++) {
+            const usage = { contextTokens: 1200 + turn, contextWindow: 200000, costUsd: 0.5 + turn, turns: 3, cacheExpiresAt: turn };
+            useChats.getState().apply(key, { type: 'info', info: info({ status: 'running', usage }) });
+            useChats.getState().status(key, info({ status: 'running', usage: { ...usage, costUsd: usage.costUsd + 0.1 } }));
+        }
+
+        expect(useChats.getState().statusByKey[key]?.info.usage.costUsd).toBe(20.6);
+        expect(useChats.getState().activityByKey).toBe(activities);
+
+        useChats.getState().apply(key, { type: 'info', info: info({ status: 'needs-you' }) });
+
+        expect(useChats.getState().activityByKey).not.toBe(activities);
+        expect(useChats.getState().activityByKey[key]?.info.status).toBe('needs-you');
+
+        useChats.getState().forget(key);
+
+        expect(useChats.getState().activityByKey[key]).toBeUndefined();
+    });
+
     test('hold a chat nobody attached to, and leave with the host', () => {
         const key = 'gone/chat-1';
         const other = 'kept/chat-1';
@@ -282,6 +306,7 @@ describe('the statuses beside the threads', () => {
         expect(useChats.getState().statusByKey[key]?.info.status).toBe('running');
         useChats.getState().forgetWhere((candidate) => candidate.startsWith('gone/'));
         expect(useChats.getState().statusByKey[key]).toBeUndefined();
+        expect(useChats.getState().activityByKey[key]).toBeUndefined();
         expect(useChats.getState().byKey[key]).toBeUndefined();
         expect(useChats.getState().statusByKey[other]?.info.status).toBe('running');
         useChats.getState().forget(other);

@@ -57,8 +57,13 @@ async function setup(hints: InlayHint[], options: Options = {}) {
     return { ...mounted, service, language, timers, pills, part, pressHint, hover, calls, card, notices, project };
 }
 
-const label = (text: string, extra: Partial<InlayHintLabelPart> = {}) => ({ value: text, ...extra });
-const at = (character: number) => ({ line: 0, character });
+function label(text: string, extra: Partial<InlayHintLabelPart> = {}) {
+    return { value: text, ...extra };
+}
+
+function at(character: number) {
+    return { line: 0, character };
+}
 
 describe('interactive inlay hints in the real editor', () => {
     test('draws a plain label as before', async () => {

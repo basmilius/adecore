@@ -9,11 +9,17 @@ import { TableDesigner } from './TableDesigner.tsx';
 
 const connection: Connection = { id: 'one', name: 'Shop', config: { engine: 'sqlite', path: SHOP_PATH } };
 
-const preview = (): string => (find('section[aria-label=SQL]').textContent ?? '').replace(/\s+/g, ' ');
+function preview(): string {
+    return (find('section[aria-label=SQL]').textContent ?? '').replace(/\s+/g, ' ');
+}
 
-const applyButton = (label: string): HTMLButtonElement => byText('button', label) as HTMLButtonElement;
+function applyButton(label: string): HTMLButtonElement {
+    return byText('button', label) as HTMLButtonElement;
+}
 
-const nameFields = (): HTMLInputElement[] => findAll('input[aria-label=Name]') as HTMLInputElement[];
+function nameFields(): HTMLInputElement[] {
+    return findAll('input[aria-label=Name]') as HTMLInputElement[];
+}
 
 describe('TableDesigner in a DOM', () => {
     let recorded: RecordedTransport;

@@ -4,17 +4,19 @@ import { alterTableSql, createTableSql, dialectOf, draftOf, emptyColumn, emptyDr
 
 const mysql = dialectOf({ flavor: 'mysql', version: '8.0.36' });
 
-const column = (name: string, type: string, extra: Partial<ColumnInfo> = {}): ColumnInfo => ({
-    name,
-    type,
-    kind: 'text',
-    nullable: true,
-    defaultValue: null,
-    autoIncrement: false,
-    generated: false,
-    comment: null,
-    ...extra
-});
+function column(name: string, type: string, extra: Partial<ColumnInfo> = {}): ColumnInfo {
+    return {
+        name,
+        type,
+        kind: 'text',
+        nullable: true,
+        defaultValue: null,
+        autoIncrement: false,
+        generated: false,
+        comment: null,
+        ...extra
+    };
+}
 
 const DDL = [
     'CREATE TABLE `orders` (',
@@ -62,13 +64,21 @@ const structure: TableStructure = {
 
 const base = draftOf(structure);
 
-const alter = (draft: TableDraft): string => alterTableSql(mysql, 'shop', structure, draft).join('\n;\n');
+function alter(draft: TableDraft): string {
+    return alterTableSql(mysql, 'shop', structure, draft).join('\n;\n');
+}
 
-const withColumns = (columns: readonly ColumnDraft[], rest: Partial<TableDraft> = {}): TableDraft => ({ ...base, columns, ...rest });
+function withColumns(columns: readonly ColumnDraft[], rest: Partial<TableDraft> = {}): TableDraft {
+    return { ...base, columns, ...rest };
+}
 
-const named = (name: string): ColumnDraft => base.columns.find((candidate) => candidate.name === name)!;
+function named(name: string): ColumnDraft {
+    return base.columns.find((candidate) => candidate.name === name)!;
+}
 
-const added = (name: string, type: string, rest: Partial<ColumnDraft> = {}): ColumnDraft => ({ ...emptyColumn(name), type, ...rest });
+function added(name: string, type: string, rest: Partial<ColumnDraft> = {}): ColumnDraft {
+    return { ...emptyColumn(name), type, ...rest };
+}
 
 describe('createTableSql for MySQL', () => {
     test('writes columns, keys, an index, a foreign key and the options of a table', () => {

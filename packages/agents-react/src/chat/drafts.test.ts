@@ -1,8 +1,10 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test';
 import { CHAT_ATTACHMENTS_MAX_COUNT } from '@adecore/agent-contracts';
 import {
+    DRAFT_WRITE_DELAY_MS,
     draftWithLineFeeds,
     EMPTY_DRAFT,
+    flushDrafts,
     giveBackUnsent,
     joinDraftText,
     offerDraft,
@@ -10,7 +12,10 @@ import {
     readDraft,
     takeBackIntoDraft,
     takeDraftOffers,
-    writeDraft
+    useDrafts,
+    writeDraft,
+    writeDraftSoon,
+    type ChatDraft
 } from './drafts';
 import { draftPills, FILE_PLACEHOLDER, fromWire, IMAGE_PLACEHOLDER, placeholderOf, toWire, uploadKey, type ImageRef } from './image-refs';
 
@@ -526,5 +531,107 @@ describe('the text a draft leaves as, beside how the draft was read', () => {
         expect(draftPills(draft.text, draft.imageRefs, draft.attachments).map((pill) => pill.pill)).toEqual([true, true]);
         expect(outgoingText(draft)).toBe('  - [File #1]\n\n      [File #2]');
         expect(fromWire(outgoingText(draft), [first, second]).imageRefs).toHaveLength(2);
+    });
+});
+
+describe('drafts written while typing', () => {
+    let writes = 0;
+    let items = new Map<string, string>();
+    let ownStorage: PropertyDescriptor | undefined;
+
+    beforeEach(() => {
+        writes = 0;
+        items = new Map();
+        ownStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+
+        Object.defineProperty(globalThis, 'localStorage', {
+            configurable: true,
+            value: {
+                getItem: (key: string) => items.get(key) ?? null,
+                setItem: (key: string, value: string) => {
+                    writes += 1;
+                    items.set(key, value);
+                }
+            }
+        });
+
+        jest.useFakeTimers();
+    });
+
+    afterEach(() => {
+        flushDrafts();
+        jest.useRealTimers();
+
+        if (ownStorage === undefined) {
+            Reflect.deleteProperty(globalThis, 'localStorage');
+        } else {
+            Object.defineProperty(globalThis, 'localStorage', ownStorage);
+        }
+    });
+
+    const stored = (): Record<string, { text: string }> => JSON.parse([...items.values()][0] ?? '{}');
+    const typed = (text: string): ChatDraft => ({ ...EMPTY_DRAFT, text });
+
+    test('twenty keystrokes make one write, with the last text', () => {
+        for (let i = 1; i <= 20; i++) {
+            writeDraftSoon('chat-typing', typed('x'.repeat(i)));
+            jest.advanceTimersByTime(5);
+        }
+
+        expect(writes).toBe(0);
+
+        jest.advanceTimersByTime(DRAFT_WRITE_DELAY_MS);
+
+        expect(writes).toBe(1);
+        expect(stored()['chat-typing']?.text).toBe('x'.repeat(20));
+    });
+
+    test('typing that goes on still reaches storage every delay', () => {
+        for (let i = 0; i < 40; i++) {
+            writeDraftSoon('chat-typing', typed(`text ${i}`));
+            jest.advanceTimersByTime(DRAFT_WRITE_DELAY_MS / 4);
+        }
+
+        expect(writes).toBe(10);
+    });
+
+    test('a flush writes the latest text of every chat that waits, at once', () => {
+        writeDraftSoon('chat-a', typed('first'));
+        writeDraftSoon('chat-a', typed('first, again'));
+        writeDraftSoon('chat-b', typed('second'));
+        flushDrafts();
+
+        expect(stored()['chat-a']?.text).toBe('first, again');
+        expect(stored()['chat-b']?.text).toBe('second');
+
+        // The timer went with it: nothing is written twice.
+        const done = writes;
+        jest.advanceTimersByTime(DRAFT_WRITE_DELAY_MS * 2);
+
+        expect(writes).toBe(done);
+    });
+
+    test('a write at once replaces what waited for that chat', () => {
+        writeDraftSoon('chat-typing', typed('old'));
+        writeDraft('chat-typing', EMPTY_DRAFT);
+        jest.advanceTimersByTime(DRAFT_WRITE_DELAY_MS);
+
+        expect(stored()['chat-typing']).toBeUndefined();
+    });
+
+    test('an empty draft deletes the stored one once it is written', () => {
+        writeDraft('chat-typing', typed('kept'));
+        writeDraftSoon('chat-typing', EMPTY_DRAFT);
+        flushDrafts();
+
+        expect(stored()['chat-typing']).toBeUndefined();
+    });
+
+    test('a read sees what waits, and the dot beside the chat follows at once', () => {
+        writeDraftSoon('chat-typing', typed('not stored yet'));
+
+        expect(useDrafts.getState().ids).toContain('chat-typing');
+        expect(readDraft('chat-typing').text).toBe('not stored yet');
+        expect(stored()['chat-typing']?.text).toBe('not stored yet');
     });
 });

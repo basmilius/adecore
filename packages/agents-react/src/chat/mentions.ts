@@ -75,9 +75,13 @@ export function writeClipboardChips(data: Pick<DataTransfer, 'setData'>, chips: 
     data.setData(CHIPS_CLIPBOARD_TYPE, JSON.stringify(chips));
 }
 
-const lines = (text: string): string => text.replace(/\r\n/g, '\n');
+function lines(text: string): string {
+    return text.replace(/\r\n/g, '\n');
+}
 
-const isStrings = (value: unknown): value is string[] => Array.isArray(value) && value.every((entry) => typeof entry === 'string');
+function isStrings(value: unknown): value is string[] {
+    return Array.isArray(value) && value.every((entry) => typeof entry === 'string');
+}
 
 /* The chips of a paste, or null when it has none or its plain text is no longer the text they were copied with. */
 export function readClipboardChips(data: Pick<DataTransfer, 'getData'>): ClipboardChips | null {

@@ -5,12 +5,16 @@ const ANSI = ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'whi
 type AnsiName = (typeof ANSI)[number];
 type BrightName = `bright${Capitalize<AnsiName>}`;
 
-const token = (style: CSSStyleDeclaration, name: string): string => style.getPropertyValue(name).trim();
+function token(style: CSSStyleDeclaration, name: string): string {
+    return style.getPropertyValue(name).trim();
+}
 
-const brightKey = (name: AnsiName): BrightName => `bright${name[0]!.toUpperCase()}${name.slice(1)}` as BrightName;
+function brightKey(name: AnsiName): BrightName {
+    return `bright${name[0]!.toUpperCase()}${name.slice(1)}` as BrightName;
+}
 
 /* xterm takes literal colors, so the tokens are resolved from the root on every theme change. */
-export const readTerminalTheme = (): ITheme => {
+export function readTerminalTheme(): ITheme {
     const style = getComputedStyle(document.documentElement);
 
     const theme: ITheme = {
@@ -27,11 +31,11 @@ export const readTerminalTheme = (): ITheme => {
     }
 
     return theme;
-};
+}
 
 /* `--term-font` is the terminal's own font; without it the terminal follows the code font of the page. */
-export const readTerminalFont = (): string => {
+export function readTerminalFont(): string {
     const style = getComputedStyle(document.documentElement);
 
     return token(style, '--term-font') || token(style, '--font-mono');
-};
+}

@@ -142,6 +142,7 @@ describe('shellCommand', () => {
     test('only a shell tool has one', () => {
         expect(shellCommand('Bash', { command: 'ls' })).toBe('ls');
         expect(shellCommand('Bash', { command: '' })).toBeNull();
+        expect(shellCommand('PowerShell', { command: 'Get-Process' })).toBe('Get-Process');
         expect(shellCommand('Grep', { command: 'ls' })).toBeNull();
     });
 });

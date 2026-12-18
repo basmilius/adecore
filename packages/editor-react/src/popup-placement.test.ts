@@ -3,7 +3,10 @@ import { describe, expect, test } from 'bun:test';
 import { placeBeside, placePopup } from './popup-placement.ts';
 
 const window = { width: 1000, height: 800 };
-const anchor = (left: number, top: number) => ({ left, top, right: left + 8, bottom: top + 20 });
+
+function anchor(left: number, top: number) {
+    return { left, top, right: left + 8, bottom: top + 20 };
+}
 
 describe('placePopup', () => {
     test('goes under the character, aligned with its left edge', () => {

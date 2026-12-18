@@ -630,6 +630,8 @@ describe('labels', () => {
     test('summarizeGroup', () => {
         expect(summarizeGroup([tool('1', 'Read', {}), tool('2', 'Read', {})])).toBe('Read 2 files');
         expect(summarizeGroup([tool('1', 'Bash', {})])).toBe('Ran 1 command');
+        expect(summarizeGroup([tool('1', 'PowerShell', {}), tool('2', 'PowerShell', {})])).toBe('Ran 2 commands');
+        expect(summarizeTurn([tool('1', 'Bash', {}), tool('2', 'PowerShell', {})])).toEqual(['Ran 2 commands']);
         expect(summarizeGroup([tool('1', 'Edit', { file_path: 'a' }), tool('2', 'Write', { file_path: 'a' })])).toBe('Edited 1 file');
         expect(summarizeGroup([tool('1', 'Read', {}), tool('2', 'Bash', {})])).toBe('2 tool calls');
     });

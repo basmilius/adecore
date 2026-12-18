@@ -774,3 +774,39 @@ describe('a compaction asked with /compact', () => {
         expect(ended.some((event) => event.type === 'compaction')).toBe(false);
     });
 });
+
+describe('an update of a tool call', () => {
+    const diff = { type: 'diff', path: '/repo/a.ts', oldText: 'const a = 1;\n', newText: 'const a = 2;\n' };
+
+    test('sends the row again only when the row changed', () => {
+        const protocol = new AcpProtocol(1, MODES, acpStopWords('Example'));
+        const send = (update: Record<string, unknown>) => protocol.update('s', { sessionId: 's', update: { toolCallId: 'c', ...update } });
+        const started = send({ sessionUpdate: 'tool_call', title: 'Change', kind: 'edit', status: 'pending', content: [diff] });
+        const statusOnly = send({ sessionUpdate: 'tool_call_update', status: 'in_progress' });
+        const sameDiff = send({ sessionUpdate: 'tool_call_update', content: [{ ...diff }] });
+        const otherDiff = send({ sessionUpdate: 'tool_call_update', content: [{ ...diff, newText: 'const a = 3;\n' }] });
+
+        expect(started).toMatchObject([{ type: 'tool.started', name: 'Edit', input: { new_string: 'const a = 2;\n' } }]);
+        expect(statusOnly).toEqual([]);
+        expect(sameDiff).toEqual([]);
+        expect(otherDiff).toMatchObject([{ type: 'tool.started', name: 'Edit', input: { new_string: 'const a = 3;\n' } }]);
+    });
+
+    test("keeps a command's stderr when the agent reports it apart from stdout", () => {
+        const output = (id: string, rawOutput: Record<string, unknown>): unknown => {
+            const protocol = new AcpProtocol(1, MODES, acpStopWords('Example'));
+            const send = (update: Record<string, unknown>) => protocol.update('s', { sessionId: 's', update: { toolCallId: id, ...update } });
+
+            send({ sessionUpdate: 'tool_call', title: 'npm test', kind: 'execute', status: 'in_progress', rawInput: { command: 'npm test' } });
+
+            return send({ sessionUpdate: 'tool_call_update', status: 'failed', rawOutput }).find((event) => event.type === 'tool.done');
+        };
+
+        expect(output('both', { stdout: 'compiled 3 files\n', stderr: "error TS2304: Cannot find name 'x'\n", exit_code: 2 })).toMatchObject({
+            output: "compiled 3 files\nerror TS2304: Cannot find name 'x'\n"
+        });
+        expect(output('unended', { stdout: 'compiled', stderr: 'failed' })).toMatchObject({ output: 'compiled\nfailed' });
+        expect(output('stderr', { stdout: '', stderr: 'failed' })).toMatchObject({ output: 'failed' });
+        expect(output('aggregated', { stdout: 'a', stderr: 'b', aggregated_output: 'b\na' })).toMatchObject({ output: 'b\na' });
+    });
+});

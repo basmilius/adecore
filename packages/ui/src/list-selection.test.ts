@@ -11,9 +11,13 @@ import {
 
 const ORDER = ['a', 'b', 'c', 'd', 'e'];
 
-const click = (selection: ListSelection, key: string, gesture: SelectionGesture): ListSelection => selectInList(ORDER, selection, key, gesture);
+function click(selection: ListSelection, key: string, gesture: SelectionGesture): ListSelection {
+    return selectInList(ORDER, selection, key, gesture);
+}
 
-const arrow = (selection: ListSelection, focus: string, step: -1 | 1) => extendInList(ORDER, selection, focus, step);
+function arrow(selection: ListSelection, focus: string, step: -1 | 1) {
+    return extendInList(ORDER, selection, focus, step);
+}
 
 describe('selectInList', () => {
     test('a plain click picks only that row and makes it the anchor', () => {

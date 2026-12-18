@@ -2183,6 +2183,21 @@ export class ChatSession {
         }
     }
 
+    /*
+     * The CLI moved the session to another model for good, so the picker shows the model that runs and the next process
+     * resumes on it. A pick made since, or a model the catalog does not know, stays as it is.
+     */
+    private followModel(from: string, to: string): void {
+        const selection = this.thread.info.selection;
+        const model = this.options.provider.catalog.resolveModel(to);
+
+        if (selection.model !== from || model === null) {
+            return;
+        }
+
+        this.configure({ selection: { ...selection, model } });
+    }
+
     /* The CLI would not stop it: with no turn running the row is only marked, and while one runs a note says it still goes on. */
     private refuseStop(agentId: string, message: string): void {
         const toolUseId = this.stopping.get(agentId);
@@ -3306,6 +3321,10 @@ export class ChatSession {
             this.refuseStop(event.taskId, event.message);
 
             return;
+        }
+
+        if (event.type === 'model' && event.replaces !== undefined) {
+            this.followModel(event.replaces, event.model);
         }
 
         // A prediction that arrives once the next turn is open is about a conversation that moved on.

@@ -7,7 +7,7 @@ export interface DraftProblem {
     readonly subject: string;
 }
 
-export const validateDraft = (dialect: Dialect, draft: TableDraft): DraftProblem[] => {
+export function validateDraft(dialect: Dialect, draft: TableDraft): DraftProblem[] {
     const problems: DraftProblem[] = [];
 
     if (draft.name.trim() === '') {
@@ -56,4 +56,4 @@ export const validateDraft = (dialect: Dialect, draft: TableDraft): DraftProblem
     }
 
     return problems;
-};
+}

@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import type { AgentKind, ChatFileChange, ChatQuestion, ChatTurnLimit, RuntimeMode } from '@adecore/agent-contracts';
 import { isRecord } from '@adecore/utils/record';
 import { z } from 'zod';
@@ -761,8 +762,9 @@ interface ToolState {
     // The files of a diff that came as a patch, which has no old and new text to draw an edit from.
     patches: ChatFileChange[];
     text: string[];
-    // What the thread last heard, so an update that changes nothing about the row sends nothing.
-    shown: string | null;
+    // What the thread last heard, so an update that changes nothing about the row sends nothing. Kept as the row,
+    // not its JSON: encoding a diff of a megabyte took over a millisecond on every status update.
+    shown: ReturnType<typeof toolRow> | null;
     settled: boolean;
     // A person turned the call down, so whatever diff it carries was never written.
     refused: boolean;
@@ -964,12 +966,27 @@ function toolOutput(tool: ToolState): string | null {
     }
 
     if (isRecord(tool.rawOutput)) {
-        const text = rawField(tool.rawOutput, 'output', 'stdout', 'content', 'result', 'error', 'message');
+        const text =
+            rawField(tool.rawOutput, 'output', 'aggregated_output') ??
+            commandStreams(tool.rawOutput) ??
+            rawField(tool.rawOutput, 'content', 'result', 'error', 'message');
 
         return text ?? JSON.stringify(tool.rawOutput);
     }
 
     return null;
+}
+
+/* A command's stdout and then its stderr, for an agent that reports them apart without an output that holds both. */
+function commandStreams(raw: Record<string, unknown>): string | null {
+    const stdout = filledStr(raw.stdout);
+    const stderr = filledStr(raw.stderr);
+
+    if (stdout === null || stderr === null) {
+        return stdout ?? stderr;
+    }
+
+    return stdout.endsWith('\n') ? `${stdout}${stderr}` : `${stdout}\n${stderr}`;
 }
 
 /* What an agent asks permission for, in the plain form the backend judges it by. */
@@ -1727,7 +1744,7 @@ export class AcpProtocol {
         return events;
     }
 
-    /* A turn that ended without a `stopReason`: the request failed, on a limit its error names, or was cancelled before the agent said so. */
+    /* A turn that ended without a `stopReason`: the request failed, on a limit its error names, or was canceled before the agent said so. */
     abort(promptId: string | undefined, error: string | null, limit: ChatTurnLimit | null = null): BackendEvent[] {
         this.refusalLine = false;
         this.asyncCall = null;
@@ -1901,10 +1918,9 @@ export class AcpProtocol {
         this.tools.set(call.toolCallId, tool);
         const events: BackendEvent[] = [];
         const row = toolRow(tool.refused ? { ...tool, diffs: [], patches: [] } : tool);
-        const shown = JSON.stringify(row);
 
-        if (shown !== tool.shown) {
-            tool.shown = shown;
+        if (!isDeepStrictEqual(row, tool.shown)) {
+            tool.shown = row;
 
             events.push({
                 type: 'tool.started',

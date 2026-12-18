@@ -4,6 +4,7 @@ import { ensureSyntaxTree, syntaxTree } from '@codemirror/language';
 import type { EditorView } from '@codemirror/view';
 import type { ChatHost } from '../../../host/host';
 import type { ComposerSend } from '../../composer-send';
+import { isImeKey } from '../../ime-key';
 import type { ChatSendKey } from '../../send-key';
 import { STASH_SHORTCUT } from '../../stash';
 import { pageTimeline } from '../../timeline-scroll';
@@ -60,13 +61,15 @@ function indentInFence(e: KeyboardEvent, view: EditorView): boolean {
 /* The keys an open picker takes: the arrows walk it, and Tab (or Enter, outside the commands) picks. */
 export function pickInMenu(e: KeyboardEvent, menus: ComposerMenus): boolean {
     const { activeIndex } = menus;
+    // Shift+Tab walks the focus backward and Alt, Ctrl or Cmd+Tab belong to the system, so none of them picks.
+    const plainTab = e.key === 'Tab' && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey;
 
     if (menus.commandMenuOpen) {
         if (menus.moveInMenu(e.key, menus.commands.length)) {
             return true;
         }
 
-        if (e.key === 'Tab') {
+        if (plainTab) {
             menus.completeCommand(menus.commands[activeIndex]!);
 
             return true;
@@ -78,7 +81,7 @@ export function pickInMenu(e: KeyboardEvent, menus: ComposerMenus): boolean {
             return true;
         }
 
-        if (e.key === 'Tab' || e.key === 'Enter') {
+        if (plainTab || e.key === 'Enter') {
             menus.chooseSkill((menus.skillMatches[activeIndex] ?? menus.skillMatches[0]!).name);
 
             return true;
@@ -90,7 +93,7 @@ export function pickInMenu(e: KeyboardEvent, menus: ComposerMenus): boolean {
             return true;
         }
 
-        if (e.key === 'Tab' || e.key === 'Enter') {
+        if (plainTab || e.key === 'Enter') {
             menus.chooseMentionAt(activeIndex);
 
             return true;
@@ -102,7 +105,7 @@ export function pickInMenu(e: KeyboardEvent, menus: ComposerMenus): boolean {
             return true;
         }
 
-        if (e.key === 'Tab' || e.key === 'Enter') {
+        if (plainTab || e.key === 'Enter') {
             menus.chooseReferenceAt(activeIndex);
 
             return true;
@@ -168,7 +171,7 @@ export function composerKeyHandler(input: KeyHandlerInput): (e: KeyboardEvent, v
         input.noteKey(e);
 
         // Escape leaves the node, unless it first has an edit to cancel, a predicted prompt to wave off or a recalled one to put back.
-        if (e.key === 'Escape' && !e.isComposing) {
+        if (e.key === 'Escape' && !isImeKey(e)) {
             if (input.cancelEdit()) {
                 e.stopPropagation();
 
@@ -199,7 +202,7 @@ export function composerKeyHandler(input: KeyHandlerInput): (e: KeyboardEvent, v
         e.stopPropagation();
 
         // A key inside an IME composition belongs to the composition, Enter and the arrows included.
-        if (e.isComposing) {
+        if (isImeKey(e)) {
             return false;
         }
 

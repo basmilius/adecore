@@ -7,11 +7,13 @@ import { ProjectLanguage } from './project-language.ts';
 import { ProjectProblems, type ProblemReport, type ProblemSource } from './project-problems.ts';
 import { FakeLanguageService, ManualTimers } from './testing.ts';
 
-const at = (line: number, message = 'Problem', severity: Diagnostic['severity'] = 1): Diagnostic => ({
-    range: { start: { line, character: 0 }, end: { line, character: 3 } },
-    message,
-    severity
-});
+function at(line: number, message = 'Problem', severity: Diagnostic['severity'] = 1): Diagnostic {
+    return {
+        range: { start: { line, character: 0 }, end: { line, character: 3 } },
+        message,
+        severity
+    };
+}
 
 test('a report touches only its own file, and a clean file reported clean again tells nobody', () => {
     const problems = new ProjectProblems(new FakeLanguageService());

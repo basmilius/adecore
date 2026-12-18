@@ -14,15 +14,18 @@ import {
 } from './returned-messages';
 
 const KEY = 'scope/chat';
-const message = (text: string): ChatDraft => ({ ...EMPTY_DRAFT, text });
+
+function message(text: string): ChatDraft {
+    return { ...EMPTY_DRAFT, text };
+}
 
 /* A composer that writes down what it is offered and does nothing with it. */
-const watching = (key = KEY) => {
+function watching(key = KEY) {
     const offered: Array<{ ticket: number; text: string; kind: string; asked: boolean }> = [];
     const stop = takeReturnedMessages(key, (ticket, back, kind, asked) => void offered.push({ ticket, text: back.text, kind, asked }));
 
     return { offered, texts: () => offered.map((offer) => offer.text), stop };
-};
+}
 
 afterEach(() => {
     forgetReturnedMessages(KEY);

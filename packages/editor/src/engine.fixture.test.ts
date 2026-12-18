@@ -8,6 +8,8 @@ function setup(options: Partial<EditorOptions> = {}, engineOptions: Partial<Smar
 }
 
 // Fake tokenizers resolve through promises without I/O.
-const settle = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+function settle(): Promise<void> {
+    return new Promise((resolve) => setImmediate(resolve));
+}
 
 export { setup, settle };

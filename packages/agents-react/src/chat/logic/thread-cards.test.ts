@@ -44,7 +44,9 @@ function shape(rows: readonly TimelineRow[]): string[] {
     return rows.map((row) => (row.kind === 'app-card' || row.kind === 'visual' ? row.id : row.kind));
 }
 
-const withThreadCards = (rows: TimelineRow[], cards: readonly ThreadCard[]): TimelineRow[] => withTimedRows(rows, cardRows(cards));
+function withThreadCards(rows: TimelineRow[], cards: readonly ThreadCard[]): TimelineRow[] {
+    return withTimedRows(rows, cardRows(cards));
+}
 
 describe('withThreadCards', () => {
     test('without cards the thread keeps the very rows it derived', () => {

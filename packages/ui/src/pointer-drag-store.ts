@@ -105,6 +105,10 @@ export function pointerDragStore(): PointerDragStore {
     return store;
 }
 
-export const subscribeToPointerDrag = (listener: () => void): (() => void) => pointerDragStore().subscribe(listener);
+export function subscribeToPointerDrag(listener: () => void): () => void {
+    return pointerDragStore().subscribe(listener);
+}
 
-export const pointerDragSnapshot = (): PointerDragState | null => pointerDragStore().snapshot();
+export function pointerDragSnapshot(): PointerDragState | null {
+    return pointerDragStore().snapshot();
+}

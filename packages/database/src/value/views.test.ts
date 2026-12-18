@@ -3,7 +3,9 @@ import type { GridColumn } from '../grid/types.ts';
 import { sourceOf } from './draft.ts';
 import { renderView, sizeOf, viewsOf } from './views.ts';
 
-const column = (kind: GridColumn['kind']): GridColumn => ({ name: 'c', type: '', kind });
+function column(kind: GridColumn['kind']): GridColumn {
+    return { name: 'c', type: '', kind };
+}
 
 describe('viewsOf', () => {
     test('opens text in the text view', () => {

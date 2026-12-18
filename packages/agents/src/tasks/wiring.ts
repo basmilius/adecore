@@ -10,7 +10,7 @@ import { TaskCoordinator, type TaskCoordinatorDeps } from './task-coordinator.ts
 import type { TaskStore } from './task-store.ts';
 import { isGiveTask, type AnyOutboxEntry, type TaskOutbox, type TaskWork } from './task-work.ts';
 import { chatRequests, deliverWaitingHandler, WaitingObserver, type ChatRequests, type WaitingWords } from './waiting-child.ts';
-import { oweWake, wakeParentHandler } from './wake-parent.ts';
+import { oweWake, wakeParentHandler, type WakeWords } from './wake-parent.ts';
 
 /* What tasks need of the chats of a host; a `ChatCore` has all of it. */
 type TaskChats = Pick<ChatCore, 'get' | 'observe' | 'hasStored' | 'create' | 'answer' | 'deliverNote' | 'isLoading' | 'storedBackground' | 'save'>;
@@ -42,17 +42,13 @@ export interface TaskVerbs {
 export type TaskWords = WaitingWords & {
     /* What a running agent's CLI is sent with a task given to it; the prompt alone when absent. */
     assignment?: (task: Task) => string;
-    /* Where the rest of a result that was cut is read, after the line in the wake that says so. */
-    restOf?: (childId: string) => string;
-    /* How to give a node that settled more work in the same chat, as the last line of the wake. */
-    followUp?: string;
-};
+} & WakeWords;
 
 export interface TaskWiringDeps {
     tasks: TaskStore;
     chats: TaskChats;
     outbox: TaskOutbox;
-    /* Whether a project still places the node; a child that went is cancelled by `prune`, never failed. */
+    /* Whether a project still places the node; a child that went is canceled by `prune`, never failed. */
     placed(nodeId: string): boolean;
     /* What a person calls a node, for the notes a task leaves. */
     titleFor(nodeId: string): string | null;
@@ -128,7 +124,7 @@ export function wireTasks(deps: TaskWiringDeps): TaskWiring {
     deps.tasks.onChange((task: Task) => {
         deps.changed?.(task);
 
-        // A cancelled task owes no wake of its own, but it may be the last of a team whose held results now go out.
+        // A canceled task owes no wake of its own, but it may be the last of a team whose held results now go out.
         if (task.status === 'cancelled' && task.batchId !== undefined) {
             outbox.wake(task.parentId);
         }
@@ -244,8 +240,7 @@ export function wireTasks(deps: TaskWiringDeps): TaskWiring {
             'wake-parent': wakeParentHandler({
                 tasks: deps.tasks,
                 chat: chatFor,
-                ...(deps.words.restOf ? { restOf: deps.words.restOf } : {}),
-                ...(deps.words.followUp === undefined ? {} : { followUp: deps.words.followUp })
+                words: deps.words
             }),
             'background-limit': backgroundLimitHandler({ tasks: deps.tasks, coordinator, chats, placed: deps.placed }),
             'give-task': giveTaskHandler({

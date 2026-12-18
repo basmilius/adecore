@@ -86,15 +86,21 @@ export function findItem(plan: Pick<Plan, 'items'>, id: string): PlanItem | null
     return locateItem(plan, id)?.item ?? null;
 }
 
-/* Every item in document order, parents before their children. */
-export function allItems(items: readonly PlanItem[]): PlanItem[] {
-    const result: PlanItem[] = [];
+interface Nested<T> {
+    readonly type: string;
+    readonly items?: readonly T[];
+    readonly steps?: readonly T[];
+}
 
-    const visit = (siblings: readonly PlanItem[]): void => {
+/* Every item in document order, parents before their children, of a stored plan and of a draft alike. */
+export function flattenItems<T extends Nested<T>>(items: readonly T[]): T[] {
+    const result: T[] = [];
+
+    const visit = (siblings: readonly T[]): void => {
         for (const item of siblings) {
             result.push(item);
 
-            if (item.type === 'section') {
+            if (item.type === 'section' && item.items !== undefined) {
                 visit(item.items);
             } else if (item.type === 'step' && item.steps !== undefined) {
                 visit(item.steps);
@@ -105,6 +111,11 @@ export function allItems(items: readonly PlanItem[]): PlanItem[] {
     visit(items);
 
     return result;
+}
+
+/* Every item in document order, parents before their children. */
+export function allItems(items: readonly PlanItem[]): PlanItem[] {
+    return flattenItems(items);
 }
 
 function visitSteps(items: readonly PlanItem[], visit: (step: PlanStep) => void, leavesOnly: boolean): void {

@@ -22,7 +22,9 @@ const KINDS = [
     { id: 'http', label: 'Network' }
 ];
 
-const wrap = (node: ReactNode): ReactNode => <UIProvider i18n={i18n}>{node}</UIProvider>;
+function wrap(node: ReactNode): ReactNode {
+    return <UIProvider i18n={i18n}>{node}</UIProvider>;
+}
 
 test('a row is named by its label, kind, start and duration', () => {
     const markup = renderToStaticMarkup(

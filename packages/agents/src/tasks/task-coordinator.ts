@@ -11,7 +11,7 @@ export interface TaskCoordinatorDeps {
     now(): number;
     /* The thread of a chat, when this host has it loaded. */
     chatItems(chatId: string): readonly ChatItem[] | null;
-    /* Whether a project still places the node; a child that went is cancelled by the prune, never failed. */
+    /* Whether a project still places the node; a child that went is canceled by the prune, never failed. */
     placed(nodeId: string): boolean;
     loading?(chatId: string): boolean;
     /* Whether the host still owes the turn that carries a task, which is a task nobody is working on yet. */

@@ -41,7 +41,10 @@ async function inPage(run: (page: ReturnType<typeof createPage>, root: ReturnTyp
 }
 
 const rect = { left: 0, top: 0, right: 8, bottom: 16 };
-const row = (label: string) => ({ label, kind: undefined, detail: '', description: '', matches: [], deprecated: false });
+
+function row(label: string) {
+    return { label, kind: undefined, detail: '', description: '', matches: [], deprecated: false };
+}
 
 test('the suggestions list is what the input points at, and the active option follows', async () => {
     await inPage(async (page, root) => {

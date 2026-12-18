@@ -21,7 +21,7 @@ import {
     type PlanStepState,
     type PlanText
 } from './protocol.ts';
-import { allItems, allSteps, effectiveChecks, locateItem, missingItem, refuse, structureProblem, type PlanRefusal } from './tree.ts';
+import { allItems, allSteps, effectiveChecks, flattenItems, locateItem, missingItem, refuse, structureProblem, type PlanRefusal } from './tree.ts';
 
 export interface PlanApplyOptions {
     actor: PlanActor;
@@ -494,7 +494,7 @@ export function createPlan(draft: PlanDraft, options: PlanCreateOptions): PlanAp
     const minted: string[] = [];
     const taken = new Set<string>();
 
-    const draftItems = allDraftItems(source.items);
+    const draftItems = flattenItems(source.items);
 
     for (const item of draftItems) {
         if (item.id !== undefined) {
@@ -581,23 +581,4 @@ export function createPlan(draft: PlanDraft, options: PlanCreateOptions): PlanAp
     }
 
     return { ok: true, plan: checked.plan, minted, dropped: [] };
-}
-
-function allDraftItems(items: readonly PlanDraftItem[]): PlanDraftItem[] {
-    const result: PlanDraftItem[] = [];
-    const visit = (siblings: readonly PlanDraftItem[]): void => {
-        for (const item of siblings) {
-            result.push(item);
-
-            if (item.type === 'section') {
-                visit(item.items);
-            } else if (item.type === 'step' && item.steps !== undefined) {
-                visit(item.steps);
-            }
-        }
-    };
-
-    visit(items);
-
-    return result;
 }

@@ -36,14 +36,14 @@ describe('fitBounds', () => {
     });
 });
 
-const memoryStorage = (text: string | null = null) => {
+function memoryStorage(text: string | null = null) {
     const written: string[] = [];
     const storage: WindowStateStorage = { read: () => text, write: (next) => void written.push(next) };
 
     return { storage, written, last: () => JSON.parse(written.at(-1)!) as { version: number; windows: Record<string, unknown> } };
-};
+}
 
-const fakeTimers = () => {
+function fakeTimers() {
     let pending: (() => void) | null = null;
 
     return {
@@ -62,9 +62,9 @@ const fakeTimers = () => {
         },
         pending: () => pending !== null
     };
-};
+}
 
-const fakeWindow = (bounds: Rectangle) => {
+function fakeWindow(bounds: Rectangle) {
     const listeners = new Map<string, (() => void)[]>();
     const state = { bounds, maximized: false, fullScreen: false, destroyed: false };
 
@@ -92,17 +92,19 @@ const fakeWindow = (bounds: Rectangle) => {
     };
 
     return { window: window as unknown as StateWindow, state, emit };
-};
+}
 
-const setup = (text: string | null = null) => {
+function setup(text: string | null = null) {
     const memory = memoryStorage(text);
     const timers = fakeTimers();
     const windowState = createWindowState({ storage: memory.storage, displays: () => [LAPTOP, MONITOR], defaults: DEFAULTS, ...timers });
 
     return { windowState, timers, ...memory };
-};
+}
 
-const saved = (windows: Record<string, unknown>): string => JSON.stringify({ version: 1, windows });
+function saved(windows: Record<string, unknown>): string {
+    return JSON.stringify({ version: 1, windows });
+}
 
 describe('createWindowState', () => {
     test('opens a window where it stood', () => {

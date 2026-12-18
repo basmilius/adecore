@@ -163,7 +163,7 @@ describe('lexical and indentation folds', () => {
     });
 
     it('handles escaped strings and an unterminated comment without invented closing braces', () => {
-        const model = new DocumentModel('{\n "\\\"}";\n /* unterminated }\n');
+        const model = new DocumentModel('{\n "\\"}";\n /* unterminated }\n');
         expect(model.getFoldingRanges()).toEqual([]);
         model.setText('{\n `}\\` {`\n}');
         expect(model.getFoldingRanges()).toMatchObject([{ startLine: 0, endLine: 2 }]);

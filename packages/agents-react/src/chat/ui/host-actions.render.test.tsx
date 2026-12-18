@@ -141,7 +141,9 @@ async function menuItems(): Promise<HTMLElement[]> {
     return [...container.querySelectorAll<HTMLElement>('[role="menuitem"]')];
 }
 
-const labelsOf = (items: HTMLElement[]): (string | undefined)[] => items.map((item) => item.textContent?.trim());
+function labelsOf(items: HTMLElement[]): (string | undefined)[] {
+    return items.map((item) => item.textContent?.trim());
+}
 
 const visuals = { frameUrl: 'https://visuals.example.test/frame.html', openLink: () => {} };
 

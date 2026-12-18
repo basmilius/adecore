@@ -10,7 +10,7 @@ import { lookKey, lookRunOf, sentMessageOf } from './command-looks';
 import { isImageGeneration } from './generated-image';
 import { handbackReportOf } from './handback';
 import { switchesSelection } from './selection-switch';
-import { toolEntry } from './tool-catalog';
+import { toolEntry, toolSentenceKey } from './tool-catalog';
 import { hasFileChanges, isFileChange } from './tools';
 
 interface TimelineOptions {
@@ -115,7 +115,7 @@ export function summarizeGroup(tools: ChatToolItem[], looks?: readonly CommandLo
     const failed = tools.filter(failedFileChange);
 
     if (only !== null && toolEntry(only)?.grouped === true && failed.length === 0) {
-        return i18next.t(`agent-chat:group.tools.${only}`, { count: tools.length });
+        return i18next.t(toolSentenceKey(only), { count: tools.length });
     }
 
     // Counts the files rather than the calls: three edits to one file are one file edited.
@@ -181,7 +181,7 @@ export function summarizeTurn(tools: readonly ChatToolItem[], looks?: readonly C
             edited.add(editedPath(tool));
             add('agent-chat:group.edited', (count) => i18next.t('agent-chat:group.edited', { count }), edited.size);
         } else if (toolEntry(tool.name)?.grouped === true) {
-            const key = `agent-chat:group.tools.${tool.name}`;
+            const key = toolSentenceKey(tool.name);
             add(key, (count) => i18next.t(key, { count }));
         } else {
             other += 1;

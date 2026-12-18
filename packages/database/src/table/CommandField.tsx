@@ -40,7 +40,9 @@ const SUGGESTION_ICON: Record<Suggestion['kind'], LucideIcon> = {
     sql: Code
 };
 
-const columnOf = (suggestion: Suggestion): CommandColumn | null => (suggestion.kind === 'sql' || suggestion.kind === 'condition' ? null : suggestion.column);
+function columnOf(suggestion: Suggestion): CommandColumn | null {
+    return suggestion.kind === 'sql' || suggestion.kind === 'condition' ? null : suggestion.column;
+}
 
 /*
  * One field for the conditions and the sorts of a table. They are chips in front of the text; typing

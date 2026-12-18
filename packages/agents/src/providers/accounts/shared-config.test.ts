@@ -21,11 +21,11 @@ const SETTINGS = {
 
 const HOOKS_ONLY = { hooks: { Stop: [{ hooks: [{ type: 'command', command: 'host --marker' }] }] } };
 
-const hostOwns = (config: unknown): boolean => {
+function hostOwns(config: unknown): boolean {
     const keys = Object.keys((config ?? {}) as Record<string, unknown>);
 
     return keys.length === 1 && keys[0] === 'hooks';
-};
+}
 
 describe('applySharedConfig', () => {
     let dir: string;

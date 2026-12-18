@@ -45,9 +45,13 @@ function render(
     );
 }
 
-const statesIn = (markup: string): string[] => [...markup.matchAll(/data-state="(\w+)"/g)].map((match) => match[1]!);
+function statesIn(markup: string): string[] {
+    return [...markup.matchAll(/data-state="(\w+)"/g)].map((match) => match[1]!);
+}
 
-const onMachine = (platform: ProviderPlatform | null): Partial<ChatHost> => ({ useMachinePlatform: () => platform });
+function onMachine(platform: ProviderPlatform | null): Partial<ChatHost> {
+    return { useMachinePlatform: () => platform };
+}
 
 describe('installStepStates', () => {
     test('the first step not done is the current one, and the rest wait', () => {

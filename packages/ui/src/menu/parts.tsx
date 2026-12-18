@@ -211,8 +211,8 @@ type Indicator = {
 
 type MenuCheckboxItemProps = ComponentProps<typeof BaseMenu.CheckboxItem> & ItemLook & Indicator & { children?: ReactNode };
 
-const checkRow = (kind: MenuCheckProps['kind'], unstyled: boolean, indicator: Indicator['indicator'], children: ReactNode) =>
-    unstyled ? (
+function checkRow(kind: MenuCheckProps['kind'], unstyled: boolean, indicator: Indicator['indicator'], children: ReactNode) {
+    return unstyled ? (
         children
     ) : (
         <>
@@ -221,6 +221,7 @@ const checkRow = (kind: MenuCheckProps['kind'], unstyled: boolean, indicator: In
             {indicator === 'end' && <MenuCheck kind={kind} className="ml-auto" />}
         </>
     );
+}
 
 export function MenuCheckboxItem({ unstyled = false, indicator = 'start', className, children, ...props }: MenuCheckboxItemProps) {
     return (

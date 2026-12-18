@@ -2,8 +2,13 @@ import './test-setup.ts';
 import { describe, expect, test } from 'bun:test';
 import { entriesOf, filterEntries, groupEntries, groupOfKind, letterOfKind, modeOf, scoreOf, workspaceEntriesOf } from './symbol-picker-model.ts';
 
-const at = (line: number, character = 0) => ({ line, character });
-const range = (line: number) => ({ start: at(line), end: at(line + 2) });
+function at(line: number, character = 0) {
+    return { line, character };
+}
+
+function range(line: number) {
+    return { start: at(line), end: at(line + 2) };
+}
 
 const SYMBOLS = [
     { name: 'DEFAULT_WEIGHTS', kind: 14 as const, range: range(3), selectionRange: range(3) },

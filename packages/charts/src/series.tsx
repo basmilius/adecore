@@ -106,19 +106,23 @@ const FLAT_FILL = 0.28;
 
 type Point = readonly [number, number] | null;
 
-const pointsOf = (chart: ChartContextValue, values: readonly (number | null)[]): Point[] =>
-    values.map((value, index) => {
+function pointsOf(chart: ChartContextValue, values: readonly (number | null)[]): Point[] {
+    return values.map((value, index) => {
         const pixel = value === null ? null : chart.pixelOfY(value);
 
         return pixel === null ? null : [chart.centerOf(index), pixel];
     });
+}
 
 /* The pixel of zero, or of the lowest value when the axis starts above it. */
-const groundOf = (chart: ChartContextValue): number => chart.pixelOfY(Math.max(chart.y.domain[0], 0)) ?? chart.plot.bottom;
+function groundOf(chart: ChartContextValue): number {
+    return chart.pixelOfY(Math.max(chart.y.domain[0], 0)) ?? chart.plot.bottom;
+}
 
 /* A value between two gaps is no line at all, so it gets a dot of its own. */
-const lonePoints = (points: readonly Point[]): number[] =>
-    points.flatMap((point, index) => (point !== null && points[index - 1] == null && points[index + 1] == null ? [index] : []));
+function lonePoints(points: readonly Point[]): number[] {
+    return points.flatMap((point, index) => (point !== null && points[index - 1] == null && points[index + 1] == null ? [index] : []));
+}
 
 function useSeriesValues<Row>(part: string, value: ChartAccessor<Row, number | null | undefined>): [ChartContextValue, string, (number | null)[]] {
     const chart = useChartContext(part);

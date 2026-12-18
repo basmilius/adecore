@@ -8,7 +8,10 @@ import { applyWorkspaceEdit } from './workspace-edit.ts';
 const openUri = 'file:///work/app/src/open.ts';
 const closedUri = 'file:///work/app/src/closed.ts';
 const sourceUri = 'file:///work/app/src/source.ts';
-const insert = (text: string) => ({ range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } }, newText: text });
+
+function insert(text: string) {
+    return { range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } }, newText: text };
+}
 
 interface Options {
     readonly supportsOverwrite?: boolean;
@@ -48,9 +51,11 @@ function rig(options: Options = {}) {
     return { ...mounted, created, moves, host };
 }
 
-const overCreate = (uri: string, edits: WorkspaceEdit['documentChanges'] = []): WorkspaceEdit => ({
-    documentChanges: [{ kind: 'create', uri, options: { overwrite: true } }, ...edits]
-});
+function overCreate(uri: string, edits: WorkspaceEdit['documentChanges'] = []): WorkspaceEdit {
+    return {
+        documentChanges: [{ kind: 'create', uri, options: { overwrite: true } }, ...edits]
+    };
+}
 
 describe('workspace edits that overwrite a file', () => {
     test('empties a file that is there through the host, with the later edits as its text', async () => {

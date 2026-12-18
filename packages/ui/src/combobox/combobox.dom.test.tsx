@@ -87,18 +87,20 @@ function Palette({
     );
 }
 
-const key = (target: Element, name: string): void => {
+function key(target: Element, name: string): void {
     target.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }));
-};
+}
 
-const type = (input: HTMLInputElement, text: string): void => {
+function type(input: HTMLInputElement, text: string): void {
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
     setter.call(input, text);
     // A typed key carries an `inputType`; Base UI reads input without one as autofill and leaves the popup shut.
     input.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
-};
+}
 
-const highlighted = (): string[] => [...document.querySelectorAll('[role="option"][data-highlighted]')].map((row) => row.textContent ?? '');
+function highlighted(): string[] {
+    return [...document.querySelectorAll('[role="option"][data-highlighted]')].map((row) => row.textContent ?? '');
+}
 
 describe('a combobox and a command palette', () => {
     let container: HTMLDivElement;

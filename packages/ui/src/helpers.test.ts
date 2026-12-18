@@ -6,7 +6,7 @@ import { mergeRefs } from './merge-refs.ts';
 import { activeZoomPreset, steppedZoom, ZOOM_PRESETS } from './zoom.ts';
 
 describe('the classes of a part', () => {
-    test('come before the caller’s, whether the caller hands a string or a function of the state', () => {
+    test("come before the caller's, whether the caller hands a string or a function of the state", () => {
         expect(withClass('menu-item', 'grow')).toBe('menu-item grow');
         expect(withClass('menu-item', undefined)).toBe('menu-item');
         const fromState = withClass<{ open: boolean }>('menu-item', (state) => (state.open ? 'open' : undefined));

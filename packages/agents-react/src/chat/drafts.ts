@@ -5,7 +5,9 @@ import { checkAttachmentLimits, uploadBytes } from './attachments';
 import { restoredImageRefs, shiftImageRefs, storedImageRefs, toWire, validImageRefs, withLineFeeds, type ImageRef, type StoredImageRef } from './image-refs';
 import { withQuote } from './quote';
 
-const storageKey = (): string => chatStorageKey('drafts');
+function storageKey(): string {
+    return chatStorageKey('drafts');
+}
 
 export interface ChatDraft {
     text: string;
@@ -96,6 +98,9 @@ function trackDraft(chatId: string, held: boolean): void {
 
 /* An unsent prompt per chat node, kept across reloads so a half-written message is never lost. */
 export function readDraft(chatId: string): ChatDraft {
+    // What was typed a moment ago is the draft, whether or not storage has it yet.
+    flushDrafts();
+
     const record = storage.read()[chatId];
 
     if (!record) {
@@ -119,7 +124,46 @@ export function readDraft(chatId: string): ChatDraft {
     };
 }
 
+/*
+ * A write parses and stringifies every stored draft, files included, so one per keystroke slows with each
+ * draft a person keeps. Typing waits this long for storage at most; a send, a chat change, the composer
+ * leaving and the page hiding write at once.
+ */
+export const DRAFT_WRITE_DELAY_MS = 300;
+
+const pending = new Map<string, ChatDraft>();
+let pendingTimer: ReturnType<typeof setTimeout> | null = null;
+
+/*
+ * Holds the draft until storage gets it within `DRAFT_WRITE_DELAY_MS`. The next change does not push the
+ * timer back, so long typing still reaches storage every delay. The dot beside the chat follows at once,
+ * since it costs no storage.
+ */
+export function writeDraftSoon(chatId: string, draft: ChatDraft): void {
+    pending.set(chatId, draft);
+    trackDraft(chatId, !isEmptyDraft(draft));
+
+    if (pendingTimer === null) {
+        pendingTimer = setTimeout(flushDrafts, DRAFT_WRITE_DELAY_MS);
+    }
+}
+
+/* Writes the drafts that wait for storage, the latest of each chat. */
+export function flushDrafts(): void {
+    if (pendingTimer !== null) {
+        clearTimeout(pendingTimer);
+        pendingTimer = null;
+    }
+
+    for (const [chatId, draft] of [...pending]) {
+        writeDraft(chatId, draft);
+    }
+}
+
 export function writeDraft(chatId: string, draft: ChatDraft): void {
+    // A draft that waited is older than this one.
+    pending.delete(chatId);
+
     const drafts = storage.read();
     trackDraft(chatId, !isEmptyDraft(draft));
 

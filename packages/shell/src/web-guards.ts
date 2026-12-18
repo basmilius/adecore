@@ -7,7 +7,7 @@
  */
 
 /* The origin of a URL, or null for one that does not parse or has no origin of its own (`about:`, `data:`). */
-export const originOf = (url: string, schemes: readonly string[] = []): string | null => {
+export function originOf(url: string, schemes: readonly string[] = []): string | null {
     try {
         const parsed = new URL(url);
         const scheme = parsed.protocol.slice(0, -1);
@@ -20,14 +20,20 @@ export const originOf = (url: string, schemes: readonly string[] = []): string |
     } catch {
         return null;
     }
-};
+}
 
-export const isAppUrl = (url: string, appOrigin: string, schemes: readonly string[] = []): boolean => originOf(url, schemes) === appOrigin;
+export function isAppUrl(url: string, appOrigin: string, schemes: readonly string[] = []): boolean {
+    return originOf(url, schemes) === appOrigin;
+}
 
-export const isWebLink = (url: string): boolean => /^https?:\/\//i.test(url);
+export function isWebLink(url: string): boolean {
+    return /^https?:\/\//i.test(url);
+}
 
 /* What the system browser or mail app may be handed; a `file:` link could open an application. */
-export const isExternalLink = (url: string): boolean => isWebLink(url) || /^mailto:/i.test(url);
+export function isExternalLink(url: string): boolean {
+    return isWebLink(url) || /^mailto:/i.test(url);
+}
 
 export type NavigationVerdict = 'allow' | 'external' | 'refuse';
 
@@ -36,13 +42,13 @@ export type NavigationVerdict = 'allow' | 'external' | 'refuse';
  * it lands on would inherit the bridge, so only the app stays in the window and a web link leaves for
  * the system browser.
  */
-export const appWindowNavigation = (url: string, appOrigin: string, schemes: readonly string[] = []): NavigationVerdict => {
+export function appWindowNavigation(url: string, appOrigin: string, schemes: readonly string[] = []): NavigationVerdict {
     if (isAppUrl(url, appOrigin, schemes)) {
         return 'allow';
     }
 
     return isWebLink(url) ? 'external' : 'refuse';
-};
+}
 
 /* What a person does on purpose: a press or a key, never a move, a wheel or a scroll. */
 const DELIBERATE_INPUT: ReadonlySet<string> = new Set(['mouseDown', 'mouseUp', 'rawKeyDown', 'keyDown', 'gestureTap', 'touchEnd']);
@@ -55,7 +61,7 @@ const GESTURE_MS = 1000;
  * runs scripts nobody vetted could otherwise send the person's browser anywhere, over and over. One
  * press lets one link out. `saw` takes the `type` of each `input-event` of the page.
  */
-export const createGestureGate = (now: () => number = Date.now) => {
+export function createGestureGate(now: () => number = Date.now) {
     let pressedAt: number | null = null;
 
     return {
@@ -71,7 +77,7 @@ export const createGestureGate = (now: () => number = Date.now) => {
             return recent;
         }
     };
-};
+}
 
 export type GestureGate = ReturnType<typeof createGestureGate>;
 
@@ -84,5 +90,6 @@ export interface SenderFrame {
  * Whether an IPC message came from the app itself: the top frame of an app window, still on the app's
  * origin. The web contents alone says nothing, since it stays the same object whatever it navigates to.
  */
-export const isAppSender = (isAppWindow: boolean, frame: SenderFrame | null, appOrigin: string, schemes: readonly string[] = []): boolean =>
-    isAppWindow && frame !== null && frame.parent === null && isAppUrl(frame.url, appOrigin, schemes);
+export function isAppSender(isAppWindow: boolean, frame: SenderFrame | null, appOrigin: string, schemes: readonly string[] = []): boolean {
+    return isAppWindow && frame !== null && frame.parent === null && isAppUrl(frame.url, appOrigin, schemes);
+}

@@ -26,10 +26,21 @@ export interface ChatAttachmentOrderCase {
     expected: { text: string; order: number[] };
 }
 
-const png = (name: string) => ({ name, mime: 'image/png' });
-const pdf = (name: string) => ({ name, mime: 'application/pdf' });
-const txt = (name: string) => ({ name, mime: 'text/plain' });
-const docx = (name: string) => ({ name, mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
+function png(name: string) {
+    return { name, mime: 'image/png' };
+}
+
+function pdf(name: string) {
+    return { name, mime: 'application/pdf' };
+}
+
+function txt(name: string) {
+    return { name, mime: 'text/plain' };
+}
+
+function docx(name: string) {
+    return { name, mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' };
+}
 
 export const CHAT_IMAGE_CASES: ChatImageCase[] = [
     {

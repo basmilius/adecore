@@ -74,13 +74,13 @@ export class MapSlots {
         return this.held.includes(id) ? 'granted' : this.queue.includes(id) ? 'queued' : 'idle';
     }
 
-    subscribe = (listener: () => void): (() => void) => {
+    subscribe(listener: () => void): () => void {
         this.listeners.add(listener);
 
         return () => {
             this.listeners.delete(listener);
         };
-    };
+    }
 
     private changed(): void {
         for (const listener of [...this.listeners]) {
@@ -101,7 +101,7 @@ function pageMapSlots(): MapSlots {
 /* A map's place in the budget while it `wanted`, which is while it is in view; gone from it otherwise and on unmount. */
 export function useMapSlot(id: string, wanted: boolean, slots: MapSlots = pageMapSlots()): { state: MapSlotState; take(): void } {
     const state = useSyncExternalStore(
-        slots.subscribe,
+        (listener) => slots.subscribe(listener),
         () => slots.stateOf(id),
         () => 'idle' as const
     );

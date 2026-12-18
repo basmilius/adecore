@@ -1,15 +1,17 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test';
 import { HINT_DELAY_MS, ModifierHold, placeHint, type HoldKey } from './shortcut-hints.ts';
 
-const press = (key: string, held: Partial<HoldKey> = {}): HoldKey => ({
-    key,
-    metaKey: false,
-    ctrlKey: false,
-    altKey: false,
-    shiftKey: false,
-    repeat: false,
-    ...held
-});
+function press(key: string, held: Partial<HoldKey> = {}): HoldKey {
+    return {
+        key,
+        metaKey: false,
+        ctrlKey: false,
+        altKey: false,
+        shiftKey: false,
+        repeat: false,
+        ...held
+    };
+}
 
 describe('ModifierHold', () => {
     let changes: boolean[];

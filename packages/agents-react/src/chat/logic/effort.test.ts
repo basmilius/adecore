@@ -23,7 +23,9 @@ const model: ModelInfo = {
     ]
 };
 
-const at = (effort?: string): ModelSelection => ({ model: 'opus', options: effort === undefined ? { fast: true } : { fast: true, effort } });
+function at(effort?: string): ModelSelection {
+    return { model: 'opus', options: effort === undefined ? { fast: true } : { fast: true, effort } };
+}
 
 test('a step moves one choice along what the model offers and keeps the other options', () => {
     expect(stepEffort(model, at('medium'), 'up')).toEqual({ kind: 'stepped', selection: at('high'), choice: { id: 'high', label: 'High' } });

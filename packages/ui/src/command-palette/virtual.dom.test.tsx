@@ -18,7 +18,9 @@ const GROUPS: Group[] = [
     { label: 'Second group', items: [{ label: 'Needle' }] }
 ];
 
-const heightOf = (element: HTMLElement): number => (element.getAttribute('role') === 'listbox' ? 256 : 32);
+function heightOf(element: HTMLElement): number {
+    return element.getAttribute('role') === 'listbox' ? 256 : 32;
+}
 
 // The DOM runner has no layout engine; the list needs a viewport and measurable rows. The virtualizer
 // measures its viewport by the client box and its rows by the offset box.

@@ -2,17 +2,19 @@ import { describe, expect, test } from 'bun:test';
 import type { AgentKind, ModelInfo, ProviderAccounts, ProviderAccountState, ProviderInfo } from '@adecore/agent-contracts';
 import { accountSuggestions, modelSuggestions, signedIn, startsAWord } from './tag-suggestions';
 
-const model = (slug: string, name: string, extra: Partial<ModelInfo> = {}): ModelInfo => ({
-    slug,
-    name,
-    legacy: false,
-    isDefault: false,
-    options: [],
-    ...extra
-});
+function model(slug: string, name: string, extra: Partial<ModelInfo> = {}): ModelInfo {
+    return {
+        slug,
+        name,
+        legacy: false,
+        isDefault: false,
+        options: [],
+        ...extra
+    };
+}
 
-const provider = (kind: AgentKind, models: ModelInfo[], extra: Partial<ProviderInfo> = {}): ProviderInfo =>
-    ({
+function provider(kind: AgentKind, models: ModelInfo[], extra: Partial<ProviderInfo> = {}): ProviderInfo {
+    return {
         kind,
         name: kind === 'claude' ? 'Claude Code' : 'Codex',
         version: '2.0.0',
@@ -20,24 +22,29 @@ const provider = (kind: AgentKind, models: ModelInfo[], extra: Partial<ProviderI
         capabilities: { chat: true },
         models,
         ...extra
-    }) as ProviderInfo;
+    } as ProviderInfo;
+}
 
-const accountsWith = (states: Record<string, ProviderAccountState>, labels: Record<string, string> = {}): ProviderAccounts => ({
-    accounts: Object.fromEntries(Object.keys(states).map((id) => [id, { kind: id.split('_')[0]!, label: labels[id] }])),
-    statuses: Object.entries(states).map(([id, state]) => ({
-        id,
-        kind: id.split('_')[0]!,
-        state,
-        email: null,
-        plan: null,
-        organization: null,
-        home: '',
-        message: null,
-        checkedAt: 1
-    }))
-});
+function accountsWith(states: Record<string, ProviderAccountState>, labels: Record<string, string> = {}): ProviderAccounts {
+    return {
+        accounts: Object.fromEntries(Object.keys(states).map((id) => [id, { kind: id.split('_')[0]!, label: labels[id] }])),
+        statuses: Object.entries(states).map(([id, state]) => ({
+            id,
+            kind: id.split('_')[0]!,
+            state,
+            email: null,
+            plan: null,
+            organization: null,
+            home: '',
+            message: null,
+            checkedAt: 1
+        }))
+    };
+}
 
-const none = (): ReadonlySet<string> => new Set();
+function none(): ReadonlySet<string> {
+    return new Set();
+}
 
 describe('startsAWord', () => {
     test('matches the start of a word in the name or the id, never the middle', () => {

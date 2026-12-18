@@ -25,7 +25,7 @@ afterAll(() => {
     setSystemTime();
 });
 
-const ageAt = (now: number): string => {
+function ageAt(now: number): string {
     setSystemTime(new Date(now * 1000));
 
     const markup = renderToStaticMarkup(
@@ -35,7 +35,7 @@ const ageAt = (now: number): string => {
     );
 
     return /<span class="shrink-0">([^<]*)<\/span>/.exec(markup)?.[1] ?? '';
-};
+}
 
 test('the latest commit says how long ago it was for a week, then its day, and the year once that is another', () => {
     expect(ageAt(COMMITTED + 3 * DAY)).toBe('3d ago');

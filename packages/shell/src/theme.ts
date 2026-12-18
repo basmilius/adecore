@@ -31,7 +31,7 @@ export interface ThemeOptions {
  * The theme the pages report, applied to what only the shell paints: every window's ground, so a reload
  * never flashes the other theme, the native controls off macOS, and Chromium's `prefers-color-scheme`.
  */
-export const createTheme = (options: ThemeOptions) => {
+export function createTheme(options: ThemeOptions) {
     const platform = options.platform ?? process.platform;
     const lights = options.trafficLights ?? TRAFFIC_LIGHTS;
     const initialOffset = options.windowControlsOffset ?? 0;
@@ -141,6 +141,6 @@ export const createTheme = (options: ThemeOptions) => {
             notify(window);
         }
     };
-};
+}
 
 export type Theme = ReturnType<typeof createTheme>;

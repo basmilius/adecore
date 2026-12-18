@@ -18,19 +18,23 @@ import {
     toRowChanges
 } from './pending.ts';
 
-const column = (name: string): ResultColumn => ({ name, type: 'TEXT', kind: 'text' });
+function column(name: string): ResultColumn {
+    return { name, type: 'TEXT', kind: 'text' };
+}
 
-const structure = (rowKey: readonly string[] | null): TableStructure => ({
-    schema: 'main',
-    name: 'users',
-    kind: 'table',
-    columns: [],
-    primaryKey: rowKey ?? [],
-    rowKey,
-    indexes: [],
-    foreignKeys: [],
-    ddl: null
-});
+function structure(rowKey: readonly string[] | null): TableStructure {
+    return {
+        schema: 'main',
+        name: 'users',
+        kind: 'table',
+        columns: [],
+        primaryKey: rowKey ?? [],
+        rowKey,
+        indexes: [],
+        foreignKeys: [],
+        ddl: null
+    };
+}
 
 const loaded = {
     columns: [column('id'), column('name'), column('bio')],

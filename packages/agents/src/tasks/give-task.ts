@@ -15,7 +15,7 @@ interface GiveTaskDeps {
     chat(chatId: string): Promise<WakeChat | null>;
     /* What a person calls the node that gave the task, for the note above the turn. */
     titleFor(nodeId: string): string | null;
-    /* Whether a project still places the node; one that is gone has its task cancelled by the prune. */
+    /* Whether a project still places the node; one that is gone has its task canceled by the prune. */
     placed(nodeId: string): boolean;
     /* What the child's CLI is sent: the assignment, and how the host wants to hear back. The prompt alone when absent. */
     assignment?: (task: Task) => string;
@@ -30,7 +30,7 @@ export function giveTaskHandler(deps: GiveTaskDeps) {
     return async (entry: GiveTaskEntry): Promise<OutboxOutcome> => {
         const task = deps.tasks.get(entry.payload.taskId);
 
-        // Settled or cancelled before the turn could open, or a node the project no longer places.
+        // Settled or canceled before the turn could open, or a node the project no longer places.
         if (!task || task.status !== 'open' || !deps.placed(task.childId)) {
             return;
         }

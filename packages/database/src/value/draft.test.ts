@@ -2,7 +2,9 @@ import { describe, expect, test } from 'bun:test';
 import type { GridColumn } from '../grid/types.ts';
 import { editValueOf, sameDraft, sameSource, sourceOf } from './draft.ts';
 
-const column = (kind: GridColumn['kind'], extra: Partial<GridColumn> = {}): GridColumn => ({ name: 'c', type: '', kind, ...extra });
+function column(kind: GridColumn['kind'], extra: Partial<GridColumn> = {}): GridColumn {
+    return { name: 'c', type: '', kind, ...extra };
+}
 
 describe('sourceOf', () => {
     test('starts from the text of the value', () => {

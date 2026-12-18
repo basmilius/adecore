@@ -114,6 +114,27 @@ describe('ANSI tool output', () => {
         }
     });
 
+    test('a backspace erases the character before it, within its line and across a style run', () => {
+        expect(plain('helo\x08\x08llo')).toBe('hello');
+        expect(plain('a\b\b\bb')).toBe('b');
+        expect(plain('line\n\bnext')).toBe('line\nnext');
+        expect(plain('\x1b[31mred\x1b[0m\b\bgo')).toBe('rgo');
+        expect(plain('ab😀\bc')).toBe('abc');
+        expect(parseAnsi('\x1b[31mx\x1b[0m\by').tokens).toEqual([{ content: 'y', style: {} }]);
+        expect(stripAnsi('abc\b\bd')).toBe('ad');
+    });
+
+    test('an erase of the line clears what the line had, and one to its end leaves it alone', () => {
+        expect(plain('keep\nold progress\x1b[2Knew')).toBe('keep\nnew');
+        expect(plain('keep\nold\x1b[1Knew')).toBe('keep\nnew');
+        expect(plain('one\x1b[Ktwo\x1b[0Kthree')).toBe('onetwothree');
+        expect(plain('\x1b[31mred\x1b[2Kgone')).toBe('gone');
+    });
+
+    test('settles a backspace in the tail of a long output the same way', () => {
+        expect(plain('a\nb\nxy\bz', { tailLines: 2 })).toBe('b\nxz');
+    });
+
     test('removes cursor, title, hyperlink and incomplete controls while keeping their visible text', () => {
         const text = '\x1b[?25l\x1b[2K\x1b]0;Window title\x07before ' + '\x1b]8;;https://example.com\x1b\\link\x1b]8;;\x1b\\ after\x1b[?25h\x1b[31;';
         expect(plain(text)).toBe('before link after');

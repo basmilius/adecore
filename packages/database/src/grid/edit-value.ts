@@ -6,7 +6,7 @@ const EMPTY_IS_NULL: ReadonlySet<ValueKind> = new Set(['integer', 'decimal', 'fl
 const INTEGER = /^[+-]?\d+$/;
 const HEX = /^0x([0-9a-f]*)$/i;
 
-export const draftOf = (value: Cell | Value | { readonly kind: 'default' }): string => {
+export function draftOf(value: Cell | Value | { readonly kind: 'default' }): string {
     if (value === null) {
         return '';
     }
@@ -24,10 +24,10 @@ export const draftOf = (value: Cell | Value | { readonly kind: 'default' }): str
     }
 
     return '';
-};
+}
 
 /* What a person typed, as the value to send. A number the text spells exactly stays a number; anything else goes as text and the server decides. */
-export const parseDraft = (text: string, kind: ValueKind): EditValue => {
+export function parseDraft(text: string, kind: ValueKind): EditValue {
     const trimmed = text.trim();
 
     if (trimmed === '' && EMPTY_IS_NULL.has(kind)) {
@@ -67,4 +67,4 @@ export const parseDraft = (text: string, kind: ValueKind): EditValue => {
         default:
             return text;
     }
-};
+}

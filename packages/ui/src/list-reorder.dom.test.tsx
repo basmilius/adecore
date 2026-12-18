@@ -6,10 +6,13 @@ import { useDropTarget, usePointerDrag } from './pointer-drag.ts';
 
 const ITEMS = ['Inbox', 'Drafts', 'Sent'];
 
-const pointer = (type: string, clientX = 0, clientY = 0): Event =>
-    Object.assign(new Event(type, { bubbles: true, cancelable: true }), { button: 0, ctrlKey: false, pointerId: 1, clientX, clientY });
+function pointer(type: string, clientX = 0, clientY = 0): Event {
+    return Object.assign(new Event(type, { bubbles: true, cancelable: true }), { button: 0, ctrlKey: false, pointerId: 1, clientX, clientY });
+}
 
-const key = (name: string, altKey = true): Event => Object.assign(new Event('keydown', { bubbles: true, cancelable: true }), { key: name, altKey });
+function key(name: string, altKey = true): Event {
+    return Object.assign(new Event('keydown', { bubbles: true, cancelable: true }), { key: name, altKey });
+}
 
 describe('a list a person reorders', () => {
     let container: HTMLDivElement;

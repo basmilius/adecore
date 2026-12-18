@@ -61,7 +61,9 @@ function asked(service: FakeLanguageService): LanguageCall[] {
     return service.calls.filter((call) => call.method === METHOD);
 }
 
-const indent = (text: string): TextEdit => ({ range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } }, newText: text });
+function indent(text: string): TextEdit {
+    return { range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } }, newText: text };
+}
 
 describe('format on type', () => {
     test('is off by default even when the server offers trigger characters', async () => {

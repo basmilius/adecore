@@ -22,7 +22,9 @@ const KINDS = [
     { id: 'http', label: 'Network' }
 ];
 
-const wrap = (node: ReactNode): ReactNode => <UIProvider i18n={i18n}>{node}</UIProvider>;
+function wrap(node: ReactNode): ReactNode {
+    return <UIProvider i18n={i18n}>{node}</UIProvider>;
+}
 
 describe('a mounted timeline', () => {
     let container: HTMLDivElement;

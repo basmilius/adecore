@@ -6,7 +6,9 @@ function rect(id: string, x = 0): DrawingElement {
     return { kind: 'rect', id, x, y: 0, w: 100, h: 50, stroke: 'ink', strokeWidth: 2, seed: 1 };
 }
 
-const ids = (elements: readonly DrawingElement[]): string[] => elements.map((element) => element.id);
+function ids(elements: readonly DrawingElement[]): string[] {
+    return elements.map((element) => element.id);
+}
 
 describe('rebaseDrawingElements', () => {
     const base = [rect('a'), rect('b', 200), rect('c', 400)];

@@ -29,7 +29,7 @@ export interface EndChildrenDeps {
     outbox: EndChildrenOutbox;
     /* The host's own kinds of work that would start or wake an agent again, beside the task kinds. */
     reviving?: readonly string[];
-    /* What the thread of a chat an `end-children` entry ended and its cancelled task say about why. */
+    /* What the thread of a chat an `end-children` entry ended and its canceled task say about why. */
     reason: string;
     /* Ends whatever runs for the node and keeps what a person can still read. */
     stop(nodeId: string, reason: string): Promise<void>;
@@ -53,7 +53,7 @@ interface EndChildren {
 
 /*
  * The ending of agents and the ones they opened. Marked first, so a restart halfway through finishes
- * the same way; then the work that would bring one back goes, the open tasks are cancelled before any
+ * the same way; then the work that would bring one back goes, the open tasks are canceled before any
  * turn is aborted (so no parent is woken by an agent that was stopped), and the leaves stop before
  * the nodes that opened them. Every step is safe to run twice.
  */

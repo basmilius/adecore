@@ -3,10 +3,10 @@ import { DocumentModel } from '@adecore/editor-core';
 import { GrammarPreparation } from './grammar-preparation.ts';
 import type { LineTokenizer } from './types.ts';
 
-const settle = async (): Promise<void> => {
+async function settle(): Promise<void> {
     await Promise.resolve();
     await Promise.resolve();
-};
+}
 
 function setup(text = 'head\nbody') {
     const model = new DocumentModel(text);

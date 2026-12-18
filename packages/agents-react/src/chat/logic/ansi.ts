@@ -25,8 +25,50 @@ const ESCAPES =
     /(?:\x1b\[|\x9b)([0-?]*[ -/]*)([@-~]|$)|(?:\x1b\]|\x9d)[^\x07\x1b\x9c]*(?:\x07|\x1b\\|\x9c|$)|\x1b[PX^_][^\x1b\x9c]*(?:\x1b\\|\x9c|$)|\x1b[ -/]*[@-~]|\x1b$|[\x00-\x08\x0b\x0c\x0e-\x1a\x1c-\x1f\x7f-\x9f]/g;
 /* oxlint-enable no-control-regex */
 
+// Copied output must read as the output does, so it settles backspaces and line erases the same way.
 export function stripAnsi(text: string): string {
-    return text.replace(ESCAPES, '');
+    return styledTokens(text)
+        .map((token) => token.content)
+        .join('');
+}
+
+/*
+ * What a backspace or an erase-in-line leaves of the text so far. The cursor is always at the end of the
+ * line here, so a backspace takes the last character and never crosses a line break.
+ */
+function eraseBack(tokens: AnsiToken[], wholeLine: boolean): void {
+    while (tokens.length > 0) {
+        const last = tokens[tokens.length - 1]!;
+        const lineStart = last.content.lastIndexOf('\n') + 1;
+
+        if (wholeLine) {
+            if (lineStart > 0) {
+                tokens[tokens.length - 1] = { ...last, content: last.content.slice(0, lineStart) };
+
+                return;
+            }
+
+            tokens.pop();
+
+            continue;
+        }
+
+        if (lineStart === last.content.length) {
+            return;
+        }
+
+        // A code point, so an emoji typed before the backspace goes whole.
+        const kept = [...last.content.slice(lineStart)].slice(0, -1).join('');
+        const content = last.content.slice(0, lineStart) + kept;
+
+        if (content === '') {
+            tokens.pop();
+        } else {
+            tokens[tokens.length - 1] = { ...last, content };
+        }
+
+        return;
+    }
 }
 
 function rgb(channels: number[]): string | undefined {
@@ -220,6 +262,11 @@ function styledTokens(text: string, from = 0): AnsiToken[] {
 
         if (match[2] === 'm') {
             state = applyRendition(state, match[1]!);
+        } else if (match[0] === '\x08') {
+            eraseBack(tokens, false);
+        } else if (match[2] === 'K' && (match[1] === '1' || match[1] === '2')) {
+            // `K` and `0K` change nothing with the cursor at the end of the line; `1K` and `2K` clear what came before it.
+            eraseBack(tokens, true);
         }
 
         position = match.index + match[0].length;

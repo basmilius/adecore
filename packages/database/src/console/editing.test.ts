@@ -1,10 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 import { applyEdit, indentEdit, newlineEdit, outdentEdit } from './editing.ts';
 
-const run = (edit: ReturnType<typeof indentEdit>, value: string): { value: string; selection: [number, number] } => ({
-    value: applyEdit(value, edit),
-    selection: [edit.selectionStart, edit.selectionEnd]
-});
+function run(edit: ReturnType<typeof indentEdit>, value: string): { value: string; selection: [number, number] } {
+    return {
+        value: applyEdit(value, edit),
+        selection: [edit.selectionStart, edit.selectionEnd]
+    };
+}
 
 describe('indentEdit', () => {
     test('inserts four spaces at the caret', () => {

@@ -9,7 +9,7 @@ const DECLARATION = /^(enum|set)\s*\(/i;
  * The values of a MySQL `enum('a','b')` or `set('a','b')` column type, or `null` for any other type
  * or a list that does not parse. A quote inside a value is written doubled (`'it''s'`).
  */
-export const parseEnumType = (type: string): EnumType | null => {
+export function parseEnumType(type: string): EnumType | null {
     const head = DECLARATION.exec(type.trim());
 
     if (head === null) {
@@ -65,12 +65,17 @@ export const parseEnumType = (type: string): EnumType | null => {
     }
 
     return null;
-};
+}
 
-const tidy = (kind: string, values: string[]): EnumType | null =>
-    values.length === 0 ? null : { kind: kind.toLowerCase() === 'set' ? 'set' : 'enum', values };
+function tidy(kind: string, values: string[]): EnumType | null {
+    return values.length === 0 ? null : { kind: kind.toLowerCase() === 'set' ? 'set' : 'enum', values };
+}
 
-export const membersOf = (value: string): string[] => (value === '' ? [] : value.split(','));
+export function membersOf(value: string): string[] {
+    return value === '' ? [] : value.split(',');
+}
 
 /* A SET value in the order of the column's values, which is the order the server writes it in. */
-export const joinMembers = (type: EnumType, members: ReadonlySet<string>): string => type.values.filter((value) => members.has(value)).join(',');
+export function joinMembers(type: EnumType, members: ReadonlySet<string>): string {
+    return type.values.filter((value) => members.has(value)).join(',');
+}

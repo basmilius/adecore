@@ -67,12 +67,9 @@ describe('rehypeChips', () => {
 });
 
 /* What `MessageMarkdown` runs over a message that names files. */
-const messagePlugins = (imageCount: number, fileCount: number): PluggableList => [
-    remarkGfm,
-    remarkHtmlAsText,
-    [remarkImageChips, { imageCount, fileCount }],
-    remarkBreaks
-];
+function messagePlugins(imageCount: number, fileCount: number): PluggableList {
+    return [remarkGfm, remarkHtmlAsText, [remarkImageChips, { imageCount, fileCount }], remarkBreaks];
+}
 
 describe('pictures and files in a message', () => {
     // The table the composer's tests read as well, so a draft shows the pills its message will.

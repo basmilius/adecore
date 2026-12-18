@@ -18,14 +18,16 @@ export interface PendingChanges {
 
 export const emptyPending: PendingChanges = { edits: {}, inserts: [], deletes: new Set() };
 
-export const isPendingEmpty = (pending: PendingChanges): boolean =>
-    Object.keys(pending.edits).length === 0 && pending.inserts.length === 0 && pending.deletes.size === 0;
+export function isPendingEmpty(pending: PendingChanges): boolean {
+    return Object.keys(pending.edits).length === 0 && pending.inserts.length === 0 && pending.deletes.size === 0;
+}
 
 /* How many row changes a submit sends: an edited row that is also deleted counts once, as the delete. */
-export const pendingCount = (pending: PendingChanges): number =>
-    Object.keys(pending.edits).filter((row) => !pending.deletes.has(Number(row))).length + pending.inserts.length + pending.deletes.size;
+export function pendingCount(pending: PendingChanges): number {
+    return Object.keys(pending.edits).filter((row) => !pending.deletes.has(Number(row))).length + pending.inserts.length + pending.deletes.size;
+}
 
-const valuesEqual = (left: EditValue | undefined, right: EditValue | undefined): boolean => {
+function valuesEqual(left: EditValue | undefined, right: EditValue | undefined): boolean {
     if (left === undefined || right === undefined) {
         return false;
     }
@@ -35,57 +37,70 @@ const valuesEqual = (left: EditValue | undefined, right: EditValue | undefined):
     }
 
     return left.kind === right.kind && (left.kind !== 'binary' || (right.kind === 'binary' && left.hex === right.hex));
-};
+}
 
 /* Sets a cell of a loaded row; setting it back to what the row held removes the edit. */
-export const setEdit = (pending: PendingChanges, row: number, column: string, value: EditValue, original: Cell): PendingChanges => {
+export function setEdit(pending: PendingChanges, row: number, column: string, value: EditValue, original: Cell): PendingChanges {
     const { [row]: current = {}, ...others } = pending.edits;
     const { [column]: _replaced, ...kept } = current;
     const next = valuesEqual(value, valueOfCell(original)) ? kept : { ...kept, [column]: value };
 
     return { ...pending, edits: Object.keys(next).length === 0 ? others : { ...others, [row]: next } };
-};
+}
 
-export const addInsertWith = (pending: PendingChanges, values: Readonly<Record<string, EditValue>>): PendingChanges => ({
-    ...pending,
-    inserts: [...pending.inserts, { id: pending.inserts.reduce((highest, row) => Math.max(highest, row.id), 0) + 1, values }]
-});
+export function addInsertWith(pending: PendingChanges, values: Readonly<Record<string, EditValue>>): PendingChanges {
+    return {
+        ...pending,
+        inserts: [...pending.inserts, { id: pending.inserts.reduce((highest, row) => Math.max(highest, row.id), 0) + 1, values }]
+    };
+}
 
-export const addInsert = (pending: PendingChanges): PendingChanges => addInsertWith(pending, {});
+export function addInsert(pending: PendingChanges): PendingChanges {
+    return addInsertWith(pending, {});
+}
 
-export const setInsertValue = (pending: PendingChanges, id: number, column: string, value: EditValue): PendingChanges => ({
-    ...pending,
-    inserts: pending.inserts.map((row) => (row.id === id ? { ...row, values: { ...row.values, [column]: value } } : row))
-});
+export function setInsertValue(pending: PendingChanges, id: number, column: string, value: EditValue): PendingChanges {
+    return {
+        ...pending,
+        inserts: pending.inserts.map((row) => (row.id === id ? { ...row, values: { ...row.values, [column]: value } } : row))
+    };
+}
 
-export const removeInsert = (pending: PendingChanges, id: number): PendingChanges => ({ ...pending, inserts: pending.inserts.filter((row) => row.id !== id) });
+export function removeInsert(pending: PendingChanges, id: number): PendingChanges {
+    return { ...pending, inserts: pending.inserts.filter((row) => row.id !== id) };
+}
 
-export const markDeleted = (pending: PendingChanges, rows: readonly number[]): PendingChanges => ({
-    ...pending,
-    deletes: new Set([...pending.deletes, ...rows])
-});
+export function markDeleted(pending: PendingChanges, rows: readonly number[]): PendingChanges {
+    return {
+        ...pending,
+        deletes: new Set([...pending.deletes, ...rows])
+    };
+}
 
-export const revertRow = (pending: PendingChanges, row: number): PendingChanges => {
+export function revertRow(pending: PendingChanges, row: number): PendingChanges {
     const { [row]: _dropped, ...edits } = pending.edits;
     const deletes = new Set(pending.deletes);
     deletes.delete(row);
 
     return { ...pending, edits, deletes };
-};
+}
 
 export interface RowSelectionRefs {
     readonly loaded: readonly number[];
     readonly inserted: readonly number[];
 }
 
-export const revertRows = (pending: PendingChanges, rows: RowSelectionRefs): PendingChanges => {
+export function revertRows(pending: PendingChanges, rows: RowSelectionRefs): PendingChanges {
     const reverted = rows.loaded.reduce(revertRow, pending);
 
     return { ...reverted, inserts: reverted.inserts.filter((row) => !rows.inserted.includes(row.id)) };
-};
+}
 
-export const hasRowChanges = (pending: PendingChanges, rows: RowSelectionRefs): boolean =>
-    rows.loaded.some((row) => pending.edits[row] !== undefined || pending.deletes.has(row)) || pending.inserts.some((row) => rows.inserted.includes(row.id));
+export function hasRowChanges(pending: PendingChanges, rows: RowSelectionRefs): boolean {
+    return (
+        rows.loaded.some((row) => pending.edits[row] !== undefined || pending.deletes.has(row)) || pending.inserts.some((row) => rows.inserted.includes(row.id))
+    );
+}
 
 type LoadedRows = Pick<RowsResult, 'columns' | 'rows'>;
 
@@ -94,7 +109,7 @@ type LoadedRows = Pick<RowsResult, 'columns' | 'rows'>;
  * key. `null` when the table has no row key, or a key cell is only a preview, in which case the row
  * cannot be told apart safely and stays read only.
  */
-export const rowKeyOf = (structure: TableStructure, loaded: LoadedRows, row: number): RowKey | null => {
+export function rowKeyOf(structure: TableStructure, loaded: LoadedRows, row: number): RowKey | null {
     const cells = loaded.rows[row];
 
     if (structure.rowKey === null || cells === undefined) {
@@ -115,10 +130,10 @@ export const rowKeyOf = (structure: TableStructure, loaded: LoadedRows, row: num
     }
 
     return key;
-};
+}
 
 /* Updates, then deletes, then inserts, all computed against the page as loaded. Throws for a change on a row without a usable key, which the grid never lets a person make. */
-export const toRowChanges = (structure: TableStructure, loaded: LoadedRows, pending: PendingChanges): RowChange[] => {
+export function toRowChanges(structure: TableStructure, loaded: LoadedRows, pending: PendingChanges): RowChange[] {
     const keyOf = (row: number): RowKey => {
         const key = rowKeyOf(structure, loaded, row);
 
@@ -139,9 +154,9 @@ export const toRowChanges = (structure: TableStructure, loaded: LoadedRows, pend
     const inserts = pending.inserts.map((row): RowChange => ({ kind: 'insert', values: row.values }));
 
     return [...updates, ...deletes, ...inserts];
-};
+}
 
-const keyValueText = (value: Value): string => {
+function keyValueText(value: Value): string {
     if (value === null) {
         return 'NULL';
     }
@@ -151,9 +166,10 @@ const keyValueText = (value: Value): string => {
     }
 
     return typeof value === 'string' ? `'${value}'` : String(value);
-};
+}
 
-export const describeKey = (key: RowKey): string =>
-    Object.entries(key)
+export function describeKey(key: RowKey): string {
+    return Object.entries(key)
         .map(([column, value]) => `${column} = ${keyValueText(value)}`)
         .join(', ');
+}

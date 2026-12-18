@@ -1,13 +1,13 @@
 import { describe, expect, test } from 'bun:test';
 import { DEFAULT_WEBGL_CONTEXTS, OUTPUT_SWITCH_INTERVAL_MS, WebglSlots, type SlotChange } from './webgl-slots.ts';
 
-const requestAll = (slots: WebglSlots, ids: string[]): void => {
+function requestAll(slots: WebglSlots, ids: string[]): void {
     for (const id of ids) {
         slots.request(id);
     }
-};
+}
 
-const fakeClock = (): { now: () => number; advance: (ms: number) => void } => {
+function fakeClock(): { now: () => number; advance: (ms: number) => void } {
     let time = 0;
 
     return {
@@ -16,12 +16,14 @@ const fakeClock = (): { now: () => number; advance: (ms: number) => void } => {
             time += ms;
         }
     };
-};
+}
 
-const switched = (change: SlotChange): boolean => change.granted.length > 0 || change.revoked.length > 0;
+function switched(change: SlotChange): boolean {
+    return change.granted.length > 0 || change.revoked.length > 0;
+}
 
 /* Writes to the terminals in turn, one every `gap` ms for `duration` ms, and returns when a write moved a context. */
-const roundRobin = (gap: number, duration: number): number[] => {
+function roundRobin(gap: number, duration: number): number[] {
     const clock = fakeClock();
     const slots = new WebglSlots(2, clock.now);
     const ids = ['a', 'b', 'c'];
@@ -39,13 +41,13 @@ const roundRobin = (gap: number, duration: number): number[] => {
     }
 
     return switches;
-};
+}
 
-const atMostOnePerInterval = (switches: number[]): void => {
+function atMostOnePerInterval(switches: number[]): void {
     for (let i = 1; i < switches.length; i++) {
         expect(switches[i]! - switches[i - 1]!).toBeGreaterThanOrEqual(OUTPUT_SWITCH_INTERVAL_MS);
     }
-};
+}
 
 describe('WebglSlots', () => {
     test('everyone under the cap gets a context', () => {

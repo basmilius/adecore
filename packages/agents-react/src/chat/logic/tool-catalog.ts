@@ -16,6 +16,8 @@ interface ToolEntry {
     readsImage: boolean;
     /* Whether `command` in its input is a shell command, drawn as one. */
     shell: boolean;
+    /* The name whose group sentence this call shares, so a run of two shells counts as one. */
+    sentenceOf?: string;
 }
 
 function entry(icon: LucideIcon, summary: readonly string[], rest: Partial<ToolEntry> = {}): ToolEntry {
@@ -48,6 +50,8 @@ export const TOOL_CATALOG: Record<string, ToolEntry> = {
     ApplyPatch: entry(SquarePen, ['summary'], { grouped: false, changesFiles: true }),
     // Codex's command executions arrive under this name too.
     Bash: entry(Terminal, ['description', 'command'], { shell: true }),
+    // Claude Code's Windows shell tool; its input has a `command` like Bash.
+    PowerShell: entry(Terminal, ['description', 'command'], { shell: true, sentenceOf: 'Bash' }),
     Grep: entry(Search, ['pattern']),
     Glob: entry(FolderSearch, ['pattern']),
     WebFetch: entry(Globe, ['url', 'query']),
@@ -60,6 +64,10 @@ export const TOOL_CATALOG: Record<string, ToolEntry> = {
     // Its input is the whole script; the line takes what the CLI says the workflow is about instead.
     Workflow: entry(Workflow, [], { grouped: false })
 };
+
+export function toolSentenceKey(name: string): string {
+    return `agent-chat:group.tools.${TOOL_CATALOG[name]?.sentenceOf ?? name}`;
+}
 
 export function toolEntry(name: string): ToolEntry | undefined {
     return TOOL_CATALOG[name];

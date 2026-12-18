@@ -92,7 +92,9 @@ function setup(text: string, options: { columnMode?: boolean; selected?: Selecti
     return { model, pointer, viewport, calls, frames, runFrame };
 }
 
-const selections = (model: DocumentModel): readonly Selection[] => model.getSelections();
+function selections(model: DocumentModel): readonly Selection[] {
+    return model.getSelections();
+}
 
 describe('clicks', () => {
     test('a second press soon after and close by is a double click, a third a triple, and a fourth stays a triple', () => {

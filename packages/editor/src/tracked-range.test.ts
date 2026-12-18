@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import { mapTrackedRange } from './tracked-range.ts';
 
-const change = (from: number, to: number, insertedLength: number) => ({ from, to, insertedLength });
+function change(from: number, to: number, insertedLength: number) {
+    return { from, to, insertedLength };
+}
 
 describe('mapTrackedRange', () => {
     test('moves with an edit before it and ignores one after it', () => {

@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import { applySemanticEdits } from './semantic-delta.ts';
 
-const tokens = (count: number, base = 0): number[] => Array.from({ length: count * 5 }, (_, i) => base + i);
+function tokens(count: number, base = 0): number[] {
+    return Array.from({ length: count * 5 }, (_, i) => base + i);
+}
 
 describe('applySemanticEdits', () => {
     const data = tokens(3);

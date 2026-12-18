@@ -20,17 +20,23 @@ interface Opened {
     readonly server: ServerInfo;
 }
 
-const cancelledError = (): DatabaseRequestError => new DatabaseRequestError('cancelled', 'The request was cancelled.');
+function cancelledError(): DatabaseRequestError {
+    return new DatabaseRequestError('cancelled', 'The request was cancelled.');
+}
 
-const isUnknownSession = (error: unknown): boolean => error instanceof DatabaseRequestError && error.code === 'unknown-session';
+function isUnknownSession(error: unknown): boolean {
+    return error instanceof DatabaseRequestError && error.code === 'unknown-session';
+}
 
 const LEADING_COMMENTS = /^(?:\s+|--[^\n]*(?:\n|$)|#[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/)+/;
 const SCHEMA_STATEMENT = /^(?:create|alter|drop|rename|truncate)\b/i;
 
-const changesSchema = (sql: string): boolean => SCHEMA_STATEMENT.test(sql.replace(LEADING_COMMENTS, ''));
+function changesSchema(sql: string): boolean {
+    return SCHEMA_STATEMENT.test(sql.replace(LEADING_COMMENTS, ''));
+}
 
 /* Structural equality for the JSON a config is made of; a key set to `undefined` counts as absent. */
-const isEqual = (left: unknown, right: unknown): boolean => {
+function isEqual(left: unknown, right: unknown): boolean {
     if (left === right) {
         return true;
     }
@@ -46,10 +52,10 @@ const isEqual = (left: unknown, right: unknown): boolean => {
         leftKeys.length === rightKeys.length &&
         leftKeys.every((key) => isEqual((left as Record<string, unknown>)[key], (right as Record<string, unknown>)[key]))
     );
-};
+}
 
 /* Rejects with `cancelled` as soon as the signal aborts, without waiting for the promise. */
-const raceAbort = <T>(promise: Promise<T>, signal: AbortSignal | undefined): Promise<T> => {
+function raceAbort<T>(promise: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
     if (signal === undefined) {
         return promise;
     }
@@ -66,9 +72,9 @@ const raceAbort = <T>(promise: Promise<T>, signal: AbortSignal | undefined): Pro
         signal.addEventListener('abort', onAbort, { once: true });
         promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort));
     });
-};
+}
 
-export const createDatabaseClient = (transport: DatabaseTransport, options: DatabaseClientOptions = {}): DatabaseClient => {
+export function createDatabaseClient(transport: DatabaseTransport, options: DatabaseClientOptions = {}): DatabaseClient {
     const createId = options.createId ?? (() => crypto.randomUUID());
     const live = new Map<string, Map<string, ReturnType<typeof createSession>>>();
     // Every session that opened on the helper and has not closed, also one a newer session replaced on its channel.
@@ -109,13 +115,13 @@ export const createDatabaseClient = (transport: DatabaseTransport, options: Data
         return new Promise<DatabaseResult<M>>((resolve, reject) => {
             const onAbort = (): void => {
                 const cancel = { id: createId(), method: 'cancel', params: { request: id } } as DatabaseRequest;
-                const cancelling = new Promise((done) => done(transport(cancel)));
+                const canceling = new Promise((done) => done(transport(cancel)));
 
                 if (settles) {
                     // Without a cancel on its way, nothing tells the request to stop, so its answer may never come.
-                    cancelling.catch(() => reject(cancelledError()));
+                    canceling.catch(() => reject(cancelledError()));
                 } else {
-                    cancelling.catch(() => {});
+                    canceling.catch(() => {});
                     reject(cancelledError());
                 }
             };
@@ -393,4 +399,4 @@ export const createDatabaseClient = (transport: DatabaseTransport, options: Data
             await Promise.all([...all].map((entry) => entry.close()));
         }
     };
-};
+}

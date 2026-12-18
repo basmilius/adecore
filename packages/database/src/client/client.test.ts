@@ -9,13 +9,16 @@ const SERVER = { flavor: 'sqlite', version: '3.50.4' } as const;
 
 type Responder = (request: DatabaseRequest, calls: DatabaseRequest[]) => DatabaseResponse | Promise<DatabaseResponse> | undefined;
 
-const ok = (id: string, result: unknown): DatabaseResponse => ({ id, ok: true, result }) as DatabaseResponse;
+function ok(id: string, result: unknown): DatabaseResponse {
+    return { id, ok: true, result } as DatabaseResponse;
+}
 
-const err = (id: string, code: string, message = 'failed', extra: object = {}): DatabaseResponse =>
-    ({ id, ok: false, error: { code, message, ...extra } }) as DatabaseResponse;
+function err(id: string, code: string, message = 'failed', extra: object = {}): DatabaseResponse {
+    return { id, ok: false, error: { code, message, ...extra } } as DatabaseResponse;
+}
 
 /* A transport that records every request and answers from `respond`, then from sensible defaults. */
-const scripted = (respond: Responder = () => undefined) => {
+function scripted(respond: Responder = () => undefined) {
     const calls: DatabaseRequest[] = [];
     let opens = 0;
 
@@ -64,17 +67,19 @@ const scripted = (respond: Responder = () => undefined) => {
     };
 
     return { transport, calls, methods: () => calls.map((call) => call.method) };
-};
+}
 
-const counterIds = () => {
+function counterIds() {
     let next = 0;
 
     return () => `id${++next}`;
-};
+}
 
-const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+function tick(): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, 0));
+}
 
-const caught = async (promise: Promise<unknown>): Promise<DatabaseRequestError> => {
+async function caught(promise: Promise<unknown>): Promise<DatabaseRequestError> {
     try {
         await promise;
     } catch (error) {
@@ -84,7 +89,7 @@ const caught = async (promise: Promise<unknown>): Promise<DatabaseRequestError> 
     }
 
     throw new Error('Expected the promise to reject.');
-};
+}
 
 describe('sessions', () => {
     test('returns the same object per connection id, and sends nothing until used', () => {
@@ -602,7 +607,7 @@ describe('abort', () => {
         expect((await stranded).code).toBe('cancelled');
     });
 
-    test('stops waiting for an open without cancelling the open for the others', async () => {
+    test('stops waiting for an open without canceling the open for the others', async () => {
         let release: (response: DatabaseResponse) => void = () => {};
 
         const { transport, methods } = scripted((request) =>
@@ -783,7 +788,7 @@ describe('closing', () => {
         expect(methods()).toEqual(['open', 'execute', 'close']);
     });
 
-    test('a cancelled server lookup never opens a session', async () => {
+    test('a canceled server lookup never opens a session', async () => {
         const { transport, methods } = scripted();
         const session = createDatabaseClient(transport).session(connection);
 

@@ -20,13 +20,15 @@ export const TRAFFIC_LIGHTS = { x: 17, y: 17 };
 const TRAFFIC_LIGHTS_WIDTH = 52;
 
 /* Where the traffic lights go once a column of `offset` pixels stands before them. */
-export const trafficLightsAt = (offset = 0, lights = TRAFFIC_LIGHTS): { x: number; y: number } => ({ x: lights.x + offset, y: lights.y });
+export function trafficLightsAt(offset = 0, lights = TRAFFIC_LIGHTS): { x: number; y: number } {
+    return { x: lights.x + offset, y: lights.y };
+}
 
 /*
  * The room for the controls on a platform. A page reads it from its own platform before the shell answers,
  * so its first frame already clears the traffic lights instead of moving once the answer comes in.
  */
-export const windowControlsOf = (platform: string, options: WindowControlsOptions = {}): WindowControlsState => {
+export function windowControlsOf(platform: string, options: WindowControlsOptions = {}): WindowControlsState {
     const lights = options.trafficLights ?? TRAFFIC_LIGHTS;
 
     if (platform !== 'darwin' || options.fullscreen) {
@@ -35,4 +37,4 @@ export const windowControlsOf = (platform: string, options: WindowControlsOption
 
     // As far past the lights as they sit from the column before them, so they read as a group of their own.
     return { inset: (options.offset ?? 0) + lights.x * 2 + TRAFFIC_LIGHTS_WIDTH };
-};
+}

@@ -4,9 +4,17 @@ import type { Diagnostic } from '@adecore/lsp';
 import { codeLabelOf, markerOf, neighborProblem, problemsAt, type Problem } from './diagnostics-model.ts';
 import { shiftPosition, shiftRange } from './positions.ts';
 
-const at = (line: number, character: number) => ({ line, character });
-const range = (line: number, start: number, end: number) => ({ start: at(line, start), end: at(line, end) });
-const problem = (diagnostic: Diagnostic): Problem => ({ diagnostic, server: 'typescript' });
+function at(line: number, character: number) {
+    return { line, character };
+}
+
+function range(line: number, start: number, end: number) {
+    return { start: at(line, start), end: at(line, end) };
+}
+
+function problem(diagnostic: Diagnostic): Problem {
+    return { diagnostic, server: 'typescript' };
+}
 
 describe('markerOf', () => {
     test('carries the message for the tick in the scroll track, cut when it is long', () => {

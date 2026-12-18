@@ -46,7 +46,7 @@ const handle = (line) => {
 };
 `;
 
-const launch = (options: Parameters<typeof spawnHelper>[1] = {}) => {
+function launch(options: Parameters<typeof spawnHelper>[1] = {}) {
     const helper = spawnHelper(process.execPath, { ...options, args: ['-e', SCRIPT, '--', ...(options.args ?? [])] });
     const lines: string[] = [];
     const exits: (number | null)[] = [];
@@ -54,9 +54,9 @@ const launch = (options: Parameters<typeof spawnHelper>[1] = {}) => {
     helper.onExit((code) => exits.push(code));
 
     return { helper, lines, exits };
-};
+}
 
-const until = async (condition: () => boolean, label: string): Promise<void> => {
+async function until(condition: () => boolean, label: string): Promise<void> {
     const deadline = Date.now() + 5000;
 
     while (!condition()) {
@@ -66,7 +66,7 @@ const until = async (condition: () => boolean, label: string): Promise<void> => 
 
         await new Promise((resolve) => setTimeout(resolve, 5));
     }
-};
+}
 
 describe('spawnHelper', () => {
     test('writes a line with its break and reads the answer', async () => {

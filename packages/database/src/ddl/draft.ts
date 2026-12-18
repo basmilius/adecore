@@ -61,47 +61,57 @@ export interface TableDraft {
 
 let counter = 0;
 
-export const nextKey = (): string => `new-${++counter}`;
+export function nextKey(): string {
+    return `new-${++counter}`;
+}
 
-export const emptyColumn = (name = ''): ColumnDraft => ({
-    key: nextKey(),
-    originalName: null,
-    name,
-    type: '',
-    nullable: true,
-    defaultValue: null,
-    autoIncrement: false,
-    comment: '',
-    generated: false,
-    generatedClause: null
-});
+export function emptyColumn(name = ''): ColumnDraft {
+    return {
+        key: nextKey(),
+        originalName: null,
+        name,
+        type: '',
+        nullable: true,
+        defaultValue: null,
+        autoIncrement: false,
+        comment: '',
+        generated: false,
+        generatedClause: null
+    };
+}
 
-export const emptyDraft = (): TableDraft => ({
-    originalName: null,
-    name: '',
-    columns: [],
-    primaryKey: [],
-    indexes: [],
-    foreignKeys: [],
-    options: NO_OPTIONS
-});
+export function emptyDraft(): TableDraft {
+    return {
+        originalName: null,
+        name: '',
+        columns: [],
+        primaryKey: [],
+        indexes: [],
+        foreignKeys: [],
+        options: NO_OPTIONS
+    };
+}
 
 /* SQLite names the index behind a `UNIQUE` or `PRIMARY KEY` constraint itself; such an index cannot be created or dropped by name. */
-export const isAutoIndex = (name: string): boolean => name.startsWith('sqlite_autoindex_');
+export function isAutoIndex(name: string): boolean {
+    return name.startsWith('sqlite_autoindex_');
+}
 
-const foreignKeyDraftOf = (foreignKey: ForeignKeyInfo, at: number): ForeignKeyDraft => ({
-    key: `foreign-key:${at}`,
-    originalName: foreignKey.name ?? '',
-    name: foreignKey.name ?? '',
-    columns: foreignKey.columns,
-    referencedSchema: foreignKey.referencedSchema,
-    referencedTable: foreignKey.referencedTable,
-    referencedColumns: foreignKey.referencedColumns,
-    onUpdate: foreignKey.onUpdate,
-    onDelete: foreignKey.onDelete
-});
+function foreignKeyDraftOf(foreignKey: ForeignKeyInfo, at: number): ForeignKeyDraft {
+    return {
+        key: `foreign-key:${at}`,
+        originalName: foreignKey.name ?? '',
+        name: foreignKey.name ?? '',
+        columns: foreignKey.columns,
+        referencedSchema: foreignKey.referencedSchema,
+        referencedTable: foreignKey.referencedTable,
+        referencedColumns: foreignKey.referencedColumns,
+        onUpdate: foreignKey.onUpdate,
+        onDelete: foreignKey.onDelete
+    };
+}
 
-export const draftOf = (structure: TableStructure): TableDraft => {
+export function draftOf(structure: TableStructure): TableDraft {
     const clauses = generatedClausesOf(structure.ddl);
 
     return {
@@ -132,4 +142,4 @@ export const draftOf = (structure: TableStructure): TableDraft => {
         foreignKeys: structure.foreignKeys.map(foreignKeyDraftOf),
         options: optionsOf(structure)
     };
-};
+}

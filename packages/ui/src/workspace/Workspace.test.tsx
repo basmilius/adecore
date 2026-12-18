@@ -18,7 +18,7 @@ function Probe() {
     return <output>{JSON.stringify(useContext(WorkspaceContext))}</output>;
 }
 
-const frameOf = (props: Omit<WorkspaceProps, 'children'>) => {
+function frameOf(props: Omit<WorkspaceProps, 'children'>) {
     const markup = renderToStaticMarkup(
         <Workspace {...props}>
             <Probe />
@@ -26,7 +26,7 @@ const frameOf = (props: Omit<WorkspaceProps, 'children'>) => {
     );
 
     return JSON.parse(markup.match(/<output>(.*)<\/output>/)![1]!.replaceAll('&quot;', '"'));
-};
+}
 
 describe('Workspace', () => {
     test('lays the sidebar and the content on the sheet, and the panel and the rail behind it', () => {

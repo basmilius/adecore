@@ -4,7 +4,9 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { DefinitionPlace } from './HoverCard.tsx';
 
-const at = (uri: string, line: number) => ({ uri, range: { start: { line, character: 0 }, end: { line, character: 4 } } });
+function at(uri: string, line: number) {
+    return { uri, range: { start: { line, character: 0 }, end: { line, character: 4 } } };
+}
 
 describe('where a hover card says a definition is', () => {
     test('is only the line when the definition is in the file of the card', () => {

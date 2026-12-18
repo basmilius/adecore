@@ -3,11 +3,13 @@ import type { Connection } from '../client/types.ts';
 import type { MysqlConnectionConfig } from '../protocol/index.ts';
 import { configProblems, defaultConfig, isAbsolutePath, isValidConfig, modeOf, targetOf, withEngine, withMode } from './connection-config.ts';
 
-const mysql = (patch: Record<string, unknown> = {}): Connection => ({
-    id: 'a',
-    name: 'Local',
-    config: { ...(defaultConfig('mysql') as object), host: 'db.test', user: 'root', ...patch } as Connection['config']
-});
+function mysql(patch: Record<string, unknown> = {}): Connection {
+    return {
+        id: 'a',
+        name: 'Local',
+        config: { ...(defaultConfig('mysql') as object), host: 'db.test', user: 'root', ...patch } as Connection['config']
+    };
+}
 
 describe('connection config', () => {
     test('a new config of each engine starts at its defaults', () => {
@@ -53,11 +55,13 @@ describe('connection config', () => {
     });
 });
 
-const ssh = (tunnel: Record<string, unknown> = {}, patch: Record<string, unknown> = {}): Connection =>
-    mysql({ host: '127.0.0.1', tunnel: { kind: 'ssh', host: 'bastion', ...tunnel }, ...patch });
+function ssh(tunnel: Record<string, unknown> = {}, patch: Record<string, unknown> = {}): Connection {
+    return mysql({ host: '127.0.0.1', tunnel: { kind: 'ssh', host: 'bastion', ...tunnel }, ...patch });
+}
 
-const docker = (tunnel: Record<string, unknown> = {}, patch: Record<string, unknown> = {}): Connection =>
-    mysql({ tunnel: { kind: 'docker', container: 'shop-db-1', port: 3306, ...tunnel }, ...patch });
+function docker(tunnel: Record<string, unknown> = {}, patch: Record<string, unknown> = {}): Connection {
+    return mysql({ tunnel: { kind: 'docker', container: 'shop-db-1', port: 3306, ...tunnel }, ...patch });
+}
 
 describe('the way a MySQL connection connects', () => {
     test('reads the mode from the config', () => {

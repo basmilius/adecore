@@ -8,8 +8,14 @@ import { ProjectLanguage } from './project-language.ts';
 import { FakeLanguageService, ManualTimers, keyOf } from './testing.ts';
 
 const uri = 'file:///work/src/a.ts';
-const at = (line: number, character: number) => ({ line, character });
-const range = (line: number, start: number, end: number) => ({ start: at(line, start), end: at(line, end) });
+
+function at(line: number, character: number) {
+    return { line, character };
+}
+
+function range(line: number, start: number, end: number) {
+    return { start: at(line, start), end: at(line, end) };
+}
 
 const open: Array<{ dispose(): void }> = [];
 

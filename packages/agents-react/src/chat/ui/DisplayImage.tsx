@@ -8,11 +8,11 @@ export function DisplayImage({ src, onError, ...props }: ImageProps) {
     return <ImageSource key={typeof src === 'string' ? src : undefined} {...props} src={src} onError={onError} />;
 }
 
-async function decodeImageForDisplay(src: string, isCancelled: () => boolean): Promise<{ url: string; revoke: boolean } | null> {
+async function decodeImageForDisplay(src: string, isCanceled: () => boolean): Promise<{ url: string; revoke: boolean } | null> {
     try {
         const embedded = await imageDocumentForDisplay(src);
 
-        if (isCancelled()) {
+        if (isCanceled()) {
             return null;
         }
 
@@ -22,14 +22,14 @@ async function decodeImageForDisplay(src: string, isCancelled: () => boolean): P
 
         const response = await fetch(src, { referrerPolicy: 'no-referrer' });
 
-        if (!response.ok || isCancelled()) {
+        if (!response.ok || isCanceled()) {
             return null;
         }
 
         const blob = await response.blob();
         const image = await imageForDisplay(blob);
 
-        if (isCancelled() || image === blob) {
+        if (isCanceled() || image === blob) {
             return null;
         }
 
@@ -50,15 +50,15 @@ function ImageSource({ src, onError, ...props }: ImageProps) {
             return;
         }
 
-        let cancelled = false;
+        let canceled = false;
         let url: string | null = null;
 
-        void decodeImageForDisplay(src, () => cancelled).then((result) => {
+        void decodeImageForDisplay(src, () => canceled).then((result) => {
             if (result === null) {
                 return;
             }
 
-            if (cancelled) {
+            if (canceled) {
                 if (result.revoke) {
                     URL.revokeObjectURL(result.url);
                 }
@@ -74,7 +74,7 @@ function ImageSource({ src, onError, ...props }: ImageProps) {
         });
 
         return () => {
-            cancelled = true;
+            canceled = true;
 
             if (url !== null) {
                 URL.revokeObjectURL(url);

@@ -110,8 +110,9 @@ export type TabsListProps = Omit<ComponentProps<typeof BaseTabs.List>, 'classNam
     overflow?: 'menu' | 'scroll';
 };
 
-const sameIndices = (left: readonly number[] | null, right: readonly number[]): boolean =>
-    left !== null && left.length === right.length && left.every((index, at) => index === right[at]);
+function sameIndices(left: readonly number[] | null, right: readonly number[]): boolean {
+    return left !== null && left.length === right.length && left.every((index, at) => index === right[at]);
+}
 
 /*
  * Every tab is measured in a row nobody sees, so the strip knows what fits before it draws. The tabs

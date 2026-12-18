@@ -18,13 +18,15 @@ export interface NavigationKey {
 
 const ENTERING_KEYS: ReadonlySet<string> = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Tab']);
 
-const clamp = (value: number, max: number): number => Math.max(0, Math.min(value, max - 1));
+function clamp(value: number, max: number): number {
+    return Math.max(0, Math.min(value, max - 1));
+}
 
 /*
  * Where a navigation key takes the focus, or `null` when the key moves nothing and the browser should
  * keep it. That is also how Tab leaves the grid at its first and last cell.
  */
-export const moveFocus = (from: CellPosition | null, input: NavigationKey, size: GridSize): CellPosition | null => {
+export function moveFocus(from: CellPosition | null, input: NavigationKey, size: GridSize): CellPosition | null {
     if (size.rows === 0 || size.columns === 0) {
         return null;
     }
@@ -74,4 +76,4 @@ export const moveFocus = (from: CellPosition | null, input: NavigationKey, size:
         default:
             return null;
     }
-};
+}

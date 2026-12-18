@@ -18,16 +18,19 @@ const client = stubClient({ session: (connection) => stubSession(connection) });
 
 const connections: Connection[] = [{ id: 'shop', name: 'Shop', config: { engine: 'sqlite', path: '/shop.sqlite' } }];
 
-const storageOf = (raw: string | null): DatabaseStorage => ({ get: (key) => (key === STORAGE_KEY ? raw : null), set: () => {} });
+function storageOf(raw: string | null): DatabaseStorage {
+    return { get: (key) => (key === STORAGE_KEY ? raw : null), set: () => {} };
+}
 
-const render = (node: ReactNode, storage?: DatabaseStorage): string =>
-    renderToStaticMarkup(
+function render(node: ReactNode, storage?: DatabaseStorage): string {
+    return renderToStaticMarkup(
         <UIProvider i18n={i18n}>
             <DatabaseProvider client={client} storage={storage}>
                 {node}
             </DatabaseProvider>
         </UIProvider>
     );
+}
 
 describe('DatabaseWorkbench', () => {
     test('shows the explorer beside an empty strip that offers a console', () => {

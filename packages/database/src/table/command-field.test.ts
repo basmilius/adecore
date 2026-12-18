@@ -27,7 +27,9 @@ import {
 const names = ['id', 'quantity', 'name', 'unit_price_cents', 'created_at', 'deleted_at'];
 const columns: CommandColumn[] = names.map((name) => ({ name, type: name === 'name' ? 'TEXT' : 'int' }));
 
-const filter = (text: string, sql = text): FilterChip => ({ kind: 'filter', text, sql });
+function filter(text: string, sql = text): FilterChip {
+    return { kind: 'filter', text, sql };
+}
 
 describe('chipsToWhere', () => {
     test('is empty without a filter and the condition alone with one', () => {

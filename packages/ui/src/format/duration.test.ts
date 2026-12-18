@@ -19,9 +19,9 @@ const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 
-const inRegion = (region: string): void => {
+function inRegion(region: string): void {
     source.set({ region });
-};
+}
 
 afterEach(() => {
     source.set({ language: 'en' });

@@ -14,7 +14,7 @@ interface DatabaseContextValue {
 
 export const DatabaseContext = createContext<DatabaseContextValue | null>(null);
 
-const useDatabaseContext = (): DatabaseContextValue => {
+function useDatabaseContext(): DatabaseContextValue {
     const value = use(DatabaseContext);
 
     if (value === null) {
@@ -22,20 +22,32 @@ const useDatabaseContext = (): DatabaseContextValue => {
     }
 
     return value;
-};
+}
 
-export const useDatabaseClient = (): DatabaseClient => useDatabaseContext().client;
+export function useDatabaseClient(): DatabaseClient {
+    return useDatabaseContext().client;
+}
 
 /* Hands an action to the app, or `undefined` when the app takes none, so a view can leave out what would go nowhere. */
-export const useDatabaseAction = (): ((action: DatabaseAction) => void) | undefined => useDatabaseContext().onAction;
+export function useDatabaseAction(): ((action: DatabaseAction) => void) | undefined {
+    return useDatabaseContext().onAction;
+}
 
 /* Hands a notice to the app, or `undefined` when the app takes none and the view shows it itself. */
-export const useDatabaseNotice = (): ((notice: DatabaseNotice) => void) | undefined => useDatabaseContext().onNotice;
+export function useDatabaseNotice(): ((notice: DatabaseNotice) => void) | undefined {
+    return useDatabaseContext().onNotice;
+}
 
-export const useDatabaseStorage = (): DatabaseStorage | undefined => useDatabaseContext().storage;
+export function useDatabaseStorage(): DatabaseStorage | undefined {
+    return useDatabaseContext().storage;
+}
 
 /* The app's file dialogs; export and import stay hidden without them. */
-export const useDatabaseFiles = (): DatabaseFiles | undefined => useDatabaseContext().files;
+export function useDatabaseFiles(): DatabaseFiles | undefined {
+    return useDatabaseContext().files;
+}
 
 /* Read without the guard of the other hooks, so a grid drawn on its own, such as in a test, writes numbers as the database does. */
-export const useNumberNotation = (): NumberNotation => use(DatabaseContext)?.numberNotation ?? 'database';
+export function useNumberNotation(): NumberNotation {
+    return use(DatabaseContext)?.numberNotation ?? 'database';
+}

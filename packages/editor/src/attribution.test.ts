@@ -4,9 +4,13 @@ import { AttributionRuns, colorValue } from './attribution.ts';
 const lines = Array.from({ length: 200 }, (_, i) => `line ${i}`);
 const starts = lines.reduce<number[]>((all, _line, i) => [...all, i === 0 ? 0 : all[i - 1]! + lines[i - 1]!.length + 1], []);
 
-const bounds = (line: number) => ({ start: starts[line]!, end: starts[line]! + lines[line]!.length });
+function bounds(line: number) {
+    return { start: starts[line]!, end: starts[line]! + lines[line]!.length };
+}
 
-const lineOf = (offset: number): number => starts.findLastIndex((start) => start <= offset);
+function lineOf(offset: number): number {
+    return starts.findLastIndex((start) => start <= offset);
+}
 
 describe('AttributionRuns', () => {
     test('reads the marks as one-based lines and clamps what lies outside the document', () => {
