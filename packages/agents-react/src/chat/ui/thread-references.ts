@@ -5,6 +5,7 @@ import { useHostReferables, useHostSkills } from '../../host/host-hooks';
 import type { Referable, ReferenceStep } from '../../host/references';
 import { ChatScopeContext, useChatScope } from '../../scope';
 import { useChats } from '../../state/chats';
+import type { ThreadReference } from '../chat-references';
 import type { ReferenceLookup } from './reference-lookup';
 
 const referencedOf = new WeakMap<Record<string, ChatThreadItem>, string>();
@@ -31,7 +32,7 @@ export interface ProvidedReferenceLookup {
 export const ThreadReferenceContext = createContext<ProvidedReferenceLookup | null>(null);
 
 /*
- * The ids a person pointed at with `#` in a thread, one per line. A string, so the selector that reads
+ * What a person pointed at with `#` in a thread, oldest first, as a time and an id per line. A string, so the selector that reads
  * it answers the same value until a message with another one comes; the structure a streamed word
  * leaves alone is what it is cached on.
  */
@@ -46,20 +47,37 @@ function threadReferencedKey(structure: Record<string, ChatThreadItem> | undefin
         return cached;
     }
 
-    const ids = new Set<string>();
+    const references: ThreadReference[] = [];
 
     for (const item of Object.values(structure)) {
         if (item.kind === 'user') {
             for (const id of [...(item.chats ?? []), ...(item.references ?? [])]) {
-                ids.add(id);
+                references.push({ id, at: item.createdAt });
             }
         }
     }
 
-    const key = [...ids].join('\n');
+    // An earlier page is added behind the messages already here, so the order of the items says nothing.
+    const key = references
+        .sort((a, b) => a.at - b.at)
+        .map(({ id, at }) => `${at} ${id}`)
+        .join('\n');
+
     referencedOf.set(structure, key);
 
     return key;
+}
+
+function referencesOf(key: string): ThreadReference[] {
+    if (key === '') {
+        return [];
+    }
+
+    return key.split('\n').map((line) => {
+        const space = line.indexOf(' ');
+
+        return { at: Number(line.slice(0, space)), id: line.slice(space + 1) };
+    });
 }
 
 function sameSteps(left: readonly ReferenceStep[] | undefined, right: readonly ReferenceStep[] | undefined): boolean {
@@ -149,7 +167,7 @@ function buildLookup(
         items,
         open: openReference ? (id: string) => openReference(scopeId, id) : null,
         ...(outsideReference ? { outside: (id: string) => outsideReference(scopeId, id) } : {}),
-        referenced: key === '' ? [] : key.split('\n'),
+        referenced: referencesOf(key),
         skills
     };
 }

@@ -46,7 +46,7 @@ import { useChatRow, useCurrentItem } from '../../../state/chats';
 import { useProviders } from '../../../state/providers';
 import { useChatActions } from '../../actions';
 import { fileBadge, formatBytes, isImageAttachment } from '../../attachments';
-import { referenceTokens } from '../../chat-references';
+import { messageReferenceTokens, referencedBy } from '../../chat-references';
 import { selectionSwitchText } from '../../logic/selection-switch';
 import { thoughtLine, thoughtPreview } from '../../logic/thought';
 import { threadMenuActions, type ThreadMenuAction } from '../../logic/thread-menu-actions';
@@ -345,8 +345,8 @@ export function UserRow({ chatId, item }: UserRowProps) {
     const { keyOf } = useChatScope();
     const lookup = useReferenceLookup(chatId);
     const referenced = [...(item.chats ?? []), ...(item.references ?? [])];
-    const references = referenceTokens(referenced, lookup.items);
-    // A chat attached before `#` existed, or a view renamed or gone since, is not in the text; it stands beside it.
+    const references = messageReferenceTokens(item, lookup.items);
+    // A chat attached before `#` existed, or a view renamed since a message that kept no names, is not in the text; it stands beside it.
     const placed = presentReferences(item.text, referenced, references);
     const beside = referenced.filter((id) => !placed.includes(id));
     useOpenForFind(item.id, 'text', setOpen);
@@ -787,7 +787,8 @@ function useThinkingItem(chatId: string, derived: ChatThinkingItem, mode: Stream
 export function AssistantRow({ chatId, item: derived }: { chatId: string; item: ChatAssistantItem }) {
     const mode = useHostStreaming();
     const item = useAssistantItem(chatId, derived, mode);
-    const lookup = useReferenceLookup(chatId);
+    const threadLookup = useReferenceLookup(chatId);
+    const lookup = { ...threadLookup, referenced: referencedBy(threadLookup.referenced ?? [], derived.createdAt) };
     const scope = useChatScope();
     const context = useContext(ReplyContext);
     const reply = context === null && !item.parentToolUseId ? { scopeId: scope.id, chatId, itemId: item.id, streaming: item.streaming } : undefined;
@@ -801,14 +802,16 @@ export function AssistantRow({ chatId, item: derived }: { chatId: string; item: 
             <div data-find-item={item.id} className="-mx-1 px-1 pb-2">
                 <ReplyHeading chatId={chatId} />
                 <div data-find-field="text" data-quote-answer className="contents">
-                    <UiReply
-                        text={item.text}
-                        blocks={item.ui}
-                        answers={item.uiAnswers}
-                        queries={item.uiQueries}
-                        reply={reply}
-                        context={{ scopeId: scope.id, chatId, itemId: item.id, phase: item.streaming ? 'streaming' : 'final' }}
-                    />
+                    <ReferenceLookupContext value={lookup}>
+                        <UiReply
+                            text={item.text}
+                            blocks={item.ui}
+                            answers={item.uiAnswers}
+                            queries={item.uiQueries}
+                            reply={reply}
+                            context={{ scopeId: scope.id, chatId, itemId: item.id, phase: item.streaming ? 'streaming' : 'final' }}
+                        />
+                    </ReferenceLookupContext>
                 </div>
             </div>
         );

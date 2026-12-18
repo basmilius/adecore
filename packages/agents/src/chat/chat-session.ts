@@ -94,6 +94,9 @@ export interface NoteDelivery {
 interface ChatAttached {
     chats: string[];
     references: string[];
+
+    /* The name each has now, by id, kept with the message so a rename leaves its text readable. */
+    names?: Record<string, string>;
 }
 
 /* Chats a person attached to a message: the ones the host knows, and what the agent is told about them. */
@@ -101,6 +104,10 @@ export type ChatReferences = (attached: {
     readonly chats?: readonly string[];
     readonly references?: readonly string[];
 }) => ChatAttached & { note: string | null };
+
+function keptNames(names: Record<string, string> | undefined): { referenceNames?: Record<string, string> } {
+    return names === undefined || Object.keys(names).length === 0 ? {} : { referenceNames: names };
+}
 
 export interface ChatSessionOptions {
     info: ChatInfo;
@@ -194,6 +201,9 @@ export interface ChatSendExtras {
     quoteSource?: ChatQuoteSource;
     attachments?: ChatAttachment[];
     references?: string[];
+
+    /* What a host called each of `chats` and `references` as the message went out, never on the wire. */
+    referenceNames?: Record<string, string>;
     /*
      * The host's instruction for this prompt alone, never on the wire. A prompt hears it in front, through
      * `PromptNotes.next`, and a slash command carries it after the command (`foldedBrief`).
@@ -886,7 +896,8 @@ export class ChatSession {
                     chats: attached.chats,
                     attachments: extras.attachments,
                     ...(extras.quoteSource ? { quoteSource: extras.quoteSource } : {}),
-                    ...(attached.references.length > 0 ? { references: attached.references } : {})
+                    ...(attached.references.length > 0 ? { references: attached.references } : {}),
+                    ...keptNames(attached.names)
                 }),
                 this.thread.patchInfo({ queue: this.queue.filter((entry) => entry.id !== message.id) })
             ]);
@@ -1069,7 +1080,12 @@ export class ChatSession {
         const prompt = foldedBrief(text, extras.brief);
         const { preamble, note } = this.contextNote(prompt, extras.brief);
         const attached = this.attached(prompt, extras);
-        const turnId = this.openTurn(prompt, note, { ...extras, chats: attached.chats, references: attached.references }, requestedTurnId);
+        const turnId = this.openTurn(
+            prompt,
+            note,
+            { ...extras, chats: attached.chats, references: attached.references, referenceNames: attached.names },
+            requestedTurnId
+        );
 
         const choiceNote = extras.uiChoice
             ? `The person chose ${JSON.stringify(extras.uiChoice.label)} from your UI reply. Their message is the visible context of that choice.`
@@ -2420,7 +2436,8 @@ export class ChatSession {
                     attachments,
                     ...(extras.uiChoice ? { uiChoice: extras.uiChoice } : {}),
                     ...(extras.quoteSource ? { quoteSource: extras.quoteSource } : {}),
-                    ...(extras.references?.length ? { references: extras.references } : {})
+                    ...(extras.references?.length ? { references: extras.references } : {}),
+                    ...keptNames(extras.referenceNames)
                 })
             );
         }

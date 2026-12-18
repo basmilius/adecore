@@ -1,11 +1,25 @@
 import { describe, expect, test } from 'bun:test';
 import type { ChatAssistantItem, ChatUserItem } from '@adecore/agent-contracts';
-import type { Referables } from '../../host/references';
+import type { Referable, Referables } from '../../host/references';
 import { rowClipboardChips, withPillLabels } from './chip-clipboard';
 
 const items: Referables['items'] = [{ id: 'view-sketch', name: 'Sketch', kind: 'drawing', group: 'views' }];
 
 describe('rowClipboardChips', () => {
+    test('a reply carries the id its link names, never another of the same name', () => {
+        const twins: Referable[] = [
+            { id: 'chat-a', name: 'General', kind: 'chat', group: 'views' },
+            { id: 'chat-b', name: 'General', kind: 'chat', group: 'views' }
+        ];
+
+        const item = { id: 'reply', kind: 'assistant', turnId: 'turn', createdAt: 2, text: 'Asked [General](#chat-b).', streaming: false } as const;
+
+        expect(rowClipboardChips({ kind: 'assistant', id: item.id, item }, item.text, { items: twins, referenced: [{ id: 'chat-a', at: 1 }] })).toMatchObject({
+            text: 'Asked #General.',
+            references: [{ id: 'chat-b', name: 'General' }]
+        });
+    });
+
     test('a message of the person carries the files, skills and views it picked', () => {
         const item = {
             id: 'asked',

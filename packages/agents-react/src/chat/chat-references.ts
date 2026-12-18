@@ -1,5 +1,17 @@
+import type { ChatUserItem } from '@adecore/agent-contracts';
 import type { Referable, Referables } from '../host/references';
-import type { ReferenceToken } from './mentions';
+import { presentReferences, type ReferenceToken } from './mentions';
+
+/* A `#` of a person in a thread, with the time of its message. */
+export interface ThreadReference {
+    id: string;
+    at: number;
+}
+
+/* What a person had pointed at by `at`, the latest last, so a message sent since changes no older reply. */
+export function referencedBy(references: readonly ThreadReference[], at: number): ThreadReference[] {
+    return references.filter((reference) => reference.at <= at);
+}
 
 /*
  * How each id is spelled in a text: under the name it was picked with where `spelled` knows it, else
@@ -11,6 +23,27 @@ export function referenceTokens(ids: readonly string[], items: readonly Referabl
 
         return name === undefined || name === '' ? [] : [{ id, name }];
     });
+}
+
+/*
+ * How a sent message spells what it points at: under the name each had when it was sent, where the
+ * item kept it and the text still holds it, else under the name it has now.
+ */
+export function messageReferenceTokens(
+    item: Pick<ChatUserItem, 'text' | 'chats' | 'references' | 'referenceNames'>,
+    items: readonly Referable[]
+): ReferenceToken[] {
+    const ids = [...(item.chats ?? []), ...(item.references ?? [])];
+    const sent = referenceTokens(ids, [], item.referenceNames);
+    const placed = presentReferences(item.text, ids, sent);
+
+    return [
+        ...sent.filter((token) => placed.includes(token.id)),
+        ...referenceTokens(
+            ids.filter((id) => !placed.includes(id)),
+            items
+        )
+    ];
 }
 
 /* What a `#query` offers, the canvas first: never an id in `exclude`, and only chats where the machine takes no more. */

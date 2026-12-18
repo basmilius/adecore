@@ -1,11 +1,12 @@
 import { fileToken, imageToken, type ChatAssistantItem, type ChatAttachmentKind, type ChatUserItem } from '@adecore/agent-contracts';
 import { copyText } from '@adecore/ui';
 import type { TimelineRow } from '../../host/timeline-row';
-import { referenceTokens } from '../chat-references';
+import { messageReferenceTokens, referencedBy } from '../chat-references';
 import {
     clipboardChipsOf,
     hasClipboardChips,
     namedChipParts,
+    spellReferenceLinks,
     tokenizeChips,
     tokenizeNamedReferences,
     writeClipboardChips,
@@ -21,10 +22,13 @@ export function messageClipboardChips(
     lookup: Pick<ReferenceLookup, 'items' | 'referenced'>
 ): ClipboardChips {
     if (item.kind === 'assistant') {
-        return clipboardChipsOf(text, tokenizeNamedReferences(text, lookup.items, lookup.referenced));
+        const spelled = spellReferenceLinks(text, lookup.items);
+        const referenced = referencedBy(lookup.referenced ?? [], item.createdAt).map((reference) => reference.id);
+
+        return clipboardChipsOf(spelled.text, tokenizeNamedReferences(spelled.text, lookup.items, [...referenced, ...spelled.ids]));
     }
 
-    const tokens = referenceTokens([...(item.chats ?? []), ...(item.references ?? [])], lookup.items);
+    const tokens = messageReferenceTokens(item, lookup.items);
 
     return clipboardChipsOf(text, tokenizeChips(text, item.mentions ?? [], item.skills ?? [], tokens));
 }

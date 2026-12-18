@@ -568,7 +568,7 @@ const REFERENCE_OPENER = /[\s([{"'“‘]/;
 /*
  * Where a text written without the picker, such as a reply, spells `#Name` for a view, node or chat
  * by exactly its name. The longest name wins, so a name with a space is found whole. A name more
- * than one of them carries stays text, unless one of those is in `referenced`, which then wins.
+ * than one of them carries stays text, unless `referenced` holds one of those; the last one there wins.
  */
 export function namedReferenceRanges(
     text: string,
@@ -585,7 +585,6 @@ export function namedReferenceRanges(
     }
 
     const names = [...byName.keys()].sort((a, b) => b.length - a.length);
-    const preferred = new Set(referenced);
     const ranges: ChipRange[] = [];
     let index = text.indexOf('#');
 
@@ -599,7 +598,7 @@ export function namedReferenceRanges(
 
         const to = name === undefined ? from + 1 : from + 1 + name.length;
         const ids = name === undefined ? [] : byName.get(name)!;
-        const id = ids.find((candidate) => preferred.has(candidate)) ?? (ids.length === 1 ? ids[0] : undefined);
+        const id = referenced.findLast((candidate) => ids.includes(candidate)) ?? (ids.length === 1 ? ids[0] : undefined);
 
         if (id !== undefined && !excluded.some((range) => from < range.to && to > range.from)) {
             ranges.push({ from, to, kind: 'reference', value: id });
@@ -609,6 +608,46 @@ export function namedReferenceRanges(
     }
 
     return ranges;
+}
+
+/*
+ * The id a link of a reply points at, as in `[Name](#id)`: the form that says which one is meant when
+ * several carry the name. Null for a link to anywhere else.
+ */
+export function linkedReferenceId(href: string): string | null {
+    if (!href.startsWith('#') || href.length === 1) {
+        return null;
+    }
+
+    try {
+        return decodeURIComponent(href.slice(1));
+    } catch {
+        return null;
+    }
+}
+
+const REFERENCE_LINK = /\[[^\]\n]+\]\((#[^\s()]+)\)/g;
+
+/*
+ * The text with every `[Name](#id)` of a known id spelled `#Name`, under the name it has now, as a
+ * composer reads it. `ids` holds those ids in text order.
+ */
+export function spellReferenceLinks(text: string, items: readonly ReferenceToken[]): { text: string; ids: string[] } {
+    const ids: string[] = [];
+
+    const spelled = text.replace(REFERENCE_LINK, (link, href: string) => {
+        const item = items.find((candidate) => candidate.id === linkedReferenceId(href));
+
+        if (item === undefined || item.name === '') {
+            return link;
+        }
+
+        ids.push(item.id);
+
+        return `#${item.name}`;
+    });
+
+    return { text: spelled, ids };
 }
 
 /* `namedReferenceRanges` as segments, for a renderer. */
