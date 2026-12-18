@@ -326,8 +326,17 @@ test('token arrivals coalesce per frame and cancel a scheduled repaint on unmoun
             }
         };
 
+        // The editors draw in a frame of their own; running those leaves only the frames the view asks for.
+        const drawEditors = (): void => {
+            for (const [id, callback] of [...frames]) {
+                frames.delete(id);
+                callback(0);
+            }
+        };
+
         const document = snapshots('old', 'new');
         await act(async () => root.render(createElement(DiffView, { engine, document, tokens: colors.source, theme: 'github-dark', label: 'Review' })));
+        await act(async () => drawEditors());
         const before = paints;
 
         await act(async () => {
@@ -343,6 +352,7 @@ test('token arrivals coalesce per frame and cancel a scheduled repaint on unmoun
             frames.delete(id);
             callback(0);
         });
+        await act(async () => drawEditors());
 
         expect(paints).toBe(before + 1);
 

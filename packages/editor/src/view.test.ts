@@ -57,6 +57,41 @@ describe('a row of the host', () => {
     });
 });
 
+describe('what a host hands an editor in one go', () => {
+    test('draws once, in the next frame', () => {
+        const page = createPage();
+        const frames: FrameRequestCallback[] = [];
+
+        const scoped = new Proxy(page.window, {
+            get: (target, key) => {
+                if (key === 'requestAnimationFrame') {
+                    return (callback: FrameRequestCallback) => frames.push(callback);
+                }
+
+                return key === 'cancelAnimationFrame' ? () => {} : Reflect.get(target, key);
+            }
+        });
+
+        Object.defineProperty(page.document, 'defaultView', { value: scoped });
+        const view = new EditorView(page.host, new DocumentModel('one\ntwo\nthree'), SETTINGS);
+        frames.splice(0).forEach((callback) => callback(0));
+        const render = spyOn(view, 'render');
+        view.applySettings();
+        view.setLineNumbers((line) => String(line + 10));
+        view.setScopeColors(null);
+        view.setLenses([]);
+        view.setMarkers([]);
+        expect(render).not.toHaveBeenCalled();
+        expect(frames).toHaveLength(1);
+
+        frames[0]!(0);
+
+        expect(render).toHaveBeenCalledTimes(1);
+        expect(page.host.querySelector('.se-line[data-line="0"]')).not.toBeNull();
+        view.dispose();
+    });
+});
+
 describe('a notice', () => {
     test('shows a while and then hides', () => {
         const timers: { callback: () => void; delay: number }[] = [];
