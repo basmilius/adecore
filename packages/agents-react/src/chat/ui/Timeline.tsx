@@ -312,6 +312,7 @@ export function Timeline({
     const [frame, setFrame] = useState({ width: 0, height: 0, column: false });
     const [loadingEarlier, setLoadingEarlier] = useState(false);
     const loadingEarlierRef = useRef(false);
+    const askedCursorRef = useRef<string | null>(null);
     const anchorRef = useRef<ReadingAnchor | null>(null);
     const headRef = useRef<string | undefined>(undefined);
 
@@ -320,6 +321,7 @@ export function Timeline({
             return;
         }
 
+        askedCursorRef.current = cursor;
         loadingEarlierRef.current = true;
         setLoadingEarlier(true);
 
@@ -627,13 +629,16 @@ export function Timeline({
     }, [head, rows, virtualizer]);
 
     // Close to the top, the page before goes in; again after each page that left too little above the reader.
+    // A page's rows can commit while its request still counts as running, so the end of that request asks again,
+    // since a thread too short to scroll gets no scroll event to do it. A cursor asked for once is left to the
+    // next scroll, so a page that failed or changed nothing is not asked for in a loop.
     useEffect(() => {
         const element = scrollRef.current;
 
-        if (element !== null && wantsEarlier(element)) {
+        if (element !== null && !loadingEarlier && cursor !== askedCursorRef.current && wantsEarlier(element)) {
             loadEarlier();
         }
-    }, [rows, loadEarlier, frame.height]);
+    }, [rows, cursor, loadEarlier, loadingEarlier, frame.height]);
 
     // A sub-agent in the thread's place hides the thread, and the strip and the keyboard go with it.
     const onMainAgent = trail.length === 0;
