@@ -74,10 +74,12 @@ export function positionPorts(ports: Iterable<Port>, order: FileTreeDecorationOr
         const before = status ?? row.querySelector<HTMLElement>('[data-item-section="content"]');
         const icon = row.querySelector<HTMLElement>('[data-item-section="icon"]');
         const iconLeft = row.offsetLeft + (icon?.offsetLeft ?? 4);
+        // The engine moves a row with `translate`, which `offsetTop` leaves out; the port sits in the same parent.
+        const parentTop = row.parentElement?.getBoundingClientRect().top ?? 0;
 
         return {
             port,
-            top: `${row.offsetTop}px`,
+            top: `${Math.round(row.getBoundingClientRect().top - parentTop)}px`,
             iconLeft: `${iconLeft}px`,
             controlLeft: `${iconLeft - control}px`,
             decorationLeft: `${row.offsetLeft + (before === null ? row.offsetWidth - decoration - 2 : before.offsetLeft + before.offsetWidth + 6)}px`

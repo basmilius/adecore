@@ -4,7 +4,7 @@ import { positionPorts, type Port } from './use-slots.ts';
 type Access = 'read' | 'write';
 
 // An element that logs every layout read and every style write, which is all the order of a pass needs.
-function element(log: Access[]): HTMLElement {
+function element(log: Access[], top = 0, parentElement: HTMLElement | null = null): HTMLElement {
     const read = (value: number): number => {
         log.push('read');
 
@@ -36,23 +36,22 @@ function element(log: Access[]): HTMLElement {
     return {
         style,
         childNodes: [null],
-        get offsetTop() {
-            return read(50);
-        },
+        parentElement,
         get offsetLeft() {
             return read(10);
         },
         get offsetWidth() {
             return read(200);
         },
-        getBoundingClientRect: () => ({ width: read(13.5) }),
+        getBoundingClientRect: () => ({ width: read(13.5), top: read(top) }),
         querySelector: () => (section ??= element(log))
     } as unknown as HTMLElement;
 }
 
 function port(log: Access[]): Port {
     return {
-        rowElement: element(log),
+        // The engine moves a row with `translate`, so only the rects tell where it sits in its parent.
+        rowElement: element(log, 80, element(log, 30)),
         control: element(log),
         decoration: element(log),
         lightControl: element(log),
