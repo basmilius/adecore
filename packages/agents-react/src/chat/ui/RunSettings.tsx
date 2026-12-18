@@ -10,7 +10,7 @@ import {
     type ProviderInfo,
     type RuntimeMode
 } from '@adecore/agent-contracts';
-import { Icon, Menu, Tooltip, useNow } from '@adecore/ui';
+import { Icon, Menu, Tooltip } from '@adecore/ui';
 import { formatPercent, formatTokens } from '@adecore/ui/format';
 import clsx from 'clsx';
 import {
@@ -33,7 +33,7 @@ import {
 } from 'lucide-react';
 import { Fragment, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
-import { limitsOfAccount, sessionWindow } from '../../agents/account-limits';
+import { limitsOfAccount } from '../../agents/account-limits';
 import { AccountDot } from '../../agents/AccountDot';
 import { accountColor, canContinueOn } from '../../agents/accounts';
 import { AgentIcon } from '../../agents/AgentIcon';
@@ -49,10 +49,8 @@ import { EFFORT_OPTION } from '../logic/effort';
 import { favoritesFirst, searchModels, shortlistOf, wantsModelSearch } from '../logic/picker-entries';
 import { favoriteModelsOf, toggleFavoriteModel, useChatPreferences } from '../preferences';
 import { isKnownRuntimeMode, RUNTIME_MODES } from '../runtime-modes';
+import { AccountUsage } from './AccountUsage';
 import { ModelMarks } from './ModelMarks';
-import { SessionLine } from './SessionLine';
-
-const MINUTE_MS = 60_000;
 
 const MODE_ICONS: Record<RuntimeMode, LucideIcon> = {
     supervised: Hand,
@@ -560,20 +558,16 @@ function AccountSubmenu({ provider, account }: { provider: AgentKind; account: A
 function AccountRows({ choice, locked }: { choice: AccountChoice; locked(id: string): boolean }) {
     const { t } = useTranslation('agent-chat');
     const limits = useUsageLimits();
-    const now = useNow(MINUTE_MS);
 
     return choice.offered.map((entry) => {
-        const session = sessionWindow(limitsOfAccount(limits, entry.id));
         const disabled = locked(entry.id);
 
         const row = (
-            <Menu.RadioItem key={entry.id} value={entry.id} disabled={disabled} className="items-start data-disabled:opacity-50">
-                <span className="flex min-w-0 grow flex-col">
-                    <span className="flex min-w-0 items-center gap-2">
-                        <AccountDot color={entry.account.color} />
-                        <span className="truncate">{choice.nameOf(entry)}</span>
-                    </span>
-                    {session !== null && <SessionLine window={session} now={now} />}
+            <Menu.RadioItem key={entry.id} value={entry.id} disabled={disabled} className="data-disabled:opacity-50">
+                <span className="flex min-w-0 grow items-center gap-2">
+                    <AccountDot color={entry.account.color} />
+                    <span className="truncate">{choice.nameOf(entry)}</span>
+                    <AccountUsage entry={limitsOfAccount(limits, entry.id)} />
                 </span>
             </Menu.RadioItem>
         );
