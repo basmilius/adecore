@@ -58,7 +58,7 @@ describe('a row of the host', () => {
 });
 
 describe('what a host hands an editor in one go', () => {
-    test('draws once, in the next frame', () => {
+    test('draws once, after the code that hands it over', async () => {
         const page = createPage();
         const frames: FrameRequestCallback[] = [];
 
@@ -82,11 +82,11 @@ describe('what a host hands an editor in one go', () => {
         view.setLenses([]);
         view.setMarkers([]);
         expect(render).not.toHaveBeenCalled();
-        expect(frames).toHaveLength(1);
 
-        frames[0]!(0);
+        await Promise.resolve();
 
         expect(render).toHaveBeenCalledTimes(1);
+        expect(frames).toHaveLength(0);
         expect(page.host.querySelector('.se-line[data-line="0"]')).not.toBeNull();
         view.dispose();
     });

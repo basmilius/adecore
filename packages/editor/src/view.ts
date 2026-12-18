@@ -286,6 +286,7 @@ export class EditorView {
     private renderedScroll = { top: -1, left: -1 };
     /* Until the first scroll event and while nothing was drawn scrolled, the viewport is at the top without asking it: asking forces a layout of the whole page. */
     private everScrolled = false;
+    private renderOwed = false;
     /* A size the code is zoomed to, over the page's; null draws it at the page's. */
     private fontSize: number | null = null;
     private font: EditorFont;
@@ -477,12 +478,12 @@ export class EditorView {
         this.todos.configure(this.settings.language, this.settings.todoWords);
         this.layoutVersion++;
         this.layout.configure({ metrics: createMetrics(this.font, this.settings.tabSize, this.document) });
-        this.requestRender();
+        this.invalidate();
     }
 
     /* Words the gutter draws changed, not a metric: the lines keep their layout. */
     repaint(): void {
-        this.requestRender();
+        this.invalidate();
     }
 
     refreshFont(): void {
@@ -514,7 +515,7 @@ export class EditorView {
     setTokenizer(tokenizer: LineTokenizer | null): void {
         this.tokens.setTokenizer(tokenizer);
         this.colorAhead();
-        this.requestRender();
+        this.invalidate();
     }
 
     grammarChanged(): void {
@@ -528,14 +529,14 @@ export class EditorView {
         clearTimeout(this.colorTimer);
         this.semanticLines.clear();
         this.layoutVersion++;
-        this.requestRender();
+        this.invalidate();
     }
 
     setLineNumbers(labels: ((line: number) => string | null) | null): void {
         this.lineNumberProvider = labels;
         this.lineNumberRevision = -1;
         this.stickyEntries = [];
-        this.requestRender();
+        this.invalidate();
     }
 
     private lineNumberLabel(line: number): string | null {
@@ -560,7 +561,7 @@ export class EditorView {
         }
 
         this.anchorScroll(() => this.layout.configure({ blocks: this.allBlocks() }));
-        this.requestRender();
+        this.invalidate();
     }
 
     /* Lines the host draws as a row of its own, by owner; where two owners claim the same line the owner that sorts first keeps it. */
@@ -576,7 +577,7 @@ export class EditorView {
         }
 
         this.anchorScroll(() => this.layout.configure({ replacements: this.allReplacements() }));
-        this.requestRender();
+        this.invalidate();
     }
 
     private allReplacements(): BlockReplacement[] {
@@ -587,7 +588,7 @@ export class EditorView {
     setLenses(lenses: readonly BlockWidget[]): void {
         this.lenses = [...lenses];
         this.anchorScroll(() => this.layout.configure({ blocks: this.allBlocks() }));
-        this.requestRender();
+        this.invalidate();
     }
 
     /* Rows under the same line go by owner name and then by the order the owner gave them, so they never swap places when another owner sets its own. */
@@ -627,7 +628,7 @@ export class EditorView {
     setSemanticTokens(tokens: readonly ViewSemanticToken[] | null): void {
         this.semantic = tokens === null ? [] : [...tokens];
         this.semanticVersion++;
-        this.requestRender();
+        this.invalidate();
     }
 
     /* How the current theme draws a scope; without it the classification has no colors to draw in. */
@@ -635,7 +636,7 @@ export class EditorView {
         this.scopeColors = colors;
         this.semanticVersion++;
         this.semanticLines.clear();
-        this.requestRender();
+        this.invalidate();
     }
 
     /* The colors of a line with its TODOs drawn over them, the same object for as long as nothing under them changed. */
@@ -715,7 +716,7 @@ export class EditorView {
     setMarkers(markers: readonly ViewMarker[]): void {
         this.markers = [...markers];
         this.markerVersion++;
-        this.requestRender();
+        this.invalidate();
     }
 
     /* What an input method has composed so far, drawn at the caret and not yet in the document. */
@@ -788,7 +789,7 @@ export class EditorView {
 
     setLineLabels(labels: ((line: number) => string | null) | null): void {
         this.lineLabelProvider = labels;
-        this.requestRender();
+        this.invalidate();
     }
 
     get gutterElement(): HTMLElement {
@@ -2454,6 +2455,30 @@ export class EditorView {
     }
 
     /*
+     * What a host hands over in one go (settings, tokens, lenses, marks) draws once, right after the code that
+     * hands it over and before the frame shows it. Ten renders in a row each forced a layout of the whole page,
+     * which a canvas full of editors paid for every one of them. A page without frames draws at once.
+     */
+    private invalidate(): void {
+        if (this.disposed || this.renderOwed) {
+            return;
+        }
+
+        if (!this.document.defaultView?.requestAnimationFrame) {
+            this.render();
+
+            return;
+        }
+
+        this.renderOwed = true;
+        queueMicrotask(() => {
+            if (this.renderOwed) {
+                this.render();
+            }
+        });
+    }
+
+    /*
      * The viewport scrolled, by the wheel, a scroll bar or the browser. A scroll event comes before the
      * frame's paint, so drawing here puts the rows, the pinned headers and the overlays in the frame the
      * scroll shows in; a render already queued for this frame follows right after.
@@ -2472,6 +2497,8 @@ export class EditorView {
         }
 
         // Drawn now, so a frame still asked for would only draw the same again.
+        this.renderOwed = false;
+
         if (this.frame !== undefined) {
             this.document.defaultView?.cancelAnimationFrame?.(this.frame);
             this.frame = undefined;
@@ -2783,7 +2810,7 @@ export class EditorView {
         }
 
         this.changeVersion++;
-        this.requestRender();
+        this.invalidate();
     }
 
     /*
@@ -2915,7 +2942,7 @@ export class EditorView {
             }
         }
 
-        this.requestRender();
+        this.invalidate();
     }
 
     /* Out of the map first, so a disposer that sets actions again finds the element gone. */
@@ -3000,7 +3027,7 @@ export class EditorView {
     /* Bars in the gutter for runs of lines, which follow their text through edits until the host sets them again. */
     setAttributionMarks(marks: readonly { id: string; startLine: number; endLine: number; color: string }[]): void {
         this.attribution.set(marks, this.model.getLineCount(), (line) => this.model.getLine(line));
-        this.requestRender();
+        this.invalidate();
     }
 
     /* Lines the host tinted, which follow their text through edits until it sets them again. */
@@ -3011,7 +3038,7 @@ export class EditorView {
             (line) => this.model.getLine(line)
         );
 
-        this.requestRender();
+        this.invalidate();
     }
 
     private runLines(runs: AttributionRuns, first: number, last: number): Map<number, AttributedLines> {
@@ -3455,7 +3482,7 @@ export class EditorView {
         }
 
         this.gutterAction = action;
-        this.requestRender();
+        this.invalidate();
     }
 
     onGutterAction(listener: (line: number) => void): () => void {
@@ -3485,7 +3512,7 @@ export class EditorView {
             this.gutterMarkers.set(owner, markers);
         }
 
-        this.requestRender();
+        this.invalidate();
     }
 
     onGutterMarker(listener: (id: string) => void): () => void {
