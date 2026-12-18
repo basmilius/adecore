@@ -40,11 +40,11 @@ A copy from a message or the composer puts the chips as JSON under `application/
 
 When `onSend` returns nothing, the composer clears its draft at once. If a send can fail, return a promise of what became of the message, a `ChatSendAnswer`: a `ChatSendOutcome`, or the older `true` and `false`.
 
-| Outcome     | Also            | What it says                                                                |
-| ----------- | --------------- | --------------------------------------------------------------------------- |
-| `sent`      | `true`, nothing | The host took the message.                                                  |
-| `refused`   | `false`         | The host said no, or the message never left. It did not arrive.             |
-| `uncertain` |                 | The request went out and no answer came back. The message may have arrived. |
+| Outcome | Also | What it says |
+| --- | --- | --- |
+| `sent` | `true`, nothing | The host took the message. |
+| `refused` | `false` | The host said no, or the message never left. It did not arrive. |
+| `uncertain` | | The request went out and no answer came back. The message may have arrived. |
 
 Mod+Alt+Enter sends and, once that promise resolves `sent`, calls the host's `openNewChat(scopeId, chatId)`.
 
@@ -88,22 +88,22 @@ A model picked in the composer becomes the default for new chats of that CLI. A 
 
 The send key is the person's `sendKey` in the [chat preferences](/agents-react/guide/persistence): `enter` (default), `mod-enter-multiline` (Enter sends one line, Mod+Enter several) or `mod-enter`. Where Enter does not send, it adds a line. Offer the choice in your settings with `CHAT_SEND_KEYS`, `sendKeyLabel`, `sendKeyHint` and `rememberSendKey` from `@adecore/agents-react/chat`.
 
-| Key                       |                                                                                                                              |
-| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| Enter                     | Sends, except inside a code fence that is not closed yet, where it adds a line. Adds a line where Mod+Enter is the send key. |
-| Enter in a list           | Starts the next item; on an empty item, leaves the list.                                                                     |
-| Shift+Enter               | A new line.                                                                                                                  |
-| Mod+Enter                 | Sends from anywhere.                                                                                                         |
-| Alt+Enter                 | Sends the other way while a turn runs: steers instead of queueing, or the reverse.                                           |
-| Mod+Shift+Enter           | Sends the other way too, where Mod+Enter is the send key.                                                                    |
-| Mod+Alt+Enter             | Sends, then opens a new chat through the host's `openNewChat`; without it, sends the other way.                              |
-| Tab, Shift+Tab in a fence | Indent and outdent. Outside a fence, Tab moves the focus.                                                                    |
-| Up and Down in a picker   | Move through it; Enter or Tab picks.                                                                                         |
-| Up in an empty box        | Brings back an earlier message; Escape puts it back.                                                                         |
-| PageUp, PageDown          | Scroll the thread.                                                                                                           |
-| Mod+S                     | Stashes the draft; in an empty box, brings back the newest stashed prompt.                                                   |
-| Mod+Z                     | Undoes, a removed picture and its pills included. While a pasted file is still being read, takes back that paste only.       |
-| Mod+Shift+V               | Pastes a long text inline instead of as a file.                                                                              |
+| Key                         |                                                                              |
+| --------------------------- | ---------------------------------------------------------------------------- |
+| Enter                       | Sends, except inside a code fence that is not closed yet, where it adds a line. Adds a line where Mod+Enter is the send key. |
+| Enter in a list             | Starts the next item; on an empty item, leaves the list.                     |
+| Shift+Enter                 | A new line.                                                                  |
+| Mod+Enter                   | Sends from anywhere.                                                         |
+| Alt+Enter                   | Sends the other way while a turn runs: steers instead of queueing, or the reverse. |
+| Mod+Shift+Enter             | Sends the other way too, where Mod+Enter is the send key.                    |
+| Mod+Alt+Enter               | Sends, then opens a new chat through the host's `openNewChat`; without it, sends the other way. |
+| Tab, Shift+Tab in a fence   | Indent and outdent. Outside a fence, Tab moves the focus.                     |
+| Up and Down in a picker     | Move through it; Enter or Tab picks.                                         |
+| Up in an empty box          | Brings back an earlier message; Escape puts it back.                         |
+| PageUp, PageDown            | Scroll the thread.                                                           |
+| Mod+S                       | Stashes the draft; in an empty box, brings back the newest stashed prompt.   |
+| Mod+Z                       | Undoes, a removed picture and its pills included. While a pasted file is still being read, takes back that paste only. |
+| Mod+Shift+V                 | Pastes a long text inline instead of as a file.                              |
 
 The composer handles `/model`, `/compact` and `/clear`. Other CLI commands go out as text, except terminal-only ones (`usableSlashCommands`). The picker lists `/goal` for every CLI with the `goals` capability.
 
@@ -177,17 +177,17 @@ While a person types, an approval or question card stays out of the way, so a ke
 
 ## Props
 
-| Prop                     | Type                                                                        |                                                                                             |
-| ------------------------ | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| `chatId`                 | `string`                                                                    |                                                                                             |
-| `info`                   | `ChatInfo`                                                                  | The chat as the store holds it.                                                             |
-| `focused`                | `boolean`                                                                   | Whether the composer and its prompts take the keyboard.                                     |
-| `disabled`               | `boolean`                                                                   | Nothing can be sent or answered, such as while the host is away.                            |
-| `readOnly`               | `boolean`                                                                   | Nothing can be written, while the chat's prompts can still be answered. `false` by default. |
-| `providerFixed`          | `boolean`                                                                   | The chat belongs to one CLI; the picker offers only its models.                             |
-| `onSend`                 | `(text: string, extras: ChatSendExtras) => void \| Promise<ChatSendAnswer>` | A promise says what became of the message.                                                  |
-| `onRetarget`             | `(provider: AgentKind, selection: ModelSelection) => Promise<void>`         |                                                                                             |
-| `answerPromptsElsewhere` | `() => void`                                                                | The prompts are answered somewhere else; the composer only points there.                    |
+| Prop                     | Type                                                      |                                                                       |
+| ------------------------ | --------------------------------------------------------- | --------------------------------------------------------------------- |
+| `chatId`                 | `string`                                                  |                                                                       |
+| `info`                   | `ChatInfo`                                                | The chat as the store holds it.                                        |
+| `focused`                | `boolean`                                                 | Whether the composer and its prompts take the keyboard.               |
+| `disabled`               | `boolean`                                                 | Nothing can be sent or answered, such as while the host is away.      |
+| `readOnly`               | `boolean`                                                 | Nothing can be written, while the chat's prompts can still be answered. `false` by default. |
+| `providerFixed`          | `boolean`                                                 | The chat belongs to one CLI; the picker offers only its models.       |
+| `onSend`                 | `(text: string, extras: ChatSendExtras) => void \| Promise<ChatSendAnswer>` | A promise says what became of the message.          |
+| `onRetarget`             | `(provider: AgentKind, selection: ModelSelection) => Promise<void>` |                                                              |
+| `answerPromptsElsewhere` | `() => void`                                              | The prompts are answered somewhere else; the composer only points there. |
 
 ## ComposerInput
 

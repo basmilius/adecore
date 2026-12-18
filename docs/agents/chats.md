@@ -6,13 +6,13 @@ A chat is one CLI session with a thread. `ChatCore` keeps a `ChatSession` per ch
 
 `chat.create` makes a chat or loads it from disk. Defaults for a new chat:
 
-| Setting       | Default                                        |
-| ------------- | ---------------------------------------------- |
-| `provider`    | Claude Code                                    |
-| `cwd`         | The environment's `HOME`, else the user's home |
-| Model         | The catalog's default                          |
-| Account       | The CLI's default, or the one last picked      |
-| `runtimeMode` | `full-access`                                  |
+| Setting | Default |
+| --- | --- |
+| `provider` | Claude Code |
+| `cwd` | The environment's `HOME`, else the user's home |
+| Model | The catalog's default |
+| Account | The CLI's default, or the one last picked |
+| `runtimeMode` | `full-access` |
 
 Set all of them in an app. A loaded chat keeps its provider, folder, account and model. Change those with `chat.configure`, which runs `admit` and `runtimeModeFor` again.
 
@@ -92,18 +92,18 @@ Clear and `chat.kill` remove a chat's visuals. A core of your own that forks cha
 
 ## Stopping and removing
 
-| Request                                 |                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `chat.cancel`                           | Stops the turn and keeps the conversation. With `subagents`, also ends the agents the chat opened.                                                                                                                                                                                                                                                                                                                                                |
-| `chat.clear`                            | Starts the chat over. Refused with `chat-busy` during a turn, unless `force`.                                                                                                                                                                                                                                                                                                                                                                     |
+| Request                                 |                                                                                                  |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `chat.cancel`                           | Stops the turn and keeps the conversation. With `subagents`, also ends the agents the chat opened. |
+| `chat.clear`                            | Starts the chat over. Refused with `chat-busy` during a turn, unless `force`.                    |
 | `chat.compact`                          | Folds the context, natively or by prompt, as the CLI's `compaction` capability says. Either way it opens a turn without a message of the person, which leaves one `compaction` item and moves `usage` to the size after the fold. Refused with `chat-unsupported` while the chat still owes a new CLI session its earlier conversation as text (a fork to another CLI, a conversation the CLI lost), since that goes along with the next message. |
-| `chat.restart`                          | Ends the CLI and keeps the conversation. The next message resumes it in a fresh process that reloads skills, plugins and servers. Fails with `chat-busy` while a turn, request or background work holds the process.                                                                                                                                                                                                                              |
-| `chat.kill`                             | Removes the chat (record, log, attachments, bookmarks, visuals) and ends its CLI.                                                                                                                                                                                                                                                                                                                                                                 |
-| Detaching or disconnecting              | Stops streaming to that client. The chat goes on.                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `ChatCoreOptions.unloadAfterMs`         | Takes a chat out of memory once nobody read it for that long and it has no turn, request, hold, move or owed resume, and its CLI holds no background work or goal. A CLI left idle ends with it. Its info stays in `chat.list`; the next create, attach or note loads it from its record, as after a restart, and the next message resumes the conversation in a new process. `unloadIdle(chatId)` does it at once. Needs a store.                |
-| `ChatCoreOptions.releaseProcessAfterMs` | Ends the idle CLI of a chat that said nothing for that long, whoever reads it, under the conditions of `releaseProcess`. The chat stays, and its next message resumes the conversation in a new process. A CLI that still holds work is asked again after the next thing the chat says.                                                                                                                                                           |
-| `releaseProcess(chatId)`                | Ends the CLI of a loaded chat under the same conditions and keeps the chat in memory, for a host that knows a chat's work is over. Answers whether a process ended.                                                                                                                                                                                                                                                                               |
-| `host.close()`, `ChatCore.shutdown()`   | Writes every thread, ends every CLI and settles once they exited.                                                                                                                                                                                                                                                                                                                                                                                 |
+| `chat.restart`                          | Ends the CLI and keeps the conversation. The next message resumes it in a fresh process that reloads skills, plugins and servers. Fails with `chat-busy` while a turn, request or background work holds the process. |
+| `chat.kill`                             | Removes the chat (record, log, attachments, bookmarks, visuals) and ends its CLI.               |
+| Detaching or disconnecting              | Stops streaming to that client. The chat goes on.                                                |
+| `ChatCoreOptions.unloadAfterMs`         | Takes a chat out of memory once nobody read it for that long and it has no turn, request, hold, move or owed resume, and its CLI holds no background work or goal. A CLI left idle ends with it. Its info stays in `chat.list`; the next create, attach or note loads it from its record, as after a restart, and the next message resumes the conversation in a new process. `unloadIdle(chatId)` does it at once. Needs a store. |
+| `ChatCoreOptions.releaseProcessAfterMs` | Ends the idle CLI of a chat that said nothing for that long, whoever reads it, under the conditions of `releaseProcess`. The chat stays, and its next message resumes the conversation in a new process. A CLI that still holds work is asked again after the next thing the chat says. |
+| `releaseProcess(chatId)`                | Ends the CLI of a loaded chat under the same conditions and keeps the chat in memory, for a host that knows a chat's work is over. Answers whether a process ended. |
+| `host.close()`, `ChatCore.shutdown()`   | Writes every thread, ends every CLI and settles once they exited.                                |
 
 Ending a CLI closes its input, then sends SIGTERM and SIGKILL to its process group. `chat.kill` does not wait. `shutdown` does. Process groups are POSIX, so check ending on every platform you ship.
 
