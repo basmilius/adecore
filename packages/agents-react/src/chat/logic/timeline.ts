@@ -715,10 +715,10 @@ function deriveSettledTurn(
         rows.push({ kind: 'turn-start', id: `start-${turnId}`, turn, label: agentTurnLabel(turn) });
     }
 
-    // Steering splits the conversation inside a turn. Earlier responses keep their place above it.
-    const lastUser = conversation.findLastIndex((item) => item.kind === 'user');
-    rows.push(...shownRows(rowsForItems(conversation.slice(0, lastUser + 1), options, children, trace), options));
-    const rest = conversation.slice(lastUser + 1);
+    // Steering, by a person or a message of another node, splits the conversation inside a turn. Earlier responses keep their place above it.
+    const lastInput = conversation.findLastIndex((item) => item.kind === 'user' || (item.kind === 'note' && item.message !== undefined));
+    rows.push(...shownRows(rowsForItems(conversation.slice(0, lastInput + 1), options, children, trace), options));
+    const rest = conversation.slice(lastInput + 1);
     const work = rowsForItems(rest, options, children, trace);
     // The closing answer stays visible; the work after the last input folds behind the label.
     // A turn the machine ended mid-call has no closing answer, but what it last said is still the most a person can read of it.

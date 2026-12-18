@@ -372,6 +372,22 @@ describe('deriveTimelineRows', () => {
         ]);
     });
 
+    test('a message that joined a turn stands where it landed, also once the turn settled', () => {
+        const joined: ChatThreadItem = {
+            id: 'n1',
+            kind: 'note',
+            createdAt: 2500,
+            turnId: 't1',
+            level: 'info',
+            text: 'Lead sent a message: go',
+            message: { from: 'lead', title: 'Lead', text: 'go' }
+        };
+        const items = [thread[0]!, thread[1]!, tool('r1', 'Read', {}), joined, tool('r2', 'Read', {})];
+
+        expect(deriveTimelineRows(items, { ...options, activeTurnId: 't1' }).map((row) => row.id)).toEqual(['u1', 'group-r1', 'n1', 'group-r2', 'working-t1']);
+        expect(deriveTimelineRows([...items, thread[5]!], options).map((row) => row.id)).toEqual(['u1', 'group-r1', 'n1', 'fold-t1', 'a1']);
+    });
+
     test('pending approvals and questions stay off the transcript, answered ones are history', () => {
         const items: ChatThreadItem[] = [
             { id: 't3', kind: 'turn', createdAt: 1, turnId: 't3', state: 'running', endedAt: null, costUsd: 0 },

@@ -1826,13 +1826,21 @@ export class ChatSession {
 
     /*
      * What became of messages that were shown as waiting: the oldest line of each that still says so.
-     * Dropped stays on the line, heard is the plain line it is for every message from before this.
+     * Dropped stays on the line, heard is the plain line it is for every message from before this. One
+     * heard in the turn it landed in joins that turn, as a person's steer does, or it would stay below
+     * the work that goes on after it. One that landed before the turn opened stands above it.
      */
     settleMessages(messages: ReadonlyArray<{ from: string; text: string }>, state: 'heard' | 'dropped'): void {
+        const activeTurnId = this.info.activeTurnId;
+
         const items = messages.flatMap(({ from, text }) => {
-            const line = this.thread
-                .list()
-                .find((item) => item.kind === 'note' && item.message?.state === 'waiting' && item.message.from === from && item.message.text === text);
+            const thread = this.thread.list();
+
+            const at = thread.findIndex(
+                (item) => item.kind === 'note' && item.message?.state === 'waiting' && item.message.from === from && item.message.text === text
+            );
+
+            const line = thread[at];
 
             if (line?.kind !== 'note' || line.message === undefined) {
                 return [];
@@ -1840,7 +1848,13 @@ export class ChatSession {
 
             const { state: _waiting, limited: _limited, ...message } = line.message;
 
-            return [this.thread.upsert({ ...line, message: state === 'dropped' ? { ...message, state } : message })];
+            if (state === 'dropped') {
+                return [this.thread.upsert({ ...line, message: { ...message, state } })];
+            }
+
+            const joined = activeTurnId !== null && thread.slice(0, at).some((item) => item.id === activeTurnId);
+
+            return [this.thread.upsert({ ...line, turnId: joined ? activeTurnId : line.turnId, message })];
         });
 
         if (items.length > 0) {
