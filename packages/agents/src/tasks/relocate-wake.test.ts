@@ -85,7 +85,7 @@ beforeEach(async () => {
         placed: () => true,
         titleFor: () => null,
         alert: () => undefined,
-        words: { app: 'Motion', cli: 'motion-context' }
+        words: { app: 'Motion', cli: 'motion-context', readResult: (task) => `motion-context result ${task.id}` }
     });
 
     const chatFor = chatOpener({ chats: host.chats, placed: () => true });

@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import type { ChatItem, Task } from '@adecore/agent-contracts';
 import type { WakeChat } from '../chat/wake-chat.ts';
 import type { WakeParentEntry } from './task-work.ts';
-import { RESULT_PREVIEW_BYTES, wakeParentHandler, wakePrompt } from './wake-parent.ts';
+import { wakeParentHandler, wakePrompt, type WakeWords } from './wake-parent.ts';
 
 function task(id: string, overrides: Partial<Task> = {}): Task {
     return {
@@ -20,6 +20,8 @@ function task(id: string, overrides: Partial<Task> = {}): Task {
         ...overrides
     };
 }
+
+const words: WakeWords = { readResult: (task) => `Read its result with read ${task.id}.` };
 
 const entry: WakeParentEntry = {
     kind: 'wake-parent',
@@ -92,7 +94,8 @@ function fixture(tasks: Task[], chat: { items?: ChatItem[]; busy?: boolean; deli
                 dropped.push(parentId);
             }
         },
-        chat: async () => wake
+        chat: async () => wake,
+        words
     });
 
     return { handler, woken, marked, dropped };
@@ -143,21 +146,21 @@ describe('wake-parent', () => {
         expect(dropped).toEqual(['chat-lead']);
     });
 
-    test('a long result is cut at a character boundary with the way to the rest', () => {
-        const text = `${'é'.repeat(RESULT_PREVIEW_BYTES)}`;
-        const tasks = [task('a', { result: { text, source: 'done', at: 1 } })];
-        const prompt = wakePrompt(tasks, 0, (childId) => `read ${childId} for the rest.`);
-        expect(prompt).toStartWith('A task you gave has settled. Its result:\n\n## Title a (node chat-a, task a): done');
-        expect(prompt).toContain('é'.repeat(RESULT_PREVIEW_BYTES / 2));
-        expect(prompt).not.toContain('�');
-        expect(prompt).toEndWith('\n\n[The result was cut at 8 KiB. read chat-a for the rest.]');
-        expect(wakePrompt(tasks)).toEndWith('\n\n[The result was cut at 8 KiB.]');
+    test('says how to read each result and carries none of it', () => {
+        const tasks = [task('a'), task('b', { status: 'failed', result: { text: '', source: 'turn', at: 1 } })];
+        expect(wakePrompt(tasks, words)).toBe(
+            [
+                '2 tasks you gave have settled.',
+                '## Title a (node chat-a, task a): done\nRead its result with read a.',
+                '## Title b (node chat-b, task b): failed\nIt left no result text.'
+            ].join('\n\n')
+        );
     });
 
     test('ends with how to give a settled node more work, only when the host says how', () => {
-        const tasks = [task('a', { result: { text: 'Done.', source: 'done', at: 1 } })];
-        expect(wakePrompt(tasks, 0, undefined, 'Give it more work with task_new.')).toEndWith('Done.\n\nGive it more work with task_new.');
-        expect(wakePrompt(tasks)).toEndWith('Done.');
+        const tasks = [task('a')];
+        expect(wakePrompt(tasks, { ...words, followUp: 'Give it more work with task_new.' })).toEndWith('read a.\n\nGive it more work with task_new.');
+        expect(wakePrompt(tasks, words)).toEndWith('read a.');
     });
 });
 
@@ -178,6 +181,7 @@ test('a wake is marked only after its parent turn is durably saved, including a 
             },
             dropWake: async () => undefined
         },
+        words,
         chat: async () => ({
             items: () => items,
             wake: (wake) => {

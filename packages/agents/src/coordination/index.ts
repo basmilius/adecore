@@ -29,7 +29,7 @@ export { answerQuestion } from '../tasks/answer-question.ts';
 
 export { type ChatRequests, chatRequests, WAITING_GRACE_MS, WaitingObserver } from '../tasks/waiting-child.ts';
 
-export { RESULT_PREVIEW_BYTES, wakePrompt } from '../tasks/wake-parent.ts';
+export { wakePrompt, type WakeWords } from '../tasks/wake-parent.ts';
 export { type TaskVerbs, type TaskWords, wireTasks, type TaskWiringDeps, type TaskWiring } from '../tasks/wiring.ts';
 
 export { DeliverMessageWorkSchema, deliverMessageHandler, type DeliverMessageEntry, type DeliverMessageDeps } from '../messages/deliver-message.ts';
