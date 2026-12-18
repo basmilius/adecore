@@ -38,7 +38,7 @@ const MAX_LAYOUTS = 64;
 /* What a source laid out to in a font. A row that scrolls back in draws from it before its first paint, so it keeps its height. */
 const layouts = new Map<string, DiagramLayout>();
 
-/* Which source in which font a drawing is of, so a block tells a drawing of what it shows now from one it still shows. */
+/* Tells a drawing of the current source and font from an older one still on screen. */
 export function layoutKey(source: string, font: DiagramFont): string {
     return `${font.family}\0${font.mono}\0${font.size}\0${source}`;
 }
