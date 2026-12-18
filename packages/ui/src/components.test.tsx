@@ -102,6 +102,13 @@ describe('a spinner', () => {
         expect(markup).not.toContain('aria-hidden');
         expect(markup).toContain('--spinner-size:12px');
     });
+
+    test('circles two bodies, or three in its calm variant', () => {
+        const bodies = (markup: string) => markup.match(/<circle /g)?.length;
+
+        expect(bodies(render(<Spinner />))).toBe(2);
+        expect(bodies(render(<Spinner variant="calm" />))).toBe(3);
+    });
 });
 
 describe('a waveform', () => {
