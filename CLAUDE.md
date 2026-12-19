@@ -23,7 +23,7 @@ An issue from an app has three sections: `## Problem` (what is missing or wrong,
 
 ## Layout
 
-Bun workspaces: a package per folder in `packages/`, each published from its folder with the `files` whitelist of its `package.json`, and the docs site in `docs`. The root holds the shared config (`tsconfig.base.json`, `.oxlintrc.json`, `.oxfmtrc.json`, `.editorconfig`) and the scripts over every package. Paths below are relative to `packages/ui` unless they start with `docs`.
+Bun workspaces: a package per folder in `packages/`, each published from its folder with the `files` whitelist of its `package.json`, and the docs site in `docs`. The root holds the shared config (`tsconfig.base.json`, `.oxlintrc.json` for `bun lint`, `.oxfmtrc.json` for `bun fmt`, `.editorconfig`) and the scripts over every package. Paths below are relative to `packages/ui` unless they start with `docs`.
 
 - `src/index.ts` is the barrel: explicit named exports only, no `export *` except the `export * as` of a compound component. `src/settings`, `src/format`, `src/testing` and the preload `src/testing/dedupe.ts` are the other entry points.
 - `src/theme.css` holds the tokens, the type scale and the rules utilities cannot write (`.icon-btn`, `.field`, `.menu-popup`, ...).
@@ -62,7 +62,7 @@ Bun workspaces: a package per folder in `packages/`, each published from its fol
 
 ## Scripts and commits
 
-- `bun run check` (typecheck and oxlint, a warning fails), `bun run test`, `bun run build`, `bun run format` (oxfmt).
+- `bun run check` (`bun check` and `bun lint`, a warning fails), `bun run test`, `bun run build`, `bun fmt` (the `fmt` script holds the globs).
 - An import cycle between modules (a package plus the first folder under its `src`, tests and `testing/` left out, type-only imports counted) fails `bun run lint` and so `check` (`scripts/check-module-cycles.ts`). It lists each cycle's modules and one way around, with the file, line and import of every hop: cut one of those imports, or move what both sides need into a module neither imports.
 - A test that needs a DOM is named `*.dom.test.ts(x)`, beside the unit tests of the same component. The default run leaves it out (`bunfig.toml`) and `scripts/dom.test.ts` runs each one in a `bun test` of its own with the happy-dom preload (`dom.bunfig.toml`, `scripts/dom-preload.ts`); `bun run test:dom` runs only those, and `bun --config=dom.bunfig.toml test <file>` one of them. No test guards on `document`.
 - `bun run test:perf` runs the `*.perf.test.ts` wall-clock gates, outside `test` and CI. Run it after a change to the editor or the language mirror.
@@ -118,7 +118,7 @@ No check catches these:
 - Always curly braces, also for a one-line early return. No one-letter names except `i`, `e`, `x`, `y`.
 - Arrow functions inside functions; a class method is never an arrow property. Named components are `function` declarations.
 - Comments say why, never what the code already says. Keep the comment density of the file you are in.
-- Imports form one block in the order `bun`, `node:`, packages, then relative paths with `../` before `./`. `bun run format` sorts them (`sortImports` in `.oxfmtrc.json`) and `format:check` fails on drift. A side-effect import keeps its place, so put one that must run first at the top.
+- Imports form one block in the order `bun`, `node:`, packages, then relative paths with `../` before `./`. `bun fmt` sorts them (`sortImports` in `.oxfmtrc.json`) and `bun fmt --check` fails on drift. A side-effect import keeps its place, so put one that must run first at the top.
 - Conventional commits in English (`feat:`, `fix:`, `build:`, `ci:`, `docs:`, `test:`, `refactor:`). No attribution lines.
 
 ## What lives here and what stays in the apps
