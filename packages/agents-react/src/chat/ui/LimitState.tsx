@@ -4,7 +4,7 @@ import clsx from 'clsx';
 import { ChevronDown, Hourglass } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { continueTargets, hasUnreadAccount, limitsOfAccount, sessionWindow } from '../../agents/account-limits';
+import { continueTargets, hasUnreadAccount, limitsOfAccount } from '../../agents/account-limits';
 import { AccountDot } from '../../agents/AccountDot';
 import { canContinueOn, type AccountEntry } from '../../agents/accounts';
 import type { ChatThreadInfo } from '../../chat-sink';
@@ -18,7 +18,7 @@ import { useUsageLimits } from '../../usage/limits';
 import { useAccountChoice, type AccountChoice } from '../account-choice';
 import { useChatActions } from '../actions';
 import { limitView } from '../logic/limit';
-import { SessionLine } from './SessionLine';
+import { AccountUsage } from './AccountUsage';
 
 // A time a limit names reads as a clock today and with its day after that, so the words follow the minute.
 const MINUTE_MS = 60_000;
@@ -157,7 +157,6 @@ function ContinueOn({ chatId, info, choice }: { chatId: string; info: ChatThread
     );
 }
 
-/* Mounted only while the menu is open, so the clock of the session lines only ticks while someone reads them. */
 function ContinueOnRows({
     targets,
     info,
@@ -171,27 +170,22 @@ function ContinueOnRows({
 }) {
     const { t } = useTranslation('agent-chat');
     const limits = useUsageLimits();
-    const now = useNow(MINUTE_MS);
 
     return targets.map((entry) => {
         const name = choice.nameOf(entry);
-        const session = sessionWindow(limitsOfAccount(limits, entry.id));
         const fork = !canContinueOn(choice.accounts, info.provider, info.account, entry.id);
 
         return (
             <Menu.Item
                 key={entry.id}
-                className="items-start"
                 aria-label={t(fork ? 'limit.continueInForkAria' : 'limit.continueOnAria', { account: name })}
                 onClick={() => onPick(entry)}
             >
-                <span className="flex min-w-0 grow flex-col">
-                    <span className="flex min-w-0 items-center gap-2">
-                        <AccountDot color={entry.account.color} />
-                        <span className="truncate">{name}</span>
-                        {fork && <Menu.Hint>{t('limit.inFork')}</Menu.Hint>}
-                    </span>
-                    {session !== null && <SessionLine window={session} now={now} />}
+                <span className="flex min-w-0 grow items-center gap-2">
+                    <AccountDot color={entry.account.color} />
+                    <span className="truncate">{name}</span>
+                    {fork && <Menu.Hint>{t('limit.inFork')}</Menu.Hint>}
+                    <AccountUsage entry={limitsOfAccount(limits, entry.id)} />
                 </span>
             </Menu.Item>
         );

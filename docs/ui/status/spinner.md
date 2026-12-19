@@ -1,6 +1,6 @@
 # Spinner
 
-Work in progress: three dots that leap over each other. It takes the color of the text around it, and with reduced motion the dots stand still in a row.
+Work in progress: two bodies that circle each other on a tilted orbit, the one on the far side smaller and fainter, while the orbit itself slowly turns. It takes the color of the text around it, and with reduced motion the bodies stand still on the orbit.
 
 ```tsx
 import { Spinner } from '@adecore/ui';
@@ -18,7 +18,13 @@ Without a `label` it is hidden from screen readers, for a spinner next to words 
 </Tooltip>
 ```
 
-Every spinner under a `UIProvider` steps on the document's clock, so spinners that mount at different moments move together and the window draws one frame for a step of all of them. An app puts its own looping CSS animations on that clock by their `@keyframes` name. Only an animation that loops and never restarts on purpose belongs there: a one-off animation would start long over.
+The `calm` variant circles three equal bodies at a slower pace on an orbit that stays put, for work that may run a long while in plain sight.
+
+```tsx
+<Spinner variant="calm" />
+```
+
+A spinner moves in steps of a fifteenth of a second, so the window does not redraw at the display's full rate while something runs. Every spinner under a `UIProvider` steps on the document's clock, so spinners that mount at different moments move together and the window draws one frame for a step of all of them. An app puts its own looping CSS animations on that clock by their `@keyframes` name. Only an animation that loops and never restarts on purpose belongs there: a one-off animation would start long over.
 
 ```tsx
 import { syncAnimations } from '@adecore/ui';
@@ -36,5 +42,6 @@ An [`IconButton`](/ui/actions/icon-button), an [`EmptyState`](/ui/status/empty-s
 | --- | --- | --- | --- |
 | `size` | `number` | `16` | In pixels: 12, 14, 16 or 20. |
 | `label` | `string` | | The name a screen reader reads. Without it the spinner is hidden. |
+| `variant` | `'default' \| 'calm'` | `'default'` | `calm` circles three bodies at a slower pace on an orbit that stays put. |
 
 `SpinnerProps` is an exported type.

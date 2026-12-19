@@ -9,6 +9,10 @@ export default function SpinnerDemo() {
                     {size}
                 </span>
             ))}
+            <span className="flex flex-col items-center gap-2 text-xs">
+                <Spinner size={20} variant="calm" />
+                Calm
+            </span>
             <span className="flex items-center gap-2 text-sm text-text">
                 Indexing
                 <Tooltip label="Running">

@@ -2,7 +2,7 @@ import { attachmentTokenRanges, type ChatAttachmentKind } from '@adecore/agent-c
 import remarkGfm from 'remark-gfm';
 import remarkParse from 'remark-parse';
 import { unified } from 'unified';
-import { chipText, namedChipValue, tokenizeChips, tokenizeNamedReferences, type ChipSegment, type ReferenceToken } from '../mentions';
+import { chipText, linkedReferenceId, namedChipValue, tokenizeChips, tokenizeNamedReferences, type ChipSegment, type ReferenceToken } from '../mentions';
 import type { HastElement, HastNode, HastParent } from './hast';
 import { remarkHtmlAsText } from './remark-html-as-text';
 
@@ -14,7 +14,7 @@ export interface ChipOptions {
 
 export interface NamedReferenceOptions {
     items: readonly ReferenceToken[];
-    /* Ids a person pointed at with `#` in the thread, which win over another of the same name. */
+    /* Ids a person pointed at with `#` in the thread. The last one wins over another of the same name. */
     referenced?: readonly string[];
 }
 
@@ -44,7 +44,7 @@ export const CHIP_TAG = 'chat-chip';
 const SKIPPED = new Set(['code', 'pre', CHIP_TAG]);
 
 // A link already leads somewhere of its own.
-const SKIPPED_IN_REPLIES = new Set(['code', 'pre', 'a']);
+const SKIPPED_IN_REPLIES = new Set(['code', 'pre', 'a', CHIP_TAG]);
 
 // What every label of an attachment starts with, so a text node without one is passed over.
 const LABEL_HINT = /\[(?:Image|File) #/;
@@ -226,9 +226,37 @@ export function rehypeChips({ mentions = [], skills = [], references = [] }: Chi
     };
 }
 
-/* The `#Name` a reply spells for a view, node or chat by exactly its name, cut out of the text as chips. */
+/*
+ * Every `[Name](#id)` of a known id becomes a chip. One whose id is gone keeps its words alone, since
+ * the link leads nowhere.
+ */
+function linkReferences(parent: HastParent, items: readonly ReferenceToken[]): void {
+    parent.children = parent.children.flatMap((child): HastNode[] => {
+        if (child.type !== 'element' || child.tagName === 'code' || child.tagName === 'pre') {
+            return [child];
+        }
+
+        const { href, dataFootnoteRef, dataFootnoteBackref } = child.properties;
+        const footnote = dataFootnoteRef !== undefined || dataFootnoteBackref !== undefined;
+        const id = child.tagName === 'a' && !footnote && typeof href === 'string' ? linkedReferenceId(href) : null;
+
+        if (id === null) {
+            linkReferences(child, items);
+
+            return [child];
+        }
+
+        const item = items.find((candidate) => candidate.id === id);
+
+        return item === undefined ? child.children : [chipElement({ kind: 'reference', id, name: item.name })];
+    });
+}
+
+/* The `[Name](#id)` and the `#Name` a reply writes for a view, node or chat, cut out of the text as chips. */
 export function rehypeNamedReferences({ items, referenced = [] }: NamedReferenceOptions) {
     return (tree: HastParent) => {
+        linkReferences(tree, items);
+
         if (items.length === 0) {
             return;
         }

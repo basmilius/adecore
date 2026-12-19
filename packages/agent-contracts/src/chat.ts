@@ -437,7 +437,9 @@ export const ChatUserItemSchema = z.object({
     // The reply the quote at the head of the text was taken from; absent when it names none or the reply is gone.
     quoteSource: ChatQuoteSourceSchema.optional(),
     // Views and nodes the person picked with `#`, by id; like `chats`, the agent reads them itself.
-    references: z.array(z.string()).optional()
+    references: z.array(z.string()).optional(),
+    // The name each of `chats` and `references` had when this was sent, by id, which is how the text spells it.
+    referenceNames: z.record(z.string(), z.string()).optional()
 });
 
 // `state` is a frozen set: native clients validate these payloads whole, so a new state would fail them.

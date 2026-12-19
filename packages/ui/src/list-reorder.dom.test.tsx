@@ -21,10 +21,10 @@ describe('a list a person reorders', () => {
     let dropped: string[];
 
     function Row({ item, reorder, index }: { item: string; reorder: ReturnType<typeof useListReorder>; index: number }) {
-        const target = useDropTarget<string>({ kind: 'mail', accepts: () => true, onDrop: (mail) => dropped.push(`${mail} on ${item}`) });
+        const { ref, over } = useDropTarget<string>({ kind: 'mail', accepts: () => true, onDrop: (mail) => dropped.push(`${mail} on ${item}`) });
 
         return (
-            <div ref={target.ref} className="row" data-over={target.over} {...reorder.rowProps(index)}>
+            <div ref={ref} className="row" data-over={over} {...reorder.rowProps(index)}>
                 <span className="handle" {...reorder.handleProps(index)} />
                 <button type="button">{item}</button>
             </div>

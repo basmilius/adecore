@@ -94,6 +94,9 @@ export interface NoteDelivery {
 interface ChatAttached {
     chats: string[];
     references: string[];
+
+    /* The name each has now, by id, kept with the message so a rename leaves its text readable. */
+    names?: Record<string, string>;
 }
 
 /* Chats a person attached to a message: the ones the host knows, and what the agent is told about them. */
@@ -101,6 +104,10 @@ export type ChatReferences = (attached: {
     readonly chats?: readonly string[];
     readonly references?: readonly string[];
 }) => ChatAttached & { note: string | null };
+
+function keptNames(names: Record<string, string> | undefined): { referenceNames?: Record<string, string> } {
+    return names === undefined || Object.keys(names).length === 0 ? {} : { referenceNames: names };
+}
 
 export interface ChatSessionOptions {
     info: ChatInfo;
@@ -194,6 +201,9 @@ export interface ChatSendExtras {
     quoteSource?: ChatQuoteSource;
     attachments?: ChatAttachment[];
     references?: string[];
+
+    /* What a host called each of `chats` and `references` as the message went out, never on the wire. */
+    referenceNames?: Record<string, string>;
     /*
      * The host's instruction for this prompt alone, never on the wire. A prompt hears it in front, through
      * `PromptNotes.next`, and a slash command carries it after the command (`foldedBrief`).
@@ -886,7 +896,8 @@ export class ChatSession {
                     chats: attached.chats,
                     attachments: extras.attachments,
                     ...(extras.quoteSource ? { quoteSource: extras.quoteSource } : {}),
-                    ...(attached.references.length > 0 ? { references: attached.references } : {})
+                    ...(attached.references.length > 0 ? { references: attached.references } : {}),
+                    ...keptNames(attached.names)
                 }),
                 this.thread.patchInfo({ queue: this.queue.filter((entry) => entry.id !== message.id) })
             ]);
@@ -1069,7 +1080,12 @@ export class ChatSession {
         const prompt = foldedBrief(text, extras.brief);
         const { preamble, note } = this.contextNote(prompt, extras.brief);
         const attached = this.attached(prompt, extras);
-        const turnId = this.openTurn(prompt, note, { ...extras, chats: attached.chats, references: attached.references }, requestedTurnId);
+        const turnId = this.openTurn(
+            prompt,
+            note,
+            { ...extras, chats: attached.chats, references: attached.references, referenceNames: attached.names },
+            requestedTurnId
+        );
 
         const choiceNote = extras.uiChoice
             ? `The person chose ${JSON.stringify(extras.uiChoice.label)} from your UI reply. Their message is the visible context of that choice.`
@@ -1810,13 +1826,21 @@ export class ChatSession {
 
     /*
      * What became of messages that were shown as waiting: the oldest line of each that still says so.
-     * Dropped stays on the line, heard is the plain line it is for every message from before this.
+     * Dropped stays on the line, heard is the plain line it is for every message from before this. One
+     * heard in the turn it landed in joins that turn, as a person's steer does, or it would stay below
+     * the work that goes on after it. One that landed before the turn opened stands above it.
      */
     settleMessages(messages: ReadonlyArray<{ from: string; text: string }>, state: 'heard' | 'dropped'): void {
+        const activeTurnId = this.info.activeTurnId;
+
         const items = messages.flatMap(({ from, text }) => {
-            const line = this.thread
-                .list()
-                .find((item) => item.kind === 'note' && item.message?.state === 'waiting' && item.message.from === from && item.message.text === text);
+            const thread = this.thread.list();
+
+            const at = thread.findIndex(
+                (item) => item.kind === 'note' && item.message?.state === 'waiting' && item.message.from === from && item.message.text === text
+            );
+
+            const line = thread[at];
 
             if (line?.kind !== 'note' || line.message === undefined) {
                 return [];
@@ -1824,7 +1848,13 @@ export class ChatSession {
 
             const { state: _waiting, limited: _limited, ...message } = line.message;
 
-            return [this.thread.upsert({ ...line, message: state === 'dropped' ? { ...message, state } : message })];
+            if (state === 'dropped') {
+                return [this.thread.upsert({ ...line, message: { ...message, state } })];
+            }
+
+            const joined = activeTurnId !== null && thread.slice(0, at).some((item) => item.id === activeTurnId);
+
+            return [this.thread.upsert({ ...line, turnId: joined ? activeTurnId : line.turnId, message })];
         });
 
         if (items.length > 0) {
@@ -2420,7 +2450,8 @@ export class ChatSession {
                     attachments,
                     ...(extras.uiChoice ? { uiChoice: extras.uiChoice } : {}),
                     ...(extras.quoteSource ? { quoteSource: extras.quoteSource } : {}),
-                    ...(extras.references?.length ? { references: extras.references } : {})
+                    ...(extras.references?.length ? { references: extras.references } : {}),
+                    ...keptNames(extras.referenceNames)
                 })
             );
         }

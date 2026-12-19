@@ -36,6 +36,7 @@ export function AccentSwatches<Id extends string>({ value, onValueChange, label,
 
     const shown = accents.filter((entry) => isFeatured(entry.id)).sort((a, b) => featured.indexOf(a.id) - featured.indexOf(b.id));
     const hidden = value !== undefined && !isFeatured(value) && colorOf(value) !== undefined ? value : null;
+    const picked = accents.find((entry) => entry.id === value)?.id ?? null;
 
     return (
         <div ref={ref} className={clsx('flex items-center gap-2', className)} role="radiogroup" aria-label={label}>
@@ -64,7 +65,7 @@ export function AccentSwatches<Id extends string>({ value, onValueChange, label,
                     </ColorSwatch>
                 </Tooltip>
                 <MenuPopup align="end" className="max-h-96 overflow-y-auto">
-                    <MenuRadioGroup value={value ?? null} onValueChange={(id: Id) => onValueChange(id)}>
+                    <MenuRadioGroup value={picked} onValueChange={(id) => id !== null && onValueChange(id)}>
                         {accents.map((entry) => (
                             <MenuRadioItem key={entry.id} value={entry.id}>
                                 <span className="h-3 w-3 shrink-0 rounded-full" style={{ background: entry.color }} aria-hidden />

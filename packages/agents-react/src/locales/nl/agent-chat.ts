@@ -670,7 +670,6 @@ export default {
         account: {
             label: 'Account',
             manage: 'Accounts beheren…',
-            resets: 'reset om {{time}}',
             forkToSwitch: '{{account}} kan dit gesprek niet openen. Fork de chat om verder te gaan op {{account}}.'
         }
     },

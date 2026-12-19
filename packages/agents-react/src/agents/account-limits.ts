@@ -10,7 +10,7 @@ export function limitsOfAccount(snapshot: UsageLimitsSnapshot | null, id: string
     return snapshot?.providers.find((entry) => limitsAccountId(entry) === id) ?? null;
 }
 
-export function sessionWindow(entry: UsageLimitsProvider | null): UsageWindow | null {
+function sessionWindow(entry: UsageLimitsProvider | null): UsageWindow | null {
     return entry?.windows.find((window) => window.kind === 'session') ?? null;
 }
 

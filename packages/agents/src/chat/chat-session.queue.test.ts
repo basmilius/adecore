@@ -778,6 +778,7 @@ describe('what a message pointed at', () => {
     const named: ChatSessionOptions['references'] = (attached) => ({
         chats: (attached.chats ?? []).filter((id) => id !== 'gone'),
         references: (attached.references ?? []).filter((id) => id !== 'gone'),
+        names: { 'view-sketch': 'Sketch' },
         note: `Read ${[...(attached.chats ?? []), ...(attached.references ?? [])].join(', ')}.`
     });
 
@@ -786,7 +787,7 @@ describe('what a message pointed at', () => {
         run.session.send('draw a sun in #Sketch', { chats: ['chat-b'], references: ['view-sketch', 'gone'] });
         await flush();
         const user = run.session.thread.list().find((item) => item.kind === 'user');
-        expect(user).toMatchObject({ chats: ['chat-b'], references: ['view-sketch'] });
+        expect(user).toMatchObject({ chats: ['chat-b'], references: ['view-sketch'], referenceNames: { 'view-sketch': 'Sketch' } });
         expect(run.sent[0]?.preamble).toContain('Read chat-b, view-sketch, gone.');
         await run.session.dispose();
     });

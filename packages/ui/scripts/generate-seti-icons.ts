@@ -12,7 +12,6 @@ const COMMIT = '2d6c5e68b4ded73c92dac291845ee44e1182d511';
 
 const SOURCE = `https://raw.githubusercontent.com/jesseweed/seti-ui/${COMMIT}`;
 const OUTPUT = new URL('../src/seti-icons.ts', import.meta.url);
-const OXFMT = new URL('../../../node_modules/.bin/oxfmt', import.meta.url);
 
 /* The smallest square a glyph is centered in, in font units. It sets how large a typical glyph
    draws in its box; a glyph larger than this gets a square of its own size, so nothing is cut off. */
@@ -181,7 +180,7 @@ export const SETI_SPRITE_SHEET = ${JSON.stringify(sprite)};
 `;
 
 await Bun.write(OUTPUT, source);
-await $`${fileURLToPath(OXFMT)} --write ${fileURLToPath(OUTPUT)}`;
+await $`${process.execPath} fmt --no-script ${fileURLToPath(OUTPUT)}`;
 
 if (skipped.size > 0) {
     console.warn(`Not in the font, rules left out: ${[...skipped].join(', ')}.`);

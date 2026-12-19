@@ -344,9 +344,9 @@ function ReplyCode({ className, children, node }: { className?: string; children
 }
 
 /* A picked file, skill or reference in a sent message. The glyph stands in for the sigil the text still carries. */
-function Chip({ kind, value }: { kind: string; value: string }) {
+function Chip({ kind, value, children }: { kind: string; value: string; children?: ReactNode }) {
     if (kind === 'reference') {
-        return <ReferenceChip id={value} />;
+        return <ReferenceChip id={value} lastName={String(children ?? '').replace(/^#/, '')} />;
     }
 
     if (kind === 'model' || kind === 'account') {
@@ -437,7 +437,11 @@ function ChipSpan({ children, node: _node, 'data-chip': chip, 'data-value': valu
         );
     }
 
-    return <Chip kind={chip} value={value} />;
+    return (
+        <Chip kind={chip} value={value}>
+            {children}
+        </Chip>
+    );
 }
 
 // Module constants, so a render never hands react-markdown a fresh array and makes it parse again.
@@ -469,9 +473,10 @@ function namesKey(items: readonly ReferenceToken[]): string {
 const ReplyBlock = memo(function ReplyBlock({ text, fade, open }: { text: string; fade: boolean; open: boolean }) {
     const { items, referenced } = useContext(ReferenceLookupContext);
     // A block that spells no `#` reads the same under any names, so it leaves them out and every thread that shows it shares one parse.
-    const spelled = items.length > 0 && MAY_NAME.test(text);
+    const spelled = MAY_NAME.test(text);
+    const referencedIds = (referenced ?? []).map((reference) => reference.id);
     // Chips first, so the fade wraps the words around a chip and never cuts a name in two.
-    const named: NamedReferenceOptions = { items, referenced };
+    const named: NamedReferenceOptions = { items, referenced: referencedIds };
 
     const rehypePlugins: Options['rehypePlugins'] = spelled
         ? [[rehypeNamedReferences, named], ...(fade ? FADE_PLUGINS : [])]
@@ -480,7 +485,7 @@ const ReplyBlock = memo(function ReplyBlock({ text, fade, open }: { text: string
           : NO_PLUGINS;
 
     // A block that fades is one being written, which no other mount of the thread draws again.
-    const variant = fade ? null : spelled ? `reply\u0003${namesKey(items)}\u0003${(referenced ?? []).join('\u0002')}` : 'reply';
+    const variant = fade ? null : spelled ? `reply\u0003${namesKey(items)}\u0003${referencedIds.join('\u0002')}` : 'reply';
 
     return (
         // A context rather than a second set of components. A component that changed would mount the

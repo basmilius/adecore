@@ -32,12 +32,12 @@ function NoteRow({ note }: { note: Note }) {
 }
 
 function FolderRow({ name, accepts, onDrop }: { name: string; accepts(note: Note): boolean; onDrop(note: Note): void }) {
-    const target = useDropTarget<Note>({ kind: NOTE, accepts, onDrop });
+    const { ref, over } = useDropTarget<Note>({ kind: NOTE, accepts, onDrop });
 
     return (
         <div
-            ref={target.ref}
-            className={`flex items-center gap-2 rounded-md px-2 py-1.5 text-sm text-text ${target.over ? 'bg-surface-active ring-2 ring-accent ring-inset' : ''}`}
+            ref={ref}
+            className={`flex items-center gap-2 rounded-md px-2 py-1.5 text-sm text-text ${over ? 'bg-surface-active ring-2 ring-accent ring-inset' : ''}`}
         >
             <Icon icon={Folder} size={14} className="text-text-muted" />
             {name}

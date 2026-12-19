@@ -363,6 +363,13 @@
     }
 }
 
+/* How far a `Spinner` has come around its orbit. Registered, so its animation steps from angle to angle. */
+@property --spinner-turn {
+    syntax: '<angle>';
+    inherits: true;
+    initial-value: 0deg;
+}
+
 /* The rules a utility cannot write: Base UI state selectors shared by many items, pseudo-elements,
    keyframes. Inside Tailwind's `components` layer, so a utility on the same element still wins. */
 @layer components {
@@ -670,50 +677,62 @@
         .toast-timer-arc { animation: none; }
     }
 
-    /* A `Spinner`: Leap from loading-dev (https://github.com/jakubkrehel/loading), MIT, Copyright (c) 2026 Jakub Krehel.
-       Each dot turns half a circle over the other two, then slides back one gap at a time; the three
-       are a third of a turn apart, so at every moment one dot is in the air. The hops move in steps:
-       a smooth one changes every frame and keeps the compositor drawing the window at the display's
-       rate for as long as anything works. The three share their step boundaries, so a step is one frame,
-       and every spinner shares them with the others on the document's clock (`synced-animations.ts`). */
+    /* A `Spinner`: bodies on an ellipse in a box of 24 units, `--spinner-phase` of a turn apart. Each
+       places itself from the turn with cos and sin; depth is scale and opacity, so a body on the far half
+       shrinks and fades. The default plane turns once in 6s, the calm one stays put. Lengths are user
+       units of the box, written without a unit and turned into px in place.
+       The turn moves in steps of 1/15s: a smooth one changes every frame and keeps the compositor drawing
+       the window at the display's rate for as long as anything works. Every step count below keeps that
+       interval, so the turn and the plane step in the same frames, and every spinner shares them with the
+       others on the document's clock (`synced-animations.ts`). Reduced motion holds the turn at zero, which
+       leaves the bodies spread over the ellipse. */
     .spinner {
-        --spinner-duration: 1800ms;
-        --spinner-dot: round(calc(var(--spinner-size) * 0.22), 1px);
-        --spinner-gap: round(down, calc((var(--spinner-size) - var(--spinner-dot)) / 2), 1px);
-        position: relative;
+        --spinner-rx: 6.5;
+        --spinner-ry: 3.6;
+        --spinner-far: 0.62;
+        --spinner-far-opacity: 0.5;
         display: inline-block;
         flex-shrink: 0;
         width: var(--spinner-size);
         height: var(--spinner-size);
         vertical-align: middle;
     }
-    .spinner-hop {
-        position: absolute;
-        top: round(calc((var(--spinner-size) - var(--spinner-dot)) / 2), 1px);
-        left: calc(var(--spinner-size) - var(--spinner-dot) - var(--spinner-gap) * 2);
-        width: calc(var(--spinner-gap) * 2 + var(--spinner-dot));
-        height: var(--spinner-dot);
-        animation: spinner-hop var(--spinner-duration) steps(10) infinite;
-        animation-delay: calc(var(--spinner-duration) * (var(--spinner-step) - 3) / 3);
+    .spinner[data-variant='calm'] {
+        --spinner-rx: 7.2;
+        --spinner-ry: 4.2;
+        --spinner-far: 0.55;
+        --spinner-far-opacity: 0.4;
     }
-    .spinner-dot {
-        position: absolute;
-        inset: 0 auto 0 0;
-        width: var(--spinner-dot);
-        border-radius: 50%;
-        background: currentColor;
+    .spinner-orbit {
+        display: block;
+        width: 100%;
+        height: 100%;
+        overflow: visible;
+        animation: spinner-turn 1.6s steps(24) infinite;
     }
-    @keyframes spinner-hop {
-        0% { transform: translateX(0) rotate(0); }
-        33.33% { transform: translateX(0) rotate(180deg); }
-        66.66% { transform: translateX(calc(var(--spinner-gap) * -1)) rotate(180deg); }
-        100% { transform: translateX(calc(var(--spinner-gap) * -2)) rotate(180deg); }
+    .spinner[data-variant='calm'] .spinner-orbit { animation: spinner-turn calc(32s / 15) steps(32) infinite; }
+    .spinner-orbit * { transform-box: view-box; }
+    .spinner-plane {
+        transform-origin: 12px 12px;
+        animation: spinner-precess 6s steps(90) infinite;
+    }
+    .spinner[data-variant='calm'] .spinner-plane { animation: none; }
+    .spinner-body {
+        --spinner-angle: calc(var(--spinner-turn) + var(--spinner-phase) * 360deg);
+        --spinner-depth: calc((sin(var(--spinner-angle)) + 1) / 2);
+        transform-origin: 12px 12px;
+        transform: translate(calc(cos(var(--spinner-angle)) * var(--spinner-rx) * -1px), calc(sin(var(--spinner-angle)) * var(--spinner-ry) * 1px))
+            scale(calc(var(--spinner-far) + (1.12 - var(--spinner-far)) * var(--spinner-depth)));
+        opacity: calc(var(--spinner-far-opacity) + (1 - var(--spinner-far-opacity)) * var(--spinner-depth));
+    }
+    @keyframes spinner-turn {
+        to { --spinner-turn: 360deg; }
+    }
+    @keyframes spinner-precess {
+        to { transform: rotate(360deg); }
     }
     @media (prefers-reduced-motion: reduce) {
-        .spinner-hop {
-            transform: translateX(calc(var(--spinner-step) * var(--spinner-gap)));
-            animation: none;
-        }
+        .spinner-orbit, .spinner-plane { animation: none; }
     }
 
     /* A `SlidingColumn` opening and closing. A drag or a width restored on load lands at once. */

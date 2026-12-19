@@ -41,9 +41,9 @@ describe('a pointer drag onto a drop target', () => {
     }
 
     function Target({ kind = 'cards', accepts = true }: Scene) {
-        const target = useDropTarget<Card>({ kind, accepts: () => accepts, onDrop: (card) => dropped.push(card) });
+        const { ref, over } = useDropTarget<Card>({ kind, accepts: () => accepts, onDrop: (card) => dropped.push(card) });
 
-        return <div ref={target.ref} className="target" data-over={target.over} />;
+        return <div ref={ref} className="target" data-over={over} />;
     }
 
     const mount = async (scene: Scene = {}) => {

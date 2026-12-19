@@ -58,10 +58,10 @@ The repository is a Bun workspace. `packages` holds one folder per package, and 
 ```sh
 bun install
 bun run build             # dependency-ordered JavaScript and declaration builds
-bun run check             # typecheck and oxlint, a warning fails
+bun run check             # bun check and bun lint, a warning fails
 bun run test              # unit tests, the docs and demos included
 bun run test:pack         # tarballs, exports and isolated Node/Bun consumer smoke tests
-bun run format            # oxfmt
+bun fmt                   # bun fmt over the source globs
 bun run --cwd docs build  # the docs site
 ```
 

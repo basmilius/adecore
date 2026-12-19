@@ -1,5 +1,5 @@
-/* `spinner-hop` is the library's; an app adds its own with `syncAnimations`. */
-const names = new Set<string>(['spinner-hop']);
+/* The spinner's are the library's; an app adds its own with `syncAnimations`. */
+const names = new Set<string>(['spinner-turn', 'spinner-precess']);
 
 let started = false;
 
@@ -22,7 +22,7 @@ export function syncAnimations(added: readonly string[]): void {
 }
 
 /* Moves a listed animation that just started onto the document timeline's zero. Its own delay still
-   applies, so the dots of a spinner keep their thirds. */
+   applies. */
 export function alignAnimation({ animationName, target }: AnimationStart): void {
     if (!names.has(animationName) || target === null || !('getAnimations' in target)) {
         return;

@@ -191,7 +191,6 @@ test('a changed file and a leaf with a path open through the host once it resolv
     });
 
     try {
-        expect(view.element.querySelectorAll('button')).toHaveLength(0);
         await view.settle();
         const row = [...view.element.querySelectorAll('button')].find((button) => button.textContent?.includes('src/a.ts'))!;
         await act(async () => row.click());

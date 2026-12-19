@@ -670,7 +670,6 @@ export default {
         account: {
             label: 'Account',
             manage: 'Manage accounts…',
-            resets: 'resets {{time}}',
             forkToSwitch: '{{account}} cannot open this conversation. Fork the chat to continue on {{account}}.'
         }
     },

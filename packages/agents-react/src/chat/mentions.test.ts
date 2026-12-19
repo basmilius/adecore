@@ -23,6 +23,7 @@ import {
     presentMentions,
     presentReferences,
     presentSkills,
+    spellReferenceLinks,
     tokenizeChips,
     withoutRanges
 } from './mentions';
@@ -432,6 +433,11 @@ describe('namedReferenceRanges', () => {
         expect(named('See #Notes', ['notes-b'])).toEqual([['#Notes', 'notes-b']]);
     });
 
+    test('of several the thread pointed at, the last one wins, wherever it stands among the items', () => {
+        expect(named('See #Notes', ['notes-a', 'notes-b'])).toEqual([['#Notes', 'notes-b']]);
+        expect(named('See #Notes', ['notes-b', 'notes-a'])).toEqual([['#Notes', 'notes-a']]);
+    });
+
     test('an ambiguous longer name never falls back to a shorter one', () => {
         const ranges = namedReferenceRanges('#Admin panel', [...items, { id: 'panel-2', name: 'Admin panel' }]);
         expect(ranges).toEqual([]);
@@ -441,6 +447,17 @@ describe('namedReferenceRanges', () => {
         const segments = tokenizeNamedReferences('In #Admin panel, done', items);
         expect(segments.map(chipText).join('')).toBe('In #Admin panel, done');
         expect(segments[1]).toEqual({ kind: 'reference', id: 'panel', name: 'Admin panel' });
+    });
+});
+
+describe('spellReferenceLinks', () => {
+    const items = [{ id: 'notes-a', name: 'Notes today' }];
+
+    test('spells a link to a known id under the name it has now, and leaves every other link', () => {
+        expect(spellReferenceLinks('See [Notes](#notes-a), [old](#gone) and [docs](https://a.dev/#notes-a)', items)).toEqual({
+            text: 'See #Notes today, [old](#gone) and [docs](https://a.dev/#notes-a)',
+            ids: ['notes-a']
+        });
     });
 });
 

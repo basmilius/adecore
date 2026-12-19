@@ -3,7 +3,6 @@ import { Icon, Tooltip } from '@adecore/ui';
 import { formatClock, formatWeekdayClock, isSameDay, formatCountdown, formatPercent } from '@adecore/ui/format';
 import clsx from 'clsx';
 import { ChevronRight } from 'lucide-react';
-import { Fragment } from 'react';
 import { useTranslation } from 'react-i18next';
 import { limitsAccountId } from '../agents/account-limits';
 import { accountColor } from '../agents/accounts';
@@ -19,12 +18,12 @@ import {
     limitAccountKey,
     noteIsWarning,
     paceText,
-    ringWindows,
     showsWindows,
     type LimitAccount,
     type LimitGroup
 } from './limit-groups';
 import { LimitProvenance } from './LimitProvenance';
+import { WindowRings } from './WindowRings';
 
 /* Red where a window is nearly spent, amber where it is worth knowing; room to spare is not news and takes the text color. */
 function toneOf(used: number): string {
@@ -156,12 +155,7 @@ function textToneOf(used: number): string {
     return used >= 0.9 ? 'text-status-error' : used >= 0.7 ? 'text-status-needs-you' : 'text-text';
 }
 
-function strokeToneOf(used: number): string {
-    return used >= 0.9 ? 'stroke-status-error' : used >= 0.7 ? 'stroke-status-needs-you' : 'stroke-text';
-}
-
 const WINDOW_LINE = 'grid grid-cols-[104px_minmax(0,1fr)_34px_50px] items-center gap-x-2';
-const RING_RADII = [8.75, 5.25, 1.75];
 
 /* One window on one line: the label, a thin bar with the elapsed mark, the percent, the time left. Fixed columns, so the bars of every account line up. */
 function WindowLine({ window, now }: { window: UsageWindow; now: number }) {
@@ -206,48 +200,6 @@ function EmptyWindowLine({ label }: { label: string }) {
             <span className="text-right text-text-faint">-</span>
             <span className="text-right text-text-faint">-</span>
         </div>
-    );
-}
-
-/* A ring per window, what a folded account keeps of its bars. The largest is the first window. */
-function WindowRings({ windows, empty }: { windows: readonly UsageWindow[]; empty: boolean }) {
-    const { t } = useTranslation('agent-usage');
-    const rings = ringWindows(windows);
-    const label = rings.map((window) => t('limits.bar', { window: window.label, percent: Math.round(window.used * 100) })).join(', ');
-
-    return (
-        <svg
-            viewBox="0 0 20 20"
-            width="20"
-            height="20"
-            fill="none"
-            strokeWidth="2.5"
-            role={empty ? undefined : 'img'}
-            aria-hidden={empty ? true : undefined}
-            aria-label={empty ? undefined : label}
-            className={clsx('ml-auto shrink-0', empty && 'opacity-50')}
-        >
-            {rings.map((window, index) => {
-                const radius = RING_RADII[index] ?? 0;
-                const circumference = 2 * Math.PI * radius;
-
-                return (
-                    <Fragment key={window.id}>
-                        <circle cx="10" cy="10" r={radius} className="stroke-track" />
-                        {!empty && (
-                            <circle
-                                cx="10"
-                                cy="10"
-                                r={radius}
-                                strokeDasharray={`${Math.min(1, window.used) * circumference} ${circumference}`}
-                                transform="rotate(-90 10 10)"
-                                className={strokeToneOf(window.used)}
-                            />
-                        )}
-                    </Fragment>
-                );
-            })}
-        </svg>
     );
 }
 
@@ -306,7 +258,7 @@ function AccountRow({ group, account, now, folded, onToggle }: AccountRowProps) 
                 </span>
                 <span className="min-w-0 truncate font-medium">{account.name}</span>
                 {account.entry?.plan && <span className="shrink-0 text-text-muted capitalize">{account.entry.plan}</span>}
-                {folded && <WindowRings windows={windows} empty={empty.length > 0} />}
+                {folded && <WindowRings windows={windows} empty={empty.length > 0} className="ml-auto" />}
             </button>
             {!folded && (
                 <div className="flex flex-col gap-0.75 pt-0.5 pr-1.5 pb-2 pl-7">

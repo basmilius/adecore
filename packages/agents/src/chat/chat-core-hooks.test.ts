@@ -292,6 +292,32 @@ describe('the hooks of ChatCore', () => {
         expect(message()).toEqual({ from: 'chat-2', title: 'Lead', text: 'go on' });
     });
 
+    test('a message heard in the turn it landed in joins that turn, one from before it stays above it', async () => {
+        const chats = open();
+        await chats.create({ chatId: 'chat-1', cwd: home });
+        await chats.addNote('chat-1', 'info', 'Lead sent a message: before', { from: 'chat-2', title: 'Lead', text: 'before', state: 'waiting' });
+        await chats.send('chat-1', 'start');
+        await settle();
+        await chats.addNote('chat-1', 'info', 'Lead sent a message: during', { from: 'chat-2', title: 'Lead', text: 'during', state: 'waiting' });
+
+        const session = chats.get('chat-1')!;
+        const turnOf = (text: string): string | null | undefined =>
+            session.thread.list().find((item) => item.kind === 'note' && item.message?.text === text)?.turnId;
+
+        expect(session.info.activeTurnId).not.toBeNull();
+        expect(turnOf('during')).toBeNull();
+
+        session.settleMessages(
+            [
+                { from: 'chat-2', text: 'before' },
+                { from: 'chat-2', text: 'during' }
+            ],
+            'heard'
+        );
+        expect(turnOf('before')).toBeNull();
+        expect(turnOf('during')).toBe(session.info.activeTurnId);
+    });
+
     test('tell every client when a chat between turns starts or ends a command in the background', async () => {
         const chats = open();
         const heard: AgentEvent[] = [];

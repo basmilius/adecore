@@ -1,5 +1,5 @@
 {
-  "updatedAt": "2026-11-19T09:07:17.555Z",
+  "updatedAt": "2026-12-18T17:45:37.360Z",
   "defaultModel": "default",
   "profiles": {
     "agent": { "options": [], "contextWindowTokens": {} }
@@ -8,8 +8,7 @@
     { "slug": "default", "name": "Default", "profile": "agent" },
     { "slug": "gemini-4-carbon", "name": "Gemini 4 Carbon", "badge": "new", "profile": "agent" },
     { "slug": "gemini-4-neon", "name": "Gemini 4 Neon", "badge": "new", "profile": "agent" },
-    { "slug": "gemini-4-argon", "name": "Gemini 4 Argon", "profile": "agent" },
-    { "slug": "gemini-4-hydrogen", "name": "Gemini 4 Hydrogen", "badge": "new", "profile": "agent" },
-    { "slug": "gemini-3.8-flash", "name": "Gemini 3.8 Flash", "profile": "agent" }
+    { "slug": "gemini-helium", "name": "Gemini Helium", "badge": "new", "profile": "agent" },
+    { "slug": "gemini-4-hydrogen", "name": "Gemini 4 Hydrogen", "profile": "agent", "legacy": true }
   ]
 }
