@@ -1,12 +1,13 @@
-import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { createPage } from '@adecore/editor/testing';
 import { renderAsync } from 'pele/lazy';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { ChatHostProvider, type ChatHost } from '../../host/host';
+import { CodeStreamingContext } from './code-streaming';
 import type { Highlighter } from './highlighter';
 import { forgetDiagramLayouts } from './mermaid';
-import { MermaidBlock } from './MermaidBlock';
+import { MermaidBlock, MermaidDiagram } from './MermaidBlock';
 
 const DIAGRAM = 'graph TD\n  A-->B';
 
@@ -16,6 +17,8 @@ await renderAsync(DIAGRAM);
 /* The tokens of the theme where the diagram stands, as the page would compute them. */
 let tokens: Record<string, string>;
 let tokenReads: number;
+/* Whether reading the style of the page throws, as a diagram that crashes while it draws. */
+let styleThrows: boolean;
 let frames: Map<number, FrameRequestCallback>;
 let nextFrame: number;
 
@@ -81,6 +84,7 @@ let ownContext: unknown;
 
 beforeEach(() => {
     tokenReads = 0;
+    styleThrows = false;
 
     tokens = {
         '--chat-code-bg': '#f0f0f0',
@@ -102,15 +106,21 @@ beforeEach(() => {
     const values: Record<string, unknown> = {
         window: page.window,
         IS_REACT_ACT_ENVIRONMENT: true,
-        getComputedStyle: (element: Element) => ({
-            getPropertyValue: (token: string) => {
-                tokenReads++;
+        getComputedStyle: (element: Element) => {
+            if (styleThrows) {
+                throw new Error('no style');
+            }
 
-                return tokens[token] ?? '';
-            },
-            fontFamily: 'sans-serif',
-            fontSize: `${textSizeOf(element)}px`
-        }),
+            return {
+                getPropertyValue: (token: string) => {
+                    tokenReads++;
+
+                    return tokens[token] ?? '';
+                },
+                fontFamily: 'sans-serif',
+                fontSize: `${textSizeOf(element)}px`
+            };
+        },
         requestAnimationFrame: (callback: FrameRequestCallback) => {
             frames.set(nextFrame, callback);
 
@@ -349,4 +359,227 @@ test('a diagram that is drawn again by what stands around it does no work of its
 
     // Writing the image again is the costly part of a render, so none is the bound a reply that streams on under a diagram needs.
     expect(encoded).toBe(0);
+});
+
+/* What a page that waits on the diagram reads, and whether the frame says it is busy. */
+function diagramState(): { state: string | null; busy: boolean } {
+    const frame = page.host.querySelector('[data-diagram-state]');
+
+    return { state: frame?.getAttribute('data-diagram-state') ?? null, busy: page.host.querySelector('[aria-busy="true"]') !== null };
+}
+
+function block(source: string) {
+    return (
+        <ChatHostProvider host={host}>
+            <MermaidBlock code={source} />
+        </ChatHostProvider>
+    );
+}
+
+/* Tells every image on the page that it loaded, or that it could not, as a browser does after it decoded it. */
+async function finishImages(outcome: 'load' | 'error' = 'load'): Promise<void> {
+    await act(async () => {
+        for (const image of page.host.querySelectorAll('img')) {
+            image.dispatchEvent(new page.window.Event(outcome));
+        }
+    });
+}
+
+test('a diagram is pending until it is laid out and its image loaded, then ready', async () => {
+    // Not awaited: the layout is still on its way.
+    act(() => root.render(block(DIAGRAM)));
+    expect(diagramState()).toEqual({ state: 'pending', busy: true });
+    await settle();
+    expect(drawnImage()).not.toBeNull();
+    expect(diagramState()).toEqual({ state: 'pending', busy: true });
+    await finishImages();
+    expect(diagramState()).toEqual({ state: 'ready', busy: false });
+});
+
+test('a diagram laid out before is on screen at the first paint, and ready once its image loaded', async () => {
+    await drawDiagram();
+    await act(async () => root.render(null));
+    act(() => root.render(block(DIAGRAM)));
+    expect(drawnImage()).not.toBeNull();
+    expect(diagramState()).toEqual({ state: 'pending', busy: true });
+    await finishImages();
+    expect(diagramState()).toEqual({ state: 'ready', busy: false });
+});
+
+test('a diagram whose source changed is pending while the older drawing stays, then ready with the new one', async () => {
+    await drawDiagram();
+    await finishImages();
+    const before = drawnImage();
+    act(() => root.render(block('graph TD\n  C-->D')));
+    expect(drawnImage()).toBe(before);
+    expect(diagramState()).toEqual({ state: 'pending', busy: true });
+    await settle();
+    expect(drawnImage()).not.toBe(before);
+    expect(diagramState()).toEqual({ state: 'pending', busy: true });
+    await finishImages();
+    expect(diagramState()).toEqual({ state: 'ready', busy: false });
+});
+
+test('a diagram in new colors is pending until the image in those colors loaded', async () => {
+    await drawDiagram();
+    await finishImages();
+    tokens['--accent'] = '#ff6633';
+    page.document.documentElement.style.setProperty('--palette-revision', '7');
+    await nextPaint();
+    expect(drawnImage()).toContain('--pele-accent:#ff6633;');
+    expect(diagramState()).toEqual({ state: 'pending', busy: true });
+    await finishImages();
+    expect(diagramState()).toEqual({ state: 'ready', busy: false });
+});
+
+test('a diagram whose image cannot load fails as its source with the note, and is drawn again in new colors', async () => {
+    await drawDiagram();
+    await finishImages('error');
+    expect(diagramState()).toEqual({ state: 'failed', busy: false });
+    expect(page.host.querySelector('img')).toBeNull();
+    expect(page.host.querySelector('button[aria-label="Show diagram"]')).toBeNull();
+    expect(page.host.textContent).toContain('Could not show diagram. Showing its source.');
+
+    tokens['--accent'] = '#ff6633';
+    page.document.documentElement.style.setProperty('--palette-revision', '8');
+    await nextPaint();
+    expect(drawnImage()).toContain('--pele-accent:#ff6633;');
+    expect(diagramState()).toEqual({ state: 'pending', busy: true });
+    await finishImages();
+    expect(diagramState()).toEqual({ state: 'ready', busy: false });
+});
+
+test('a diagram is pending again when the font where it stands changes, until it is laid out in that font', async () => {
+    await drawDiagram();
+    page.document.documentElement.setAttribute('data-text-size', '20');
+    page.document.documentElement.style.setProperty('--palette-revision', '6');
+
+    // The observer hears the root, then only the frame that reads the new font runs, not the layout it starts.
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(frames.size).toBe(1);
+
+    act(() => {
+        const due = [...frames.values()];
+        frames.clear();
+
+        for (const callback of due) {
+            callback(0);
+        }
+    });
+
+    expect(diagramState().state).toBe('pending');
+    await settle();
+    expect(drawnImage()).toContain('font:20px sans-serif');
+    await finishImages();
+    expect(diagramState()).toEqual({ state: 'ready', busy: false });
+});
+
+test('a text Pele cannot draw fails, and the frame is not busy', async () => {
+    await drawDiagram('graph TD\n  A-->');
+    expect(diagramState()).toEqual({ state: 'failed', busy: false });
+});
+
+test('a diagram that failed is pending and busy again once its source changes, without the old note, until the new one is drawn', async () => {
+    await drawDiagram('graph TD\n  A-->');
+    act(() => root.render(block(DIAGRAM)));
+    expect(diagramState()).toEqual({ state: 'pending', busy: true });
+    expect(page.host.textContent).not.toContain('Could not show diagram.');
+    // The source stays in place of an empty frame until the new attempt is done.
+    expect(page.host.querySelector('img')).toBeNull();
+    expect(page.host.querySelector('[data-axis="x"]')).toBeNull();
+    expect(page.host.textContent).toContain('A-->B');
+    await settle();
+    await finishImages();
+    expect(diagramState()).toEqual({ state: 'ready', busy: false });
+});
+
+test('a diagram that crashed and gets a new source is pending and busy without the message, then ready', async () => {
+    const quiet = spyOn(console, 'error').mockImplementation(() => {});
+    styleThrows = true;
+
+    const diagram = (source: string) => (
+        <ChatHostProvider host={host}>
+            <MermaidDiagram code={source} />
+        </ChatHostProvider>
+    );
+
+    try {
+        await act(async () => root.render(diagram(DIAGRAM)));
+        await settle();
+        expect(diagramState()).toEqual({ state: 'failed', busy: false });
+    } finally {
+        styleThrows = false;
+        quiet.mockRestore();
+    }
+
+    act(() => root.render(diagram('graph TD\n  C-->D')));
+    expect(page.host.querySelectorAll('[data-diagram-state]')).toHaveLength(1);
+    expect(diagramState()).toEqual({ state: 'pending', busy: true });
+    expect(page.host.querySelector('[role="alert"]')).toBeNull();
+    await settle();
+    await finishImages();
+    expect(diagramState()).toEqual({ state: 'ready', busy: false });
+});
+
+test('a diagram shown as its source is busy while it is pending and not once it is laid out, and pending again as a diagram until its image loaded', async () => {
+    act(() => root.render(block(DIAGRAM)));
+    const toggle = page.host.querySelector<HTMLButtonElement>('button[aria-label="Show source"]');
+    expect(toggle).not.toBeNull();
+    act(() => toggle!.click());
+    expect(page.host.querySelector('img')).toBeNull();
+    expect(diagramState()).toEqual({ state: 'pending', busy: true });
+    await settle();
+    expect(diagramState()).toEqual({ state: 'ready', busy: false });
+
+    act(() => page.host.querySelector<HTMLButtonElement>('button[aria-label="Show diagram"]')!.click());
+    expect(drawnImage()).not.toBeNull();
+    expect(diagramState()).toEqual({ state: 'pending', busy: true });
+    await finishImages();
+    expect(diagramState()).toEqual({ state: 'ready', busy: false });
+});
+
+test('a diagram that throws while it draws fails, and so does the message in its place', async () => {
+    const quiet = spyOn(console, 'error').mockImplementation(() => {});
+    styleThrows = true;
+
+    try {
+        await act(async () =>
+            root.render(
+                <ChatHostProvider host={host}>
+                    <MermaidDiagram code={DIAGRAM} />
+                </ChatHostProvider>
+            )
+        );
+
+        await settle();
+        expect(page.host.querySelector('[role="alert"]')).not.toBeNull();
+        expect(diagramState()).toEqual({ state: 'failed', busy: false });
+    } finally {
+        quiet.mockRestore();
+    }
+});
+
+test('a fence that is still being written is pending', async () => {
+    await act(async () =>
+        root.render(
+            <ChatHostProvider host={host}>
+                <CodeStreamingContext value>
+                    <MermaidBlock code={DIAGRAM} />
+                </CodeStreamingContext>
+            </ChatHostProvider>
+        )
+    );
+
+    await settle();
+    expect(diagramState()).toEqual({ state: 'pending', busy: true });
+});
+
+test('a diagram that leaves before its layout is done writes nothing, and its layout is ready for the next one', async () => {
+    act(() => root.render(block(DIAGRAM)));
+    await act(async () => root.render(null));
+    await settle();
+    expect(page.host.innerHTML).toBe('');
+    act(() => root.render(block(DIAGRAM)));
+    expect(drawnImage()).not.toBeNull();
 });

@@ -353,6 +353,10 @@
         /* The longhand, because the `text-wrap` shorthand also resets the wrap mode and would undo `whitespace-nowrap`. */
         text-wrap-style: pretty;
     }
+    /* `color` inherits as the value it resolved to, so text in a scope would keep the window's color without this. */
+    [data-theme] {
+        color: var(--text);
+    }
     ::selection {
         background: var(--selection);
         color: var(--accent-text);
