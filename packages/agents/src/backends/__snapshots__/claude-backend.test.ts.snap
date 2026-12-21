@@ -4,7 +4,7 @@ exports[`what a chat tells the session a plain turn 1`] = `
 [
   {
     "agentSessionId": "fake-session",
-    "model": "claude-sonnet-5-5",
+    "model": "claude-sonnet-5-6",
     "skills": [],
     "slashCommands": [
       "compact",
@@ -78,7 +78,7 @@ exports[`what a chat tells the session an approval allowed 1`] = `
 [
   {
     "agentSessionId": "fake-session",
-    "model": "claude-sonnet-5-5",
+    "model": "claude-sonnet-5-6",
     "skills": [],
     "slashCommands": [
       "compact",
@@ -200,7 +200,7 @@ exports[`what a chat tells the session an approval allowed always 1`] = `
 [
   {
     "agentSessionId": "fake-session",
-    "model": "claude-sonnet-5-5",
+    "model": "claude-sonnet-5-6",
     "skills": [],
     "slashCommands": [
       "compact",
@@ -322,7 +322,7 @@ exports[`what a chat tells the session an approval denied with a reason 1`] = `
 [
   {
     "agentSessionId": "fake-session",
-    "model": "claude-sonnet-5-5",
+    "model": "claude-sonnet-5-6",
     "skills": [],
     "slashCommands": [
       "compact",
@@ -447,7 +447,7 @@ exports[`what a chat tells the session a question answered 1`] = `
 [
   {
     "agentSessionId": "fake-session",
-    "model": "claude-sonnet-5-5",
+    "model": "claude-sonnet-5-6",
     "skills": [],
     "slashCommands": [
       "compact",
@@ -543,7 +543,7 @@ exports[`what a chat tells the session a stop, then a background request decline
 [
   {
     "agentSessionId": "fake-session",
-    "model": "claude-sonnet-5-5",
+    "model": "claude-sonnet-5-6",
     "skills": [],
     "slashCommands": [
       "compact",
@@ -586,7 +586,7 @@ exports[`what a chat tells the session a stop, then a background request decline
     "type": "tool.done",
   },
   {
-    "model": "claude-sonnet-5-5",
+    "model": "claude-sonnet-5-6",
     "ref": "toolu_bgask",
     "type": "task.model",
   },
@@ -689,7 +689,7 @@ exports[`what a chat tells the session a stop, then a background request decline
   },
   {
     "agentSessionId": "fake-session",
-    "model": "claude-sonnet-5-5",
+    "model": "claude-sonnet-5-6",
     "skills": [],
     "slashCommands": [],
     "type": "session",
@@ -756,7 +756,7 @@ exports[`what a chat tells the session one subagent stopped beside another 1`] =
 [
   {
     "agentSessionId": "fake-session",
-    "model": "claude-sonnet-5-5",
+    "model": "claude-sonnet-5-6",
     "skills": [],
     "slashCommands": [
       "compact",
@@ -901,7 +901,7 @@ exports[`what a chat tells the session a compact 1`] = `
 [
   {
     "agentSessionId": "fake-session",
-    "model": "claude-sonnet-5-5",
+    "model": "claude-sonnet-5-6",
     "skills": [],
     "slashCommands": [
       "compact",
@@ -975,7 +975,7 @@ exports[`what a chat tells the session a crash 1`] = `
 [
   {
     "agentSessionId": "fake-session",
-    "model": "claude-sonnet-5-5",
+    "model": "claude-sonnet-5-6",
     "skills": [],
     "slashCommands": [
       "compact",
@@ -998,7 +998,7 @@ exports[`what a chat tells the session a crash that says why on stderr 1`] = `
 [
   {
     "agentSessionId": "fake-session",
-    "model": "claude-sonnet-5-5",
+    "model": "claude-sonnet-5-6",
     "skills": [],
     "slashCommands": [
       "compact",
@@ -1033,7 +1033,7 @@ exports[`what a chat tells the session the prompt "delegate: research" 1`] = `
 [
   {
     "agentSessionId": "fake-session",
-    "model": "claude-sonnet-5-5",
+    "model": "claude-sonnet-5-6",
     "skills": [],
     "slashCommands": [
       "compact",
@@ -1071,7 +1071,7 @@ exports[`what a chat tells the session the prompt "delegate: research" 1`] = `
     "type": "task.started",
   },
   {
-    "model": "claude-sonnet-5-5",
+    "model": "claude-sonnet-5-6",
     "ref": "toolu_delegate",
     "type": "task.model",
   },
@@ -1207,7 +1207,7 @@ exports[`what a chat tells the session the prompt "delegate late: research" 1`] 
 [
   {
     "agentSessionId": "fake-session",
-    "model": "claude-sonnet-5-5",
+    "model": "claude-sonnet-5-6",
     "skills": [],
     "slashCommands": [
       "compact",
@@ -1235,7 +1235,7 @@ exports[`what a chat tells the session the prompt "delegate late: research" 1`] 
     "type": "usage",
   },
   {
-    "model": "claude-sonnet-5-5",
+    "model": "claude-sonnet-5-6",
     "ref": "toolu_delegate",
     "type": "task.model",
   },
@@ -1381,7 +1381,7 @@ exports[`what a chat tells the session the prompt "nested: done" 1`] = `
 [
   {
     "agentSessionId": "fake-session",
-    "model": "claude-sonnet-5-5",
+    "model": "claude-sonnet-5-6",
     "skills": [],
     "slashCommands": [
       "compact",
@@ -1481,7 +1481,7 @@ exports[`what a chat tells the session the prompt "nested: done" 1`] = `
     "type": "turn.done",
   },
   {
-    "model": "claude-sonnet-5-5",
+    "model": "claude-sonnet-5-6",
     "ref": "toolu_middle",
     "type": "task.model",
   },
@@ -1548,7 +1548,7 @@ duration_ms: 250</usage>"
   },
   {
     "agentSessionId": "fake-session",
-    "model": "claude-sonnet-5-5",
+    "model": "claude-sonnet-5-6",
     "skills": [],
     "slashCommands": [],
     "type": "session",
@@ -1615,7 +1615,7 @@ exports[`what a chat tells the session the prompt "background: done" 1`] = `
 [
   {
     "agentSessionId": "fake-session",
-    "model": "claude-sonnet-5-5",
+    "model": "claude-sonnet-5-6",
     "skills": [],
     "slashCommands": [
       "compact",
@@ -1713,7 +1713,7 @@ exports[`what a chat tells the session the prompt "background: done" 1`] = `
     "type": "turn.done",
   },
   {
-    "model": "claude-sonnet-5-5",
+    "model": "claude-sonnet-5-6",
     "ref": "toolu_agent",
     "type": "task.model",
   },
@@ -1773,7 +1773,7 @@ exports[`what a chat tells the session the prompt "background command: sleep 30"
 [
   {
     "agentSessionId": "fake-session",
-    "model": "claude-sonnet-5-5",
+    "model": "claude-sonnet-5-6",
     "skills": [],
     "slashCommands": [
       "compact",
@@ -1871,7 +1871,7 @@ exports[`what a chat tells the session the prompt "background command: sleep 30"
     "type": "turn.done",
   },
   {
-    "model": "claude-sonnet-5-5",
+    "model": "claude-sonnet-5-6",
     "ref": "toolu_cmd_agent",
     "type": "task.model",
   },
@@ -1925,7 +1925,7 @@ exports[`what a chat tells the session the prompt "background command: sleep 30"
   },
   {
     "agentSessionId": "fake-session",
-    "model": "claude-sonnet-5-5",
+    "model": "claude-sonnet-5-6",
     "skills": [],
     "slashCommands": [],
     "type": "session",
@@ -1992,7 +1992,7 @@ exports[`what a chat tells the session the prompt "workflow:" 1`] = `
 [
   {
     "agentSessionId": "fake-session",
-    "model": "claude-sonnet-5-5",
+    "model": "claude-sonnet-5-6",
     "skills": [],
     "slashCommands": [
       "compact",
@@ -2264,7 +2264,7 @@ Run ID: wf_fake"
   },
   {
     "agentSessionId": "fake-session",
-    "model": "claude-sonnet-5-5",
+    "model": "claude-sonnet-5-6",
     "skills": [],
     "slashCommands": [],
     "type": "session",
@@ -2331,7 +2331,7 @@ exports[`what a chat tells the session the prompt "run: ls" 1`] = `
 [
   {
     "agentSessionId": "fake-session",
-    "model": "claude-sonnet-5-5",
+    "model": "claude-sonnet-5-6",
     "skills": [],
     "slashCommands": [
       "compact",
