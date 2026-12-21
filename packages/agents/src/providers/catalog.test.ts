@@ -14,7 +14,7 @@ const catalog = new ModelCatalog();
 describe('ModelCatalog', () => {
     test('lists models with their options and one default', () => {
         const models = catalog.list();
-        expect(models.filter((model) => model.isDefault).map((model) => model.slug)).toEqual(['claude-sonnet-5-5']);
+        expect(models.filter((model) => model.isDefault).map((model) => model.slug)).toEqual(['claude-sonnet-5-6']);
         expect(models.find((model) => model.slug === 'claude-fable-5-1')?.options.map((option) => option.id)).toEqual(['effort', 'contextWindow']);
         expect(models.find((model) => model.slug === 'claude-haiku-4-5')?.options[0]).toMatchObject({ type: 'boolean', defaultValue: true });
         expect(models.find((model) => model.slug === 'claude-haiku-5-5')?.options.map((option) => option.id)).toEqual(['effort', 'contextWindow']);
@@ -87,11 +87,11 @@ describe('ModelCatalog', () => {
 
     test('normalize resolves aliases, fills defaults and drops unknown options', () => {
         expect(catalog.normalize({ model: 'opus', options: { effort: 'max', bogus: 'x' } })).toEqual({
-            model: 'claude-opus-5-5',
+            model: 'claude-opus-5-6',
             options: { effort: 'max', contextWindow: '1m', fastMode: false }
         });
-        expect(catalog.normalize({ model: 'nope' }).model).toBe('claude-sonnet-5-5');
-        expect(catalog.normalize(undefined)).toEqual({ model: 'claude-sonnet-5-5', options: { effort: 'high', contextWindow: '200k' } });
+        expect(catalog.normalize({ model: 'nope' }).model).toBe('claude-sonnet-5-6');
+        expect(catalog.normalize(undefined)).toEqual({ model: 'claude-sonnet-5-6', options: { effort: 'high', contextWindow: '200k' } });
         expect(catalog.normalize({ model: 'sonnet', options: { effort: 'wrong' } }).options.effort).toBe('high');
     });
 
