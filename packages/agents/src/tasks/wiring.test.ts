@@ -173,7 +173,16 @@ describe('a message that waits for the child when its turn ends', () => {
         const task = await openWithMessage('lead');
 
         wiring.onParked(
-            { kind: 'deliver-message', payload: { from: 'lead' }, id: 'message', projectId: 'project', target: 'child', createdAt: 0, attempts: 1, notBefore: 0 },
+            {
+                kind: 'deliver-message',
+                payload: { from: 'lead' },
+                id: 'message',
+                projectId: 'project',
+                target: 'child',
+                createdAt: 0,
+                attempts: 1,
+                notBefore: 0
+            },
             new Error('no CLI')
         );
         await until(() => tasks.get(task.id)?.wake === 'sent');
