@@ -34,6 +34,8 @@ export interface TaskCoordinatorDeps {
      * next turn toward it; null once the goal is met, paused or cleared, or when there never was one.
      */
     activeGoal?(chatId: string): { objective: string; running: boolean } | null;
+    /* Whether a message of the parent still waits for the child and may open a turn there, which would change the result. */
+    messageOwed?(task: Task): boolean;
     /* The commands and monitors a chat's CLI runs in the background right now. */
     commandsOf(chatId: string): readonly ChatBackgroundTask[];
     /* The `background-limit` outbox entry of a task, which settles it once its commands ran too long. */
@@ -115,8 +117,8 @@ export function resultOfTurn(turn: ChatTurnItem, items: readonly ChatItem[], at:
  * Settles tasks from what children do and does nothing else: it writes the task store and owes wakes
  * in the outbox, never starts a turn, since it runs inside the broadcast of the child it heard. A chat
  * child settles when a turn ends with no task of its own open or waiting to wake it, no active goal, no
- * background work running and no report on such work owed, or once its commands or that report outlast
- * their limit. An agent that is not a chat settles only on `done`, or fails when it ends without one.
+ * message of its parent waiting, no background work running and no report on such work owed, or once its
+ * commands or that report outlast their limit. An agent that is not a chat settles only on `done`, or fails when it ends without one.
  */
 export class TaskCoordinator {
     private readonly deps: TaskCoordinatorDeps;
@@ -193,6 +195,20 @@ export class TaskCoordinator {
         } else if (chatEvent.type === 'info' && chatEvent.info.activeTurnId === null) {
             // A child that waited on tasks of its own may be done now that its last wake turn went.
             this.recheck(chatId);
+        }
+    }
+
+    /* Messages left this child's queue without a turn to show for it, so a task they held may settle now. */
+    messagesSettled(childId: string): void {
+        if (!this.stopped) {
+            this.recheck(childId);
+        }
+    }
+
+    /* The turn the child's messages were to open never comes, so its task settles without them. */
+    messagesFailed(childId: string): void {
+        if (!this.stopped) {
+            this.recheck(childId, false);
         }
     }
 
@@ -306,7 +322,7 @@ export class TaskCoordinator {
         return own === -1 ? task.requiresTaskTurn !== true && turn.createdAt >= task.createdAt : own < items.findIndex((item) => item.id === turn.id);
     }
 
-    private turnEnded(chatId: string, turn: ChatTurnItem): void {
+    private turnEnded(chatId: string, turn: ChatTurnItem, heedMessages = true): void {
         const task = this.localTask(chatId);
         const items = this.deps.chatItems(chatId);
 
@@ -333,6 +349,11 @@ export class TaskCoordinator {
             const { result } = resultOfTurn(turn, items, this.deps.now());
             this.settle(task, 'failed', { ...result, text: `${result.text}\n\n${goalLostNote(goal.objective)}`, source: 'exit' });
 
+            return;
+        }
+
+        // The turn that message opens has the answer. One that was stopped or failed opens none.
+        if (heedMessages && turn.state === 'done' && this.deps.messageOwed?.(task) === true) {
             return;
         }
 
@@ -488,7 +509,7 @@ export class TaskCoordinator {
         this.track(this.deps.tasks.pause(task.id, paused), `Pausing task ${task.id} failed`);
     }
 
-    private recheck(chatId: string): void {
+    private recheck(chatId: string, heedMessages = true): void {
         const task = this.localTask(chatId);
         const items = this.deps.chatItems(chatId);
 
@@ -499,7 +520,7 @@ export class TaskCoordinator {
         const last = items.findLast((item): item is ChatTurnItem => item.kind === 'turn');
 
         if (last && last.state !== 'running' && last.createdAt >= task.createdAt) {
-            this.turnEnded(chatId, last);
+            this.turnEnded(chatId, last, heedMessages);
         }
     }
 

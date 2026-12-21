@@ -3,6 +3,8 @@ import type { ChatCore } from '../chat/chat-core.ts';
 import { chatOpener, loadChat } from '../chat/wake-chat.ts';
 import { errorText } from '../error-text.ts';
 import { chatNoticeTargets } from '../messages/deliver-notice.ts';
+import { messagesMayWake } from '../messages/message-turns.ts';
+import type { NoticeStore } from '../messages/notice-store.ts';
 import type { OutboxHandlers } from '../outbox/outbox-worker.ts';
 import { backgroundLimitHandler, backgroundLimits } from './background-limit.ts';
 import { giveTaskHandler } from './give-task.ts';
@@ -50,6 +52,11 @@ export interface TaskWiringDeps {
     outbox: TaskOutbox;
     /* Whether a project still places the node; a child that went is canceled by `prune`, never failed. */
     placed(nodeId: string): boolean;
+    /*
+     * The messages that wait for a chat. With it, a task stays open while one of its parent waits for the
+     * child; the host then reports every message that leaves a queue to `coordinator.messagesSettled`.
+     */
+    messages?: Pick<NoticeStore, 'waiting'>;
     /* What a person calls a node, for the notes a task leaves. */
     titleFor(nodeId: string): string | null;
     /* Raises attention on a node whose task failed, for the person who has to look at why. */
@@ -69,7 +76,10 @@ export interface TaskWiring {
     verbs: TaskVerbs;
     requests: ChatRequests;
     handlers: OutboxHandlers<TaskWork>;
-    /* For the worker's `onParked`: a task whose turn never opened is one nobody is working on, and fails. */
+    /*
+     * For the worker's `onParked`: a task whose turn never opened is one nobody is working on, and fails;
+     * one that only waited for a message settles without it.
+     */
     onParked(entry: AnyOutboxEntry, error: unknown): void;
     /* For a project that no longer places these ids: cancel what went, then look at the parents again. */
     prune(projectId: string, ids: ReadonlySet<string>): Promise<void>;
@@ -111,6 +121,9 @@ export function wireTasks(deps: TaskWiringDeps): TaskWiring {
             return chat.reportsOnBackgroundWork ? 'reports' : 'silent';
         },
         reportOwed: (chatId) => chats.get(chatId)?.owesBackgroundReport === true,
+        messageOwed: (task) =>
+            deps.messages?.waiting(task.childId).some((notice) => notice.from === task.parentId) === true &&
+            messagesMayWake(chats.get(task.childId)?.thread.list() ?? [], now()),
         commandsOf: (chatId) => chats.get(chatId)?.info.background ?? [],
         activeGoal: (chatId) => {
             const chat = chats.get(chatId);
@@ -260,6 +273,10 @@ export function wireTasks(deps: TaskWiringDeps): TaskWiring {
         onParked: (entry, error) => {
             if (isGiveTask(entry)) {
                 coordinator.giveFailed(entry.target, error);
+            }
+
+            if (entry.kind === 'deliver-message') {
+                coordinator.messagesFailed(entry.target);
             }
         },
         prune: async (projectId, ids) => {

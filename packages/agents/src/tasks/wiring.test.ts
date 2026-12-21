@@ -6,6 +6,7 @@ import type { ChatTurnItem, Task } from '@adecore/agent-contracts';
 import { z } from 'zod';
 import { BACKGROUND_COMMAND_LIMIT_MS } from '../chat/background-work.ts';
 import { AgentHost } from '../host/agent-host.ts';
+import { NoticeStore } from '../messages/notice-store.ts';
 import { OutboxWorker } from '../outbox/outbox-worker.ts';
 import { OutboxStore } from '../outbox/outbox.ts';
 import { fakeClaude } from '../testing/fake-claude.ts';
@@ -21,6 +22,7 @@ const WorkSchema = z.discriminatedUnion('kind', [BackgroundLimitWorkSchema, Wake
 let dataDir: string;
 let host: AgentHost;
 let tasks: TaskStore;
+let notices: NoticeStore;
 let worker: OutboxWorker<TaskWork>;
 let wiring: TaskWiring;
 let changed: Task[];
@@ -55,9 +57,10 @@ beforeEach(async () => {
     host = await AgentHost.open({ dataDir, env: { HOME: dataDir, PATH: process.env.PATH }, background: false, command: ['claude'], spawn: claude.spawn });
     tasks = new TaskStore(dataDir);
     await tasks.load();
+    clock = new ManualClock();
+    notices = new NoticeStore(dataDir, () => clock.now());
     const outbox = new OutboxStore<TaskWork>({ dataDir, work: WorkSchema });
     await outbox.load();
-    clock = new ManualClock();
     changed = [];
     watchers = [];
     unreadable = new Set();
@@ -79,6 +82,7 @@ beforeEach(async () => {
             wake: (target) => worker.wake(target)
         },
         placed: () => true,
+        messages: notices,
         titleFor: (nodeId) => (nodeId === 'lead' ? 'Lead' : null),
         alert: () => undefined,
         changed: (task) => changed.push(task),
@@ -131,6 +135,58 @@ test('a chat child settles its task on the end of its turn, and the parent is wo
     ]);
     expect(await wiring.verbs.chatState('child')).toBe('idle');
     expect(wiring.verbs.involving('lead').map((listed) => listed.id)).toEqual([task.id]);
+});
+
+describe('a message that waits for the child when its turn ends', () => {
+    const openWithMessage = async (from: string): Promise<Task> => {
+        const task = await wiring.verbs.open({ projectId: 'project', parentId: 'lead', childId: 'child', title: 'Lexer', prompt: 'fix the lexer' });
+        await notices.put({ projectId: 'project', targetId: 'child', from, fromTitle: '', text: 'the parser too' });
+        await host.chats.send('child', 'fix the lexer');
+        await until(() => turnsOf('child').some((turn) => turn.state === 'done'));
+        await wiring.coordinator.settled();
+
+        return task;
+    };
+
+    test('from its parent keeps the task open, which settles on the answer of the turn that heard it', async () => {
+        const task = await openWithMessage('lead');
+        expect(tasks.get(task.id)?.status).toBe('open');
+
+        notices.take('child');
+        await host.chats.send('child', 'the parser too');
+        await until(() => tasks.get(task.id)?.wake === 'sent');
+        await worker.settled();
+        expect(tasks.get(task.id)).toMatchObject({ status: 'done', result: { text: 'echo: the parser too' } });
+    });
+
+    test('from its parent settles the task on the last answer once it left the queue without a turn', async () => {
+        const task = await openWithMessage('lead');
+
+        notices.take('child');
+        wiring.coordinator.messagesSettled('child');
+        await until(() => tasks.get(task.id)?.wake === 'sent');
+        await worker.settled();
+        expect(tasks.get(task.id)).toMatchObject({ status: 'done', result: { text: 'echo: fix the lexer' } });
+    });
+
+    test('from its parent settles the task on the last answer once the host gave up on its turn', async () => {
+        const task = await openWithMessage('lead');
+
+        wiring.onParked(
+            { kind: 'deliver-message', payload: { from: 'lead' }, id: 'message', projectId: 'project', target: 'child', createdAt: 0, attempts: 1, notBefore: 0 },
+            new Error('no CLI')
+        );
+        await until(() => tasks.get(task.id)?.wake === 'sent');
+        await worker.settled();
+        expect(tasks.get(task.id)).toMatchObject({ status: 'done', result: { text: 'echo: fix the lexer' } });
+    });
+
+    test('from another agent does not keep the parent waiting', async () => {
+        const task = await openWithMessage('someone');
+        await until(() => tasks.get(task.id)?.wake === 'sent');
+        await worker.settled();
+        expect(tasks.get(task.id)).toMatchObject({ status: 'done', result: { text: 'echo: fix the lexer' } });
+    });
 });
 
 describe('a background command of the child', () => {
