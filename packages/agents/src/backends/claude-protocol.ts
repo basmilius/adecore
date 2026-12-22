@@ -1007,9 +1007,22 @@ export class ClaudeProtocol {
 
                 return;
             }
+
+            if (event.content_block.type === 'tool_use') {
+                events.push({ type: 'thinking.ended' });
+
+                return;
+            }
         }
 
         if (event.type === 'content_block_delta' && isRecord(event.delta)) {
+            // Read here and not from the CLI's `thinking_tokens` frames, which do not say when a subagent is the one thinking.
+            const estimated = event.delta.type === 'thinking_delta' ? num(event.delta.estimated_tokens) : 0;
+
+            if (estimated > 0) {
+                events.push({ type: 'thinking.progress', tokens: estimated });
+            }
+
             const ref = this.streamBlocks.get(index);
             const text = str(event.delta.text) ?? str(event.delta.thinking);
 

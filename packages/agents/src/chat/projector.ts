@@ -26,6 +26,7 @@ export function isMainAgentOutput(event: BackendEvent): boolean {
         case 'text.delta':
         case 'thinking.delta':
         case 'thinking.done':
+        case 'thinking.progress':
             return true;
         case 'tool.started':
             return event.parentRef === null;
@@ -128,6 +129,9 @@ export interface BackgroundTaskSource {
     outputInRow: boolean;
 }
 
+// How often the thread says how far the thinking got, since a CLI may move its estimate many times a second.
+const THINKING_COUNT_MS = 1_000;
+
 interface ProjectorOptions {
     // How the CLI is named in the notes a stopped process leaves behind.
     providerName: string;
@@ -160,6 +164,8 @@ export class ThreadProjector {
     private readonly wokenRows = new Map<string, string>();
     // The stretch of thinking still open: its item, and which refs already streamed into it.
     private thinking: { id: string; refs: Set<string>; last: string | null } | null = null;
+    // The same stretch from its first block, which may hold no text: when it began, and the estimate of its tokens with when the thread last said it.
+    private stretch: { startedAt: number; tokens: number; saidAt: number | null } | null = null;
 
     constructor(thread: ChatThread, options: ProjectorOptions) {
         this.thread = thread;
@@ -177,6 +183,7 @@ export class ThreadProjector {
         this.backgroundTasks.clear();
         this.unplacedCalls.clear();
         this.thinking = null;
+        this.stretch = null;
     }
 
     project(generation: number, event: BackendEvent): ChatEvent[] {
@@ -233,6 +240,14 @@ export class ThreadProjector {
             }
             case 'thinking.done':
                 this.appendThinking(generation, event.ref, event.text, true, events);
+
+                break;
+            case 'thinking.progress':
+                this.countThinking(event.tokens, events);
+
+                break;
+            case 'thinking.ended':
+                this.closeThinking(events);
 
                 break;
             case 'text.delta':
@@ -603,6 +618,7 @@ export class ThreadProjector {
      */
     private settleOpenItems(events: ChatEvent[], processGone = false, dropRequests = processGone): void {
         this.thinking = null;
+        this.stretch = null;
 
         for (const item of this.thread.list()) {
             if (item.kind === 'assistant' && item.streaming) {
@@ -666,6 +682,8 @@ export class ThreadProjector {
             return;
         }
 
+        const { startedAt } = this.openStretch();
+
         if (!open && text.trim() === '') {
             return;
         }
@@ -675,7 +693,7 @@ export class ThreadProjector {
             this.thinking = { id, refs: new Set([key]), last: key };
 
             events.push(
-                this.thread.upsert({ id, kind: 'thinking', createdAt: this.now(), turnId: this.thread.info.activeTurnId, text, streaming: true, endedAt: null })
+                this.thread.upsert({ id, kind: 'thinking', createdAt: startedAt, turnId: this.thread.info.activeTurnId, text, streaming: true, endedAt: null })
             );
 
             return;
@@ -691,10 +709,35 @@ export class ThreadProjector {
         }
     }
 
+    private openStretch(): { startedAt: number; tokens: number; saidAt: number | null } {
+        this.stretch ??= { startedAt: this.now(), tokens: 0, saidAt: null };
+
+        return this.stretch;
+    }
+
+    private countThinking(tokens: number, events: ChatEvent[]): void {
+        const stretch = this.openStretch();
+        const now = this.now();
+        stretch.tokens += tokens;
+
+        if (stretch.saidAt !== null && now - stretch.saidAt < THINKING_COUNT_MS) {
+            return;
+        }
+
+        stretch.saidAt = now;
+        events.push(this.thread.setThinking({ tokens: stretch.tokens }));
+    }
+
     /* Ends the stretch: the row stops shimmering and starts saying how long it took. */
     private closeThinking(events: ChatEvent[]): void {
         const open = this.thinking;
         this.thinking = null;
+        this.stretch = null;
+
+        if (this.thread.info.thinking !== undefined) {
+            events.push(this.thread.setThinking(undefined));
+        }
+
         const item = open ? this.thread.get(open.id) : undefined;
 
         if (item?.kind === 'thinking' && item.streaming) {

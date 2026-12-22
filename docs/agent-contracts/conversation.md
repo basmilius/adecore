@@ -26,6 +26,7 @@ The fields a client reads most:
 | `usage`                                 | `ChatUsage` (`ChatUsageSchema`): context tokens, context window, cost, turns and an estimated context `breakdown`. `cacheTtlMs` and `cacheExpiresAt` give the prompt cache lifetime when the CLI reports it. `contextPending` is set after a compaction whose CLI named no size: the context tokens read 0 until the next count. |
 | `limit`, `resumeAt`, `resumeAtReset`    | The limit the last turn stopped on, when the host resumes, and the chat's switch for that.               |
 | `goal`                                  | `ChatGoal`: the objective, its status and progress. Absent without a goal.                               |
+| `thinking`                              | `{ tokens }` while the model thinks: the CLI's running estimate, also for thinking it shows no text of. Absent otherwise, and from a CLI that gives no estimate. |
 | `forkOf`, `hidden`, `suggestedTitle`    | Where a fork came from, a chat no list should show, and the CLI's session title.                         |
 
 Read absent optional arrays (`queue`, `background`, `skills`, `requests`) as empty. The `breakdown` is a `ChatContextBreakdown` (`ChatContextBreakdownSchema`): an estimate of how many context tokens are tool output, files read, conversation and system, scaled to add up to the context size.

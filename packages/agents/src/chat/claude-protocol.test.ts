@@ -332,6 +332,38 @@ describe('ClaudeProtocol', () => {
         ]);
     });
 
+    test('an estimate of the thinking is reported without text, and never for a subagent', () => {
+        const protocol = new ClaudeProtocol();
+        const delta = { type: 'thinking_delta', thinking: '', estimated_tokens: 150 };
+        protocol.handle({ type: 'stream_event', event: { type: 'message_start', message: { id: 'msg_1' } } });
+        protocol.handle({ type: 'stream_event', event: { type: 'content_block_start', index: 0, content_block: { type: 'thinking' } } });
+
+        expect(protocol.handle({ type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta } })).toEqual([
+            { type: 'thinking.progress', tokens: 150 }
+        ]);
+        expect(
+            protocol.handle({
+                type: 'stream_event',
+                event: { type: 'content_block_delta', index: 0, delta: { ...delta, thinking: 'hm', estimated_tokens: null } }
+            })
+        ).toEqual([{ type: 'thinking.delta', ref: 'msg_1:k0', text: 'hm' }]);
+        expect(protocol.handle({ type: 'stream_event', parent_tool_use_id: 'toolu_task', event: { type: 'content_block_delta', index: 0, delta } })).toEqual(
+            []
+        );
+    });
+
+    test('a tool call ends the thinking before its input is written', () => {
+        const protocol = new ClaudeProtocol();
+        protocol.handle({ type: 'stream_event', event: { type: 'message_start', message: { id: 'msg_1' } } });
+
+        expect(
+            protocol.handle({
+                type: 'stream_event',
+                event: { type: 'content_block_start', index: 1, content_block: { type: 'tool_use', id: 'toolu_1', name: 'Write', input: {} } }
+            })
+        ).toEqual([{ type: 'thinking.ended' }]);
+    });
+
     test('blocks of a message keep counting while other messages come between, and the counts stay bounded', () => {
         const protocol = new ClaudeProtocol();
 

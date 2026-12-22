@@ -469,10 +469,13 @@ export class ChatClient {
         entry.attached = true;
 
         if (result.events && since !== undefined) {
+            // The log leaves out a transient info, such as the count of a thought that ended in between.
+            const events = [...result.events, { type: 'info' as const, info: result.info }];
+
             if (this.sink.replay) {
-                this.sink.replay(chatId, result.events);
+                this.sink.replay(chatId, events);
             } else {
-                for (const event of result.events) {
+                for (const event of events) {
                     this.sink.apply(chatId, event);
                 }
             }

@@ -2,6 +2,7 @@ import { ErrorBoundary } from '@adecore/ui';
 import { useTranslation } from 'react-i18next';
 import type { ThreadCard } from '../../../host/host';
 import type { TimelineRow } from '../../../host/timeline-row';
+import { useChatRow } from '../../../state/chats';
 import { isImageGeneration } from '../../logic/generated-image';
 import type { SubagentStep } from '../../subagent-view';
 import { ForksRow } from './ForksRow';
@@ -51,6 +52,19 @@ function AppCardRow({ card }: { card: ThreadCard }) {
         <ErrorBoundary label={t('timeline.cardFailed')} resetKeys={[card]} compact className="relative rounded-lg">
             <AppCardBody card={card} />
         </ErrorBoundary>
+    );
+}
+
+/* Reads the count itself, so a tick draws this line again and not the thread. */
+function TurnWorkingRow({ chatId, row }: { chatId: string; row: Extract<TimelineRow, { kind: 'working' }> }) {
+    const tokens = useChatRow(chatId, (chat) => chat?.info.thinking?.tokens);
+
+    return (
+        <WorkingRow
+            startedAt={row.startedAt}
+            {...(row.tool === undefined ? {} : { tool: row.tool })}
+            {...(tokens === undefined ? {} : { thinkingTokens: tokens })}
+        />
     );
 }
 
@@ -126,7 +140,7 @@ export function Row({ row, chatId, toggleGroup, toggleTurn, toggleSubagent, open
         case 'selection-switch':
             return <SelectionSwitchRow chatId={chatId} from={row.from} to={row.to} />;
         case 'working':
-            return <WorkingRow startedAt={row.startedAt} {...(row.tool === undefined ? {} : { tool: row.tool })} />;
+            return <TurnWorkingRow chatId={chatId} row={row} />;
         case 'app-card':
             return <AppCardRow card={row.card} />;
         case 'visual':

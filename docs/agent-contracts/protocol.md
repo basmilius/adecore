@@ -47,7 +47,7 @@ A frame arrives as `unknown` because the receiver checks it. `onFrame` returns a
 | ------- | ----------------------------------------------------------------------------------- |
 | `item`  | Insert or replace the item with this id. `historyIndex` places it in a paged thread. |
 | `delta` | Append `text` to the item `itemId`: a reply, a thought, or the output of a running tool. |
-| `info`  | Replace the chat's `ChatInfo`.                                                      |
+| `info`  | Replace the chat's `ChatInfo`. With `transient` only `thinking` moved, and the envelope has no `seq`. |
 | `reset` | Replace the info and the whole thread.                                              |
 
 `ChatEventSchema` is that union, and `ChatEventEnvelopeSchema` the `chat.event` payload around it: `{ chatId, event, seq? }`.

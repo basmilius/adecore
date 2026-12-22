@@ -136,6 +136,48 @@ test('UI previews reach attached clients without a log sequence or observer side
     }
 });
 
+test('the estimate of a thought reaches attached clients without a log sequence or observer side effects', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'adecore-thinking-'));
+    const backendCreated = Promise.withResolvers<BackendHost>();
+    const attachments = new AttachmentStore(home);
+    const store = new ChatStore(home, { attachments });
+    const manager = new ChatCore({ attachments, store, providers: fakeProviders((backendHost) => backendCreated.resolve(backendHost)) });
+    const clients: ChatEventEnvelope[] = [];
+    const observers: ChatEventEnvelope[] = [];
+
+    manager.subscribe('client', (event) => {
+        if (event.event === 'chat.event') {
+            clients.push(event.payload);
+        }
+    });
+
+    manager.observe((event) => {
+        if (event.event === 'chat.event') {
+            observers.push(event.payload);
+        }
+    });
+
+    const counted = (payload: ChatEventEnvelope) => payload.event.type === 'info' && payload.event.transient === true;
+
+    try {
+        await manager.create({ chatId: 'chat', cwd: home });
+        manager.attach('chat', 'client');
+        await manager.send('chat', 'Think');
+        const host = await backendCreated.promise;
+        host.onEvent({ type: 'thinking.progress', tokens: 50 });
+
+        expect(clients.filter(counted)).toMatchObject([{ event: { info: { thinking: { tokens: 50 } } } }]);
+        expect(clients.find(counted)?.seq).toBeUndefined();
+        expect(observers.some(counted)).toBe(false);
+        expect(parseLog(await readFile(store.logPath('chat'), 'utf8')).some((line) => line.event.type === 'info' && line.event.transient === true)).toBe(false);
+        expect(manager.attach('chat', 'late').info.thinking).toEqual({ tokens: 50 });
+    } finally {
+        await manager.shutdown();
+        await manager.get('chat')?.dispose();
+        await rm(home, { recursive: true, force: true });
+    }
+});
+
 test('the writer’s captured UI access stays in the record and never reaches a client', async () => {
     const home = await mkdtemp(join(tmpdir(), 'adecore-ui-access-'));
     const secret = '/private/writer-root';

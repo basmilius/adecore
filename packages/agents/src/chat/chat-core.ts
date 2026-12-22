@@ -2294,17 +2294,19 @@ export class ChatCore {
 
     private emit(chatId: string, event: ChatEvent): void {
         if (event.type === 'delta' && event.ui !== undefined) {
-            // Previews follow all pending text but have no log position or observer side effects.
-            this.coalescers.get(chatId)?.flush();
-
-            for (const clientId of this.attached.get(chatId) ?? []) {
-                this.sinks.to(clientId, { event: 'chat.event', payload: { chatId, event } });
-            }
+            this.sendUnlogged(chatId, event);
 
             return;
         }
 
         this.activity.set(chatId, Date.now());
+
+        if (event.type === 'info' && event.transient === true) {
+            this.sendUnlogged(chatId, event);
+
+            return;
+        }
+
         let coalescer = this.coalescers.get(chatId);
 
         if (!coalescer) {
@@ -2313,6 +2315,15 @@ export class ChatCore {
         }
 
         coalescer.push(event);
+    }
+
+    /* Follows all pending text to the attached clients, without a log position or observer side effects. */
+    private sendUnlogged(chatId: string, event: ChatEvent): void {
+        this.coalescers.get(chatId)?.flush();
+
+        for (const clientId of this.attached.get(chatId) ?? []) {
+            this.sinks.to(clientId, { event: 'chat.event', payload: { chatId, event } });
+        }
     }
 
     /* Written down before anyone hears it, so no client holds a seq the log does not. */

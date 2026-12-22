@@ -299,6 +299,7 @@ export default {
         edits_one: '{{count}} edit',
         edits_other: '{{count}} edits',
         workingFor: 'Working for',
+        thinkingTokens: 'thinking, ~{{tokens}} tokens',
         exitCode: 'Exit code {{code}}',
         alsoRan: '+ {{programs}}',
         heredoc: 'heredoc',

@@ -517,6 +517,48 @@ describe('thinking', () => {
         expect(thread.list().find((item) => item.kind === 'thinking')).not.toHaveProperty('stopped');
     });
 
+    test('a thought whose text lands at the end counts from the empty block it began with', () => {
+        const thread = new ChatThread(info);
+        let now = 1_000;
+        const projector = new ThreadProjector(thread, { providerName: 'Test CLI', now: () => now });
+        projector.project(1, { type: 'thinking.delta', ref: 'm1:k0', text: '' });
+        now = 39_000;
+        projector.project(1, { type: 'thinking.delta', ref: 'm1:k0', text: 'the whole summary' });
+        projector.project(1, { type: 'text.delta', ref: 'm1:t0', text: 'the answer' });
+        expect(thread.list().find((item) => item.kind === 'thinking')).toMatchObject({ createdAt: 1_000, endedAt: 39_000 });
+
+        now = 50_000;
+        projector.project(1, { type: 'thinking.delta', ref: 'm2:k0', text: 'next' });
+        expect(thread.list().findLast((item) => item.kind === 'thinking')).toMatchObject({ createdAt: 50_000 });
+    });
+
+    test('the estimate adds up over a stretch, is said at most once a second and goes when the thinking ends', () => {
+        const thread = new ChatThread(info);
+        let now = 1_000;
+        const projector = new ThreadProjector(thread, { providerName: 'Test CLI', now: () => now });
+        const think = (tokens: number) => projector.project(1, { type: 'thinking.progress', tokens });
+
+        expect(think(50)).toMatchObject([{ type: 'info', transient: true, info: { thinking: { tokens: 50 } } }]);
+        now += 400;
+        expect(think(100)).toEqual([]);
+        now += 600;
+        expect(think(100)).toMatchObject([{ info: { thinking: { tokens: 250 } } }]);
+        projector.project(1, { type: 'thinking.ended' });
+        expect(thread.info.thinking).toBeUndefined();
+        expect(think(30)).toMatchObject([{ info: { thinking: { tokens: 30 } } }]);
+    });
+
+    for (const [ending, end] of [
+        ['a stop', { type: 'turn.done', state: 'aborted', costUsd: 0 }],
+        ['the process ending', { type: 'exit', exitCode: null, signal: 'SIGTERM' }]
+    ] satisfies Array<[string, BackendEvent]>) {
+        test(`${ending} takes the estimate with it`, () => {
+            const { thread, project } = setup();
+            project({ type: 'thinking.progress', tokens: 50 }, end);
+            expect(thread.info.thinking).toBeUndefined();
+        });
+    }
+
     test('thinking alone opens a turn the CLI started itself', () => {
         const { project, openTurn } = idleSetup();
         project({ type: 'thinking.delta', ref: 'm1:k0', text: 'unprompted' });

@@ -346,6 +346,8 @@ export const ChatInfoSchema = z.object({
     requests: z.array(ChatRequestSummarySchema).optional(),
     // The goal the CLI works toward, from the moment one is set until it is cleared; absent while there is none.
     goal: ChatGoalSchema.optional(),
+    // How many tokens the CLI estimates the stretch of thinking under way took so far; absent while the model does not think, and from a CLI that gives no estimate.
+    thinking: z.object({ tokens: z.number().int().nonnegative() }).optional(),
     createdAt: z.number()
 });
 export type ChatInfo = z.infer<typeof ChatInfoSchema>;
@@ -1052,7 +1054,8 @@ export const ChatEventSchema = openUnion(
             uiQueries: ChatUiQueryStateSchema.optional(),
             textLength: z.number().int().nonnegative().optional()
         }),
-        z.object({ type: z.literal('info'), info: ChatInfoSchema }),
+        // `transient` marks an info that only moves `thinking`: it carries no `seq`, and no log or observer hears it.
+        z.object({ type: z.literal('info'), info: ChatInfoSchema, transient: z.literal(true).optional() }),
         z.object({ type: z.literal('reset'), info: ChatInfoSchema, items: z.array(ChatItemSchema) })
     ]),
     'ChatEvent',

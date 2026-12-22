@@ -1369,6 +1369,7 @@ export class ChatSession {
                 background: [],
                 delegating: undefined,
                 goal: undefined,
+                thinking: undefined,
                 effectiveRuntimeMode: undefined,
                 permissionMode: undefined,
                 slashCommands: [],

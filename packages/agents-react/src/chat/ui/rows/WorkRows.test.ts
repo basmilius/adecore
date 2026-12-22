@@ -97,6 +97,14 @@ describe('the mark of the call running last', () => {
         expect(between.querySelector('.text-accent')).toBeNull();
         expect(between.querySelector('.text-status-running')).not.toBeNull();
     });
+
+    test('the working row says how far the thinking got, only while there is an estimate', () => {
+        const thinking = render(createElement(WorkingRow, { startedAt: 1_700_000_000_000, thinkingTokens: 3_400 }));
+        const working = render(createElement(WorkingRow, { startedAt: 1_700_000_000_000 }));
+
+        expect(thinking.querySelector('span.truncate')?.textContent).toBe('· thinking, ~3.4K tokens');
+        expect(working.querySelector('span.truncate')).toBeNull();
+    });
 });
 
 describe('TurnFoldRow', () => {

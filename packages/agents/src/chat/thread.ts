@@ -104,9 +104,18 @@ export class ChatThread {
     /* While the host holds the chat for a person, a turn that runs reads as waiting on them. */
     patchInfo(patch: Partial<ChatInfo>): ChatEvent {
         const held = patch.status === 'running' && this.holds.size > 0 ? { ...patch, status: 'needs-you' as const } : patch;
-        this.info = { ...this.info, ...held };
+        // Thinking belongs to the turn it happens in, whichever way that turn ended.
+        const ended = 'activeTurnId' in patch && this.info.thinking !== undefined ? { thinking: undefined } : {};
+        this.info = { ...this.info, ...ended, ...held };
 
         return { type: 'info', info: this.info };
+    }
+
+    /* How far the model got with the thinking under way; undefined once it stopped. */
+    setThinking(thinking: ChatInfo['thinking']): ChatEvent {
+        this.info = { ...this.info, thinking };
+
+        return { type: 'info', info: this.info, transient: true };
     }
 
     get held(): boolean {

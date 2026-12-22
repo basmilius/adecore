@@ -1,6 +1,6 @@
 import type { ChatCheckpointDiff, ChatCheckpointFile, ChatFileChange, ChatToolItem } from '@adecore/agent-contracts';
 import { Button, copyText, Icon, LazyBoundary, MiddleTruncate, ScrollArea, Spinner, lazyNamed, useTickingText } from '@adecore/ui';
-import { formatClockDuration, formatElapsedShort } from '@adecore/ui/format';
+import { formatClockDuration, formatElapsedShort, formatTokens } from '@adecore/ui/format';
 import clsx from 'clsx';
 import i18next from 'i18next';
 import { ChevronRight, FileDiff, SquareTerminal, UnfoldVertical, X } from 'lucide-react';
@@ -952,8 +952,15 @@ function ProviderChangedFiles({
     );
 }
 
-/* "Working for 00:14", under the mark of the call running last; between calls, a spinner. */
-export function WorkingRow({ startedAt, tool }: { startedAt: number; tool?: ChatToolItem }) {
+interface WorkingRowProps {
+    startedAt: number;
+    tool?: ChatToolItem;
+    /* What the CLI estimates the thinking under way took so far; absent while the model does not think. */
+    thinkingTokens?: number;
+}
+
+/* "Working for 00:14", under the mark of the call running last; between calls, a spinner. While the model thinks it says how far that got. */
+export function WorkingRow({ startedAt, tool, thinkingTokens }: WorkingRowProps) {
     const { t } = useTranslation('agent-chat');
     const { commandLooks, toolLooks } = useChatHost();
     const ref = useTickingText(() => formatClockDuration(Date.now() - startedAt));
@@ -963,8 +970,11 @@ export function WorkingRow({ startedAt, tool }: { startedAt: number; tool?: Chat
             <span className={clsx(ROW_GUTTER, tool === undefined ? 'text-status-running' : 'text-accent')}>
                 {tool === undefined ? <Spinner size={12} /> : callIcon(tool, commandLooks, toolLooks)}
             </span>
-            <span className="chat-live-text">{t('work.workingFor')}</span>
-            <span ref={ref} className="tabular-nums" />
+            <span className="chat-live-text shrink-0">{t('work.workingFor')}</span>
+            <span ref={ref} className="shrink-0 tabular-nums" />
+            {thinkingTokens !== undefined && (
+                <span className="min-w-0 truncate tabular-nums">· {t('work.thinkingTokens', { tokens: formatTokens(thinkingTokens) })}</span>
+            )}
         </div>
     );
 }

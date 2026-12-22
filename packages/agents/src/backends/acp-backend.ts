@@ -207,6 +207,7 @@ function opensWake(event: BackendEvent): boolean {
         case 'text.done':
         case 'thinking.delta':
         case 'thinking.done':
+        case 'thinking.progress':
         case 'tool.started':
         case 'approval.requested':
         case 'question.requested':

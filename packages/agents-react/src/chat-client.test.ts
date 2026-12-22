@@ -416,7 +416,10 @@ describe('ChatClient', () => {
         await flush();
         expect(transport.of('chat.attach').at(-1)?.payload).toEqual({ chatId: 'a', historyLimit: 90, since: 5, create: {} });
         expect(sink.resets).toHaveLength(1);
-        expect(sink.events.at(-1)).toEqual({ chatId: 'a', event: later });
+        expect(sink.events.slice(-2)).toMatchObject([
+            { chatId: 'a', event: later },
+            { chatId: 'a', event: { type: 'info' } }
+        ]);
 
         // The host no longer holds what came after the seq it was offered, so the newest page comes instead.
         transport.attachResult = () => ({ seq: 9 });
