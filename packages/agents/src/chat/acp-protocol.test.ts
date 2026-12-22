@@ -621,6 +621,47 @@ describe('tool rows', () => {
         });
     });
 
+    describe('an agent that reports the whole file around a change', () => {
+        const FILE = Array.from({ length: 2000 }, (_, index) => `line ${index}\n`);
+
+        const editOf = (changed: string[]) =>
+            toolRow({
+                title: 'Edit a.ts',
+                name: null,
+                kind: 'edit',
+                rawInput: undefined,
+                locations: [],
+                diffs: [{ type: 'diff', path: 'a.ts', oldText: FILE.join(''), newText: changed.join('') }]
+            });
+
+        test('one change is an edit of the lines around it', () => {
+            expect(editOf(FILE.with(1000, 'changed\n'))).toEqual({
+                name: 'Edit',
+                input: {
+                    file_path: 'a.ts',
+                    old_string: 'line 997\nline 998\nline 999\nline 1000\nline 1001\nline 1002\nline 1003\n',
+                    new_string: 'line 997\nline 998\nline 999\nchanged\nline 1001\nline 1002\nline 1003\n',
+                    description: 'Edit a.ts'
+                }
+            });
+        });
+
+        test('changes far apart are edits of their own, and ones close together are one', () => {
+            const row = editOf(FILE.with(0, 'first\n').with(1000, 'middle\n').with(1006, 'near\n').with(1999, 'last without an ending'));
+
+            expect(row.name).toBe('MultiEdit');
+            expect(row.input.edits).toEqual([
+                { old_string: 'line 0\nline 1\nline 2\nline 3\n', new_string: 'first\nline 1\nline 2\nline 3\n' },
+                { old_string: FILE.slice(997, 1010).join(''), new_string: FILE.slice(997, 1010).with(3, 'middle\n').with(9, 'near\n').join('') },
+                { old_string: 'line 1996\nline 1997\nline 1998\nline 1999\n', new_string: 'line 1996\nline 1997\nline 1998\nlast without an ending' }
+            ]);
+        });
+
+        test('a file that did not change is an edit of nothing', () => {
+            expect(editOf(FILE)).toEqual({ name: 'Edit', input: { file_path: 'a.ts', old_string: '', new_string: '', description: 'Edit a.ts' } });
+        });
+    });
+
     test('a kind the thread has no word for keeps the agent name of the tool', () => {
         expect(toolRow({ title: 'Ask the docs', name: 'docs_lookup', kind: 'other', rawInput: { topic: 'acp' }, locations: [], diffs: [] })).toEqual({
             name: 'docs_lookup',
