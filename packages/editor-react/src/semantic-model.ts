@@ -67,11 +67,31 @@ const EMBEDDED_SCOPES: Record<string, string[] | undefined> = {
     operator: ['keyword.operator']
 };
 
+interface Classified {
+    scopes: string[];
+    embedded: boolean;
+}
+
+/* What one type with one set of modifiers comes out as; a file has a few dozen of those over all its tokens. */
+function classify(type: string, bits: number, legend: SemanticTokensLegend, scoped: boolean): Classified | null {
+    const modifiers = new Set(legend.tokenModifiers.filter((_, index) => (bits & (1 << index)) !== 0));
+    const scopes = scopesOf(type, modifiers, scoped);
+
+    if (scopes !== null) {
+        return { scopes, embedded: false };
+    }
+
+    const embedded = EMBEDDED_SCOPES[type];
+
+    return embedded === undefined ? null : { scopes: embedded, embedded: true };
+}
+
 /* The encoded data of `textDocument/semanticTokens` as one token per classified range, the ones the theme has nothing to say about left out. */
 export function decodeSemanticTokens(tokens: SemanticTokens, legend: SemanticTokensLegend): EditorSemanticToken[] {
     const result: EditorSemanticToken[] = [];
     const { data } = tokens;
     const scoped = legend.tokenModifiers.includes('local');
+    const classified: Map<number, Classified | null>[] = [];
     let line = 0;
     let character = 0;
 
@@ -79,27 +99,23 @@ export function decodeSemanticTokens(tokens: SemanticTokens, legend: SemanticTok
         const deltaLine = data[at]!;
         line += deltaLine;
         character = deltaLine === 0 ? character + data[at + 1]! : data[at + 1]!;
-        const type = legend.tokenTypes[data[at + 3]!];
-
-        if (type === undefined) {
-            continue;
-        }
-
+        const typeIndex = data[at + 3]!;
         const bits = data[at + 4]!;
-        const modifiers = new Set(legend.tokenModifiers.filter((_, index) => (bits & (1 << index)) !== 0));
-        const scopes = scopesOf(type, modifiers, scoped);
+        const byBits = (classified[typeIndex] ??= new Map());
+        let found = byBits.get(bits);
 
-        if (scopes !== null) {
-            result.push({ line, character, length: data[at + 2]!, scopes });
+        if (found === undefined) {
+            const type = legend.tokenTypes[typeIndex];
+            found = type === undefined ? null : classify(type, bits, legend, scoped);
+            byBits.set(bits, found);
+        }
 
+        if (found === null) {
             continue;
         }
 
-        const embedded = EMBEDDED_SCOPES[type];
-
-        if (embedded !== undefined) {
-            result.push({ line, character, length: data[at + 2]!, scopes: embedded, within: 'string' });
-        }
+        const token = { line, character, length: data[at + 2]!, scopes: found.scopes };
+        result.push(found.embedded ? { ...token, within: 'string' } : token);
     }
 
     return result;
