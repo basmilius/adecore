@@ -33,7 +33,7 @@ function cameDown(reach: Int32Array, offset: number, diagonal: number, distance:
 }
 
 /* One round of the walk: every diagonal of this distance taken as far as its lines match. True once the far corner is reached. */
-function extend(left: readonly string[], right: readonly string[], reach: Int32Array, offset: number, distance: number, work?: WorkBudget): boolean | null {
+function extend(left: Int32Array, right: Int32Array, reach: Int32Array, offset: number, distance: number, work?: WorkBudget): boolean | null {
     for (let diagonal = -distance; diagonal <= distance; diagonal += 2) {
         if (work !== undefined && work.remaining-- <= 0) {
             return null;
@@ -66,7 +66,16 @@ function extend(left: readonly string[], right: readonly string[], reach: Int32A
     return false;
 }
 
-function backtrack(left: readonly string[], right: readonly string[], saved: readonly Int32Array[], distance: number, offset: number): Move[] {
+/* The diagonals a round reads and writes; what lies past them was never walked. */
+function copyReach(from: Int32Array, to: Int32Array, offset: number, distance: number): void {
+    const end = Math.min(from.length - 1, offset + distance + 1);
+
+    for (let at = Math.max(0, offset - distance - 1); at <= end; at += 1) {
+        to[at] = from[at]!;
+    }
+}
+
+function backtrack(left: Int32Array, right: Int32Array, saved: readonly Int32Array[], distance: number, offset: number): Move[] {
     const moves: Move[] = [];
     let x = left.length;
     let y = right.length;
@@ -75,11 +84,11 @@ function backtrack(left: readonly string[], right: readonly string[], saved: rea
     for (let step = distance; step > 0;) {
         // The states the rounds from the saved one below this step started in, walked again.
         const first = Math.floor((step - 1) / STRIDE) * STRIDE;
-        states[0]!.set(saved[first / STRIDE]!);
+        copyReach(saved[first / STRIDE]!, states[0]!, offset, first);
 
         for (let round = first; round < step; round += 1) {
             const next = states[round - first + 1]!;
-            next.set(states[round - first]!);
+            copyReach(states[round - first]!, next, offset, round);
             extend(left, right, next, offset, round);
         }
 
@@ -104,7 +113,7 @@ function backtrack(left: readonly string[], right: readonly string[], saved: rea
  * STRIDE-th state a round started in, which is what the path is read back from once the far corner
  * is reached. Null once the distance passes what is worth walking.
  */
-function walk(left: readonly string[], right: readonly string[], maxWork?: number): { moves: Move[] | null; limited: boolean } {
+function walk(left: Int32Array, right: Int32Array, maxWork?: number): { moves: Move[] | null; limited: boolean } {
     const limit = Math.min(left.length + right.length, MAX_DISTANCE);
     const offset = limit;
     const reach = new Int32Array(2 * limit + 1);
@@ -166,6 +175,23 @@ function changesOf(moves: readonly Move[]): Change[] {
     return changes;
 }
 
+/* Every distinct line as one number, so the walk compares numbers however long the lines are. */
+function numbered(left: readonly string[], right: readonly string[]): [Int32Array, Int32Array] {
+    const ids = new Map<string, number>();
+    const idOf = (line: string): number => {
+        let id = ids.get(line);
+
+        if (id === undefined) {
+            id = ids.size;
+            ids.set(line, id);
+        }
+
+        return id;
+    };
+
+    return [Int32Array.from(left, idOf), Int32Array.from(right, idOf)];
+}
+
 export function diffLines(base: readonly string[], other: readonly string[]): Change[] {
     return diffChanges(base, other).changes;
 }
@@ -190,7 +216,7 @@ export function diffChanges(base: readonly string[], other: readonly string[], m
         return { changes: [], limited: false };
     }
 
-    const { moves, limited } = left.length === 0 || right.length === 0 ? { moves: null, limited: false } : walk(left, right, maxWork);
+    const { moves, limited } = left.length === 0 || right.length === 0 ? { moves: null, limited: false } : walk(...numbered(left, right), maxWork);
     const changes = moves === null ? [{ baseStart: 0, baseEnd: left.length, otherStart: 0, otherEnd: right.length }] : changesOf(moves);
 
     return {
