@@ -7,6 +7,7 @@ import { ButtonGroup } from './ButtonGroup.tsx';
 import { CopyButton } from './CopyButton.tsx';
 import { errorMessageOf, errorReport, shouldReset, type ResetKeys } from './error-boundary.ts';
 import { Icon } from './Icon.tsx';
+import { renewFailedOpens } from './lazy-failures.ts';
 import { ScrollArea } from './ScrollArea.tsx';
 import { TextMenu } from './TextMenu.tsx';
 
@@ -95,6 +96,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     override componentDidCatch(error: unknown, info: ErrorInfo): void {
         console.error(`${this.props.label}:`, error, info.componentStack);
         this.setState({ componentStack: info.componentStack ?? null });
+        renewFailedOpens(error);
     }
 
     override componentDidUpdate(previous: ErrorBoundaryProps): void {

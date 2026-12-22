@@ -1,4 +1,5 @@
 import { Suspense, lazy, useState, useSyncExternalStore, type ComponentProps, type ComponentType } from 'react';
+import { noteFailedOpen } from './lazy-failures.ts';
 import { noteLanding } from './lazy-landings.ts';
 import { prefetcher } from './prefetch.ts';
 
@@ -48,17 +49,52 @@ export function onLazyOpenError(listener: (error: unknown) => void): () => void 
     };
 }
 
-/* Only a render loads through here; the prefetcher calls `loaded.load()` itself, so its failures report nothing. */
-async function open<Component>(loaded: LoadedComponent<Component>): Promise<{ default: Component }> {
+/* Vite never asks for a style sheet a second time, so another load would succeed and draw the component without its styles. */
+function canLoadAgain(error: unknown): boolean {
+    return !(error instanceof Error && error.message.startsWith('Unable to preload CSS'));
+}
+
+async function loadTwice<Component>(loaded: LoadedComponent<Component>): Promise<Component> {
     try {
-        return { default: await loaded.load() };
+        return await loaded.load();
     } catch (error) {
+        if (!canLoadAgain(error)) {
+            throw error;
+        }
+
+        return loaded.load();
+    }
+}
+
+/* Only a render loads through here; the prefetcher calls `loaded.load()` itself, so its failures report nothing. */
+async function open<Component>(loaded: LoadedComponent<Component>, renew: () => void): Promise<{ default: Component }> {
+    try {
+        return { default: await loadTwice(loaded) };
+    } catch (error) {
+        if (canLoadAgain(error)) {
+            noteFailedOpen(error, renew);
+        }
+
         for (const listener of openErrorListeners) {
             listener(error);
         }
 
         throw error;
     }
+}
+
+/* `React.lazy` keeps a failure forever, so `current` becomes a new one once a boundary shows the error. */
+function renewableLazy(loaded: LoadedComponent<ComponentType<any>>): { readonly current: ComponentType<any> } {
+    const make = () =>
+        lazy(() =>
+            open(loaded, () => {
+                holder.current = make();
+            })
+        );
+
+    const holder: { current: ComponentType<any> } = { current: make() };
+
+    return holder;
 }
 
 /* A lazy component, with `preload` to have its module before the first render, so that render never suspends. */
@@ -76,13 +112,13 @@ export function lazyNamed<Module extends Record<Name, ComponentType<any>>, Name 
         prefetcher.register(() => loaded.load());
     }
 
-    const Lazy = lazy(() => open(loaded));
+    const opening = renewableLazy(loaded);
 
-    // Once `loaded` has it, `Lazy` never committed anything, so switching over remounts nothing.
+    // Once `loaded` has it, `opening` never committed anything, so switching over remounts nothing.
     const LazyNamed = (props: ComponentProps<Module[Name]>) => {
         // `loaded` fills in place; compiled, the element drawn before the module landed would stay.
         'use no memo';
-        const Component: ComponentType<any> = loaded.current ?? Lazy;
+        const Component: ComponentType<any> = loaded.current ?? opening.current;
 
         return <Component {...props} />;
     };
@@ -114,7 +150,7 @@ export function lazyDialog<Module extends Record<Name, ComponentType>, Name exte
 ): ComponentType {
     const loaded = new LoadedComponent(async (): Promise<ComponentType> => (await load())[name]);
     prefetcher.register(() => loaded.load());
-    const Dialog = lazy(() => open(loaded));
+    const opening = renewableLazy(loaded);
 
     const subscribe = (listener: () => void) => loaded.subscribe(listener);
 
@@ -134,6 +170,8 @@ export function lazyDialog<Module extends Record<Name, ComponentType>, Name exte
         if (!opened) {
             return null;
         }
+
+        const Dialog = opening.current;
 
         return (
             <Suspense fallback={null}>

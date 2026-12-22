@@ -50,9 +50,11 @@ The prefetcher does nothing while the browser asks to save data. A failed prefet
 
 ## A failed open
 
-`onLazyOpenError(listener)` calls `listener` with the error when a module loaded for a render fails. A failed prefetch never reaches it. It returns a function that stops listening.
+A module that fails to load for a render is loaded a second time at once. If that fails too, the nearest error boundary shows the error. Under an [`ErrorBoundary`](/ui/status/error-boundary), its retry button loads the module again, and so does the next time the component mounts. Under a boundary of your own, the component stays failed until the page reloads.
 
-A component whose module failed stays unloaded until the page reloads, so reload here once when a deploy removed the old chunks.
+Vite asks for a style sheet only once per page. A module whose style sheet failed to load therefore gets no second load, and needs a reload.
+
+`onLazyOpenError(listener)` calls `listener` with the error once the second load failed too. A failed prefetch never reaches it. It returns a function that stops listening. After a deploy removed the old chunks no load can succeed, so reload the page once here.
 
 ```tsx
 const stop = onLazyOpenError((error) => console.warn('A lazy surface failed to load', error));
