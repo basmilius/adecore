@@ -547,6 +547,48 @@ describe('input during an active turn', () => {
         expect(run.sent.map((input) => input.text)).toEqual(['original', 'next task']);
         await run.session.dispose();
     });
+
+    test('a message for a turn whose CLI still starts joins it once the prompt went out', async () => {
+        const run = rig({}, true);
+        const heard: string[] = [];
+
+        run.backend.steerTurn = async (input) => {
+            heard.push(...run.sent.map((sent) => sent.text), input.text);
+
+            return true;
+        };
+
+        run.session.send('original');
+        await flush();
+        const taken = run.session.steerMessages({ text: 'use submenus', preamble: '' });
+        await flush();
+        expect(heard).toEqual([]);
+
+        run.start.resolve();
+        expect(await taken).toBe(true);
+        expect(heard).toEqual(['original', 'use submenus']);
+        await run.session.dispose();
+    });
+
+    test('a message waits on when the turn is stopped before its CLI is up', async () => {
+        const run = rig({}, true);
+        let steers = 0;
+
+        run.backend.steerTurn = async () => {
+            steers += 1;
+
+            return true;
+        };
+
+        run.session.send('original');
+        await flush();
+        const taken = run.session.steerMessages({ text: 'use submenus', preamble: '' });
+        run.session.cancel();
+
+        expect(await taken).toBe(false);
+        expect(steers).toBe(0);
+        await run.session.dispose();
+    });
 });
 
 describe('a queued message written anew', () => {

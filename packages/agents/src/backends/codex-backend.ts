@@ -152,6 +152,8 @@ export class CodexBackend implements ChatBackend {
     private heldPrompt: { nativeInput: unknown[]; promptId: string | undefined } | null = null;
     // Steers Codex answered but has not written down yet, by the id it echoes on the user message once it did.
     private readonly unechoedSteers = new Map<string, (taken: boolean) => void>();
+    // Steers that came in while the turn was unnamed; false when it ended or was stopped before they could go out.
+    private readonly unnamedSteers = new Set<(named: boolean) => void>();
 
     constructor(launch: BackendLaunch, host: BackendHost, options: CodexBackendOptions) {
         this.launch = launch;
@@ -519,6 +521,11 @@ export class CodexBackend implements ChatBackend {
     }
 
     async steerTurn(input: TurnInput): Promise<boolean> {
+        // A steer has to name its turn, and Codex names one only after it took the prompt.
+        if (this.transport && this.turnUnnamed && !(await new Promise<boolean>((resolve) => this.unnamedSteers.add(resolve)))) {
+            return false;
+        }
+
         const transport = this.transport;
         const turnId = this.protocol.turnId;
 
@@ -899,6 +906,7 @@ export class CodexBackend implements ChatBackend {
         const transport = this.transport;
         this.transport = null;
         this.dropSteers();
+        this.releaseUnnamedSteers(false);
 
         return Promise.all([transport?.dispose(), this.ordered]).then(() => undefined);
     }
@@ -999,6 +1007,7 @@ export class CodexBackend implements ChatBackend {
 
         if (this.turnUnnamed && nativeTurnId !== null) {
             this.turnUnnamed = false;
+            this.releaseUnnamedSteers(!this.interruptOwed);
 
             if (this.interruptOwed) {
                 this.interruptOwed = false;
@@ -1036,6 +1045,14 @@ export class CodexBackend implements ChatBackend {
         this.unechoedSteers.clear();
     }
 
+    private releaseUnnamedSteers(named: boolean): void {
+        for (const resolve of this.unnamedSteers) {
+            resolve(named);
+        }
+
+        this.unnamedSteers.clear();
+    }
+
     private handleExit(transport: CodexTransport, exitCode: number | null, stderr: string | null): void {
         if (this.transport !== transport) {
             return;
@@ -1055,6 +1072,7 @@ export class CodexBackend implements ChatBackend {
         // An older autonomous turn can finish while the next prompt still waits for its own turn/started.
         if ((event.type === 'turn.done' && (!this.turnUnnamed || event.promptId !== undefined)) || event.type === 'failed' || event.type === 'exit') {
             this.turnUnnamed = false;
+            this.releaseUnnamedSteers(false);
             this.interruptOwed = false;
             this.promptId = null;
             this.nativePrompt = null;

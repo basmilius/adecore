@@ -291,3 +291,26 @@ test('a steer on Codex 0.177.1 counts as taken only once Codex echoes its id, as
     expect(await steer(steerCapture.taken.filter(echoed), false)).toEqual({ taken: true, sentId: 'queued-1' });
     expect(await steer([], true)).toEqual({ taken: false, sentId: 'queued-1' });
 });
+
+test('a steer right after the prompt goes out once Codex named the turn, and never into one that was stopped', async () => {
+    const steer = async (stop: boolean): Promise<{ taken: boolean; steers: number }> => {
+        const requests: Array<{ method: string; params: Record<string, unknown> }> = [];
+        const fake = inProcess(fakeCodexWith({ requests }));
+        const backend = new CodexBackend({ ...launch, spawn: fake.spawn }, { onEvent: () => undefined }, { client: DEFAULT_CODEX_CLIENT });
+        await backend.start();
+        backend.sendTurn({ text: 'slow', preamble: null, attachments: [], mentions: [], skills: [] });
+        const answer = backend.steerTurn({ text: 'also say BANANA', preamble: null, attachments: [], mentions: [], skills: [] });
+
+        if (stop) {
+            backend.interrupt();
+        }
+
+        const taken = await answer;
+        await backend.dispose();
+
+        return { taken, steers: requests.filter((request) => request.method === 'turn/steer').length };
+    };
+
+    expect(await steer(false)).toEqual({ taken: true, steers: 1 });
+    expect(await steer(true)).toEqual({ taken: false, steers: 0 });
+});

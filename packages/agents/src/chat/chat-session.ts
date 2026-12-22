@@ -258,6 +258,15 @@ function sameFolders(first: readonly string[], second: readonly string[]): boole
     return first.length === second.length && first.every((folder, i) => folder === second[i]);
 }
 
+/* A turn whose CLI is still starting. */
+interface PendingStart {
+    turnId: string;
+    warning: unknown;
+
+    /* Who waits for the start to be over, however it goes. */
+    waiting: (() => void)[];
+}
+
 /*
  * Provider-neutral chat state. Backends live between turns and resume by CLI session id after a
  * crash, host restart, or model and mode change.
@@ -271,9 +280,9 @@ export class ChatSession {
     private starting: Promise<ChatBackend> | null = null;
     // A change a running process is still taking; a second start in the meantime waits for it instead of sending its own.
     private reconfiguring: { backend: ChatBackend; done: Promise<ChatBackend> } | null = null;
-    private pendingStart: { turnId: string; warning: unknown } | null = null;
+    private pendingStart: PendingStart | null = null;
     // The start whose process exited before it was up; the exit's note already says why it failed.
-    private exitedStart: { turnId: string; warning: unknown } | null = null;
+    private exitedStart: PendingStart | null = null;
     // The last turn whose CLI started once more after a timeout, so no send starts it a third time.
     private startedAgain: string | null = null;
     // The timer of a turn whose CLI may go quiet, and the turn that already said it did.
@@ -1891,12 +1900,31 @@ export class ChatSession {
         }
     }
 
-    /* Lets messages join the running turn, under the same limits as a person's steer. */
+    /*
+     * Lets messages join the running turn, under the same limits as a person's steer. While the turn's CLI still starts
+     * they wait for it, since a refusal then would leave them for the end of the turn they are meant for.
+     */
     async steerMessages(steer: { text: string; preamble: string }): Promise<boolean> {
-        const backend = this.backend;
         const turnId = this.info.activeTurnId;
 
-        if (this.info.queuePaused || this.goalWorks() || !this.busy || !turnId || !backend?.steerTurn || this.pendingStart || this.holdsMessages()) {
+        // A start that timed out goes once more, as a new one to wait for.
+        while (turnId !== null && this.pendingStart?.turnId === turnId) {
+            const { waiting } = this.pendingStart;
+            await new Promise<void>((resolve) => waiting.push(resolve));
+        }
+
+        const backend = this.backend;
+
+        if (
+            this.info.queuePaused ||
+            this.goalWorks() ||
+            !this.busy ||
+            turnId === null ||
+            this.info.activeTurnId !== turnId ||
+            !backend?.steerTurn ||
+            this.pendingStart ||
+            this.holdsMessages()
+        ) {
             return false;
         }
 
@@ -2773,12 +2801,13 @@ export class ChatSession {
         this.run(work);
     }
 
-    private watchStart(turnId: string): { turnId: string; warning: unknown } {
+    private watchStart(turnId: string): PendingStart {
         this.clearStartWarning();
         const clock = this.clock;
 
-        const pending = {
+        const pending: PendingStart = {
             turnId,
+            waiting: [],
             warning: clock.setTimeout(() => {
                 if (this.pendingStart?.turnId === turnId && this.info.activeTurnId === turnId && !this.frozen) {
                     this.emit([
@@ -2856,8 +2885,10 @@ export class ChatSession {
             return;
         }
 
-        this.clock.clearTimeout(this.pendingStart.warning);
+        const { warning, waiting } = this.pendingStart;
+        this.clock.clearTimeout(warning);
         this.pendingStart = null;
+        waiting.forEach((resolve) => resolve());
     }
 
     private requiresReplacement(): boolean {
