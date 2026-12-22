@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { AgentKind, ChatFileChange, ChatQuestion, ChatTurnLimit, RuntimeMode } from '@adecore/agent-contracts';
+import { diffLines, type Change } from '@adecore/merge';
 import { isRecord } from '@adecore/utils/record';
 import { z } from 'zod';
 import { filledStr } from '../fields.ts';
@@ -719,6 +720,64 @@ export function unifiedDiff(oldText: string, newText: string): string | null {
 
 type Diff = z.infer<typeof DiffSchema>;
 
+interface EditPiece {
+    old_string: string;
+    new_string: string;
+}
+
+// Some agents report the whole file before and after a change. Below this many characters that is not worth taking apart.
+const WHOLE_DIFF_CHARS = 8 * 1024;
+
+// The unchanged lines a piece keeps on each side, as a unified diff has them.
+const PIECE_CONTEXT_LINES = 3;
+
+// An agent repeats the content of a call with its updates, and each one makes the row again.
+const knownPieces = new WeakMap<Diff, EditPiece[]>();
+
+/* Lines with their endings, so joining them gives the text back. */
+function linesOf(text: string): string[] {
+    return text === '' ? [] : text.split(/(?<=\n)/);
+}
+
+/* What a diff changes: the texts as they came while they are small, otherwise each changed stretch with a few lines around it. */
+function editPieces(diff: Diff): EditPiece[] {
+    const oldText = diff.oldText ?? '';
+
+    if (oldText === '' || oldText.length + diff.newText.length <= WHOLE_DIFF_CHARS) {
+        return [{ old_string: oldText, new_string: diff.newText }];
+    }
+
+    const known = knownPieces.get(diff);
+
+    if (known !== undefined) {
+        return known;
+    }
+
+    const before = linesOf(oldText);
+    const after = linesOf(diff.newText);
+    const stretches: Change[] = [];
+
+    for (const change of diffLines(before, after)) {
+        const last = stretches.at(-1);
+
+        if (last !== undefined && change.baseStart - last.baseEnd <= 2 * PIECE_CONTEXT_LINES) {
+            last.baseEnd = change.baseEnd;
+            last.otherEnd = change.otherEnd;
+        } else {
+            stretches.push({ ...change });
+        }
+    }
+
+    const pieces = stretches.map((stretch) => ({
+        old_string: before.slice(Math.max(0, stretch.baseStart - PIECE_CONTEXT_LINES), stretch.baseEnd + PIECE_CONTEXT_LINES).join(''),
+        new_string: after.slice(Math.max(0, stretch.otherStart - PIECE_CONTEXT_LINES), stretch.otherEnd + PIECE_CONTEXT_LINES).join('')
+    }));
+
+    knownPieces.set(diff, pieces);
+
+    return pieces;
+}
+
 /* The hunks of each file a `git_patch` names, by the path it has there, which is relative to the repository. */
 function patchHunks(text: string): Array<{ path: string; diff: string }> {
     return text.split(/^(?=diff --git )/m).flatMap((section) => {
@@ -904,14 +963,13 @@ export function toolRow(
                 return { name: 'Write', input: { file_path: first!.path, content: first!.newText, description } };
             }
 
-            if (tool.diffs.length === 1) {
-                return { name: 'Edit', input: { file_path: first!.path, old_string: first!.oldText, new_string: first!.newText, description } };
+            const edits = tool.diffs.flatMap(editPieces);
+
+            if (tool.diffs.length === 1 && edits.length <= 1) {
+                return { name: 'Edit', input: { file_path: first!.path, ...(edits[0] ?? { old_string: '', new_string: '' }), description } };
             }
 
-            return {
-                name: 'MultiEdit',
-                input: { file_path: first!.path, edits: tool.diffs.map((diff) => ({ old_string: diff.oldText ?? '', new_string: diff.newText })), description }
-            };
+            return { name: 'MultiEdit', input: { file_path: first!.path, edits, description } };
         }
 
         const changes = tool.diffs.flatMap((diff): ChatFileChange[] => {
