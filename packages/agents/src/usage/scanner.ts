@@ -335,7 +335,7 @@ export class UsageScanner {
     }
 
     /* Every record the history holds, with the copies one message left in several transcripts folded. */
-    records(): UsageRecord[] {
+    records(): readonly UsageRecord[] {
         return this.store.records();
     }
 

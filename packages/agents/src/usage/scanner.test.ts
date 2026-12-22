@@ -422,7 +422,7 @@ describe('the usage scanner', () => {
                     size: info.size,
                     mtimeMs: info.mtimeMs,
                     offset: info.size,
-                    records: elsewhere.records(),
+                    records: [...elsewhere.records()],
                     tail: [],
                     codex: null,
                     head: null

@@ -69,7 +69,16 @@ async function legacyIndex(home: string, claude: string, roots: UsageRootPath[])
     const index: UsageIndex = new Map([
         [
             path,
-            { provider: 'claude', size: info.size, mtimeMs: info.mtimeMs, offset: info.size, records: elsewhere.records(), tail: [], codex: null, head: null }
+            {
+                provider: 'claude',
+                size: info.size,
+                mtimeMs: info.mtimeMs,
+                offset: info.size,
+                records: [...elsewhere.records()],
+                tail: [],
+                codex: null,
+                head: null
+            }
         ],
         [
             join(claude, 'gone.jsonl'),
@@ -295,4 +304,17 @@ describe('the usage store', () => {
         expect(reloaded.records()).toEqual(scanner.records());
         expect(scanner.records()).toHaveLength(1);
     });
+});
+
+test('the records of a store follow what a transcript adds, and leave the ones it held alone', () => {
+    const store = new UsageStore('/nowhere');
+    const state = { provider: 'claude', size: 1, mtimeMs: 1, offset: 1, codex: null, head: null } as const;
+    const first = record('msg_1', 40);
+    store.replace('/a.jsonl', { provider: 'claude', records: [first], tail: [] }, state);
+    store.replace('/b.jsonl', { provider: 'claude', records: [record('msg_1', 90)], tail: [] }, state);
+    expect(store.records().map(({ totals }) => totals.output)).toEqual([90]);
+    expect(first.totals.output).toBe(40);
+
+    store.append('/a.jsonl', { provider: 'claude', records: [record('msg_2', 7)], tail: [] }, state);
+    expect(store.records().map(({ totals }) => totals.output)).toEqual([90, 7]);
 });

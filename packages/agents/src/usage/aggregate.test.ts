@@ -62,6 +62,16 @@ describe('the aggregation', () => {
         expect(buckets[0]!.totals.calls).toBe(2);
     });
 
+    test('keeps the hours apart in a zone that is a quarter of an hour off', async () => {
+        const today = { from: '2026-09-10', to: '2026-09-10', resolution: 'hour', timeZone: 'Asia/Kathmandu' } as const;
+        const records = [record({ at: '2026-09-10T09:14:59.000Z' }), record({ at: '2026-09-10T09:15:00.000Z' }), record({ at: '2026-09-10T10:14:00.000Z' })];
+        const { buckets } = await aggregate(records, today, prices, []);
+        expect(buckets.map((bucket) => [bucket.slot, bucket.totals.calls])).toEqual([
+            ['2026-09-10T14', 1],
+            ['2026-09-10T15', 2]
+        ]);
+    });
+
     test('prices what it can and leaves the rest null with a basis that says why', async () => {
         const records = [record({ at: '2026-09-10T09:00:00.000Z' }), record({ at: '2026-09-10T09:00:00.000Z', model: 'model-nobody-sells' })];
         const { models, buckets } = await aggregate(records, week, prices, []);
