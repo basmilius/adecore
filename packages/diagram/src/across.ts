@@ -8,6 +8,60 @@ function clamp(value: number, low: number, high: number): number {
 }
 
 /*
+ * The median of the first `count` values, which it leaves in another order. It only puts the middle
+ * in place: the points of one long edge each ask for it, and sorting them all was most of a layout.
+ */
+function medianOf(values: number[], count: number): number {
+    const middle = count >> 1;
+    let low = 0;
+    let high = count - 1;
+
+    while (low < high) {
+        const pivot = values[(low + high) >> 1]!;
+        let left = low;
+        let right = high;
+
+        while (left <= right) {
+            while (values[left]! < pivot) {
+                left += 1;
+            }
+
+            while (values[right]! > pivot) {
+                right -= 1;
+            }
+
+            if (left <= right) {
+                const value = values[left]!;
+                values[left] = values[right]!;
+                values[right] = value;
+                left += 1;
+                right -= 1;
+            }
+        }
+
+        if (middle <= right) {
+            high = right;
+        } else if (middle >= left) {
+            low = left;
+        } else {
+            break;
+        }
+    }
+
+    if (count % 2 === 1) {
+        return values[middle]!;
+    }
+
+    let below = values[0]!;
+
+    for (let index = 1; index < middle; index++) {
+        below = Math.max(below, values[index]!);
+    }
+
+    return (below + values[middle]!) / 2;
+}
+
+/*
  * Where every unit sits across the flow, as the top of its box, with the order of `orderLayers` kept.
  * A group's block has one top in every layer it spans and its members sit inside it. It starts from
  * the middle of the tightest packing towards either end, which is always a valid place, and then
@@ -127,12 +181,10 @@ export function placeAcross(layering: Layering): number[] {
         }
     }
 
-    const medianOf = (values: number[]): number => {
-        values.sort((left, right) => left - right);
-        const middle = values.length >> 1;
+    const centerAcross = (unit: number): number => absoluteTop(unit) + units[unit]!.h / 2;
 
-        return values.length % 2 === 1 ? values[middle]! : (values[middle - 1]! + values[middle]!) / 2;
-    };
+    // Every unit asks for a median in every round, so they all measure in one array.
+    const pulls: number[] = [];
 
     const desiredTop = (unit: number): number | null => {
         const self = units[unit]!;
@@ -141,24 +193,40 @@ export function placeAcross(layering: Layering): number[] {
             // The points of one long edge pull towards each other rather than their neighbors, so the edge runs straight
             // instead of stepping a little in every layer it passes.
             const line = lines[self.line]!;
-            const ends = [units[line[0]!]!.up[0]!, units[line.at(-1)!]!.down[0]!].map((end) => absoluteTop(end) + units[end]!.h / 2);
+            const start = centerAcross(units[line[0]!]!.up[0]!);
+            const end = centerAcross(units[line.at(-1)!]!.down[0]!);
 
             if (line.length === 1) {
                 const here = absoluteTop(unit);
 
-                return Math.round(Math.abs(ends[1]! - here) < Math.abs(ends[0]! - here) ? ends[1]! : ends[0]!);
+                return Math.round(Math.abs(end - here) < Math.abs(start - here) ? end : start);
             }
 
-            return Math.round(medianOf([...line.filter((other) => other !== unit).map(absoluteTop), ...ends]));
+            let count = 0;
+
+            for (const other of line) {
+                if (other !== unit) {
+                    pulls[count++] = absoluteTop(other);
+                }
+            }
+
+            pulls[count++] = start;
+            pulls[count++] = end;
+
+            return Math.round(medianOf(pulls, count));
         }
 
-        const neighbors = [...self.up, ...self.down];
+        let count = 0;
 
-        if (neighbors.length === 0) {
-            return null;
+        for (const neighbor of self.up) {
+            pulls[count++] = centerAcross(neighbor);
         }
 
-        return Math.round(medianOf(neighbors.map((neighbor) => absoluteTop(neighbor) + units[neighbor]!.h / 2)) - self.h / 2);
+        for (const neighbor of self.down) {
+            pulls[count++] = centerAcross(neighbor);
+        }
+
+        return count === 0 ? null : Math.round(medianOf(pulls, count) - self.h / 2);
     };
 
     for (let round = 0; round < ROUNDS; round++) {
