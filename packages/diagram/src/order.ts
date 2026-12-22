@@ -129,11 +129,12 @@ export function orderLayers(layering: Layering): void {
 
             const previousIndex = new Map<number, number>();
             (items[layer - 1] ?? []).forEach((code, index) => previousIndex.set(code, index));
-            const free = items[layer]!.filter((code) => code >= 0);
+            const row = items[layer]!;
+            const free = row.filter((code) => code >= 0);
+            // Only free units move here, so the groups keep this order throughout.
+            const present = row.filter((code) => code < 0).map(bandOfCode);
 
             for (const unit of free) {
-                const row = items[layer]!;
-                const present = row.filter((code) => code < 0).map(bandOfCode);
                 let lower = 0;
                 let upper = present.length;
 
@@ -141,12 +142,14 @@ export function orderLayers(layering: Layering): void {
                     let low = 0;
                     let high = present.length;
 
-                    present.forEach((band, slot) => {
+                    const sourceBand = units[source]!.band;
+
+                    for (let slot = 0; slot < present.length; slot++) {
+                        const band = present[slot]!;
                         const target = bands[band]!;
-                        const sourceBand = units[source]!.band;
 
                         if (sourceLayer < target.first || sourceLayer > target.last || sourceBand === band) {
-                            return;
+                            continue;
                         }
 
                         const before =
@@ -157,7 +160,7 @@ export function orderLayers(layering: Layering): void {
                         } else {
                             low = Math.max(low, slot + 1);
                         }
-                    });
+                    }
 
                     if (Math.max(lower, low) <= Math.min(upper, high)) {
                         lower = Math.max(lower, low);
@@ -177,7 +180,13 @@ export function orderLayers(layering: Layering): void {
                 }
 
                 const at = row.indexOf(unit);
-                const slot = row.slice(0, at).filter((code) => code < 0).length;
+                let slot = 0;
+
+                for (let index = 0; index < at; index++) {
+                    if (row[index]! < 0) {
+                        slot += 1;
+                    }
+                }
 
                 if (slot < lower) {
                     row.splice(at, 1);
