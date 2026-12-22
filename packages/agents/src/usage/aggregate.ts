@@ -1,4 +1,4 @@
-import { addTotals, EMPTY_TOTALS, totalTokensOf } from '@adecore/agent-contracts';
+import { EMPTY_TOTALS, totalTokensOf } from '@adecore/agent-contracts';
 import type {
     UsageBucket,
     UsageModel,
@@ -54,6 +54,82 @@ function emptyTotals(): UsageTotals {
     return { ...EMPTY_TOTALS };
 }
 
+/* Adds to a sum of this module's own; `addTotals` makes a new one for every record. */
+function addInto(sum: UsageTotals, totals: UsageTotals): void {
+    sum.calls += totals.calls;
+    sum.input += totals.input;
+    sum.cacheRead += totals.cacheRead;
+    sum.cacheWrite += totals.cacheWrite;
+    sum.cacheWrite1h += totals.cacheWrite1h;
+    sum.output += totals.output;
+    sum.reasoning += totals.reasoning;
+}
+
+const QUARTER_MS = 15 * 60_000;
+const DAY_MS = 24 * 60 * 60_000;
+
+/* A day or an hour of the chart, with its buckets by provider, model and account. */
+interface Slot {
+    name: string;
+    buckets: Map<string, BucketAccumulator>;
+}
+
+/*
+ * The slot of a moment, null outside the period. The formatter costs more than all the sums of a
+ * record together, so it is asked once per quarter of an hour, which no zone in use splits.
+ */
+function slotReader({ timeZone, resolution, from, to }: UsageSummaryPayload): (timestampMs: number) => Slot | null {
+    const format = slotFormatter(timeZone, resolution);
+    const quarters = new Map<number, Slot | null>();
+    const slots = new Map<string, Slot>();
+
+    return (timestampMs) => {
+        const quarter = Math.floor(timestampMs / QUARTER_MS);
+        let slot = quarters.get(quarter);
+
+        if (slot === undefined) {
+            const name = slotOf(format, timestampMs, resolution);
+            const day = name.slice(0, 10);
+
+            if (day < from || day > to) {
+                slot = null;
+            } else {
+                slot = slots.get(name) ?? { name, buckets: new Map() };
+                slots.set(name, slot);
+            }
+
+            quarters.set(quarter, slot);
+        }
+
+        return slot;
+    };
+}
+
+/* A price holds for a model and tier on one day, since the review alias goes by the date. */
+function priceReader(prices: PriceBook): (record: UsageRecord) => PriceLookup {
+    const days = new Map<number, Map<string, PriceLookup>>();
+
+    return ({ model, serviceTier, timestampMs }) => {
+        const day = Math.floor(timestampMs / DAY_MS);
+        let known = days.get(day);
+
+        if (known === undefined) {
+            known = new Map();
+            days.set(day, known);
+        }
+
+        const key = serviceTier === undefined ? model : `${model}\0${serviceTier}`;
+        let lookup = known.get(key);
+
+        if (lookup === undefined) {
+            lookup = prices.look(model, serviceTier, timestampMs);
+            known.set(key, lookup);
+        }
+
+        return lookup;
+    };
+}
+
 interface BucketAccumulator {
     slot: string;
     provider: UsageProvider;
@@ -91,19 +167,19 @@ interface ModelRow extends ModelAccumulator {
 }
 
 function foldBucket(
-    buckets: Map<string, BucketAccumulator>,
-    slot: string,
+    buckets: BucketAccumulator[],
+    slot: Slot,
+    key: string,
     record: UsageRecord,
     account: string | null,
     price: ModelPrice | null,
     cost: number
 ): void {
-    const key = `${slot}\0${record.provider}\0${record.model}\0${account ?? ''}`;
-    let bucket = buckets.get(key);
+    let bucket = slot.buckets.get(key);
 
     if (bucket === undefined) {
         bucket = {
-            slot,
+            slot: slot.name,
             provider: record.provider,
             model: record.model,
             account,
@@ -114,10 +190,11 @@ function foldBucket(
             sessions: new Set()
         };
 
-        buckets.set(key, bucket);
+        slot.buckets.set(key, bucket);
+        buckets.push(bucket);
     }
 
-    bucket.totals = addTotals(bucket.totals, record.totals);
+    addInto(bucket.totals, record.totals);
     bucket.costUsd += cost;
     bucket.priced ||= price !== null || record.costUsd !== undefined;
     bucket.cacheSavingsUsd += price === null ? 0 : cacheSavingsOf(record.totals, price);
@@ -127,8 +204,7 @@ function foldBucket(
     }
 }
 
-function foldModel(models: Map<string, ModelRow>, record: UsageRecord, account: string | null, lookup: PriceLookup, cost: number): void {
-    const key = `${record.provider}\0${record.model}\0${account ?? ''}`;
+function foldModel(models: Map<string, ModelRow>, key: string, record: UsageRecord, account: string | null, lookup: PriceLookup, cost: number): void {
     let model = models.get(key);
 
     if (model === undefined) {
@@ -147,13 +223,13 @@ function foldModel(models: Map<string, ModelRow>, record: UsageRecord, account: 
         models.set(key, model);
     }
 
-    model.totals = addTotals(model.totals, record.totals);
+    addInto(model.totals, record.totals);
     model.costUsd += cost;
     model.priced ||= lookup.price !== null || record.costUsd !== undefined;
 }
 
 function foldProject(project: ProjectAccumulator, record: UsageRecord, cost: number): void {
-    project.totals = addTotals(project.totals, record.totals);
+    addInto(project.totals, record.totals);
     project.costUsd += cost;
     const share = project.byProvider.get(record.provider) ?? { costUsd: 0, tokens: 0 };
     share.costUsd += cost;
@@ -177,8 +253,9 @@ export async function aggregate(
     prices: PriceBook,
     known: readonly KnownProject[]
 ): Promise<Aggregation> {
-    const format = slotFormatter(payload.timeZone, payload.resolution);
-    const buckets = new Map<string, BucketAccumulator>();
+    const slotAt = slotReader(payload);
+    const priceOf = priceReader(prices);
+    const buckets: BucketAccumulator[] = [];
     const models = new Map<string, ModelRow>();
     const projects = new Map<string, ProjectAccumulator>();
     const sessions = new Set<string>();
@@ -194,17 +271,17 @@ export async function aggregate(
             continue;
         }
 
-        const slot = slotOf(format, record.timestampMs, payload.resolution);
-        const day = slot.slice(0, 10);
+        const slot = slotAt(record.timestampMs);
 
-        if (day < payload.from || day > payload.to) {
+        if (slot === null) {
             continue;
         }
 
-        const lookup = prices.look(record.model, record.serviceTier, record.timestampMs);
+        const lookup = priceOf(record);
         const cost = record.costUsd ?? (lookup.price === null ? 0 : costOf(record.totals, lookup.price));
-        foldBucket(buckets, slot, record, account, lookup.price, cost);
-        foldModel(models, record, account, lookup, cost);
+        const key = `${record.provider}\0${record.model}\0${account ?? ''}`;
+        foldBucket(buckets, slot, key, record, account, lookup.price, cost);
+        foldModel(models, key, record, account, lookup, cost);
 
         if (record.sessionId !== '') {
             sessions.add(`${record.provider}\0${record.sessionId}`);
@@ -226,7 +303,7 @@ export async function aggregate(
     }
 
     return {
-        buckets: [...buckets.values()]
+        buckets: buckets
             .map((bucket) => ({
                 slot: bucket.slot,
                 provider: bucket.provider,

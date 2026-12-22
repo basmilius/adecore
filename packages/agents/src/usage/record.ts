@@ -59,6 +59,8 @@ function maxTotals(into: UsageTotals, from: UsageTotals): void {
 export function foldByKey(records: readonly UsageRecord[]): UsageRecord[] {
     const folded: UsageRecord[] = [];
     const at = new Map<string, number>();
+    // Most messages are reported once, so a record is copied only when a second report is folded into it.
+    const copied = new Set<number>();
 
     for (const record of records) {
         if (record.dedupeKey === null) {
@@ -71,9 +73,15 @@ export function foldByKey(records: readonly UsageRecord[]): UsageRecord[] {
 
         if (seen === undefined) {
             at.set(record.dedupeKey, folded.length);
-            folded.push({ ...record, totals: { ...record.totals } });
+            folded.push(record);
 
             continue;
+        }
+
+        if (!copied.has(seen)) {
+            const first = folded[seen]!;
+            folded[seen] = { ...first, totals: { ...first.totals } };
+            copied.add(seen);
         }
 
         const into = folded[seen]!;

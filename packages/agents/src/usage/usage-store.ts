@@ -39,6 +39,8 @@ export class UsageStore {
     readonly state = new Map<string, ScanState>();
     private readonly dir: string;
     private pending: HistoryEntry[] = [];
+    // What `records` answered, until a transcript counts something else.
+    private folded: UsageRecord[] | null = null;
     private stateDirty = false;
     private gen: string | null = null;
     private base = 0;
@@ -53,6 +55,7 @@ export class UsageStore {
     async load(): Promise<void> {
         this.usage.clear();
         this.state.clear();
+        this.folded = null;
         const history = await readOptional(join(this.dir, HISTORY_FILE));
 
         if (history === null) {
@@ -89,7 +92,12 @@ export class UsageStore {
         await removeFile(join(this.dir, LEGACY_INDEX_FILE));
     }
 
-    records(): UsageRecord[] {
+    /* The same array until something changes, so a caller only reads it. */
+    records(): readonly UsageRecord[] {
+        if (this.folded !== null) {
+            return this.folded;
+        }
+
         const all: UsageRecord[] = [];
 
         for (const file of this.usage.values()) {
@@ -102,7 +110,9 @@ export class UsageStore {
             }
         }
 
-        return foldByKey(all);
+        this.folded = foldByKey(all);
+
+        return this.folded;
     }
 
     /* A transcript read from the start: what it counts now replaces what it counted. */
@@ -114,6 +124,7 @@ export class UsageStore {
         }
 
         this.usage.set(path, usage);
+        this.folded = null;
         this.pending.push({ path, op: 'set', usage });
     }
 
@@ -128,6 +139,7 @@ export class UsageStore {
 
         const entry: HistoryEntry = { path, op: 'add', usage: { ...added, records: foldByKey(added.records) } };
         applyEntry(this.usage, entry);
+        this.folded = null;
         this.pending.push(entry);
     }
 
