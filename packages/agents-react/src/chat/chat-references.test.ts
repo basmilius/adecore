@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { referablesOfChats, type Referable, type Referables } from '../host/references';
-import { referenceSuggestions, referenceTokens } from './chat-references';
+import { referenceDepth, referenceSuggestions, referenceTokens } from './chat-references';
 
 const ITEMS: Referable[] = [
     { id: 'view-research', name: 'Research Q3', kind: 'chat', group: 'views' },
@@ -55,6 +55,61 @@ describe('referenceSuggestions over a canvas', () => {
 
     test('typing the name of a canvas finds what stands on it', () => {
         expect(referenceSuggestions({ items, chatsOnly: false }, 'boa', [], 8).map((item) => item.id)).toEqual(['board', 'runner']);
+    });
+});
+
+describe('referenceSuggestions over a design', () => {
+    const board = { id: 'board', name: 'Board', kind: 'canvas' } as const;
+    const site = { id: 'site', name: 'Site', kind: 'design' } as const;
+    const shop = { id: 'shop', name: 'Shop', kind: 'design' } as const;
+
+    const items: Referable[] = [
+        { ...board, group: 'views' },
+        { ...site, group: 'views', trail: [board] },
+        { id: 'header', name: 'Header', kind: 'chat', group: 'views', trail: [board, site] },
+        { id: 'planner', name: 'Planner', kind: 'chat', group: 'views' },
+        { ...shop, group: 'views' },
+        { id: 'cart', name: 'Cart', kind: 'chat', group: 'views', trail: [shop] }
+    ];
+
+    const rows = (query: string, exclude: string[] = [], limit = 8, from = items): [string, number][] => {
+        const shown = referenceSuggestions({ items: from, chatsOnly: false }, query, exclude, limit);
+
+        return shown.map((item) => [item.id, referenceDepth(item, shown)]);
+    };
+
+    test('a chat stands one step under its design, and two under a design on a canvas', () => {
+        expect(rows('')).toEqual([
+            ['board', 0],
+            ['site', 1],
+            ['header', 2],
+            ['planner', 0],
+            ['shop', 0],
+            ['cart', 1]
+        ]);
+    });
+
+    test('a chat that matches brings everything it stands under, also a design that is picked', () => {
+        expect(rows('header')).toEqual([
+            ['board', 0],
+            ['site', 1],
+            ['header', 2]
+        ]);
+        expect(rows('cart', ['shop'])).toEqual([
+            ['shop', 0],
+            ['cart', 1]
+        ]);
+    });
+
+    test('the limit cuts from the end, so no chat stays without its design', () => {
+        expect(rows('', [], 5).map(([id]) => id)).toEqual(['board', 'site', 'header', 'planner', 'shop']);
+    });
+
+    test('a chat of a design the list leaves out stands on its own, not under the row above it', () => {
+        const asking = items.filter((item) => item.id !== 'shop');
+
+        expect(rows('shop', [], 8, asking)).toEqual([['cart', 0]]);
+        expect(rows('', [], 8, asking).at(-1)).toEqual(['cart', 0]);
     });
 });
 

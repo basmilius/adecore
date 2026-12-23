@@ -46,6 +46,16 @@ export function messageReferenceTokens(
     ];
 }
 
+/* What a reference stands under in the menu, outermost first: a canvas, a design, or a design on a canvas. */
+function parentsOf(item: Referable): string[] {
+    return (item.trail ?? []).filter((step) => step.kind === 'canvas' || step.kind === 'design').map((step) => step.id);
+}
+
+/* How many rows of `shown` an item stands under. A parent the menu does not list, such as the design of the chat that asks, indents nothing. */
+export function referenceDepth(item: Referable, shown: readonly Referable[]): number {
+    return parentsOf(item).filter((id) => shown.some((row) => row.id === id)).length;
+}
+
 /* What a `#query` offers, the canvas first: never an id in `exclude`, and only chats where the machine takes no more. */
 export function referenceSuggestions(referables: Referables, query: string, exclude: readonly string[], limit: number): Referable[] {
     const needle = query.toLowerCase();
@@ -59,9 +69,9 @@ export function referenceSuggestions(referables: Referables, query: string, excl
             [item.name, ...(item.trail ?? []).map((step) => step.name)].some((name) => name.toLowerCase().includes(needle))
     );
 
-    // A node never stands in the menu without its canvas above it, even a canvas that does not match or is picked.
-    const canvases = new Set(found.flatMap((item) => item.trail?.filter((step) => step.kind === 'canvas').map((step) => step.id) ?? []));
-    const matches = referables.items.filter((item) => found.includes(item) || canvases.has(item.id));
+    // A node or a chat of a design never stands in the menu without its parent above it, even one that does not match or is picked.
+    const parents = new Set(found.flatMap(parentsOf));
+    const matches = referables.items.filter((item) => found.includes(item) || parents.has(item.id));
 
     const taken = new Map<string, number>();
 

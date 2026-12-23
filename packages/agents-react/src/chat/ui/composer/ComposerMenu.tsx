@@ -7,6 +7,7 @@ import { MarkGlyph } from '../../../agents/AgentIcon';
 import { CliMark } from '../../../agents/AgentModelLabel';
 import { useChatHost } from '../../../host/host';
 import type { Referable } from '../../../host/references';
+import { referenceDepth } from '../../chat-references';
 import type { AccountSuggestion, ModelSuggestion } from '../../tag-suggestions';
 import { ModelMarks } from '../ModelMarks';
 import { referenceGlyph } from '../reference-icons';
@@ -219,13 +220,14 @@ function ReferenceMenu({ menus }: { menus: Menus }) {
                             </Menu.Label>
                             {items.map((item) => {
                                 const index = referenceMatches.indexOf(item);
+                                const depth = referenceDepth(item, items);
 
                                 return (
                                     <MenuOption
                                         key={item.id}
                                         menus={menus}
                                         index={index}
-                                        className={clsx('items-center', item.trail?.at(-1)?.kind === 'canvas' && 'pl-6')}
+                                        className={clsx('items-center', depth === 1 && 'pl-6', depth > 1 && 'pl-10')}
                                         onPick={() => menus.chooseReference(item)}
                                     >
                                         {referenceGlyph(ReferenceIcon, { id: item.id, kind: item.kind, size: 14, className: 'shrink-0 text-text-faint' })}
