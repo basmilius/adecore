@@ -1,13 +1,15 @@
 import type { ChatSkill } from '@adecore/agent-contracts';
 import { Surface } from '@adecore/ui';
 import clsx from 'clsx';
-import { useLayoutEffect, useRef, type SetStateAction } from 'react';
+import { useLayoutEffect, useRef, type ReactNode, type SetStateAction } from 'react';
 import { useChatHost, type HostSkill } from '../../host/host';
 import type { Referables } from '../../host/references';
 import { isImeKey } from '../ime-key';
 import { chipDecorations } from './composer/chips';
+import { ComposerBox } from './composer/ComposerBox';
 import { ComposerMenu } from './composer/ComposerMenu';
 import { pickInMenu } from './composer/key-handler';
+import { pointSurface, pressSurface } from './composer/surface';
 import { usePromptMenus, type PromptDraft } from './composer/use-prompt-menus';
 import { ComposerInput, type ComposerInputHandle } from './ComposerInput';
 
@@ -28,10 +30,17 @@ interface PromptEditorProps {
     referables: Referables;
     providerName?: string;
     disabled?: boolean;
+    /* A row under the text, such as `RunSettings`. With it the field is drawn as the composer's card. */
+    footer?: ReactNode;
     className?: string;
 }
 
 const NO_COMMANDS: readonly string[] = [];
+
+// The picker hangs under the field, so in a form that scrolls it can open past the edge.
+function showWhole(picker: HTMLElement | null): void {
+    picker?.scrollIntoView({ block: 'nearest' });
+}
 
 /*
  * A prompt written now and sent later, as a form field: the composer's editor with its pickers and chips,
@@ -50,6 +59,7 @@ export function PromptEditor({
     referables,
     providerName,
     disabled = false,
+    footer,
     className
 }: PromptEditorProps) {
     const host = useChatHost();
@@ -116,35 +126,50 @@ export function PromptEditor({
         return pickInMenu(e, menus);
     };
 
+    const boxed = footer !== undefined;
+
+    const input = (
+        <ComposerInput
+            ref={inputRef}
+            dictationToolbar={null}
+            className={clsx('composer-input prompt-editor select-text text-sm leading-normal text-text', boxed && 'in-box')}
+            value={value.text}
+            placeholder={placeholder}
+            disabled={disabled}
+            tabbable
+            extensions={extensions}
+            aria={menus.inputAria}
+            onChange={(text, selection, state) => {
+                setText(text);
+                menus.setMenuIndex(0);
+                menus.trackTriggers(text, selection, state);
+            }}
+            onSelectionChange={menus.trackTriggers}
+            onBlur={menus.close}
+            onKeyDown={onKeyDown}
+        />
+    );
+
     return (
         <div className={clsx('relative', className)}>
             {/* Over the form under the field, not inside it, so what a person types never moves while the picker opens and closes. */}
             {menus.menuOpen && (
-                <Surface className="absolute inset-x-0 top-full z-50 mt-1 overflow-hidden rounded-lg bg-clip-padding *:border-b-0">
+                <Surface ref={showWhole} className="absolute inset-x-0 top-full z-50 mt-1 overflow-hidden rounded-lg bg-clip-padding *:border-b-0">
                     <ComposerMenu menus={menus} />
                 </Surface>
             )}
-            <div className="field h-auto overflow-hidden p-0 focus-ring-within">
-                <ComposerInput
-                    ref={inputRef}
-                    dictationToolbar={null}
-                    className="composer-input prompt-editor select-text text-sm leading-normal text-text"
-                    value={value.text}
-                    placeholder={placeholder}
-                    disabled={disabled}
-                    tabbable
-                    extensions={extensions}
-                    aria={menus.inputAria}
-                    onChange={(text, selection, state) => {
-                        setText(text);
-                        menus.setMenuIndex(0);
-                        menus.trackTriggers(text, selection, state);
-                    }}
-                    onSelectionChange={menus.trackTriggers}
-                    onBlur={menus.close}
-                    onKeyDown={onKeyDown}
-                />
-            </div>
+            {boxed ? (
+                <ComposerBox
+                    footer={footer}
+                    className={clsx(!disabled && 'data-[text-cursor]:cursor-text')}
+                    onPointerOver={pointSurface}
+                    onMouseDown={(event) => !disabled && pressSurface(event, inputRef.current)}
+                >
+                    {input}
+                </ComposerBox>
+            ) : (
+                <div className="field h-auto overflow-hidden p-0 focus-ring-within">{input}</div>
+            )}
         </div>
     );
 }

@@ -32,7 +32,7 @@ A provider with many models shows the picked one and the default, and a "Models 
 
 A star beside a model adds it to the person's favorites, which come first in their CLI's list. Favorites live per CLI in browser storage and never reach a host.
 
-A model whose catalog entry has `minCliVersion` cannot be picked while the CLI is older. Its row reads "Requires Claude Code 2.1 or later on &lt;machine&gt;", with a button to the provider settings, and the host names the machine with `useMachineLabel`. A chat that reported the model running lifts the requirement. The requirement holds the CLI's name and the minimum version. `pickerEntriesOf(providers, query, legacyOpen, expanded, current, favoritesOf)` builds the rows, each a `PickerEntry`.
+A model whose catalog entry has `minCliVersion` cannot be picked while the CLI is older. Its row reads "Requires Claude Code 2.1 or later on &lt;machine&gt;", with a button to the provider settings, and the host names the machine with `useMachineLabel`. The composer's pill does the same. A chat that reported the model running lifts the requirement. The requirement holds the CLI's name and the minimum version. `pickerEntriesOf(providers, query, legacyOpen, expanded, current, favoritesOf)` builds the rows, each a `PickerEntry`.
 
 ## ModelOptionControl
 
@@ -47,5 +47,9 @@ One of a model's options, such as effort, drawn from its `ModelOptionDescriptor`
 ## Run settings and accounts
 
 The composer's pill shows the model, its options, the permission mode, the context with its breakdown, compacting, and the account when there are several. `RUNTIME_MODES`, `runtimeModeLabel(mode)` and `runtimeModeHint(mode)` name the modes.
+
+`RunSettings` is that pill for a form outside a chat, such as a scheduled prompt. It takes `providers`, `provider`, `selection`, `model`, `runtimeMode`, `open` and `account`, and calls `onOpenChange`, `onModel`, `onOption` and `onMode`. Leave out `context` and the context meter and compacting go. `side` and `kbd` work as they do for `ModelPicker`.
+
+`usePlannedAccountChoice(kind, account, rule?)` returns the accounts for that form as a `PlannedAccountChoice`. Its `currentId` is `null` while no account is named, and each start then picks one. Pass it to `RunSettings` as `account={{ choice, started: false, onPick, onDefault }}`; `onDefault` adds a "Default account" row that names none. A named account that is off or gone keeps the choice, so a person can pick another.
 
 `useAccountChoice(kind, account, chatId)` returns the accounts a chat may pick as an `AccountChoice`, or `null` while the CLI has one. It keeps the chat's own account listed even when turned off, and leaves out what the host's `useAccountRule` turns off. For a chat that does not exist yet, `useNewAccountChoice(kind, rule?)` returns a state: `loading`, `unsupported` (the machine keeps no accounts for the CLI) or `ready` with the enabled accounts in `offered`, plus `projectDefault`, `providerName` and `nameOf`. Accounts come in the person's order (`orderedAccountIds`); a start that names none goes to the top account that is on. Against a host that does not answer `accounts.reorder`, `accountFor` still reads the account picked per CLI and host. `startingSelection` and the other preference helpers in `@adecore/agents-react/chat` read the remembered model per CLI.

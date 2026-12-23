@@ -1,3 +1,6 @@
+import type { MouseEvent, PointerEvent } from 'react';
+import type { ComposerInputHandle } from '../ComposerInput';
+
 /* Anything with an action of its own; `data-composer-action` marks one a role cannot name, such as a control of the host's. */
 const ACTIONS = [
     'a',
@@ -47,4 +50,20 @@ export function surfacePartOf(target: EventTarget | null, surface: Element): 'in
     const action = element.closest(ACTIONS);
 
     return action !== null && surface.contains(action) ? 'action' : 'surface';
+}
+
+/* Marks the surface while the pointer is where a press would write, so it can show the cursor of text there. */
+export function pointSurface(event: PointerEvent<HTMLDivElement>): void {
+    event.currentTarget.toggleAttribute('data-text-cursor', surfacePartOf(event.target, event.currentTarget) !== 'action');
+}
+
+/* A press on the space around the text field writes at the end of the text. */
+export function pressSurface(event: MouseEvent<HTMLDivElement>, input: ComposerInputHandle | null): void {
+    if (event.button !== 0 || event.defaultPrevented || surfacePartOf(event.target, event.currentTarget) !== 'surface') {
+        return;
+    }
+
+    // Nothing around the field selects, so the default would only blur it on the way, closing its picker and lifting a held prompt card.
+    event.preventDefault();
+    input?.setCaret(Infinity);
 }

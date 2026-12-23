@@ -11,6 +11,7 @@ import { useAccountChoice, useAccountColorId } from '../../account-choice';
 import type { StashedPrompt } from '../../stash';
 import { composerStopLabel } from '../../subagent-list';
 import { RunSettings } from '../RunSettings';
+import { ComposerFooter } from './ComposerBox';
 import { ComposerPlusMenu, type PlusMenuSigils } from './ComposerPlusMenu';
 import type { ChatControls } from './use-chat-controls';
 
@@ -94,7 +95,7 @@ export function ComposerControls({
 
     return (
         // The composer's controls are round, from attach to send, so they keep their own shape instead of `.icon-btn`'s.
-        <div className="flex items-center gap-2 pt-3 pr-3.5 pb-3.5 pl-5 @max-md/composer:gap-1.5 @max-md/composer:p-3 @max-md/composer:pt-2.5">
+        <ComposerFooter>
             <ComposerPlusMenu
                 writable={writable}
                 attachable={attachable}
@@ -129,9 +130,7 @@ export function ComposerControls({
                 onModel={controls.chooseModel}
                 onOption={(id, value) => controls.configure({ selection: { ...info.selection, options: { ...info.selection.options, [id]: value } } })}
                 onMode={(runtimeMode) => controls.configure({ runtimeMode })}
-                usage={info.usage}
-                compactDisabled={busy || !writable}
-                onCompact={controls.compact}
+                context={{ usage: info.usage, compactDisabled: busy || !writable, onCompact: controls.compact }}
                 account={accountChoice === null ? null : { choice: accountChoice, started, onPick: controls.chooseAccount }}
                 {...(accountColorId === undefined ? {} : { accountColorId })}
             />
@@ -163,6 +162,6 @@ export function ComposerControls({
                 )}
                 {send.onContinue === null && send.visible && <SendButton send={send} />}
             </div>
-        </div>
+        </ComposerFooter>
     );
 }

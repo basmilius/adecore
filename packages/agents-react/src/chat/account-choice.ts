@@ -18,6 +18,11 @@ export interface AccountChoice {
     nameOf(entry: AccountEntry): string;
 }
 
+/* The choice for work that starts its chats later, such as a scheduled prompt: `currentId` is null while it names none and each start picks. */
+export interface PlannedAccountChoice extends Omit<AccountChoice, 'currentId'> {
+    currentId: string | null;
+}
+
 /* The color a person gave the account the chat runs under, also when it is the CLI's only one. */
 export function useAccountColorId(kind: AgentKind, account: string | undefined): string | undefined {
     const accounts = useProviderAccounts((row) => row.accounts);
@@ -53,6 +58,35 @@ export function useAccountChoice(kind: AgentKind | null, account: string | undef
         offered: projectOffered(offeredAccounts(entries, currentId), rule, kind, currentId),
         currentId,
         current: entries.find((entry) => entry.id === currentId) ?? null,
+        providerName,
+        nameOf: (entry: AccountEntry) => accountName(entry, providerName)
+    };
+}
+
+/*
+ * The accounts work that starts later may name on the machine in scope, within what its project says.
+ * Null while there is nothing to choose: fewer than two accounts that are on, and none named. A named
+ * one keeps the choice, also once it is off or gone, so a person can pick another.
+ */
+export function usePlannedAccountChoice(kind: AgentKind | null, account: string | undefined, rule: AccountRule | null = null): PlannedAccountChoice | null {
+    const accounts = useProviderAccounts((row) => row.accounts);
+    const providerName = useProviders((row) => row.providers.find((entry) => entry.kind === kind)?.name) ?? kind ?? '';
+
+    if (kind === null || accounts === null) {
+        return null;
+    }
+
+    const entries = accountsOfKind(accounts, kind);
+
+    if (account === undefined && !hasAccountChoice(entries)) {
+        return null;
+    }
+
+    return {
+        accounts,
+        offered: projectOffered(offeredAccounts(entries, account), rule, kind, account),
+        currentId: account ?? null,
+        current: entries.find((entry) => entry.id === account) ?? null,
         providerName,
         nameOf: (entry: AccountEntry) => accountName(entry, providerName)
     };

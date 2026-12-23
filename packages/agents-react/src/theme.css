@@ -539,6 +539,10 @@
     min-height: 80px;
     padding: 6px 10px;
 }
+/* With a row under it (`footer`) it is the composer's card, so it keeps the composer's inset. */
+.composer-input.prompt-editor.in-box .cm-editor .cm-scroller .cm-content {
+    padding: 18px 14px 6px 20px;
+}
 .composer-hints,
 .composer-hints-extra,
 .composer-hint {

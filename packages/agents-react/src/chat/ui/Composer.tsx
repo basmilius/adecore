@@ -3,7 +3,7 @@ import { Button, Icon, Kbd, PromptDialog, Surface, Tooltip } from '@adecore/ui';
 import { formatNumber } from '@adecore/ui/format';
 import clsx from 'clsx';
 import { ChevronDown } from 'lucide-react';
-import { useEffect, useRef, useState, useSyncExternalStore, type MouseEvent, type PointerEvent } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ChatSendExtras } from '../../chat-client';
 import type { ChatThreadInfo } from '../../chat-sink';
@@ -23,6 +23,7 @@ import { sendShortcut } from '../send-key';
 import { scrollTimelineToEnd, subscribeTimelineEnd, timelineAtEnd } from '../timeline-scroll';
 import { ChatActivity } from './ChatActivity';
 import { chipDecorations } from './composer/chips';
+import { ComposerBox } from './composer/ComposerBox';
 import { ComposerControls } from './composer/ComposerControls';
 import { ComposerMenu } from './composer/ComposerMenu';
 import { ComposerStatusLine } from './composer/ComposerStatusLine';
@@ -31,7 +32,7 @@ import { imagesOf, type ImagesChange } from './composer/image-field';
 import { composerKeyHandler } from './composer/key-handler';
 import { useHintedPlaceholder } from './composer/placeholder';
 import { QueuedMessages } from './composer/QueuedMessages';
-import { surfacePartOf } from './composer/surface';
+import { pointSurface, pressSurface } from './composer/surface';
 import { useChatControls } from './composer/use-chat-controls';
 import { useCompactionOffer } from './composer/use-compaction-offer';
 import { useComposerDraft } from './composer/use-composer-draft';
@@ -343,20 +344,6 @@ function ChatComposer({
         cancelImport: files.cancelImport
     });
 
-    const pointSurface = (event: PointerEvent<HTMLDivElement>) => {
-        event.currentTarget.toggleAttribute('data-text-cursor', surfacePartOf(event.target, event.currentTarget) !== 'action');
-    };
-
-    const pressSurface = (event: MouseEvent<HTMLDivElement>) => {
-        if (!writable || event.button !== 0 || event.defaultPrevented || surfacePartOf(event.target, event.currentTarget) !== 'surface') {
-            return;
-        }
-
-        // Nothing around the field selects, so the default would only blur it on the way, closing its picker and lifting a held prompt card.
-        event.preventDefault();
-        inputRef.current?.setCaret(Infinity);
-    };
-
     return (
         <div className="chat-composer-content pointer-events-none relative z-10 @container/composer-area w-full">
             {/* Over the composer rather than in the thread, since the composer's height is the one it always clears.
@@ -374,14 +361,10 @@ function ChatComposer({
                 </div>
             )}
             <ChatActivity chatId={chatId} workflows={workflowPill} />
-            <div
-                className={clsx(
-                    // Above the status line, whose fade starts under the card's lower edge.
-                    '@container/composer pointer-events-auto relative z-1 flex flex-col overflow-hidden rounded-2xl border shadow-float backdrop-blur-[14px] focus-ring-within',
-                    files.dragging
-                        ? 'border-accent bg-[color-mix(in_srgb,var(--accent-soft)_60%,var(--surface-raised))]'
-                        : 'border-border bg-[color-mix(in_srgb,var(--surface-raised)_92%,transparent)]'
-                )}
+            {/* Above the status line, whose fade starts under the card's lower edge. */}
+            <ComposerBox
+                dragging={files.dragging}
+                className="@container/composer pointer-events-auto relative z-1 shadow-float backdrop-blur-[14px]"
                 {...files.dropTarget}
             >
                 {host.ComposerHeaderSlot && <host.ComposerHeaderSlot scopeId={scope.id} chatId={chatId} disabled={!writable} focused={focused} />}
@@ -396,7 +379,11 @@ function ChatComposer({
                     onAllAnswered={() => inputRef.current?.focus()}
                     hold={hold}
                 >
-                    <div className={clsx(writable && 'data-[text-cursor]:cursor-text')} onPointerOver={pointSurface} onMouseDown={pressSurface}>
+                    <div
+                        className={clsx(writable && 'data-[text-cursor]:cursor-text')}
+                        onPointerOver={pointSurface}
+                        onMouseDown={(event) => writable && pressSurface(event, inputRef.current)}
+                    >
                         <LimitDock chatId={chatId} info={info} />
                         <GoalDock chatId={chatId} info={info} goals={capabilities?.goals} />
                         {compactionOffer && (
@@ -546,7 +533,7 @@ function ChatComposer({
                         />
                     </div>
                 </PromptComposer>
-            </div>
+            </ComposerBox>
             <ComposerStatusLine items={statusItems} />
             <PromptDialog
                 open={controls.confirmClear}

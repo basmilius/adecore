@@ -32,6 +32,8 @@ A composer belongs to one chat. Drawn for another `chatId`, it starts over as th
 <PromptEditor value={draft} onChange={setDraft} label="Prompt" placeholder="What should the agent do?" skills={skills} cwd={folder} referables={referables} />
 ```
 
+Pass `footer` to draw it as the composer's card, with that row under the text. [`RunSettings`](../providers/model-picker.md#run-settings-and-accounts) fits there. `ComposerBox` is the card on its own, with the same `footer`, to show a prompt that cannot be edited in the same look.
+
 ## Sending
 
 `onSend(text, extras)` gets the text without the white space around it and `ChatSendExtras`: the picked `mentions`, `skills` and `chats`, and the `attachments` as uploads. A quote becomes a Markdown quote above the text. Paths and skill names stay in the text too; the lists are what the thread draws as chips. A file named in the text is the label `[Image #N]` or `[File #N]` there, and the named files come first in `attachments`; see [Files named in the text](#files-named-in-the-text).

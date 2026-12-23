@@ -29,21 +29,26 @@ import {
     ShieldQuestionMark,
     SlidersHorizontal,
     Star,
+    Users,
     type LucideIcon
 } from 'lucide-react';
-import { Fragment, useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { Fragment, useContext, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { limitsOfAccount } from '../../agents/account-limits';
 import { AccountDot } from '../../agents/AccountDot';
 import { accountColor, canContinueOn } from '../../agents/accounts';
 import { AgentIcon } from '../../agents/AgentIcon';
 import { modelName } from '../../agents/model-name';
+import { modelRequirementOf } from '../../agents/model-requirement';
 import { localizedOption } from '../../agents/option-words';
 import type { ChatThreadInfo } from '../../chat-sink';
 import { useChatHost } from '../../host/host';
+import { useHostMachineLabel } from '../../host/host-hooks';
+import { ChatScopeContext } from '../../scope';
+import { useReportedModelsByProvider } from '../../state/chats';
 import { PROVIDER_COLORS } from '../../usage/format';
 import { useUsageLimits } from '../../usage/limits';
-import type { AccountChoice } from '../account-choice';
+import type { AccountChoice, PlannedAccountChoice } from '../account-choice';
 import { CONTEXT_OPTION, contextFraction, contextSegments, orderOptions, type ContextPart } from '../logic/context-usage';
 import { EFFORT_OPTION } from '../logic/effort';
 import { favoritesFirst, searchModels, shortlistOf, wantsModelSearch } from '../logic/picker-entries';
@@ -93,22 +98,35 @@ interface RunSettingsProps {
     onModel(provider: AgentKind, slug: string): void;
     onOption(id: string, value: string | boolean): void;
     onMode(mode: RuntimeMode): void;
-    usage: ChatUsage;
-    /* While a turn runs, or without a machine, compacting has to wait. */
-    compactDisabled: boolean;
-    onCompact(): void;
+    /* How full the chat's context is; absent for settings of a chat that does not exist yet. */
+    context?: RunContext;
     /* Null while the chat's CLI has fewer than two accounts that are on. */
     account: AccountPick | null;
     /* The color a person gave the account the chat runs under, which tints the mark also when it is the only account. */
     accountColorId?: string;
+    /* The composer's `/model`; `null` outside a chat, where that command does nothing. */
+    kbd?: string | null;
+    side?: 'top' | 'bottom';
+}
+
+interface RunContext {
+    usage: ChatUsage;
+    /* While a turn runs, or without a machine, compacting has to wait. */
+    compactDisabled: boolean;
+    onCompact(): void;
 }
 
 interface AccountPick {
-    choice: AccountChoice;
+    choice: AccountChoice | PlannedAccountChoice;
     /* Once the chat spoke, only an account that reads its conversation can take it over. */
     started: boolean;
     onPick(id: string): void;
+    /* Offers the default account, which names none and leaves the pick to each start. */
+    onDefault?(): void;
 }
+
+// No account has an empty id, so this is the radio value of naming none.
+const NO_ACCOUNT = '';
 
 function optionSummary(option: ModelOptionDescriptor, selection: ModelSelection): string | null {
     const value = selection.options[option.id];
@@ -158,14 +176,14 @@ export function RunSettings({
     onModel,
     onOption,
     onMode,
-    usage,
-    compactDisabled,
-    onCompact,
+    context,
     account,
-    accountColorId
+    accountColorId,
+    kbd = '/model',
+    side = 'top'
 }: RunSettingsProps) {
     const { t } = useTranslation('agent-chat');
-    const { accents } = useChatHost();
+    const { accents, openSettings } = useChatHost();
     const [query, setQuery] = useState('');
     const searchRef = useRef<HTMLInputElement>(null);
     const owner = providers.find((entry) => entry.kind === provider);
@@ -177,20 +195,20 @@ export function RunSettings({
     const summary = options.flatMap((option) => {
         const label = optionSummary(option, selection);
 
-        return label === null ? [] : [{ id: option.id, label, ring: option.id === CONTEXT_OPTION }];
+        return label === null ? [] : [{ id: option.id, label, ring: context !== undefined && option.id === CONTEXT_OPTION }];
     });
 
     // A CLI without a context choice still fills one, so the ring stands on its own next to the size.
     const hasContextOption = options.some((option) => option.id === CONTEXT_OPTION);
-    const standaloneContext = !hasContextOption && Boolean(usage.contextWindow);
+    const standaloneContext = !hasContextOption && Boolean(context?.usage.contextWindow);
 
     if (standaloneContext) {
-        summary.push({ id: CONTEXT_OPTION, label: formatTokens(usage.contextWindow ?? 0), ring: true });
+        summary.push({ id: CONTEXT_OPTION, label: formatTokens(context?.usage.contextWindow ?? 0), ring: true });
     }
 
     // Reasoning and the other knobs read as words after the model's name; the context stands apart with its ring.
     const words = summary.filter((entry) => !entry.ring).sort((a, b) => Number(b.id === EFFORT_OPTION) - Number(a.id === EFFORT_OPTION));
-    const context = summary.find((entry) => entry.ring) ?? null;
+    const ringed = summary.find((entry) => entry.ring) ?? null;
     const usageKind = UsageProviderSchema.safeParse(provider);
     const providerColor = usageKind.success ? PROVIDER_COLORS[usageKind.data] : null;
     // A chosen account without a color of its own still reads apart by the provider's; a sole one without a color keeps the mark as it is.
@@ -219,6 +237,11 @@ export function RunSettings({
     const favoritesOf = (kind: AgentKind): ReadonlySet<string> => favoriteModelsOf(favorites, kind);
 
     const found = query.trim() === '' ? null : searchModels(inPickerOrder(providers), query, favoritesOf);
+
+    const machine = useHostMachineLabel(useContext(ChatScopeContext)?.id ?? '');
+    const reportedOf = useReportedModelsByProvider();
+
+    const requirementOf = (entry: ProviderInfo, row: ModelInfo) => modelRequirementOf(row, entry, reportedOf(entry.kind));
 
     // The menu moves the focus to its popup as it opens, so the search field takes it a frame later.
     useEffect(() => {
@@ -269,10 +292,11 @@ export function RunSettings({
 
         if (event.key === 'Enter') {
             event.preventDefault();
-            const first = found?.[0];
+            const hits = (found ?? []).flatMap(({ entry, models }) => models.map((row) => ({ entry, row })));
+            const first = hits.find(({ entry, row }) => requirementOf(entry, row) === null);
 
             if (first !== undefined) {
-                onModel(first.entry.kind, first.models[0]!.slug);
+                onModel(first.entry.kind, first.row.slug);
                 changeOpen(false);
             }
 
@@ -287,12 +311,27 @@ export function RunSettings({
     // The name wraps rather than truncates, so a long name a provider gives is read whole.
     const modelRow = (entry: ProviderInfo, row: ModelInfo) => {
         const starred = favoritesOf(entry.kind).has(row.slug);
+        const requirement = requirementOf(entry, row);
 
         return (
             <Menu.Row key={row.slug} aria-label={row.name}>
-                <Menu.RadioItem value={modelValue(entry.kind, row.slug)}>
+                <Menu.RadioItem
+                    value={modelValue(entry.kind, row.slug)}
+                    disabled={requirement !== null}
+                    // Faint rather than see-through, since the reason under the name has to be read.
+                    className="data-disabled:text-text-faint data-disabled:opacity-100"
+                >
                     <AgentIcon kind={entry.kind} size={14} className="shrink-0" />
-                    <span className="min-w-0 break-words">{row.name}</span>
+                    <span className="flex min-w-0 flex-col">
+                        <span className="break-words">{row.name}</span>
+                        {requirement !== null && (
+                            <span className="text-xs">
+                                {machine === null
+                                    ? t('pickers.model.requiresHere', { cli: requirement.cli, version: requirement.minVersion })
+                                    : t('pickers.model.requires', { cli: requirement.cli, version: requirement.minVersion, machine })}
+                            </span>
+                        )}
+                    </span>
                     <ModelMarks model={row} />
                 </Menu.RadioItem>
                 <Menu.RowAction
@@ -324,6 +363,14 @@ export function RunSettings({
             );
         });
     };
+
+    // A CLI that is too old says it per model; the way to its settings stands under them once.
+    const settingsRow = (entry: ProviderInfo, models: ModelInfo[]) =>
+        models.some((row) => requirementOf(entry, row) !== null) && (
+            <Menu.Item className="text-xs text-text-muted" onClick={() => openSettings('providers')}>
+                {t('pickers.model.providerSettings')}
+            </Menu.Item>
+        );
 
     // A provider with many models shows the starred ones, the default and the chosen one, with all of them one submenu away.
     const providerModels = (entry: ProviderInfo, models: ModelInfo[]) => {
@@ -361,13 +408,14 @@ export function RunSettings({
                         </Menu.GroupLabel>
                     )}
                     {providerModels(entry, models)}
+                    {settingsRow(entry, models)}
                 </Menu.Group>
             </Fragment>
         ));
 
     return (
         <Menu.Root open={open} onOpenChange={changeOpen} highlightItemOnHover={!searchable}>
-            <Tooltip label={permissionHint ?? t('pickers.settings.title')} kbd="/model">
+            <Tooltip label={permissionHint ?? t('pickers.settings.title')} kbd={kbd ?? undefined}>
                 {/* Styled from `open`: the tooltip puts `data-popup-open` on the same trigger. */}
                 <Menu.Trigger
                     disabled={disabled}
@@ -390,11 +438,11 @@ export function RunSettings({
                                 </span>
                             ))}
                         </span>
-                        {context !== null && (
+                        {context !== undefined && ringed !== null && (
                             <span className="flex shrink-0 items-center gap-2 @max-xl/composer:gap-1.5">
                                 <span className="text-text-faint">·</span>
-                                <ContextRing usage={usage} />
-                                <span className="@max-xl/composer:hidden">{context.label}</span>
+                                <ContextRing usage={context.usage} />
+                                <span className="@max-xl/composer:hidden">{ringed.label}</span>
                             </span>
                         )}
                         <span className="shrink-0 text-text-faint">·</span>
@@ -409,7 +457,7 @@ export function RunSettings({
                     <Icon icon={open ? ChevronUp : ChevronDown} size={12} className="shrink-0 @max-sm/composer:hidden" />
                 </Menu.Trigger>
             </Tooltip>
-            <Menu.Popup side="top" sideOffset={8} align="start" className="w-80" onKeyDownCapture={onPopupKey}>
+            <Menu.Popup side={side} sideOffset={8} align="start" className="w-80" onKeyDownCapture={onPopupKey}>
                 {providers.length === 0 && <div className="px-2.5 py-3 text-xs text-text-faint">{t('pickers.model.noProvider')}</div>}
                 {searchable && (
                     <div className="flex items-center gap-2 border-b border-border px-2.5">
@@ -440,6 +488,7 @@ export function RunSettings({
                                         </Menu.GroupLabel>
                                     )}
                                     {byMaker(entry, models)}
+                                    {settingsRow(entry, models)}
                                 </Menu.Group>
                             </Fragment>
                         ))}
@@ -505,10 +554,10 @@ export function RunSettings({
                         {options.map((option) => (
                             <OptionRow key={option.id} option={option} selection={selection} onChange={(value) => onOption(option.id, value)} />
                         ))}
-                        {(hasContextOption || standaloneContext) && (
+                        {context !== undefined && (hasContextOption || standaloneContext) && (
                             <>
                                 <Menu.Separator />
-                                <ContextUsage usage={usage} disabled={compactDisabled} onCompact={onCompact} />
+                                <ContextUsage usage={context.usage} disabled={context.compactDisabled} onCompact={context.onCompact} />
                             </>
                         )}
                     </>
@@ -526,16 +575,29 @@ export function RunSettings({
 function AccountSubmenu({ provider, account }: { provider: AgentKind; account: AccountPick }) {
     const host = useChatHost();
     const { t } = useTranslation('agent-chat');
-    const { choice, started, onPick } = account;
+    const { choice, started, onPick, onDefault } = account;
+    const { currentId, current } = choice;
+
+    const pick = (id: string): void => {
+        if (id === NO_ACCOUNT) {
+            onDefault?.();
+
+            return;
+        }
+
+        onPick(id);
+    };
 
     return (
         <Menu.SubmenuRoot>
             <Menu.SubmenuTrigger className="text-text-muted">
                 <span className="grid w-3.5 shrink-0 place-items-center">
-                    <AccountDot color={choice.current?.account.color} />
+                    {currentId === null ? <Icon icon={Users} size={14} className="text-text-faint" /> : <AccountDot color={current?.account.color} />}
                 </span>
                 <span className="min-w-0 grow truncate">{t('pickers.account.label')}</span>
-                <Menu.Hint className="truncate">{choice.current === null ? choice.currentId : choice.nameOf(choice.current)}</Menu.Hint>
+                <Menu.Hint className="truncate">
+                    {currentId === null ? t('pickers.account.default') : current === null ? currentId : choice.nameOf(current)}
+                </Menu.Hint>
             </Menu.SubmenuTrigger>
             <Menu.Popup className="min-w-64">
                 <Menu.Group>
@@ -543,8 +605,17 @@ function AccountSubmenu({ provider, account }: { provider: AgentKind; account: A
                         <AgentIcon kind={provider} size={12} />
                         {choice.providerName}
                     </Menu.GroupLabel>
-                    <Menu.RadioGroup value={choice.currentId} onValueChange={(id: string) => onPick(id)}>
-                        <AccountRows choice={choice} locked={(id) => started && !canContinueOn(choice.accounts, provider, choice.currentId, id)} />
+                    <Menu.RadioGroup value={currentId ?? NO_ACCOUNT} onValueChange={pick}>
+                        {onDefault !== undefined && (
+                            <Menu.RadioItem value={NO_ACCOUNT}>
+                                <span className="flex min-w-0 grow items-center gap-2">
+                                    {/* As wide as an account's dot, so the names line up. */}
+                                    <span aria-hidden className="size-2 shrink-0" />
+                                    <span className="truncate">{t('pickers.account.default')}</span>
+                                </span>
+                            </Menu.RadioItem>
+                        )}
+                        <AccountRows choice={choice} locked={(id) => started && !canContinueOn(choice.accounts, provider, currentId ?? undefined, id)} />
                     </Menu.RadioGroup>
                 </Menu.Group>
                 <Menu.Separator />
@@ -558,7 +629,7 @@ function AccountSubmenu({ provider, account }: { provider: AgentKind; account: A
 }
 
 /* Mounted only while the submenu is open, since asking for the plan windows starts a CLI per account. */
-function AccountRows({ choice, locked }: { choice: AccountChoice; locked(id: string): boolean }) {
+function AccountRows({ choice, locked }: { choice: Pick<AccountChoice, 'offered' | 'nameOf'>; locked(id: string): boolean }) {
     const { t } = useTranslation('agent-chat');
     const limits = useUsageLimits();
 
