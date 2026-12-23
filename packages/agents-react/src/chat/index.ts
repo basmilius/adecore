@@ -1,5 +1,12 @@
 // Public API: exports.test.ts snapshots this list, so a name added or dropped here is an API change.
-export { type AccountChoice, type PlannedAccountChoice, useAccountChoice, useNewAccountChoice, usePlannedAccountChoice } from './account-choice';
+export {
+    type AccountChoice,
+    type PlannedAccountChoice,
+    useAccountChoice,
+    useAccountColorId,
+    useNewAccountChoice,
+    usePlannedAccountChoice
+} from './account-choice';
 export { actionsOf, useChatActions } from './actions';
 export { backgroundTaskName, backgroundTaskTime, type ChatThreadBackgroundTask } from './activity';
 export { type ChatSendExtras, ChatClient } from '../chat-client';

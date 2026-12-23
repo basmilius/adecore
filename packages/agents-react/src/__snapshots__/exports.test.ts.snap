@@ -172,6 +172,7 @@ exports[`the public API ./chat exports these names 1`] = `
   "type WorkflowPhaseStateKind",
   "type WorkflowPhaseView",
   "useAccountChoice",
+  "useAccountColorId",
   "useChatActions",
   "useChatPreferences",
   "useDrafts",
