@@ -5,10 +5,11 @@ import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { accountLoginOf, accountsOfKind, type AccountEntry } from '../agents/accounts';
 import { useChatHost } from '../host/host';
-import { useHostLoginBlocked } from '../host/host-hooks';
+import { useHostCanReorderAccounts, useHostLoginBlocked } from '../host/host-hooks';
 import { useChatScope } from '../scope';
 import { useProviderAccounts } from '../state/provider-accounts';
 import { useProviders } from '../state/providers';
+import { reorderAccounts } from './account-actions';
 import { AccountDetail } from './AccountDetail';
 import { AddAccountForm } from './AddAccountForm';
 import { CliDetail } from './CliDetail';
@@ -37,13 +38,15 @@ interface ProvidersPaneProps {
 
 export function ProvidersPane({ target = null, detailOf, defaults = true, installStepOf, setupStatusOf, sectionsOf, addPage }: ProvidersPaneProps) {
     const { t } = useTranslation('agent-providers');
-    const { id: scopeId } = useChatScope();
+    const scope = useChatScope();
+    const { id: scopeId } = scope;
     const providers = useProviders((s) => s.providers);
     const loaded = useProviders((s) => s.loaded);
     const accounts = useProviderAccounts((s) => s.accounts);
     const host = useChatHost();
     const { openLogin } = host;
     const loginBlocked = useHostLoginBlocked(scopeId);
+    const canReorder = useHostCanReorderAccounts(scopeId);
     const [picked, setPicked] = useState<Picked | null>(() => pickOfTarget(target, providers));
 
     const groups = groupProviders(providers, accounts, setupStatusOf);
@@ -112,6 +115,7 @@ export function ProvidersPane({ target = null, detailOf, defaults = true, instal
             canAddAccount={(kind) => loginOf(kind) !== null}
             canAddProvider={addPage !== undefined}
             onPick={setPicked}
+            onReorderAccounts={canReorder ? (kind, ids) => void reorderAccounts(scope, host, kind, ids) : null}
         />
     );
 

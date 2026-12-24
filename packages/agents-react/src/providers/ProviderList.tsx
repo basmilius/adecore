@@ -1,11 +1,11 @@
 import type { AgentKind } from '@adecore/agent-contracts';
-import { Icon, IconButton, SectionLabel } from '@adecore/ui';
+import { Icon, IconButton, moveItem, SectionLabel, Tooltip, useListReorder, type ListReorderRowProps } from '@adecore/ui';
 import clsx from 'clsx';
-import { Plus } from 'lucide-react';
+import { GripVertical, Plus } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AccountDot } from '../agents/AccountDot';
-import { accountName } from '../agents/accounts';
+import { accountName, type AccountEntry } from '../agents/accounts';
 import type { Picked } from './pane-target';
 import { CliMark } from './parts';
 import { accountNote, type ProviderGroups, type ProviderRow, type ProviderSetupStatus } from './provider-groups';
@@ -28,19 +28,32 @@ function ListRow({
     onSelect,
     children,
     trailing,
-    className
+    className,
+    reorder,
+    dragging = false
 }: {
     selected: boolean;
     onSelect(): void;
     children: ReactNode;
     trailing?: ReactNode;
     className?: string;
+    /* Makes the row one a person drags to another place in its list. */
+    reorder?: ListReorderRowProps;
+    dragging?: boolean;
 }) {
     return (
-        <div className={clsx('group flex min-w-0 shrink-0 items-center gap-1 rounded-lg pr-1', selected ? 'bg-text/5' : 'hover:bg-surface-hover')}>
+        <div
+            className={clsx(
+                'group flex min-w-0 shrink-0 items-center gap-1 rounded-lg pr-1',
+                selected ? 'bg-text/5' : 'hover:bg-surface-hover',
+                dragging && 'opacity-50'
+            )}
+            {...reorder}
+        >
             <button
                 type="button"
                 aria-current={selected ? 'true' : undefined}
+                aria-keyshortcuts={reorder === undefined ? undefined : 'Alt+ArrowUp Alt+ArrowDown'}
                 className={clsx('flex min-w-0 grow items-center gap-3 self-stretch rounded-lg pl-3 text-left focus-visible:-outline-offset-2', className)}
                 onClick={onSelect}
             >
@@ -51,6 +64,66 @@ function ListRow({
     );
 }
 
+interface AccountRowsProps {
+    entries: readonly AccountEntry[];
+    providerName: string;
+    picked: string | null;
+    /* Null while the machine keeps no order, which leaves the rows where they are. */
+    onReorder: ((ids: string[]) => void) | null;
+    onPick(id: string): void;
+}
+
+/* The accounts of one CLI, each dragged by its whole row or moved with Alt+Up and Alt+Down; the grip only shows that it can be. */
+function AccountRows({ entries, providerName, picked, onReorder, onPick }: AccountRowsProps) {
+    const { t } = useTranslation('agent-providers');
+
+    const order = useListReorder({
+        count: entries.length,
+        onReorder: (from, to) =>
+            onReorder?.(
+                moveItem(
+                    entries.map((entry) => entry.id),
+                    from,
+                    to
+                )
+            )
+    });
+
+    return entries.map((entry, index) => {
+        const name = accountName(entry, providerName);
+
+        return (
+            <ListRow
+                key={entry.id}
+                selected={entry.id === picked}
+                onSelect={() => onPick(entry.id)}
+                className="py-1.5"
+                reorder={onReorder === null ? undefined : order.rowProps(index)}
+                dragging={order.dragging === index}
+                trailing={
+                    onReorder !== null && (
+                        <Tooltip label={t('cli.reorderHandle', { account: name })}>
+                            <span
+                                aria-hidden
+                                className="flex cursor-grab items-center text-text-faint opacity-0 group-focus-within:opacity-100 group-hover:opacity-100"
+                            >
+                                <Icon icon={GripVertical} size={14} />
+                            </span>
+                        </Tooltip>
+                    )
+                }
+            >
+                <span className="grid w-3.5 shrink-0 place-items-center">
+                    <AccountDot color={entry.account.color} className="size-2.25" />
+                </span>
+                <span className="min-w-0 grow truncate text-sm text-text">{name}</span>
+                {entry.isDefault && <span className="shrink-0 rounded-md bg-surface-active px-1.5 text-xs text-text-muted">{t('list.default')}</span>}
+                <Note note={accountNote(entry.status)} />
+            </ListRow>
+        );
+    });
+}
+
 interface ProviderListProps {
     groups: ProviderGroups;
     current: Picked | null;
@@ -58,9 +131,11 @@ interface ProviderListProps {
     /* Whether the list ends in a row that opens the host's page to add a provider. */
     canAddProvider?: boolean;
     onPick(picked: Picked): void;
+    /* Puts the accounts of one CLI in this order; null while the machine keeps none. */
+    onReorderAccounts: ((kind: AgentKind, ids: string[]) => void) | null;
 }
 
-export function ProviderList({ groups, current, canAddAccount, canAddProvider = false, onPick }: ProviderListProps) {
+export function ProviderList({ groups, current, canAddAccount, canAddProvider = false, onPick, onReorderAccounts }: ProviderListProps) {
     const { t } = useTranslation('agent-providers');
 
     const picksCli = (kind: AgentKind): boolean => (current?.kind === 'cli' || current?.kind === 'install') && current.cli === kind;
@@ -94,19 +169,15 @@ export function ProviderList({ groups, current, canAddAccount, canAddProvider = 
                     <span className="min-w-0 grow truncate text-sm font-medium text-text">{provider.name}</span>
                     {!several && <Note note={note} />}
                 </ListRow>
-                {several &&
-                    entries.map((entry) => (
-                        <ListRow key={entry.id} selected={picksAccount(entry.id)} onSelect={() => onPick({ kind: 'account', id: entry.id })} className="py-1.5">
-                            <span className="grid w-3.5 shrink-0 place-items-center">
-                                <AccountDot color={entry.account.color} className="size-2.25" />
-                            </span>
-                            <span className="min-w-0 grow truncate text-sm text-text">{accountName(entry, provider.name)}</span>
-                            {entry.isDefault && (
-                                <span className="shrink-0 rounded-md bg-surface-active px-1.5 text-xs text-text-muted">{t('list.default')}</span>
-                            )}
-                            <Note note={accountNote(entry.status)} />
-                        </ListRow>
-                    ))}
+                {several && (
+                    <AccountRows
+                        entries={entries}
+                        providerName={provider.name}
+                        picked={current?.kind === 'account' ? current.id : null}
+                        onReorder={onReorderAccounts === null ? null : (ids) => onReorderAccounts(provider.kind, ids)}
+                        onPick={(id) => onPick({ kind: 'account', id })}
+                    />
+                )}
             </div>
         );
     };

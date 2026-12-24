@@ -24,7 +24,14 @@ const emptyGroups: ProviderGroups = { ready: [], setup: [], missing: [] };
 
 function render(groups: Partial<ProviderGroups>, current: Picked | null = null, canAddProvider = false): string {
     return renderToStaticMarkup(
-        createElement(ProviderList, { groups: { ...emptyGroups, ...groups }, current, canAddAccount: () => true, canAddProvider, onPick: () => {} })
+        createElement(ProviderList, {
+            groups: { ...emptyGroups, ...groups },
+            current,
+            canAddAccount: () => true,
+            canAddProvider,
+            onPick: () => {},
+            onReorderAccounts: null
+        })
     );
 }
 
