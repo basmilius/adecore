@@ -279,7 +279,7 @@ export const ChatRequestApprovalSchema = z.object({
     // The lines the change takes out and puts in, each with its `-` or `+`, without the context around them.
     diff: z.string().optional(),
     command: z.string().optional(),
-    // Set when the diff or the command was cut short; the whole call is in the thread.
+    // Set when the diff, the command or the reason was cut short; the whole call is in the thread.
     truncated: z.boolean().optional(),
     canAllowAlways: z.boolean(),
     allowAlways: z.object({ label: z.string(), description: z.string() }).optional()
