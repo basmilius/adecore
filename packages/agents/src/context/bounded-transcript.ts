@@ -5,7 +5,7 @@ export interface BoundedTranscript {
     /** At most the budget, unless the budget is smaller than the lines that say what was left out. */
     readonly text: string;
 
-    /** How many of the last turns are in the text, the oldest of them possibly shortened. */
+    /** How many of the last turns are in the text, some of them possibly shortened. */
     readonly turns: number;
 
     /** Whether nothing was left out or shortened. */
@@ -17,11 +17,11 @@ export interface BoundedTranscript {
 
 // The person's words may take this part of the budget, so a pasted log never pushes out the work.
 const REQUEST_SHARE = 0.25;
-// The part of what is left that a turn's closing answer may take.
-const ANSWER_SHARE = 0.5;
+// The part of the room left that one long step may take, so it never pushes out what comes after it.
+const STEP_SHARE = 0.5;
 // Room for one line that says what was left out.
 const MARKER_BYTES = 96;
-// A turn that would get less than this is left out rather than shortened to a few words.
+// A turn or a step that would get less than this is left out rather than shortened to a few words.
 const MIN_TURN_BYTES = 1024;
 const SEPARATOR = '\n\n';
 
@@ -34,12 +34,15 @@ interface RenderedTurn {
     readonly text: string;
 }
 
-/* Every turn with something to read, oldest first. What belongs to no turn was written by the host and stays out. */
+/*
+ * Every turn with something to read, oldest first. What the host wrote or told the agent stays out: an earlier
+ * handoff is such a note, and it repeats the turns before it.
+ */
 function turnsOf(items: readonly ChatItem[]): RenderedTurn[] {
     const byTurn = new Map<string, ChatItem[]>();
 
     for (const item of items) {
-        if (item.turnId === null) {
+        if (item.turnId === null || (item.kind === 'note' && item.said)) {
             continue;
         }
 
@@ -81,10 +84,13 @@ function shortened(text: string, budget: number): string {
     return [bytes.toString('utf8', 0, head), marker, bytes.toString('utf8', tail)].filter((part) => part !== '').join(SEPARATOR);
 }
 
-/* One turn within `budget`: its request and its last answer, and the newest of its other steps in the room they leave. */
+/*
+ * One turn within `budget`: its request, what the person said during it and its last answer, and the newest of
+ * its other steps in the room they leave.
+ */
 function shortenedTurn(turn: readonly ChatItem[], budget: number, requestBudget: number): string {
     const steps = turn.map((item) => ({ item, text: renderTranscript([item]) })).filter((step) => step.text !== '');
-    const request = steps.findIndex((step) => step.item.kind === 'user');
+    const [request, ...steered] = steps.flatMap((step, index) => (step.item.kind === 'user' ? [index] : []));
     const answer = steps.findLastIndex((step) => step.item.kind === 'assistant');
     const kept = new Map<number, string>();
     let room = budget - MARKER_BYTES - SEPARATOR.length;
@@ -94,12 +100,33 @@ function shortenedTurn(turn: readonly ChatItem[], budget: number, requestBudget:
         room -= byteLength(text) + SEPARATOR.length;
     };
 
-    if (request !== -1) {
-        keep(request, shortened(steps[request].text, Math.min(requestBudget, room)));
+    // A step kept out of order may have a gap behind it, which takes a line of its own.
+    const keepApart = (index: number, text: string): void => {
+        keep(index, text);
+        room -= MARKER_BYTES + SEPARATOR.length;
+    };
+
+    if (request !== undefined) {
+        let share = Math.min(requestBudget, Math.floor(room * STEP_SHARE));
+        const text = shortened(steps[request].text, steered.length === 0 ? share : Math.floor(share * STEP_SHARE));
+        keep(request, text);
+        share -= byteLength(text);
+
+        for (const index of steered.toReversed()) {
+            const most = Math.floor(share * STEP_SHARE);
+
+            if (byteLength(steps[index].text) > most && most < 2 * MARKER_BYTES) {
+                continue;
+            }
+
+            const said = shortened(steps[index].text, most);
+            keepApart(index, said);
+            share -= byteLength(said) + MARKER_BYTES + 2 * SEPARATOR.length;
+        }
     }
 
     if (answer !== -1) {
-        keep(answer, shortened(steps[answer].text, Math.floor(room * ANSWER_SHARE)));
+        keepApart(answer, shortened(steps[answer].text, Math.floor(room * STEP_SHARE)));
     }
 
     for (let i = steps.length - 1; i >= 0; i--) {
@@ -107,37 +134,62 @@ function shortenedTurn(turn: readonly ChatItem[], budget: number, requestBudget:
             continue;
         }
 
-        const text = steps[i].text;
+        const { text } = steps[i];
 
-        if (byteLength(text) + SEPARATOR.length > room) {
+        if (byteLength(text) + SEPARATOR.length <= room) {
+            keep(i, text);
+
+            continue;
+        }
+
+        if (room < MIN_TURN_BYTES) {
             break;
         }
 
-        keep(i, text);
+        keep(i, shortened(text, Math.floor(room * STEP_SHARE)));
     }
 
-    const left = steps.length - kept.size;
-    const texts = [...kept].toSorted(([one], [other]) => one - other).map(([, text]) => text);
+    const texts: string[] = [];
+    let left = 0;
 
-    if (left > 0) {
-        texts.splice(kept.has(request) ? 1 : 0, 0, `> ${left} earlier ${left === 1 ? 'step' : 'steps'} of this turn left out here.`);
+    const sayLeft = (): void => {
+        if (left > 0) {
+            texts.push(`> ${left} ${left === 1 ? 'step' : 'steps'} of this turn left out here.`);
+            left = 0;
+        }
+    };
+
+    for (let i = 0; i < steps.length; i++) {
+        const text = kept.get(i);
+
+        if (text === undefined) {
+            left++;
+
+            continue;
+        }
+
+        sayLeft();
+        texts.push(text);
     }
+
+    sayLeft();
 
     return texts.join(SEPARATOR);
 }
 
-function lastTurns(kept: number, total: number, cut: boolean): string {
+function lastTurns(kept: number, total: number, cut: number): string {
     if (kept === 1) {
-        return `${total === 1 ? 'its only turn' : `the last of its ${total} turns`}${cut ? ', shortened' : ''}`;
+        return `${total === 1 ? 'its only turn' : `the last of its ${total} turns`}${cut === 0 ? '' : ', shortened'}`;
     }
 
-    return `${kept === total ? `its ${total} turns` : `the last ${kept} of its ${total} turns`}${cut ? ', the oldest of those shortened' : ''}`;
+    return `${kept === total ? `its ${total} turns` : `the last ${kept} of its ${total} turns`}${cut === 0 ? '' : `, ${cut} of those shortened`}`;
 }
 
 /**
  * Renders the turns of a thread for an agent that takes the conversation over, within `budget` bytes. The
- * first request always goes along, then the last turns from the newest back. The turn that no longer fits is
- * shortened to its request, its newest steps and its answer, and the text says how much was left out.
+ * first request always goes along, then the last turns from the newest back. A turn that no longer fits is
+ * shortened to what the person said in it, its newest steps and its answer, and the text says how much was left
+ * out. Notes that hold what the host told the agent stay out.
  */
 export function boundedTranscript(items: readonly ChatItem[], budget: number): BoundedTranscript {
     const turns = turnsOf(items);
@@ -154,26 +206,22 @@ export function boundedTranscript(items: readonly ChatItem[], budget: number): B
     const openingBytes = byteLength(opening) + SEPARATOR.length;
     const kept: string[] = [];
     let used = MARKER_BYTES + SEPARATOR.length;
-    let cut = false;
+    let cut = 0;
 
     for (let i = turns.length - 1; i >= 0; i--) {
         // The first request needs no place of its own once its turn is in.
         const room = budget - used - (i > first ? openingBytes : 0);
         const { items: steps, text } = turns[i];
+        const whole = byteLength(text) + SEPARATOR.length <= room;
 
-        if (byteLength(text) + SEPARATOR.length <= room) {
-            kept.unshift(text);
-            used += byteLength(text) + SEPARATOR.length;
-
-            continue;
+        if (!whole && kept.length > 0 && room < MIN_TURN_BYTES) {
+            break;
         }
 
-        if (kept.length === 0 || room >= MIN_TURN_BYTES) {
-            kept.unshift(shortenedTurn(steps, room - SEPARATOR.length, requestBudget));
-            cut = true;
-        }
-
-        break;
+        const shown = whole ? text : shortenedTurn(steps, room - SEPARATOR.length, requestBudget);
+        kept.unshift(shown);
+        used += byteLength(shown) + SEPARATOR.length;
+        cut += whole ? 0 : 1;
     }
 
     const oldest = turns.length - kept.length;

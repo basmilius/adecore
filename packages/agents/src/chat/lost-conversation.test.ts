@@ -60,6 +60,44 @@ test('the send the CLI never read stays out, and a turn it had worked in goes al
     expect(begun).toContain('"step 7"');
 });
 
+/* A thread that lost its session before `turnId`, as the chat keeps it: the handoff stands in the turn that heard it. */
+function lostBefore(items: ChatItem[], turnId: string): ChatItem[] {
+    const text = lostConversationHandoff(items, turnId)!;
+
+    return [...items, { id: `told-${turnId}`, kind: 'note', createdAt: 1, turnId, level: 'info', text, said: true }];
+}
+
+test('a second lost session of a long chat hands over the turns before the first one too', () => {
+    const turns = (from: number, count: number, size: number): ChatItem[] =>
+        Array.from({ length: count }, (_, index) => [
+            user(`t${from + index}`, `question ${from + index}`),
+            reply(`t${from + index}`, `answer ${from + index} ${'a'.repeat(size)}`)
+        ]).flat();
+
+    const thread = [...lostBefore(turns(0, 12, 3000), 't12'), ...turns(12, 2, 10)];
+    const text = lostConversationHandoff(thread, null)!;
+
+    expect(Buffer.byteLength(text)).toBeGreaterThan(HANDOFF_BYTES / 2);
+    expect(Buffer.byteLength(text)).toBeLessThan(HANDOFF_BYTES + FRAME_BYTES);
+    expect(text).toContain('answer 11');
+    expect(text).toContain('answer 13');
+    expect(text.split('could not be resumed')).toHaveLength(2);
+});
+
+test('a short chat that loses its session before every turn hands each turn over once', () => {
+    let thread: ChatItem[] = [user('t0', 'question 0'), reply('t0', 'a'.repeat(400))];
+
+    for (let i = 1; i < 10; i++) {
+        thread = [...lostBefore(thread, `t${i}`), user(`t${i}`, `question ${i}`), reply(`t${i}`, 'a'.repeat(400))];
+    }
+
+    const text = lostConversationHandoff(thread, null)!;
+
+    expect(text).toContain('What follows is all of it');
+    expect(text.split('question 0')).toHaveLength(2);
+    expect(text).toContain('question 9');
+});
+
 test('a thread without anything to read hands nothing over', () => {
     expect(lostConversationHandoff([], null)).toBeNull();
     expect(lostConversationHandoff([user('t1', 'hello')], 't1')).toBeNull();

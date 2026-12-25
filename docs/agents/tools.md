@@ -83,12 +83,12 @@ const tools = noteTools.tools.map((tool) => ({
 
 `renderTranscript(items)` from `@adecore/agents/context` renders chat items as a conversation for another agent. Assistant UI blocks use their stored text fallback. A subagent gets one summary line in the parent conversation, without its own activity. Tool calls show up to 300 characters of input and 2000 characters of output, with workflow phases when present. Questions and approvals keep their request ids and current state, and pending questions include their answer fields and choices.
 
-`boundedTranscript(items, budget)` renders a thread for an agent that takes the conversation over, in at most `budget` bytes. It leaves out items without a turn. A thread that does not fit keeps the person's first request and the last turns, newest first. The turn that no longer fits keeps its request, its last answer and its newest steps. A request takes at most a quarter of the budget, and a longer one keeps its start and its end. A line in the text says how much was left out at each place. The `BoundedTranscript` it returns has the `text`, the number of last `turns` in it, whether that is `all` of the thread, and an `extent` for the sentence around it:
+`boundedTranscript(items, budget)` renders a thread for an agent that takes the conversation over, in at most `budget` bytes. It leaves out items without a turn and notes with `said`, so an earlier handoff is not handed over again. A thread that does not fit keeps the person's first request and the last turns, newest first. A turn that no longer fits keeps its request, the messages the person sent into it, its last answer and its newest steps. The messages of one turn take at most a quarter of the budget together. A message or step that is too long keeps its start and its end. A line in the text says how much was left out at each place. The `BoundedTranscript` it returns has the `text`, the number of last `turns` in it, whether that is `all` of the thread, and an `extent` for the sentence around it:
 
 ```ts
 const { text, extent } = boundedTranscript(items, 24 * 1024);
 const prompt = `What follows is ${extent}, as text.\n---\n${text}\n---`;
-// What follows is its first request and the last 3 of its 40 turns, the oldest of those shortened, as text.
+// What follows is its first request and the last 3 of its 40 turns, 1 of those shortened, as text.
 ```
 
 The host decides who may read a thread, which items go in, and any final line limit.
