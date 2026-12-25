@@ -75,8 +75,7 @@ function matchIn(source: string, pattern: RegExp, typed: boolean): RegExpExecArr
 }
 
 // What can stand between two letters of one drawn word: emphasis and code marks, a tag, a link's brackets, target and title.
-const BETWEEN_LETTERS =
-    /\]\((?:[^()\s]|\([^()\s]*\))*(?:\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?\s*\)|\]\[[^\]]*\]|<\/?br\s*\/?>|[[*_~`\\]/gi;
+const BETWEEN_LETTERS = /\]\((?:[^()\s]|\([^()\s]*\))*(?:\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?\s*\)|\]\[[^\]]*\]|<\/?br\s*\/?>|[[*_~`\\]/gi;
 
 // An entity is drawn as a character its source does not hold.
 const ENTITY = /&#?\w+;/;
