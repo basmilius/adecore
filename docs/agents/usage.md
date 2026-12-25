@@ -8,9 +8,13 @@ The host reads what the CLIs cost from their transcripts, and how much of each p
 
 The scanner reads Grok's per-session `usage.json` under `$GROK_HOME/sessions/` (default `~/.grok`) without counting a turn twice. Grok's own cost (`costUsdTicks`) wins over the price table. Grok has no plan reader, so it has no limits.
 
+Codex moves a session it archives to `archived_sessions/` beside `sessions/`. The scanner reads both and counts a file that moved once. It also follows a linked folder inside a transcript folder.
+
 ## Prices
 
 Prices come from LiteLLM's price table at `LITELLM_URL`, or from the bundled snapshot `@adecore/agents/usage/prices-snapshot.json` when that cannot be fetched. Dollars convert to euros at the ECB reference rate from the Frankfurter API.
+
+Some models charge more once a prompt passes a size the table names, such as 272,000 tokens. The prompt is the input plus what was read from and written to the cache, and the higher rates apply to the whole request. A Codex request on a service tier uses that tier's rates, and a Claude request in Fast mode uses the factor the table gives for it.
 
 `AgentHost` fetches prices and rates when a page asks. A host that may not reach the network makes its own `UsageService` with `allowPriceFetch: false` and wires the handlers itself. The bundled table then prices everything.
 
