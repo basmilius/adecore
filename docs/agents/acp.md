@@ -88,6 +88,8 @@ The agent asks with `session/request_permission` for what its mode does not allo
 
 Everything else becomes an approval in the thread.
 
+In `auto-accept-edits` and `auto`, an `edit` or a `move` is answered this way only when every path the request names certainly lies in `cwd` or one of `folders`. The locations, the diffs and the path fields of the tool's input all count. The backend follows each symlink before a `..` after it, and compares names the way the volume does. A path that starts with `~`, a variable or a scheme such as `file:` asks, as does a link to nothing and a request that names no path. A file in a folder that does not exist yet is fine.
+
 ## Calls the host guards
 
 A server in `mcpServers` with `allowTools: true` checks each call itself, so its tools run without asking in every runtime mode. The backend knows a call's server only where the agent marks it. Antigravity marks it in the tool call's `_meta.mcp.server`. Grok puts it in the `<server>__<tool>` name of its `use_tool`, which the backend matches against the launch's own server names, the longest first. With `mcpToolPrefix`, a call whose `name` is the prefix followed by `<server>_<tool>` (agy 1.5's `mcp_files_read`) is matched the same way; a name that starts with no server of the launch stays an ordinary call and asks. A call of a kind other than `other`, or one with `_meta.is_mcp_tool_call: false`, is never an MCP call. The mark of a call holds for the permission request that names only its `toolCallId`. Copilot names no server, so a host allows its tools with Copilot's own `--allow-tool=<server>`.

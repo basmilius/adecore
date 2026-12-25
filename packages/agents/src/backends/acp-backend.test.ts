@@ -1086,9 +1086,53 @@ test('accept edits answers an edit only inside the chat’s folders, with symlin
         expect(await asked('../elsewhere/notes.md')).toBe(true);
         expect(await asked(join(base, 'elsewhere', 'notes.md'))).toBe(true);
         expect(await asked('linked/notes.md')).toBe(true);
+        expect(await asked('linked/../notes.md')).toBe(true);
+        expect(await asked('~/notes.md')).toBe(true);
+        expect(await asked(pathToFileURL(join(cwd, 'src', 'new.md')).href)).toBe(true);
     } finally {
         rmSync(base, { recursive: true, force: true });
     }
+});
+
+test('accept edits asks when any path of the request lies outside the chat’s folders', async () => {
+    const asked = async (toolCall: Record<string, unknown>): Promise<boolean> => {
+        const permission = {
+            sessionId: 'edit-session',
+            toolCall: { toolCallId: 'call-1', title: 'Edit', ...toolCall },
+            options: [{ optionId: 'once', name: 'Allow', kind: 'allow_once' }]
+        };
+
+        const agent = fakeAcpCapture({
+            sessionId: 'edit-session',
+            initialize: { protocolVersion: 1, agentCapabilities: {} },
+            sessionNew: { sessionId: 'edit-session' },
+            commands: [],
+            setConfigOption: {},
+            promptUpdates: [{ permission }],
+            promptResponse: { stopReason: 'end_turn' }
+        });
+
+        const fake = run({}, { cwd: '/work/project', runtimeMode: 'auto-accept-edits' }, SPEC, agent);
+        await fake.backend.start();
+        fake.backend.sendTurn(turn('edit'));
+        const event = await Promise.race([fake.next('approval.requested'), fake.next('turn.done')]);
+        await fake.backend.dispose();
+
+        return event.type === 'approval.requested';
+    };
+
+    const locations = [{ path: '/work/project/a.ts' }];
+    const patchOf = (change: Record<string, unknown>) => [{ type: 'diff', changes: [{ operation: 'move', path: '/work/project/a.ts', ...change }] }];
+
+    expect(await asked({ kind: 'edit', locations, rawInput: { file_path: 'a.ts', path: 'b.ts', new_path: '' } })).toBe(false);
+    expect(await asked({ kind: 'edit', locations, rawInput: { file_path: 'a.ts', path: '/work/b.ts' } })).toBe(true);
+    expect(await asked({ kind: 'edit', locations, rawInput: { edits: [{ filePath: 'a.ts' }, { filePath: '/work/b.ts' }] } })).toBe(true);
+    expect(await asked({ kind: 'move', locations, rawInput: { source: 'a.ts', destination: 'b.ts' } })).toBe(false);
+    expect(await asked({ kind: 'move', locations, rawInput: { source: 'a.ts', destination: '/work/b.ts' } })).toBe(true);
+    expect(await asked({ kind: 'move', content: patchOf({ oldPath: '/work/project/b.ts' }) })).toBe(false);
+    expect(await asked({ kind: 'move', content: patchOf({ oldPath: '/work/b.ts' }) })).toBe(true);
+    expect(await asked({ kind: 'edit', locations, content: [{ type: 'diff', path: '/work/b.ts' }] })).toBe(true);
+    expect(await asked({ kind: 'edit', locations, rawInput: { file_path: 'a.ts', content: '/work/b.ts' } })).toBe(false);
 });
 
 test('a prompt left open past a person’s Stop ends after the deadline, and the process with it', async () => {

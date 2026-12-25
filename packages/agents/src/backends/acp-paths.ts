@@ -1,0 +1,63 @@
+import { lstatSync, realpathSync } from 'node:fs';
+import { isAbsolute, join, parse, resolve, sep } from 'node:path';
+import { isWithin } from '@adecore/utils/path';
+
+// What an agent may expand or trim before it opens the file: white space, `~`, a variable, or nothing at all.
+const EXPANDED = /^(?:$|[\s~$%])/;
+
+// A `file:` URL or any other scheme, and on Windows a drive without a slash, which is relative to a folder of its own.
+const SCHEME = /^[a-z][a-z\d+.-]*:/i;
+
+/*
+ * Where an absolute path ends up on disk. Every symlink is followed before a later `..` climbs out of it, and what
+ * exists takes the case the volume has for it. What does not exist yet keeps its name. Null where the disk does not
+ * say, such as for a link to nothing, which a write would follow.
+ */
+function landingOf(path: string): string | null {
+    const { root } = parse(path);
+    let landing = root;
+
+    for (const name of path.slice(root.length).split(sep === '\\' ? /[\\/]/ : sep)) {
+        const next = join(landing, name);
+
+        try {
+            landing = realpathSync.native(next);
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || isEntry(next)) {
+                return null;
+            }
+
+            landing = next;
+        }
+    }
+
+    return landing;
+}
+
+/* Whether the folder of `path` has an entry of that name, a link to nothing included. An entry it cannot read counts as one. */
+function isEntry(path: string): boolean {
+    try {
+        return lstatSync(path, { throwIfNoEntry: false }) !== undefined;
+    } catch {
+        return true;
+    }
+}
+
+/*
+ * Whether a path an agent named, relative to `cwd`, certainly lies in one of the folders. An agent may resolve `..` in
+ * the text or leave it to the disk, and past a symlink those are two files, so both have to lie inside.
+ */
+export function certainlyWithin(folders: readonly string[], cwd: string, path: string): boolean {
+    if (EXPANDED.test(path) || (!isAbsolute(path) && SCHEME.test(path))) {
+        return false;
+    }
+
+    const homes = folders.map((folder) => landingOf(resolve(folder)));
+    const onDisk = isAbsolute(path) ? path : `${resolve(cwd)}${sep}${path}`;
+
+    return [onDisk, resolve(cwd, path)].every((reading) => {
+        const landing = landingOf(reading);
+
+        return landing !== null && homes.some((home) => home !== null && isWithin(home, landing));
+    });
+}

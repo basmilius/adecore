@@ -820,6 +820,8 @@ interface ToolState {
     diffs: Diff[];
     // The files of a diff that came as a patch, which has no old and new text to draw an edit from.
     patches: ChatFileChange[];
+    // Every path the diffs name, also of one that parses as neither kind.
+    changedPaths: string[];
     text: string[];
     // What the thread last heard, so an update that changes nothing about the row sends nothing. Kept as the row,
     // not its JSON: encoding a diff of a megabyte took over a millisecond on every status update.
@@ -1058,13 +1060,29 @@ export interface AcpPermissionRequest {
     paths: string[];
 }
 
-/* The files a call touches: its locations, the paths of its diffs and the path its own input names. */
-function pathsOf(tool: Pick<ToolState, 'locations' | 'diffs' | 'patches' | 'rawInput'>): string[] {
-    // The last three are how Antigravity names the file of an edit.
-    const named = rawField(tool.rawInput, 'file_path', 'path', 'filePath', 'TargetFile', 'AbsolutePath', 'Path');
-    const changed = [...tool.diffs, ...tool.patches].map((change) => change.path);
+// The fields agents name a file or folder by, such as `file_path`, `TargetFile`, `oldPath` and `destination`. A field that
+// holds something else costs little: its text only counts as outside when it reads as a path there.
+const PATH_FIELD = /(?:path|file|file_?name|dir|directory|folder|cwd|uri|source|destination|target)s?$|^(?:from|to)$/i;
 
-    return [...new Set([...tool.locations, ...changed, ...(named === null ? [] : [named])])];
+/* Every text under a path field, at any depth. */
+function namedPaths(value: unknown, named = false): string[] {
+    if (typeof value === 'string') {
+        return named ? [value] : [];
+    }
+
+    if (Array.isArray(value)) {
+        return value.flatMap((entry) => namedPaths(entry, named));
+    }
+
+    return isRecord(value) ? Object.entries(value).flatMap(([field, entry]) => namedPaths(entry, PATH_FIELD.test(field))) : [];
+}
+
+/* The files a call touches: its locations, the paths of its diffs and those its own input names. */
+function pathsOf(tool: Pick<ToolState, 'locations' | 'changedPaths' | 'rawInput'>): string[] {
+    // An agent may send an optional field it left out as an empty text.
+    const input = namedPaths(tool.rawInput).filter((path) => path !== '');
+
+    return [...new Set([...tool.locations, ...tool.changedPaths, ...input])];
 }
 
 /*
@@ -1940,6 +1958,7 @@ export class AcpProtocol {
             locations: [],
             diffs: [],
             patches: [],
+            changedPaths: [],
             text: [],
             shown: null,
             settled: false,
@@ -1967,6 +1986,7 @@ export class AcpProtocol {
         if (call.content) {
             tool.diffs = validItems(DiffSchema, call.content);
             tool.patches = validItems(PatchSchema, call.content).flatMap(patchChanges);
+            tool.changedPaths = namedPaths(call.content.filter((entry) => isRecord(entry) && entry.type === 'diff'));
 
             tool.text = validItems(ToolContentSchema, call.content).flatMap((entry) =>
                 entry.content.type === 'text' && entry.content.text ? [entry.content.text] : []
