@@ -104,6 +104,15 @@ describe('a queued message taken back to edit', () => {
 
         expect(merged.referenceNames).toEqual({ 'view-a': 'Sketch', 'view-b': 'Board' });
     });
+
+    test('keeps the name in the text that comes back over the newer one an emptied box still holds', () => {
+        const merged = takeBackIntoDraft(
+            { ...EMPTY_DRAFT, references: ['view-a'], referenceNames: { 'view-a': 'Sketch v2' } },
+            { ...EMPTY_DRAFT, text: 'see #Sketch', references: ['view-a'], referenceNames: { 'view-a': 'Sketch' } }
+        ).draft;
+
+        expect(merged.referenceNames).toEqual({ 'view-a': 'Sketch' });
+    });
 });
 
 test('the source of a quote survives a write and a read', () => {

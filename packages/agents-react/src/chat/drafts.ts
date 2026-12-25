@@ -285,7 +285,8 @@ export function takeBackIntoDraft(
     const alone = current.text.trim() === '';
     const text = alone ? taken.text : joinDraftText(taken.text, current.text);
     const attachments = [...taken.attachments, ...current.attachments];
-    const names = { ...taken.referenceNames, ...current.referenceNames };
+    // A box that was emptied keeps its names, and a newer one would no longer be in the text that comes back.
+    const names = { ...taken.referenceNames, ...(alone ? {} : current.referenceNames) };
 
     const imageRefs = validImageRefs(
         text,
