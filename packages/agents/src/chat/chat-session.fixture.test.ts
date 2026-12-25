@@ -65,7 +65,8 @@ function rig(options: Partial<ChatSessionOptions> = {}, blocked = false) {
                 launched = launch;
                 host = madeHost;
 
-                return backend;
+                // A backend of its own per launch, as the session tells them apart, that still sees what a test replaces on `backend`.
+                return Object.create(backend) as ChatBackend;
             }
         },
         env: () => ({}),

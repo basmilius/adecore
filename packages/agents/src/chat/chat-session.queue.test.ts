@@ -1058,4 +1058,47 @@ describe('a new process on the session of the one before it', () => {
         expect(starts).toEqual([0]);
         expect(run.session.info).toMatchObject({ status: 'idle', activeTurnId: null });
     });
+
+    test('waits for a process that was stopped while it started', async () => {
+        const run = rig({}, true);
+        const exits: Array<() => void> = [];
+        const { start } = run.backend;
+        let starts = 0;
+
+        run.backend.start = () => {
+            starts += 1;
+
+            return start();
+        };
+
+        run.backend.dispose = () => new Promise((resolve) => exits.push(resolve));
+        run.session.send('one');
+        await flush();
+        run.session.cancel();
+        run.session.send('two');
+        await flush();
+        expect(starts).toBe(1);
+
+        exits[0]!();
+        await flush();
+        expect(starts).toBe(2);
+    });
+
+    test('still waits for the first process after a stop of the one that waited for it', async () => {
+        const { run, starts, exits } = await withSlowExit();
+        run.session.setAccount('claude-work');
+        run.session.send('two');
+        await flush();
+        run.session.cancel();
+        run.session.send('three');
+        // The process that never started has nothing to end.
+        exits[1]!();
+        await flush();
+        expect(starts).toEqual([0]);
+
+        exits[0]!();
+        await flush();
+        expect(starts).toEqual([0, 2]);
+        expect(run.sent.map((input) => input.text)).toEqual(['one', 'three']);
+    });
 });

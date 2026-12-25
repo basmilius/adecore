@@ -3,6 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { BackendHost, ChatBackend, TurnInput } from '../backends/backend.ts';
+import { CODEX_REJECTED_HISTORY } from '../backends/codex-protocol.ts';
 import { ProviderRegistry } from '../providers/registry.ts';
 import { claudeProvider } from '../testing/providers.ts';
 import { AttachmentStore } from './attachment-store.ts';
@@ -155,6 +156,37 @@ describe('a turn the host went down in', () => {
         await second.core.recoverInterrupted();
         await second.core.resumeRun('chat', turnId, 2);
         expect(second.sent.map((input) => input.text)).toEqual(['fix the lexer']);
+    });
+
+    test.each([
+        ['had gone out in a new session', false],
+        ['still waited for the background work of the old one', true]
+    ])('gets its own prompt again, behind the thread as text, when the API refused the history and it %s', async (_shape, held) => {
+        const first = await talked();
+
+        if (held) {
+            first.event({ type: 'task.started', ref: 'agent', description: 'Read the docs', subagentType: null, prompt: null, background: true });
+        }
+
+        const { turnId } = await first.core.send('chat', 'now the parser', { brief: 'Keep it short.' });
+        await drained(first.core);
+        first.event({ type: 'turn.accepted', promptId: first.sent.at(-1)!.promptId! });
+        first.event({ type: 'turn.done', state: 'error', costUsd: 0, code: CODEX_REJECTED_HISTORY, error: 'refused' });
+        await drained(first.core);
+        expect(first.sent).toHaveLength(held ? 2 : 3);
+        await first.core.shutdown();
+
+        const second = boot();
+        await second.core.recoverInterrupted();
+        await second.core.resumeRun('chat', turnId, 2);
+        expect(second.sent.map((input) => input.text)).toEqual(['now the parser']);
+        expect(second.sent[0]!.preamble!.split('fix the lexer')).toHaveLength(2);
+        expect(second.sent[0]!.preamble).toContain('Keep it short.');
+        expect(second.chat().historyOwed).toBe(true);
+
+        second.finishTurn();
+        expect(second.chat().historyOwed).toBe(false);
+        expect(second.chat().thread.get(turnId)).toMatchObject({ state: 'done' });
     });
 
     test.each([

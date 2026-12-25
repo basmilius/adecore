@@ -445,12 +445,14 @@ export class ChatSession {
 
     /* What still waits for the next real prompt, for the record. */
     get preambles(): readonly string[] {
-        return [...this.pendingPreambles, ...(this.submission?.input.preamble ? [this.submission.input.preamble] : [])];
+        const waiting = [this.submission?.input.preamble, this.lostSend?.handoff, this.lostSend?.input.preamble];
+
+        return [...this.pendingPreambles, ...waiting.filter((part): part is string => Boolean(part))];
     }
 
     /* Whether the CLI session has yet to hear the earlier conversation the preambles hand it, for the record. */
     get historyOwed(): boolean {
-        return this.pendingHistory;
+        return this.pendingHistory || Boolean(this.lostSend?.handoff);
     }
 
     /* Whether a held preamble would still be said, which no record keeps. */
@@ -1211,7 +1213,7 @@ export class ChatSession {
             const backend = this.backend;
             this.backend = null;
             this.starting = null;
-            backend.stop();
+            void this.letGo(backend);
             this.emit([this.thread.patchInfo({ running: false })]);
             this.receive(this.generation, { type: 'turn.done', state: 'aborted', costUsd: 0 });
 
@@ -3284,11 +3286,14 @@ export class ChatSession {
 
     /* Ends a process a new one may follow; settles once it exited or was sent the SIGKILL. */
     private letGo(backend: ChatBackend): Promise<void> {
-        const left = backend.dispose().finally(() => {
-            if (this.leaving === left) {
-                this.leaving = null;
-            }
-        });
+        // A process that itself still waited for the one before it is gone at once, while that one is not.
+        const left = Promise.all([this.leaving, backend.dispose()])
+            .then(() => undefined)
+            .finally(() => {
+                if (this.leaving === left) {
+                    this.leaving = null;
+                }
+            });
 
         this.leaving = left;
 
@@ -3356,7 +3361,13 @@ export class ChatSession {
         if (cause === 'history-rejected' && turnId !== null && sent?.turnId === turnId) {
             this.lostSend = { turnId, input: sent.input, handoff };
             this.conversationLost = true;
-            this.emit([this.thread.patchInfo({ agentSessionId: null })]);
+            const turn = this.thread.get(turnId);
+
+            this.emit([
+                this.thread.patchInfo({ agentSessionId: null }),
+                // Codex took the prompt before it refused the history, so a restart has to send it again.
+                ...(turn?.kind === 'turn' ? [this.thread.upsert({ ...turn, deliveryPending: true })] : [])
+            ]);
             this.options.persist();
             this.sendLostWhenFree();
 
