@@ -127,6 +127,8 @@ A host that is replaced, such as by an update, can leave its CLIs running. Give 
 
 `recoverInterrupted()` takes these chats up before it looks for interrupted turns, and `takeUpCarried()` does only that. The turn, its open tool calls and its requests go on where they were. A chat whose state came from an incompatible version, or whose CLI just got a prompt it did not confirm, falls back to the resume above. `outlivesHost(chatId)` says whether a chat would go on if the host were replaced now.
 
+Make the backend in the other process with `createClaudeProvider` or `createCodexProvider`. Both launch by the version of their CLI, which `detectedVersion()` of the host's own provider gives: pass it as `installedVersion` to Claude and as `version` to Codex.
+
 A runner passes errors on as they were. A session starts a CLI once more after an `AgentTimeoutError` and after no other error.
 
 `limitedTurn(items)` returns the last turn of a thread when it stopped on a limit. `limitResumeAt(items, turn, now)` returns when the host takes it up again, or `null`: a usage limit at its reset, an overload after 1, 5 and 15 minutes. A session also needs the host's switch, a clock and a way to owe the resume.

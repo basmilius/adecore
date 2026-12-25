@@ -29,6 +29,8 @@ interface CodexProviderOptions {
     help?: (executable: string) => Promise<string>;
     // How the registry asks the CLI for its version; a test answers without starting anything.
     detect?: ChatProvider['detect'];
+    // The version to launch by until `detect` ran, for a provider that only makes a backend.
+    version?: string | null;
 }
 
 async function codexHelp(executable: string): Promise<string> {
@@ -73,7 +75,7 @@ export function createCodexProvider(options: CodexProviderOptions): ChatProvider
     const chatCommand = command ?? ['codex', ...CODEX_CHAT_ARGS];
     const detect = options.detect ?? detectCli;
     // The version the registry's last probe read, so a launch gates a config key on it without starting Codex again.
-    let version: string | null = null;
+    let version: string | null = options.version ?? null;
 
     return {
         kind: 'codex',
@@ -136,6 +138,7 @@ export function createCodexProvider(options: CodexProviderOptions): ChatProvider
         },
         // `codex [OPTIONS] [PROMPT]`: the positional starts the interactive session on that prompt.
         firstPromptArgs: (prompt) => [prompt],
+        detectedVersion: () => version,
         createBackend: (launched, host) => new CodexBackend(launched, host, { client, version })
     };
 }

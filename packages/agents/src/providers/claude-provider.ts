@@ -136,6 +136,7 @@ export function createClaudeProvider(options: ClaudeProviderOptions = {}): ChatP
         ],
         // `claude [options] [prompt]`: the prompt is the positional, and without -p the session stays.
         firstPromptArgs: (prompt) => [prompt],
+        detectedVersion: () => version,
         createBackend: (launched, host) => new ClaudeBackend(launched, host, { installedVersion: () => version, ...backend })
     };
 }
