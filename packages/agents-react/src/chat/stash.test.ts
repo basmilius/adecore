@@ -191,6 +191,15 @@ describe('a stash that several windows share', () => {
     const items = new Map<string, string>();
     let own: PropertyDescriptor | undefined;
     let full = false;
+    let unreadable = false;
+
+    const getItem = (key: string): string | null => {
+        if (unreadable) {
+            throw new Error('unreadable');
+        }
+
+        return items.get(key) ?? null;
+    };
 
     const setItem = (key: string, value: string): void => {
         if (full) {
@@ -202,18 +211,20 @@ describe('a stash that several windows share', () => {
 
     beforeEach(() => {
         full = false;
+        unreadable = false;
         own = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
         items.clear();
 
         Object.defineProperty(globalThis, 'localStorage', {
             configurable: true,
-            value: { getItem: (key: string) => items.get(key) ?? null, setItem }
+            value: { getItem, setItem }
         });
 
         reloadStash();
     });
 
     afterEach(() => {
+        unreadable = false;
         items.clear();
         reloadStash();
 
@@ -256,6 +267,22 @@ describe('a stash that several windows share', () => {
         elsewhere(prompt('theirs'));
         reloadStash();
         expect(shown()).toEqual(['theirs']);
+    });
+
+    test('a read that fails takes no prompt away, and the prompt of that moment goes along with the next one', () => {
+        stashDraft({ ...EMPTY_DRAFT, text: 'first' }, 'chat-a');
+        elsewhere(prompt('theirs'), ...useStash.getState().prompts);
+
+        unreadable = true;
+        stashDraft({ ...EMPTY_DRAFT, text: 'second' }, 'chat-a');
+        expect(shown()).toContain('second');
+        expect(shown()).toContain('first');
+        expect(stored()).toEqual(['theirs', 'first']);
+
+        unreadable = false;
+        stashDraft({ ...EMPTY_DRAFT, text: 'third' }, 'chat-a');
+        expect(stored().toSorted()).toEqual(['first', 'second', 'theirs', 'third']);
+        expect(shown()).toEqual(stored());
     });
 
     test('deleting takes only that prompt out of what another window left', () => {

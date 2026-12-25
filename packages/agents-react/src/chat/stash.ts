@@ -179,9 +179,11 @@ const storage = persistedJson<StashedPrompt[]>(storageKey, parseStash, [], () =>
 // Prompts put away here that storage had no room for. Only this window knows them, until a later write takes them along.
 let refused: StashedPrompt[] = [];
 
+// What storage held when it last answered. A read that fails says nothing about the prompts, so they stay as they were.
+let known: StashedPrompt[] = [];
+
 /* The stash as every window left it, with what only this one holds. */
-function currentStash(): StashedPrompt[] {
-    const stored = storage.stored() ?? [];
+function currentStash(stored: StashedPrompt[]): StashedPrompt[] {
     const own = refused.filter((entry) => !stored.some((other) => other.id === entry.id));
 
     return own.length === 0 ? stored : [...own, ...stored].sort((left, right) => right.createdAt - left.createdAt).slice(0, STASH_LIMIT);
@@ -190,7 +192,10 @@ function currentStash(): StashedPrompt[] {
 /* Prompts put aside for later can move to another chat, so the shelf is shared across chats. */
 export const useStash = createChatStore<{ prompts: StashedPrompt[] }>(
     () => ({ prompts: [] }),
-    (store) => store.setState({ prompts: currentStash() })
+    (store) => {
+        known = storage.stored() ?? [];
+        store.setState({ prompts: currentStash(known) });
+    }
 );
 
 /* Where the stash is kept, which an app with more than one window of the same origin listens for. */
@@ -202,22 +207,27 @@ onChatStorageConfiguration(() => {
 
 /* Reads the stash again, once another window of the same origin wrote it. */
 export function reloadStash(): void {
-    useStash.setState({ prompts: currentStash() });
+    known = storage.stored() ?? known;
+    useStash.setState({ prompts: currentStash(known) });
 }
 
 /* Changes the stash as storage holds it now, since another window may have put a prompt there that this one never read. */
 function change(next: (prompts: StashedPrompt[]) => StashedPrompt[]): void {
-    const prompts = next(currentStash());
+    const stored = storage.stored();
+    known = stored ?? known;
+
+    const prompts = next(currentStash(known));
     useStash.setState({ prompts });
 
-    if (storage.write(prompts)) {
+    // Without an answer there may be prompts nobody here knows of, which a write would take away.
+    if (stored !== null && storage.write(prompts)) {
         refused = [];
+        known = prompts;
 
         return;
     }
 
-    const stored = storage.stored() ?? [];
-    refused = prompts.filter((entry) => !stored.some((other) => other.id === entry.id));
+    refused = prompts.filter((entry) => !known.some((other) => other.id === entry.id));
 }
 
 /* Puts a draft on the shelf; false when the composer held nothing to put there. */
