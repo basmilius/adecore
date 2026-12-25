@@ -225,14 +225,26 @@ describe('ThreadProjector', () => {
         expect(thread.get('approval-r1')).toMatchObject({ reason: 'Path is outside allowed working directories' });
     });
 
-    test('a note to show once is written once, also by the next process', () => {
+    test('a start writes one note about MCP servers, and a later start names only servers the chat has not heard of', () => {
         const { thread, project, projector } = setup();
-        const note: BackendEvent = { type: 'note', level: 'warning', text: 'No tracker.', once: 'mcp-tracker' };
-        project(note, note);
-        projector.project(2, note);
-        new ThreadProjector(thread, { providerName: 'Test CLI' }).project(3, note);
-        project({ ...note, text: 'No search.', once: 'mcp-search' });
-        expect(thread.list().flatMap((item) => (item.kind === 'note' ? [item.text] : []))).toEqual(['No tracker.', 'No search.']);
+        const tracker = { name: 'tracker', needsLogin: true };
+        const search = { name: 'search', needsLogin: false };
+        const slow = { name: 'slow', needsLogin: false };
+        const texts = (): string[] => thread.list().flatMap((item) => (item.kind === 'note' ? [item.text] : []));
+        const login = 'Needs a login: "tracker". Run /mcp in Claude Code in a terminal to log in.';
+
+        project({ type: 'mcp.unavailable', servers: [tracker] });
+        expect(texts()).toEqual([`This chat runs without the tools of an MCP server. ${login}`]);
+
+        const both = `This chat runs without the tools of 2 MCP servers. Failed to start: "search". ${login}`;
+        project({ type: 'mcp.unavailable', servers: [tracker, search] });
+        expect(texts()).toEqual([both]);
+
+        projector.project(2, { type: 'mcp.unavailable', servers: [search, tracker] });
+        expect(texts()).toEqual([both]);
+
+        new ThreadProjector(thread, { providerName: 'Test CLI' }).project(3, { type: 'mcp.unavailable', servers: [tracker, slow] });
+        expect(texts()).toEqual([both, 'This chat runs without the tools of an MCP server. Failed to start: "slow".']);
     });
 
     test('a request left open as the turn ends waits on until it is answered, a stop or the process takes it', () => {

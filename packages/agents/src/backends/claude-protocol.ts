@@ -227,6 +227,11 @@ const WARNING_TAGS = new Set(['hook_no_verdict', 'managed_mcp_arrived', 'managed
 // A refused key is reported as a failed login too, and logging in again does not replace it.
 const API_KEY_ERROR = /\bapi[- ]key\b/i;
 
+/* A CLI from before `source` only tells a connector by the prefix it puts before the name. */
+function isClaudeAiConnector(name: string, source: unknown): boolean {
+    return source === undefined ? name.startsWith('claude.ai ') : source === 'claudeai';
+}
+
 export function claudeGoalFromCommand(text: string, current: ChatGoal | null): ChatGoal | null | undefined {
     const said = text.trim();
 
@@ -371,6 +376,8 @@ export class ClaudeProtocol {
     // The model the person picked, and the one the main chain last answered with.
     private pickedModel: string | null = null;
     private answeredModel: string | null = null;
+    // The MCP servers this process could not use, and whether each waits for a login.
+    private readonly unavailableServers = new Map<string, boolean>();
     // The version of Claude Code this process runs, from its last `init`; null before the first.
     private version: string | null = null;
 
@@ -716,22 +723,22 @@ export class ClaudeProtocol {
 
     /* The CLI lists its servers at the start of every turn, so one that still connects shows up in a later list if it fails. */
     private noteMcpServers(servers: unknown, events: BackendEvent[]): void {
+        const known = this.unavailableServers.size;
+
         for (const server of Array.isArray(servers) ? servers.filter(isRecord) : []) {
             const name = str(server.name);
+            const needsLogin = server.status === 'needs-auth';
 
-            if (name === null || (server.status !== 'failed' && server.status !== 'needs-auth')) {
+            // Claude Code lists every connector of claude.ai, also those the person never logged in to.
+            if (name === null || (!needsLogin && server.status !== 'failed') || (needsLogin && isClaudeAiConnector(name, server.source))) {
                 continue;
             }
 
-            events.push({
-                type: 'note',
-                level: 'warning',
-                once: `mcp-${name}`,
-                text:
-                    server.status === 'failed'
-                        ? `The MCP server "${name}" failed to start, so this chat runs without its tools.`
-                        : `The MCP server "${name}" needs a login, so this chat runs without its tools. Run /mcp in Claude Code in a terminal to log in.`
-            });
+            this.unavailableServers.set(name, needsLogin);
+        }
+
+        if (this.unavailableServers.size > known) {
+            events.push({ type: 'mcp.unavailable', servers: [...this.unavailableServers].map(([name, needsLogin]) => ({ name, needsLogin })) });
         }
     }
 

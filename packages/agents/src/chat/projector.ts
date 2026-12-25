@@ -11,7 +11,7 @@ import type {
 } from '@adecore/agent-contracts';
 import { clipText } from '@adecore/agent-contracts/text';
 import { isRecord } from '@adecore/utils/record';
-import type { BackendEvent } from '../backends/backend.ts';
+import type { BackendEvent, UnavailableMcpServer } from '../backends/backend.ts';
 import { str } from '../fields.ts';
 import { estimateContextBreakdown } from './context-breakdown.ts';
 import type { ChatThread } from './thread.ts';
@@ -132,6 +132,23 @@ export interface BackgroundTaskSource {
 
 // How often the thread says how far the thinking got, since a CLI may move its estimate many times a second.
 const THINKING_COUNT_MS = 1_000;
+
+function mcpServersNote(servers: readonly UnavailableMcpServer[]): string {
+    const names = (needsLogin: boolean): string =>
+        servers
+            .filter((server) => server.needsLogin === needsLogin)
+            .map((server) => `"${server.name}"`)
+            .join(', ');
+
+    const failed = names(false);
+    const logins = names(true);
+
+    return [
+        `This chat runs without the tools of ${servers.length === 1 ? 'an MCP server' : `${servers.length} MCP servers`}.`,
+        ...(failed === '' ? [] : [`Failed to start: ${failed}.`]),
+        ...(logins === '' ? [] : [`Needs a login: ${logins}. Run /mcp in Claude Code in a terminal to log in.`])
+    ].join(' ');
+}
 
 interface ProjectorOptions {
     // How the CLI is named in the notes a stopped process leaves behind.
@@ -562,15 +579,14 @@ export class ThreadProjector {
 
                 break;
             }
-            case 'note': {
-                const id = event.once === undefined ? undefined : `note-${event.once}`;
-
-                if (id === undefined || this.thread.get(id) === undefined) {
-                    events.push(this.note(event.level, event.text, { id }));
-                }
+            case 'note':
+                events.push(this.note(event.level, event.text));
 
                 break;
-            }
+            case 'mcp.unavailable':
+                this.noteMcpServers(generation, event.servers, events);
+
+                break;
             case 'turn.done':
                 if (event.state === 'error' && event.signIn === true) {
                     events.push(this.signInNote(event.error));
@@ -1332,6 +1348,26 @@ export class ThreadProjector {
         );
     }
 
+    /* One note per process, which names more servers as they fail, and leaves out those an earlier process already named. */
+    private noteMcpServers(generation: number, servers: readonly UnavailableMcpServer[], events: ChatEvent[]): void {
+        const id = this.itemId(generation, 'mcp');
+        const said = new Set(this.thread.list().flatMap((item) => (item.kind === 'note' && item.id !== id ? (item.mcpServers ?? []) : [])));
+        const unsaid = servers.filter((server) => !said.has(server.name));
+
+        if (unsaid.length === 0) {
+            return;
+        }
+
+        const extra = { id, mcpServers: unsaid.map((server) => server.name) };
+        const written = this.thread.get(id);
+
+        events.push(
+            written?.kind === 'note'
+                ? this.thread.upsert({ ...written, ...extra, text: mcpServersNote(unsaid) })
+                : this.note('warning', mcpServersNote(unsaid), extra)
+        );
+    }
+
     /* A note shows its first line and folds the rest open, so what the API said stays within reach. */
     private signInNote(error = 'The API refused the login of the CLI.'): ChatEvent {
         const account = this.account();
@@ -1343,15 +1379,15 @@ export class ThreadProjector {
               });
     }
 
-    private note(level: 'info' | 'warning' | 'error', text: string, { id, signIn }: { id?: string; signIn?: ChatNoteItem['signIn'] } = {}): ChatEvent {
+    private note(level: 'info' | 'warning' | 'error', text: string, extra: Partial<Pick<ChatNoteItem, 'id' | 'signIn' | 'mcpServers'>> = {}): ChatEvent {
         const item: ChatItem = {
-            id: id ?? `note-${this.now()}-${Math.random().toString(36).slice(2, 8)}`,
+            id: `note-${this.now()}-${Math.random().toString(36).slice(2, 8)}`,
             kind: 'note',
             createdAt: this.now(),
             turnId: this.thread.info.activeTurnId,
             level,
             text,
-            ...(signIn === undefined ? {} : { signIn })
+            ...extra
         };
 
         return this.thread.upsert(item);

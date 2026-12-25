@@ -880,7 +880,9 @@ export const ChatNoteItemSchema = z.object({
     // The background task a message waits for, which a client offers to stop while the chat still runs it.
     stops: z.string().min(1).optional(),
     // Set when the turn failed because the CLI's login no longer works, with the account (its id) a client offers to log in again.
-    signIn: z.object({ account: z.string().min(1) }).optional()
+    signIn: z.object({ account: z.string().min(1) }).optional(),
+    // The MCP servers whose tools the chat runs without, by name, so no later note says the same server again.
+    mcpServers: z.array(z.string()).optional()
 });
 
 export const ChatCompactionItemSchema = z.object({

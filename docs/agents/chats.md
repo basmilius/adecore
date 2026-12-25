@@ -113,7 +113,7 @@ A turn running when the host went down loads as aborted, with a note from `notRe
 
 A Claude Code turn that failed because the login no longer works leaves one error note that names the account and carries `signIn`. The next message starts a new process, which reads the renewed login. A refused API key keeps the CLI's own error, since logging in does not replace it.
 
-An MCP server that Claude Code could not start, or that needs a login of its own, leaves one warning per chat.
+The MCP servers that Claude Code could not start, or that need a login of their own, share one warning per start of the process. It gains names when more servers fail, and a later start names only servers the chat has not named yet. A claude.ai connector that needs a login is left out, since Claude Code lists every connector, also the ones nobody logged in to.
 
 A turn that hit the usage limit or an overloaded model ends as an `error` turn with a `limit`. Resuming it when the limit lifts needs `limitResume` on the core, which `AgentHost` does not install. `resumeAtReset` on a chat turns it off for that chat. Moving the chat to another account is always the person's choice.
 

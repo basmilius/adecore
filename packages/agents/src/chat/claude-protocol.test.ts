@@ -887,20 +887,52 @@ describe('ClaudeProtocol', () => {
         expect(response).not.toHaveProperty('response.response.updatedPermissions');
     });
 
-    test('a server that failed to start or needs a login becomes a warning, and one that still connects does not', () => {
-        const mcp_servers = [
+    test('servers that failed to start or need a login are named together, and said again only when more fail', () => {
+        const protocol = new ClaudeProtocol();
+
+        const start = (...mcp_servers: unknown[]) =>
+            protocol.handle({ type: 'system', subtype: 'init', session_id: 's', mcp_servers }).filter((event) => event.type === 'mcp.unavailable');
+
+        const first = [
             { name: 'files', status: 'connected' },
-            { name: 'tracker', status: 'needs-auth' },
+            { name: 'tracker', status: 'needs-auth', source: 'user' },
             { name: 'search', status: 'failed' },
-            { name: 'slow', status: 'pending' },
             { name: 'unused', status: 'disabled' }
         ];
 
-        const notes = new ClaudeProtocol().handle({ type: 'system', subtype: 'init', session_id: 's', mcp_servers }).filter((event) => event.type === 'note');
+        const servers = [
+            { name: 'tracker', needsLogin: true },
+            { name: 'search', needsLogin: false }
+        ];
 
-        expect(notes).toEqual([
-            { type: 'note', level: 'warning', once: 'mcp-tracker', text: expect.stringMatching(/"tracker" needs a login/) },
-            { type: 'note', level: 'warning', once: 'mcp-search', text: expect.stringMatching(/"search" failed to start/) }
+        expect(start(...first, { name: 'slow', status: 'pending' })).toEqual([{ type: 'mcp.unavailable', servers }]);
+        expect(start(...first, { name: 'slow', status: 'connected' })).toEqual([]);
+        expect(start(...first, { name: 'slow', status: 'failed' })).toEqual([
+            { type: 'mcp.unavailable', servers: [...servers, { name: 'slow', needsLogin: false }] }
+        ]);
+    });
+
+    test('a claude.ai connector nobody logged in to is left out, one that failed is not', () => {
+        const events = new ClaudeProtocol().handle({
+            type: 'system',
+            subtype: 'init',
+            session_id: 's',
+            mcp_servers: [
+                { name: 'claude.ai Google Drive', status: 'needs-auth', source: 'claudeai' },
+                { name: 'claude.ai Figma', status: 'needs-auth' },
+                { name: 'claude.ai Linear', status: 'failed', source: 'claudeai' },
+                { name: 'claude.ai mirror', status: 'needs-auth', source: 'user' }
+            ]
+        });
+
+        expect(events.filter((event) => event.type === 'mcp.unavailable')).toEqual([
+            {
+                type: 'mcp.unavailable',
+                servers: [
+                    { name: 'claude.ai Linear', needsLogin: false },
+                    { name: 'claude.ai mirror', needsLogin: true }
+                ]
+            }
         ]);
     });
 
