@@ -293,6 +293,35 @@ describe('a captured run', () => {
     }
 });
 
+test('a permission request keeps its reason and the ban on a lasting rule on the way through the SDK', async () => {
+    const script = scripted();
+    const run = open(script.cli);
+    await run.backend.start();
+    run.backend.sendTurn(turn('go', 'p1'));
+    await until(() => script.users().length === 1);
+
+    script.out({
+        type: 'control_request',
+        request_id: 'req-why',
+        request: {
+            subtype: 'can_use_tool',
+            tool_name: 'Read',
+            input: { file_path: '/etc/hosts' },
+            tool_use_id: 'toolu_1',
+            permission_suggestions: [{ type: 'addDirectories', directories: ['/etc'], destination: 'session' }],
+            decision_reason: 'Path is outside allowed working directories',
+            suppress_always_allow_rule: true
+        }
+    });
+    await until(() => run.events.some((event) => event.type === 'approval.requested'));
+
+    expect(run.events.find((event) => event.type === 'approval.requested')).toMatchObject({
+        reason: 'Path is outside allowed working directories',
+        canAllowAlways: false
+    });
+    await run.backend.dispose();
+});
+
 function recording(cli: FakeCli = fakeClaude) {
     const fake = inProcess(cli);
     const spawned: ChatSpawnOptions[] = [];

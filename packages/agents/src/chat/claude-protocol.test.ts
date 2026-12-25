@@ -847,6 +847,63 @@ describe('ClaudeProtocol', () => {
         expect(protocol.approvalResponse('r1', 'allow')).toBeNull();
     });
 
+    test('a permission request says why it asks, without the terminal colors around it', () => {
+        const protocol = new ClaudeProtocol();
+
+        const ask = (requestId: string, reason: string) =>
+            protocol.handle({
+                type: 'control_request',
+                request_id: requestId,
+                request: { subtype: 'can_use_tool', tool_name: 'Read', input: { file_path: '/etc/hosts' }, tool_use_id: 'toolu_1', decision_reason: reason }
+            })[0];
+
+        expect(ask('r1', '\u001b[33mPath is outside allowed working directories\u001b[39m\n')).toMatchObject({
+            type: 'approval.requested',
+            reason: 'Path is outside allowed working directories'
+        });
+        expect(ask('r2', ' ')).not.toHaveProperty('reason');
+    });
+
+    test('a request the CLI lets no rule follow from offers none, and never saves one', () => {
+        const protocol = new ClaudeProtocol();
+
+        const events = protocol.handle({
+            type: 'control_request',
+            request_id: 'r1',
+            request: {
+                subtype: 'can_use_tool',
+                tool_name: 'Bash',
+                input: { command: 'date' },
+                tool_use_id: 'toolu_1',
+                permission_suggestions: [{ type: 'addRules', rules: [{ toolName: 'Bash' }] }],
+                suppress_always_allow_rule: true
+            }
+        });
+
+        expect(events[0]).toMatchObject({ canAllowAlways: false });
+        expect(events[0]).not.toHaveProperty('allowAlways');
+        const response = protocol.approvalResponse('r1', 'allow-always');
+        expect(response).toMatchObject({ response: { response: { behavior: 'allow' } } });
+        expect(response).not.toHaveProperty('response.response.updatedPermissions');
+    });
+
+    test('a server that failed to start or needs a login becomes a warning, and one that still connects does not', () => {
+        const mcp_servers = [
+            { name: 'files', status: 'connected' },
+            { name: 'tracker', status: 'needs-auth' },
+            { name: 'search', status: 'failed' },
+            { name: 'slow', status: 'pending' },
+            { name: 'unused', status: 'disabled' }
+        ];
+
+        const notes = new ClaudeProtocol().handle({ type: 'system', subtype: 'init', session_id: 's', mcp_servers }).filter((event) => event.type === 'note');
+
+        expect(notes).toEqual([
+            { type: 'note', level: 'warning', once: 'mcp-tracker', text: expect.stringMatching(/"tracker" needs a login/) },
+            { type: 'note', level: 'warning', once: 'mcp-search', text: expect.stringMatching(/"search" failed to start/) }
+        ]);
+    });
+
     test('a decline carries the reason the person typed', () => {
         const protocol = new ClaudeProtocol();
 
@@ -1163,6 +1220,22 @@ describe('ClaudeProtocol', () => {
             } else {
                 expect(done).not.toHaveProperty('replaceProcess');
             }
+        });
+    }
+
+    test('a login the API turned away ends the turn as one to sign in for, and says so once', () => {
+        const protocol = new ClaudeProtocol();
+        const text = 'Failed to authenticate: OAuth session expired and could not be refreshed';
+        const started = protocol.handle({ type: 'assistant', message: { id: 'm1', content: [{ type: 'text', text }] }, error: 'authentication_failed' });
+        expect(started.filter((event) => event.type === 'note')).toEqual([]);
+        expect(protocol.handle({ type: 'result', is_error: true, result: text })[0]).toMatchObject({ state: 'error', signIn: true, error: text });
+    });
+
+    for (const text of ['Invalid API key · Fix external API key', 'API Error: 401 {"error":{"type":"authentication_error","message":"invalid x-api-key"}}']) {
+        test(`a refused API key is no login to renew: ${text}`, () => {
+            const done = refused(new ClaudeProtocol(), 'authentication_failed', text)[0];
+            expect(done).toMatchObject({ state: 'error', error: text, replaceProcess: true });
+            expect(done).not.toHaveProperty('signIn');
         });
     }
 

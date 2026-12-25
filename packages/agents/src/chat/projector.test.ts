@@ -208,6 +208,33 @@ describe('ThreadProjector', () => {
         expect(thread.info.status).toBe('running');
     });
 
+    test('an approval keeps why the CLI asks', () => {
+        const { thread, project } = setup();
+
+        project({
+            type: 'approval.requested',
+            requestId: 'r1',
+            ref: null,
+            toolName: 'Read',
+            input: {},
+            description: null,
+            reason: 'Path is outside allowed working directories',
+            canAllowAlways: false
+        });
+
+        expect(thread.get('approval-r1')).toMatchObject({ reason: 'Path is outside allowed working directories' });
+    });
+
+    test('a note to show once is written once, also by the next process', () => {
+        const { thread, project, projector } = setup();
+        const note: BackendEvent = { type: 'note', level: 'warning', text: 'No tracker.', once: 'mcp-tracker' };
+        project(note, note);
+        projector.project(2, note);
+        new ThreadProjector(thread, { providerName: 'Test CLI' }).project(3, note);
+        project({ ...note, text: 'No search.', once: 'mcp-search' });
+        expect(thread.list().flatMap((item) => (item.kind === 'note' ? [item.text] : []))).toEqual(['No tracker.', 'No search.']);
+    });
+
     test('a request left open as the turn ends waits on until it is answered, a stop or the process takes it', () => {
         const approval = (requestId: string): BackendEvent => ({
             type: 'approval.requested',

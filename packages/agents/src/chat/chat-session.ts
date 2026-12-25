@@ -123,6 +123,8 @@ export interface ChatSessionOptions {
     provider: ChatProvider;
     /* The environment of the CLI under the chat's account, asked at every start; throws for an account that cannot start. */
     env(account: string | undefined): Record<string, string>;
+    /* What a person calls an account of the CLI, for a note about its login; the provider's name without it. */
+    accountLabel?(account: string | undefined): string;
     spawn?: SpawnChatProcess;
     saveGeneratedImage?: BackendLaunch['saveGeneratedImage'];
     // What the agent is told at the start of every process, and what of it a resumed thread hears again; see `BackendLaunch`.
@@ -382,7 +384,16 @@ export class ChatSession {
         this.pendingHistory = options.historyOwed === true;
         this.capturedUiAccess = new Map(Object.entries(options.uiAccess ?? {}));
         this.thread = new ChatThread(options.info, options.items);
-        this.projector = new ThreadProjector(this.thread, { providerName: options.provider.name });
+        this.projector = new ThreadProjector(this.thread, {
+            providerName: options.provider.name,
+            account: () =>
+                options.provider.home?.loginCommand === undefined
+                    ? null
+                    : {
+                          id: this.launchedAccount ?? options.provider.kind,
+                          label: options.accountLabel?.(this.launchedAccount) ?? options.provider.name
+                      }
+        });
 
         this.uiReplies = new UiReplies({
             thread: this.thread,

@@ -111,6 +111,10 @@ Ending a CLI closes its input, then sends SIGTERM and SIGKILL to its process gro
 
 A turn running when the host went down loads as aborted, with a note from `notResumedNote`. If `onInterruptedRun` returns `true`, the host owes a resume instead and calls `recoverInterrupted()` and `resumeRun(chatId, turnId, attempt)` when ready. `endedAt`, `unownedReason` and `resumeWords` mark deliberate stops and word the resume.
 
+A Claude Code turn that failed because the login no longer works leaves one error note that names the account and carries `signIn`. The next message starts a new process, which reads the renewed login. A refused API key keeps the CLI's own error, since logging in does not replace it.
+
+An MCP server that Claude Code could not start, or that needs a login of its own, leaves one warning per chat.
+
 A turn that hit the usage limit or an overloaded model ends as an `error` turn with a `limit`. Resuming it when the limit lifts needs `limitResume` on the core, which `AgentHost` does not install. `resumeAtReset` on a chat turns it off for that chat. Moving the chat to another account is always the person's choice.
 
 Background work goes down with the host too. A chat that loads after a restart tells its agent in one note what it lost: the turn it was in, every command and monitor by its full text, and every subagent and workflow, with the advice to restart what is still needed. A resumed turn hears that note with its resume prompt. `recoverInterrupted()` also loads a chat that still listed commands in the background. When no turn of such a chat is taken up again, the core hands the `LostWork` to the `lostWork` hook. A host that wants the agent to hear it right away owes the chat a turn, and checks `owesRestartWake(noteId)` on the session before opening it.

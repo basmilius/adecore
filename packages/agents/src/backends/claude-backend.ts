@@ -806,7 +806,9 @@ export class ClaudeBackend implements ChatBackend {
                 tool_use_id: options.toolUseID,
                 ...(options.agentID ? { agent_id: options.agentID } : {}),
                 ...(options.suggestions ? { permission_suggestions: options.suggestions } : {}),
-                ...(options.description ? { description: options.description } : {})
+                ...(options.description ? { description: options.description } : {}),
+                ...(options.decisionReason ? { decision_reason: options.decisionReason } : {}),
+                ...(options.suppressAlwaysAllowRule ? { suppress_always_allow_rule: true } : {})
             };
 
             try {

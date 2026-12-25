@@ -459,7 +459,8 @@ function rowsForItems(items: ChatThreadItem[], options: TimelineOptions, childre
                         text: item.text,
                         ...(item.from === undefined ? {} : { from: item.from }),
                         ...(item.said === undefined ? {} : { said: item.said }),
-                        ...(item.stops === undefined ? {} : { stops: item.stops })
+                        ...(item.stops === undefined ? {} : { stops: item.stops }),
+                        ...(item.signIn === undefined ? {} : { signIn: item.signIn })
                     });
                 }
 

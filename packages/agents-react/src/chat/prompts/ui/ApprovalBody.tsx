@@ -35,6 +35,9 @@ function ApprovalDetails({ item }: { item: ChatApprovalItem }) {
     return (
         <>
             {describes && <p className="text-sm text-text-muted">{item.description}</p>}
+            {item.reason !== undefined && item.reason !== item.description && (
+                <p className="text-sm text-text-muted">{t('approval.why', { reason: item.reason })}</p>
+            )}
             {patches.length + edits.length > 1 && (
                 <p className="text-xs text-text-muted">{t('approval.allChanges', { count: patches.length + edits.length })}</p>
             )}

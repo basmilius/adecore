@@ -1,3 +1,4 @@
+import { stripVTControlCharacters } from 'node:util';
 import {
     scheduledWakeupId,
     type ChatGoal,
@@ -222,6 +223,9 @@ const GOAL_CLEARED_AFTER_ERROR = 'Goal cleared after an unrecoverable error';
 // The tags of `informational` lines that tell a person something is not in effect: a hook that gave no verdict, MCP servers
 // or hooks of the organization that came late or not at all, and settings the CLI could not apply.
 const WARNING_TAGS = new Set(['hook_no_verdict', 'managed_mcp_arrived', 'managed_hooks_not_loaded', 'settings_not_in_effect']);
+
+// A refused key is reported as a failed login too, and logging in again does not replace it.
+const API_KEY_ERROR = /\bapi[- ]key\b/i;
 
 export function claudeGoalFromCommand(text: string, current: ChatGoal | null): ChatGoal | null | undefined {
     const said = text.trim();
@@ -610,6 +614,7 @@ export class ClaudeProtocol {
                 ...(permissionMode === null ? {} : { permissionMode }),
                 ...(effectiveRuntimeMode === undefined ? {} : { effectiveRuntimeMode })
             });
+            this.noteMcpServers(frame.mcp_servers, events);
         } else if (frame.subtype === 'status' && typeof frame.permissionMode === 'string') {
             const effectiveRuntimeMode = claudeRuntimeMode(frame.permissionMode);
             events.push({ type: 'permissions', permissionMode: frame.permissionMode, ...(effectiveRuntimeMode === undefined ? {} : { effectiveRuntimeMode }) });
@@ -706,6 +711,27 @@ export class ClaudeProtocol {
             const preTokens = num(meta.pre_tokens);
             const postTokens = num(meta.post_tokens);
             events.push({ type: 'compaction', preTokens: preTokens > 0 ? preTokens : null, ...(postTokens > 0 ? { postTokens } : {}) });
+        }
+    }
+
+    /* The CLI lists its servers at the start of every turn, so one that still connects shows up in a later list if it fails. */
+    private noteMcpServers(servers: unknown, events: BackendEvent[]): void {
+        for (const server of Array.isArray(servers) ? servers.filter(isRecord) : []) {
+            const name = str(server.name);
+
+            if (name === null || (server.status !== 'failed' && server.status !== 'needs-auth')) {
+                continue;
+            }
+
+            events.push({
+                type: 'note',
+                level: 'warning',
+                once: `mcp-${name}`,
+                text:
+                    server.status === 'failed'
+                        ? `The MCP server "${name}" failed to start, so this chat runs without its tools.`
+                        : `The MCP server "${name}" needs a login, so this chat runs without its tools. Run /mcp in Claude Code in a terminal to log in.`
+            });
         }
     }
 
@@ -1164,7 +1190,8 @@ export class ClaudeProtocol {
 
         const error = str(frame.error);
 
-        if (error) {
+        // The result of the turn names a login the API refused, with what to do about it.
+        if (error && (parentRef || error !== 'authentication_failed')) {
             events.push({ type: 'note', level: 'error', text: `The request failed: ${error.replaceAll('_', ' ')}` });
         }
     }
@@ -1515,6 +1542,7 @@ export class ClaudeProtocol {
         this.lastUuid = null;
         const limit = failed ? this.limit([str(frame.result), ...errors].join('\n')) : null;
         const replaceProcess = failed && this.apiError === 'authentication_failed';
+        const error = errors[0] ?? str(frame.result) ?? `The turn ended with ${str(frame.subtype) ?? 'an error'}`;
 
         if (limit?.kind !== 'usage') {
             this.refusedResets.clear();
@@ -1536,10 +1564,11 @@ export class ClaudeProtocol {
             ...(promptId === null ? {} : { promptId }),
             state: failed ? 'error' : 'done',
             costUsd: num(frame.total_cost_usd),
-            ...(failed ? { error: errors[0] ?? str(frame.result) ?? `The turn ended with ${str(frame.subtype) ?? 'an error'}` } : {}),
+            ...(failed ? { error } : {}),
             ...(lastUuid === null ? {} : { native: { lastUuid } }),
             ...(limit === null ? {} : { limit }),
-            ...(replaceProcess ? { replaceProcess: true } : {})
+            ...(replaceProcess ? { replaceProcess: true } : {}),
+            ...(replaceProcess && !API_KEY_ERROR.test(error) ? { signIn: true } : {})
         });
     }
 
@@ -1645,7 +1674,8 @@ export class ClaudeProtocol {
             return;
         }
 
-        const suggestions = Array.isArray(request.permission_suggestions) ? request.permission_suggestions : [];
+        const suggestions = Array.isArray(request.permission_suggestions) && request.suppress_always_allow_rule !== true ? request.permission_suggestions : [];
+        const reason = stripVTControlCharacters(str(request.decision_reason) ?? '').trim();
         this.pending.set(requestId, { type: 'approval', toolUseId, input: request.input ?? {}, suggestions });
 
         events.push({
@@ -1656,6 +1686,7 @@ export class ClaudeProtocol {
             toolName,
             input: request.input ?? {},
             description: str(request.description),
+            ...(reason === '' ? {} : { reason }),
             canAllowAlways: suggestions.length > 0,
             ...(suggestions.length > 0 ? { allowAlways: { label: 'Allow with these rules', description: JSON.stringify(suggestions, null, 2) } } : {})
         });

@@ -2,6 +2,7 @@ import type {
     ChatBackgroundTask,
     ChatEvent,
     ChatItem,
+    ChatNoteItem,
     ChatSubagentItem,
     ChatSubagentUsage,
     ChatToolItem,
@@ -135,6 +136,8 @@ const THINKING_COUNT_MS = 1_000;
 interface ProjectorOptions {
     // How the CLI is named in the notes a stopped process leaves behind.
     providerName: string;
+    // The account the running CLI is logged in to, for the note that asks to log in again; null for a CLI with no login of its own.
+    account?(): { id: string; label: string } | null;
     now?(): number;
 }
 
@@ -146,6 +149,7 @@ interface ProjectorOptions {
 export class ThreadProjector {
     private readonly thread: ChatThread;
     private readonly providerName: string;
+    private readonly account: NonNullable<ProjectorOptions['account']>;
     private readonly now: () => number;
     // What the last background task said it did; the label of the turn the CLI opens about it.
     private taskSummary: string | null = null;
@@ -170,6 +174,7 @@ export class ThreadProjector {
     constructor(thread: ChatThread, options: ProjectorOptions) {
         this.thread = thread;
         this.providerName = options.providerName;
+        this.account = options.account ?? (() => null);
         this.now = options.now ?? Date.now;
     }
 
@@ -389,6 +394,7 @@ export class ThreadProjector {
                         toolName: event.toolName,
                         input: event.input ?? {},
                         description: event.description,
+                        ...(event.reason === undefined ? {} : { reason: event.reason }),
                         canAllowAlways: event.canAllowAlways,
                         ...(event.allowAlways ? { allowAlways: event.allowAlways } : {}),
                         decision: 'pending'
@@ -556,12 +562,23 @@ export class ThreadProjector {
 
                 break;
             }
-            case 'note':
-                events.push(this.note(event.level, event.text));
+            case 'note': {
+                const id = event.once === undefined ? undefined : `note-${event.once}`;
+
+                if (id === undefined || this.thread.get(id) === undefined) {
+                    events.push(this.note(event.level, event.text, { id }));
+                }
 
                 break;
+            }
             case 'turn.done':
-                this.finishTurn(event.state, event.costUsd, event.error, events, event.native, event.limit);
+                if (event.state === 'error' && event.signIn === true) {
+                    events.push(this.signInNote(event.error));
+                } else if (event.error) {
+                    events.push(this.note('error', event.error));
+                }
+
+                this.finishTurn(event.state, event.costUsd, events, event.native, event.limit);
 
                 break;
             case 'failed':
@@ -1239,15 +1256,10 @@ export class ThreadProjector {
     private finishTurn(
         state: 'done' | 'aborted' | 'error',
         costUsd: number,
-        error: string | undefined,
         events: ChatEvent[],
         native: { turnId?: string; lastUuid?: string } | undefined,
         limit: ChatTurnLimit | undefined
     ): void {
-        if (error) {
-            events.push(this.note('error', error));
-        }
-
         // A turn that ended on its own finished its thought; every other end leaves the thought cut off.
         if (state === 'done') {
             this.closeThinking(events);
@@ -1320,14 +1332,26 @@ export class ThreadProjector {
         );
     }
 
-    private note(level: 'info' | 'warning' | 'error', text: string): ChatEvent {
+    /* A note shows its first line and folds the rest open, so what the API said stays within reach. */
+    private signInNote(error = 'The API refused the login of the CLI.'): ChatEvent {
+        const account = this.account();
+
+        return account === null
+            ? this.note('error', error)
+            : this.note('error', `The login of ${account.label} no longer works. Log in again, then send your message again.\n\n${error}`, {
+                  signIn: { account: account.id }
+              });
+    }
+
+    private note(level: 'info' | 'warning' | 'error', text: string, { id, signIn }: { id?: string; signIn?: ChatNoteItem['signIn'] } = {}): ChatEvent {
         const item: ChatItem = {
-            id: `note-${this.now()}-${Math.random().toString(36).slice(2, 8)}`,
+            id: id ?? `note-${this.now()}-${Math.random().toString(36).slice(2, 8)}`,
             kind: 'note',
             createdAt: this.now(),
             turnId: this.thread.info.activeTurnId,
             level,
-            text
+            text,
+            ...(signIn === undefined ? {} : { signIn })
         };
 
         return this.thread.upsert(item);

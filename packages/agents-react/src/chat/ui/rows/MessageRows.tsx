@@ -38,11 +38,20 @@ import {
 } from 'lucide-react';
 import { useContext, useEffect, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import { useTranslation } from 'react-i18next';
+import { accountLoginOf, accountName, accountsOfKind } from '../../../agents/accounts';
 import { CliMark } from '../../../agents/AgentModelLabel';
 import { useChatHost, type CommandLookSent, type ReplyAuthor } from '../../../host/host';
-import { useHostAttachmentUrl, useHostChatPlace, useHostReplyAuthor, useHostStreaming, useHostUnknownItemWords } from '../../../host/host-hooks';
+import {
+    useHostAttachmentUrl,
+    useHostChatPlace,
+    useHostLoginBlocked,
+    useHostReplyAuthor,
+    useHostStreaming,
+    useHostUnknownItemWords
+} from '../../../host/host-hooks';
 import { useChatScope } from '../../../scope';
 import { useChatRow, useCurrentItem } from '../../../state/chats';
+import { useProviderAccounts } from '../../../state/provider-accounts';
 import { useProviders } from '../../../state/providers';
 import { useChatActions } from '../../actions';
 import { fileBadge, formatBytes, isImageAttachment } from '../../attachments';
@@ -964,20 +973,23 @@ interface NoteRowProps {
     /* The chat the note is in and the background task its message waits for, which the note offers to stop. */
     chatId?: string;
     stops?: string;
+
+    /* The account whose login no longer works, which the note offers to log in again. */
+    signIn?: { account: string };
 }
 
 /*
  * A line from the machine in the thread. A note of more than one line (a summary a fork sent back)
  * shows its first line and folds the rest open as markdown; one that came from a fork leads to it.
  */
-export function NoteRow({ id, level, text, from, said, chatId, stops }: NoteRowProps) {
+export function NoteRow({ id, level, text, from, said, chatId, stops, signIn }: NoteRowProps) {
     const { saidBy } = useChatHost();
 
     if (said && saidBy !== undefined) {
         return <HostSaidRow id={id} text={text} author={saidBy} />;
     }
 
-    return <NoteLine id={id} level={level} text={text} from={from} chatId={chatId} stops={stops} />;
+    return <NoteLine id={id} level={level} text={text} from={from} chatId={chatId} stops={stops} signIn={signIn} />;
 }
 
 /* An item of a newer host this version cannot read: one muted line in its place, with nothing on it to act on. */
@@ -996,7 +1008,7 @@ export function UnknownRow({ id, waits }: { id: string; waits: boolean }) {
     );
 }
 
-function NoteLine({ id, level, text, from, chatId, stops }: Omit<NoteRowProps, 'said'>) {
+function NoteLine({ id, level, text, from, chatId, stops, signIn }: Omit<NoteRowProps, 'said'>) {
     const { t } = useTranslation('agent-chat');
     const [open, setOpen] = useState(false);
     const breakAt = text.indexOf('\n');
@@ -1025,6 +1037,7 @@ function NoteLine({ id, level, text, from, chatId, stops }: Omit<NoteRowProps, '
                     )}
                     {from !== undefined && <OpenChatButton chatId={from} label={id.startsWith(WAITING_NOTE_PREFIX) ? 'openWaiting' : 'openFork'} />}
                     {chatId !== undefined && stops !== undefined && <StopTaskButton chatId={chatId} taskId={stops} />}
+                    {chatId !== undefined && signIn !== undefined && <LogInButton chatId={chatId} accountId={signIn.account} />}
                 </div>
                 {open && rest !== '' && (
                     <div data-find-field="output" className="mt-1 text-text-muted select-text">
@@ -1050,6 +1063,41 @@ function StopTaskButton({ chatId, taskId }: { chatId: string; taskId: string }) 
         <button className="text-text-muted hover:text-text" onClick={() => stop(taskId)}>
             {t('activity.stop')}
         </button>
+    );
+}
+
+/* "Log in" on a note about a login that no longer works, where the host can run the CLI's login and still has the account. */
+function LogInButton({ chatId, accountId }: { chatId: string; accountId: string }) {
+    const { t } = useTranslation('agent-chat');
+    const { openLogin } = useChatHost();
+    const scopeId = useChatScope().id;
+    const kind = useChatRow(chatId, (row) => row?.info.provider);
+    const blocked = useHostLoginBlocked(scopeId);
+    const accounts = useProviderAccounts((row) => row.accounts);
+    const providerName = useProviders((row) => row.providers.find((entry) => entry.kind === kind)?.name);
+    const entry = kind === undefined ? undefined : accountsOfKind(accounts, kind).find((candidate) => candidate.id === accountId);
+
+    if (openLogin === null || kind === undefined || entry === undefined || accountLoginOf(accounts, kind) !== 'terminal') {
+        return null;
+    }
+
+    const button = (
+        <Button
+            size="xs"
+            variant="secondary"
+            disabled={blocked !== null}
+            onClick={() => void openLogin(scopeId, kind, accountId, accountName(entry, providerName ?? kind))}
+        >
+            {t('rows.note.logIn')}
+        </Button>
+    );
+
+    return blocked === null ? (
+        button
+    ) : (
+        <Tooltip label={blocked}>
+            <span className="inline-flex">{button}</span>
+        </Tooltip>
     );
 }
 

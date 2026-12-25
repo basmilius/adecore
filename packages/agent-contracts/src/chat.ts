@@ -268,6 +268,8 @@ export const ChatRequestApprovalSchema = z.object({
     // One line on what the call is about: the file, the command, the address or the pattern; empty when the input names none.
     subject: z.string(),
     description: z.string().nullable(),
+    // Why the CLI asks, in its own words; absent when it gave no reason.
+    reason: z.string().optional(),
     // The file the diff is of, and how many files the change touches when that is more than one.
     path: z.string().optional(),
     files: z.number().int().optional(),
@@ -737,6 +739,8 @@ export const ChatApprovalItemSchema = z.object({
     toolName: z.string(),
     input: z.unknown(),
     description: z.string().nullable(),
+    // Why the CLI asks, in its own words; absent when it gave no reason.
+    reason: z.string().optional(),
     // Whether the CLI offered a rule that would let this pass next time.
     canAllowAlways: z.boolean(),
     allowAlways: z.object({ label: z.string(), description: z.string() }).optional(),
@@ -874,7 +878,9 @@ export const ChatNoteItemSchema = z.object({
     // What the host told the agent in front of a prompt, which a client draws as said by the host.
     said: z.literal(true).optional(),
     // The background task a message waits for, which a client offers to stop while the chat still runs it.
-    stops: z.string().min(1).optional()
+    stops: z.string().min(1).optional(),
+    // Set when the turn failed because the CLI's login no longer works, with the account (its id) a client offers to log in again.
+    signIn: z.object({ account: z.string().min(1) }).optional()
 });
 
 export const ChatCompactionItemSchema = z.object({

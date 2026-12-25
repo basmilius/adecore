@@ -557,7 +557,11 @@ export class ChatCore {
     }
 
     accountLabel(kind: AgentKind, account: string | undefined): string {
-        return isDefaultAccountOf(kind, account) || account === undefined ? this.providers.get(kind).name : (this.accounts?.labelOf(account) ?? account);
+        const id = account ?? kind;
+        const label = this.accounts?.labelOf(id) ?? id;
+
+        // The default account goes by its CLI's name until a person names it.
+        return label === kind ? this.providers.get(kind).name : label;
     }
 
     /* A chat as it stands: the thread in memory, else the record on disk; null when this host has no such chat. */
@@ -744,6 +748,7 @@ export class ChatCore {
 
                 return env;
             },
+            accountLabel: (chatAccount) => this.accountLabel(kind, chatAccount),
             saveGeneratedImage: (ref, upload) => this.attachments.saveGenerated(payload.chatId, ref, upload),
             instructions: () => (this.hooks.instructionsFor ? this.hooks.instructionsFor(payload.chatId) : this.instructions),
             resumeNote: () => this.hooks.resumeNoteFor?.(payload.chatId) ?? null,
