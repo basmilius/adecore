@@ -75,7 +75,7 @@ When a session request answers that authentication is required, the backend call
 
 ## Modes
 
-The runtime mode picks the first id in `modes` the agent offers, through `session/set_mode` or a `mode` config option. Without a matching id it falls to the next narrower runtime mode, down to `supervised`, never wider. The start fails if the agent already runs in a wider mode and offers nothing narrower.
+The runtime mode picks the first id in `modes` the agent offers, through `session/set_mode` or a `mode` config option. Without a matching id it falls to the next narrower runtime mode, down to `supervised`, never wider. The start fails if the agent already runs in a wider mode and offers nothing narrower. Leave out a mode in which the agent writes outside the chat's folders without asking; the backend then judges each edit itself.
 
 The agent asks with `session/request_permission` for what its mode does not allow. The backend answers part of that itself, so every runtime mode holds:
 
@@ -87,6 +87,8 @@ The agent asks with `session/request_permission` for what its mode does not allo
 | `full-access` | Everything |
 
 Everything else becomes an approval in the thread.
+
+In `auto-accept-edits` and `auto`, an `edit` or a `move` is answered this way only when every path the request names certainly lies in `cwd` or one of `folders`. The locations, the diffs and the path fields of the tool's input all count, and so do keys that read as a path and the files a patch in the input names. A move has to name both its ends. Fields such as `from`, `source` and `target` count only in a move, since an edit may hold text in them. The backend follows each symlink before a `..` after it, and compares names the way the volume does. A path that starts with `~`, a variable or a scheme such as `file:` asks, as does a link to nothing, a location without a path, a working folder in the input other than `cwd`, and a request that names no path. A file in a folder that does not exist yet is fine.
 
 ## Calls the host guards
 

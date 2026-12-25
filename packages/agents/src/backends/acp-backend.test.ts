@@ -1086,8 +1086,110 @@ test('accept edits answers an edit only inside the chat’s folders, with symlin
         expect(await asked('../elsewhere/notes.md')).toBe(true);
         expect(await asked(join(base, 'elsewhere', 'notes.md'))).toBe(true);
         expect(await asked('linked/notes.md')).toBe(true);
+        expect(await asked('linked/../notes.md')).toBe(true);
+        expect(await asked('~/notes.md')).toBe(true);
+        expect(await asked(pathToFileURL(join(cwd, 'src', 'new.md')).href)).toBe(true);
     } finally {
         rmSync(base, { recursive: true, force: true });
+    }
+});
+
+/* Whether a chat in accept edits, in `/work/project`, asks the person about this call. */
+async function askedToEdit(toolCall: Record<string, unknown>): Promise<boolean> {
+    const permission = {
+        sessionId: 'edit-session',
+        toolCall: { toolCallId: 'call-1', title: 'Edit', ...toolCall },
+        options: [{ optionId: 'once', name: 'Allow', kind: 'allow_once' }]
+    };
+
+    const agent = fakeAcpCapture({
+        sessionId: 'edit-session',
+        initialize: { protocolVersion: 1, agentCapabilities: {} },
+        sessionNew: { sessionId: 'edit-session' },
+        commands: [],
+        setConfigOption: {},
+        promptUpdates: [{ permission }],
+        promptResponse: { stopReason: 'end_turn' }
+    });
+
+    const fake = run({}, { cwd: '/work/project', runtimeMode: 'auto-accept-edits' }, SPEC, agent);
+    await fake.backend.start();
+    fake.backend.sendTurn(turn('edit'));
+    const event = await Promise.race([fake.next('approval.requested'), fake.next('turn.done')]);
+    await fake.backend.dispose();
+
+    return event.type === 'approval.requested';
+}
+
+test('accept edits asks when any path of the request lies outside the chat’s folders', async () => {
+    const locations = [{ path: '/work/project/a.ts' }];
+    const patchOf = (change: Record<string, unknown>) => [{ type: 'diff', changes: [{ operation: 'move', path: '/work/project/a.ts', ...change }] }];
+
+    expect(await askedToEdit({ kind: 'edit', locations, rawInput: { file_path: 'a.ts', path: 'b.ts', new_path: '' } })).toBe(false);
+    expect(await askedToEdit({ kind: 'edit', locations, rawInput: { file_path: 'a.ts', path: '/work/b.ts' } })).toBe(true);
+    expect(await askedToEdit({ kind: 'edit', locations, rawInput: { edits: [{ filePath: 'a.ts' }, { filePath: '/work/b.ts' }] } })).toBe(true);
+    expect(await askedToEdit({ kind: 'move', locations, rawInput: { source: 'a.ts', destination: 'b.ts' } })).toBe(false);
+    expect(await askedToEdit({ kind: 'move', locations, rawInput: { source: 'a.ts', destination: '/work/b.ts' } })).toBe(true);
+    expect(await askedToEdit({ kind: 'move', content: patchOf({ oldPath: '/work/project/b.ts' }) })).toBe(false);
+    expect(await askedToEdit({ kind: 'move', content: patchOf({ oldPath: '/work/b.ts' }) })).toBe(true);
+    expect(await askedToEdit({ kind: 'edit', locations, content: [{ type: 'diff', path: '/work/b.ts' }] })).toBe(true);
+    expect(await askedToEdit({ kind: 'edit', locations, rawInput: { file_path: 'a.ts', content: '/work/b.ts' } })).toBe(false);
+    expect(await askedToEdit({ kind: 'edit', locations, rawInput: { changes: { 'a.ts': {}, '/work/b.ts': {} } } })).toBe(true);
+    expect(await askedToEdit({ kind: 'edit', locations, rawInput: { files: [{ name: '/work/b.ts' }] } })).toBe(true);
+    expect(await askedToEdit({ kind: 'edit', locations: [...locations, { uri: 'file:///work/b.ts' }] })).toBe(true);
+    expect(await askedToEdit({ kind: 'edit', locations, rawInput: { new_source: `%matplotlib inline\n${'x'.repeat(300)}` } })).toBe(false);
+    expect(await askedToEdit({ kind: 'edit', locations, rawInput: { cwd: '/work/project', path: 'a.ts' } })).toBe(false);
+    expect(await askedToEdit({ kind: 'edit', locations, rawInput: { cwd: 'src', path: 'a.ts' } })).toBe(true);
+    expect(await askedToEdit({ kind: 'edit', locations, rawInput: { edits: [{ cwd: '/work', path: 'a.ts' }] } })).toBe(true);
+});
+
+test('accept edits asks for a move unless it names both ends inside the chat’s folders', async () => {
+    const locations = [{ path: '/work/project/a.ts' }];
+
+    for (const [source, destination] of [
+        ['src', 'dst'],
+        ['src', 'dest'],
+        ['source', 'target'],
+        ['from', 'to'],
+        ['old_name', 'new_name'],
+        ['oldName', 'newName']
+    ] as const) {
+        expect(await askedToEdit({ kind: 'move', locations, rawInput: { [source]: 'a.ts', [destination]: 'b.ts' } })).toBe(false);
+        expect(await askedToEdit({ kind: 'move', locations, rawInput: { [source]: 'a.ts', [destination]: '/work/b.ts' } })).toBe(true);
+    }
+
+    // Two spellings of the same end, and the other end under a name nobody reads.
+    expect(await askedToEdit({ kind: 'move', locations, rawInput: { src: 'a.ts', elsewhere: '/work/b.ts' } })).toBe(true);
+});
+
+test('accept edits reads the files a patch names', async () => {
+    const locations = [{ path: '/work/project/a.ts' }];
+    const patch = (...lines: string[]): string => ['*** Begin Patch', '*** Update File: a.ts', ...lines, '*** End Patch'].join('\n');
+    const diff = (path: string): string => `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1 +1 @@\n-a\n+b\n`;
+
+    expect(await askedToEdit({ kind: 'edit', locations, rawInput: patch('@@', '-a', '+b') })).toBe(false);
+    expect(await askedToEdit({ kind: 'edit', locations, rawInput: patch('*** Move to: /work/b.ts') })).toBe(true);
+    expect(await askedToEdit({ kind: 'edit', locations, rawInput: { patch: patch('*** Add File: ../b.ts') } })).toBe(true);
+    expect(await askedToEdit({ kind: 'edit', locations, rawInput: { diff: diff('a.ts') } })).toBe(false);
+    expect(await askedToEdit({ kind: 'edit', locations, rawInput: { diff: diff('a.ts').replaceAll('a/a.ts', '/dev/null') } })).toBe(false);
+    expect(await askedToEdit({ kind: 'edit', locations, rawInput: { diff: `${diff('a.ts')}${diff('../b.ts')}` } })).toBe(true);
+    expect(await askedToEdit({ kind: 'edit', locations, rawInput: { diff: 'rename from a.ts\nrename to ../b.ts\n' } })).toBe(true);
+});
+
+// Copilot and Grok as their recordings have it, Antigravity by the fields of its own tool.
+test('accept edits answers an ordinary edit of Copilot, Grok and Antigravity without asking', async () => {
+    const path = '/work/project/src/a.ts';
+    const diff = `\ndiff --git a${path} b${path}\ncreate file mode 100644\nindex 0000000..0000000\n--- a/dev/null\n+++ b${path}\n@@ -1,0 +1,1 @@\n+hi\n`;
+
+    for (const rawInput of [
+        { path, file_text: 'hi' },
+        { fileName: path, diff },
+        { variant: 'Write', file_path: path, content: 'hi' },
+        { TargetFile: path, CodeContent: 'hi', Overwrite: false },
+        // agy 1.6.2 puts the text it replaces in `Target`.
+        { Path: path, Target: '    return `~/${name}`;\n', Replacement: '    return name;\n' }
+    ]) {
+        expect(await askedToEdit({ kind: 'edit', locations: [{ path }], rawInput })).toBe(false);
     }
 });
 
