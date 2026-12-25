@@ -76,10 +76,11 @@ export const SILENT_TURN_MS = 20 * 60_000;
 const NO_NONESSENTIAL_TRAFFIC = { DISABLE_AUTOUPDATER: '1', DISABLE_BUG_COMMAND: '1', DISABLE_ERROR_REPORTING: '1', DISABLE_TELEMETRY: '1' };
 
 /*
- * The CLI starts a turn without waiting for the servers it finds itself (the person's own and their claude.ai connectors),
- * only for the ones on its command line. In the first turn of a resumed session it then tells the agent that the tools
- * the transcript knew are gone, and they return seconds later (measured on Claude Code 2.1.322). With this the first turn
- * waits until every server connected or failed, each within the CLI's own connect timeout.
+ * The CLI starts a turn without waiting for the person's claude.ai connectors. In the first turn of a resumed session it
+ * then tells the agent that the tools the transcript knew are gone, and they return seconds later (measured on Claude Code
+ * 2.1.322). With this the first turn waits until every server connected or failed, each within the CLI's own connect
+ * timeout. A new session has no tools to lose and the wait more than doubles the time to its first request (measured on
+ * Claude Code 2.1.354), so it hears of the connectors in its second request instead.
  */
 const BLOCKING_MCP_STARTUP = { MCP_CONNECTION_NONBLOCKING: 'false' };
 
@@ -567,8 +568,9 @@ export class ClaudeBackend implements ChatBackend {
     private env(key: string | null): Record<string, string> {
         const entrypoint: Record<string, string> = this.options.entrypoint === undefined ? {} : { CLAUDE_CODE_ENTRYPOINT: this.options.entrypoint };
         const trust = claudePermissionMode(this.launch.runtimeMode) === 'bypassPermissions' ? {} : IGNORE_PERSISTED_TRUST;
-        // First, so a host that sets the variable itself keeps its choice.
-        const env = { ...BLOCKING_MCP_STARTUP, ...this.launch.env, ...trust, ...claudeEnv(this.launch.selection), ...entrypoint };
+        const startup = this.launch.resume ? BLOCKING_MCP_STARTUP : {};
+        // `startup` comes first, so a host that sets the variable itself keeps its choice.
+        const env = { ...startup, ...this.launch.env, ...trust, ...claudeEnv(this.launch.selection), ...entrypoint };
 
         if (key === null || !this.options.apiKey) {
             return env;

@@ -432,17 +432,20 @@ describe('the Claude backend', () => {
         }
     });
 
-    test('starts the CLI with a first turn that waits for its MCP servers, unless the host chose otherwise', async () => {
-        const cli = recording();
-        const backend = new ClaudeBackend({ ...launch, spawn: cli.spawn }, { onEvent: () => undefined });
-        const chosen = new ClaudeBackend({ ...launch, env: { MCP_CONNECTION_NONBLOCKING: 'true' }, spawn: cli.spawn }, { onEvent: () => undefined });
+    test('has only the first turn of a resumed session wait for its MCP servers, unless the host chose otherwise', async () => {
+        const waitOf = async (change: Partial<BackendLaunch>): Promise<string | undefined> => {
+            const cli = recording();
+            const backend = new ClaudeBackend({ ...launch, ...change, spawn: cli.spawn }, { onEvent: () => undefined });
 
-        await backend.start();
-        await chosen.start();
-        expect(cli.spawned[0]!.env.MCP_CONNECTION_NONBLOCKING).toBe('false');
-        expect(cli.spawned[1]!.env.MCP_CONNECTION_NONBLOCKING).toBe('true');
-        await backend.dispose();
-        await chosen.dispose();
+            await backend.start();
+            await backend.dispose();
+
+            return cli.spawned[0]!.env.MCP_CONNECTION_NONBLOCKING;
+        };
+
+        expect(await waitOf({})).toBeUndefined();
+        expect(await waitOf({ resume: 'session-1' })).toBe('false');
+        expect(await waitOf({ resume: 'session-1', env: { MCP_CONNECTION_NONBLOCKING: 'true' } })).toBe('true');
     });
 
     test('starts the CLI on no folder trust it stored, except in full access', async () => {
