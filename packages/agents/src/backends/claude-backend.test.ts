@@ -799,6 +799,17 @@ describe('the Claude backend', () => {
             await backend.dispose();
         });
 
+        test('moves nothing any more once the backend stops', async () => {
+            const { backend, clock, script, moves } = await running();
+            void backend.steerTurn(steer).catch(() => undefined);
+            await until(() => script.users().length === 2);
+            backend.stop();
+            clock.advance(STEER_MOVES_COMMAND_MS);
+            await quiet(script.lines);
+            expect(moves()).toEqual([]);
+            await backend.dispose();
+        });
+
         test('moves nothing any more once the person stops the turn', async () => {
             const { backend, clock, script, moves } = await running();
             void backend.steerTurn(steer).catch(() => undefined);

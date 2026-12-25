@@ -512,6 +512,7 @@ export class ClaudeBackend implements ChatBackend {
     stop(): void {
         this.generation += 1;
         this.input?.close();
+        this.clearMoveTimer();
         this.clearSilence();
         this.child?.endAfterGrace();
     }
