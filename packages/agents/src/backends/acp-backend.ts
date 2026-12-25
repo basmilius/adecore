@@ -1,5 +1,5 @@
 import { readFileSync, realpathSync, statSync } from 'node:fs';
-import { basename, dirname, join, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { attachmentImageMime, type AgentKind, type ChatAttachment, type ModelSelection, type RuntimeMode } from '@adecore/agent-contracts';
 import { isWithin } from '@adecore/utils/path';
@@ -7,6 +7,7 @@ import { isRecord } from '@adecore/utils/record';
 import { systemClock } from '../clock.ts';
 import { errorText } from '../error-text.ts';
 import { MODE_ORDER } from '../modes.ts';
+import { certainlyWithin } from './acp-paths.ts';
 import {
     ACP_AUTH_REQUIRED,
     AcpProtocol,
@@ -193,17 +194,6 @@ export const STOP_DEADLINE_MS = 15_000;
 
 // The JSON-RPC code of a request the agent has no method for.
 const METHOD_NOT_FOUND = -32601;
-
-/* A path with its symlinks followed. One that does not exist yet follows those of the nearest folder that does. */
-function realPath(path: string): string {
-    try {
-        return realpathSync(path);
-    } catch {
-        const parent = dirname(path);
-
-        return parent === path ? path : join(realPath(parent), basename(path));
-    }
-}
 
 /* What the agent starts a turn of its own with: something the thread shows, or a request for a person. */
 function opensWake(event: BackendEvent): boolean {
@@ -521,11 +511,17 @@ class AcpBackend implements ChatBackend {
         return request.mcpServer !== null && this.mcpServers.some((server) => server.allowTools === true && server.name === request.mcpServer);
     }
 
-    /* Whether a call names files and every one of them lies in the chat's folders, with the symlinks of both followed. */
-    private inFolders(paths: readonly string[]): boolean {
-        const folders = [this.launch.cwd, ...(this.launch.folders ?? [])].map(realPath);
+    /* Whether a call names files and every one of them certainly lies in the chat's folders. */
+    private inFolders({ kind, paths, workingFolders }: AcpPermissionRequest): boolean {
+        const { cwd, folders = [] } = this.launch;
+        const files = new Set(paths.map((path) => resolve(cwd, path)));
 
-        return paths.length > 0 && paths.every((path) => folders.some((folder) => isWithin(folder, realPath(resolve(this.launch.cwd, path)))));
+        // A move has two ends, so with one path the other is not known.
+        if (files.size < (kind === 'move' ? 2 : 1) || workingFolders.some((folder) => resolve(cwd, folder) !== resolve(cwd))) {
+            return false;
+        }
+
+        return paths.every((path) => certainlyWithin([cwd, ...folders], cwd, path));
     }
 
     private async openSession(transport: JsonRpcTransport, capabilities: AcpAgentCapabilities): Promise<AcpSessionInfo> {
@@ -1359,7 +1355,7 @@ class AcpBackend implements ChatBackend {
             return;
         }
 
-        const byMode = permission.allowsOnce && autoAllows(this.runtimeMode, permission.kind, this.inFolders(permission.request.paths));
+        const byMode = permission.allowsOnce && autoAllows(this.runtimeMode, permission.kind, this.inFolders(permission.request));
 
         if (byMode || this.allowsMcpTool(permission.request)) {
             this.emitAll(permission.events.filter((event) => event.type !== 'approval.requested'));

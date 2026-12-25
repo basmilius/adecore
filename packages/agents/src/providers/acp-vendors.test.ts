@@ -546,10 +546,10 @@ describe('Antigravity', () => {
         }
     });
 
-    test('each runtime mode runs in a mode agy 1.5 offers, full access in default with the backend answering', async () => {
+    test('each runtime mode runs in a mode agy 1.5 offers, accept edits and full access in default with the backend answering', async () => {
         for (const [runtimeMode, mode] of [
             ['supervised', 'default'],
-            ['auto-accept-edits', 'accept-edits'],
+            ['auto-accept-edits', 'default'],
             ['auto', 'auto'],
             ['full-access', 'default']
         ] as const) {

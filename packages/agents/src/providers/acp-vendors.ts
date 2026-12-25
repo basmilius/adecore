@@ -402,12 +402,12 @@ const ANTIGRAVITY_ENV = { AGY_CLI_DISABLE_AUTO_UPDATE: '1' };
 const ANTIGRAVITY_UPDATE_HINT = `Antigravity chats need agy ${ANTIGRAVITY_MIN_VERSION} or newer. Update agy in a terminal; the update signs out every agy on this machine.`;
 
 /*
- * agy 1.5's session modes (`default`, `accept-edits`, `auto`, `plan`). Full access runs in `default` and the backend
- * answers every request itself, so no agent mode decides on its own what a full-access chat may do.
+ * agy 1.5's session modes (`default`, `accept-edits`, `auto`, `plan`). Accept edits and full access run in `default`
+ * and the backend answers the requests: agy's own `accept-edits` also writes outside the chat's folders without one
+ * (agy 1.6.2), and no agent mode decides on its own what a full-access chat may do.
  */
 const ANTIGRAVITY_MODES: AcpModeMap = {
     supervised: ['default'],
-    'auto-accept-edits': ['accept-edits'],
     auto: ['auto'],
     'full-access': ['default']
 };
