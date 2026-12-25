@@ -574,6 +574,28 @@ describe('stopping one subagent of the CLI', () => {
         expect(notes().slice(1)).toEqual(['"t2" was stopped.', expect.stringContaining('"t3" was marked as stopped.')]);
         await run.session.dispose();
     });
+
+    test('a subagent the CLI would not stop after all runs again, and can be stopped once more', async () => {
+        const run = rig();
+        run.backend.stopSubagents = (threadIds) => threadIds ?? ['thread-1'];
+        run.session.send('go');
+        await flush();
+        run.event({ type: 'task.started', ref: 't1', description: 'survey', subagentType: null, prompt: null, background: true, threadId: 'thread-1' });
+        run.event({ type: 'turn.done', state: 'done', costUsd: 0 });
+        run.session.markSubagentsStopped();
+        run.event({ type: 'stop.refused', taskId: 'thread-1', message: 'the worker is still running' });
+
+        expect(row(run.session, 't1')).toMatchObject({ status: 'running', finishedAt: null });
+        expect(run.session.thread.list().at(-1)).toMatchObject({
+            kind: 'note',
+            level: 'warning',
+            text: '"survey" could not be stopped and works on: the worker is still running'
+        });
+
+        expect(run.session.stopSubagent('t1')).toBe('marked');
+        expect(row(run.session, 't1')).toMatchObject({ status: 'failed' });
+        await run.session.dispose();
+    });
 });
 
 describe('a wakeup the CLI scheduled', () => {

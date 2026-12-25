@@ -425,6 +425,26 @@ test('stopping subagents interrupts the turn each one runs in its own thread, an
     await backend.dispose();
 });
 
+test('a subagent Codex will not interrupt is reported as still at work', async () => {
+    const events: BackendEvent[] = [];
+    const warn = spyOn(console, 'warn').mockImplementation(() => undefined);
+    const fake = inProcess(fakeCodexWith({ spawnRunsOn: true, refuseChildInterrupt: 'the worker is still running' }));
+    const backend = new CodexBackend({ ...launch, spawn: fake.spawn }, { onEvent: (event) => events.push(event) }, { client: DEFAULT_CODEX_CLIENT });
+
+    try {
+        await backend.start();
+        backend.sendTurn({ text: 'spawn agent: edit the docs', preamble: null, attachments: [], mentions: [], skills: [] });
+        await flush();
+        const [threadId] = backend.stopSubagents();
+        await flush();
+
+        expect(events).toContainEqual({ type: 'stop.refused', taskId: threadId!, message: expect.stringContaining('the worker is still running') });
+    } finally {
+        warn.mockRestore();
+        await backend.dispose();
+    }
+});
+
 test('an interrupt Codex refuses for a subagent is logged', async () => {
     const events: BackendEvent[] = [];
     const warn = spyOn(console, 'warn').mockImplementation(() => undefined);
@@ -441,6 +461,7 @@ test('an interrupt Codex refuses for a subagent is logged', async () => {
         await flush();
 
         expect(warn.mock.calls).toEqual([[expect.stringContaining('Codex did not stop the turn of subagent'), expect.stringContaining('no active turn')]]);
+        expect(events.some((event) => event.type === 'stop.refused')).toBe(false);
     } finally {
         warn.mockRestore();
         await backend.dispose();

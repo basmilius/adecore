@@ -30,7 +30,8 @@ interface MarkdownNode {
     children?: MarkdownNode[];
 }
 
-const markdown = () => unified().use(remarkParse).use(remarkGfm);
+// One tilde is a tilde, as in the thread: "20~30 s" means about.
+const markdown = () => unified().use(remarkParse).use(remarkGfm, { singleTilde: false });
 let parser: ReturnType<typeof markdown> | undefined;
 
 // Nodes that stand inside a word or a sentence, so nothing separates their text from what is beside them.

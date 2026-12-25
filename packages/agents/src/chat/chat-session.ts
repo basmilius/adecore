@@ -330,6 +330,9 @@ export class ChatSession {
     private leaving: Promise<void> | null = null;
     // Set while the host moves the chat's folder: messages queue and nothing starts a process until it ends.
     private relocating = false;
+
+    // While the chat loads: whether `settleStored` paused the queue, because no turn is left whose end would send it.
+    private pausedByLoad = false;
     private launchedRuntimeMode: RuntimeMode | null = null;
     private launchedFolders: readonly string[] = [];
     private launchedProjectConfig = true;
@@ -370,6 +373,9 @@ export class ChatSession {
     private readonly runningAgents = new Map<string, number>();
     // Subagents a stop_task went out for, as task id to call id, until their notification settles them.
     private readonly stopping = new Map<string, string>();
+
+    // Rows said to be stopped on the word of a CLI that may still refuse, by the thread of the subagent.
+    private readonly stopped = new Map<string, string>();
     // Background subagents a load found running whose transcript did not show an end yet; no CLI here will report them.
     private readonly orphans = new Set<string>();
     // What `settleStored` found the restart took, until `settleOrphanedSubagents` adds its own and tells the agent.
@@ -661,6 +667,12 @@ export class ChatSession {
     /* Messages sent from here on queue, and the queue stays put until `endRelocate`. */
     beginRelocate(): void {
         this.relocating = true;
+
+        // A host that holds the chat again while it loads lets the queue go itself.
+        if (this.pausedByLoad) {
+            this.pausedByLoad = false;
+            this.emit([this.thread.patchInfo({ queuePaused: false })]);
+        }
     }
 
     /*
@@ -1516,6 +1528,7 @@ export class ChatSession {
         // No turn is left whose end would send what waits, so it waits for the person, and the chat says so.
         if (resumeTurnId === null && !this.heldByLostWork && this.queue.length > 0 && info.queuePaused !== true) {
             patch.queuePaused = true;
+            this.pausedByLoad = true;
         }
 
         // No process of the host that went down is left to run what it kept in the background. `background` stays stored until
@@ -1555,6 +1568,8 @@ export class ChatSession {
      * loaded, so the prompt carries the note about that work and whatever else the host has to say first.
      */
     sendHeldByLostWork(): void {
+        this.pausedByLoad = false;
+
         if (this.heldByLostWork) {
             this.heldByLostWork = false;
             this.drainQueue(true);
@@ -2346,6 +2361,7 @@ export class ChatSession {
             }
         } else if (event.type === 'exit') {
             this.stopping.clear();
+            this.stopped.clear();
         }
     }
 
@@ -2369,6 +2385,8 @@ export class ChatSession {
         const toolUseId = this.stopping.get(agentId);
 
         if (toolUseId === undefined) {
+            this.takeStopBack(agentId, message);
+
             return;
         }
 
@@ -2393,6 +2411,33 @@ export class ChatSession {
                 turnId: null,
                 level: 'warning',
                 text: `"${row.description || row.subagentType || 'Sub-agent'}" could not be stopped: ${message}`
+            })
+        ]);
+
+        this.options.persist();
+    }
+
+    /* A subagent whose row already says it stopped goes on, so the row runs again and can be stopped once more. */
+    private takeStopBack(threadId: string, message: string): void {
+        const toolUseId = this.stopped.get(threadId);
+        const row = this.thread.find('subagent', (item) => item.toolUseId === toolUseId);
+        this.stopped.delete(threadId);
+
+        if (row?.status !== 'failed') {
+            return;
+        }
+
+        const now = Date.now();
+
+        this.emit([
+            this.thread.upsert({ ...row, status: 'running', finishedAt: null }),
+            this.thread.upsert({
+                id: `stop-refused-${row.toolUseId}-${now}`,
+                kind: 'note',
+                createdAt: now,
+                turnId: null,
+                level: 'warning',
+                text: `"${row.description || row.subagentType || 'Sub-agent'}" could not be stopped and works on: ${message}`
             })
         ]);
 
@@ -2491,6 +2536,10 @@ export class ChatSession {
 
         if (stopped.length > 0) {
             texts.push(`${namesOf(stopped)} ${stopped.length === 1 ? 'was' : 'were'} stopped.`);
+        }
+
+        for (const row of stopped) {
+            this.stopped.set(row.native!.threadId!, row.toolUseId);
         }
 
         if (marked.length > 0) {
@@ -3500,7 +3549,7 @@ export class ChatSession {
         // A resumed turn makes its prompt only once the CLI started, and says itself that it sends the message again.
         const again = waiting !== null || (turn?.kind === 'turn' && turn.deliveryPending === true);
         const handoff = lostConversationHandoff(this.thread.list(), again ? turnId : null);
-        const goesNow = handoff !== null && waiting !== null && !waiting.input.text.startsWith('/');
+        const goesNow = handoff !== null && waiting !== null && !isSlashCommand(waiting.input.text, this.info.slashCommands);
         const now = this.clock.now();
         this.options.promptNotes?.reset();
 

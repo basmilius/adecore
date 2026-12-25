@@ -118,6 +118,8 @@ test('keeps what a person reads as it stands', () => {
     expect(textsFound('pass `**kwargs` to the file_path', '**kwargs to the file_path')).toBe(true);
     expect(textsFound('```ts\nconst a = b ** 2;\n```', 'b ** 2')).toBe(true);
     expect(textsFound('the <span> element', 'the <span> element')).toBe(true);
+    expect(textsFound('20~30 s, or 40~50 s', '20~30 s, or 40~50')).toBe(true);
+    expect(textsFound('20~30 s, or 40~50 s', '2030')).toBe(false);
     expect(textsFound('![a red chart](chart.png)', 'red chart')).toBe(true);
 });
 

@@ -320,6 +320,7 @@ export interface ChatBackend {
     // Ends one command or monitor the CLI runs beside its turns, for a protocol that can name one.
     stopTask?(taskId: string): void;
     // Ends the turns the CLI's own subagents run, of these threads or of all of them, and names the threads that ran one.
+    // A turn the CLI would not end arrives as a `stop.refused` event with the thread as its `taskId`.
     stopSubagents?(threadIds?: readonly string[]): readonly string[];
     // The end of what such a command wrote, for a CLI that keeps it; rejects with a `ChatError`.
     backgroundOutput?(taskId: string): Promise<BackgroundOutput>;

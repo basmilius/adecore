@@ -662,7 +662,7 @@ const AUTO_ALLOWED: Record<RuntimeMode, ReadonlySet<string> | 'all'> = {
 };
 
 // The kinds that write a file, which a mode below full access allows only inside the chat's folders.
-const WRITING_KINDS: ReadonlySet<string> = new Set(['edit', 'move']);
+export const WRITING_KINDS: ReadonlySet<string> = new Set(['edit', 'move']);
 
 /*
  * Whether a runtime mode answers a request of this kind on its own. `inFolders` says whether every file the call names

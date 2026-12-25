@@ -7,7 +7,7 @@ import { isRecord } from '@adecore/utils/record';
 import { systemClock } from '../clock.ts';
 import { errorText } from '../error-text.ts';
 import { MODE_ORDER } from '../modes.ts';
-import { certainlyWithin } from './acp-paths.ts';
+import { certainlyWithin, strayPath } from './acp-paths.ts';
 import {
     ACP_AUTH_REQUIRED,
     AcpProtocol,
@@ -29,6 +29,7 @@ import {
     runtimeModeOf,
     sessionIdOf,
     sessionUpdateOf,
+    WRITING_KINDS,
     type AcpAgentCapabilities,
     type AcpAuthMethod,
     type AcpModeMap,
@@ -546,6 +547,29 @@ class AcpBackend implements ChatBackend {
         }
 
         return paths.every((path) => certainlyWithin([cwd, ...folders], cwd, path));
+    }
+
+    /* Where a call that writes leaves the chat's folders, which the path it names may hide behind a symlink; null when it stays inside. */
+    private leavesFolders({ kind, paths }: AcpPermissionRequest): string | null {
+        if (kind === null || !WRITING_KINDS.has(kind)) {
+            return null;
+        }
+
+        const { cwd, folders = [] } = this.launch;
+
+        const lines = [...new Set(paths)].flatMap((path) => {
+            const stray = strayPath([cwd, ...folders], cwd, path);
+
+            if (stray === null) {
+                return [];
+            }
+
+            return stray.landing === null
+                ? [`${path} may lie outside this chat's folders.`]
+                : [`${path === stray.landing ? path : `${path} leads to ${stray.landing}, which`} lies outside this chat's folders.`];
+        });
+
+        return lines.length === 0 ? null : lines.join('\n');
     }
 
     private async openSession(transport: JsonRpcTransport, capabilities: AcpAgentCapabilities): Promise<AcpSessionInfo> {
@@ -1401,7 +1425,11 @@ class AcpBackend implements ChatBackend {
             return;
         }
 
-        this.emitAll(permission.events);
+        const reason = this.leavesFolders(permission.request);
+
+        this.emitAll(
+            reason === null ? permission.events : permission.events.map((event) => (event.type === 'approval.requested' ? { ...event, reason } : event))
+        );
     }
 
     /* One update of the chat's session or of a subagent's, as version 1 sends it. */

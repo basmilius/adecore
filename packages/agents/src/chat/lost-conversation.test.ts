@@ -325,6 +325,22 @@ describe('a session the CLI no longer has', () => {
         await run.session.dispose();
     });
 
+    test.each([
+        ['codex', NO_ROLLOUT],
+        ['acp', NO_SESSION]
+    ] as const)('a %s message that starts with a path hears the thread like any other', async (kind, refusal) => {
+        const run = resuming(kind, refusal);
+        run.session.send('/src/app.ts explain this');
+        await flush();
+        await flush();
+
+        expect(run.prompts).toHaveLength(1);
+        expect(run.prompts[0]).toContain('the lexer reads tabs wrong');
+        expect(run.prompts[0]).toEndWith('/src/app.ts explain this');
+        expect(run.session.historyOwed).toBe(false);
+        await run.session.dispose();
+    });
+
     test('a slash command goes out as it is, and the next message carries the thread', async () => {
         const run = resuming('acp', NO_SESSION);
         run.session.send('/status');

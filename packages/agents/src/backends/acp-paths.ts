@@ -47,20 +47,29 @@ function isFree(parent: string, path: string): boolean {
 }
 
 /*
- * Whether a path an agent named, relative to `cwd`, certainly lies in one of the folders. An agent may resolve `..` in
- * the text or leave it to the disk, and past a symlink those are two files, so both have to lie inside.
+ * A path an agent named, relative to `cwd`, that does not certainly lie in one of the folders, with where it leads when
+ * the disk says so; null for one that does. An agent may resolve `..` in the text or leave it to the disk, and past a
+ * symlink those are two files, so both have to lie inside.
  */
-export function certainlyWithin(folders: readonly string[], cwd: string, path: string): boolean {
+export function strayPath(folders: readonly string[], cwd: string, path: string): { landing: string | null } | null {
     if (EXPANDED.test(path) || (!isAbsolute(path) && SCHEME.test(path))) {
-        return false;
+        return { landing: null };
     }
 
     const homes = folders.map((folder) => landingOf(resolve(folder)));
     const onDisk = isAbsolute(path) ? path : `${resolve(cwd)}${sep}${path}`;
 
-    return [onDisk, resolve(cwd, path)].every((reading) => {
+    for (const reading of [onDisk, resolve(cwd, path)]) {
         const landing = landingOf(reading);
 
-        return landing !== null && homes.some((home) => home !== null && isWithin(home, landing));
-    });
+        if (landing === null || !homes.some((home) => home !== null && isWithin(home, landing))) {
+            return { landing };
+        }
+    }
+
+    return null;
+}
+
+export function certainlyWithin(folders: readonly string[], cwd: string, path: string): boolean {
+    return strayPath(folders, cwd, path) === null;
 }

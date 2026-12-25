@@ -67,6 +67,8 @@ export interface FakeCodexOptions {
     reviewer?: 'user' | 'auto_review';
     // True keeps the agent of a `spawn agent:` prompt at work until its own turn is interrupted.
     spawnRunsOn?: boolean;
+    // Refuses to interrupt the turn of an agent, which goes on.
+    refuseChildInterrupt?: string;
 }
 
 // The API's error body as Codex passes it on; no capture of a real one exists yet.
@@ -930,6 +932,12 @@ export function fakeCodexWith(options: FakeCodexOptions): FakeCli {
 
                         if (running === undefined || running !== params.turnId) {
                             out({ id, error: { code: -32600, message: 'no active turn to interrupt' } });
+
+                            return;
+                        }
+
+                        if (options.refuseChildInterrupt !== undefined) {
+                            out({ id, error: { code: -32603, message: options.refuseChildInterrupt } });
 
                             return;
                         }

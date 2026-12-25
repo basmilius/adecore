@@ -1152,12 +1152,18 @@ test('accept edits answers an edit only inside the chat’s folders, with symlin
     mkdirSync(join(base, 'elsewhere'));
     symlinkSync(join(base, 'elsewhere'), join(cwd, 'linked'));
 
+    const reasons: Array<string | undefined> = [];
+
     const asked = async (path: string): Promise<boolean> => {
         const fake = run({ modes: [] }, { cwd, folders: [extra], runtimeMode: 'auto-accept-edits' });
         await fake.backend.start();
         fake.backend.sendTurn(turn(`edit: ${path}`));
         const event = await Promise.race([fake.next('approval.requested'), fake.next('turn.done')]);
         await fake.backend.dispose();
+
+        if (event.type === 'approval.requested') {
+            reasons.push(event.reason);
+        }
 
         return event.type === 'approval.requested';
     };
@@ -1171,6 +1177,13 @@ test('accept edits answers an edit only inside the chat’s folders, with symlin
         expect(await asked('linked/../notes.md')).toBe(true);
         expect(await asked('~/notes.md')).toBe(true);
         expect(await asked(pathToFileURL(join(cwd, 'src', 'new.md')).href)).toBe(true);
+
+        const outside = join(base, 'elsewhere', 'notes.md');
+        expect(reasons.slice(1, 3)).toEqual([
+            `${outside} lies outside this chat's folders.`,
+            `linked/notes.md leads to ${outside}, which lies outside this chat's folders.`
+        ]);
+        expect(reasons.at(-2)).toBe("~/notes.md may lie outside this chat's folders.");
     } finally {
         rmSync(base, { recursive: true, force: true });
     }

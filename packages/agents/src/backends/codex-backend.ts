@@ -873,6 +873,11 @@ export class CodexBackend implements ChatBackend {
         for (const [threadId, turnId] of running) {
             void transport.request('turn/interrupt', { threadId, turnId }).catch((error: unknown) => {
                 console.warn(`Codex did not stop the turn of subagent ${threadId}:`, errorText(error));
+
+                // A turn that ended meanwhile has nothing to interrupt, and the subagent does nothing more.
+                if (this.protocol.subagentTurns.get(threadId) === turnId) {
+                    this.emit({ type: 'stop.refused', taskId: threadId, message: errorText(error) });
+                }
             });
         }
 

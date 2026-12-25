@@ -225,6 +225,37 @@ describe('a message that waited when the host went down', () => {
         expect(second.sent).toEqual([]);
     });
 
+    test('goes out once a host that holds the chat again while it loads lets go', async () => {
+        const first = await talked();
+        first.chat().beginRelocate();
+        await first.core.send('chat', 'now the parser');
+        await first.core.shutdown();
+
+        const second = boot({ hooks: { opened: async (session) => session.beginRelocate() } });
+        await second.core.recoverInterrupted();
+        await second.core.create({ chatId: 'chat' });
+        expect(second.chat().info.queuePaused).not.toBe(true);
+        expect(second.sent).toEqual([]);
+
+        second.chat().endRelocate();
+        await drained(second.core);
+        expect(second.sent.map((input) => input.text)).toEqual(['now the parser']);
+    });
+
+    test('keeps the pause when the chat moves only after it loaded', async () => {
+        const first = await talked();
+        await first.core.send('chat', 'now the parser');
+        await first.core.send('chat', 'then the tests');
+        await first.core.shutdown();
+
+        const second = boot({ onInterruptedRun: async () => false });
+        await second.core.recoverInterrupted();
+        second.chat().beginRelocate();
+        second.chat().endRelocate();
+        expect(second.chat().info.queuePaused).toBe(true);
+        expect(second.sent).toEqual([]);
+    });
+
     test('goes out by itself once the subagent it waited for is gone, and tells the agent so', async () => {
         const first = await talked();
         first.event({ type: 'task.started', ref: 'agent', description: 'Read the docs', subagentType: null, prompt: null, background: true });
