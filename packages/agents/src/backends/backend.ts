@@ -115,6 +115,9 @@ export interface TurnInput {
     mentions: string[];
     // The skills the person picked with `$`; they also sit in the text, for a CLI that expands them itself.
     skills: string[];
+    // True for a steer a person sent. A backend may then move a running command to the background so its CLI reads the steer
+    // sooner; a message of another agent waits until the command ended.
+    byPerson?: boolean;
 }
 
 export type ApprovalDecision = 'allow' | 'allow-always' | 'deny';

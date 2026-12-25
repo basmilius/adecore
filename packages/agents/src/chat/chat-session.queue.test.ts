@@ -515,7 +515,7 @@ describe('input during an active turn', () => {
         await flush();
         const turnId = run.session.info.activeTurnId!;
         expect(await run.session.sendInput('change direction', { delivery: 'steer' })).toEqual({ queued: false, turnId });
-        expect(steered.map((input) => input.text)).toEqual(['change direction']);
+        expect(steered).toMatchObject([{ text: 'change direction', byPerson: true }]);
         expect(run.session.info.queue).toEqual([]);
         expect(run.session.thread.list().filter((item) => item.kind === 'turn')).toHaveLength(1);
         expect(
@@ -585,6 +585,7 @@ describe('input during an active turn', () => {
         const heard: string[] = [];
 
         run.backend.steerTurn = async (input) => {
+            expect(input.byPerson).toBeUndefined();
             heard.push(...run.sent.map((sent) => sent.text), input.text);
 
             return true;
