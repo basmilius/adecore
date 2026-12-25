@@ -46,7 +46,7 @@ For a question the CLI never asked, such as a card a context command waits on, c
 
 ## Subagents
 
-`chat.subagent` reads a delegated agent's conversation from the CLI's transcript, a page at a time. With `watch: true` it sends `chat.subagentChanged` as it grows. `chat.stopSubagent` stops a subagent a task opened, and its parent and siblings go on. It fails with `subagent-stale` during a turn of another process. Otherwise it only marks the row stopped. `chat.stopTask` stops one background shell or monitor, where the CLI supports it.
+`chat.subagent` reads a delegated agent's conversation from the CLI's transcript, a page at a time. With `watch: true` it sends `chat.subagentChanged` as it grows. `chat.stopSubagent` stops a subagent a task opened, and its parent and siblings go on. It fails with `subagent-stale` during a turn of another process. Otherwise it only marks the row stopped. `chat.stopTask` stops one background shell, monitor or MCP call, where the CLI supports it. An MCP call Claude Code moved to the background is in `info.background` with the kind `monitor`. A Claude skill with `context: fork` that a person runs has no tool call behind it, so its row carries the agent's own id as `toolUseId`.
 
 A subagent row with `origin: HOST_TASK_ORIGIN` and a `childId` reads that child's chat instead of a CLI transcript. Stored children load on demand. Watches report changes against the parent row and end when the client disconnects, releases the watch or the parent is removed. `subagentItems` reads the full child conversation. Pass `stopNode(nodeId, reason)` as the third argument of `stopSubagent` to stop host-managed work; the host decides how a node stops. A task whose child has no stored chat remains a host operation.
 
@@ -72,7 +72,7 @@ new ChatCore({ ...options, sidecars: [plans] });
 
 ## Goals
 
-`/goal <objective>` sets a goal and `/goal` alone shows its state. `/goal pause`, `/goal resume` and `/goal clear` act on it. The goal is `info.goal`. Claude Code pursues it within one turn. Its check sees only the CLI's own background work, so while a task the chat gave still owes it a wake (`taskRows`), the turn ends at the check instead of sending the agent on, and the goal stays active until the wake's turn checks it again. Codex opens further turns itself until the goal is met. Stopping a Codex turn pauses its goal first.
+`/goal <objective>` sets a goal and `/goal` alone shows its state. `/goal pause`, `/goal resume` and `/goal clear` act on it. The goal is `info.goal`. Claude Code pursues it within one turn. Its check sees only the CLI's own background work, so while a task the chat gave still owes it a wake (`taskRows`), the turn ends at the check instead of sending the agent on, and the goal stays active until the wake's turn checks it again. When Claude Code ends a turn because its Stop hooks sent the agent back too many times in a row, the goal is paused with a note, and the next message takes it up again. Codex opens further turns itself until the goal is met. Stopping a Codex turn pauses its goal first.
 
 While a goal is active, messages queue, `delivery: "steer"` included. `chat.goal` pauses, resumes or clears without a turn on a CLI with goal calls. Otherwise it sends `/goal` as a turn and fails with `chat-busy` during a turn. A met goal clears from `info.goal` on the next message.
 

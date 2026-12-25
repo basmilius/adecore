@@ -170,7 +170,8 @@ export const ChatQueuedMessageSchema = z.object({
 });
 export type ChatQueuedMessage = z.infer<typeof ChatQueuedMessageSchema>;
 
-// A command or a monitor the CLI keeps running beside its turns, until it ends or its process does.
+// A command, a monitor or an MCP call the CLI keeps running beside its turns, until it ends or its process does. An MCP call
+// has the kind `monitor`.
 export const ChatBackgroundTaskSchema = z.object({
     // The CLI's own id for the task, which is what stopping it names.
     id: z.string().min(1),

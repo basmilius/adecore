@@ -222,8 +222,8 @@ export type BackendEvent =
       }
     // What the workflow a Workflow call launched runs now, whole; a null name leaves the one said before.
     | { type: 'workflow.progress'; ref: string; workflow: ChatWorkflow }
-    // A command or a monitor the CLI keeps running beside its turns. `ref` is the call that started it, when a
-    // call did; `monitor` is set when the CLI's own frame already says it is one. `outputInRow` is set where what the
+    // A command, a monitor or an MCP call the CLI keeps running beside its turns. `ref` is the call that started it, when a
+    // call did; `monitor` is set when the CLI's own frame already says it is no command. `outputInRow` is set where what the
     // command writes streams into that call's row, so its output reads from there and not from the CLI.
     | { type: 'background.started'; taskId: string; ref: string | null; monitor: boolean; description: string | null; outputInRow?: boolean }
     // `stoppedByAgent` is set for work the main agent ended itself, which the CLI reports on in no turn of its own.
