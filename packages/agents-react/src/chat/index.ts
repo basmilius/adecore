@@ -77,6 +77,7 @@ export {
     type ChatPreferences
 } from './preferences';
 
+export { CHAT_STASH_KEY, reloadStash } from './stash';
 export { CHAT_READING_WIDTHS, readingWidthLabel, readingWidthHint } from './reading-width';
 export { recentChatMessages, recentSubagentMessages } from './recent-messages';
 export { RUNTIME_MODES, runtimeModeLabel, runtimeModeHint } from './runtime-modes';

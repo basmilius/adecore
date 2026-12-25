@@ -164,6 +164,16 @@ describe('pictures named in the text', () => {
         return items;
     };
 
+    /* What a reload does: storage keeps what it holds, and the page forgets the rest. */
+    const reload = (items: Map<string, string>): void => {
+        const stored = [...items];
+        writeDraft('chat-images', EMPTY_DRAFT);
+
+        for (const [key, value] of stored) {
+            items.set(key, value);
+        }
+    };
+
     const restore: Array<() => void> = [];
 
     afterEach(() => {
@@ -204,6 +214,7 @@ describe('pictures named in the text', () => {
         expect(stored).toContain('[Image #1] [Image #2]');
         expect(stored).not.toContain(IMAGE_PLACEHOLDER);
         expect(stored).not.toContain('imageRefs');
+        reload(items);
         expect(readDraft('chat-images')).toMatchObject({ text: '[Image #1] [Image #2]', attachments: [] });
         expect(readDraft('chat-images').imageRefs).toBeUndefined();
     });
@@ -241,7 +252,19 @@ describe('pictures named in the text', () => {
         const stored = [...items.values()].join();
         expect(stored).toContain('read [File #1]');
         expect(stored).not.toContain(FILE_PLACEHOLDER);
+        reload(items);
         expect(readDraft('chat-images')).toMatchObject({ text: 'read [File #1]', attachments: [] });
+    });
+
+    test('files storage has no room for are in the draft while the page lives, unless another window wrote it since', () => {
+        const draft = naming([picture('a.png'), picture('b.png')]);
+        const items = withStorage(JSON.stringify({ 'chat-images': { ...draft, attachments: [] } }).length + 40);
+        writeDraft('chat-images', draft);
+        expect(readDraft('chat-images')).toEqual(draft);
+
+        const [key] = items.keys();
+        items.set(key!, JSON.stringify({ 'chat-images': { text: 'typed elsewhere' } }));
+        expect(readDraft('chat-images')).toMatchObject({ text: 'typed elsewhere', attachments: [] });
     });
 
     test('two messages that each name a "file 1" read 1 and 2 once joined, and their pictures count apart', () => {

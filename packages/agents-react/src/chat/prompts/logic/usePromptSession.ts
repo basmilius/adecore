@@ -1,7 +1,14 @@
 import { useRef, useState, type MouseEvent } from 'react';
+import { create } from 'zustand';
 import { type PromptDraft } from '../../../host/prompts';
 import { errorMessage } from '../../../transport';
 import { emptyPromptDraft } from './prompts';
+
+/*
+ * The answers under way, by prompt id. They outlive the card, so a person can look something up in
+ * another view and find what they typed. In memory only: a reload starts a card anew.
+ */
+const usePromptDrafts = create<Record<string, PromptDraft>>(() => ({}));
 
 interface PromptSessionOptions<T> {
     prompts: readonly T[];
@@ -30,14 +37,14 @@ interface PromptSession<T> {
 
 /*
  * What answering a row of prompts needs besides the prompts: a draft per request that survives
- * paging, one send at a time, the error of the request that failed, and the requests answered here
- * that the machine has not taken off yet.
+ * paging and the card leaving the screen, one send at a time, the error of the request that failed,
+ * and the requests answered here that the machine has not taken off yet.
  */
 export function usePromptSession<T>({ prompts, idOf, pick, disabled }: PromptSessionOptions<T>): PromptSession<T> {
     const [activeId, setActiveId] = useState<string | null>(null);
     const [activeIndex, setActiveIndex] = useState(0);
     const [completed, setCompleted] = useState<string[]>([]);
-    const [drafts, setDrafts] = useState<Record<string, PromptDraft>>({});
+    const drafts = usePromptDrafts();
     const [sending, setSending] = useState(false);
     const [error, setError] = useState<{ id: string; message: string } | null>(null);
     const busy = useRef(false);
@@ -65,12 +72,7 @@ export function usePromptSession<T>({ prompts, idOf, pick, disabled }: PromptSes
     const finish = (id: string) => {
         setCompleted((current) => [...current, id]);
 
-        setDrafts((current) => {
-            const next = { ...current };
-            delete next[id];
-
-            return next;
-        });
+        usePromptDrafts.setState(({ [id]: _sent, ...others }) => others, true);
     };
 
     const act = async (prompt: T, send: () => Promise<void>): Promise<'sent' | 'failed' | 'busy'> => {
@@ -108,7 +110,7 @@ export function usePromptSession<T>({ prompts, idOf, pick, disabled }: PromptSes
             setError(null);
         },
         draftOf: (id) => drafts[id] ?? emptyPromptDraft(),
-        setDraft: (id, draft) => setDrafts((current) => ({ ...current, [id]: draft })),
+        setDraft: (id, draft) => usePromptDrafts.setState({ [id]: draft }),
         sending,
         errorOf: (id) => (error?.id === id ? error.message : null),
         act,

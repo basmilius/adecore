@@ -133,6 +133,8 @@ const CHAT_HOST: Partial<ChatHost> = {
 };
 ```
 
+Copied cells or words can come with a picture of themselves. When the clipboard holds plain text, HTML and one picture, the text is pasted and the picture left out.
+
 A pasted or dropped file becomes an attachment, within the contract's [limits](/agent-contracts/conversation#attachments). Files that are still being read count toward those limits, and a send waits for them. The room they will take, in number and in bytes, is held with their place in the text, and every way a file gets into a draft counts it: another file a person adds, a pill pasted back after a cut, an undo. A file that comes back into the draft meanwhile can still take the last room; the files that were being read then all stay out, the draft is left as it is and a line says which file did not fit. That send is the draft as it stood with those files: it is called off when a read fails, a paste is taken back or added, the box gets another draft, or anything else changes it, whether the person edits it or text reaches it from outside, such as `offerDraft` or a stashed prompt. Enter then sends what they see. A file that is still being read for a draft the box no longer holds is left behind at once and has no part in any of this. A file lands only in the draft it was added to and at the place held for it. When that draft or that place is gone by the time it is read, a line says the file was not added. Long pasted text becomes a `paste-1.txt` attachment, whose pill takes the place of the paste. Past `PROMPT_COUNTER_FROM` characters the box shows a counter, and past `PROMPT_MAX_CHARS` it refuses to send. The counter counts the text as it leaves, so a pill counts as its label.
 
 ## Files named in the text
@@ -159,7 +161,7 @@ A message that comes back with its own files (taken back from the queue, opened 
 
 Each chat keeps its draft while the composer is away; see [Persistence](/agents-react/guide/persistence). `offerDraft(chatId, text)` puts text under the draft for a person to send, mounted or not.
 
-The stash holds prompts for every chat. Mod+S puts the draft there, and the stash picker lists them. A restored prompt brings back its text, mentions and skills, not its files. A pill goes on the shelf as its label, `[Image #N]` or `[File #N]`, which is plain text when the prompt comes back.
+The stash holds prompts for every chat. Mod+S puts the draft there, and the stash picker lists them. A restored prompt brings back its text, mentions, skills and references, not its files. In a box that holds a draft it goes under that draft. A pill goes on the shelf as its label, `[Image #N]` or `[File #N]`, which is plain text when the prompt comes back.
 
 A send during a turn queues the message. Option or Alt with Send or Enter steers the running agent instead, and `useSendDelivery` reverses the two. The composer passes `delivery: "steer"` or `delivery: "queue"` in `ChatSendExtras`. Steering needs the provider's [`steer` capability](/agent-contracts/providers#providers); without it every send queues. A person can send a queued message at once or take it back into the draft.
 

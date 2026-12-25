@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, jest, test } from 'bun:test';
 import type {
+    ChatQuestionItem,
     ChatQueuedMessage,
     ChatSkill,
     ModelInfo,
@@ -20,6 +21,7 @@ import { createRoot } from 'react-dom/client';
 import type { ChatSendExtras } from '../../chat-client';
 import type { ChatThreadInfo, ChatThreadItem } from '../../chat-sink';
 import { ChatHostProvider, type ChatActions, type ChatHost, type ChatToast, type ComposerHeaderSlotProps, type ComposerStatusItem } from '../../host/host';
+import type { PromptDraft } from '../../host/prompts';
 import type { Referables } from '../../host/references';
 import { ChatScopeContext, type ChatScope } from '../../scope';
 import { useChats } from '../../state/chats';
@@ -33,7 +35,7 @@ import { DRAFT_WRITE_DELAY_MS, EMPTY_DRAFT, offerDraft, readDraft, writeDraft } 
 import { readChatPreferences, rememberChatPreferences } from '../preferences';
 import { closeQueuedEdit } from '../queued-edit';
 import { forgetReturnedMessages } from '../returned-messages';
-import { useStash, type StashedPrompt } from '../stash';
+import { forgetStashed, reloadStash, useStash, type StashedPrompt } from '../stash';
 import { Composer } from './Composer';
 import { imagesOf, pillsOf } from './composer/image-field';
 
@@ -453,6 +455,15 @@ async function mount(options: Options = {}): Promise<Mounted> {
     };
 }
 
+/* Takes every prompt off the shelf, what storage holds included, since a stash adds to that. */
+function clearShelf(): void {
+    reloadStash();
+
+    for (const { id } of useStash.getState().prompts) {
+        forgetStashed(id);
+    }
+}
+
 /* Lets a host's answer, or a debounce `ms` long, land. */
 async function settle(ms = 0): Promise<void> {
     await act(async () => {
@@ -752,6 +763,42 @@ describe('copy and paste keep chips', () => {
         expect(composer.sent[0]?.extras).toMatchObject({ skills: ['review'], references: ['view-admin-panel'] });
     });
 
+    /* What an office app puts on the clipboard for copied cells: their text, their markup and a picture of them. */
+    const cells = (entries: Record<string, string>, files = [new File(['image'], 'image.png', { type: 'image/png' })]) => ({
+        ...clipboardOf(entries),
+        files
+    });
+
+    test('text that comes with its markup and a picture of itself pastes as the text', async () => {
+        const composer = await mount();
+
+        await composer.fire(composer.view().contentDOM, 'paste', {
+            clipboardData: cells({ 'text/plain': 'Name\tTotal\nAnn\t12', 'text/html': '<table></table>' })
+        });
+
+        await settle();
+        expect(composer.text()).toBe('Name\tTotal\nAnn\t12');
+        expect(readDraft(CHAT).attachments).toEqual([]);
+    });
+
+    test('a copied picture stays a file, with or without markup, and so do several files beside a text', async () => {
+        const composer = await mount();
+        const target = composer.view().contentDOM;
+        await composer.fire(target, 'paste', { clipboardData: cells({ 'text/html': '<img src="a.png">' }) });
+        await composer.fire(target, 'paste', { clipboardData: cells({ 'text/plain': 'photo.png' }) });
+
+        await composer.fire(target, 'paste', {
+            clipboardData: cells({ 'text/plain': 'a b', 'text/html': '<b>a b</b>' }, [
+                new File(['one'], 'one.png', { type: 'image/png' }),
+                new File(['two'], 'two.png', { type: 'image/png' })
+            ])
+        });
+
+        await settle();
+        expect(readDraft(CHAT).attachments).toHaveLength(4);
+        expect(composer.text()).not.toContain('a b');
+    });
+
     test('a copy of a selection carries the chips it holds whole', async () => {
         const composer = await mount({ host: { useReferables: () => referables }, skills });
         await settle();
@@ -884,7 +931,7 @@ describe('skills and commands', () => {
 });
 
 describe('a question card', () => {
-    const question = {
+    const question: ChatQuestionItem = {
         id: 'question-1',
         kind: 'question',
         createdAt: 10,
@@ -893,7 +940,7 @@ describe('a question card', () => {
         questions: [{ id: 'q', header: 'Pick', question: 'Which one?', choices: [{ label: 'Yes', description: '' }], multiSelect: false }],
         answers: null,
         state: 'pending'
-    } as ChatThreadItem;
+    };
 
     test('an undo in the composer after the card was answered leaves the draft', async () => {
         const answered: unknown[][] = [];
@@ -924,6 +971,28 @@ describe('a question card', () => {
 
         expect(composer.text()).toBe('Draft words');
         expect(readDraft(CHAT).text).toBe('Draft words');
+    });
+
+    test('an answer half typed is there again when the composer comes back, and gone once it was sent', async () => {
+        const open = { ...question, id: 'question-2', requestId: 'request-2', questions: [{ ...question.questions[0]!, choices: [] }] } as ChatThreadItem;
+
+        const composer = await mount({
+            info: infoOf({ status: 'needs-you', activeTurnId: 'turn-1', running: true } as Partial<ChatThreadInfo>),
+            items: [open],
+            actions: { answer: async () => undefined }
+        });
+
+        const draftOf = (): PromptDraft => composer.propsOf('PromptView')!.draft as PromptDraft;
+        const { onDraft } = composer.propsOf('PromptView') as unknown as { onDraft(draft: PromptDraft): void };
+        const typed: PromptDraft = { ...draftOf(), answers: { q: { choices: [], text: 'The second one', custom: true } } };
+        await act(async () => onDraft(typed));
+        await composer.remount();
+        expect(draftOf()).toEqual(typed);
+
+        const answer = [...composer.page.host.querySelectorAll('button')].find((button) => button.textContent === 'Answer')!;
+        await composer.click(answer);
+        await composer.remount();
+        expect(draftOf().answers).toEqual({});
     });
 });
 
@@ -1020,6 +1089,41 @@ describe('drafts and history', () => {
         await composer.press('Escape');
         expect(composer.text()).toBe('');
     });
+
+    test('a prompt that is recalled goes out with the skills, chats and references it was sent with', async () => {
+        const items = [
+            {
+                id: 'one',
+                kind: 'user',
+                turnId: 'turn-1',
+                createdAt: 1,
+                text: '$review look at #Design and #Plan',
+                skills: ['review'],
+                chats: ['chat-plan'],
+                references: ['view-design'],
+                referenceNames: { 'view-design': 'Design', 'chat-plan': 'Plan' }
+            }
+        ] as ChatThreadItem[];
+
+        // The view was renamed since, so only the name it was sent under finds it in the text.
+        const referables: Referables = {
+            items: [
+                { id: 'view-design', name: 'Design v2', kind: 'canvas', group: 'views' },
+                { id: 'chat-plan', name: 'Plan', kind: 'chat', group: 'views' }
+            ],
+            chatsOnly: false
+        };
+
+        const composer = await mount({ items, host: { useReferables: () => referables }, skills: [{ name: 'review', description: '' }] as ChatSkill[] });
+        await settle();
+        await composer.press('ArrowUp');
+        await composer.press('Enter');
+
+        expect(composer.sent[0]).toMatchObject({
+            text: '$review look at #Design and #Plan',
+            extras: { skills: ['review'], chats: ['chat-plan'], references: ['view-design'] }
+        });
+    });
 });
 
 describe('the stash', () => {
@@ -1057,6 +1161,22 @@ describe('the stash', () => {
         await composer.press('s', { metaKey: true, code: 'KeyS' });
         expect(readDraft(CHAT).chats).toEqual(['other']);
         expect(composer.page.host.querySelector('[role="status"], [role="alert"]')).toBeNull();
+    });
+
+    test('a prompt restored from the menu goes under what a person was typing', async () => {
+        const composer = await mount({ skills: [{ name: 'review', description: '' }] as ChatSkill[] });
+        await settle();
+        await composer.type('Half a thought');
+
+        const { onRestore } = composer.propsOf('ComposerPlusMenu') as unknown as { onRestore(prompt: StashedPrompt): void };
+
+        await act(async () =>
+            onRestore({ id: 'stash-1', text: 'Then $review', mentions: [], skills: ['review'], chats: [], attachments: [], createdAt: 1, references: [] })
+        );
+
+        expect(composer.text()).toBe('Half a thought\n\nThen $review');
+        await composer.press('Enter');
+        expect(composer.sent[0]?.extras.skills).toEqual(['review']);
     });
 });
 
@@ -1570,9 +1690,8 @@ describe('the queue', () => {
 
     describe('and the stash', () => {
         const emptyShelf = (): void => {
-            useStash.getState();
-            useStash.setState({ prompts: [] });
-            cleanups.push(() => useStash.setState({ prompts: [] }));
+            clearShelf();
+            cleanups.push(clearShelf);
         };
 
         test('a queued message reaches the stash once, after it left the queue, and with what was changed in the draft', async () => {
@@ -2084,13 +2203,22 @@ describe('pictures named in the text', () => {
     };
 
     /* Browser storage for the length of a test, so a draft keeps its files across a composer. */
-    const withStorage = (): void => {
+    const withStorage = (quota = Infinity): void => {
         const items = new Map<string, string>();
         const own = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
 
         Object.defineProperty(globalThis, 'localStorage', {
             configurable: true,
-            value: { getItem: (key: string) => items.get(key) ?? null, setItem: (key: string, value: string) => void items.set(key, value) }
+            value: {
+                getItem: (key: string) => items.get(key) ?? null,
+                setItem: (key: string, value: string) => {
+                    if (value.length > quota) {
+                        throw new Error('QuotaExceededError');
+                    }
+
+                    items.set(key, value);
+                }
+            }
         });
 
         cleanups.push(() => {
@@ -2635,9 +2763,8 @@ describe('pictures named in the text', () => {
         });
 
         test('a draft put on the shelf keeps the labels a person can read', async () => {
-            useStash.getState();
-            useStash.setState({ prompts: [] });
-            cleanups.push(() => useStash.setState({ prompts: [] }));
+            clearShelf();
+            cleanups.push(clearShelf);
             const composer = await mount();
             await composer.type('see ');
             await paste(composer, picture('a.png'));
@@ -2663,7 +2790,7 @@ describe('pictures named in the text', () => {
             expect(strip(composer)).toEqual([['1']]);
         });
 
-        test('a stashed prompt put back names nothing, and the picture the draft held stays loose', async () => {
+        test('a stashed prompt put back names nothing, and the picture the draft held keeps its pill', async () => {
             const composer = await mount();
             await paste(composer, picture('a.png'));
             await settle();
@@ -2681,10 +2808,9 @@ describe('pictures named in the text', () => {
                 });
             });
 
-            expect(read(composer)).toBe('Earlier: [Image #1]');
+            expect(read(composer)).toBe('{a.png 1}\n\nEarlier: [Image #1]');
             expect(files(composer)).toEqual(['a.png']);
             expect(strip(composer)).toEqual([['1']]);
-            expect(readDraft(CHAT).imageRefs ?? []).toEqual([]);
         });
 
         test('a recalled prompt names nothing either', async () => {
@@ -2794,6 +2920,26 @@ describe('pictures named in the text', () => {
             expect(strip(composer)).toEqual([['1']]);
             await composer.press('Enter');
             expect(composer.sent[0]!.text).toBe('see [Image #1]');
+        });
+
+        test('a file storage has no room for stays while the page lives, and the box says it ends with the page', async () => {
+            const kept = 'There is no room to keep this file with your draft. It is gone once you reload or close this window.';
+            withStorage(400);
+            const composer = await mount();
+            const big = new File(['x'.repeat(600)], 'big.png', { type: 'image/png' });
+            await composer.type('see ');
+            await paste(composer, big);
+            await settle();
+            await act(async () => void readDraft(CHAT));
+            expect(notices(composer)).toEqual([kept]);
+
+            await composer.remount();
+            expect(read(composer)).toBe('see {big.png 1} ');
+            expect(notices(composer)).toEqual([kept]);
+
+            await composer.press('Enter');
+            expect(composer.sent[0]!.extras.attachments?.map((file) => file.name)).toEqual(['big.png']);
+            expect(notices(composer)).toEqual([]);
         });
 
         test('a queued message whose label stood in indented code is sent again as it was, twice over', async () => {
@@ -3270,9 +3416,8 @@ describe('pictures named in the text', () => {
         });
 
         test('does not send the draft that was started after the first was put on the shelf', async () => {
-            useStash.getState();
-            useStash.setState({ prompts: [] });
-            cleanups.push(() => useStash.setState({ prompts: [] }));
+            clearShelf();
+            cleanups.push(clearShelf);
             const readers = holdReads();
             const composer = await mount();
             await composer.type('first draft ');
@@ -3317,9 +3462,8 @@ describe('pictures named in the text', () => {
 
     describe('a file that is still being read for a draft the box no longer holds', () => {
         const emptyShelf = (): void => {
-            useStash.getState();
-            useStash.setState({ prompts: [] });
-            cleanups.push(() => useStash.setState({ prompts: [] }));
+            clearShelf();
+            cleanups.push(clearShelf);
         };
 
         test('does not hold up or call off the send of the next draft', async () => {
@@ -3876,8 +4020,7 @@ describe('pictures named in the text', () => {
             await settle();
 
             expect(read(composer)).toBe('still mine {a.png 1} ');
-            // The test has no storage for files, so the stored draft keeps the label a person can read.
-            expect(readDraft(CHAT).text).toBe('still mine [Image #1] ');
+            expect(readDraft(CHAT).text).toBe('still mine [image] ');
             expect(notice(composer)).toBe('Not sent. Your message is back in the box.');
         });
 
@@ -3911,12 +4054,12 @@ describe('pictures named in the text', () => {
             await composer.remount();
             await settle();
 
-            // It waited for a person, and still does: the new composer offers it and takes nothing by itself. The test has
-            // no storage for files, so the draft came back as its text with the label of the picture it lost.
-            expect(composer.text()).toBe('[Image #1] ');
+            // It waited for a person, and still does: the new composer offers it and takes nothing by itself.
+            expect(read(composer)).toBe('{added.png 1} ');
             expect(notices(composer)).toEqual(['Not sent. Its files do not fit beside the ones added since.']);
 
             // Without that picture it fits.
+            await composer.click(composer.byLabel('Remove image 1, added.png')!);
             await composer.click(button(composer, 'Put back')!);
             await settle();
             expect(pillsOf(composer.view().state)).toHaveLength(8);
@@ -4482,8 +4625,8 @@ describe('pictures named in the text', () => {
         });
     });
 
-    describe('a stashed prompt put back over a draft that begins with a pill', () => {
-        test('names nothing, also when it reads like the placeholder at the same place', async () => {
+    describe('a stashed prompt put back under a draft that begins with a pill', () => {
+        test('names nothing, also when it reads like the placeholder', async () => {
             const composer = await mount();
             await paste(composer, picture('a.png'));
             await settle();
@@ -4502,8 +4645,7 @@ describe('pictures named in the text', () => {
                 });
             });
 
-            expect(composer.text()).toBe('[image] typed');
-            expect(pillsOf(composer.view().state)).toEqual([]);
+            expect(read(composer)).toBe('{a.png 1}\n\n[image] typed');
             expect(files(composer)).toEqual(['a.png']);
         });
     });

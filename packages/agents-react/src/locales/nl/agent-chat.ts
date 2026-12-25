@@ -438,6 +438,8 @@ export default {
             queuedDoesNotFit: '{{name}} past niet naast dit concept ({{reason}}). Het bericht blijft in de wachtrij.',
             thatFile: 'Dat bestand',
             unreadable: 'Kon dat bestand niet lezen',
+            filesUnstored_one: 'Er is geen ruimte om dit bestand bij je concept te bewaren. Het is weg zodra je dit venster herlaadt of sluit.',
+            filesUnstored_other: 'Er is geen ruimte om deze bestanden bij je concept te bewaren. Ze zijn weg zodra je dit venster herlaadt of sluit.',
             notSent: 'Niet verstuurd. Je bericht staat weer in het invoerveld.',
             notSentHeld: 'Niet verstuurd. De bestanden passen niet meer naast wat je sindsdien toevoegde.',
             notSentWaits: 'Niet verstuurd. Je bericht wacht hier tot je het terugzet.',
