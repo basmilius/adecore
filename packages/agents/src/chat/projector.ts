@@ -890,7 +890,12 @@ export class ThreadProjector {
             output: tool.progress?.output ?? null
         };
 
-        events.push(this.thread.upsert({ ...tool, progress }));
+        const patched = this.thread.upsert({ ...tool, progress });
+
+        // The event would carry the whole script and every agent, for a line the workflow's own row does not show.
+        if (tool.workflow === undefined) {
+            events.push(patched);
+        }
     }
 
     private subagent(generation: number, ref: string): ChatSubagentItem | null {

@@ -1,5 +1,5 @@
 import { describe, expect, spyOn, test } from 'bun:test';
-import { scheduledWakeupId, type ChatInfo } from '@adecore/agent-contracts';
+import { scheduledWakeupId, type ChatEvent, type ChatInfo } from '@adecore/agent-contracts';
 import type { BackendEvent } from '../backends/backend.ts';
 import { ManualClock } from '../testing/manual-clock.ts';
 import { flush, info, rig } from './chat-session.fixture.test.ts';
@@ -66,6 +66,92 @@ test('streamed output and progress keep a workflow alive without a walk through 
     clock.advance(60_000);
     expect(run.session.thread.get(workflow!.id)).toMatchObject({ workflow: { stalledAt: clock.now() } });
     await run.session.dispose();
+});
+
+describe('the steps of a running workflow', () => {
+    const step = (ref: string, description: string): BackendEvent => ({ type: 'tool.progress', ref, startedAt: null, description });
+
+    const launch = async () => {
+        const clock = new ManualClock();
+        const sent: { at: number; event: ChatEvent }[] = [];
+        const run = rig({ clock, emit: (event) => sent.push({ at: clock.now(), event }) });
+
+        run.session.send('launch');
+        await flush();
+        run.event({ type: 'tool.started', ref: 'workflow', name: 'Workflow', input: {}, parentRef: null });
+        run.event({ type: 'tool.done', ref: 'workflow', state: 'done', output: 'Workflow launched in background. Task ID: wf' });
+        run.event({ type: 'workflow.progress', ref: 'workflow', workflow: { name: 'Build', taskId: 'wf', phases: [], agents: [] } });
+        sent.length = 0;
+
+        const workflow = () => {
+            const item = run.session.thread.list().find((entry) => entry.kind === 'tool' && entry.name === 'Workflow');
+
+            return item?.kind === 'tool' ? item : undefined;
+        };
+
+        return { run, clock, sent, workflow };
+    };
+
+    test('a step sends nothing, and a report of the agents goes out once', async () => {
+        const { run, clock, sent, workflow } = await launch();
+
+        clock.advance(300);
+        run.event(step('workflow', 'Read: one'));
+        expect(sent).toEqual([]);
+        expect(workflow()).toMatchObject({ progress: { description: 'Read: one' }, workflow: { name: 'Build', lastProgressAt: clock.now() } });
+
+        run.event({ type: 'workflow.progress', ref: 'workflow', workflow: { name: 'Build', phases: [{ index: 1, title: 'Test' }], agents: [] } });
+        expect(sent.map(({ event }) => event)).toMatchObject([{ type: 'item', item: { workflow: { phases: [{ title: 'Test' }] } } }]);
+        await run.session.dispose();
+    });
+
+    test('steps alone keep it from stalling, with an event at least every minute', async () => {
+        const { run, clock, sent, workflow } = await launch();
+        let last = clock.now();
+
+        for (let i = 0; i < 60; i++) {
+            clock.advance(10_000);
+            run.event(step('workflow', `Read: ${i}`));
+            last = sent.at(-1)?.at ?? last;
+            expect(clock.now() - last).toBeLessThan(60_000);
+        }
+
+        expect(sent).toHaveLength(10);
+        expect(workflow()?.workflow?.stalledAt).toBeUndefined();
+        await run.session.dispose();
+    });
+
+    test('five minutes without a step warn, and the next step takes the warning back in one event', async () => {
+        const { run, clock, sent, workflow } = await launch();
+
+        clock.advance(4 * 60_000);
+        run.event(step('workflow', 'Read: one'));
+        clock.advance(5 * 60_000 - 1);
+        expect(workflow()?.workflow?.stalledAt).toBeUndefined();
+        clock.advance(1);
+        expect(workflow()?.workflow?.stalledAt).toBe(clock.now());
+
+        sent.length = 0;
+        clock.advance(1_000);
+        run.event(step('workflow', 'Read: two'));
+        expect(sent).toHaveLength(1);
+        expect(sent[0]?.event).toMatchObject({ item: { progress: { description: 'Read: two' }, workflow: { stalledAt: undefined } } });
+        await run.session.dispose();
+    });
+
+    test('a step of any other call still goes out every time', async () => {
+        const { run, sent } = await launch();
+
+        run.event({ type: 'tool.started', ref: 'build', name: 'Bash', input: { command: 'make' }, parentRef: null });
+        sent.length = 0;
+        run.event(step('build', 'Compile'));
+        run.event(step('build', 'Link'));
+        expect(sent.map(({ event }) => event)).toMatchObject([
+            { item: { name: 'Bash', progress: { description: 'Compile' } } },
+            { item: { name: 'Bash', progress: { description: 'Link' } } }
+        ]);
+        await run.session.dispose();
+    });
 });
 
 describe('background work recovered from a stored chat', () => {
