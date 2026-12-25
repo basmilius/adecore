@@ -172,6 +172,18 @@ describe('a Claude subagent', () => {
         expect(page.items[0]).toMatchObject({ kind: 'user', text: 'Survey the docs folder and say what is missing.' });
     });
 
+    test('an agent no call opened, such as a skill that runs in one, opens by its own id', async () => {
+        await writeFile(join(subagentsDir(), 'agent-askill1.meta.json'), JSON.stringify({ agentType: 'general-purpose' }));
+        await writeFile(
+            join(subagentsDir(), 'agent-askill1.jsonl'),
+            line({ type: 'user', uuid: 'u1', timestamp: '2026-09-16T09:00:00.000Z', message: { role: 'user', content: 'Audit the folder' } })
+        );
+        chats.set('chat-1', claudeChat([row('askill1')]));
+        const page = await makeReader().read('chat-1', 'askill1');
+        expect(page.items).toMatchObject([{ kind: 'user', text: 'Audit the folder' }]);
+        expect(page.live).toBe(true);
+    });
+
     test('a grandchild opens by the call that opened it, and is live while its row in the child says so', async () => {
         chats.set('chat-1', claudeChat([row(CHILD_CALL)]));
         const reader = makeReader();

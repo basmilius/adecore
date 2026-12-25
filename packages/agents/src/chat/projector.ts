@@ -999,7 +999,9 @@ export class ThreadProjector {
 
     /* What the CLI itself says about the delegation: which agent it is, and whether it blocks the turn. */
     private patchSubagentStart(generation: number, event: Extract<BackendEvent, { type: 'task.started' }>, events: ChatEvent[]): void {
-        const existing = this.thread.get(this.itemId(generation, event.ref));
+        const id = this.itemId(generation, event.ref);
+        // An agent no call opened goes by its own id, under which an earlier process may have left its row.
+        const existing = this.thread.get(id) ?? (event.ref === event.taskId ? this.taskSubagent(generation, event.ref, event.taskId) : null);
 
         // An agent a subagent opened, whose call the stream never showed, has no row to hang under.
         if (!existing && (event.depth ?? 1) > 1) {
@@ -1020,7 +1022,7 @@ export class ThreadProjector {
         }
 
         // A settled agent that starts again under another call was woken by a message, and works on in the background.
-        const resumed = event.resumed === true || (item.status !== 'running' && item.toolUseId !== event.ref);
+        const resumed = event.resumed === true || (item.status !== 'running' && item.id !== id);
         const ownCall = this.itemId(generation, item.toolUseId);
 
         if (resumed && item.id !== ownCall) {

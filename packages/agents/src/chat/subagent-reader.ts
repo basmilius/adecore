@@ -352,8 +352,12 @@ export class SubagentReader {
                 }
             }
 
-            // A grandchild has a file of its own in the same folder, found by the call that opened it like any other.
-            const meta = dir === null ? undefined : (await readSubagentMetas(dir)).find((candidate) => candidate.toolUseId === toolUseId);
+            // A grandchild has a file of its own in the same folder, found by the call that opened it like any other. The row
+            // of an agent no call opened goes by the agent's own id.
+            const meta =
+                dir === null
+                    ? undefined
+                    : (await readSubagentMetas(dir)).find((candidate) => candidate.toolUseId === toolUseId || candidate.agentId === toolUseId);
 
             if (dir !== null && meta !== undefined) {
                 return { dir, meta };

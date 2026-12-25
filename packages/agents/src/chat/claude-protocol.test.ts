@@ -752,6 +752,137 @@ describe('ClaudeProtocol', () => {
         expect(killed.handle({ type: 'system', subtype: 'task_updated', task_id: 'bchild', patch: { status: 'killed' } })).toEqual([]);
     });
 
+    test('a notification of the run before leaves a subagent that was started again at work', () => {
+        const protocol = new ClaudeProtocol();
+        const thread = fixtureThread('late-run-fixture');
+        const projector = new ThreadProjector(thread, { providerName: 'Claude' });
+
+        const send = (subtype: string, runId: string, extra: Record<string, unknown> = {}) => {
+            const frame = { type: 'system', subtype, task_id: 'aagent', tool_use_id: 'toolu_agent', run_id: runId, ...extra };
+
+            for (const event of protocol.handle(frame)) {
+                projector.project(1, event);
+            }
+
+            return thread.find('subagent', (item) => item.toolUseId === 'toolu_agent');
+        };
+
+        const start = { task_type: 'local_agent', is_backgrounded: true };
+        const end = { status: 'completed', output_file: '' };
+        send('task_started', '0mw2nt1tt-5d43c3d1', start);
+        send('task_started', '0mw2nt2aa-11111111', start);
+        expect(send('task_updated', '0mw2nt1tt-5d43c3d1', { patch: { status: 'completed' } })?.status).toBe('running');
+        expect(send('task_notification', '0mw2nt1tt-5d43c3d1', { ...end, summary: 'First round' })).toMatchObject({ status: 'running', summary: null });
+        expect(send('task_notification', '0mw2nt2aa-11111111', { ...end, summary: 'Second round' })).toMatchObject({ status: 'done', summary: 'Second round' });
+    });
+
+    // The frames as Claude Code 2.1.336 builds them and the Agent SDK 0.3.354 types them; none of our recordings holds one yet.
+    describe('a skill that runs in an agent of its own', () => {
+        const chat = () => {
+            const protocol = new ClaudeProtocol();
+            const thread = fixtureThread('forked-skill-fixture');
+            const projector = new ThreadProjector(thread, { providerName: 'Claude' });
+
+            const send = (frame: Record<string, unknown>, generation = 1) => {
+                for (const event of protocol.handle(frame)) {
+                    projector.project(generation, event);
+                }
+            };
+
+            const rows = () => thread.list().filter((item): item is ChatSubagentItem => item.kind === 'subagent');
+
+            return { thread, send, rows };
+        };
+
+        const started = (taskId: string, extra: Record<string, unknown> = {}) => ({
+            type: 'system',
+            subtype: 'task_started',
+            task_id: taskId,
+            run_id: 'run-1',
+            task_type: 'local_agent',
+            description: '/audit',
+            subagent_type: 'general-purpose',
+            prompt: 'Audit the folder',
+            is_backgrounded: false,
+            spawn_depth: 1,
+            ...extra
+        });
+
+        const assistant = (taskId: string, id: string, content: unknown) => ({
+            type: 'assistant',
+            parent_tool_use_id: 'forked-command-audit',
+            agent_id: taskId,
+            message: { id, model: 'claude-opus-5', content: [content] }
+        });
+
+        test('shows as a subagent with its commands and its text, and settles on its notification', () => {
+            const { thread, send, rows } = chat();
+            send(started('askill1', { skip_transcript: true, ambient: true }));
+            expect(rows()).toMatchObject([
+                {
+                    toolUseId: 'askill1',
+                    description: '/audit',
+                    prompt: 'Audit the folder',
+                    status: 'running',
+                    background: false,
+                    native: { agentId: 'askill1' }
+                }
+            ]);
+
+            send(assistant('askill1', 'm1', { type: 'tool_use', id: 'toolu_ls', name: 'Bash', input: { command: 'ls' } }));
+            send(assistant('askill1', 'm2', { type: 'text', text: 'Nothing is wrong.' }));
+            expect(thread.list().filter((item) => 'parentToolUseId' in item && item.parentToolUseId === 'askill1')).toMatchObject([
+                { kind: 'tool', name: 'Bash' },
+                { kind: 'assistant', text: 'Nothing is wrong.' }
+            ]);
+
+            send({
+                type: 'system',
+                subtype: 'task_notification',
+                task_id: 'askill1',
+                run_id: 'run-1',
+                status: 'completed',
+                output_file: '',
+                summary: '/audit'
+            });
+            expect(rows()).toMatchObject([{ status: 'done', result: 'Nothing is wrong.', model: 'claude-opus-5' }]);
+        });
+
+        test('gets a row per run, also when the same skill runs twice', () => {
+            const { send, rows } = chat();
+
+            for (const taskId of ['askill1', 'askill2']) {
+                send(started(taskId));
+                send(assistant(taskId, taskId, { type: 'text', text: `From ${taskId}` }));
+                send({ type: 'system', subtype: 'task_notification', task_id: taskId, status: 'completed', output_file: '', summary: '/audit' });
+            }
+
+            expect(rows().map((item) => item.result)).toEqual(['From askill1', 'From askill2']);
+        });
+
+        test('takes its row up again when a later process wakes it', () => {
+            const { send, rows } = chat();
+            send(started('askill1', { is_backgrounded: true }));
+            send({ type: 'system', subtype: 'task_notification', task_id: 'askill1', run_id: 'run-1', status: 'completed', output_file: '', summary: 'Done' });
+            send(started('askill1', { run_id: 'run-2', is_backgrounded: true }), 2);
+            expect(rows()).toMatchObject([{ status: 'running', finishedAt: null }]);
+        });
+
+        test('counts as background work once the CLI moves it there halfway', () => {
+            const { send, rows } = chat();
+            send(started('askill1'));
+            const [before] = rows();
+            send({ type: 'system', subtype: 'task_updated', task_id: 'askill1', patch: { is_backgrounded: true } });
+            expect(rows()).toEqual([{ ...before!, background: true }]);
+        });
+
+        test('is told apart from the chat itself, which runs as an agent too once it is sent to the background', () => {
+            const { send, rows } = chat();
+            send(started('smain', { subagent_type: 'main-session', is_backgrounded: true }));
+            expect(rows()).toEqual([]);
+        });
+    });
+
     test('a task notification carries what the background task came to', () => {
         const protocol = new ClaudeProtocol();
 
@@ -1561,6 +1692,24 @@ describe('ClaudeProtocol', () => {
         });
     });
 
+    // The frames as the Agent SDK 0.3.354 types them; none of our recordings holds one yet.
+    test('an MCP call the CLI moved to the background runs there until its task ends', () => {
+        const protocol = new ClaudeProtocol();
+        const task = { type: 'system', task_id: 'mcp1', tool_use_id: 'toolu_mcp' };
+
+        expect(protocol.handle({ ...task, subtype: 'task_started', task_type: 'mcp_task', description: 'build/run' })).toContainEqual({
+            type: 'background.started',
+            taskId: 'mcp1',
+            ref: 'toolu_mcp',
+            monitor: true,
+            description: 'build/run'
+        });
+        expect(protocol.handle({ ...task, subtype: 'task_notification', status: 'completed', summary: 'Built' }).map((event) => event.type)).toEqual([
+            'background.ended',
+            'task.done'
+        ]);
+    });
+
     test('a foreground command the CLI moves to the background runs there until its task ends, and one that stays in the foreground never does', () => {
         const backgroundAfter = (frames: readonly unknown[]) => {
             const protocol = new ClaudeProtocol();
@@ -1990,6 +2139,42 @@ describe('goals', () => {
         const ended = protocol.handle({ type: 'result', subtype: 'success', is_error: false, user_message_uuids: ['prompt'] });
         expect(ended.some((event) => event.type === 'goal')).toBe(false);
     });
+
+    test('an MCP call in the background does not keep a goal open, since the check does not wait for it', () => {
+        const protocol = new ClaudeProtocol({ objective: 'docs written', status: 'active', checks: 0 });
+        protocol.beginPrompt('prompt');
+        protocol.handle({ type: 'system', subtype: 'task_started', task_id: 'mcp1', tool_use_id: 'toolu_1', task_type: 'mcp_task', description: 'build/run' });
+        protocol.handle({ type: 'assistant', message: { id: 'm1', model: 'claude', content: [{ type: 'text', text: 'done' }] } });
+        const ended = protocol.handle({ type: 'result', subtype: 'success', is_error: false, user_message_uuids: ['prompt'] });
+        expect(ended.find((event) => event.type === 'goal')).toMatchObject({ goal: { status: 'complete' } });
+    });
+
+    for (const [name, sentBack] of [
+        ['its own check', true],
+        ['another hook', false]
+    ] as const) {
+        test(`a goal is paused, not met, when Claude Code ends a turn ${name} sent back too often`, () => {
+            const protocol = new ClaudeProtocol({ objective: 'tests pass', status: 'active', checks: 8 });
+            protocol.beginPrompt('prompt');
+            protocol.handle({ type: 'assistant', message: { id: 'm1', model: 'claude', content: [{ type: 'text', text: 'one more try' }] } });
+
+            if (sentBack) {
+                protocol.handle({ type: 'user', isSynthetic: true, message: { content: 'Stop hook feedback:\n[tests pass]: two still fail' } });
+            }
+
+            // The start of the line Claude Code 2.1.336 and 2.1.354 hold; none of our recordings holds it yet.
+            const content = 'A hook blocked the turn from ending 9 consecutive times';
+            const events = protocol.handle({ type: 'system', subtype: 'informational', level: 'warning', content });
+            expect(events).toEqual([
+                { type: 'goal', goal: expect.objectContaining({ objective: 'tests pass', status: 'paused', checks: sentBack ? 9 : 8 }) },
+                { type: 'note', level: 'warning', text: expect.stringContaining('stopped working toward the goal') }
+            ]);
+
+            const ended = protocol.handle({ type: 'result', subtype: 'success', is_error: false, user_message_uuids: ['prompt'] });
+            expect(ended.some((event) => event.type === 'goal')).toBe(false);
+            expect(protocol.goalActive).toBe(false);
+        });
+    }
 
     test('the command answers of Claude Code read as the goal they leave', () => {
         expect(claudeGoalFromCommand('Goal set: ship it', null)).toEqual({ objective: 'ship it', status: 'active', checks: 0 });

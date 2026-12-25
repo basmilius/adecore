@@ -17,6 +17,7 @@ import { claudeRuntimeMode } from './claude.ts';
 import { readClaudeEvent } from './limits.ts';
 
 type Frame = Record<string, unknown>;
+type TaskStarted = Extract<BackendEvent, { type: 'task.started' }>;
 
 // A tool result is a string or a list of content blocks; only the text is worth showing.
 function resultText(content: unknown): string {
@@ -104,9 +105,23 @@ function cacheTtlWritten(usage: unknown): number | null {
     return written.length === 0 ? null : Math.min(...written.map(([, ttl]) => ttl));
 }
 
-// The kinds of task Claude Code keeps beside its turns that are a command or a monitor; a subagent has a row of its own.
-const BACKGROUND_TASK_TYPES = new Set(['local_bash', 'monitor_mcp', 'monitor_ws']);
+// An MCP call Claude Code moved to the background because it ran long; the report it owes comes as the task's notification.
+const MCP_CALL_TASK = 'mcp_task';
+// The kinds of task Claude Code keeps beside its turns that are a command, a monitor or an MCP call; a subagent has a row of its own.
+const BACKGROUND_TASK_TYPES = new Set(['local_bash', 'monitor_mcp', 'monitor_ws', MCP_CALL_TASK]);
 const ENDED_TASK_STATUSES = new Set(['completed', 'failed', 'killed', 'stopped']);
+
+/*
+ * What Claude Code names as the parent of a frame from a skill with `context: fork` that a person ran: the skill, not a
+ * call, so two runs of one skill share it. The `agent_id` of the frame is the id of the task the skill runs as.
+ */
+const FORKED_COMMAND = 'forked-command-';
+
+function parentOf(frame: Frame): string | null {
+    const parent = str(frame.parent_tool_use_id);
+
+    return parent?.startsWith(FORKED_COMMAND) ? (str(frame.agent_id) ?? parent) : parent;
+}
 
 // How Claude Code (2.1.273 through 2.1.282) answers a Workflow call, with the id of the task the workflow runs as.
 const WORKFLOW_LAUNCHED = /^Workflow launched in background\. Task ID: (\S+)/;
@@ -220,6 +235,12 @@ const GOAL_SET = 'Goal set: ';
 const GOAL_ACTIVE = /^Goal active: ([\s\S]+?) \(([^)]*)\)(?:\nLast check: ([\s\S]*))?$/;
 const GOAL_GONE = ['Goal cleared: ', 'Goal cleared after ', 'No goal set'];
 const GOAL_CLEARED_AFTER_ERROR = 'Goal cleared after an unrecoverable error';
+/*
+ * How Claude Code 2.1.336 starts the `informational` line it ends a turn with once Stop hooks sent the agent back eight
+ * times in a row. A goal's check is such a hook, and the goal it did not find met stays set in the CLI.
+ */
+const STOP_HOOKS_OVERRIDDEN = 'A hook blocked the turn from ending ';
+const GOAL_PAUSED_NOTE = 'Claude Code stopped working toward the goal after too many checks in a row sent it back. Send a message to go on.';
 // The tags of `informational` lines that tell a person something is not in effect: a hook that gave no verdict, MCP servers
 // or hooks of the organization that came late or not at all, and settings the CLI could not apply.
 const WARNING_TAGS = new Set(['hook_no_verdict', 'managed_mcp_arrived', 'managed_hooks_not_loaded', 'settings_not_in_effect']);
@@ -317,15 +338,18 @@ export class ClaudeProtocol {
     private readonly streamBlocks = new Map<number, string>();
     private readonly frameTextCount = new Map<string, number>();
     private readonly frameThinkingCount = new Map<string, number>();
-    // Commands started in the foreground, which the CLI may still send to the background, and what runs there now.
-    private readonly foregroundShells = new Map<string, { ref: string | null; description: string | null }>();
-    private readonly backgroundTasks = new Set<string>();
+    // Work started in the foreground, which the CLI may still send to the background, and what runs there now.
+    private readonly foregroundShells = new Map<string, { ref: string | null; type: string; description: string | null }>();
+    // By task id, with the type of each.
+    private readonly backgroundTasks = new Map<string, string>();
     // Workflows still running, by task id, to the Workflow call that launched each.
     private readonly workflows = new Map<string, string>();
     // Tasks that run now as `background_tasks_changed` last listed them, the subagent that started each, and the run each subagent is on.
     private readonly liveTasks = new Set<string>();
     private readonly taskParents = new Map<string, string>();
     private readonly agentRuns = new Map<string, string>();
+    // Subagents no call opened, such as a skill with `context: fork`, with how each started; their rows go by the id of the task.
+    private readonly uncalledAgents = new Map<string, TaskStarted>();
     // The main-chain response whose cache lifetime the thread has, and the lifetime of the cache last written.
     private cacheMessageId: string | null = null;
     private cacheTtlMs: number | null;
@@ -605,6 +629,10 @@ export class ClaudeProtocol {
     }
 
     private handleSystem(frame: Frame, events: BackendEvent[]): void {
+        if (this.fromEarlierRun(frame)) {
+            return;
+        }
+
         if (frame.subtype === 'init') {
             const commands = Array.isArray(frame.slash_commands)
                 ? frame.slash_commands.filter((command): command is string => typeof command === 'string')
@@ -635,7 +663,7 @@ export class ClaudeProtocol {
         } else if (frame.subtype === 'task_updated') {
             this.handleTaskUpdated(frame, events);
         } else if (frame.subtype === 'task_progress') {
-            const ref = str(frame.tool_use_id);
+            const ref = this.taskRef(frame);
 
             if (!ref) {
                 return;
@@ -672,7 +700,7 @@ export class ClaudeProtocol {
                 }
             }
         } else if (frame.subtype === 'task_notification') {
-            const ref = str(frame.tool_use_id);
+            const ref = this.taskRef(frame);
             const taskId = str(frame.task_id);
 
             // The CLI wakes the main agent itself when a background task settles; this frame is the only
@@ -752,9 +780,27 @@ export class ClaudeProtocol {
         }
     }
 
-    private handleTaskStarted(frame: Frame, events: BackendEvent[]): void {
-        const ref = str(frame.tool_use_id);
+    /*
+     * Whether a task frame is about a run its subagent already left behind: a notification may wait in the CLI while a
+     * message starts the subagent again. The Agent SDK promises that the run ids of one task sort in the order they began.
+     */
+    private fromEarlierRun(frame: Frame): boolean {
+        const taskId = str(frame.task_id);
+        const run = str(frame.run_id);
+        const current = taskId === null ? undefined : this.agentRuns.get(taskId);
 
+        return run !== null && current !== undefined && run < current;
+    }
+
+    /* The row a task frame is about: the call that opened it, or the task itself for a subagent without one. */
+    private taskRef(frame: Frame): string | null {
+        const ref = str(frame.tool_use_id);
+        const taskId = str(frame.task_id);
+
+        return ref || (taskId !== null && this.uncalledAgents.has(taskId) ? taskId : null);
+    }
+
+    private handleTaskStarted(frame: Frame, events: BackendEvent[]): void {
         // A task in the foreground ends before the agent that waits on it can stop.
         if (frame.is_backgrounded !== false) {
             this.noteTask(frame);
@@ -780,10 +826,14 @@ export class ClaudeProtocol {
                 this.agentRuns.set(agentTask, run);
             }
 
-            if (ref) {
-                events.push({
+            // The chat itself, once sent to the background, is a `local_agent` without a call too.
+            const uncalled = !str(frame.tool_use_id) && frame.subagent_type !== 'main-session';
+            const agentRef = uncalled ? agentTask : str(frame.tool_use_id);
+
+            if (agentRef) {
+                const started: TaskStarted = {
                     type: 'task.started',
-                    ref,
+                    ref: agentRef,
                     taskId: str(frame.task_id),
                     description: str(frame.description),
                     subagentType: str(frame.subagent_type),
@@ -791,12 +841,19 @@ export class ClaudeProtocol {
                     background: frame.is_backgrounded === true,
                     ...(typeof frame.spawn_depth === 'number' ? { depth: frame.spawn_depth } : {}),
                     ...(resumed ? { resumed: true } : {})
-                });
+                };
+
+                if (uncalled) {
+                    this.uncalledAgents.set(agentRef, started);
+                }
+
+                events.push(started);
             }
 
             return;
         }
 
+        const ref = str(frame.tool_use_id);
         const taskId = str(frame.task_id);
         const description = str(frame.description);
 
@@ -807,9 +864,9 @@ export class ClaudeProtocol {
 
         if (taskId && typeof frame.task_type === 'string' && BACKGROUND_TASK_TYPES.has(frame.task_type) && frame.ambient !== true) {
             if (frame.is_backgrounded === false) {
-                this.foregroundShells.set(taskId, { ref, description });
+                this.foregroundShells.set(taskId, { ref, type: frame.task_type, description });
             } else {
-                this.startBackground(taskId, ref, frame.task_type !== 'local_bash', description, events);
+                this.startBackground(taskId, ref, frame.task_type, description, events);
             }
         }
 
@@ -832,7 +889,15 @@ export class ClaudeProtocol {
 
         if (shell && patch.is_backgrounded === true) {
             this.foregroundShells.delete(taskId);
-            this.startBackground(taskId, shell.ref, false, str(patch.description) ?? shell.description, events);
+            this.startBackground(taskId, shell.ref, shell.type, str(patch.description) ?? shell.description, events);
+        }
+
+        // An agent with a call hears this from the answer to that call.
+        const uncalled = this.uncalledAgents.get(taskId);
+
+        if (uncalled && patch.is_backgrounded === true) {
+            this.backgroundAgents.add(taskId);
+            events.push({ ...uncalled, background: true, resumed: false });
         }
 
         const status = str(patch.status);
@@ -858,8 +923,8 @@ export class ClaudeProtocol {
 
     /*
      * A line the CLI shows its own person beside the turn. Most are noise in a chat (a Stop hook's summary, slash command
-     * output), so only a goal the CLI dropped, a prompt a hook blocked and the tagged warnings of Claude Agent SDK 0.3.326
-     * to 0.3.330 say anything.
+     * output), so only a goal the CLI dropped or stopped working toward, a prompt a hook blocked and the tagged warnings of
+     * Claude Agent SDK 0.3.326 to 0.3.330 say anything.
      */
     private handleInformational(frame: Frame, events: BackendEvent[]): void {
         const content = str(frame.content)?.trim();
@@ -885,6 +950,13 @@ export class ClaudeProtocol {
             }
 
             events.push({ type: 'note', level: 'warning', text: content });
+
+            return;
+        }
+
+        if (content.startsWith(STOP_HOOKS_OVERRIDDEN) && this.goal?.status === 'active') {
+            this.setGoal({ ...this.goal, status: 'paused' }, events);
+            events.push({ type: 'note', level: 'warning', text: GOAL_PAUSED_NOTE });
 
             return;
         }
@@ -957,13 +1029,13 @@ export class ClaudeProtocol {
         return [...this.liveTasks].some((live) => this.taskParents.get(live) === taskId);
     }
 
-    private startBackground(taskId: string, ref: string | null, monitor: boolean, description: string | null, events: BackendEvent[]): void {
+    private startBackground(taskId: string, ref: string | null, type: string, description: string | null, events: BackendEvent[]): void {
         if (this.backgroundTasks.has(taskId)) {
             return;
         }
 
-        this.backgroundTasks.add(taskId);
-        events.push({ type: 'background.started', taskId, ref, monitor, description });
+        this.backgroundTasks.set(taskId, type);
+        events.push({ type: 'background.started', taskId, ref, monitor: type !== 'local_bash', description });
     }
 
     private endBackground(taskId: string, events: BackendEvent[]): void {
@@ -1108,7 +1180,7 @@ export class ClaudeProtocol {
     private handleAssistant(frame: Frame, events: BackendEvent[]): void {
         const message = isRecord(frame.message) ? frame.message : {};
         const messageId = str(message.id) ?? 'message';
-        const parentRef = str(frame.parent_tool_use_id);
+        const parentRef = parentOf(frame);
         const content = Array.isArray(message.content) ? message.content : [];
         const uuid = str(frame.uuid);
 
@@ -1297,13 +1369,15 @@ export class ClaudeProtocol {
     /*
      * Where a turn leaves the goal. Claude Code ends a turn on its own only once the goal's check passed, so
      * a turn that ends normally after the model answered met it; Claude Code 2.1.296 says nothing more
-     * about it in stream-json. A check it defers while background work runs leaves the goal active, and a
-     * stopped or failed turn leaves it set with nobody working on it.
+     * about it in stream-json. A check it defers while background work runs leaves the goal active. It
+     * waits for commands and agents and, in 2.1.336, not for an MCP call. A stopped or failed turn leaves the goal set
+     * with nobody working on it.
      */
     private settleGoal(failed: boolean, events: BackendEvent[]): void {
         const goal = this.goal;
         const interrupted = this.interrupting;
         const held = this.goalCheckHeld;
+        const deferred = [...this.backgroundTasks.values()].some((type) => type !== MCP_CALL_TASK) || this.workflows.size > 0 || this.backgroundAgents.size > 0;
         this.interrupting = false;
         this.goalCheckHeld = false;
 
@@ -1313,7 +1387,7 @@ export class ClaudeProtocol {
 
         if (failed || interrupted) {
             this.setGoal({ ...goal, status: 'paused' }, events);
-        } else if (!held && this.goalAnswered && this.backgroundTasks.size === 0 && this.workflows.size === 0 && this.backgroundAgents.size === 0) {
+        } else if (!held && !deferred && this.goalAnswered) {
             this.setGoal({ ...goal, status: 'complete' }, events);
         }
     }

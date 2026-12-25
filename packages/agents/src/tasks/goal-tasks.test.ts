@@ -186,6 +186,22 @@ test('Claude takes clear only as its slash command, and refuses to pause', async
     await expect(host.chats.goal('solo', 'clear')).rejects.toMatchObject({ code: 'goal-not-found' });
 });
 
+test('a goal Claude Code gives up on after too many Stop hook blocks fails its task', async () => {
+    await host.chats.create({ chatId: 'solo', provider: 'claude', cwd: dataDir });
+    const task = await wiring.verbs.open({ projectId: 'project', parentId: 'lead', childId: 'solo', title: 'Goal', prompt: '/goal tests pass' });
+    await host.chats.send('solo', '/goal tests pass');
+    await until(() => settledTurns('solo') === 1);
+    expect(tasks.get(task.id)?.status).toBe('open');
+
+    await host.chats.send('solo', 'stop hook limit');
+    await until(() => tasks.get(task.id)?.status !== 'open');
+    expect(host.chats.get('solo')?.info.goal?.status).toBe('paused');
+    expect(tasks.get(task.id)).toMatchObject({
+        status: 'failed',
+        result: { text: 'Two tests still fail.\n\nThe agent stopped before its goal was met: tests pass', source: 'turn' }
+    });
+});
+
 test('a CLI that goes while its goal is active fails the task with the last answer and the goal it left', async () => {
     const task = await openGoal('steps:3');
     await later();
