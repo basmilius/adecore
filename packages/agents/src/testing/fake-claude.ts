@@ -656,7 +656,7 @@ export function fakeClaude(io: FakeIo): FakeProgram {
             return;
         }
 
-        // `/clear` discards the conversation:the reset, a result that spent nothing, and an init under a new session id.
+        // `/clear` discards the conversation: the reset, a result that spent nothing, and an init under a new session id.
         if (text === '/clear') {
             const previous = sessionId;
             sessionId = newSessionId();
