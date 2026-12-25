@@ -887,7 +887,8 @@ export class ChatSession {
                 preamble: said.length === 0 ? null : said.join('\n\n'),
                 attachments: extras.attachments ?? [],
                 mentions: extras.mentions ?? [],
-                skills: this.cliSkills(extras.skills)
+                skills: this.cliSkills(extras.skills),
+                byPerson: true
             });
 
             if (!accepted) {

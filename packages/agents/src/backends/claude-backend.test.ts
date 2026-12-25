@@ -17,7 +17,7 @@ import { inProcess, type FakeCli, type FakeIo, type InProcessCli } from '../test
 import { ManualClock } from '../testing/manual-clock.ts';
 import { claudeProvider } from '../testing/providers.ts';
 import type { BackendEvent, BackendLaunch, TurnInput } from './backend.ts';
-import { ClaudeBackend, SILENT_TURN_MS, type ClaudeBackendOptions } from './claude-backend.ts';
+import { ClaudeBackend, SILENT_TURN_MS, STEER_MOVES_COMMAND_MS, type ClaudeBackendOptions } from './claude-backend.ts';
 import { ClaudeProtocol } from './claude-protocol.ts';
 
 const launch: BackendLaunch = {
@@ -226,8 +226,14 @@ function scripted(answer: (request: Record<string, unknown>) => unknown = () => 
                 }
 
                 const request = frame.request as Record<string, unknown>;
-                const body = request.subtype === 'initialize' ? INITIALIZED : answer(request);
-                madeIo.out({ type: 'control_response', response: { subtype: 'success', request_id: frame.request_id, response: body } });
+
+                // An answer that throws is a request the CLI refuses.
+                try {
+                    const body = request.subtype === 'initialize' ? INITIALIZED : answer(request);
+                    madeIo.out({ type: 'control_response', response: { subtype: 'success', request_id: frame.request_id, response: body } });
+                } catch (error) {
+                    madeIo.out({ type: 'control_response', response: { subtype: 'error', request_id: frame.request_id, error: String(error) } });
+                }
             }
         };
     };
@@ -639,6 +645,170 @@ describe('the Claude backend', () => {
         expect(run.events.filter((event) => event.type === 'text.done').map((event) => event.type === 'text.done' && event.text)).toEqual(['DONE BANANA']);
         expect(run.events.filter((event) => event.type === 'turn.done')).toMatchObject([{ promptId: 'p-first', state: 'done' }]);
         await run.backend.dispose();
+    });
+
+    /*
+     * The turn as Claude Code 2.1.336 streams it, up to the foreground command that runs. No recording holds a move to the
+     * background: `moved` follows the Agent SDK 0.3.354 types and the code of Claude Code 2.1.336.
+     */
+    describe('a steer while a foreground command runs', () => {
+        const frames = steerLongCommandCapture.frames as ReadonlyArray<Record<string, unknown>>;
+        const steered = frames.findIndex((frame) => frame.type === 'command_lifecycle' && frame.command_uuid === 'p-steer');
+        const command = { task_id: 'br6svq3u6', tool_use_id: 'toolu_013NBeXWacAK6ySwTpDTUjm8' };
+        const steer: TurnInput = { ...turn('use the other script', 'p-steer'), byPerson: true };
+        const echo = { type: 'user', uuid: 'p-steer', parent_tool_use_id: null, message: { role: 'user', content: [] } };
+
+        const returned = (content: string): Record<string, unknown> => ({
+            type: 'user',
+            parent_tool_use_id: null,
+            message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: command.tool_use_id, content, is_error: false }] }
+        });
+
+        const moved = [
+            { type: 'system', subtype: 'task_updated', task_id: command.task_id, patch: { is_backgrounded: true } },
+            returned('Command was manually backgrounded by user with ID: br6svq3u6.')
+        ];
+
+        const running = async (answer?: (request: Record<string, unknown>) => unknown) => {
+            const clock = new ManualClock();
+            const script = scripted(answer);
+            const run = open(script.cli, { clock });
+            await run.backend.start();
+            run.backend.sendTurn(turn('run the loop', 'p-first'));
+            await until(() => script.users().length === 1);
+
+            for (const frame of frames.slice(0, steered)) {
+                script.out(frame);
+            }
+
+            await until(() => run.events.some((event) => event.type === 'tool.progress'));
+
+            return {
+                ...run,
+                clock,
+                script,
+                moves: () => script.sent('background_tasks').map((line) => (line.request as { tool_use_id?: string }).tool_use_id)
+            };
+        };
+
+        test('moves a command that ran a while to the background, where it runs on and reports its end', async () => {
+            const { backend, events, clock, script, moves } = await running(() => ({ backgrounded: true }));
+            clock.advance(STEER_MOVES_COMMAND_MS);
+            await quiet(script.lines);
+            expect(moves()).toEqual([]);
+
+            const steering = backend.steerTurn(steer);
+            await until(() => moves().length === 1);
+            expect(moves()).toEqual([command.tool_use_id]);
+            // The other way around the command's call could return, and the turn end, before the CLI holds the steer.
+            expect(script.lines.slice(-2).map((line) => line.uuid ?? (line.request as { subtype?: string }).subtype)).toEqual(['p-steer', 'background_tasks']);
+
+            for (const frame of [...moved, echo]) {
+                script.out(frame);
+            }
+
+            expect(await steering).toBe(true);
+            expect(events).toContainEqual(expect.objectContaining({ type: 'background.started', taskId: command.task_id, ref: command.tool_use_id }));
+            expect(events.some((event) => event.type === 'background.ended')).toBe(false);
+
+            script.out({ type: 'system', subtype: 'task_notification', ...command, status: 'completed', output_file: '', summary: 'slept' });
+            await until(() => events.some((event) => event.type === 'background.ended'));
+            expect(['interrupt', 'stop_task', 'cancel_async_message'].flatMap(script.sent)).toEqual([]);
+            expect(moves()).toHaveLength(1);
+            await backend.dispose();
+        });
+
+        test('leaves a command that just started its time, and moves it once that is up', async () => {
+            const { backend, clock, script, moves } = await running();
+            clock.advance(STEER_MOVES_COMMAND_MS - 4_000);
+            void backend.steerTurn(steer).catch(() => undefined);
+            await until(() => script.users().length === 2);
+            clock.advance(3_999);
+            await quiet(script.lines);
+            expect(moves()).toEqual([]);
+
+            clock.advance(1);
+            await until(() => moves().length === 1);
+            await backend.dispose();
+        });
+
+        test('moves nothing when the command ends in time', async () => {
+            const { backend, events, clock, script, moves } = await running();
+            const steering = backend.steerTurn(steer);
+            script.out(returned('slept'));
+            script.out(echo);
+            expect(await steering).toBe(true);
+            expect(events.some((event) => event.type === 'tool.done')).toBe(true);
+            clock.advance(STEER_MOVES_COMMAND_MS);
+            await quiet(script.lines);
+            expect(moves()).toEqual([]);
+            await backend.dispose();
+        });
+
+        test('moves nothing for a message another agent sent', async () => {
+            const { backend, clock, script, moves } = await running();
+            clock.advance(STEER_MOVES_COMMAND_MS);
+            void backend.steerTurn(turn('the tests pass here', 'p-steer')).catch(() => undefined);
+            await until(() => script.users().length === 2);
+            clock.advance(STEER_MOVES_COMMAND_MS);
+            await quiet(script.lines);
+            expect(moves()).toEqual([]);
+            await backend.dispose();
+        });
+
+        test('leaves the command of a subagent where it is', async () => {
+            const { backend, events, clock, script, moves } = await running();
+            const child = { task_id: 'b-child', tool_use_id: 'toolu_child', task_type: 'local_bash', is_backgrounded: false, description: 'child' };
+            script.out(returned('slept'));
+
+            script.out({
+                type: 'assistant',
+                parent_tool_use_id: 'toolu_agent',
+                message: { id: 'msg_child', content: [{ type: 'tool_use', id: child.tool_use_id, name: 'Bash', input: { command: 'make' } }] }
+            });
+
+            script.out({ type: 'system', subtype: 'task_started', ...child });
+            await until(() => events.some((event) => event.type === 'tool.progress' && event.ref === child.tool_use_id));
+            clock.advance(STEER_MOVES_COMMAND_MS);
+            void backend.steerTurn(steer).catch(() => undefined);
+            await until(() => script.users().length === 2);
+            await quiet(script.lines);
+            expect(moves()).toEqual([]);
+            await backend.dispose();
+        });
+
+        test('waits for the command when the CLI refuses to move it', async () => {
+            const { backend, events, clock, script, moves } = await running((request) => {
+                if (request.subtype === 'background_tasks') {
+                    throw new Error('Background tasks are disabled');
+                }
+
+                return {};
+            });
+
+            clock.advance(STEER_MOVES_COMMAND_MS);
+            const steering = backend.steerTurn(steer);
+            await until(() => moves().length === 1);
+            await quiet(script.lines);
+            clock.advance(STEER_MOVES_COMMAND_MS);
+            script.out(returned('slept'));
+            script.out(echo);
+            expect(await steering).toBe(true);
+            expect(moves()).toHaveLength(1);
+            expect(events.some((event) => event.type === 'failed')).toBe(false);
+            await backend.dispose();
+        });
+
+        test('moves nothing any more once the person stops the turn', async () => {
+            const { backend, clock, script, moves } = await running();
+            void backend.steerTurn(steer).catch(() => undefined);
+            await until(() => script.users().length === 2);
+            backend.interrupt();
+            clock.advance(STEER_MOVES_COMMAND_MS);
+            await quiet(script.lines);
+            expect(moves()).toEqual([]);
+            await backend.dispose();
+        });
     });
 
     test('withdraws a steer the CLI has not taken in when the person stops, so it does not run after the Stop', async () => {

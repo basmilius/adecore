@@ -3,6 +3,7 @@ import { ClaudeProtocol } from '../backends/claude-protocol.ts';
 import { flush, rig } from './chat-session.fixture.test.ts';
 import monitorCapture from './fixtures/claude-2.1.322-monitor.json';
 import monitorTaskStopCapture from './fixtures/claude-2.1.336-monitor-task-stop.json';
+import steerLongCommandCapture from './fixtures/claude-2.1.336-steer-long-command.json';
 
 type Frame = Record<string, unknown>;
 
@@ -234,4 +235,74 @@ describe('two background notifications close together', () => {
         expect(answers(run)).toEqual(['b1 passed', 'b2 passed']);
         await run.session.dispose();
     });
+});
+
+test('a command a steer moved to the background keeps its row and its Stop, and its end wakes the agent', async () => {
+    const recorded = steerLongCommandCapture.frames as readonly Frame[];
+    const command = { task_id: 'br6svq3u6', tool_use_id: 'toolu_013NBeXWacAK6ySwTpDTUjm8' };
+    const run = rig();
+    const protocol = new ClaudeProtocol();
+    const taken = Promise.withResolvers<boolean>();
+    const stopped: string[] = [];
+    run.backend.steerTurn = () => taken.promise;
+    run.backend.stopTask = (taskId) => stopped.push(taskId);
+
+    const result = (origin?: { kind: string }): Frame => ({
+        type: 'result',
+        subtype: 'success',
+        is_error: false,
+        num_turns: 1,
+        total_cost_usd: 0.01,
+        ...(origin === undefined ? {} : { origin }),
+        session_id: sessionId
+    });
+
+    run.session.send('run the loop');
+    await flush();
+    const turnId = run.session.info.activeTurnId!;
+    replay(run, protocol, recorded.slice(0, recorded.findIndex((frame) => frame.type === 'system') + 1));
+    const steering = run.session.sendInput('use the other script', { delivery: 'steer' });
+    await flush();
+
+    replay(run, protocol, [
+        { type: 'system', subtype: 'task_updated', task_id: command.task_id, patch: { is_backgrounded: true }, session_id: sessionId },
+        {
+            type: 'user',
+            message: {
+                role: 'user',
+                content: [{ type: 'tool_result', tool_use_id: command.tool_use_id, content: 'Command was manually backgrounded by user with ID: br6svq3u6.' }]
+            },
+            parent_tool_use_id: null,
+            session_id: sessionId
+        }
+    ]);
+
+    taken.resolve(true);
+    expect(await steering).toEqual({ queued: false, turnId });
+    expect(run.session.info).toMatchObject({ activeTurnId: turnId, queue: [], background: [{ id: command.task_id, kind: 'shell' }] });
+
+    replay(run, protocol, [result()]);
+    expect(run.session.info).toMatchObject({ activeTurnId: null, background: [{ id: command.task_id }] });
+    await run.session.stopTask(command.task_id);
+    expect(stopped).toEqual([command.task_id]);
+
+    replay(run, protocol, [
+        { type: 'system', subtype: 'task_updated', task_id: command.task_id, patch: { status: 'completed', end_time: 1 }, session_id: sessionId },
+        { type: 'system', subtype: 'task_notification', ...command, status: 'completed', output_file: '', summary: 'slept', session_id: sessionId }
+    ]);
+    expect(run.session.info.background).toEqual([]);
+    expect(run.session.owesBackgroundReport).toBe(true);
+
+    replay(run, protocol, [
+        {
+            type: 'assistant',
+            message: { id: 'msg_wake', role: 'assistant', content: [{ type: 'text', text: 'The loop finished.' }] },
+            parent_tool_use_id: null,
+            session_id: sessionId
+        },
+        result({ kind: 'task-notification' })
+    ]);
+    expect(turnsOf(run)).toMatchObject([{ state: 'done' }, { state: 'done' }]);
+    expect(run.session.owesBackgroundReport).toBe(false);
+    await run.session.dispose();
 });

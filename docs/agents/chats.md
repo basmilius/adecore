@@ -24,6 +24,8 @@ The CLI starts on the first message, not on create, and stays up between turns. 
 
 `ChatSession.sendInput` delivers what a person sends. `ChatSession.send` queues the host's own follow-ups for a new turn. `chat.unqueue` takes a message back for editing, or fails with `request-not-found` when it already went. `chat.sendNow` moves a queued message to the front and stops the running turn. Stopping a turn or hitting the usage limit can pause the queue (`queuePaused`), so check the info before you count on the rest going out.
 
+Claude Code reads a steer only once its running tool call returned. When a person steers and a shell command of the main agent has run for 10 seconds, or gets there while the steer waits, the Claude backend asks the CLI to move that command to the background. The command runs on, is in `info.background` where `chat.stopTask` stops it, and its end wakes the agent. A shorter command, a command of a subagent and a CLI with background tasks turned off keep the steer waiting. So does a message through `steerMessages`, which never moves a command. A backend of your own reads `byPerson` on the `TurnInput` to tell the two apart.
+
 Clients get deltas joined into fewer events. The host's thread always holds the whole text. `chat.status` goes to every client with the chat's info and a summary of open requests. A turn is `running`, `done`, `aborted` or `error`. `info.running` only says whether the process lives. An idle chat can still run a background shell or subagent.
 
 ## Approvals and questions
