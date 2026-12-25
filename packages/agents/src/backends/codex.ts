@@ -21,8 +21,8 @@ type CodexSandboxMode = 'read-only' | 'workspace-write' | 'danger-full-access';
 interface CodexThreadOptions {
     approvalPolicy: CodexApprovalPolicy;
 
-    /* Who answers what Codex asks: the person, or Codex's own reviewer. Left out, `approvals_reviewer` of the person's config decides. */
-    approvalsReviewer?: 'user' | 'auto_review';
+    /* Who answers what Codex asks. Left out, a new thread takes the config's or Codex's own choice, and a resumed one keeps what it had. */
+    approvalsReviewer?: 'user';
 
     sandbox: CodexSandboxMode;
 }
@@ -77,7 +77,8 @@ const THREAD_OPTIONS: Record<RuntimeMode, CodexThreadOptions> = {
 
 /*
  * `version` is what the installed Codex's `--version` said, null while unknown. Only a known one names the reviewer
- * and widens full access to the granular policy.
+ * and widens full access to the granular policy. `auto` names none: Codex has its own reviewer answer only in sessions
+ * it finds fit for that, and named outright it would review with whatever model the chat runs.
  */
 export function codexThreadOptions(runtimeMode: RuntimeMode, version: string | null = null): CodexThreadOptions {
     if (!codexFrom0166(version)) {
@@ -87,7 +88,7 @@ export function codexThreadOptions(runtimeMode: RuntimeMode, version: string | n
     return {
         ...THREAD_OPTIONS[runtimeMode],
         ...(runtimeMode === 'full-access' ? { approvalPolicy: FULL_ACCESS_GRANULAR } : {}),
-        approvalsReviewer: runtimeMode === 'auto' ? 'auto_review' : 'user'
+        ...(runtimeMode === 'auto' ? {} : { approvalsReviewer: 'user' })
     };
 }
 

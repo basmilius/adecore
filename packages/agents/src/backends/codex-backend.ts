@@ -11,7 +11,7 @@ import { codexGoal, CodexProtocol, spentUntil } from './codex-protocol.ts';
 import { codexTextResetAt, codexTimeZone } from './codex-reset.ts';
 import { CodexTransport, type CodexClientInfo, type CodexFrame } from './codex-transport.ts';
 import { codexFrom, codexFrom0166, codexServiceTier, codexThreadOptions } from './codex.ts';
-import { attachmentNote } from './input.ts';
+import { attachmentNote, lastSkillToken } from './input.ts';
 import { CODEX_READ_TIMEOUT_MS } from './limits-probe.ts';
 import { readCodexLimitsAnswer } from './limits.ts';
 
@@ -522,7 +522,7 @@ export class CodexBackend implements ChatBackend {
 
     async steerTurn(input: TurnInput): Promise<boolean> {
         // Codex loads a `$skill` as a turn starts, so in a steer the name would stay plain text.
-        if (input.skills.length > 0) {
+        if (lastSkillToken(input.text, input.skills) !== null) {
             return false;
         }
 
@@ -804,8 +804,8 @@ export class CodexBackend implements ChatBackend {
         const running = [...this.protocol.subagentTurns].filter(([threadId]) => threadIds === undefined || threadIds.includes(threadId));
 
         for (const [threadId, turnId] of running) {
-            void transport.request('turn/interrupt', { threadId, turnId }).catch(() => {
-                // A turn that already ended has nothing to interrupt.
+            void transport.request('turn/interrupt', { threadId, turnId }).catch((error: unknown) => {
+                console.warn(`Codex did not stop the turn of subagent ${threadId}:`, errorText(error));
             });
         }
 

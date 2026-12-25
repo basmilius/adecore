@@ -130,15 +130,15 @@ describe('codexThreadOptions', () => {
             approvalsReviewer: 'user',
             sandbox: 'danger-full-access'
         });
-        expect(codexThreadOptions('auto', '0.166.0')).toMatchObject({ approvalPolicy: 'on-request', sandbox: 'workspace-write' });
+        expect(codexThreadOptions('auto', '0.166.0')).toEqual({ approvalPolicy: 'on-request', sandbox: 'workspace-write' });
         expect(codexThreadOptions('full-access', '0.166.0-alpha.1')).toEqual({ approvalPolicy: 'never', sandbox: 'danger-full-access' });
     });
 
-    test('names who reviews in every mode from Codex 0.166.0 on, so the config of the person decides it for none', () => {
-        expect(codexThreadOptions('auto', '0.166.0').approvalsReviewer).toBe('auto_review');
+    test('names the person as the reviewer from Codex 0.166.0 on, except in auto, where Codex chooses', () => {
+        expect(codexThreadOptions('auto', '0.166.0')).not.toHaveProperty('approvalsReviewer');
         expect(codexThreadOptions('supervised', '0.166.0').approvalsReviewer).toBe('user');
         expect(codexThreadOptions('auto-accept-edits', '0.166.0').approvalsReviewer).toBe('user');
         expect(codexThreadOptions('full-access', '0.166.0').approvalsReviewer).toBe('user');
-        expect(codexThreadOptions('auto', '0.165.2')).not.toHaveProperty('approvalsReviewer');
+        expect(codexThreadOptions('supervised', '0.165.2')).not.toHaveProperty('approvalsReviewer');
     });
 });

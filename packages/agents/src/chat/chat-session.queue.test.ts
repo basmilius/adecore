@@ -547,6 +547,19 @@ describe('input during an active turn', () => {
         await run.session.dispose();
     });
 
+    test('a command with a slash in its name stays a command, once the CLI listed it or by the skill it names', async () => {
+        const run = rig({ references: () => ({ chats: [], references: ['node-1'], note: 'Refers to node-1' }) });
+        run.backend.steerTurn = () => Promise.resolve(true);
+        run.session.send('/apps/web:deploy now', { references: ['node-1'] });
+        await flush();
+        run.event({ type: 'session', agentSessionId: 'session', model: null, slashCommands: ['tools/lint'] });
+
+        expect(await run.session.sendInput('/tools/lint now', { delivery: 'steer' })).toMatchObject({ queued: true });
+        expect(await run.session.sendInput('/tools/lint.ts:12 fails', { delivery: 'steer' })).toMatchObject({ queued: false });
+        expect(run.sent.map((input) => [input.text, input.preamble])).toEqual([['/apps/web:deploy now', null]]);
+        await run.session.dispose();
+    });
+
     test('default input waits for completion even with a steering backend', async () => {
         const run = rig();
         let steers = 0;

@@ -217,13 +217,19 @@ export interface ChatSendExtras {
  * real prompt, so the brief rides in the message after the command as its arguments; the thread shows
  * the message as it was sent.
  */
-function foldedBrief(text: string, brief: string | undefined): string {
-    return brief === undefined || !isSlashCommand(text) ? text : `${text}\n\n---\n${brief}`;
+function foldedBrief(text: string, brief: string | undefined, commands: readonly string[]): string {
+    return brief === undefined || !isSlashCommand(text, commands) ? text : `${text}\n\n---\n${brief}`;
 }
 
-/* Whether a message opens with a slash command. A first word with a second slash in it (`/src/app.ts`) is a path. */
-function isSlashCommand(text: string): boolean {
-    return text.startsWith('/') && !/^\/\S*\//.test(text);
+/*
+ * Whether a message opens with a slash command, one of the `commands` the CLI listed or any other. A first word with a
+ * second slash in it (`/src/app.ts`) is a path, unless it is listed or names a skill of a subfolder (`/apps/web:deploy`),
+ * which the CLI lists only once it runs.
+ */
+function isSlashCommand(text: string, commands: readonly string[]): boolean {
+    const word = /^\/(\S*)/.exec(text)?.[1];
+
+    return word !== undefined && (!word.includes('/') || commands.includes(word) || /:[a-z][^/]*$/i.test(word));
 }
 
 /* How a turn the host went down in is taken up: what the CLI is told, the note a person reads, and what goes in front. */
@@ -809,7 +815,7 @@ export class ChatSession {
     /* The chats and views a message pointed at as the host names them; without a host's `references` they are dropped. */
     private attached(text: string, extras: ChatSendExtras): ChatAttached & { note: string | null } {
         // A slash command must stay the first thing the CLI reads, as `contextNote` keeps it.
-        if (isSlashCommand(text) || !this.options.references) {
+        if (isSlashCommand(text, this.info.slashCommands) || !this.options.references) {
             return { chats: [], references: [], note: null };
         }
 
@@ -828,7 +834,7 @@ export class ChatSession {
         if (
             extras.delivery !== 'steer' ||
             this.info.queuePaused ||
-            isSlashCommand(text) ||
+            isSlashCommand(text, this.info.slashCommands) ||
             // A goal runs as turns of its own; a message waits for the one running instead of joining it.
             this.goalWorks() ||
             !this.busy ||
@@ -1092,7 +1098,7 @@ export class ChatSession {
             this.emit([this.thread.patchInfo({ goal: undefined })]);
         }
 
-        const prompt = foldedBrief(text, extras.brief);
+        const prompt = foldedBrief(text, extras.brief, this.info.slashCommands);
         const { preamble, note } = this.contextNote(prompt, extras.brief);
         const attached = this.attached(prompt, extras);
         const turnId = this.openTurn(
@@ -1617,7 +1623,7 @@ export class ChatSession {
         }
 
         this.turnOpened();
-        const text = foldedBrief(wake.text, wake.brief);
+        const text = foldedBrief(wake.text, wake.brief, this.info.slashCommands);
         const { preamble, note } = this.contextNote(text, wake.brief);
         const turnId = newId('turn');
         const now = Date.now();
@@ -2610,7 +2616,7 @@ export class ChatSession {
      */
     private contextNote(text: string, brief?: string): { preamble: string | null; note: string | null } {
         // A slash command must stay the first thing the CLI reads; the rest waits for a real prompt. Its brief was folded into the text.
-        if (isSlashCommand(text)) {
+        if (isSlashCommand(text, this.info.slashCommands)) {
             return { preamble: null, note: null };
         }
 
