@@ -89,4 +89,41 @@ describe('TranscriptProjection', () => {
             'Check the retry logic too'
         ]);
     });
+
+    test('shows what the agent that opened it sent it later, without the words Claude Code puts around it', async () => {
+        const path = join(projects, 'agent-b.jsonl');
+        const coordinator = { origin: { kind: 'coordinator' }, isMeta: true };
+        const queued = (uuid: string, prompt: string, extra: Record<string, unknown>) => ({
+            type: 'attachment',
+            uuid,
+            attachment: { type: 'queued_command', prompt, ...extra }
+        });
+
+        const lines = [
+            { type: 'user', uuid: 'u1', message: { role: 'user', content: 'Fix the login test' } },
+            queued('a1', 'Leave the retry alone', coordinator),
+            queued('a2', '<task-notification>\n<task-id>b1</task-id>\n</task-notification>', { origin: { kind: 'task-notification' } }),
+            queued('a3', 'What the person asked before', { origin: { kind: 'unclassified' }, isMeta: true }),
+            {
+                type: 'user',
+                uuid: 'u2',
+                ...coordinator,
+                message: {
+                    role: 'user',
+                    content:
+                        'The coordinator sent a message while you were working:\nUse the new clock.\n\nIt is in clock.ts.\n\nAddress this before completing your current task.'
+                }
+            }
+        ];
+
+        await writeFile(path, `${lines.map((line) => JSON.stringify(line)).join('\n')}\n`);
+        const projection = new TranscriptProjection(path);
+        await projection.refresh();
+
+        expect(projection.items().map((item) => (item.kind === 'user' ? item.text : item.kind))).toEqual([
+            'Fix the login test',
+            'Leave the retry alone',
+            'Use the new clock.\n\nIt is in clock.ts.'
+        ]);
+    });
 });
