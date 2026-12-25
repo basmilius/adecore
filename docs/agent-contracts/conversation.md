@@ -66,6 +66,8 @@ The parts of an item have their own types:
 - A turn's `limit` is a `ChatTurnLimit` (`ChatTurnLimitSchema`), see [Limits](#limits).
 - A note about a message that waits may name in `stops` the background task it waits for. Offer to stop it (`chat.stopTask`) while `background` still lists that task.
 - A note may carry the `message` another chat sent this one, a `ChatNoteMessage` (`ChatNoteMessageSchema`) with who sent it, their title and the text.
+- A note about a turn that failed because the CLI's login no longer works has `signIn`, with the `account` id the turn ran under. Its text names the account and says to log in again. Offer that login where the client can start one.
+- A note about MCP servers whose tools the chat runs without names them in `mcpServers`. Keep it in sight after its turn. The list is empty once every server connected, and then the note may fold away.
 
 `toolFileEdit(name, input)` reads the file an `Edit`, `Write` or `MultiEdit` call changes from its `input`, as a `ToolFileEdit`: the `path`, whether the call is a `write` of the whole file, and its `pieces` (`ToolFileEditPiece`, `{ before, after }`, one per edit). It returns `null` for any other tool, for a call without a `file_path` and for a `MultiEdit` without an `edits` list. It does not read the diffs a provider reports in `changes`. The thread's diffs, the summary of an approval and a host that tracks who wrote which line all read their edits through it, and `@adecore/agents/chat` re-exports it.
 
@@ -124,7 +126,7 @@ const approval = ChatApprovePayloadSchema.parse({ chatId: 'chat-1', requestId: '
 const answer = ChatAnswerPayloadSchema.parse({ chatId: 'chat-1', requestId: 'question-1', answers: { layout: 'Compact' } });
 ```
 
-A decision is `allow`, `allow-always` or `deny`. Offer `allow-always` only when the item has `canAllowAlways`, meaning the CLI proposed a rule. `allowAlways` holds its label and description. A denial reason reaches the agent only when the provider's capabilities include `denyReason`. An answer maps question ids to text, and a picked choice's answer is its label, so keep both whole. Only an `async` question may be dismissed, with `chat.dismiss` and its item id.
+A decision is `allow`, `allow-always` or `deny`. Offer `allow-always` only when the item has `canAllowAlways`, meaning the CLI proposed a rule and lets the person keep it. `allowAlways` holds its label and description. `reason` is why the CLI asks, in its own words, such as a path outside the chat's folder; it is absent when the CLI gave none, and `ChatRequestApproval` carries it too. A denial reason reaches the agent only when the provider's capabilities include `denyReason`. An answer maps question ids to text, and a picked choice's answer is its label, so keep both whole. Only an `async` question may be dismissed, with `chat.dismiss` and its item id.
 
 A request may settle elsewhere first, from another client or the CLI's own prompt. The host then refuses with `request-not-found`, and the client reads the state again.
 

@@ -1236,9 +1236,11 @@ export function fakeClaude(io: FakeIo): FakeProgram {
          * A command the main agent sends to the background, framed the way Claude Code 2.1.322 runs one. It ends
          * before the turn's last answer with `background bash: early`, after the turn otherwise. Either way its
          * notification opens a turn of the CLI's own once the turn that started it ended, which says what it came to.
+         * With `background bash: refused` the API refuses the login in that turn.
          */
         if (text.startsWith('background bash:')) {
-            const early = text.slice(16).trim() === 'early';
+            const how = text.slice(16).trim();
+            const early = how === 'early';
             const toolUseId = 'toolu_bg_bash';
 
             const ended = (): void => {
@@ -1313,6 +1315,13 @@ export function fakeClaude(io: FakeIo): FakeProgram {
                     slash_commands: [],
                     argv: args
                 });
+
+                if (how === 'refused') {
+                    refusal('OAuth token has expired. Please run /login', 'authentication_failed', 401);
+
+                    return;
+                }
+
                 assistantText('the build passed');
                 result({ kind: 'task-notification' });
             });

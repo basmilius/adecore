@@ -978,6 +978,117 @@ describe('ClaudeProtocol', () => {
         expect(protocol.approvalResponse('r1', 'allow')).toBeNull();
     });
 
+    test('a permission request says why it asks, without the terminal colors around it', () => {
+        const protocol = new ClaudeProtocol();
+
+        const ask = (requestId: string, reason: string) =>
+            protocol.handle({
+                type: 'control_request',
+                request_id: requestId,
+                request: { subtype: 'can_use_tool', tool_name: 'Read', input: { file_path: '/etc/hosts' }, tool_use_id: 'toolu_1', decision_reason: reason }
+            })[0];
+
+        expect(ask('r1', '\u001b[33mPath is outside allowed working directories\u001b[39m\n')).toMatchObject({
+            type: 'approval.requested',
+            reason: 'Path is outside allowed working directories'
+        });
+        expect(ask('r2', ' ')).not.toHaveProperty('reason');
+    });
+
+    test('a request the CLI lets no rule follow from offers none, and never saves one', () => {
+        const protocol = new ClaudeProtocol();
+
+        const events = protocol.handle({
+            type: 'control_request',
+            request_id: 'r1',
+            request: {
+                subtype: 'can_use_tool',
+                tool_name: 'Bash',
+                input: { command: 'date' },
+                tool_use_id: 'toolu_1',
+                permission_suggestions: [{ type: 'addRules', rules: [{ toolName: 'Bash' }] }],
+                suppress_always_allow_rule: true
+            }
+        });
+
+        expect(events[0]).toMatchObject({ canAllowAlways: false });
+        expect(events[0]).not.toHaveProperty('allowAlways');
+        const response = protocol.approvalResponse('r1', 'allow-always');
+        expect(response).toMatchObject({ response: { response: { behavior: 'allow' } } });
+        expect(response).not.toHaveProperty('response.response.updatedPermissions');
+    });
+
+    test('servers that failed to start or need a login are named together, and said again only when more fail', () => {
+        const protocol = new ClaudeProtocol();
+
+        const start = (...mcp_servers: unknown[]) =>
+            protocol.handle({ type: 'system', subtype: 'init', session_id: 's', mcp_servers }).filter((event) => event.type === 'mcp.unavailable');
+
+        const first = [
+            { name: 'files', status: 'connected' },
+            { name: 'tracker', status: 'needs-auth', source: 'user' },
+            { name: 'search', status: 'failed' },
+            { name: 'unused', status: 'disabled' }
+        ];
+
+        const servers = [
+            { name: 'tracker', needsLogin: true },
+            { name: 'search', needsLogin: false }
+        ];
+
+        expect(start(...first, { name: 'slow', status: 'pending' })).toEqual([{ type: 'mcp.unavailable', servers }]);
+        expect(start(...first, { name: 'slow', status: 'connected' })).toEqual([]);
+        expect(start(...first, { name: 'slow', status: 'failed' })).toEqual([
+            { type: 'mcp.unavailable', servers: [...servers, { name: 'slow', needsLogin: false }] }
+        ]);
+    });
+
+    test('a server that connected after it failed leaves the list', () => {
+        const protocol = new ClaudeProtocol();
+
+        const start = (search: string, slow: string) =>
+            protocol
+                .handle({
+                    type: 'system',
+                    subtype: 'init',
+                    session_id: 's',
+                    mcp_servers: [
+                        { name: 'search', status: search },
+                        { name: 'slow', status: slow }
+                    ]
+                })
+                .filter((event) => event.type === 'mcp.unavailable');
+
+        start('failed', 'pending');
+        expect(start('connected', 'failed')).toEqual([{ type: 'mcp.unavailable', servers: [{ name: 'slow', needsLogin: false }] }]);
+        expect(start('connected', 'connected')).toEqual([{ type: 'mcp.unavailable', servers: [] }]);
+        expect(start('connected', 'connected')).toEqual([]);
+    });
+
+    test('a claude.ai connector nobody logged in to is left out, one that failed is not', () => {
+        const events = new ClaudeProtocol().handle({
+            type: 'system',
+            subtype: 'init',
+            session_id: 's',
+            mcp_servers: [
+                { name: 'claude.ai Google Drive', status: 'needs-auth', source: 'claudeai' },
+                { name: 'claude.ai Figma', status: 'needs-auth' },
+                { name: 'claude.ai Linear', status: 'failed', source: 'claudeai' },
+                { name: 'claude.ai mirror', status: 'needs-auth', source: 'user' }
+            ]
+        });
+
+        expect(events.filter((event) => event.type === 'mcp.unavailable')).toEqual([
+            {
+                type: 'mcp.unavailable',
+                servers: [
+                    { name: 'claude.ai Linear', needsLogin: false },
+                    { name: 'claude.ai mirror', needsLogin: true }
+                ]
+            }
+        ]);
+    });
+
     test('a decline carries the reason the person typed', () => {
         const protocol = new ClaudeProtocol();
 
@@ -1296,6 +1407,31 @@ describe('ClaudeProtocol', () => {
             }
         });
     }
+
+    test('a login the API turned away ends the turn as one to sign in for, and says so once', () => {
+        const protocol = new ClaudeProtocol();
+        const text = 'Failed to authenticate: OAuth session expired and could not be refreshed';
+        const started = protocol.handle({ type: 'assistant', message: { id: 'm1', content: [{ type: 'text', text }] }, error: 'authentication_failed' });
+        expect(started.filter((event) => event.type === 'note' || event.type === 'text.done')).toEqual([]);
+        expect(protocol.handle({ type: 'result', is_error: true, result: text })[0]).toMatchObject({ state: 'error', signIn: true, error: text });
+    });
+
+    for (const text of ['Invalid API key · Fix external API key', 'API Error: 401 {"error":{"type":"authentication_error","message":"invalid x-api-key"}}']) {
+        test(`a refused API key is no login to renew: ${text}`, () => {
+            const done = refused(new ClaudeProtocol(), 'authentication_failed', text)[0];
+            expect(done).toMatchObject({ state: 'error', error: text, replaceProcess: true });
+            expect(done).not.toHaveProperty('signIn');
+        });
+    }
+
+    test('what the CLI said of a refused key counts, also when the errors of the result hold something else', () => {
+        const protocol = new ClaudeProtocol();
+        const text = 'Invalid API key · Fix external API key';
+        protocol.handle({ type: 'assistant', message: { id: 'm1', content: [{ type: 'text', text }] }, error: 'authentication_failed' });
+        const done = protocol.handle({ type: 'result', is_error: true, errors: ['[ede_diagnostic] result_type=user'] })[0];
+        expect(done).toMatchObject({ state: 'error', error: text, replaceProcess: true });
+        expect(done).not.toHaveProperty('signIn');
+    });
 
     test('child authentication errors and successful recovery do not replace the parent process', () => {
         const protocol = new ClaudeProtocol();

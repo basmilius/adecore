@@ -208,6 +208,59 @@ describe('ThreadProjector', () => {
         expect(thread.info.status).toBe('running');
     });
 
+    test('an approval keeps why the CLI asks', () => {
+        const { thread, project } = setup();
+
+        project({
+            type: 'approval.requested',
+            requestId: 'r1',
+            ref: null,
+            toolName: 'Read',
+            input: {},
+            description: null,
+            reason: 'Path is outside allowed working directories',
+            canAllowAlways: false
+        });
+
+        expect(thread.get('approval-r1')).toMatchObject({ reason: 'Path is outside allowed working directories' });
+    });
+
+    test('a start writes one note about MCP servers, and a later start names only servers the chat has not heard of', () => {
+        const { thread, project, projector } = setup();
+        const tracker = { name: 'tracker', needsLogin: true };
+        const search = { name: 'search', needsLogin: false };
+        const slow = { name: 'slow', needsLogin: false };
+        const texts = (): string[] => thread.list().flatMap((item) => (item.kind === 'note' ? [item.text] : []));
+        const login = 'Needs a login: "tracker". Run /mcp in Claude Code in a terminal to log in.';
+
+        project({ type: 'mcp.unavailable', servers: [tracker] });
+        expect(texts()).toEqual([`This chat runs without the tools of an MCP server. ${login}`]);
+
+        const both = `This chat runs without the tools of 2 MCP servers. Failed to start: "search". ${login}`;
+        project({ type: 'mcp.unavailable', servers: [tracker, search] });
+        expect(texts()).toEqual([both]);
+
+        projector.project(2, { type: 'mcp.unavailable', servers: [search, tracker] });
+        expect(texts()).toEqual([both]);
+
+        new ThreadProjector(thread, { providerName: 'Test CLI' }).project(3, { type: 'mcp.unavailable', servers: [tracker, slow] });
+        expect(texts()).toEqual([both, 'This chat runs without the tools of an MCP server. Failed to start: "slow".']);
+    });
+
+    test('the note about MCP servers drops one that connected, and names none once they all did', () => {
+        const { thread, project } = setup();
+        const search = { name: 'search', needsLogin: false };
+        const slow = { name: 'slow', needsLogin: false };
+        const text = 'This chat runs without the tools of an MCP server. Failed to start: "slow".';
+        const notes = () => thread.list().filter((item) => item.kind === 'note');
+
+        project({ type: 'mcp.unavailable', servers: [search, slow] }, { type: 'mcp.unavailable', servers: [slow] });
+        expect(notes()).toMatchObject([{ text, mcpServers: ['slow'] }]);
+
+        project({ type: 'mcp.unavailable', servers: [] });
+        expect(notes()).toMatchObject([{ text, mcpServers: [] }]);
+    });
+
     test('a request left open as the turn ends waits on until it is answered, a stop or the process takes it', () => {
         const approval = (requestId: string): BackendEvent => ({
             type: 'approval.requested',

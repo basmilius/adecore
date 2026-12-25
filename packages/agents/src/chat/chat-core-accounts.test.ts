@@ -81,6 +81,15 @@ afterEach(async () => {
     await rm(root, { recursive: true, force: true });
 });
 
+test('an account goes by the name a person gave it, and the default one without a name by its CLI', async () => {
+    const chats = await open({ claude_work: { kind: 'claude', label: 'Work', home: join(root, 'work') } });
+    expect([undefined, 'claude', 'claude_work'].map((account) => chats.accountLabel('claude', account))).toEqual(['Claude Code', 'Claude Code', 'Work']);
+    await chats.shutdown();
+
+    const named = await open({ claude: { kind: 'claude', label: 'Personal' } });
+    expect(named.accountLabel('claude', undefined)).toBe('Personal');
+});
+
 describe('the account a chat of ChatCore starts under', () => {
     test('a new chat that names the turned-off default account is refused and never made, whatever the person picked before', async () => {
         const chats = await open(machine(false));

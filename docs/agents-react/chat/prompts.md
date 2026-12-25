@@ -10,7 +10,7 @@ import { PromptView, usePromptSession } from '@adecore/agents-react/prompts';
 
 ## What a person sees
 
-An approval names the tool and shows the command or diff, with Deny and Allow. When the CLI proposes a rule to remember, a third button grants it for good. The keyboard never starts on Allow or that button. A denial can carry a reason when the CLI takes one.
+An approval names the tool and shows the command or diff, with Deny and Allow. It says why the CLI asks when the CLI gives a reason. When the CLI proposes a rule to remember, a third button grants it for good. The keyboard never starts on Allow or that button. A denial can carry a reason when the CLI takes one.
 
 A question shows single or multiple choices, or a field for a written answer. Several questions page before they are answered together. The answer joins multiple picks with commas. A person can dismiss a question marked `async`.
 

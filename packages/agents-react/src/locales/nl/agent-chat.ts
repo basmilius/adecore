@@ -209,7 +209,8 @@ export default {
             hide: 'Verbergen',
             show: 'Tonen',
             openFork: 'Fork openen',
-            openWaiting: 'Openen om te antwoorden'
+            openWaiting: 'Openen om te antwoorden',
+            logIn: 'Inloggen'
         },
         compaction: {
             plain: 'Context gecomprimeerd',

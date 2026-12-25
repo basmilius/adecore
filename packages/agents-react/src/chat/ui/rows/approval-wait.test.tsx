@@ -112,3 +112,11 @@ test('an approval leaves out a description that only repeats its command', async
     expect(own.text).toContain('ruimte-context list');
     await own.done();
 });
+
+test('an approval says why the CLI asks', async () => {
+    const draft = emptyPromptDraft();
+    const item = { ...approvalOf('List the linked context'), reason: 'Path is outside allowed working directories' };
+    const card = await render(<ApprovalBody item={item} draft={draft} onDraft={() => {}} denyReason={false} locked={false} />);
+    expect(card.text).toContain('Path is outside allowed working directories');
+    await card.done();
+});

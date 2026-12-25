@@ -268,6 +268,34 @@ describe('backend replacement with live work', () => {
         await run.session.dispose();
     });
 
+    test('a login that no longer works leaves one note that names the account the turn ran under', async () => {
+        const run = replacementRig(claudeProvider, { accountLabel: (account) => (account === 'claude_work' ? 'Work' : 'Claude Code') });
+        run.session.setAccount('claude_work');
+        run.session.send('first');
+        await flush();
+        run.event({ type: 'turn.done', state: 'error', costUsd: 0, error: 'Failed to authenticate: OAuth token revoked.', signIn: true });
+
+        expect(run.session.thread.list().filter((item) => item.kind === 'note')).toEqual([
+            expect.objectContaining({
+                level: 'error',
+                signIn: { account: 'claude_work' },
+                text: 'The login of Work no longer works. Log in again, then send your message again.\n\nFailed to authenticate: OAuth token revoked.'
+            })
+        ]);
+        await run.session.dispose();
+    });
+
+    test('a CLI without a login of its own keeps the error of a refused turn as it is', async () => {
+        const run = replacementRig({ ...claudeProvider, home: undefined });
+        run.session.send('first');
+        await flush();
+        run.event({ type: 'turn.done', state: 'error', costUsd: 0, error: 'Not allowed.', signIn: true });
+        const [note] = run.session.thread.list().filter((item) => item.kind === 'note');
+        expect(note).toMatchObject({ text: 'Not allowed.' });
+        expect(note).not.toHaveProperty('signIn');
+        await run.session.dispose();
+    });
+
     for (const work of ['command', 'workflow'] as const) {
         test(`replacement waits for a ${work} and its native report`, async () => {
             const run = replacementRig();

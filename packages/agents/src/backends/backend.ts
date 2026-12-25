@@ -134,6 +134,12 @@ export interface BackendChange {
     runtimeMode: RuntimeMode;
 }
 
+export interface UnavailableMcpServer {
+    name: string;
+    // The server waits for a login; false for one that failed to start.
+    needsLogin: boolean;
+}
+
 /*
  * What a CLI told us, in one vocabulary. `ref` is the backend's own key for an item (a tool use id,
  * a message id plus block ordinal, a native item id); the projector turns it into a thread item id.
@@ -198,6 +204,8 @@ export type BackendEvent =
           toolName: string;
           input: unknown;
           description: string | null;
+          // Why the CLI asks, when it says so.
+          reason?: string;
           canAllowAlways: boolean;
           // A child request may arrive after the main turn ended, without starting another one.
           background?: boolean;
@@ -258,6 +266,8 @@ export type BackendEvent =
     // `replaces` is set when the CLI moved the session off that pick for good, so a chat still on it follows to `model`.
     | { type: 'model'; model: string; replaces?: string }
     | { type: 'note'; level: 'info' | 'warning' | 'error'; text: string }
+    // Every MCP server this process could not use so far, said again as the list grows.
+    | { type: 'mcp.unavailable'; servers: readonly UnavailableMcpServer[] }
     // The CLI may go quiet now without ending the turn (a retry it runs itself, a prompt sent); the next event of any kind is word from it.
     | { type: 'quiet.watch' }
     // The CLI answered a `stopTask` with an error, so the task still runs.
@@ -275,6 +285,8 @@ export type BackendEvent =
           limit?: ChatTurnLimit;
           // The next prompt needs fresh process credentials, once native work and requests have settled.
           replaceProcess?: boolean;
+          // The API no longer takes the CLI's login, which a person renews by logging in again.
+          signIn?: boolean;
       }
     // The CLI could not be reached or refused the request; the turn ends and the chat needs a new one.
     | { type: 'failed'; message: string; processAlive?: boolean }

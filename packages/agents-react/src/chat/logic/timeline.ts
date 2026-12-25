@@ -459,7 +459,9 @@ function rowsForItems(items: ChatThreadItem[], options: TimelineOptions, childre
                         text: item.text,
                         ...(item.from === undefined ? {} : { from: item.from }),
                         ...(item.said === undefined ? {} : { said: item.said }),
-                        ...(item.stops === undefined ? {} : { stops: item.stops })
+                        ...(item.stops === undefined ? {} : { stops: item.stops }),
+                        ...(item.signIn === undefined ? {} : { signIn: item.signIn }),
+                        ...((item.mcpServers ?? []).length === 0 ? {} : { stays: true })
                     });
                 }
 
@@ -730,12 +732,16 @@ function deriveSettledTurn(
     const last = kept.at(-1);
     const split = first === undefined ? work.length : work.indexOf(first);
     const trailing = last === undefined ? new Set<TimelineRow>() : trailingRows(work.slice(work.indexOf(last) + 1));
+    // A turn that failed before it said anything has only its error to show, so that one is not folded away.
+    const failure = turn.state === 'error' && last === undefined ? work.findLast((row) => row.kind === 'note' && row.level === 'error') : undefined;
 
     // Images and subagents remain a turn's visible result, and a workflow may still be running after its turn ends.
     // A compaction is never folded away, so a turn that only compacted shows its divider and no fold.
     const visible = (row: TimelineRow): boolean =>
         kept.includes(row) ||
         trailing.has(row) ||
+        row === failure ||
+        (row.kind === 'note' && row.stays === true) ||
         isImageRow(row) ||
         row.kind === 'compaction' ||
         row.kind === 'subagent' ||

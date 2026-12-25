@@ -1,3 +1,4 @@
+import { stripVTControlCharacters } from 'node:util';
 import {
     scheduledWakeupId,
     type ChatGoal,
@@ -244,6 +245,14 @@ const GOAL_PAUSED_NOTE = 'Claude Code stopped working toward the goal after too 
 // or hooks of the organization that came late or not at all, and settings the CLI could not apply.
 const WARNING_TAGS = new Set(['hook_no_verdict', 'managed_mcp_arrived', 'managed_hooks_not_loaded', 'settings_not_in_effect']);
 
+// A refused key is reported as a failed login too, and logging in again does not replace it.
+const API_KEY_ERROR = /\bapi[- ]key\b/i;
+
+/* A CLI from before `source` only tells a connector by the prefix it puts before the name. */
+function isClaudeAiConnector(name: string, source: unknown): boolean {
+    return source === undefined ? name.startsWith('claude.ai ') : source === 'claudeai';
+}
+
 export function claudeGoalFromCommand(text: string, current: ChatGoal | null): ChatGoal | null | undefined {
     const said = text.trim();
 
@@ -352,6 +361,8 @@ export class ClaudeProtocol {
     private readonly subagentModels = new Map<string, string>();
     // Only main-chain errors classify the turn; each plan window can refuse it independently.
     private apiError: string | null = null;
+    // What the CLI said about a refused login, which its result does not always repeat.
+    private loginError: string | null = null;
     private readonly refusedWindows = new Map<string, number | null>();
     // Sparse refusals can omit a reset; cached metadata alone must never classify a later 429.
     private readonly refusedResets = new Map<string, number>();
@@ -391,6 +402,8 @@ export class ClaudeProtocol {
     // The model the person picked, and the one the main chain last answered with.
     private pickedModel: string | null = null;
     private answeredModel: string | null = null;
+    // The MCP servers this process could not use, and whether each waits for a login.
+    private readonly unavailableServers = new Map<string, boolean>();
     // The version of Claude Code this process runs, from its last `init`; null before the first.
     private version: string | null = null;
 
@@ -439,6 +452,7 @@ export class ClaudeProtocol {
         this.steerIds.clear();
         this.promptId = promptId;
         this.apiError = null;
+        this.loginError = null;
         this.refusedWindows.clear();
         this.expireRefusedResets();
         this.lastUuid = null;
@@ -638,6 +652,7 @@ export class ClaudeProtocol {
                 ...(permissionMode === null ? {} : { permissionMode }),
                 ...(effectiveRuntimeMode === undefined ? {} : { effectiveRuntimeMode })
             });
+            this.noteMcpServers(frame.mcp_servers, events);
         } else if (frame.subtype === 'status' && typeof frame.permissionMode === 'string') {
             const effectiveRuntimeMode = claudeRuntimeMode(frame.permissionMode);
             events.push({ type: 'permissions', permissionMode: frame.permissionMode, ...(effectiveRuntimeMode === undefined ? {} : { effectiveRuntimeMode }) });
@@ -734,6 +749,34 @@ export class ClaudeProtocol {
             const preTokens = num(meta.pre_tokens);
             const postTokens = num(meta.post_tokens);
             events.push({ type: 'compaction', preTokens: preTokens > 0 ? preTokens : null, ...(postTokens > 0 ? { postTokens } : {}) });
+        }
+    }
+
+    /* The CLI lists its servers at the start of every turn, so a later list may hold one that failed or connected since. */
+    private noteMcpServers(servers: unknown, events: BackendEvent[]): void {
+        let changed = false;
+
+        for (const server of Array.isArray(servers) ? servers.filter(isRecord) : []) {
+            const name = str(server.name);
+            const needsLogin = server.status === 'needs-auth';
+
+            if (name !== null && server.status === 'connected') {
+                changed = this.unavailableServers.delete(name) || changed;
+
+                continue;
+            }
+
+            // Claude Code lists every connector of claude.ai, also those the person never logged in to.
+            if (name === null || (!needsLogin && server.status !== 'failed') || (needsLogin && isClaudeAiConnector(name, server.source))) {
+                continue;
+            }
+
+            changed ||= this.unavailableServers.get(name) !== needsLogin;
+            this.unavailableServers.set(name, needsLogin);
+        }
+
+        if (changed) {
+            events.push({ type: 'mcp.unavailable', servers: [...this.unavailableServers].map(([name, needsLogin]) => ({ name, needsLogin })) });
         }
     }
 
@@ -1153,6 +1196,9 @@ export class ClaudeProtocol {
             this.apiError = frame.error;
         }
 
+        const error = str(frame.error);
+        // The end of the turn says this text with what to do about it, so it is neither a reply nor a note here.
+        const loginRefused = !parentRef && error === 'authentication_failed';
         const model = str(message.model);
 
         if (!parentRef) {
@@ -1166,8 +1212,19 @@ export class ClaudeProtocol {
             events.push({ type: 'task.model', ref: parentRef, model });
         }
 
+        // The text would have opened a turn the CLI began itself, and without a turn the failure reaches no task.
+        if (loginRefused) {
+            events.push({ type: 'turn.started' });
+        }
+
         for (const block of content) {
             if (!isRecord(block)) {
+                continue;
+            }
+
+            if (loginRefused && block.type === 'text') {
+                this.loginError = str(block.text) ?? this.loginError;
+
                 continue;
             }
 
@@ -1234,9 +1291,7 @@ export class ClaudeProtocol {
             this.noteCache(str(message.id), message.usage, events);
         }
 
-        const error = str(frame.error);
-
-        if (error) {
+        if (error && !loginRefused) {
             events.push({ type: 'note', level: 'error', text: `The request failed: ${error.replaceAll('_', ' ')}` });
         }
     }
@@ -1589,12 +1644,14 @@ export class ClaudeProtocol {
         this.lastUuid = null;
         const limit = failed ? this.limit([str(frame.result), ...errors].join('\n')) : null;
         const replaceProcess = failed && this.apiError === 'authentication_failed';
+        const error = (replaceProcess ? this.loginError : null) ?? errors[0] ?? str(frame.result) ?? `The turn ended with ${str(frame.subtype) ?? 'an error'}`;
 
         if (limit?.kind !== 'usage') {
             this.refusedResets.clear();
         }
 
         this.apiError = null;
+        this.loginError = null;
         this.refusedWindows.clear();
 
         // A Stop drops the wakeup in the CLI too; a turn that failed on a live process leaves it waiting.
@@ -1610,10 +1667,11 @@ export class ClaudeProtocol {
             ...(promptId === null ? {} : { promptId }),
             state: failed ? 'error' : 'done',
             costUsd: num(frame.total_cost_usd),
-            ...(failed ? { error: errors[0] ?? str(frame.result) ?? `The turn ended with ${str(frame.subtype) ?? 'an error'}` } : {}),
+            ...(failed ? { error } : {}),
             ...(lastUuid === null ? {} : { native: { lastUuid } }),
             ...(limit === null ? {} : { limit }),
-            ...(replaceProcess ? { replaceProcess: true } : {})
+            ...(replaceProcess ? { replaceProcess: true } : {}),
+            ...(replaceProcess && !API_KEY_ERROR.test(error) ? { signIn: true } : {})
         });
     }
 
@@ -1719,7 +1777,8 @@ export class ClaudeProtocol {
             return;
         }
 
-        const suggestions = Array.isArray(request.permission_suggestions) ? request.permission_suggestions : [];
+        const suggestions = Array.isArray(request.permission_suggestions) && request.suppress_always_allow_rule !== true ? request.permission_suggestions : [];
+        const reason = stripVTControlCharacters(str(request.decision_reason) ?? '').trim();
         this.pending.set(requestId, { type: 'approval', toolUseId, input: request.input ?? {}, suggestions });
 
         events.push({
@@ -1730,6 +1789,7 @@ export class ClaudeProtocol {
             toolName,
             input: request.input ?? {},
             description: str(request.description),
+            ...(reason === '' ? {} : { reason }),
             canAllowAlways: suggestions.length > 0,
             ...(suggestions.length > 0 ? { allowAlways: { label: 'Allow with these rules', description: JSON.stringify(suggestions, null, 2) } } : {})
         });

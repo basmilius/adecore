@@ -117,6 +117,10 @@ Ending a CLI closes its input, then sends SIGTERM and SIGKILL to its process gro
 
 A turn running when the host went down loads as aborted, with a note from `notResumedNote`. If `onInterruptedRun` returns `true`, the host owes a resume instead and calls `recoverInterrupted()` and `resumeRun(chatId, turnId, attempt)` when ready. `endedAt`, `unownedReason` and `resumeWords` mark deliberate stops and word the resume.
 
+A Claude Code turn that failed because the login no longer works leaves one error note that names the account and carries `signIn`. The next message starts a new process, which reads the renewed login. A refused API key keeps the CLI's own error, since logging in does not replace it.
+
+The MCP servers that Claude Code could not start, or that need a login of their own, share one warning per start of the process. It gains names when more servers fail and drops those that connected, and a later start names only servers the chat has not named yet. A claude.ai connector that needs a login is left out, since Claude Code lists every connector, also the ones nobody logged in to.
+
 A message the CLI had not taken yet goes out again as it was, with its attachments, instead of the prompt of `resumeWords`. The turn says so with `deliveryPending` until the CLI takes the prompt. A message whose history Codex refused waits the same way until a new thread takes it. A CLI that had just taken it without confirming it hears the message twice.
 
 Messages that waited behind a turn nobody resumes stay in the queue, which loads as paused. A message that only waited for background work to end (`queueHeld`) goes out once the chat has loaded, since that work ended with the host.

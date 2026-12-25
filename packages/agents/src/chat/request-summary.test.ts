@@ -97,6 +97,12 @@ describe('approvalSummary', () => {
         expect(approvalSummary(approval('mcp__thing__do', { target: 'the thing' })).subject).toBe('the thing');
     });
 
+    test('why the CLI asks comes along', () => {
+        expect(approvalSummary(approval('Read', { file_path: '/etc/hosts' }, { reason: 'Outside the folder' }))).toMatchObject({
+            reason: 'Outside the folder'
+        });
+    });
+
     test('a large input is cut to its bounds and says so', () => {
         const content = Array.from({ length: 500 }, (_, i) => `line ${i} ${'x'.repeat(40)}`).join('\n');
         const write = approvalSummary(approval('Write', { file_path: `/${'deep/'.repeat(80)}file.ts`, content }));

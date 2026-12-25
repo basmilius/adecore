@@ -124,6 +124,7 @@ export function approvalSummary(item: ChatApprovalItem): ChatRequestApproval {
                   ? clip(firstLine(command), CHAT_REQUEST_LIMITS.subject)
                   : subjectOf(input),
         description: item.description === null ? null : clip(item.description, CHAT_REQUEST_LIMITS.description),
+        ...(item.reason === undefined ? {} : { reason: clip(item.reason, CHAT_REQUEST_LIMITS.description) }),
         ...(change === null ? {} : { path: clipPath(change.path, CHAT_REQUEST_LIMITS.subject) }),
         ...(change !== null && change.files > 1 ? { files: change.files } : {}),
         ...(diff === null || diff.text === '' ? {} : { diff: diff.text }),

@@ -209,7 +209,8 @@ export default {
             hide: 'Hide',
             show: 'Show',
             openFork: 'Open fork',
-            openWaiting: 'Open to answer'
+            openWaiting: 'Open to answer',
+            logIn: 'Log in'
         },
         compaction: {
             plain: 'Context compacted',

@@ -22,6 +22,7 @@ export default {
         viewDiff: 'Show full diff',
         collapseDiff: 'Collapse diff',
         details: 'Details',
+        why: 'Why it asks: {{reason}}',
         reasonLabel: 'Reason for denying',
         reasonPlaceholder: 'Optional'
     },
