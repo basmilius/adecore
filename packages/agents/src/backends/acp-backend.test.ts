@@ -654,8 +654,10 @@ test.each([
 
 test.each([
     { code: -32603, message: 'Session session-1 not found' },
-    { code: -32603, message: 'Internal error', data: 'Session does not exist' }
-])('an agent that says in words alone that the session is gone starts a new one (%j)', async (refused) => {
+    { code: -32603, message: 'Internal error', data: 'Session does not exist' },
+    // Recorded from Grok 1.0.106.
+    { code: -32603, message: 'Path not found.', data: { detail: 'No such file or directory (os error 2)', code: 'FS_NOT_FOUND' } }
+])('an agent that says in its own way that the session is gone starts a new one (%j)', async (refused) => {
     const fake = run({}, { resume: 'session-1' }, SPEC, refusing({ 'session/resume': refused }));
     await fake.backend.start();
     expect(fake.methods()).toEqual(['initialize', 'session/resume', 'session/new']);

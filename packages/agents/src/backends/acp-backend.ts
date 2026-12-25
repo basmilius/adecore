@@ -3,6 +3,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { attachmentImageMime, type AgentKind, type ChatAttachment, type ModelSelection, type RuntimeMode } from '@adecore/agent-contracts';
 import { isWithin } from '@adecore/utils/path';
+import { isRecord } from '@adecore/utils/record';
 import { systemClock } from '../clock.ts';
 import { errorText } from '../error-text.ts';
 import { MODE_ORDER } from '../modes.ts';
@@ -192,18 +193,23 @@ const METHOD_NOT_FOUND = -32601;
 // ACP's code for something the agent does not have, which it answers for a session it no longer knows.
 const RESOURCE_NOT_FOUND = -32002;
 
+// What Grok 1.0.106 puts in the `data` of its "Path not found." for a session it no longer has, whose file it then misses.
+const GROK_FILE_NOT_FOUND = 'FS_NOT_FOUND';
+
 /*
- * Whether an agent answered a resume or a load with a session it does not have: by the code, or by the words of
- * an agent that sends another one, which Grok puts in `data`.
+ * Whether an agent answered a resume or a load with a session it does not have: by the code, by Grok's own code in
+ * `data`, or by the words of an agent that sends neither.
  */
 function isSessionGone(error: unknown): error is JsonRpcError {
     if (!(error instanceof JsonRpcError)) {
         return false;
     }
 
-    const said = `${error.message} ${JSON.stringify(error.data)}`;
+    if (error.code === RESOURCE_NOT_FOUND || (isRecord(error.data) && error.data.code === GROK_FILE_NOT_FOUND)) {
+        return true;
+    }
 
-    return error.code === RESOURCE_NOT_FOUND || /\b(session (\S+ )?(not found|does not exist)|(unknown|no such) session)\b/i.test(said);
+    return /\b(session (\S+ )?(not found|does not exist)|(unknown|no such) session)\b/i.test(`${error.message} ${JSON.stringify(error.data)}`);
 }
 
 /* A path with its symlinks followed. One that does not exist yet follows those of the nearest folder that does. */
