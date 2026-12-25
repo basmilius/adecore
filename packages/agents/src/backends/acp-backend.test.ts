@@ -588,13 +588,81 @@ test('a session the agent no longer has, or cannot continue, starts a new one wi
     const gone = run({}, { resume: 'no-such-session' });
     await gone.backend.start();
     expect(gone.methods()).toEqual(['initialize', 'session/load', 'session/new']);
-    expect(gone.events[0]).toMatchObject({ type: 'note', level: 'warning' });
+    expect(gone.events[0]).toEqual({
+        type: 'session.lost',
+        text: 'Fake could not continue its session (session/load failed: Session not found). Started a new one.'
+    });
     await gone.backend.dispose();
     const unable = run({ loadSession: false }, { resume: 'any' });
     await unable.backend.start();
     expect(unable.methods()).toEqual(['initialize', 'session/new']);
-    expect(unable.events[0]).toMatchObject({ type: 'note', text: 'Fake cannot continue a session it ran before. Started a new one.' });
+    expect(unable.events[0]).toEqual({ type: 'session.lost', text: 'Fake cannot continue a session it ran before. Started a new one.' });
     await unable.backend.dispose();
+});
+
+/* The fake agent, except that it refuses these session requests with these errors. */
+function refusing(refusals: Record<string, { code: number; message: string; data?: unknown }>): FakeCli {
+    return (io) => {
+        const program = fakeAcpWith({ resumeSession: true })(io);
+
+        return {
+            onLine: (line) => {
+                const frame = JSON.parse(line) as { id?: unknown; method?: string };
+                const error = refusals[frame.method ?? ''];
+
+                if (error === undefined) {
+                    program.onLine(line);
+                } else {
+                    io.out({ jsonrpc: '2.0', id: frame.id, error });
+                }
+            }
+        };
+    };
+}
+
+test('a session the agent could not read is loaded instead, and only a load that finds none starts a new one', async () => {
+    // What agy 1.5.15 answers for a session it does not have (`antigravity-1.5.15-load.json`).
+    const unread = { code: -32603, message: 'Failed to read session id-2; retry, or load it with session/load' };
+    const first = run();
+    await first.backend.start();
+    const sessionId = sessionOf(first.events);
+    await first.backend.dispose();
+
+    const kept = run({}, { resume: sessionId, generation: 2 }, SPEC, refusing({ 'session/resume': unread }));
+    await kept.backend.start();
+    expect(kept.methods()).toEqual(['initialize', 'session/resume', 'session/load']);
+    expect(sessionOf(kept.events)).toBe(sessionId);
+    await kept.backend.dispose();
+
+    const gone = run({}, { resume: 'id-2' }, SPEC, refusing({ 'session/resume': unread }));
+    await gone.backend.start();
+    expect(gone.methods()).toEqual(['initialize', 'session/resume', 'session/load', 'session/new']);
+    expect(gone.events[0]?.type).toBe('session.lost');
+    await gone.backend.dispose();
+});
+
+test.each([
+    [-32603, 'Too many requests, try again later'],
+    [-32603, 'MCP server not found'],
+    [-32601, 'Method not found']
+])('a load refused for another reason (%i %s) fails the start and starts no new session', async (code, message) => {
+    const refused = { code, message };
+    const fake = run({}, { resume: 'session-1' }, SPEC, refusing({ 'session/resume': refused, 'session/load': refused }));
+    expect(await fake.backend.start().catch((error: Error) => error)).toMatchObject({ message: `session/load failed: ${message}` });
+    expect(fake.methods()).toEqual(['initialize', 'session/resume', 'session/load']);
+    expect(fake.events.filter((event) => event.type !== 'exit')).toEqual([]);
+});
+
+test.each([
+    { code: -32603, message: 'Session session-1 not found' },
+    { code: -32603, message: 'Internal error', data: 'Session does not exist' },
+    // Recorded from Grok 1.0.106.
+    { code: -32603, message: 'Path not found.', data: { detail: 'No such file or directory (os error 2)', code: 'FS_NOT_FOUND' } }
+])('an agent that says in its own way that the session is gone starts a new one (%j)', async (refused) => {
+    const fake = run({}, { resume: 'session-1' }, SPEC, refusing({ 'session/resume': refused }));
+    await fake.backend.start();
+    expect(fake.methods()).toEqual(['initialize', 'session/resume', 'session/new']);
+    await fake.backend.dispose();
 });
 
 test('the runtime mode picks the agent mode, the selection the model, and the host hears what the session offers', async () => {

@@ -745,7 +745,7 @@ export function fakeCodexWith(options: FakeCodexOptions): FakeCli {
                     const resumed = method === 'thread/resume' ? String(params.threadId) : null;
 
                     if (resumed === 'gone') {
-                        out({ id, error: { code: -32600, message: 'no thread gone' } });
+                        out({ id, error: { code: -32600, message: 'no rollout found for thread id gone' } });
 
                         return;
                     }

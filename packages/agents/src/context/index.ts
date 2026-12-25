@@ -19,4 +19,5 @@ export {
 
 export { type ToolInputSchema, toolInputSchema } from './tool-schema.ts';
 
+export { boundedTranscript, type BoundedTranscript } from './bounded-transcript.ts';
 export { renderTranscript } from './transcript.ts';
