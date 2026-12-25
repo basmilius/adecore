@@ -20,7 +20,7 @@ The key is a letter, a digit, one of ``, . / ; ' ` \ [ ]``, `+`, `-`, `=`, a nam
 
 ## Matching
 
-`matchesShortcut(target, event, apple)` is strict. Every modifier the shortcut does not name must be up, so Ctrl+K on a Mac is not Cmd+K. A letter matches the key that types it, so `Mod+W` is the W of AZERTY as much as that of QWERTY. When the event holds no Latin letter, as with Option on a Mac or a Cyrillic or Greek layout, the place of the key decides (`event.code`). Digits and punctuation always go by that place, so Shift and Option do not change them, and a punctuation shortcut leaves a key that types a letter alone: the M of AZERTY is not `;`. `+`, `-` and `=` match on the character, as their keys differ per layout.
+`matchesShortcut(target, event, apple)` is strict. Every modifier the shortcut does not name must be up, so Ctrl+K on a Mac is not Cmd+K. A letter matches the key that types it, so `Mod+W` is the W of AZERTY as much as that of QWERTY. When the event holds no Latin letter, as with Option on a Mac or a Cyrillic or Greek layout, the place of the key decides (`event.code`). Digits and punctuation go by that place too, so Shift and Option do not change them, and a punctuation shortcut leaves a key that types a letter alone: the M of AZERTY is not `;`. The marks that Dvorak, Colemak and AZERTY have at another place match the key that types them, so `Mod+,` is the comma key there too. `+`, `-` and `=` match on the character, as their keys differ per layout.
 
 A character typed with AltGr, which Windows reports as Ctrl+Alt, matches nothing: AltGr+N on a Polish keyboard types `ń` and is not `Mod+Alt+N`. The event's own `getModifierState` tells, so pass the event itself rather than a copy of its fields.
 

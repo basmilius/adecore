@@ -117,6 +117,49 @@ describe('matchesShortcut', () => {
     });
 });
 
+describe('a mark on another layout', () => {
+    // [layout, what the key types, its place, Shift held, the key of the shortcut it is]
+    const LAYOUTS: Array<[string, string, string, boolean, string]> = [
+        ['Dvorak', ',', 'KeyW', false, ','],
+        ['Dvorak', '.', 'KeyE', false, '.'],
+        ['Dvorak', '>', 'KeyE', true, '.'],
+        ['Dvorak', "'", 'KeyQ', false, "'"],
+        ['Dvorak', ';', 'KeyZ', false, ';'],
+        ['Dvorak', '/', 'BracketLeft', false, '/'],
+        ['Dvorak', '[', 'Minus', false, '['],
+        ['Dvorak', 'w', 'Comma', false, 'W'],
+        ['Colemak', ';', 'KeyP', false, ';'],
+        ['AZERTY', ',', 'KeyM', false, ','],
+        ['AZERTY', '?', 'KeyM', true, ','],
+        ['AZERTY', ';', 'Comma', false, ';'],
+        ['AZERTY', '.', 'Comma', true, ';'],
+        ['AZERTY', 'm', 'Semicolon', false, 'M'],
+        ['QWERTY', ',', 'Comma', false, ','],
+        ['QWERTY', '>', 'Period', true, '.'],
+        ['QWERTZ', ',', 'Comma', false, ','],
+        ['QWERTZ', ';', 'Comma', true, ','],
+        ['QWERTZ', ':', 'Period', true, '.'],
+        ['Russian', '.', 'Slash', false, '/'],
+        ['Russian', 'б', 'Comma', false, ','],
+        ['Greek', ';', 'KeyQ', false, 'Q'],
+        ['Hebrew', '/', 'KeyQ', false, 'Q'],
+        ['Hebrew', "'", 'KeyW', false, 'W']
+    ];
+
+    test.each(LAYOUTS)('%s: %p on %s, Shift %p, is %s and records as it', (_layout, key, code, shiftKey, name) => {
+        const press = event({ ctrlKey: true, shiftKey, key, code });
+        const target = shortcut(shiftKey ? `Mod+Shift+${name}` : `Mod+${name}`);
+
+        expect(matchesShortcut(target, press, false)).toBe(true);
+        expect(shortcutFromEvent(press, false)).toEqual(target);
+    });
+
+    test('is no longer the letter of its place', () => {
+        expect(matchesShortcut(shortcut('Mod+W'), event({ metaKey: true, key: ',', code: 'KeyW' }), true)).toBe(false);
+        expect(matchesShortcut(shortcut('Mod+M'), event({ metaKey: true, key: ',', code: 'KeyM' }), true)).toBe(false);
+    });
+});
+
 describe('formatShortcut', () => {
     test('macOS prints the symbols in its own order, elsewhere the words joined with a plus', () => {
         expect(formatShortcut(shortcut('Mod+Alt+Shift+K'), true)).toBe('⌥⇧⌘K');
@@ -231,6 +274,13 @@ describe('shortcutFromEvent', () => {
         expect(shortcutFromEvent({ ...typed, ...altGr }, false)).toBeNull();
         expect(shortcutFromEvent({ ...typed, getModifierState: () => false }, false)).toEqual(shortcut('Mod+Alt+2'));
         expect(shortcutFromEvent({ ...event({ ctrlKey: true, altKey: true, key: 'y', code: 'KeyY' }), ...altGr }, false)).toEqual(shortcut('Mod+Alt+Y'));
+    });
+
+    test('keeps Ctrl+Alt+Space, whose space is the key itself', () => {
+        const press = { ...event({ ctrlKey: true, altKey: true, key: ' ', code: 'Space' }), getModifierState: (name: string) => name === 'AltGraph' };
+
+        expect(matchesShortcut(shortcut('Mod+Alt+Space'), press, false)).toBe(true);
+        expect(shortcutFromEvent(press, false)).toEqual(shortcut('Mod+Alt+Space'));
     });
 
     test('never reads AltGr on macOS, where an engine may answer it for Option', () => {

@@ -80,6 +80,45 @@ describe('chordMatches', () => {
     });
 });
 
+describe('a mark on another layout', () => {
+    // [layout, what the key types, its place, Shift held, the key of the shortcut it is]
+    const LAYOUTS: Array<[string, string, string, boolean, string]> = [
+        ['Dvorak', ',', 'KeyW', false, ','],
+        ['Dvorak', '.', 'KeyE', false, '.'],
+        ['Dvorak', '>', 'KeyE', true, '.'],
+        ['Dvorak', "'", 'KeyQ', false, "'"],
+        ['Dvorak', ';', 'KeyZ', false, ';'],
+        ['Dvorak', '/', 'BracketLeft', false, '/'],
+        ['Dvorak', '[', 'Minus', false, '['],
+        ['Dvorak', 'w', 'Comma', false, 'W'],
+        ['Colemak', ';', 'KeyP', false, ';'],
+        ['AZERTY', ',', 'KeyM', false, ','],
+        ['AZERTY', '?', 'KeyM', true, ','],
+        ['AZERTY', ';', 'Comma', false, ';'],
+        ['AZERTY', '.', 'Comma', true, ';'],
+        ['AZERTY', 'm', 'Semicolon', false, 'M'],
+        ['QWERTY', ',', 'Comma', false, ','],
+        ['QWERTY', '>', 'Period', true, '.'],
+        ['QWERTZ', ',', 'Comma', false, ','],
+        ['QWERTZ', ';', 'Comma', true, ','],
+        ['QWERTZ', ':', 'Period', true, '.'],
+        ['Russian', '.', 'Slash', false, '/'],
+        ['Russian', 'б', 'Comma', false, ','],
+        ['Greek', ';', 'KeyQ', false, 'Q'],
+        ['Hebrew', '/', 'KeyQ', false, 'Q'],
+        ['Hebrew', "'", 'KeyW', false, 'W']
+    ];
+
+    test.each(LAYOUTS)('%s: %p on %s, Shift %p, is %s', (_layout, typed, code, shiftKey, name) => {
+        expect(chordMatches(chord(name, { mod: true, shift: shiftKey }), key(typed, { ctrlKey: true, shiftKey, code }), false)).toBe(true);
+    });
+
+    test('is no longer the letter of its place, and stays the key itself with Ctrl and Alt', () => {
+        expect(chordMatches(parseChord('Mod+W'), key(',', { metaKey: true, code: 'KeyW' }), true)).toBe(false);
+        expect(chordMatches(parseChord('Mod+Alt+.'), key('.', { ctrlKey: true, altKey: true, code: 'KeyE' }), false)).toBe(true);
+    });
+});
+
 describe('keyAction', () => {
     test('maps the editing keys to model commands', () => {
         expect(keyAction(key('z', { metaKey: true }), true)).toEqual({ type: 'command', command: 'undo' });

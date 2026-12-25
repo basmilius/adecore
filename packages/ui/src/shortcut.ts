@@ -83,8 +83,47 @@ function latinLetter(event: KeyLike): string | null {
     return /^[A-Za-z]$/.test(event.key) ? event.key.toUpperCase() : null;
 }
 
-// Without a Latin letter to go by, `code` decides: with Shift held `key` says `!` for 1, and Option's dead keys change it on macOS.
+/*
+ * What a key types, plain and with Shift, where a Latin layout has a punctuation mark at another place than QWERTY.
+ * By place and character together, since other layouts type a mark at a place that counts as a letter or as another
+ * mark: Greek `;` on Q, Hebrew `/` on Q, Russian `.` on the slash key.
+ */
+const LAYOUT_MARKS: Readonly<Record<string, string>> = {
+    // Dvorak
+    KeyQ: '\'"',
+    KeyW: ',<',
+    KeyE: '.>',
+    KeyZ: ';:',
+    BracketLeft: '/?',
+    Minus: '[{',
+    Equal: ']}',
+    // Colemak
+    KeyP: ';:',
+    // AZERTY
+    KeyM: ',?',
+    Comma: ';.'
+};
+
+/* The mark of a key that types it at another place than QWERTY, also with Shift held, or null for any other key. */
+function layoutMark({ key, code, altKey, shiftKey }: KeyLike): string | null {
+    const typed = LAYOUT_MARKS[code];
+
+    // QWERTZ types `;` with Shift on its comma, and Hungarian with AltGr.
+    if (typed === undefined || key.length !== 1 || !typed.includes(key) || (code === 'Comma' && key === ';' && (shiftKey || altKey))) {
+        return null;
+    }
+
+    return typed[0]!;
+}
+
+// Without a Latin letter or a moved mark to go by, `code` decides: with Shift held `key` says `!` for 1, and Option's dead keys change it on macOS.
 function matchesKey(key: string, event: KeyLike): boolean {
+    const mark = layoutMark(event);
+
+    if (mark !== null) {
+        return mark === key;
+    }
+
     const letter = latinLetter(event);
 
     if (/^[A-Z]$/.test(key)) {
@@ -135,10 +174,10 @@ function keyOfEvent(event: KeyLike): string | null {
         return null;
     }
 
-    const letter = latinLetter(event);
+    const typed = latinLetter(event) ?? layoutMark(event);
 
-    if (letter !== null) {
-        return letter;
+    if (typed !== null) {
+        return typed;
     }
 
     if (/^Key[A-Z]$/.test(code)) {
@@ -163,7 +202,7 @@ function keyOfEvent(event: KeyLike): string | null {
 /*
  * Windows reports AltGr as Ctrl+Alt, so a character typed with it looks like a shortcut. Some engines answer
  * `AltGraph` for Option on macOS, so macOS is ruled out. A key that types its own letter or digit is plain
- * Ctrl+Alt+<key>, so only a different character (`@` on the 2 key) is AltGr text.
+ * Ctrl+Alt+<key>, so only a different character (`@` on the 2 key) is AltGr text. A space is the space bar's own.
  */
 export function isAltGrText(event: KeyLike, apple: boolean): boolean {
     return (
@@ -173,6 +212,7 @@ export function isAltGrText(event: KeyLike, apple: boolean): boolean {
         !event.metaKey &&
         event.getModifierState?.('AltGraph') === true &&
         event.key.length === 1 &&
+        event.key !== ' ' &&
         event.key.toUpperCase() !== keyOfEvent(event)
     );
 }
