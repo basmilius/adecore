@@ -4,7 +4,6 @@ import { Zap } from 'lucide-react';
 import { createContext, memo, useContext, useState, type ComponentProps, type MouseEvent, type ReactNode } from 'react';
 import type { Components, ExtraProps, Options } from 'react-markdown';
 import remarkBreaks from 'remark-breaks';
-import remarkGfm from 'remark-gfm';
 import { MarkGlyph } from '../../agents/AgentIcon';
 import { useChatHost, type ChatHost, type FileRef, type ShellCodeBlockContext } from '../../host/host';
 import type { ReferenceToken } from '../mentions';
@@ -13,6 +12,7 @@ import { CodeStreamingContext } from './code-streaming';
 import { CodeBlock } from './CodeBlock';
 import { DisplayImage } from './DisplayImage';
 import { useFileLinkCwd, useFileLinkScopeId, useFileLinkTarget, useOpenFileLink } from './file-links';
+import { fileUrlTransform, isFileHref, webUrlTransform } from './link-url';
 import { createMarkdownBlockSplitter } from './markdown-blocks';
 import { messageVariant, parseMarkdown } from './markdown-cache';
 import { MermaidDiagram } from './MermaidBlock';
@@ -21,6 +21,7 @@ import { ReferenceLookupContext } from './reference-lookup';
 import { ReferenceChip, TokenChip } from './ReferenceChip';
 import { CHIP_TAG, rehypeChips, rehypeNamedReferences, remarkImageChips, type ChipOptions, type NamedReferenceOptions } from './rehype-chips';
 import { rehypeFadeWords } from './rehype-fade';
+import { remarkChatGfm } from './remark-chat-gfm';
 import { remarkHtmlAsText, remarkLineBreakTags } from './remark-html-as-text';
 
 type ShellCodeBlockReply = Pick<ShellCodeBlockContext, 'scopeId' | 'chatId' | 'itemId'> & { streaming: boolean };
@@ -162,11 +163,12 @@ function InlineCode({ text }: { text: string }) {
 }
 
 /*
- * The path a link target spells, without the one scheme that still means a file on the host's machine.
- * A href nobody encoded is left as it is, since decoding throws on a stray percent.
+ * The path a link target spells, without the one scheme that still means a file on the host's machine,
+ * or the slash that scheme puts before a drive letter. A href nobody encoded is left as it is, since
+ * decoding throws on a stray percent.
  */
 function hrefPath(href: string): string {
-    const bare = href.replace(/^file:\/\//, '');
+    const bare = href.replace(/^file:\/\/(?:localhost(?=\/))?/i, '').replace(/^\/(?=[a-z]:(?:\/|\\|%5c))/i, '');
 
     try {
         return decodeURI(bare);
@@ -187,7 +189,8 @@ function MarkdownLink({ href, children }: { href?: string; children?: ReactNode 
         );
     }
 
-    return <ExternalLink href={href}>{children}</ExternalLink>;
+    // A file nothing here can open is no address a browser should follow.
+    return <ExternalLink href={href !== undefined && isFileHref(href) ? '' : href}>{children}</ExternalLink>;
 }
 
 function ExternalLink({ href, children }: { href?: string; children?: ReactNode }) {
@@ -445,10 +448,10 @@ function ChipSpan({ children, node: _node, 'data-chip': chip, 'data-value': valu
 }
 
 // Module constants, so a render never hands react-markdown a fresh array and makes it parse again.
-const PLUGINS = [remarkGfm, remarkLineBreakTags];
-const REPLY_PLUGINS = [remarkGfm, remarkLineBreakTags, remarkShellCodeBlocks];
-const PLUGINS_WITH_BREAKS = [remarkGfm, remarkLineBreakTags, remarkBreaks];
-const MESSAGE_PLUGINS = [remarkGfm, remarkHtmlAsText, remarkBreaks];
+const PLUGINS = [remarkChatGfm, remarkLineBreakTags];
+const REPLY_PLUGINS = [remarkChatGfm, remarkLineBreakTags, remarkShellCodeBlocks];
+const PLUGINS_WITH_BREAKS = [remarkChatGfm, remarkLineBreakTags, remarkBreaks];
+const MESSAGE_PLUGINS = [remarkChatGfm, remarkHtmlAsText, remarkBreaks];
 const FADE_PLUGINS = [rehypeFadeWords];
 const NO_PLUGINS: typeof FADE_PLUGINS = [];
 
@@ -491,7 +494,13 @@ const ReplyBlock = memo(function ReplyBlock({ text, fade, open }: { text: string
         // A context rather than a second set of components. A component that changed would mount the
         // code block again the moment its fence closes, and it would lose the lines it already has.
         <CodeStreamingContext.Provider value={open}>
-            {parseMarkdown(variant, { remarkPlugins: REPLY_PLUGINS, rehypePlugins, components: replyComponents, children: text })}
+            {parseMarkdown(variant, {
+                remarkPlugins: REPLY_PLUGINS,
+                rehypePlugins,
+                components: replyComponents,
+                urlTransform: fileUrlTransform,
+                children: text
+            })}
         </CodeStreamingContext.Provider>
     );
 });
@@ -604,14 +613,20 @@ export const MessageMarkdown = memo(function MessageMarkdown({
     const named = pictures !== undefined || files !== undefined;
 
     const remarkPlugins: Options['remarkPlugins'] = named
-        ? [remarkGfm, remarkHtmlAsText, [remarkImageChips, { imageCount: pictures?.length ?? 0, fileCount: files?.length ?? 0 }], remarkBreaks]
+        ? [remarkChatGfm, remarkHtmlAsText, [remarkImageChips, { imageCount: pictures?.length ?? 0, fileCount: files?.length ?? 0 }], remarkBreaks]
         : MESSAGE_PLUGINS;
     const variant = messageVariant(
         chips,
         pictures?.map((picture) => picture.id),
         files?.map((file) => file.id)
     );
-    const message = parseMarkdown(variant, { remarkPlugins, rehypePlugins, components: replyComponents, children: text });
+    const message = parseMarkdown(variant, {
+        remarkPlugins,
+        rehypePlugins,
+        components: replyComponents,
+        urlTransform: fileUrlTransform,
+        children: text
+    });
 
     return (
         <div className="chat-markdown prose prose-sm max-w-none text-sm">
@@ -649,7 +664,13 @@ export const Markdown = memo(function Markdown({
 
     return (
         <div className="chat-markdown prose prose-sm max-w-none text-sm" data-muted={muted || undefined}>
-            {parseMarkdown(variant, { remarkPlugins: breaks ? PLUGINS_WITH_BREAKS : PLUGINS, rehypePlugins, components: renderComponents, children: text })}
+            {parseMarkdown(variant, {
+                remarkPlugins: breaks ? PLUGINS_WITH_BREAKS : PLUGINS,
+                rehypePlugins,
+                components: renderComponents,
+                urlTransform: fileLinks ? fileUrlTransform : webUrlTransform,
+                children: text
+            })}
         </div>
     );
 });
