@@ -29,7 +29,7 @@ import type {
 import { ENDED_NOTE_PREFIX, HOST_TASK_ORIGIN, notResumedNote, scheduledWakeupAt } from '@adecore/agent-contracts';
 import { resolveUiChoice, UI_FENCE_LANGUAGE, UiFailure } from '@adecore/intelligent-ui';
 import { asError } from '@adecore/utils/errors';
-import { AgentTimeoutError, type BackendEvent, type BackendLaunch, type ChatBackend, type TurnInput } from '../backends/backend.ts';
+import { AgentTimeoutError, ResumeFailedError, type BackendEvent, type BackendLaunch, type ChatBackend, type TurnInput } from '../backends/backend.ts';
 import type { LimitsUpdate } from '../backends/limits.ts';
 import { ChatError } from '../chat-error.ts';
 import type { SpawnChatProcess } from '../chat-process.ts';
@@ -322,6 +322,10 @@ export class ChatSession {
     private launchedProjectConfig = true;
     // The session the running CLI was told to resume; null once it started fresh or that session was found gone.
     private launchedResume: string | null = null;
+    // The last session a CLI did not take up, and the turn it was for; the next message that meets the same goes on in a new session.
+    private refusedResume: { sessionId: string | null; turnId: string | null } | null = null;
+    // What the thread says once a process started in place of a session refused twice names its own; null for any other start.
+    private replacing: string | null = null;
     // Set once the CLI's conversation is lost, until the new session launches.
     private conversationLost = false;
     // A send whose Codex thread refused its history, held in its open turn until the old session's background work ends.
@@ -3133,7 +3137,8 @@ export class ChatSession {
         return this.requiresReplacement() ? this.ensureBackend() : (this.starting ?? backend);
     }
 
-    private ensureBackend(): Promise<ChatBackend> {
+    /* The process the next turn runs on. `replacing` starts one in a new session, and is what the thread says about the old one. */
+    private ensureBackend(replacing: string | null = null): Promise<ChatBackend> {
         if (this.reconfiguring !== null && this.reconfiguring.backend === this.backend) {
             return this.reconfiguring.done;
         }
@@ -3206,7 +3211,8 @@ export class ChatSession {
         const folders = this.options.folders?.() ?? [];
         this.launchedFolders = folders;
         this.launchedProjectConfig = projectConfig;
-        this.launchedResume = info.agentSessionId;
+        this.replacing = replacing;
+        this.launchedResume = replacing === null ? info.agentSessionId : null;
         this.conversationLost = false;
         this.streamedReply = null;
         this.transcriptMark = null;
@@ -3218,7 +3224,7 @@ export class ChatSession {
             selection: info.selection,
             modelName: this.options.provider.catalog.nameOf(info.selection.model),
             runtimeMode: info.runtimeMode,
-            resume: info.agentSessionId,
+            resume: this.launchedResume,
             generation,
             now: () => this.options.limitResume?.now() ?? this.clock.now(),
             clock: this.clock,
@@ -3270,18 +3276,44 @@ export class ChatSession {
         }
 
         this.starting = started
-            .then(() => backend)
+            .then(() => {
+                this.refusedResume = null;
+
+                return backend;
+            })
             .catch((error: unknown) => {
+                const reason = error instanceof ResumeFailedError ? error.cause : error;
+
                 // A CLI that will not start leaves nothing to talk to; the next send tries again.
                 if (this.backend === backend) {
                     this.backend = null;
                     this.starting = null;
+
+                    if (error instanceof ResumeFailedError && !this.frozen && this.refusedBefore()) {
+                        return this.ensureBackend(
+                            `${this.options.provider.name} could not resume its session again (${errorText(reason)}). Started a new one.`
+                        );
+                    }
                 }
 
-                throw error;
+                throw reason;
             });
 
         return this.starting;
+    }
+
+    /* Whether an earlier turn met a refusal of this session too. A second try in the same turn does not count. */
+    private refusedBefore(): boolean {
+        const { agentSessionId: sessionId, activeTurnId: turnId } = this.thread.info;
+        const earlier = this.refusedResume;
+
+        if (earlier !== null && earlier.sessionId === sessionId && earlier.turnId !== turnId) {
+            return true;
+        }
+
+        this.refusedResume = { sessionId, turnId };
+
+        return false;
     }
 
     /* Ends a process a new one may follow; settles once it exited or was sent the SIGKILL. */
@@ -3414,6 +3446,46 @@ export class ChatSession {
         return { type: 'exit', exitCode: event.exitCode };
     }
 
+    /*
+     * A new session that stands in for one the CLI lost or keeps refusing hears the thread as text: in front of
+     * the prompt that waits for this start, or of the next one when none waits or a slash command must stay first.
+     */
+    private handOverToNewSession(text: string): void {
+        const turnId = this.thread.info.activeTurnId;
+        const waiting = turnId !== null && this.submission?.turnId === turnId ? this.submission : null;
+        const turn = turnId === null ? undefined : this.thread.get(turnId);
+        // A resumed turn makes its prompt only once the CLI started, and says itself that it sends the message again.
+        const again = waiting !== null || (turn?.kind === 'turn' && turn.deliveryPending === true);
+        const handoff = lostConversationHandoff(this.thread.list(), again ? turnId : null);
+        const goesNow = handoff !== null && waiting !== null && !waiting.input.text.startsWith('/');
+        const now = this.clock.now();
+        this.options.promptNotes?.reset();
+
+        this.emit([
+            // A start that still fails after this must not look for the lost session again, and hand the thread over twice.
+            this.thread.patchInfo({ agentSessionId: null }),
+            this.thread.upsert({
+                id: newId('note'),
+                kind: 'note',
+                createdAt: now,
+                turnId,
+                level: 'warning',
+                text: handoff === null ? text : `${text} It reads this conversation as text first.`
+            }),
+            ...(goesNow ? [this.thread.upsert(saidNote(waiting.turnId, now, handoff))] : [])
+        ]);
+
+        if (goesNow) {
+            waiting.input = { ...waiting.input, preamble: [handoff, waiting.input.preamble].filter((part) => part !== null).join('\n\n') };
+            waiting.carriesHistory = true;
+        } else if (handoff !== null) {
+            this.pendingPreambles = [...this.pendingPreambles, handoff];
+        }
+
+        this.pendingHistory ||= handoff !== null;
+        this.options.persist();
+    }
+
     /* Sends a held Codex send once the old session runs nothing in the background; until then a note says why it waits. */
     private sendLostWhenFree(): void {
         const lost = this.lostSend;
@@ -3484,6 +3556,19 @@ export class ChatSession {
             this.options.onLimits?.(this.launchedAccount === undefined ? event.update : { ...event.update, account: this.launchedAccount });
 
             return;
+        }
+
+        if (event.type === 'session.lost') {
+            this.handOverToNewSession(event.text);
+
+            return;
+        }
+
+        // Only now is there a session to go on in; a start that failed before this leaves the old one to try again.
+        if (event.type === 'session' && this.replacing !== null) {
+            const text = this.replacing;
+            this.replacing = null;
+            this.handOverToNewSession(text);
         }
 
         if (event.type === 'title') {
