@@ -105,6 +105,8 @@ A Claude chat drives Claude Code through `@anthropic-ai/claude-agent-sdk`, a dep
 
 A new chat starts its first turn without waiting for the person's claude.ai connectors. Their tools are there from the turn's second request, once they connected. The first turn of a resumed session does wait for them, because the CLI would otherwise tell the agent that tools it used before are gone. Set `MCP_CONNECTION_NONBLOCKING` in the launch's `env` to choose for both: `false` waits, `true` does not.
 
+Attached pictures (PNG, JPEG, GIF, WebP) go along as `image` blocks in front of the text, up to 32 MB per message, and the CLI scales a large one down itself. The text still names every attachment by path, and other files, HEIC and SVG included, go by path alone.
+
 On Stop, a message sent into the running turn that the CLI has not taken in yet goes back to the queue. With an SDK that lacks the call for this, such a message runs after the Stop.
 
 ### On an API key

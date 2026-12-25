@@ -1696,8 +1696,9 @@ export function fakeClaude(io: FakeIo): FakeProgram {
                     });
                 }
 
-                const message = frame.message as { content: Array<{ text: string }> };
-                handleUser(message.content[0]?.text ?? '');
+                const message = frame.message as { content: Array<{ text?: string }> };
+                // Attached pictures stand in front of the text.
+                handleUser(message.content.find((block) => block.text !== undefined)?.text ?? '');
             } else if (frame.type === 'control_response') {
                 handleControlResponse(frame.response as Record<string, unknown>);
             } else if (frame.type === 'control_request') {
