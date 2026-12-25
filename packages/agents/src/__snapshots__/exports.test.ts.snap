@@ -23,6 +23,7 @@ exports[`the public API . exports these names 1`] = `
 
 exports[`the public API ./chat exports these names 1`] = `
 [
+  "AgentTimeoutError",
   "AttachmentStore",
   "BookmarkStore",
   "COMPACT_ABOVE_BYTES",
@@ -57,10 +58,13 @@ exports[`the public API ./chat exports these names 1`] = `
   "type ApiHostTools",
   "type ApiToolDefinition",
   "type ApprovalDecision",
+  "type BackendCalls",
   "type BackendChange",
   "type BackendEvent",
   "type BackendHost",
   "type BackendLaunch",
+  "type BackendRunner",
+  "type CarriedBackend",
   "type ChatBackend",
   "type ChatCompletionsUsage",
   "type ChatCoreOptions",

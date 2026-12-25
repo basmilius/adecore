@@ -88,7 +88,7 @@ export interface BackendLaunch {
     // Whether another agent delegated this chat its work, for a CLI that marks such a session as a subagent's.
     subagent?: boolean;
     // Whether a task the chat gave still owes it a wake, asked at the end of a turn, so a CLI whose goal would send the agent on holds off.
-    owesWake?(): boolean;
+    owesWake?(): boolean | Promise<boolean>;
     spawn?: SpawnChatProcess;
     saveGeneratedImage?(ref: string, upload: ChatAttachmentUpload): Promise<ChatAttachment>;
 }
@@ -311,6 +311,12 @@ export interface ChatBackend {
     listSkills?(): Promise<ChatSkill[]>;
     // One page of a thread the CLI keeps, asked of this running process rather than of a new one.
     listThreadItems?(params: { threadId: string; cursor?: string; limit: number; sortDirection: 'asc' | 'desc' }): Promise<unknown>;
+    /*
+     * Lets go of the CLI without ending it as the host goes down, and keeps `state` with it for the one that takes it
+     * up; what it says from here on is kept too. False when it cannot go on, and then nothing changed. Absent for a
+     * backend whose CLI ends with the host.
+     */
+    handOver?(state: unknown): boolean;
     // Closes the input and lets the CLI leave on its own; `dispose` ends it.
     stop(): void;
     // Ends the CLI and everything it started; settles once it exited or was sent the SIGKILL.
