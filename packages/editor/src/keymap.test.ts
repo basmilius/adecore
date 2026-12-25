@@ -46,6 +46,11 @@ describe('chordMatches', () => {
             expect(chordMatches(chord('7', { ctrl: true, alt: true }), key('{', { ...both, code: 'Digit7' }), false)).toBe(false);
         });
 
+        test('matches a letter that sits on another key than on QWERTY', () => {
+            const event = key('q', { ...both, code: 'KeyA', getModifierState: altGraph });
+            expect(chordMatches(chord('Q', { ctrl: true, alt: true }), event, false)).toBe(true);
+        });
+
         test('never applies on Apple platforms', () => {
             const event = key('œ', { ...both, code: 'KeyQ', getModifierState: altGraph });
             expect(chordMatches(chord('Q', { ctrl: true, alt: true }), event, true)).toBe(true);
@@ -174,7 +179,15 @@ describe('the key table', () => {
         expect(chordMatches(parseChord('Mod+Shift+Delete'), key('Delete', { metaKey: true, shiftKey: true }), true)).toBe(true);
     });
 
-    test('matches letters and punctuation by the physical key, since Option changes the character on macOS', () => {
+    test('follows the letter a layout types, and the place of the key on a layout without Latin letters', () => {
+        const azertyW = key('w', { metaKey: true, code: 'KeyZ' });
+        expect(chordMatches(parseChord('Mod+W'), azertyW, true)).toBe(true);
+        expect(chordMatches(parseChord('Mod+Z'), azertyW, true)).toBe(false);
+        expect(chordMatches(parseChord('Mod+;'), key('m', { metaKey: true, code: 'Semicolon' }), true)).toBe(false);
+        expect(chordMatches(parseChord('Mod+Z'), key('я', { ctrlKey: true, code: 'KeyZ' }), false)).toBe(true);
+    });
+
+    test('matches Option letters and punctuation by the physical key, since Option changes the character on macOS', () => {
         expect(keyAction(key('¬', { metaKey: true, altKey: true, code: 'KeyL' }), true)).toBeNull();
         expect(chordMatches(parseChord('Mod+Alt+L'), key('¬', { metaKey: true, altKey: true, code: 'KeyL' }), true)).toBe(true);
         expect(chordMatches(parseChord('Mod+Alt+-'), key('\u2013', { metaKey: true, altKey: true, code: 'Minus' }), true)).toBe(true);

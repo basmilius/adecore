@@ -128,12 +128,16 @@ const PUNCTUATION_CODES: Readonly<Record<string, string>> = {
 /* The fold keys sit on the minus and the equals key, which Shift and Option turn into other characters. */
 const FOLD_CODES: Readonly<Record<string, readonly string[]>> = { '-': ['Minus', 'NumpadSubtract'], '=': ['Equal', 'NumpadAdd'] };
 
-/* Letters and punctuation by the physical key when the event has one, since Option changes the character on macOS and Shift on every platform. */
+/*
+ * A Latin letter is the letter the layout types, wherever it sits. Anything else goes by the physical key when the event
+ * has one, since Option changes the character on macOS, Shift on every platform, and a Cyrillic layout has no Latin letters.
+ */
 function keyMatches(chordKey: string, event: KeyLike): boolean {
     const code = event.code;
+    const letter = /^[A-Za-z]$/.test(event.key) ? event.key.toUpperCase() : null;
 
     if (/^[A-Z]$/.test(chordKey)) {
-        return code ? code === `Key${chordKey}` : event.key.toUpperCase() === chordKey;
+        return letter === null ? code === `Key${chordKey}` : letter === chordKey;
     }
 
     if (/^[0-9]$/.test(chordKey)) {
@@ -149,7 +153,7 @@ function keyMatches(chordKey: string, event: KeyLike): boolean {
     const punctuation = PUNCTUATION_CODES[chordKey];
 
     if (punctuation !== undefined) {
-        return code ? code === punctuation : event.key === chordKey;
+        return code ? letter === null && code === punctuation : event.key === chordKey;
     }
 
     if (chordKey === 'Space') {

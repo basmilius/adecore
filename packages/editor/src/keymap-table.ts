@@ -288,6 +288,11 @@ export function typesInsteadOfChord(event: { key: string; code?: string; ctrlKey
         return false;
     }
 
+    // A letter of another layout sits on another key, such as Q on the A of QWERTY, and is still the key's own.
+    if (/^[A-Za-z]$/.test(event.key)) {
+        return false;
+    }
+
     const base = baseCharacter(event.code);
 
     return base !== null && event.key.toLowerCase() !== base;
