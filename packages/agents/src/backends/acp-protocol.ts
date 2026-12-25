@@ -122,7 +122,7 @@ const GrokCompactedSchema = z.looseObject({
 /*
  * Copilot's own session events, sent only for the types `initialize` lists under `clientCapabilities._meta`. Copilot
  * holds the `session/prompt` response while an async shell it attached runs (github/copilot-cli#5293), so its root
- * agent's `assistant.idle` is what ends a foreground turn. Shapes from t3code (#36122, #37159), not from a capture.
+ * agent's `assistant.idle` is what ends a foreground turn. No capture of our own shows these shapes.
  */
 export const COPILOT_SESSION_EVENT = 'github.com/copilot/sessionEvent';
 
@@ -221,8 +221,8 @@ const ModelStateSchema = z.looseObject({
 const ModelEntrySchema = z.looseObject({ modelId: z.string(), name: z.string(), description: z.string().nullish(), _meta: z.unknown().optional() });
 
 /*
- * The reasoning effort a model lists in its `_meta` (`reasoningEfforts`, `reasoningEffort`), as Grok does over protocol 1
- * and T3 Code reads it (`grokReasoningOptionsFromModel`). Absent where the model lists none or none it runs at.
+ * The reasoning effort a model lists in its `_meta` (`reasoningEfforts`, `reasoningEffort`), as Grok does over protocol 1.
+ * Absent where the model lists none or none it runs at.
  */
 function metaThoughtLevel(meta: unknown): AcpThoughtLevel | undefined {
     if (!isRecord(meta) || meta.supportsReasoningEffort === false || !Array.isArray(meta.reasoningEfforts)) {

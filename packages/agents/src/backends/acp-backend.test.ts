@@ -362,7 +362,7 @@ test("a steer reaches Grok's running tool as `_x.ai/interject`, and the same tur
     await fake.backend.dispose();
 });
 
-// After T3 Code's `promptInactivityTimeout` for Antigravity; the host's quiet watch gives the note, nothing stops the agent.
+// The host's quiet watch gives the note, nothing stops the agent.
 test('an agent whose prompts go silent has the quiet watch start again after each update, but not while a call runs or a request waits', async () => {
     const types = (events: readonly BackendEvent[]) => events.map((event) => event.type);
     const silent = run({}, {}, { ...SPEC, silentPrompts: true });
@@ -720,7 +720,7 @@ test('an effort the agent refuses leaves a note and the session starts', async (
     await fake.backend.dispose();
 });
 
-// Grok over protocol 1, as T3 Code's mock gives it (`_meta.reasoningEfforts` per model); no capture of our own shows it.
+// Grok over protocol 1, with `_meta.reasoningEfforts` per model; no capture of our own shows it.
 test('an effort a model lists in its `_meta` goes on session/set_model for the model switched to, and a refusal leaves a note', async () => {
     const fake = run({ legacyModels: true, reasoningEffort: 'accept' }, { selection: { model: 'fake-large', options: { effort: 'xhigh' } } });
     await fake.backend.start();

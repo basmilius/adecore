@@ -111,7 +111,7 @@ function open(provider: ReturnType<typeof copilot>, scenario: AcpCapture = captu
     return { chats, fake, until, turns, refused, received, log, info: () => info, items: () => [...items.values()] };
 }
 
-// A scenario derived from t3code, played over the recorded handshake.
+// A scenario that was not recorded, played over the recorded handshake.
 function derived(scenario: { prompts: AcpPromptScript[] }): AcpCapture {
     return { ...capture, prompts: scenario.prompts };
 }

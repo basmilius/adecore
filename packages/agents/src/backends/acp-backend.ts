@@ -1601,7 +1601,7 @@ class AcpBackend implements ChatBackend {
 
     /*
      * Grok's own wake has no end signal, so its reply ends once `WAKE_QUIET_MS` pass with no update, while no call it
-     * started there runs and no request waits for a person (as T3 Code's deferred finalize does).
+     * started there runs and no request waits for a person.
      */
     private heardQuiet(events: readonly BackendEvent[]): void {
         if (events.some(opensWake)) {
@@ -1656,8 +1656,8 @@ class AcpBackend implements ChatBackend {
 
     /*
      * agy can leave a prompt open with no update at all, as after a 502 from Google. Every update starts the host's quiet
-     * watch again while no call of the prompt runs and no request waits. T3 Code then ends the turn and replaces the agent
-     * (`promptInactivityTimeout`); here a person reads a note and decides, since nothing stops a process they did not stop.
+     * watch again while no call of the prompt runs and no request waits. A person then reads
+     * a note and decides, since nothing stops a process they did not stop.
      */
     private watchSilence(events: readonly BackendEvent[]): void {
         const turn = this.prompt;

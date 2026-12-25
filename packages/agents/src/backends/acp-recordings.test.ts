@@ -470,8 +470,7 @@ test('a message steered into a running agy prompt goes as a second session/promp
 });
 
 /*
- * Grok's own wake, in the shape T3 Code's tests give it (`_meta.promptId` of `task-completed-…`); no capture of our own
- * shows one. It sends no end of any kind, so the reply ends on quiet.
+ * Grok's own wake, with a `_meta.promptId` of `task-completed-…`; no capture of our own shows one. It sends no end of any kind, so the reply ends on quiet.
  */
 function grokWake(update: Frame): Frame {
     return { jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'id-3', update, _meta: { promptId: 'task-completed-bg-1' } } };

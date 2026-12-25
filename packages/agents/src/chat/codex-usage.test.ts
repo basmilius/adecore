@@ -154,7 +154,7 @@ test("a usage limit on the first request takes its reset from the plan's main al
     expect(done).toMatchObject({ state: 'error', limit: { kind: 'usage', resetsAt: 1_800_000_000_000 } });
 });
 
-// Derived from T3 Code (`codexMessageResetAt`); no capture of our own shows Codex's text.
+// Not recorded: no capture of our own shows Codex's text.
 test('a usage limit without a spent window takes its reset from the time its text names, in the zone Codex runs in', async () => {
     const clock = new ManualClock();
     clock.advance(Date.UTC(2026, 10, 11, 10, 0) - clock.now());

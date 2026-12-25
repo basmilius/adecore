@@ -248,7 +248,7 @@ export class CodexBackend implements ChatBackend {
             model: this.launch.selection.model,
             ...(tier === null ? {} : { serviceTier: tier }),
             ...codexThreadOptions(this.launch.runtimeMode, this.version),
-            // Codex 0.166.0 has its plan tool off by default and sends no `turn/plan/updated` without it; T3 Code turns it on per thread too.
+            // Codex 0.166.0 has its plan tool off by default and sends no `turn/plan/updated` without it.
             ...(codexFrom0166(this.version) ? { config: { 'tools.update_plan.enabled': true } } : {})
         };
 
@@ -710,7 +710,7 @@ export class CodexBackend implements ChatBackend {
     }
 
     /*
-     * The cyber access program a turn on this model sends, as Codex's own clients and T3 Code pick it: `standard` when
+     * The cyber access program a turn on this model sends, as Codex's own clients pick it: `standard` when
      * `model/list` offers it, else the first one offered. Null for a model with no list, which leaves Codex its automatic
      * behavior, and before 0.156.0, which lists none.
      */
