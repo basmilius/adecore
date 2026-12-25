@@ -16,7 +16,7 @@ The timeline fills its parent and scrolls on its own. Every flex parent down to 
 
 ## What it draws
 
-- Consecutive tool calls fold into one line ("Read 2 files"). A finished turn folds behind its duration and a summary.
+- Consecutive tool calls fold into one line ("Read 2 files"). A finished turn folds behind its duration and a summary. A turn that failed before it said anything keeps its last error in sight.
 - The files a turn changed gather in one card under its reply. A subagent's work hangs under its row.
 - A page an agent published stands above its reply when the host draws [visuals](/agents-react/chat/visuals).
 - A folded thought shows its heading. While a turn runs, its latest thought stands over the call it led to.

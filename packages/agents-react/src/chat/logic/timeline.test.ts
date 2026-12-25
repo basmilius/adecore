@@ -714,6 +714,16 @@ describe('labels', () => {
         );
     });
 
+    test('a turn that failed before it said anything keeps its last error in sight, and folds the rest', () => {
+        const failed: ChatThreadItem = { id: 'tf', kind: 'turn', createdAt: 1000, turnId: 'tf', state: 'error', endedAt: 9000, costUsd: 0 };
+        const asked: ChatThreadItem = { id: 'uf', kind: 'user', createdAt: 1000, turnId: 'tf', text: 'go' };
+        const error = (id: string): ChatThreadItem => ({ id, kind: 'note', createdAt: 8000, turnId: 'tf', level: 'error', text: 'The login no longer works.' });
+        const ids = (items: ChatThreadItem[]): string[] => deriveTimelineRows(items, options).map((row) => row.id);
+
+        expect(ids([asked, error('n1'), failed])).toEqual(['uf', 'n1']);
+        expect(ids([asked, error('n1'), tool('r1', 'Read', {}, 'done', 'tf'), error('n2'), failed])).toEqual(['uf', 'fold-tf', 'n2']);
+    });
+
     test('a turn the machine could not resume keeps what it last said in sight, under how long it ran', () => {
         const rows = deriveTimelineRows(
             [
