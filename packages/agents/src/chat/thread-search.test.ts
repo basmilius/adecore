@@ -22,10 +22,10 @@ test('matches without regard to case and names who said it', () => {
     const hits = searchThreadItems([user('u', 'Where is the Cache?'), assistant('a', 'The cache is per machine.')], 'CACHE', { limit: 10 });
 
     expect(hits.map((hit) => [hit.itemId, hit.author])).toEqual([
-        ['u', 'person'],
-        ['a', 'agent']
+        ['a', 'agent'],
+        ['u', 'person']
     ]);
-    expect(hits[0]).toMatchObject({ createdAt: 1, turnId: 't1' });
+    expect(hits[1]).toMatchObject({ createdAt: 1, turnId: 't1' });
 });
 
 test('skips what a subagent said and every kind of item that is no message', () => {
@@ -76,4 +76,81 @@ test('drops emphasis and code markers from the snippet and keeps the match in pl
 test('a match at the start or end of a short text has no ellipsis', () => {
     const [hit] = searchThreadItems([user('u', 'find me')], 'find', { limit: 1 });
     expect(hit).toMatchObject({ snippet: 'find me', matchStart: 0, matchLength: 4 });
+});
+
+function textsFound(text: string, query: string): boolean {
+    return searchThreadItems([assistant('a', text)], query, { limit: 1 }).length === 1;
+}
+
+test('finds words the Markdown marks stand between', () => {
+    expect(textsFound('The **cache** expires', 'cache expires')).toBe(true);
+    expect(textsFound('the `cache` expires', 'the cache expires')).toBe(true);
+    expect(textsFound('read [the docs](https://example.com/a) first', 'the docs first')).toBe(true);
+    expect(textsFound('the ~~old~~ *new* cache', 'old new cache')).toBe(true);
+    expect(textsFound('## Cache\n\n- it\n- expires', 'cache it expires')).toBe(true);
+    expect(textsFound('| cache | expires |\n| --- | --- |\n| a<br>b | c |', 'cache expires a b c')).toBe(true);
+    expect(textsFound('AT&amp;T and a \\* star', 'AT&T and a * star')).toBe(true);
+});
+
+test('finds a word that markup splits in two', () => {
+    expect(textsFound('that is **un**believable', 'unbelievable')).toBe(true);
+    expect(textsFound('two [PR](https://example.com/1)s wait', 'PRs wait')).toBe(true);
+    expect(textsFound('two [PR](https://example.com/a_(b))s wait', 'PRs wait')).toBe(true);
+    expect(textsFound('two [PR](https://example.com/1 "the first")s wait', 'PRs wait')).toBe(true);
+    expect(textsFound('two [PR][one]s wait\n\n[one]: https://example.com/1', 'PRs wait')).toBe(true);
+    expect(textsFound('caf&eacute; open', 'café open')).toBe(true);
+});
+
+test('takes any run of white space as one space, in the text and in the query', () => {
+    expect(textsFound('the cache\nexpires', 'cache expires')).toBe(true);
+    expect(textsFound('the cache\n\n  expires', 'cache expires')).toBe(true);
+    expect(textsFound('the cache expires', 'cache \n expires')).toBe(true);
+});
+
+test('does not find what only the source holds', () => {
+    expect(textsFound('read [the docs](https://example.com/needle)', 'needle')).toBe(false);
+    expect(textsFound('read [the docs][ref]\n\n[ref]: https://example.com/needle', 'needle')).toBe(false);
+    expect(textsFound('a **bold** claim', '**')).toBe(false);
+});
+
+test('keeps what a person reads as it stands', () => {
+    expect(textsFound('see https://example.com/needle', 'needle')).toBe(true);
+    expect(textsFound('pass `**kwargs` to the file_path', '**kwargs to the file_path')).toBe(true);
+    expect(textsFound('```ts\nconst a = b ** 2;\n```', 'b ** 2')).toBe(true);
+    expect(textsFound('the <span> element', 'the <span> element')).toBe(true);
+    expect(textsFound('![a red chart](chart.png)', 'red chart')).toBe(true);
+});
+
+test('finds a message by the address its link goes to', () => {
+    const [hit] = searchThreadItems([assistant('a', 'merged [#198](https://example.com/pull/198) today')], 'https://example.com/pull', { limit: 1 });
+
+    expect(hit!.snippet.slice(hit!.matchStart, hit!.matchStart + hit!.matchLength)).toBe('https://example.com/pull');
+    expect(textsFound('merged [#198](https://example.com/pull/198) today', 'example.com/pull')).toBe(true);
+    expect(textsFound('read [the docs][ref]\n\n[ref]: https://example.com/needle', 'https://example.com/needle')).toBe(true);
+});
+
+test('finds a path or a name that Markdown takes marks from', () => {
+    expect(textsFound('look at src/__tests__/lexer.ts please', 'src/__tests__/lexer.ts')).toBe(true);
+    expect(textsFound('rename __init__ to init', '__init__')).toBe(true);
+    expect(textsFound('the glob packages/*/src/*.ts fails', 'packages/*/src/*.ts')).toBe(true);
+    expect(textsFound('it is in C:\\Users\\sam\\_cache', 'C:\\Users\\sam\\_cache')).toBe(true);
+});
+
+test('searches the fallback of a UI block rather than its source', () => {
+    const text = 'Before\n\n```intelligent-ui\n{"needle":true}\n```\n\nAfter';
+    const start = text.indexOf('```');
+    const end = text.lastIndexOf('```') + 3;
+    const item: ChatItem = {
+        ...(assistant('a', text) as Extract<ChatItem, { kind: 'assistant' }>),
+        ui: [{ id: 'b1', revision: 1, start, end, fallback: 'Three open tasks', status: 'ready' } as never]
+    };
+
+    expect(searchThreadItems([item], 'needle', { limit: 1 })).toEqual([]);
+    expect(searchThreadItems([item], 'open tasks After', { limit: 1 })).toHaveLength(1);
+});
+
+test('keeps the newest hits when there are more than the limit, newest first', () => {
+    const items = [user('1', 'x'), user('2', 'x'), user('3', 'x')];
+
+    expect(searchThreadItems(items, 'x', { limit: 2 }).map((hit) => hit.itemId)).toEqual(['3', '2']);
 });
