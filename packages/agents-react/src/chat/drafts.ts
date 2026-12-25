@@ -1,6 +1,7 @@
 import type { ChatAttachmentUpload } from '@adecore/agent-contracts';
+import { create } from 'zustand';
 import { persistedJson } from '../persisted-json';
-import { chatStorageKey, chatStorageLegacyKeys, createChatStore } from '../storage';
+import { chatStorageAdapter, chatStorageKey, chatStorageLegacyKeys, createChatStore } from '../storage';
 import { checkAttachmentLimits, uploadBytes } from './attachments';
 import { restoredImageRefs, shiftImageRefs, storedImageRefs, toWire, validImageRefs, withLineFeeds, type ImageRef, type StoredImageRef } from './image-refs';
 import { withQuote } from './quote';
@@ -96,6 +97,25 @@ function trackDraft(chatId: string, held: boolean): void {
     useDrafts.setState({ ids: held ? [...ids, chatId] : ids.filter((id) => id !== chatId) });
 }
 
+/*
+ * The drafts whose files storage did not take, whole, by chat, each with the record it got instead. The
+ * next composer of the chat finds the files here for as long as the page lives.
+ */
+const useUnstoredDrafts = create<{ byChat: Record<string, { draft: ChatDraft; record: string }> }>(() => ({ byChat: {} }));
+
+/* Whether the files of a chat's draft end with the page; never where the app keeps nothing past it anyway. */
+export function useFilesUnstored(chatId: string): boolean {
+    return useUnstoredDrafts((state) => state.byChat[chatId] !== undefined && Boolean(chatStorageAdapter()));
+}
+
+function trackUnstored(chatId: string, unstored: { draft: ChatDraft; record: string } | null): void {
+    const { [chatId]: known, ...others } = useUnstoredDrafts.getState().byChat;
+
+    if (unstored !== null || known !== undefined) {
+        useUnstoredDrafts.setState({ byChat: unstored === null ? others : { ...others, [chatId]: unstored } });
+    }
+}
+
 /* An unsent prompt per chat node, kept across reloads so a half-written message is never lost. */
 export function readDraft(chatId: string): ChatDraft {
     // What was typed a moment ago is the draft, whether or not storage has it yet.
@@ -105,6 +125,13 @@ export function readDraft(chatId: string): ChatDraft {
 
     if (!record) {
         return EMPTY_DRAFT;
+    }
+
+    const unstored = useUnstoredDrafts.getState().byChat[chatId];
+
+    // Another window may have written this draft since, and then the one held here is the older of the two.
+    if (unstored !== undefined && unstored.record === JSON.stringify(record)) {
+        return unstored.draft;
     }
 
     const attachments = record.attachments ?? [];
@@ -168,6 +195,7 @@ export function writeDraft(chatId: string, draft: ChatDraft): void {
     trackDraft(chatId, !isEmptyDraft(draft));
 
     if (isEmptyDraft(draft)) {
+        trackUnstored(chatId, null);
         delete drafts[chatId];
         storage.write(drafts);
 
@@ -177,12 +205,16 @@ export function writeDraft(chatId: string, draft: ChatDraft): void {
     drafts[chatId] = recordOf(draft, true);
 
     if (storage.write(drafts)) {
+        trackUnstored(chatId, null);
+
         return;
     }
 
     // A file can outgrow the storage quota; the text is the part worth keeping then.
-    drafts[chatId] = recordOf(draft, false);
+    const record = recordOf(draft, false);
+    drafts[chatId] = record;
     storage.write(drafts);
+    trackUnstored(chatId, draft.attachments.length === 0 ? null : { draft, record: JSON.stringify(record) });
 }
 
 function recordOf(draft: ChatDraft, withFiles: boolean): DraftRecord {
@@ -212,7 +244,7 @@ export function joinDraftText(current: string, added: string): string {
     return current.trim() === '' ? added : `${current.replace(/\s+$/, '')}\n\n${added}`;
 }
 
-function union(first: readonly string[], second: readonly string[]): string[] {
+export function union(first: readonly string[], second: readonly string[]): string[] {
     return [...first, ...second.filter((entry) => !first.includes(entry))];
 }
 
@@ -253,7 +285,8 @@ export function takeBackIntoDraft(
     const alone = current.text.trim() === '';
     const text = alone ? taken.text : joinDraftText(taken.text, current.text);
     const attachments = [...taken.attachments, ...current.attachments];
-    const names = { ...taken.referenceNames, ...current.referenceNames };
+    // A box that was emptied keeps its names, and a newer one would no longer be in the text that comes back.
+    const names = { ...taken.referenceNames, ...(alone ? {} : current.referenceNames) };
 
     const imageRefs = validImageRefs(
         text,

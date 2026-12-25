@@ -1,4 +1,7 @@
-import { describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { buildUserMessage, lastSkillToken, splitSkillPrompt } from './input.ts';
 
 const png = { id: 'a1', name: 'shot.png', mime: 'image/png', size: 12, path: '/home/x/.ruimte/attachments/chat-1/a1.png' };
@@ -18,7 +21,7 @@ describe('buildUserMessage', () => {
         expect((frame.message as { content: Array<{ text: string }> }).content[0]!.text).toBe('ultrathink\n\nplan it');
     });
 
-    test('attachments are named by path under the text, since both CLIs read a file themselves', () => {
+    test('attachments are named by path under the text, since the CLI reads a file itself', () => {
         const frame = buildUserMessage({ text: 'what is this', attachments: [png] });
 
         expect((frame.message as { content: unknown[] }).content).toEqual([
@@ -116,6 +119,66 @@ describe('buildUserMessage', () => {
             role: 'user',
             content: [{ type: 'text', text: `${prefix}${text}\n\nAttached files:\n- ${png.path} (shot\n1.png)` }]
         });
+    });
+});
+
+describe('pictures Claude can look at', () => {
+    let folder = '';
+    const bytes = Buffer.from('picture');
+    const block = (mime: string) => ({ type: 'image', source: { type: 'base64', media_type: mime, data: bytes.toString('base64') } });
+    const picture = (name: string, mime: string, size = bytes.length) => ({ id: name, name, mime, size, path: join(folder, name) });
+
+    beforeAll(async () => {
+        folder = await mkdtemp(join(tmpdir(), 'adecore-input-'));
+        await Promise.all(['a.png', 'b.jpg', 'c.heic'].map((name) => writeFile(join(folder, name), bytes)));
+    });
+
+    afterAll(() => rm(folder, { recursive: true, force: true }));
+
+    test('go in front of the text as blocks, and keep their path', () => {
+        const attachments = [picture('a.png', 'image/png'), picture('b.jpg', 'image/jpeg')];
+
+        expect(buildUserMessage({ text: 'compare', attachments }).message).toEqual({
+            role: 'user',
+            content: [
+                block('image/png'),
+                block('image/jpeg'),
+                { type: 'text', text: `compare\n\nAttached files:\n- ${join(folder, 'a.png')} (a.png)\n- ${join(folder, 'b.jpg')} (b.jpg)` }
+            ]
+        });
+    });
+
+    test('a label says which block it means, also beside a picture that goes by path alone', () => {
+        const attachments = [picture('c.heic', 'image/heic'), picture('a.png', 'image/png')];
+
+        expect(buildUserMessage({ text: 'like [Image #2]', attachments }).message).toEqual({
+            role: 'user',
+            content: [
+                block('image/png'),
+                {
+                    type: 'text',
+                    text: `like [Image #2]\n\nAttached files:\n- [Image #1] ${join(folder, 'c.heic')} (c.heic)\n- [Image #2] = image block 1, ${join(folder, 'a.png')} (a.png)`
+                }
+            ]
+        });
+    });
+
+    test('a picture past the budget of the message and one that is gone go by path alone', () => {
+        const attachments = [picture('a.png', 'image/png', 33 * 1024 * 1024), picture('gone.png', 'image/png')];
+
+        expect((buildUserMessage({ text: 'look', attachments }).message as { content: unknown[] }).content).toEqual([
+            { type: 'text', text: `look\n\nAttached files:\n- ${join(folder, 'a.png')} (a.png)\n- ${join(folder, 'gone.png')} (gone.png)` }
+        ]);
+    });
+
+    test('the invocation of a skill stays the last block', () => {
+        const frame = buildUserMessage({ text: '$review it', skills: ['review'], attachments: [picture('a.png', 'image/png')] });
+
+        expect((frame.message as { content: unknown[] }).content).toEqual([
+            block('image/png'),
+            { type: 'text', text: `Attached files:\n- ${join(folder, 'a.png')} (a.png)` },
+            { type: 'text', text: '/review it' }
+        ]);
     });
 });
 
@@ -228,6 +291,7 @@ describe('a skill reference inside a longer prompt', () => {
 
     test('a skill in brackets or quotes is its own token', () => {
         expect(splitSkillPrompt('use ($review) or "$lint"', ['review', 'lint'])).toEqual({ lead: 'use (/review) or "/lint"', invocation: '/lint' });
+        expect(splitSkillPrompt('**$review** the diff', ['review'])).toEqual({ lead: '**/review** the diff', invocation: '/review' });
     });
 
     test('a skill inside inline code or a fenced block is text, and never the invocation', () => {

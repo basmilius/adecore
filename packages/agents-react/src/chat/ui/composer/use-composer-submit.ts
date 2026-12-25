@@ -10,9 +10,8 @@ import type { PromptGuard } from '../../guards';
 import { toWire } from '../../image-refs';
 import { CONTINUE_PROMPT } from '../../logic/continue-after-stop';
 import { presentMentions, presentReferences, presentSkills } from '../../mentions';
-import { withQuote } from '../../quote';
 import { returnMessage } from '../../returned-messages';
-import { restorableChats, stashDraft, useStash, type StashedPrompt } from '../../stash';
+import { restorableChats, stashDraft, unstashInto, useStash, type StashedPrompt } from '../../stash';
 import { scrollTimelineToEnd } from '../../timeline-scroll';
 import type { ComposerInputHandle } from '../ComposerInput';
 import type { ChatControls } from './use-chat-controls';
@@ -79,7 +78,7 @@ export function useComposerSubmit({
      * they meant, so it only goes when exactly that comes true: the box still holds the same draft, no
      * import was lost or added, and nothing changed it since, from the editor or from outside it.
      */
-    const waiting = useRef<{ how: ComposerSend; generation: number; version: number; started: number; lost: number } | null>(null);
+    const waiting = useRef<{ how: ComposerSend; picks: boolean; generation: number; version: number; started: number; lost: number } | null>(null);
 
     /* Sets or calls off the send that waits, and says so where a message that comes back reads it. */
     const wait = (asked: typeof waiting.current): void => {
@@ -143,7 +142,7 @@ export function useComposerSubmit({
         );
     };
 
-    const submit = (how: ComposerSend = 'default'): void => {
+    const submit = (how: ComposerSend = 'default', picks = true): void => {
         // The box is a queued message then and no draft: nothing of it goes out as a message of its own, and it stays open.
         if (cannotSave) {
             wait(null);
@@ -160,7 +159,7 @@ export function useComposerSubmit({
         const trimmed = wire.text.trim();
 
         if (reading > 0) {
-            wait({ how, generation: generationNow.current, version, started, lost });
+            wait({ how, picks, generation: generationNow.current, version, started, lost });
 
             return;
         }
@@ -185,15 +184,17 @@ export function useComposerSubmit({
 
         hold.release('send');
         const { commandQuery } = menus;
-        const chosen = menus.commands[menus.activeIndex];
 
-        if (commandQuery !== null && chosen?.local && controls.runCommand(chosen.name)) {
+        // With the menu closed, or passed over with a modifier, only a command typed in full is one.
+        const chosen = picks && menus.commandMenuOpen ? menus.commands[menus.activeIndex] : menus.commands.find((command) => command.name === commandQuery);
+
+        if (chosen?.local && controls.runCommand(chosen.name)) {
             box.clear();
 
             return;
         }
 
-        if (commandQuery !== null && chosen?.skill) {
+        if (chosen?.skill) {
             menus.chooseSkill(chosen.name);
 
             return;
@@ -202,7 +203,7 @@ export function useComposerSubmit({
         // Whoever sends wants to see what comes back, wherever they were reading.
         scrollTimelineToEnd(chatId, 'instant');
 
-        if (commandQuery !== null && chosen && !chosen.local) {
+        if (chosen && !chosen.local) {
             send(`/${chosen.name}`, {}, how === 'and-new');
 
             return;
@@ -253,7 +254,7 @@ export function useComposerSubmit({
         } else if (reading === 0) {
             waiting.current = null;
             noteBusy({ sendWaits: false });
-            submitRef.current(asked.how);
+            submitRef.current(asked.how, asked.picks);
         }
         // `generation` is what brings this back when the box got another draft; the ref says which one it holds now.
     }, [reading, started, lost, version, generation, generationNow, noteBusy]);
@@ -261,32 +262,15 @@ export function useComposerSubmit({
     /* A person's own edit after asking to send means another message than the one they asked to send. */
     const cancelWaiting = (): void => wait(null);
 
-    /*
-     * A stashed prompt comes back as text, mentions, skills and the chats this project still has; its
-     * files were never kept. Its quote keeps leading to its reply in the chat it came from, and is plain
-     * text in any other.
-     */
+    /* A stashed prompt comes back as text, mentions, skills and the chats this project still has; its files were never kept. */
     const restoreStashed = (prompt: StashedPrompt): void => {
-        const stashedQuote = prompt.quote;
-        const here = stashedQuote !== undefined && stashedQuote.chatId === chatId;
-
         const { chats, dropped } = restorableChats(
             prompt.chats,
             new Set(menus.referables.items.filter((item) => item.kind === 'chat').map((item) => item.id)),
             chatId
         );
 
-        setDraft((current) => ({
-            ...current,
-            // Another text altogether: nothing in it names a picture the box holds, whatever it happens to read like.
-            imageRefs: [],
-            text: stashedQuote === undefined || here ? prompt.text : withQuote(stashedQuote.text, prompt.text),
-            mentions: [...prompt.mentions],
-            skills: [...prompt.skills],
-            chats,
-            references: [...prompt.references],
-            ...(here ? { quote: stashedQuote.text, quoteSource: stashedQuote.itemId } : {})
-        }));
+        setDraft((current) => unstashInto(current, prompt, chats, chatId));
 
         if (dropped > 0) {
             setNotice(t('composer.notice.stashChatsDropped', { count: dropped }), 'info');

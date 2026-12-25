@@ -20,6 +20,10 @@ Outside the chat's own place, such as in a panel beside it, pass `info={false}` 
 
 The trail is a `SubagentTrail`, a list of `SubagentStep`s: the call that opened a conversation and what that call named it. `openFromMain(step)` starts a trail from a row of the main thread. `composerWrites(trail)` is true only on the main agent, since a subagent's conversation is read back and has nobody to write to. `canOpenSubagent(item, machineRefused)` says whether a row can open at all: a row without its own pointer opens only on a host that answers `chat.subagent`. `useSubagentItem(chatId, toolUseId)` reads a subagent's row from the thread, nested ones included.
 
+## Listing them outside the chat
+
+`info.subagents` names a chat's subagents without its thread, so a list of chats can put them under each one. `statusWordOf(subagent, task)` gives the state to draw, with the host's task telling a paused or canceled one apart. To open one, call `show` of `useSubagentView` with the chat's scope key and `openFromMain(step)`.
+
 ## Workflows
 
 A Workflow call is a row of its own in the thread (`WorkflowRow`): its phases, the agents it started in each and what they do. An agent has no call of its own, so its conversation is named `workflowAgentRef(agentId)`; a `SubagentTimeline` with that id reads it like any other.
@@ -59,7 +63,7 @@ A `WaitingOnInput` takes each of these as optional fields: `children` as `Waitin
 A subagent's stop button draws only when it can stop. `stopOf(item, turnRunning)` returns a `SubagentStop` (`task`, `native` or `mark`), or `null`:
 
 - `stop` `native`: the CLI named it by task id, and it ends on its own.
-- `stop` `mark`: no task id, so it is marked stopped once the turn ends.
+- `stop` `mark`: no task id, so it can only be stopped once the turn ended. Codex then ends the subagent's own turn; with any other CLI the row is marked stopped.
 - A task your app opened stops through `stopTask`, after the host's `confirm.stopTask`.
 
 Shift with the composer's Stop also ends every agent the chat opened, after `confirm.stopSubagents`.

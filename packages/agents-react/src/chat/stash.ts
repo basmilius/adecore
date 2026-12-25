@@ -1,9 +1,9 @@
 import { shortcut } from '@adecore/ui';
 import { isRecord } from '@adecore/utils/record';
 import { persistedJson } from '../persisted-json';
-import { chatStorageKey, chatStorageLegacyKeys, createChatStore } from '../storage';
+import { chatStorageKey, chatStorageLegacyKeys, createChatStore, onChatStorageConfiguration } from '../storage';
 import { uploadBytes } from './attachments';
-import { isEmptyDraft, type ChatDraft } from './drafts';
+import { isEmptyDraft, joinDraftText, union, type ChatDraft } from './drafts';
 import { toWire } from './image-refs';
 import { withQuote } from './quote';
 
@@ -153,17 +153,81 @@ export function restorableChats(stashed: readonly string[], referable: ReadonlyS
     return { chats: chats.slice(0, STASH_CHATS_LIMIT), dropped: others.length - chats.length };
 }
 
+/*
+ * The draft once a stashed prompt came back into it: that prompt in an empty box, and under what was
+ * typed in any other. Its quote keeps leading to its reply in an empty box of the chat it came from;
+ * anywhere else it is text, since a draft has one quote and that stands above everything in it.
+ */
+export function unstashInto(current: ChatDraft, prompt: StashedPrompt, chats: readonly string[], chatId: string): ChatDraft {
+    const quote = isEmptyDraft(current) && prompt.quote?.chatId === chatId ? prompt.quote : undefined;
+    const text = prompt.quote === undefined || quote !== undefined ? prompt.text : withQuote(prompt.quote.text, prompt.text);
+
+    return {
+        ...current,
+        // A prompt that held only files has no text to add. A label in any other names no file of the box.
+        text: text === '' ? current.text : joinDraftText(current.text, text),
+        mentions: union(current.mentions, prompt.mentions),
+        skills: union(current.skills, prompt.skills),
+        chats: union(current.chats, chats).slice(0, STASH_CHATS_LIMIT),
+        references: union(current.references, prompt.references),
+        ...(quote === undefined ? {} : { quote: quote.text, quoteSource: quote.itemId })
+    };
+}
+
 const storage = persistedJson<StashedPrompt[]>(storageKey, parseStash, [], () => chatStorageLegacyKeys('stash'));
+
+// Prompts put away here that storage had no room for. Only this window knows them, until a later write takes them along.
+let refused: StashedPrompt[] = [];
+
+// What storage held when it last answered. A read that fails says nothing about the prompts, so they stay as they were.
+let known: StashedPrompt[] = [];
+
+/* The stash as every window left it, with what only this one holds. */
+function currentStash(stored: StashedPrompt[]): StashedPrompt[] {
+    const own = refused.filter((entry) => !stored.some((other) => other.id === entry.id));
+
+    return own.length === 0 ? stored : [...own, ...stored].sort((left, right) => right.createdAt - left.createdAt).slice(0, STASH_LIMIT);
+}
 
 /* Prompts put aside for later can move to another chat, so the shelf is shared across chats. */
 export const useStash = createChatStore<{ prompts: StashedPrompt[] }>(
     () => ({ prompts: [] }),
-    (store) => store.setState({ prompts: storage.read() })
+    (store) => {
+        known = storage.stored() ?? [];
+        store.setState({ prompts: currentStash(known) });
+    }
 );
 
-function write(prompts: StashedPrompt[]): void {
+/* Where the stash is kept, which an app with more than one window of the same origin listens for. */
+export let CHAT_STASH_KEY = storageKey();
+
+onChatStorageConfiguration(() => {
+    CHAT_STASH_KEY = storageKey();
+});
+
+/* Reads the stash again, once another window of the same origin wrote it. */
+export function reloadStash(): void {
+    known = storage.stored() ?? known;
+    useStash.setState({ prompts: currentStash(known) });
+}
+
+/* Changes the stash as storage holds it now, since another window may have put a prompt there that this one never read. */
+function change(next: (prompts: StashedPrompt[]) => StashedPrompt[]): void {
+    const stored = storage.stored();
+    known = stored ?? known;
+
+    const prompts = next(currentStash(known));
     useStash.setState({ prompts });
-    storage.write(prompts);
+
+    // Without an answer there may be prompts nobody here knows of, which a write would take away.
+    if (stored !== null && storage.write(prompts)) {
+        refused = [];
+        known = prompts;
+
+        return;
+    }
+
+    refused = prompts.filter((entry) => !known.some((other) => other.id === entry.id));
 }
 
 /* Puts a draft on the shelf; false when the composer held nothing to put there. */
@@ -174,11 +238,11 @@ export function stashDraft(draft: ChatDraft, chatId: string): boolean {
         return false;
     }
 
-    write(withStashed(useStash.getState().prompts, entry));
+    change((prompts) => withStashed(prompts, entry));
 
     return true;
 }
 
 export function forgetStashed(id: string): void {
-    write(useStash.getState().prompts.filter((entry) => entry.id !== id));
+    change((prompts) => prompts.filter((entry) => entry.id !== id));
 }

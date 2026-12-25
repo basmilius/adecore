@@ -22,6 +22,7 @@ The fields a client reads most:
 | `queue`, `queuePaused`                  | Messages sent during a turn, in send order, each a `ChatQueuedMessage`.                                  |
 | `queueHeld`                             | Set while the queue waits for work of the process to end before a change to the chat applies. Its `task` is the background task in the way, when it is one. |
 | `background`, `delegating`              | Shell commands and monitors the CLI keeps running, each a `ChatBackgroundTask` (`ChatBackgroundTaskSchema`), and whether its own subagent still works. |
+| `subagents`                             | The subagents at work and those that settled since the last message, in thread order, each a `ChatSubagentSummary` (`ChatSubagentSummarySchema`), at most `CHAT_SUBAGENT_LIMITS.perChat`. A nested one names the call of its parent in `parentToolUseId`. |
 | `requests`                              | The approvals and questions waiting on a person, oldest first, at most `CHAT_REQUEST_LIMITS.perChat`.    |
 | `usage`                                 | `ChatUsage` (`ChatUsageSchema`): context tokens, context window, cost, turns and an estimated context `breakdown`. `cacheTtlMs` and `cacheExpiresAt` give the prompt cache lifetime when the CLI reports it. `contextPending` is set after a compaction whose CLI named no size: the context tokens read 0 until the next count. |
 | `limit`, `resumeAt`, `resumeAtReset`    | The limit the last turn stopped on, when the host resumes, and the chat's switch for that.               |
@@ -29,7 +30,7 @@ The fields a client reads most:
 | `thinking`                              | `{ tokens }` while the model thinks: the CLI's running estimate, also for thinking it shows no text of. Absent otherwise, and from a CLI that gives no estimate. |
 | `forkOf`, `hidden`, `suggestedTitle`    | Where a fork came from, a chat no list should show, and the CLI's session title.                         |
 
-Read absent optional arrays (`queue`, `background`, `skills`, `requests`) as empty. The `breakdown` is a `ChatContextBreakdown` (`ChatContextBreakdownSchema`): an estimate of how many context tokens are tool output, files read, conversation and system, scaled to add up to the context size.
+Read absent optional arrays (`queue`, `background`, `skills`, `subagents`, `requests`) as empty. The `breakdown` is a `ChatContextBreakdown` (`ChatContextBreakdownSchema`): an estimate of how many context tokens are tool output, files read, conversation and system, scaled to add up to the context size.
 
 A wakeup the CLI scheduled for itself (Claude Code's `ScheduleWakeup`) is a `monitor` in `background` until its turn starts. Its time rides in the id: `scheduledWakeupId(ref, scheduledFor)` builds one, and `scheduledWakeupAt(task)` reads the time back, or `null` for any other task. A client that does not know wakeups still shows the row and its stop.
 
@@ -65,6 +66,8 @@ The parts of an item have their own types:
 - A turn's `limit` is a `ChatTurnLimit` (`ChatTurnLimitSchema`), see [Limits](#limits).
 - A note about a message that waits may name in `stops` the background task it waits for. Offer to stop it (`chat.stopTask`) while `background` still lists that task.
 - A note may carry the `message` another chat sent this one, a `ChatNoteMessage` (`ChatNoteMessageSchema`) with who sent it, their title and the text.
+- A note about a turn that failed because the CLI's login no longer works has `signIn`, with the `account` id the turn ran under. Its text names the account and says to log in again. Offer that login where the client can start one.
+- A note about MCP servers whose tools the chat runs without names them in `mcpServers`. Keep it in sight after its turn. The list is empty once every server connected, and then the note may fold away.
 
 `toolFileEdit(name, input)` reads the file an `Edit`, `Write` or `MultiEdit` call changes from its `input`, as a `ToolFileEdit`: the `path`, whether the call is a `write` of the whole file, and its `pieces` (`ToolFileEditPiece`, `{ before, after }`, one per edit). It returns `null` for any other tool, for a call without a `file_path` and for a `MultiEdit` without an `edits` list. It does not read the diffs a provider reports in `changes`. The thread's diffs, the summary of an approval and a host that tracks who wrote which line all read their edits through it, and `@adecore/agents/chat` re-exports it.
 
@@ -123,7 +126,7 @@ const approval = ChatApprovePayloadSchema.parse({ chatId: 'chat-1', requestId: '
 const answer = ChatAnswerPayloadSchema.parse({ chatId: 'chat-1', requestId: 'question-1', answers: { layout: 'Compact' } });
 ```
 
-A decision is `allow`, `allow-always` or `deny`. Offer `allow-always` only when the item has `canAllowAlways`, meaning the CLI proposed a rule. `allowAlways` holds its label and description. A denial reason reaches the agent only when the provider's capabilities include `denyReason`. An answer maps question ids to text, and a picked choice's answer is its label, so keep both whole. Only an `async` question may be dismissed, with `chat.dismiss` and its item id.
+A decision is `allow`, `allow-always` or `deny`. Offer `allow-always` only when the item has `canAllowAlways`, meaning the CLI proposed a rule and lets the person keep it. `allowAlways` holds its label and description. `reason` is why the CLI asks, in its own words, such as a path outside the chat's folder; it is absent when the CLI gave none, and `ChatRequestApproval` carries it too. A denial reason reaches the agent only when the provider's capabilities include `denyReason`. An answer maps question ids to text, and a picked choice's answer is its label, so keep both whole. Only an `async` question may be dismissed, with `chat.dismiss` and its item id.
 
 A request may settle elsewhere first, from another client or the CLI's own prompt. The host then refuses with `request-not-found`, and the client reads the state again.
 

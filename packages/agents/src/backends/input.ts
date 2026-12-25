@@ -1,4 +1,6 @@
+import { readFileSync } from 'node:fs';
 import {
+    attachmentImageMime,
     attachmentTokenRanges,
     fileToken,
     imageToken,
@@ -19,12 +21,20 @@ interface UserMessageInput {
     skills?: string[];
 }
 
+interface ImageBlock {
+    type: 'image';
+    source: { type: 'base64'; media_type: string; data: string };
+}
+
+/* The bytes of pictures one message carries; the ones past it go by path alone. */
+const INLINE_IMAGE_BYTES = 32 * 1024 * 1024;
+
 function isTokenStart(char: string | undefined): boolean {
-    return char === undefined || /[\s([{"']/.test(char);
+    return char === undefined || /[\s([{"'*]/.test(char);
 }
 
 function isTokenEnd(char: string | undefined): boolean {
-    return char === undefined || /[\s.,;:!?)\]}"']/.test(char);
+    return char === undefined || /[\s.,;:!?)\]}"'*]/.test(char);
 }
 
 /*
@@ -184,8 +194,8 @@ function findBacktickRun(text: string, from: number, length: number): number {
 
 /*
  * Every `$name` in the text that names one of the skills and stands as a token of its own: after the
- * start, whitespace or an opening bracket or quote, before the end, whitespace or punctuation that
- * cannot continue a name, and outside code. The longest name wins where two share a start.
+ * start, whitespace, an opening bracket or quote or the `*` of bold text, before the end, whitespace or
+ * punctuation that cannot continue a name, and outside code. The longest name wins where two share a start.
  */
 function skillTokens(text: string, skills: string[]): Array<{ index: number; name: string }> {
     const code = codeRanges(text);
@@ -252,9 +262,15 @@ export function splitSkillPrompt(text: string, skills: string[]): { lead: string
  * The list that tells a model which attachment a label in the text names. A kind is labeled only
  * when the text names one of it, so a message without a label reads as it always did. ACP sends one
  * block per attachment and needs a path only for files sent as links: a picture or a file that went
- * as a block of its own is named by the place of that block instead.
+ * as a block of its own is named by the place of that block instead. Claude Code gets the path of a
+ * picture beside its block (`inlined`), since the agent may have to edit or copy the file.
  */
-export function attachmentNote(attachments: ChatAttachment[], text: string, acpBlocks?: readonly { type: string }[]): string {
+export function attachmentNote(
+    attachments: ChatAttachment[],
+    text: string,
+    acpBlocks?: readonly { type: string }[],
+    inlined?: ReadonlyMap<ChatAttachment, unknown>
+): string {
     const named = attachmentTokenRanges(text, { images: numberedImages(attachments).length, files: numberedFiles(attachments).length });
     const labeled: Record<ChatAttachmentKind, boolean> = {
         image: named.some((range) => range.kind === 'image'),
@@ -293,24 +309,56 @@ export function attachmentNote(attachments: ChatAttachment[], text: string, acpB
             continue;
         }
 
+        const place = label !== '' && inlined?.has(attachment) ? `= image block ${++imageBlock}, ` : '';
         // A file name must not be able to start another line in the list of labels.
         const name = labeled.image || labeled.file ? attachment.name.replace(/[\r\n\u0085\u2028\u2029]+/g, ' ') : attachment.name;
-        lines.push(`- ${label}${attachment.path} (${name})`);
+        lines.push(`- ${label}${place}${attachment.path} (${name})`);
     }
 
     return lines.length === 0 ? '' : `Attached files:\n${lines.join('\n')}`;
 }
 
 /*
+ * The pictures Claude can look at, as blocks. A picture it only got by path is one it may describe
+ * without opening. The CLI scales a large one down and leaves out one it cannot decode (checked
+ * against claude 2.1.354), so only a type it does not take and an unreadable file go by path.
+ */
+function inlineImages(attachments: ChatAttachment[]): Map<ChatAttachment, ImageBlock> {
+    const blocks = new Map<ChatAttachment, ImageBlock>();
+    let budget = INLINE_IMAGE_BYTES;
+
+    for (const attachment of attachments) {
+        const mime = attachmentImageMime(attachment);
+
+        if (mime === null || attachment.size > budget) {
+            continue;
+        }
+
+        try {
+            const bytes = readFileSync(attachment.path);
+
+            budget -= bytes.length;
+            blocks.set(attachment, { type: 'image', source: { type: 'base64', media_type: mime, data: bytes.toString('base64') } });
+        } catch {
+            // The note still names the path, and the agent says itself that the file is gone.
+        }
+    }
+
+    return blocks;
+}
+
+/*
  * The `user` frame the CLI reads on stdin. The message body is the Anthropic API shape: a content
- * array of text blocks, which the CLI passes through unchanged (checked against claude 2.1.266).
- * The attachments are named by path in the leading block, so the invocation of a skill stays last.
+ * array the CLI passes through (checked against claude 2.1.354). Pictures go first, since the CLI
+ * takes a command and the invocation of a skill only from the last block, and every attachment is
+ * named by path in the leading text.
  */
 export function buildUserMessage({ text, attachments = [], prefix = '', skills = [], promptId }: UserMessageInput): Record<string, unknown> {
-    const content: unknown[] = [];
+    const images = inlineImages(attachments);
+    const content: unknown[] = [...images.values()];
     const { lead, invocation } = splitSkillPrompt(text, skills);
-    const note = attachmentNote(attachments, text);
-    // The prefix must be the first thing the model reads, so it joins the leading block.
+    const note = attachmentNote(attachments, text, undefined, images);
+    // The prefix must be the first text the model reads, so it joins the leading block.
     const prompt = [`${prefix}${lead}`.trimEnd(), note].filter((part) => part.trim() !== '').join('\n\n');
 
     if (prompt !== '') {

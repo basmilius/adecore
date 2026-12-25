@@ -213,6 +213,8 @@ export type TextareaProps = ComponentProps<'textarea'> & {
 export interface ResourceUrl {
     url: string | null;
     failure: string | null;
+    /* Names the bytes however often `url` changes, such as a blob URL made anew; left out, the URL does. */
+    key?: string;
 }
 
 /* What an app's own control in the composer's row gets. */

@@ -208,6 +208,16 @@ describe('createUpdater', () => {
         expect(quits).toEqual([true, false, true, false]);
     });
 
+    test('an install that reports its failure without throwing returns false', () => {
+        const { updater, fake, emit } = setup();
+        updater.start();
+        emit('update-downloaded', { version: '1.1.0' });
+        // What a cancelled password prompt on Linux does: `error` from inside the call, which then returns.
+        fake.quitAndInstall = () => emit('error', new Error('Command pkexec exited with code 126'));
+        expect(updater.install()).toBe(false);
+        expect(updater.state().status).toBe('error');
+    });
+
     test.each([
         [undefined, []],
         [true, [true, true]]

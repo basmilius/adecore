@@ -70,7 +70,8 @@
         "build": "bun scripts/build.ts",
         "measure:chat": "bun --conditions=source scripts/measure-chat-render.ts",
         "test": "bun --conditions=source test",
-        "test:visuals": "bun --config=integration.bunfig.toml --conditions=source test ./src/chat/visual-viewport.integration.test.ts"
+        "test:visuals": "bun --config=integration.bunfig.toml --conditions=source test ./src/chat/visual-viewport.integration.test.ts",
+        "test:scroll": "bun --config=integration.bunfig.toml --conditions=source test ./src/chat/timeline-scroll.integration.test.ts"
     },
     "dependencies": {
         "@adecore/agent-contracts": "workspace:*",

@@ -1,5 +1,5 @@
 import { describe, expect, spyOn, test } from 'bun:test';
-import { scheduledWakeupId, type ChatInfo } from '@adecore/agent-contracts';
+import { scheduledWakeupId, type ChatEvent, type ChatInfo } from '@adecore/agent-contracts';
 import type { BackendEvent } from '../backends/backend.ts';
 import { ManualClock } from '../testing/manual-clock.ts';
 import { flush, info, rig } from './chat-session.fixture.test.ts';
@@ -66,6 +66,92 @@ test('streamed output and progress keep a workflow alive without a walk through 
     clock.advance(60_000);
     expect(run.session.thread.get(workflow!.id)).toMatchObject({ workflow: { stalledAt: clock.now() } });
     await run.session.dispose();
+});
+
+describe('the steps of a running workflow', () => {
+    const step = (ref: string, description: string): BackendEvent => ({ type: 'tool.progress', ref, startedAt: null, description });
+
+    const launch = async () => {
+        const clock = new ManualClock();
+        const sent: { at: number; event: ChatEvent }[] = [];
+        const run = rig({ clock, emit: (event) => sent.push({ at: clock.now(), event }) });
+
+        run.session.send('launch');
+        await flush();
+        run.event({ type: 'tool.started', ref: 'workflow', name: 'Workflow', input: {}, parentRef: null });
+        run.event({ type: 'tool.done', ref: 'workflow', state: 'done', output: 'Workflow launched in background. Task ID: wf' });
+        run.event({ type: 'workflow.progress', ref: 'workflow', workflow: { name: 'Build', taskId: 'wf', phases: [], agents: [] } });
+        sent.length = 0;
+
+        const workflow = () => {
+            const item = run.session.thread.list().find((entry) => entry.kind === 'tool' && entry.name === 'Workflow');
+
+            return item?.kind === 'tool' ? item : undefined;
+        };
+
+        return { run, clock, sent, workflow };
+    };
+
+    test('a step sends nothing, and a report of the agents goes out once', async () => {
+        const { run, clock, sent, workflow } = await launch();
+
+        clock.advance(300);
+        run.event(step('workflow', 'Read: one'));
+        expect(sent).toEqual([]);
+        expect(workflow()).toMatchObject({ progress: { description: 'Read: one' }, workflow: { name: 'Build', lastProgressAt: clock.now() } });
+
+        run.event({ type: 'workflow.progress', ref: 'workflow', workflow: { name: 'Build', phases: [{ index: 1, title: 'Test' }], agents: [] } });
+        expect(sent.map(({ event }) => event)).toMatchObject([{ type: 'item', item: { workflow: { phases: [{ title: 'Test' }] } } }]);
+        await run.session.dispose();
+    });
+
+    test('steps alone keep it from stalling, with an event at least every minute', async () => {
+        const { run, clock, sent, workflow } = await launch();
+        let last = clock.now();
+
+        for (let i = 0; i < 60; i++) {
+            clock.advance(10_000);
+            run.event(step('workflow', `Read: ${i}`));
+            last = sent.at(-1)?.at ?? last;
+            expect(clock.now() - last).toBeLessThan(60_000);
+        }
+
+        expect(sent).toHaveLength(10);
+        expect(workflow()?.workflow?.stalledAt).toBeUndefined();
+        await run.session.dispose();
+    });
+
+    test('five minutes without a step warn, and the next step takes the warning back in one event', async () => {
+        const { run, clock, sent, workflow } = await launch();
+
+        clock.advance(4 * 60_000);
+        run.event(step('workflow', 'Read: one'));
+        clock.advance(5 * 60_000 - 1);
+        expect(workflow()?.workflow?.stalledAt).toBeUndefined();
+        clock.advance(1);
+        expect(workflow()?.workflow?.stalledAt).toBe(clock.now());
+
+        sent.length = 0;
+        clock.advance(1_000);
+        run.event(step('workflow', 'Read: two'));
+        expect(sent).toHaveLength(1);
+        expect(sent[0]?.event).toMatchObject({ item: { progress: { description: 'Read: two' }, workflow: { stalledAt: undefined } } });
+        await run.session.dispose();
+    });
+
+    test('a step of any other call still goes out every time', async () => {
+        const { run, sent } = await launch();
+
+        run.event({ type: 'tool.started', ref: 'build', name: 'Bash', input: { command: 'make' }, parentRef: null });
+        sent.length = 0;
+        run.event(step('build', 'Compile'));
+        run.event(step('build', 'Link'));
+        expect(sent.map(({ event }) => event)).toMatchObject([
+            { item: { name: 'Bash', progress: { description: 'Compile' } } },
+            { item: { name: 'Bash', progress: { description: 'Link' } } }
+        ]);
+        await run.session.dispose();
+    });
 });
 
 describe('background work recovered from a stored chat', () => {
@@ -388,6 +474,34 @@ describe('subagents still at work after the turn', () => {
         expect(run.session.info.delegating).toBeUndefined();
         await run.session.dispose();
     });
+
+    test('are named on the info, foreground ones too, until the next message after they settled', async () => {
+        const run = rig();
+        run.session.send('go');
+        await flush();
+
+        for (const [ref, description] of [
+            ['first', 'Build the calendar'],
+            ['second', 'Build the weather']
+        ] as const) {
+            run.event({ type: 'task.started', ref, description, subagentType: 'general-purpose', prompt: null, background: false });
+        }
+
+        run.event({ type: 'task.done', ref: 'first', summary: 'Built', ok: true });
+        expect(run.session.info.subagents).toMatchObject([
+            { toolUseId: 'first', title: 'Build the calendar', status: 'done' },
+            { toolUseId: 'second', title: 'Build the weather', status: 'running' }
+        ]);
+
+        run.event({ type: 'task.done', ref: 'second', summary: 'Built', ok: true });
+        run.event({ type: 'turn.done', state: 'done', costUsd: 0 });
+        expect(run.session.info.subagents).toHaveLength(2);
+
+        run.session.send('thanks');
+        await flush();
+        expect(run.session.info.subagents).toBeUndefined();
+        await run.session.dispose();
+    });
 });
 
 describe('stopping one subagent of the CLI', () => {
@@ -507,6 +621,90 @@ describe('stopping one subagent of the CLI', () => {
         run.event(started('t1', null));
         expect(() => run.session.stopSubagent('t1')).toThrow('A turn is running');
         run.event({ type: 'turn.done', state: 'done', costUsd: 0 });
+        expect(run.session.stopSubagent('t1')).toBe('marked');
+        expect(row(run.session, 't1')).toMatchObject({ status: 'failed' });
+        await run.session.dispose();
+    });
+
+    test('a backend that can end the turn of a subagent does so for a row that is stopped and for all of them', async () => {
+        const run = rig();
+        const asked: Array<readonly string[] | undefined> = [];
+
+        run.backend.stopSubagents = (threadIds) => {
+            asked.push(threadIds);
+
+            return threadIds ?? ['thread-2'];
+        };
+
+        const notes = () => run.session.thread.list().flatMap((item) => (item.kind === 'note' ? [item.text] : []));
+
+        run.session.send('go');
+        await flush();
+
+        for (const [ref, threadId] of [
+            ['t1', 'thread-1'],
+            ['t2', 'thread-2'],
+            ['t3', 'thread-3']
+        ]) {
+            run.event({ type: 'task.started', ref: ref!, description: ref!, subagentType: null, prompt: null, background: true, threadId });
+        }
+
+        run.event({ type: 'turn.done', state: 'done', costUsd: 0 });
+        run.session.stopSubagent('t1');
+        expect(asked).toEqual([['thread-1']]);
+        expect(notes()).toEqual(['"t1" was stopped.']);
+
+        run.session.markSubagentsStopped();
+        expect(asked).toEqual([['thread-1'], undefined]);
+        expect(['t1', 't2', 't3'].map((ref) => row(run.session, ref)?.status)).toEqual(['failed', 'failed', 'failed']);
+        expect(notes().slice(1)).toEqual(['"t2" was stopped.', expect.stringContaining('"t3" was marked as stopped.')]);
+        await run.session.dispose();
+    });
+
+    test('a backend that answers later which turns it ended has only the rows marked that still run by then', async () => {
+        const run = rig();
+        const { promise, resolve } = Promise.withResolvers<readonly string[]>();
+        run.backend.stopSubagents = () => promise;
+        run.session.send('go');
+        await flush();
+
+        for (const [ref, threadId] of [
+            ['t1', 'thread-1'],
+            ['t2', 'thread-2']
+        ]) {
+            run.event({ type: 'task.started', ref: ref!, description: ref!, subagentType: null, prompt: null, background: true, threadId });
+        }
+
+        run.event({ type: 'turn.done', state: 'done', costUsd: 0 });
+        run.session.markSubagentsStopped();
+        expect(row(run.session, 't1')).toMatchObject({ status: 'running' });
+
+        run.event({ type: 'task.done', ref: 't2', taskId: null, summary: null, ok: true });
+        resolve(['thread-1', 'thread-2']);
+        await flush();
+        expect(row(run.session, 't1')).toMatchObject({ status: 'failed' });
+        expect(row(run.session, 't2')).toMatchObject({ status: 'done' });
+        expect(run.session.thread.list().at(-1)).toMatchObject({ kind: 'note', text: '"t1" was stopped.' });
+        await run.session.dispose();
+    });
+
+    test('a subagent the CLI would not stop after all runs again, and can be stopped once more', async () => {
+        const run = rig();
+        run.backend.stopSubagents = (threadIds) => threadIds ?? ['thread-1'];
+        run.session.send('go');
+        await flush();
+        run.event({ type: 'task.started', ref: 't1', description: 'survey', subagentType: null, prompt: null, background: true, threadId: 'thread-1' });
+        run.event({ type: 'turn.done', state: 'done', costUsd: 0 });
+        run.session.markSubagentsStopped();
+        run.event({ type: 'stop.refused', taskId: 'thread-1', message: 'the worker is still running' });
+
+        expect(row(run.session, 't1')).toMatchObject({ status: 'running', finishedAt: null });
+        expect(run.session.thread.list().at(-1)).toMatchObject({
+            kind: 'note',
+            level: 'warning',
+            text: '"survey" could not be stopped and works on: the worker is still running'
+        });
+
         expect(run.session.stopSubagent('t1')).toBe('marked');
         expect(row(run.session, 't1')).toMatchObject({ status: 'failed' });
         await run.session.dispose();

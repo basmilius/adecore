@@ -52,7 +52,7 @@ export function fakeAcpV2With(options: FakeAcpV2Options = {}): FakeCli {
             update({ sessionUpdate: 'agent_message', messageId, content: [{ type: 'text', text }] });
         };
 
-        const idle = (stopReason: string): void => {
+        const idle = (stopReason: string, error?: unknown): void => {
             if (!running) {
                 return;
             }
@@ -63,7 +63,8 @@ export function fakeAcpV2With(options: FakeAcpV2Options = {}): FakeCli {
                 sessionUpdate: 'state_update',
                 state: 'idle',
                 stopReason,
-                usage: { totalTokens: 30, inputTokens: 20, outputTokens: 10 }
+                usage: { totalTokens: 30, inputTokens: 20, outputTokens: 10 },
+                ...(error === undefined ? {} : { error })
             });
         };
 
@@ -129,6 +130,15 @@ export function fakeAcpV2With(options: FakeAcpV2Options = {}): FakeCli {
             if (last === 'mode?') {
                 say('m1', `mode: ${mode}, model: ${model}`);
                 idle('end_turn');
+
+                return;
+            }
+
+            // A turn that fails after its prompt was taken, with the JSON-RPC error the prompt names, if any.
+            if (last.startsWith('fail:')) {
+                const error = last.slice(5).trim();
+                say('m1', 'half a reply');
+                idle('error', error === '' ? undefined : JSON.parse(error));
 
                 return;
             }

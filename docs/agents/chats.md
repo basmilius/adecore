@@ -22,7 +22,11 @@ The CLI starts on the first message, not on create, and stays up between turns. 
 
 `chat.send` returns `{ queued, turnId }`. During a turn, a message waits in `info.queue` (`delivery: "queue"`, the default). With `delivery: "steer"` it joins the running turn, and the reply carries that turn's id. Slash commands, settings changes, backends without `steerTurn` and turns not yet started still queue. If a steer goes unconfirmed, the queue pauses until an explicit retry.
 
+A client that names a `requestId` may repeat a send whose answer it lost. The message keeps the id, so a repeat after the host restarted answers as the first one did and sends nothing twice.
+
 `ChatSession.sendInput` delivers what a person sends. `ChatSession.send` queues the host's own follow-ups for a new turn. `chat.unqueue` takes a message back for editing, or fails with `request-not-found` when it already went. `chat.sendNow` moves a queued message to the front and stops the running turn. Stopping a turn or hitting the usage limit can pause the queue (`queuePaused`), so check the info before you count on the rest going out.
+
+Claude Code reads a steer only once its running tool call returned. When a person steers and a shell command of the main agent has run for 10 seconds, or gets there while the steer waits, the Claude backend asks the CLI to move that command to the background. The command runs on, is in `info.background` where `chat.stopTask` stops it, and its end wakes the agent. A shorter command, a command of a subagent and a CLI with background tasks turned off keep the steer waiting. Another call of the same step that still runs, such as a web fetch or an MCP call, does too, even once the command moved. So does a message through `steerMessages`, which never moves a command. A backend of your own reads `byPerson` on the `TurnInput` to tell the two apart.
 
 Clients get deltas joined into fewer events. The host's thread always holds the whole text. `chat.status` goes to every client with the chat's info and a summary of open requests. A turn is `running`, `done`, `aborted` or `error`. `info.running` only says whether the process lives. An idle chat can still run a background shell or subagent.
 
@@ -46,7 +50,7 @@ For a question the CLI never asked, such as a card a context command waits on, c
 
 ## Subagents
 
-`chat.subagent` reads a delegated agent's conversation from the CLI's transcript, a page at a time. With `watch: true` it sends `chat.subagentChanged` as it grows. `chat.stopSubagent` stops a subagent a task opened, and its parent and siblings go on. It fails with `subagent-stale` during a turn of another process. Otherwise it only marks the row stopped. `chat.stopTask` stops one background shell or monitor, where the CLI supports it.
+`chat.subagent` reads a delegated agent's conversation from the CLI's transcript, a page at a time. With `watch: true` it sends `chat.subagentChanged` as it grows. `chat.stopSubagent` stops a subagent a task opened, and its parent and siblings go on. It fails with `subagent-stale` during a turn of another process. Otherwise it only marks the row stopped. `chat.stopTask` stops one background shell, monitor or MCP call, where the CLI supports it. An MCP call Claude Code moved to the background is in `info.background` with the kind `monitor`. A Claude skill with `context: fork` that a person runs has no tool call behind it, so its row carries the agent's own id as `toolUseId`.
 
 A subagent row with `origin: HOST_TASK_ORIGIN` and a `childId` reads that child's chat instead of a CLI transcript. Stored children load on demand. Watches report changes against the parent row and end when the client disconnects, releases the watch or the parent is removed. `subagentItems` reads the full child conversation. Pass `stopNode(nodeId, reason)` as the third argument of `stopSubagent` to stop host-managed work; the host decides how a node stops. A task whose child has no stored chat remains a host operation.
 
@@ -72,13 +76,15 @@ new ChatCore({ ...options, sidecars: [plans] });
 
 ## Goals
 
-`/goal <objective>` sets a goal and `/goal` alone shows its state. `/goal pause`, `/goal resume` and `/goal clear` act on it. The goal is `info.goal`. Claude Code pursues it within one turn. Its check sees only the CLI's own background work, so while a task the chat gave still owes it a wake (`taskRows`), the turn ends at the check instead of sending the agent on, and the goal stays active until the wake's turn checks it again. Codex opens further turns itself until the goal is met. Stopping a Codex turn pauses its goal first.
+`/goal <objective>` sets a goal and `/goal` alone shows its state. `/goal pause`, `/goal resume` and `/goal clear` act on it. The goal is `info.goal`. Claude Code pursues it within one turn. Its check sees only the CLI's own background work, so while a task the chat gave still owes it a wake (`taskRows`), the turn ends at the check instead of sending the agent on, and the goal stays active until the wake's turn checks it again. When Claude Code ends a turn because its Stop hooks sent the agent back too many times in a row, the goal is paused with a note, and the next message takes it up again. Codex opens further turns itself until the goal is met. Stopping a Codex turn pauses its goal first.
 
 While a goal is active, messages queue, `delivery: "steer"` included. `chat.goal` pauses, resumes or clears without a turn on a CLI with goal calls. Otherwise it sends `/goal` as a turn and fails with `chat-busy` during a turn. A met goal clears from `info.goal` on the next message.
 
 ## Searching and resuming
 
-`searchThreadItems(items, query, { limit })` from `@adecore/agents/chat` returns up to `limit` hits, each with a snippet, for the user and assistant messages that match. `findClaudeSession(projectsDir, sessionId, cwd?)` returns the path of a Claude session's transcript, searching `cwd`'s project folder first. It caches the location, so call it as often as you need.
+`searchThreadItems(items, query, { limit })` from `@adecore/agents/chat` returns up to `limit` hits, each with a snippet, for the user and assistant messages that match. The newest hits come first. A message is matched as it reads once drawn, without Markdown marks or link targets, and any run of white space counts as one space. An address (`https://example.com`, `example.com/docs`) also finds the messages that link to it, and a query with `*`, `_` or a backslash the messages whose source holds it, such as `src/__tests__/lexer.ts`. A UI block is matched by its text fallback.
+
+`findClaudeSession(projectsDir, sessionId, cwd?)` returns the path of a Claude session's transcript, searching `cwd`'s project folder first. It caches the location, so call it as often as you need.
 
 `listClaudeSessions` and `listCodexSessions` from `@adecore/agents/chat` list CLI sessions started outside your app, newest first, as `ExternalSession` records. They read through a `SessionFs`, and `nodeSessionFs()` reads the real disk. Both leave out Codex forks and subagents (`isForkOrSubagent`).
 
@@ -111,11 +117,19 @@ Ending a CLI closes its input, then sends SIGTERM and SIGKILL to its process gro
 
 A turn running when the host went down loads as aborted, with a note from `notResumedNote`. If `onInterruptedRun` returns `true`, the host owes a resume instead and calls `recoverInterrupted()` and `resumeRun(chatId, turnId, attempt)` when ready. `endedAt`, `unownedReason` and `resumeWords` mark deliberate stops and word the resume.
 
+A Claude Code turn that failed because the login no longer works leaves one error note that names the account and carries `signIn`. The next message starts a new process, which reads the renewed login. A refused API key keeps the CLI's own error, since logging in does not replace it.
+
+The MCP servers that Claude Code could not start, or that need a login of their own, share one warning per start of the process. It gains names when more servers fail and drops those that connected, and a later start names only servers the chat has not named yet. A claude.ai connector that needs a login is left out, since Claude Code lists every connector, also the ones nobody logged in to.
+
+A message the CLI had not taken yet goes out again as it was, with its attachments, instead of the prompt of `resumeWords`. The turn says so with `deliveryPending` until the CLI takes the prompt. A message whose history Codex refused waits the same way until a new thread takes it. A CLI that had just taken it without confirming it hears the message twice.
+
+Messages that waited behind a turn nobody resumes stay in the queue, which loads as paused. A message that only waited for background work to end (`queueHeld`) goes out once the chat has loaded, since that work ended with the host.
+
 A turn that hit the usage limit or an overloaded model ends as an `error` turn with a `limit`. Resuming it when the limit lifts needs `limitResume` on the core, which `AgentHost` does not install. `resumeAtReset` on a chat turns it off for that chat. Moving the chat to another account is always the person's choice.
 
-Background work goes down with the host too. A chat that loads after a restart tells its agent in one note what it lost: the turn it was in, every command and monitor by its full text, and every subagent and workflow, with the advice to restart what is still needed. A resumed turn hears that note with its resume prompt. `recoverInterrupted()` also loads a chat that still listed commands in the background. When no turn of such a chat is taken up again, the core hands the `LostWork` to the `lostWork` hook. A host that wants the agent to hear it right away owes the chat a turn, and checks `owesRestartWake(noteId)` on the session before opening it.
+Background work goes down with the host too. A chat that loads after a restart tells its agent in one note what it lost: the turn it was in, every command and monitor by its full text, and every subagent and workflow, with the advice to restart what is still needed. A resumed turn hears that note with its resume prompt. `recoverInterrupted()` also loads a chat that still listed commands in the background or whose queue waited for background work. When no turn of such a chat is taken up again, the core hands the `LostWork` to the `lostWork` hook. A host that wants the agent to hear it right away owes the chat a turn, and checks `owesRestartWake(noteId)` on the session before opening it.
 
-A turn that was running when the host went down is an `InterruptedRun`: the chat, the turn and the attempt that would take it up. A session decides which turn it takes up, or why that turn ends. `ResumeWords` say how: what the CLI is told and the note a person reads.
+A turn that was running when the host went down is an `InterruptedRun`: the chat, the turn and the attempt that would take it up. A session decides which turn it takes up, or why that turn ends. `ResumeWords` say how: what the CLI is told and the note a person reads. Let your own prompt tell the agent to check whether its last step went through before it repeats it, as the default one does.
 
 ### Replacing the host during a turn
 
@@ -129,9 +143,15 @@ A host that is replaced, such as by an update, can leave its CLIs running. Give 
 
 Make the backend in the other process with `createClaudeProvider` or `createCodexProvider`. Both launch by the version of their CLI, which `detectedVersion()` of the host's own provider gives: pass it as `installedVersion` to Claude and as `version` to Codex.
 
-A runner passes errors on as they were. A session starts a CLI once more after an `AgentTimeoutError` and after no other error.
+A runner passes errors on as they were, since a session acts on two of them. It starts a CLI once more after an `AgentTimeoutError`. A `ResumeFailedError` says the CLI did not take up its session, with what the CLI said as its `cause`; the second one for the same session starts a new session.
 
 `limitedTurn(items)` returns the last turn of a thread when it stopped on a limit. `limitResumeAt(items, turn, now)` returns when the host takes it up again, or `null`: a usage limit at its reset, an overload after 1, 5 and 15 minutes. A session also needs the host's switch, a clock and a way to owe the resume.
+
+## A lost session
+
+A CLI can lose the session of a chat: its transcript is gone, or the API refuses the history Codex kept. The chat goes on in a new session by itself. The new session reads the thread as text in front of the person's message, through [`boundedTranscript`](/agents/tools#chat-transcripts) with 24 KB. The thread gets a note with the CLI's reason and one with that text. When a Codex thread or an ACP session is missing, a slash command goes out without the text, and the next message carries it.
+
+Codex and ACP agents can also refuse a resume. A Codex thread that is missing, empty or damaged is lost, and so is an ACP session the agent does not have. The backend takes an archived Codex thread out of the archive and resumes it, and it is lost only if that fails. Any other failure may pass, such as an overload, a silence or an exit. The turn then fails with the CLI's message and the chat keeps its session. If the next message meets a failed resume too, it goes on in a new session.
 
 ## Parts of the core
 

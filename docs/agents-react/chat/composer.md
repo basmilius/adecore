@@ -70,7 +70,7 @@ The composer holds what it sent until that promise settles, and never sends it a
 
 An `uncertain` message never goes back into the box by itself, where the next Enter would send it a second time. It waits whole beside the box, with a line that says it may have been sent and a Put back button, so a person can look at the conversation first. The same goes for a queued message that was taken out of the queue or saved there without an answer: the machine may have let go of it, so the copy is kept, and the line says it may still be in the queue.
 
-Continue after a stopped turn goes through `onSend` as well, with a fixed prompt and no draft to bring back. A `refused` Continue puts the button back. An `uncertain` one does too, under a line that says it may have been sent, so the composer itself warns where the host says nothing.
+Continue after a stopped turn goes through `onSend` as well, with a fixed prompt and no draft to bring back. It takes the place of Stop, so it ignores the second click of a double click and any click in the first half second after Stop left. A `refused` Continue puts the button back. An `uncertain` one does too, under a line that says it may have been sent, so the composer itself warns where the host says nothing.
 
 The answer may come after the composer that sent the message is gone, such as in a view that was closed or hidden meanwhile. The message then waits for the next composer of that chat on the page and comes back there. It is kept in memory only, so it does not outlive the page.
 
@@ -100,7 +100,8 @@ The send key is the person's `sendKey` in the [chat preferences](/agents-react/g
 | Mod+Shift+Enter             | Sends the other way too, where Mod+Enter is the send key.                    |
 | Mod+Alt+Enter               | Sends, then opens a new chat through the host's `openNewChat`; without it, sends the other way. |
 | Tab, Shift+Tab in a fence   | Indent and outdent. Outside a fence, Tab moves the focus.                     |
-| Up and Down in a picker     | Move through it; Enter or Tab picks.                                         |
+| Up and Down in a picker     | Move through it; Enter or Tab picks. With a modifier, Enter does what it does without a picker and sends the text as typed. |
+| Escape in a picker          | Closes it. Enter then sends the text as typed, and the next Escape leaves the box. |
 | Up in an empty box          | Brings back an earlier message; Escape puts it back.                         |
 | PageUp, PageDown            | Scroll the thread.                                                           |
 | Mod+S                       | Stashes the draft; in an empty box, brings back the newest stashed prompt.   |
@@ -123,7 +124,7 @@ import { GoalPill } from '@adecore/agents-react/chat/ui';
 
 ## Pickers and pasting
 
-`@` searches files through the host's `searchFiles` and lists the chats of `useReferableChats` above them. `$` lists the CLI's skills. A sigil opens a picker only at the start of a word.
+`@` searches files through the host's `searchFiles` and lists the chats of `useReferableChats` above them. `$` lists the CLI's skills. A sigil opens a picker only at the start of a word, and `$` also after the `*` of bold or italic text (`**$review**`).
 
 A host's `useSkills(scopeId, chatId)` adds skills of its own above the CLI's, each a `HostSkill`: the `name` the text holds as `$name`, the `title` a person reads, a `description` for the hint and an `AgentMark` as its `icon`. Typing after `$` finds one by its title or its name. Its chip shows the title under that mark, while the text, the send, a copy and a paste keep `$name`. The send lists it in `skills` like any other; leave its name out of what the CLI runs with the agents host's `hostSkillsFor`. While the list is empty, loading or failed, `$` shows the CLI's skills alone.
 
@@ -132,6 +133,8 @@ const CHAT_HOST: Partial<ChatHost> = {
     useSkills: (scopeId, chatId) => useSkillsOf(scopeId, chatId) ?? NO_SKILLS
 };
 ```
+
+Copied cells or words can come with a picture of themselves. When the clipboard holds plain text, HTML and one picture, the text is pasted and the picture left out.
 
 A pasted or dropped file becomes an attachment, within the contract's [limits](/agent-contracts/conversation#attachments). Files that are still being read count toward those limits, and a send waits for them. The room they will take, in number and in bytes, is held with their place in the text, and every way a file gets into a draft counts it: another file a person adds, a pill pasted back after a cut, an undo. A file that comes back into the draft meanwhile can still take the last room; the files that were being read then all stay out, the draft is left as it is and a line says which file did not fit. That send is the draft as it stood with those files: it is called off when a read fails, a paste is taken back or added, the box gets another draft, or anything else changes it, whether the person edits it or text reaches it from outside, such as `offerDraft` or a stashed prompt. Enter then sends what they see. A file that is still being read for a draft the box no longer holds is left behind at once and has no part in any of this. A file lands only in the draft it was added to and at the place held for it. When that draft or that place is gone by the time it is read, a line says the file was not added. Long pasted text becomes a `paste-1.txt` attachment, whose pill takes the place of the paste. Past `PROMPT_COUNTER_FROM` characters the box shows a counter, and past `PROMPT_MAX_CHARS` it refuses to send. The counter counts the text as it leaves, so a pill counts as its label.
 
@@ -159,7 +162,7 @@ A message that comes back with its own files (taken back from the queue, opened 
 
 Each chat keeps its draft while the composer is away; see [Persistence](/agents-react/guide/persistence). `offerDraft(chatId, text)` puts text under the draft for a person to send, mounted or not.
 
-The stash holds prompts for every chat. Mod+S puts the draft there, and the stash picker lists them. A restored prompt brings back its text, mentions and skills, not its files. A pill goes on the shelf as its label, `[Image #N]` or `[File #N]`, which is plain text when the prompt comes back.
+The stash holds prompts for every chat. Mod+S puts the draft there, and the stash picker lists them. A restored prompt brings back its text, mentions, skills and references, not its files. In a box that holds a draft it goes under that draft. A pill goes on the shelf as its label, `[Image #N]` or `[File #N]`, which is plain text when the prompt comes back.
 
 A send during a turn queues the message. Option or Alt with Send or Enter steers the running agent instead, and `useSendDelivery` reverses the two. The composer passes `delivery: "steer"` or `delivery: "queue"` in `ChatSendExtras`. Steering needs the provider's [`steer` capability](/agent-contracts/providers#providers); without it every send queues. A person can send a queued message at once or take it back into the draft.
 

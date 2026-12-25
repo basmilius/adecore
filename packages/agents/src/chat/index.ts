@@ -7,7 +7,7 @@ export type { ApiHostTools } from './api-chat.ts';
 export type { ApiToolDefinition } from './api-tools.ts';
 export { AttachmentStore } from './attachment-store.ts';
 export type { BackendCalls, BackendRunner, CarriedBackend } from './backend-runner.ts';
-export { AgentTimeoutError } from '../backends/backend.ts';
+export { AgentTimeoutError, ResumeFailedError } from '../backends/backend.ts';
 export type { BackendChange, BackendLaunch, ChatMcpServer, TurnInput, ApprovalDecision, BackendEvent, BackendHost, ChatBackend } from '../backends/backend.ts';
 export { runningInBackground } from './background-work.ts';
 export { BookmarkStore } from './bookmark-store.ts';

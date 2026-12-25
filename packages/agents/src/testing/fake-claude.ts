@@ -639,6 +639,23 @@ export function fakeClaude(io: FakeIo): FakeProgram {
             return;
         }
 
+        // The turn the CLI ends itself, after its Stop hooks sent the agent back too many times in a row.
+        if (text === 'stop hook limit') {
+            assistantText('Two tests still fail.');
+
+            out({
+                type: 'system',
+                subtype: 'informational',
+                level: 'warning',
+                content: 'A hook blocked the turn from ending 9 consecutive times',
+                session_id: sessionId
+            });
+
+            result();
+
+            return;
+        }
+
         // `/clear` discards the conversation: the reset, a result that spent nothing, and an init under a new session id.
         if (text === '/clear') {
             const previous = sessionId;
@@ -1219,9 +1236,11 @@ export function fakeClaude(io: FakeIo): FakeProgram {
          * A command the main agent sends to the background, framed the way Claude Code 2.1.322 runs one. It ends
          * before the turn's last answer with `background bash: early`, after the turn otherwise. Either way its
          * notification opens a turn of the CLI's own once the turn that started it ended, which says what it came to.
+         * With `background bash: refused` the API refuses the login in that turn.
          */
         if (text.startsWith('background bash:')) {
-            const early = text.slice(16).trim() === 'early';
+            const how = text.slice(16).trim();
+            const early = how === 'early';
             const toolUseId = 'toolu_bg_bash';
 
             const ended = (): void => {
@@ -1296,6 +1315,13 @@ export function fakeClaude(io: FakeIo): FakeProgram {
                     slash_commands: [],
                     argv: args
                 });
+
+                if (how === 'refused') {
+                    refusal('OAuth token has expired. Please run /login', 'authentication_failed', 401);
+
+                    return;
+                }
+
                 assistantText('the build passed');
                 result({ kind: 'task-notification' });
             });
@@ -1670,8 +1696,9 @@ export function fakeClaude(io: FakeIo): FakeProgram {
                     });
                 }
 
-                const message = frame.message as { content: Array<{ text: string }> };
-                handleUser(message.content[0]?.text ?? '');
+                const message = frame.message as { content: Array<{ text?: string }> };
+                // Attached pictures stand in front of the text.
+                handleUser(message.content.find((block) => block.text !== undefined)?.text ?? '');
             } else if (frame.type === 'control_response') {
                 handleControlResponse(frame.response as Record<string, unknown>);
             } else if (frame.type === 'control_request') {

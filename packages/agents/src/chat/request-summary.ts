@@ -38,6 +38,17 @@ function clipPath(path: string, max: number): string {
     return `…${path.slice(/[\uDC00-\uDFFF]/.test(path[start] ?? '') ? start + 1 : start)}`;
 }
 
+/* Keeps both ends of a reason: one about a path starts with the path it asks for and ends with where that leads. */
+function clipMiddle(text: string, max: number): string {
+    if (text.length <= max) {
+        return text;
+    }
+
+    const head = Math.floor(max / 3);
+
+    return cut(text, head) + clipPath(text, max - head);
+}
+
 function firstLine(text: string): string {
     return text.trim().split('\n', 1)[0] ?? '';
 }
@@ -113,7 +124,9 @@ export function approvalSummary(item: ChatApprovalItem): ChatRequestApproval {
     const command = change === null ? str(input.command) : null;
     const diff = change === null ? null : clipLines(change.lines, CHAT_REQUEST_LIMITS.diffLines, CHAT_REQUEST_LIMITS.diff);
     const shell = command === null ? null : clipLines(splitLines(command), CHAT_REQUEST_LIMITS.commandLines, CHAT_REQUEST_LIMITS.command);
-    const truncated = diff?.truncated === true || shell?.truncated === true;
+    const reason = item.reason === undefined ? undefined : clipMiddle(item.reason, CHAT_REQUEST_LIMITS.description);
+    // A reason can hold where an edit really lands, so a person who sees a part of it has not seen the whole request.
+    const truncated = diff?.truncated === true || shell?.truncated === true || reason !== item.reason;
 
     return {
         toolName: clip(item.toolName, CHAT_REQUEST_LIMITS.subject),
@@ -124,6 +137,7 @@ export function approvalSummary(item: ChatApprovalItem): ChatRequestApproval {
                   ? clip(firstLine(command), CHAT_REQUEST_LIMITS.subject)
                   : subjectOf(input),
         description: item.description === null ? null : clip(item.description, CHAT_REQUEST_LIMITS.description),
+        ...(reason === undefined ? {} : { reason }),
         ...(change === null ? {} : { path: clipPath(change.path, CHAT_REQUEST_LIMITS.subject) }),
         ...(change !== null && change.files > 1 ? { files: change.files } : {}),
         ...(diff === null || diff.text === '' ? {} : { diff: diff.text }),

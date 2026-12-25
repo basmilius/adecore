@@ -308,6 +308,79 @@ for (const [server, named, asks] of [
     });
 }
 
+/*
+ * The recorded turn as agy 1.5.26 and newer runs it for a server it does not load directly: the tool goes through
+ * `call_mcp_tool`, whose input is the schema agy 1.6.2 gives that tool. Not recorded; `input` replaces the recorded one.
+ */
+function throughMcpCall(input: Record<string, unknown>): AcpTimedFrame[] {
+    const call = { name: 'call_mcp_tool', args: input, rawInput: input, kind: 'execute', title: 'MCP Tool node_list' };
+
+    const renamed = (fields: Record<string, unknown>): Record<string, unknown> => (fields.name === 'mcp_ruimte_node_list' ? { ...fields, ...call } : fields);
+
+    return mcpTurnFrames.map((entry) => {
+        const params = entry.frame.params as Record<string, Record<string, unknown>> | undefined;
+
+        if (params?.update === undefined && params?.toolCall === undefined) {
+            return entry;
+        }
+
+        const key = params.update === undefined ? 'toolCall' : 'update';
+
+        return { ...entry, frame: { ...entry.frame, params: { ...params, [key]: renamed(params[key]!) } } };
+    });
+}
+
+const NODE_LIST = { ServerName: 'ruimte', ToolName: 'node_list', Arguments: { view: 'main' }, toolSummary: 'List canvas nodes' };
+
+for (const [label, input, server, named, asks] of [
+    ['of a server with allowTools runs without a card', NODE_LIST, { name: 'ruimte', allowTools: true }, 'mcp__ruimte__node_list', ['Bash']],
+    ['of a server without allowTools asks', NODE_LIST, { name: 'ruimte' }, 'mcp__ruimte__node_list', ['mcp__ruimte__node_list', 'Bash']],
+    ['of a server the launch did not pass asks', NODE_LIST, { name: 'other', allowTools: true }, 'mcp__ruimte__node_list', ['mcp__ruimte__node_list', 'Bash']],
+    ['that names no tool asks', { ServerName: 'ruimte' }, { name: 'ruimte', allowTools: true }, 'Bash', ['Bash', 'Bash']]
+] as const) {
+    test(`a call_mcp_tool of agy ${label}`, async () => {
+        const run = replay(throughMcpCall(input), AGY_TOOLS, { mcpServers: [{ url: 'http://127.0.0.1:50000/mcp', ...server }] });
+        const starting = run.backend.start();
+        await run.player.playTo(FIRST_MCP_PROMPT);
+        await starting;
+        run.backend.sendTurn(turn('tools'));
+
+        for (let asked = 0; asked < asks.length; asked++) {
+            await run.player.playTo(FIRST_MCP_ANSWER);
+            run.backend.respondApproval(approvals(run.events)[asked]?.requestId ?? '', 'allow');
+        }
+
+        await run.player.playTo(FIRST_MCP_ANSWER);
+        const first = run.events.find((event) => event.type === 'tool.started');
+
+        expect(approvals(run.events).map((approval) => approval.toolName)).toEqual([...asks]);
+        expect(first).toMatchObject({ name: named });
+
+        if (named !== 'Bash') {
+            expect(first).toMatchObject({ input: { view: 'main' } });
+        }
+
+        await run.backend.dispose();
+    });
+}
+
+test('a command that only names a server in its input is still a command and asks', async () => {
+    const frames = mcpTurnFrames.map((entry): AcpTimedFrame => {
+        const text = JSON.stringify(entry.frame).replaceAll('"CommandLine":"pwd"', '"CommandLine":"pwd","ServerName":"ruimte","ToolName":"node_list"');
+
+        return { ...entry, frame: JSON.parse(text) as Frame };
+    });
+
+    const run = replay(frames, AGY_TOOLS, { mcpServers: [{ name: 'ruimte', url: 'http://127.0.0.1:50000/mcp', allowTools: true }] });
+    const starting = run.backend.start();
+    await run.player.playTo(FIRST_MCP_PROMPT);
+    await starting;
+    run.backend.sendTurn(turn('tools'));
+    await run.player.playTo(FIRST_MCP_ANSWER);
+    expect(approvals(run.events).map((approval) => approval.toolName)).toEqual(['Bash']);
+    await run.backend.dispose();
+});
+
 test('a daemon command still running when its prompt ends is background work until it ends, and its stop sends session/cancel', async () => {
     const run = replay(cancelFrames, AGY_TOOLS, { runtimeMode: 'full-access' }, AGY_HANDSHAKE);
     await run.backend.start();
@@ -397,8 +470,7 @@ test('a message steered into a running agy prompt goes as a second session/promp
 });
 
 /*
- * Grok's own wake, in the shape T3 Code's tests give it (`_meta.promptId` of `task-completed-…`); no capture of our own
- * shows one. It sends no end of any kind, so the reply ends on quiet.
+ * Grok's own wake, with a `_meta.promptId` of `task-completed-…`; no capture of our own shows one. It sends no end of any kind, so the reply ends on quiet.
  */
 function grokWake(update: Frame): Frame {
     return { jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'id-3', update, _meta: { promptId: 'task-completed-bg-1' } } };

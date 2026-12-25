@@ -34,6 +34,19 @@ describe('stripMarkdown', () => {
     test('leaves an underscore alone, because identifiers are full of them', () => {
         expect(stripMarkdown('the field is `file_path` and the_other_one')).toBe('the field is file_path and the_other_one');
     });
+
+    test('keeps code as it was written', () => {
+        expect(stripMarkdown('Run `rm -rf dist/*.js build/*.js` in `__init__.py`.')).toBe('Run rm -rf dist/*.js build/*.js in __init__.py.');
+        expect(stripMarkdown('```bash\n# clean\nrm -rf dist/*.js build/*.js\n```')).toBe('# clean\nrm -rf dist/*.js build/*.js');
+        expect(stripMarkdown('~~~md\n> **kept** [a](b)\n~~~')).toBe('> **kept** [a](b)');
+        expect(stripMarkdown('Before:\n\n    # indented\n    a = b * c * d')).toBe('Before:\n\n# indented\na = b * c * d');
+        expect(stripMarkdown('A ``tick ` inside`` and [`a[0]`](x.ts).')).toBe('A tick ` inside and a[0].');
+    });
+
+    test('keeps the indentation inside code that stands in a list or a quote', () => {
+        expect(stripMarkdown('- run\n\n  ```py\n  if a:\n      # b\n  ```')).toBe('- run\n\nif a:\n    # b');
+        expect(stripMarkdown('> ```sh\n> # one\n> two\n> ```')).toBe('# one\ntwo');
+    });
 });
 
 describe('messageTextOf', () => {

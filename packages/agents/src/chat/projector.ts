@@ -2,6 +2,7 @@ import type {
     ChatBackgroundTask,
     ChatEvent,
     ChatItem,
+    ChatNoteItem,
     ChatSubagentItem,
     ChatSubagentUsage,
     ChatToolItem,
@@ -10,7 +11,7 @@ import type {
 } from '@adecore/agent-contracts';
 import { clipText } from '@adecore/agent-contracts/text';
 import { isRecord } from '@adecore/utils/record';
-import type { BackendEvent } from '../backends/backend.ts';
+import type { BackendEvent, UnavailableMcpServer } from '../backends/backend.ts';
 import { str } from '../fields.ts';
 import { estimateContextBreakdown } from './context-breakdown.ts';
 import type { ChatThread } from './thread.ts';
@@ -146,9 +147,28 @@ export interface ProjectorCarry {
     stretch: { startedAt: number; tokens: number; saidAt: number | null } | null;
 }
 
+function mcpServersNote(servers: readonly UnavailableMcpServer[]): string {
+    const names = (needsLogin: boolean): string =>
+        servers
+            .filter((server) => server.needsLogin === needsLogin)
+            .map((server) => `"${server.name}"`)
+            .join(', ');
+
+    const failed = names(false);
+    const logins = names(true);
+
+    return [
+        `This chat runs without the tools of ${servers.length === 1 ? 'an MCP server' : `${servers.length} MCP servers`}.`,
+        ...(failed === '' ? [] : [`Failed to start: ${failed}.`]),
+        ...(logins === '' ? [] : [`Needs a login: ${logins}. Run /mcp in Claude Code in a terminal to log in.`])
+    ].join(' ');
+}
+
 interface ProjectorOptions {
     // How the CLI is named in the notes a stopped process leaves behind.
     providerName: string;
+    // The account the running CLI is logged in to, for the note that asks to log in again; null for a CLI with no login of its own.
+    account?(): { id: string; label: string } | null;
     now?(): number;
 }
 
@@ -160,6 +180,7 @@ interface ProjectorOptions {
 export class ThreadProjector {
     private readonly thread: ChatThread;
     private readonly providerName: string;
+    private readonly account: NonNullable<ProjectorOptions['account']>;
     private readonly now: () => number;
     // What the last background task said it did; the label of the turn the CLI opens about it.
     private taskSummary: string | null = null;
@@ -184,6 +205,7 @@ export class ThreadProjector {
     constructor(thread: ChatThread, options: ProjectorOptions) {
         this.thread = thread;
         this.providerName = options.providerName;
+        this.account = options.account ?? (() => null);
         this.now = options.now ?? Date.now;
     }
 
@@ -432,6 +454,7 @@ export class ThreadProjector {
                         toolName: event.toolName,
                         input: event.input ?? {},
                         description: event.description,
+                        ...(event.reason === undefined ? {} : { reason: event.reason }),
                         canAllowAlways: event.canAllowAlways,
                         ...(event.allowAlways ? { allowAlways: event.allowAlways } : {}),
                         decision: 'pending'
@@ -603,8 +626,18 @@ export class ThreadProjector {
                 events.push(this.note(event.level, event.text));
 
                 break;
+            case 'mcp.unavailable':
+                this.noteMcpServers(generation, event.servers, events);
+
+                break;
             case 'turn.done':
-                this.finishTurn(event.state, event.costUsd, event.error, events, event.native, event.limit);
+                if (event.state === 'error' && event.signIn === true) {
+                    events.push(this.signInNote(event.error));
+                } else if (event.error) {
+                    events.push(this.note('error', event.error));
+                }
+
+                this.finishTurn(event.state, event.costUsd, events, event.native, event.limit);
 
                 break;
             case 'failed':
@@ -900,7 +933,12 @@ export class ThreadProjector {
             output: tool.progress?.output ?? null
         };
 
-        events.push(this.thread.upsert({ ...tool, progress }));
+        const patched = this.thread.upsert({ ...tool, progress });
+
+        // The event would carry the whole script and every agent, for a line the workflow's own row does not show.
+        if (tool.workflow === undefined) {
+            events.push(patched);
+        }
     }
 
     private subagent(generation: number, ref: string): ChatSubagentItem | null {
@@ -1009,7 +1047,9 @@ export class ThreadProjector {
 
     /* What the CLI itself says about the delegation: which agent it is, and whether it blocks the turn. */
     private patchSubagentStart(generation: number, event: Extract<BackendEvent, { type: 'task.started' }>, events: ChatEvent[]): void {
-        const existing = this.thread.get(this.itemId(generation, event.ref));
+        const id = this.itemId(generation, event.ref);
+        // An agent no call opened goes by its own id, under which an earlier process may have left its row.
+        const existing = this.thread.get(id) ?? (event.ref === event.taskId ? this.taskSubagent(generation, event.ref, event.taskId) : null);
 
         // An agent a subagent opened, whose call the stream never showed, has no row to hang under.
         if (!existing && (event.depth ?? 1) > 1) {
@@ -1030,7 +1070,7 @@ export class ThreadProjector {
         }
 
         // A settled agent that starts again under another call was woken by a message, and works on in the background.
-        const resumed = event.resumed === true || (item.status !== 'running' && item.toolUseId !== event.ref);
+        const resumed = event.resumed === true || (item.status !== 'running' && item.id !== id);
         const ownCall = this.itemId(generation, item.toolUseId);
 
         if (resumed && item.id !== ownCall) {
@@ -1282,15 +1322,10 @@ export class ThreadProjector {
     private finishTurn(
         state: 'done' | 'aborted' | 'error',
         costUsd: number,
-        error: string | undefined,
         events: ChatEvent[],
         native: { turnId?: string; lastUuid?: string } | undefined,
         limit: ChatTurnLimit | undefined
     ): void {
-        if (error) {
-            events.push(this.note('error', error));
-        }
-
         // A turn that ended on its own finished its thought; every other end leaves the thought cut off.
         if (state === 'done') {
             this.closeThinking(events);
@@ -1363,14 +1398,51 @@ export class ThreadProjector {
         );
     }
 
-    private note(level: 'info' | 'warning' | 'error', text: string): ChatEvent {
+    /* One note per process, which names more servers as they fail, and leaves out those an earlier process already named. */
+    private noteMcpServers(generation: number, servers: readonly UnavailableMcpServer[], events: ChatEvent[]): void {
+        const id = this.itemId(generation, 'mcp');
+        const said = new Set(this.thread.list().flatMap((item) => (item.kind === 'note' && item.id !== id ? (item.mcpServers ?? []) : [])));
+        const unsaid = servers.filter((server) => !said.has(server.name));
+        const written = this.thread.get(id);
+
+        if (unsaid.length === 0) {
+            // They all connected after all, so the warning no longer holds and folds away with its turn.
+            if (written?.kind === 'note') {
+                events.push(this.thread.upsert({ ...written, mcpServers: [] }));
+            }
+
+            return;
+        }
+
+        const extra = { id, mcpServers: unsaid.map((server) => server.name) };
+
+        events.push(
+            written?.kind === 'note'
+                ? this.thread.upsert({ ...written, ...extra, text: mcpServersNote(unsaid) })
+                : this.note('warning', mcpServersNote(unsaid), extra)
+        );
+    }
+
+    /* A note shows its first line and folds the rest open, so what the API said stays within reach. */
+    private signInNote(error = 'The API refused the login of the CLI.'): ChatEvent {
+        const account = this.account();
+
+        return account === null
+            ? this.note('error', error)
+            : this.note('error', `The login of ${account.label} no longer works. Log in again, then send your message again.\n\n${error}`, {
+                  signIn: { account: account.id }
+              });
+    }
+
+    private note(level: 'info' | 'warning' | 'error', text: string, extra: Partial<Pick<ChatNoteItem, 'id' | 'signIn' | 'mcpServers'>> = {}): ChatEvent {
         const item: ChatItem = {
             id: `note-${this.now()}-${Math.random().toString(36).slice(2, 8)}`,
             kind: 'note',
             createdAt: this.now(),
             turnId: this.thread.info.activeTurnId,
             level,
-            text
+            text,
+            ...extra
         };
 
         return this.thread.upsert(item);

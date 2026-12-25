@@ -10,8 +10,9 @@ import { codexMcpArgs } from './cli-mcp.ts';
 import { codexGoal, CodexProtocol, spentUntil } from './codex-protocol.ts';
 import { codexTextResetAt, codexTimeZone } from './codex-reset.ts';
 import { CodexTransport, type CodexClientInfo, type CodexFrame } from './codex-transport.ts';
-import { codexFrom, codexFrom0166, codexServiceTier, codexThreadOptions } from './codex.ts';
-import { attachmentNote } from './input.ts';
+import { codexFrom, codexFrom0166, codexServiceTier, codexThreadOptions, codexVersionIn } from './codex.ts';
+import { attachmentNote, lastSkillToken } from './input.ts';
+import { JsonRpcError, resumeFailure } from './json-rpc-transport.ts';
 import { CODEX_READ_TIMEOUT_MS } from './limits-probe.ts';
 import { readCodexLimitsAnswer } from './limits.ts';
 
@@ -92,6 +93,21 @@ interface CodexBackendOptions {
     version?: string | null;
 }
 
+function isThreadArchived(error: unknown): boolean {
+    return error instanceof JsonRpcError && /is archived/i.test(error.message);
+}
+
+/*
+ * Whether Codex can never resume the thread: it is missing, still archived or without a history to read. Codex
+ * 0.179.0 has no code for these, since -32600 also stands for parameters it refused.
+ */
+function isThreadLost(error: unknown): error is JsonRpcError {
+    return (
+        error instanceof JsonRpcError &&
+        (isThreadArchived(error) || /no rollout found|thread not found|rollout at .* is empty|does not start with session metadata/i.test(error.message))
+    );
+}
+
 /* The arguments that load the launch's MCP servers into an app-server, which reads them from its command line and the token from its environment. */
 function mcpArgsOf(launch: BackendLaunch, version: string | null): { args: string[]; skipped: string[] } {
     const args: string[] = [];
@@ -126,7 +142,8 @@ export class CodexBackend implements ChatBackend {
     private readonly host: BackendHost;
     private readonly protocol: CodexProtocol;
     private readonly client: CodexClientInfo;
-    private readonly version: string | null;
+    // What the last probe of the installed Codex read, or else what the process says of itself.
+    private version: string | null;
     // What the process runs on now, which `reconfigure` moves on from the launch.
     private selection: ModelSelection;
     private promptId: string | null = null;
@@ -134,6 +151,8 @@ export class CodexBackend implements ChatBackend {
     // Events held in order behind an image being saved or a limit's reset being read.
     private ordered: Promise<void> | null = null;
     private transport: CodexTransport | null = null;
+    // While a resume waits for its answer, an exit fails the start and is no event, so the chat can still answer it with a new session.
+    private resuming = false;
     private threadId = '';
     // Codex ignores developer instructions on `thread/resume` (measured on 0.154 and 0.163), so the first prompt of a resumed process carries them.
     private contextPending: string | null = null;
@@ -187,7 +206,7 @@ export class CodexBackend implements ChatBackend {
             ...(this.launch.spawn ? { spawn: this.launch.spawn } : {}),
             onError: (error) => this.fail(error),
             onFrame: (frame) => this.handleFrame(transport, frame),
-            onExit: (exitCode, stderr) => this.handleExit(transport, exitCode, stderr)
+            onExit: (exitCode, stderr, signal) => this.handleExit(transport, exitCode, stderr, signal)
         });
 
         this.transport = transport;
@@ -219,6 +238,8 @@ export class CodexBackend implements ChatBackend {
             capabilities: { experimentalApi: true, requestAttestation: false }
         });
         this.protocol.codexHome = isRecord(initialized) && typeof initialized.codexHome === 'string' ? initialized.codexHome : null;
+        // A chat may start before anything probed Codex, and without a version its thread would name no reviewer.
+        this.version ??= isRecord(initialized) ? codexVersionIn(initialized.userAgent) : null;
         transport.notify('initialized', {});
         const tier = codexServiceTier(this.launch.selection);
 
@@ -227,7 +248,7 @@ export class CodexBackend implements ChatBackend {
             model: this.launch.selection.model,
             ...(tier === null ? {} : { serviceTier: tier }),
             ...codexThreadOptions(this.launch.runtimeMode, this.version),
-            // Codex 0.166.0 has its plan tool off by default and sends no `turn/plan/updated` without it; T3 Code turns it on per thread too.
+            // Codex 0.166.0 has its plan tool off by default and sends no `turn/plan/updated` without it.
             ...(codexFrom0166(this.version) ? { config: { 'tools.update_plan.enabled': true } } : {})
         };
 
@@ -242,16 +263,18 @@ export class CodexBackend implements ChatBackend {
 
         if (this.launch.resume) {
             try {
-                result = await transport.request('thread/resume', { threadId: this.launch.resume, excludeTurns: true, ...params });
+                this.resuming = true;
+                result = await this.resumeThread(transport, { threadId: this.launch.resume, excludeTurns: true, ...params });
                 this.contextPending = await this.resumeContext(transport, this.launch.resume);
             } catch (error) {
-                // A refusal means the thread is gone from Codex's store and a fresh one keeps the chat usable; a silence or an exit says nothing about the thread.
-                if (!(error instanceof Error) || error.name !== 'CodexRpcError') {
-                    throw error;
+                if (!isThreadLost(error)) {
+                    throw resumeFailure(error, transport);
                 }
 
-                this.emit({ type: 'note', level: 'warning', text: `Codex could not resume its thread (${errorText(error)}). Started a new one.` });
                 result = await transport.request('thread/start', startParams);
+                this.emit({ type: 'session.lost', text: `Codex could not resume its thread (${errorText(error)}). Started a new one.` });
+            } finally {
+                this.resuming = false;
             }
         } else {
             result = await transport.request('thread/start', startParams);
@@ -267,9 +290,53 @@ export class CodexBackend implements ChatBackend {
             this.emit(event);
         }
 
+        // A thread that ran in another mode still names the person, and in `auto` nobody named one now.
+        if (this.launch.resume && this.launch.runtimeMode === 'auto' && isRecord(result) && result.approvalsReviewer === 'user') {
+            await this.restoreReviewer(transport, params).catch(() => {
+                // The person goes on answering, which is the safe side.
+            });
+        }
+
         await this.readGoal(transport).catch(() => {
             // An app-server without goals, or with the feature turned off, has none to report.
         });
+    }
+
+    /* Resumes a thread, one a person archived after taking it out of the archive. */
+    private async resumeThread(transport: CodexTransport, params: { threadId: string } & Record<string, unknown>): Promise<unknown> {
+        try {
+            return await transport.request('thread/resume', params);
+        } catch (error) {
+            if (!isThreadArchived(error)) {
+                throw error;
+            }
+
+            try {
+                await transport.request('thread/unarchive', { threadId: params.threadId });
+            } catch (refusal) {
+                throw refusal instanceof JsonRpcError ? error : refusal;
+            }
+
+            return transport.request('thread/resume', params);
+        }
+    }
+
+    /*
+     * Gives the resumed thread the reviewer a new one would get. Codex says which only in the answer to a new thread, so
+     * an ephemeral one asks for it; naming `auto_review` outright would force it on a session Codex finds unfit for it.
+     */
+    private async restoreReviewer(transport: CodexTransport, params: Record<string, unknown>): Promise<void> {
+        const probe = await transport.request('thread/start', { ...params, ephemeral: true });
+
+        if (!isRecord(probe) || !isRecord(probe.thread)) {
+            return;
+        }
+
+        void transport.request('thread/unsubscribe', { threadId: probe.thread.id }).catch(() => undefined);
+
+        if (typeof probe.approvalsReviewer === 'string' && probe.approvalsReviewer !== 'user') {
+            await transport.request('thread/settings/update', { threadId: this.threadId, approvalsReviewer: probe.approvalsReviewer });
+        }
     }
 
     /*
@@ -521,6 +588,11 @@ export class CodexBackend implements ChatBackend {
     }
 
     async steerTurn(input: TurnInput): Promise<boolean> {
+        // Codex loads a `$skill` as a turn starts, so in a steer the name would stay plain text.
+        if (lastSkillToken(input.text, input.skills) !== null) {
+            return false;
+        }
+
         // A steer has to name its turn, and Codex names one only after it took the prompt.
         if (this.transport && this.turnUnnamed && !(await new Promise<boolean>((resolve) => this.unnamedSteers.add(resolve)))) {
             return false;
@@ -638,7 +710,7 @@ export class CodexBackend implements ChatBackend {
     }
 
     /*
-     * The cyber access program a turn on this model sends, as Codex's own clients and T3 Code pick it: `standard` when
+     * The cyber access program a turn on this model sends, as Codex's own clients pick it: `standard` when
      * `model/list` offers it, else the first one offered. Null for a model with no list, which leaves Codex its automatic
      * behavior, and before 0.156.0, which lists none.
      */
@@ -787,6 +859,29 @@ export class CodexBackend implements ChatBackend {
         void this.transport.request('thread/backgroundTerminals/terminate', { threadId: this.threadId, processId: taskId }).catch(() => {
             // A process that already ended has nothing to terminate; its item says so on its own.
         });
+    }
+
+    stopSubagents(threadIds?: readonly string[]): readonly string[] {
+        const transport = this.transport;
+
+        if (!transport) {
+            return [];
+        }
+
+        const running = [...this.protocol.subagentTurns].filter(([threadId]) => threadIds === undefined || threadIds.includes(threadId));
+
+        for (const [threadId, turnId] of running) {
+            void transport.request('turn/interrupt', { threadId, turnId }).catch((error: unknown) => {
+                console.warn(`Codex did not stop the turn of subagent ${threadId}:`, errorText(error));
+
+                // A turn that ended meanwhile has nothing to interrupt, and the subagent does nothing more.
+                if (this.protocol.subagentTurns.get(threadId) === turnId) {
+                    this.emit({ type: 'stop.refused', taskId: threadId, message: errorText(error) });
+                }
+            });
+        }
+
+        return running.map(([threadId]) => threadId);
     }
 
     respondApproval(requestId: string, decision: ApprovalDecision): boolean {
@@ -1053,7 +1148,7 @@ export class CodexBackend implements ChatBackend {
         this.unnamedSteers.clear();
     }
 
-    private handleExit(transport: CodexTransport, exitCode: number | null, stderr: string | null): void {
+    private handleExit(transport: CodexTransport, exitCode: number | null, stderr: string | null, signal: string | null): void {
         if (this.transport !== transport) {
             return;
         }
@@ -1061,7 +1156,12 @@ export class CodexBackend implements ChatBackend {
         this.dropSteers();
         this.transport = null;
         this.protocol.forgetPending();
-        this.emit({ type: 'exit', exitCode, ...(stderr === null ? {} : { stderr }) });
+
+        if (this.resuming) {
+            return;
+        }
+
+        this.emit({ type: 'exit', exitCode, ...(stderr === null ? {} : { stderr }), ...(signal === null ? {} : { signal }) });
     }
 
     private emit(event: BackendEvent): void {

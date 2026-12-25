@@ -11,7 +11,8 @@ import { fakeAcpWith, type FakeAcpOptions } from '../testing/fake-acp.ts';
 import { inProcess, type FakeCli } from '../testing/fake-cli.ts';
 import { ManualClock } from '../testing/manual-clock.ts';
 import { ACP_PROMPT_LIMITS, createAcpBackend, STOP_DEADLINE_MS, type AcpAgentSpec, type AcpUsageReport } from './acp-backend.ts';
-import type { AcpSessionInfo } from './acp-protocol.ts';
+import { AcpProtocol, acpStopWords, type AcpSessionInfo } from './acp-protocol.ts';
+import { AcpSubagents } from './acp-subagents.ts';
 import type { BackendEvent, BackendLaunch, ChatBackend, TurnInput } from './backend.ts';
 
 type Frame = { id?: unknown; method?: string; params?: Record<string, unknown>; result?: unknown; error?: unknown };
@@ -361,7 +362,7 @@ test("a steer reaches Grok's running tool as `_x.ai/interject`, and the same tur
     await fake.backend.dispose();
 });
 
-// After T3 Code's `promptInactivityTimeout` for Antigravity; the host's quiet watch gives the note, nothing stops the agent.
+// The host's quiet watch gives the note, nothing stops the agent.
 test('an agent whose prompts go silent has the quiet watch start again after each update, but not while a call runs or a request waits', async () => {
     const types = (events: readonly BackendEvent[]) => events.map((event) => event.type);
     const silent = run({}, {}, { ...SPEC, silentPrompts: true });
@@ -587,13 +588,81 @@ test('a session the agent no longer has, or cannot continue, starts a new one wi
     const gone = run({}, { resume: 'no-such-session' });
     await gone.backend.start();
     expect(gone.methods()).toEqual(['initialize', 'session/load', 'session/new']);
-    expect(gone.events[0]).toMatchObject({ type: 'note', level: 'warning' });
+    expect(gone.events[0]).toEqual({
+        type: 'session.lost',
+        text: 'Fake could not continue its session (session/load failed: Session not found). Started a new one.'
+    });
     await gone.backend.dispose();
     const unable = run({ loadSession: false }, { resume: 'any' });
     await unable.backend.start();
     expect(unable.methods()).toEqual(['initialize', 'session/new']);
-    expect(unable.events[0]).toMatchObject({ type: 'note', text: 'Fake cannot continue a session it ran before. Started a new one.' });
+    expect(unable.events[0]).toEqual({ type: 'session.lost', text: 'Fake cannot continue a session it ran before. Started a new one.' });
     await unable.backend.dispose();
+});
+
+/* The fake agent, except that it refuses these session requests with these errors. */
+function refusing(refusals: Record<string, { code: number; message: string; data?: unknown }>): FakeCli {
+    return (io) => {
+        const program = fakeAcpWith({ resumeSession: true })(io);
+
+        return {
+            onLine: (line) => {
+                const frame = JSON.parse(line) as { id?: unknown; method?: string };
+                const error = refusals[frame.method ?? ''];
+
+                if (error === undefined) {
+                    program.onLine(line);
+                } else {
+                    io.out({ jsonrpc: '2.0', id: frame.id, error });
+                }
+            }
+        };
+    };
+}
+
+test('a session the agent could not read is loaded instead, and only a load that finds none starts a new one', async () => {
+    // What agy 1.5.15 answers for a session it does not have (`antigravity-1.5.15-load.json`).
+    const unread = { code: -32603, message: 'Failed to read session id-2; retry, or load it with session/load' };
+    const first = run();
+    await first.backend.start();
+    const sessionId = sessionOf(first.events);
+    await first.backend.dispose();
+
+    const kept = run({}, { resume: sessionId, generation: 2 }, SPEC, refusing({ 'session/resume': unread }));
+    await kept.backend.start();
+    expect(kept.methods()).toEqual(['initialize', 'session/resume', 'session/load']);
+    expect(sessionOf(kept.events)).toBe(sessionId);
+    await kept.backend.dispose();
+
+    const gone = run({}, { resume: 'id-2' }, SPEC, refusing({ 'session/resume': unread }));
+    await gone.backend.start();
+    expect(gone.methods()).toEqual(['initialize', 'session/resume', 'session/load', 'session/new']);
+    expect(gone.events[0]?.type).toBe('session.lost');
+    await gone.backend.dispose();
+});
+
+test.each([
+    [-32603, 'Too many requests, try again later'],
+    [-32603, 'MCP server not found'],
+    [-32601, 'Method not found']
+])('a load refused for another reason (%i %s) fails the start and starts no new session', async (code, message) => {
+    const refused = { code, message };
+    const fake = run({}, { resume: 'session-1' }, SPEC, refusing({ 'session/resume': refused, 'session/load': refused }));
+    expect(await fake.backend.start().catch((error: Error) => error)).toMatchObject({ message: `session/load failed: ${message}` });
+    expect(fake.methods()).toEqual(['initialize', 'session/resume', 'session/load']);
+    expect(fake.events.filter((event) => event.type !== 'exit')).toEqual([]);
+});
+
+test.each([
+    { code: -32603, message: 'Session session-1 not found' },
+    { code: -32603, message: 'Internal error', data: 'Session does not exist' },
+    // Recorded from Grok 1.0.106.
+    { code: -32603, message: 'Path not found.', data: { detail: 'No such file or directory (os error 2)', code: 'FS_NOT_FOUND' } }
+])('an agent that says in its own way that the session is gone starts a new one (%j)', async (refused) => {
+    const fake = run({}, { resume: 'session-1' }, SPEC, refusing({ 'session/resume': refused }));
+    await fake.backend.start();
+    expect(fake.methods()).toEqual(['initialize', 'session/resume', 'session/new']);
+    await fake.backend.dispose();
 });
 
 test('the runtime mode picks the agent mode, the selection the model, and the host hears what the session offers', async () => {
@@ -651,7 +720,7 @@ test('an effort the agent refuses leaves a note and the session starts', async (
     await fake.backend.dispose();
 });
 
-// Grok over protocol 1, as T3 Code's mock gives it (`_meta.reasoningEfforts` per model); no capture of our own shows it.
+// Grok over protocol 1, with `_meta.reasoningEfforts` per model; no capture of our own shows it.
 test('an effort a model lists in its `_meta` goes on session/set_model for the model switched to, and a refusal leaves a note', async () => {
     const fake = run({ legacyModels: true, reasoningEffort: 'accept' }, { selection: { model: 'fake-large', options: { effort: 'xhigh' } } });
     await fake.backend.start();
@@ -893,6 +962,19 @@ test('a crash during a turn is the exit, not a second turn end', async () => {
     expect(fake.backend.running).toBe(false);
 });
 
+test('a signal from outside that killed the agent is named in its exit, and in the start it cut short', async () => {
+    const killed = run();
+    await killed.backend.start();
+    killed.backend.sendTurn(turn('slow'));
+    killed.started[0]!.killBy('SIGKILL');
+    expect(await killed.next('exit')).toEqual({ type: 'exit', exitCode: null, signal: 'SIGKILL' });
+
+    const early = run({}, {}, SPEC, () => ({ onLine: () => undefined }));
+    const starting = early.backend.start();
+    early.started[0]!.killBy('SIGABRT');
+    await expect(starting).rejects.toThrow('initialize failed: Fake was killed by SIGABRT');
+});
+
 test('the commands an agent lists before it names the session reach the thread and the spec', async () => {
     const listed: string[][] = [];
     const fake = run({ commands: ['compact', 'goal'] }, {}, { ...SPEC, onCommands: (commands) => listed.push(commands) });
@@ -1062,7 +1144,8 @@ test('a request that only offers to allow always is a person’s to answer, also
 });
 
 test('accept edits answers an edit only inside the chat’s folders, with symlinks followed', async () => {
-    const base = realpathSync(mkdtempSync(join(tmpdir(), 'acp-paths-')));
+    // The native form also spells out a short name of Windows, which is how the backend reads the disk.
+    const base = realpathSync.native(mkdtempSync(join(tmpdir(), 'acp-paths-')));
     const cwd = join(base, 'project');
     const extra = join(base, 'extra');
     mkdirSync(join(cwd, 'src'), { recursive: true });
@@ -1070,12 +1153,18 @@ test('accept edits answers an edit only inside the chat’s folders, with symlin
     mkdirSync(join(base, 'elsewhere'));
     symlinkSync(join(base, 'elsewhere'), join(cwd, 'linked'));
 
+    const reasons: Array<string | undefined> = [];
+
     const asked = async (path: string): Promise<boolean> => {
         const fake = run({ modes: [] }, { cwd, folders: [extra], runtimeMode: 'auto-accept-edits' });
         await fake.backend.start();
         fake.backend.sendTurn(turn(`edit: ${path}`));
         const event = await Promise.race([fake.next('approval.requested'), fake.next('turn.done')]);
         await fake.backend.dispose();
+
+        if (event.type === 'approval.requested') {
+            reasons.push(event.reason);
+        }
 
         return event.type === 'approval.requested';
     };
@@ -1086,8 +1175,117 @@ test('accept edits answers an edit only inside the chat’s folders, with symlin
         expect(await asked('../elsewhere/notes.md')).toBe(true);
         expect(await asked(join(base, 'elsewhere', 'notes.md'))).toBe(true);
         expect(await asked('linked/notes.md')).toBe(true);
+        expect(await asked('linked/../notes.md')).toBe(true);
+        expect(await asked('~/notes.md')).toBe(true);
+        expect(await asked(pathToFileURL(join(cwd, 'src', 'new.md')).href)).toBe(true);
+
+        const outside = join(base, 'elsewhere', 'notes.md');
+        expect(reasons.slice(1, 3)).toEqual([
+            `${outside} lies outside this chat's folders.`,
+            `linked/notes.md leads to ${outside}, which lies outside this chat's folders.`
+        ]);
+        expect(reasons.at(-2)).toBe("~/notes.md may lie outside this chat's folders.");
     } finally {
         rmSync(base, { recursive: true, force: true });
+    }
+});
+
+/* Whether a chat in accept edits, in `/work/project`, asks the person about this call. */
+async function askedToEdit(toolCall: Record<string, unknown>): Promise<boolean> {
+    const permission = {
+        sessionId: 'edit-session',
+        toolCall: { toolCallId: 'call-1', title: 'Edit', ...toolCall },
+        options: [{ optionId: 'once', name: 'Allow', kind: 'allow_once' }]
+    };
+
+    const agent = fakeAcpCapture({
+        sessionId: 'edit-session',
+        initialize: { protocolVersion: 1, agentCapabilities: {} },
+        sessionNew: { sessionId: 'edit-session' },
+        commands: [],
+        setConfigOption: {},
+        promptUpdates: [{ permission }],
+        promptResponse: { stopReason: 'end_turn' }
+    });
+
+    const fake = run({}, { cwd: '/work/project', runtimeMode: 'auto-accept-edits' }, SPEC, agent);
+    await fake.backend.start();
+    fake.backend.sendTurn(turn('edit'));
+    const event = await Promise.race([fake.next('approval.requested'), fake.next('turn.done')]);
+    await fake.backend.dispose();
+
+    return event.type === 'approval.requested';
+}
+
+test('accept edits asks when any path of the request lies outside the chat’s folders', async () => {
+    const locations = [{ path: '/work/project/a.ts' }];
+    const patchOf = (change: Record<string, unknown>) => [{ type: 'diff', changes: [{ operation: 'move', path: '/work/project/a.ts', ...change }] }];
+
+    expect(await askedToEdit({ kind: 'edit', locations, rawInput: { file_path: 'a.ts', path: 'b.ts', new_path: '' } })).toBe(false);
+    expect(await askedToEdit({ kind: 'edit', locations, rawInput: { file_path: 'a.ts', path: '/work/b.ts' } })).toBe(true);
+    expect(await askedToEdit({ kind: 'edit', locations, rawInput: { edits: [{ filePath: 'a.ts' }, { filePath: '/work/b.ts' }] } })).toBe(true);
+    expect(await askedToEdit({ kind: 'move', locations, rawInput: { source: 'a.ts', destination: 'b.ts' } })).toBe(false);
+    expect(await askedToEdit({ kind: 'move', locations, rawInput: { source: 'a.ts', destination: '/work/b.ts' } })).toBe(true);
+    expect(await askedToEdit({ kind: 'move', content: patchOf({ oldPath: '/work/project/b.ts' }) })).toBe(false);
+    expect(await askedToEdit({ kind: 'move', content: patchOf({ oldPath: '/work/b.ts' }) })).toBe(true);
+    expect(await askedToEdit({ kind: 'edit', locations, content: [{ type: 'diff', path: '/work/b.ts' }] })).toBe(true);
+    expect(await askedToEdit({ kind: 'edit', locations, rawInput: { file_path: 'a.ts', content: '/work/b.ts' } })).toBe(false);
+    expect(await askedToEdit({ kind: 'edit', locations, rawInput: { changes: { 'a.ts': {}, '/work/b.ts': {} } } })).toBe(true);
+    expect(await askedToEdit({ kind: 'edit', locations, rawInput: { files: [{ name: '/work/b.ts' }] } })).toBe(true);
+    expect(await askedToEdit({ kind: 'edit', locations: [...locations, { uri: 'file:///work/b.ts' }] })).toBe(true);
+    expect(await askedToEdit({ kind: 'edit', locations, rawInput: { new_source: `%matplotlib inline\n${'x'.repeat(300)}` } })).toBe(false);
+    expect(await askedToEdit({ kind: 'edit', locations, rawInput: { cwd: '/work/project', path: 'a.ts' } })).toBe(false);
+    expect(await askedToEdit({ kind: 'edit', locations, rawInput: { cwd: 'src', path: 'a.ts' } })).toBe(true);
+    expect(await askedToEdit({ kind: 'edit', locations, rawInput: { edits: [{ cwd: '/work', path: 'a.ts' }] } })).toBe(true);
+});
+
+test('accept edits asks for a move unless it names both ends inside the chat’s folders', async () => {
+    const locations = [{ path: '/work/project/a.ts' }];
+
+    for (const [source, destination] of [
+        ['src', 'dst'],
+        ['src', 'dest'],
+        ['source', 'target'],
+        ['from', 'to'],
+        ['old_name', 'new_name'],
+        ['oldName', 'newName']
+    ] as const) {
+        expect(await askedToEdit({ kind: 'move', locations, rawInput: { [source]: 'a.ts', [destination]: 'b.ts' } })).toBe(false);
+        expect(await askedToEdit({ kind: 'move', locations, rawInput: { [source]: 'a.ts', [destination]: '/work/b.ts' } })).toBe(true);
+    }
+
+    // Two spellings of the same end, and the other end under a name nobody reads.
+    expect(await askedToEdit({ kind: 'move', locations, rawInput: { src: 'a.ts', elsewhere: '/work/b.ts' } })).toBe(true);
+});
+
+test('accept edits reads the files a patch names', async () => {
+    const locations = [{ path: '/work/project/a.ts' }];
+    const patch = (...lines: string[]): string => ['*** Begin Patch', '*** Update File: a.ts', ...lines, '*** End Patch'].join('\n');
+    const diff = (path: string): string => `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1 +1 @@\n-a\n+b\n`;
+
+    expect(await askedToEdit({ kind: 'edit', locations, rawInput: patch('@@', '-a', '+b') })).toBe(false);
+    expect(await askedToEdit({ kind: 'edit', locations, rawInput: patch('*** Move to: /work/b.ts') })).toBe(true);
+    expect(await askedToEdit({ kind: 'edit', locations, rawInput: { patch: patch('*** Add File: ../b.ts') } })).toBe(true);
+    expect(await askedToEdit({ kind: 'edit', locations, rawInput: { diff: diff('a.ts') } })).toBe(false);
+    expect(await askedToEdit({ kind: 'edit', locations, rawInput: { diff: diff('a.ts').replaceAll('a/a.ts', '/dev/null') } })).toBe(false);
+    expect(await askedToEdit({ kind: 'edit', locations, rawInput: { diff: `${diff('a.ts')}${diff('../b.ts')}` } })).toBe(true);
+    expect(await askedToEdit({ kind: 'edit', locations, rawInput: { diff: 'rename from a.ts\nrename to ../b.ts\n' } })).toBe(true);
+});
+
+// Copilot and Grok as their recordings have it, Antigravity by the fields of its own tool.
+test('accept edits answers an ordinary edit of Copilot, Grok and Antigravity without asking', async () => {
+    const path = '/work/project/src/a.ts';
+    const diff = `\ndiff --git a${path} b${path}\ncreate file mode 100644\nindex 0000000..0000000\n--- a/dev/null\n+++ b${path}\n@@ -1,0 +1,1 @@\n+hi\n`;
+
+    for (const rawInput of [
+        { path, file_text: 'hi' },
+        { fileName: path, diff },
+        { variant: 'Write', file_path: path, content: 'hi' },
+        { TargetFile: path, CodeContent: 'hi', Overwrite: false },
+        // agy 1.6.2 puts the text it replaces in `Target`.
+        { Path: path, Target: '    return `~/${name}`;\n', Replacement: '    return name;\n' }
+    ]) {
+        expect(await askedToEdit({ kind: 'edit', locations: [{ path }], rawInput })).toBe(false);
     }
 });
 
@@ -1228,6 +1426,31 @@ test('a session over version 2 changes in place, each value sent with its kind',
     await fake.backend.dispose();
 });
 
+for (const [label, error, ended] of [
+    [
+        'the reason the agent gives',
+        { code: -32603, message: 'Internal error', data: { details: 'No API key.' } },
+        { state: 'error', error: 'Internal error: No API key.' }
+    ],
+    [
+        'the limit its error names',
+        { code: -32003, message: 'Quota exceeded', data: { resetsAt: '2026-12-25T18:00:00Z' } },
+        { state: 'error', error: 'Quota exceeded', limit: { kind: 'usage', resetsAt: Date.UTC(2026, 11, 25, 18) } }
+    ],
+    ['words of its own where the agent gives no reason', null, { state: 'error', error: 'Fake ended this turn on an error and did not say why.' }]
+] as const) {
+    test(`a turn that fails over version 2 ends as an error with ${label}`, async () => {
+        const fake = runV2();
+        await fake.backend.start();
+        const prompt = `fail:${error === null ? '' : JSON.stringify(error)}`;
+        fake.backend.sendTurn(turn(prompt));
+        expect(await fake.next('turn.done')).toEqual({ type: 'turn.done', promptId: `prompt-${prompt}`, costUsd: 0, ...ended });
+        expect(fake.events.filter((event) => event.type === 'text.done')).toMatchObject([{ text: 'half a reply' }]);
+        expect(fake.backend.running).toBe(true);
+        await fake.backend.dispose();
+    });
+}
+
 test('a stop over version 2 ends the turn on the idle the agent answers it with', async () => {
     const fake = runV2();
     await fake.backend.start();
@@ -1283,6 +1506,18 @@ test('a subagent in a session of its own is a row with what it did under it', as
     // Only the chat's own session speaks in the thread.
     expect(fake.events.filter((event) => event.type === 'text.done' && !event.parentRef)).toEqual([{ type: 'text.done', ref: 'message-1', text: 'delegated' }]);
     await fake.backend.dispose();
+});
+
+test('a subagent whose work failed ends as a failed row with the reason after what it said', () => {
+    const subagents = new AcpSubagents(() => new AcpProtocol(1, {}, acpStopWords('Fake')));
+    const announce = (state: Record<string, unknown>) =>
+        subagents.update('root', { sessionId: 'root', update: { sessionUpdate: 'subagent_update', sessionId: 'child', title: 'Look around', state } });
+
+    announce({ state: 'running' });
+    subagents.update('root', { sessionId: 'child', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Reading.' } } });
+    const ended = announce({ state: 'idle', stopReason: 'error', error: { code: -32603, message: 'Internal error', data: 'No API key.' } });
+
+    expect(ended?.at(-1)).toEqual({ type: 'tool.done', ref: 'subagent-child', output: 'Reading.\n\nInternal error: No API key.', state: 'error' });
 });
 
 test('a subagent’s permission request is answered to its own session', async () => {

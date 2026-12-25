@@ -31,6 +31,14 @@ export const LEAVE_DROPS_TO_THE_CARD = EditorView.domEventHandlers({
     drop: (event) => event.dataTransfer !== null && takesDrop([...event.dataTransfer.types])
 });
 
+/*
+ * Whether the one file on the clipboard is a picture of the text beside it, as office apps add to
+ * copied cells or words. A copied picture comes without text, and a copied file without markup.
+ */
+function picturesItsText(data: DataTransfer, files: readonly File[]): boolean {
+    return files.length === 1 && files[0]!.type.startsWith('image/') && data.getData('text/plain').trim() !== '' && data.getData('text/html').trim() !== '';
+}
+
 /* Files a person added that are still being read. */
 interface Import {
     id: string;
@@ -370,7 +378,7 @@ export function useDraftFiles({
 
         const pasted = filesOf(data);
 
-        if (pasted.length > 0) {
+        if (pasted.length > 0 && !picturesItsText(data, pasted)) {
             addFiles(pasted);
 
             return true;

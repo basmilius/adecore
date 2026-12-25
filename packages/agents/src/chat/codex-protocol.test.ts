@@ -530,6 +530,56 @@ describe('CodexProtocol', () => {
         ]);
     });
 
+    test('a warning a hook gives is a note, beside the reason of a hook that stops the turn', () => {
+        const protocol = new CodexProtocol(1);
+
+        const run = (status: string, entries: unknown[]) =>
+            protocol
+                .handle({ method: 'hook/completed', params: { ...ids, run: { id: 'h', eventName: 'postToolUse', source: 'project', status, entries } } })
+                .map((event) => (event.type === 'note' ? [event.level, event.text] : event.type));
+
+        expect(run('completed', [{ kind: 'warning', text: 'The lockfile changed.' }])).toEqual([
+            ['warning', 'postToolUse hook (project): The lockfile changed.']
+        ]);
+        expect(
+            run('stopped', [
+                { kind: 'warning', text: 'Out of budget soon.' },
+                { kind: 'stop', text: 'Out of budget.' }
+            ])
+        ).toEqual([
+            ['warning', 'postToolUse hook (project): Out of budget soon.'],
+            ['warning', 'postToolUse hook (project): Out of budget.']
+        ]);
+        expect(run('completed', [{ kind: 'context', text: 'Only for the model.' }])).toEqual([]);
+    });
+
+    test("a row Codex's reviewer turned down says why, and one it approved says nothing", () => {
+        const protocol = new CodexProtocol(1);
+
+        const review = (targetItemId: string | null, status: string, rationale: string | null) =>
+            protocol.handle({
+                method: 'item/autoApprovalReview/completed',
+                params: { ...ids, reviewId: `review-${targetItemId}`, targetItemId, review: { status, riskLevel: 'high', userAuthorization: 'low', rationale } }
+            });
+
+        const output = (id: string, fields: Record<string, unknown>) =>
+            protocol
+                .handle({
+                    method: 'item/completed',
+                    params: { ...ids, item: { type: 'commandExecution', id, command: 'git push', aggregatedOutput: null, exitCode: null, ...fields } }
+                })
+                .flatMap((event) => (event.type === 'tool.done' ? [[event.state, event.output]] : []));
+
+        expect(review('c1', 'denied', 'It pushes to a shared branch.')).toEqual([]);
+        expect(output('c1', { status: 'declined' })).toEqual([['error', "Codex's automatic review declined this: It pushes to a shared branch."]]);
+        review('c2', 'timedOut', null);
+        expect(output('c2', { status: 'declined' })).toEqual([['error', "Codex's automatic review timed out, so this did not run."]]);
+        review('c3', 'approved', 'Harmless.');
+        expect(output('c3', { status: 'failed', aggregatedOutput: 'rejected', exitCode: 1 })).toEqual([['error', 'rejected']]);
+        review('c4', 'denied', 'One step of the script was declined.');
+        expect(output('c4', { status: 'completed', aggregatedOutput: 'ok', exitCode: 0 })).toEqual([['done', 'ok']]);
+    });
+
     test('a compaction that ends without its item lets the count it held through', () => {
         const protocol = new CodexProtocol(1);
         const usage = (totalTokens: number) => ({ method: 'thread/tokenUsage/updated', params: { ...ids, tokenUsage: { last: { totalTokens } } } });

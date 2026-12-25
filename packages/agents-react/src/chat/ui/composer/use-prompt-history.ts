@@ -1,4 +1,4 @@
-import type { ChatAttachment, ChatAttachmentKind, ChatAttachmentUpload } from '@adecore/agent-contracts';
+import type { ChatAttachment, ChatAttachmentKind, ChatAttachmentUpload, ChatUserItem } from '@adecore/agent-contracts';
 import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useChatHost } from '../../../host/host';
@@ -28,8 +28,24 @@ export interface PromptHistory {
 interface SentPrompt {
     id: string;
     text: string;
-    mentions: string[];
+    picks: Pick<ChatDraft, 'mentions' | 'skills' | 'chats' | 'references' | 'referenceNames'>;
     attachments: readonly ChatAttachment[];
+}
+
+function sentPrompt(item: ChatUserItem): SentPrompt {
+    return {
+        id: item.id,
+        text: item.text,
+        picks: {
+            mentions: item.mentions ?? [],
+            skills: item.skills ?? [],
+            chats: item.chats ?? [],
+            references: item.references ?? [],
+            // The text spells each pick by the name it was sent under, which a rename since would not find.
+            ...(item.referenceNames === undefined ? {} : { referenceNames: item.referenceNames })
+        },
+        attachments: item.attachments ?? []
+    };
 }
 
 interface Walk {
@@ -50,17 +66,15 @@ export function recalledDraft(
     uploads: ChatAttachmentUpload[] | null,
     wordOf: (kind: ChatAttachmentKind, n: number) => string
 ): ChatDraft {
-    const taken = { mentions: prompt.mentions, skills: [], chats: [], references: [] };
-
     if (uploads !== null) {
-        const named = takeBackIntoDraft(before, { ...taken, ...fromWire(prompt.text, uploads), attachments: uploads });
+        const named = takeBackIntoDraft(before, { ...prompt.picks, ...fromWire(prompt.text, uploads), attachments: uploads });
 
         if (named.rejected.length === 0) {
             return named.draft;
         }
     }
 
-    return takeBackIntoDraft(before, { ...taken, text: readableLabels(prompt.text, prompt.attachments, wordOf), attachments: [] }).draft;
+    return takeBackIntoDraft(before, { ...prompt.picks, text: readableLabels(prompt.text, prompt.attachments, wordOf), attachments: [] }).draft;
 }
 
 /* The prompts sent in this chat, for the arrow keys to put back in an empty box with the files they were sent with. */
@@ -82,7 +96,7 @@ export function usePromptHistory(chatId: string, box: Pick<ComposerDraft, 'draft
         const item = items?.[id];
 
         if (item?.kind === 'user') {
-            prompts.push({ id, text: item.text, mentions: item.mentions ?? [], attachments: item.attachments ?? [] });
+            prompts.push(sentPrompt(item));
         }
     }
 

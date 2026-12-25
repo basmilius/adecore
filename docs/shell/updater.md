@@ -75,7 +75,7 @@ The page owns the preference. Nothing downloads and no timer runs until the page
 
 ## Installing
 
-`install()` quits into the downloaded build and returns whether it did. Without a `ready` build it does nothing. electron-updater closes the windows before the app's `before-quit` runs, so `onQuit(true)` comes right before the install and `onQuit(false)` when the install fails. With a [set of windows](/shell/quitting#an-update-install), the windows the install closes stay in the session, and they reopen if the install fails:
+`install()` quits into the downloaded build. It returns `false` without a `ready` build, or when the install failed before the call returned, such as after a cancelled password prompt on Linux. A failure can also arrive after `true`, so undo in `onQuit(false)` whatever you set up for the quit, such as a confirmation the person already gave. electron-updater closes the windows before the app's `before-quit` runs, so `onQuit(true)` comes right before the install and `onQuit(false)` when the install fails. With a [set of windows](/shell/quitting#an-update-install), the windows the install closes stay in the session, and they reopen if the install fails:
 
 ```ts
 const updater = createUpdater({

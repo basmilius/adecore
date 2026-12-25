@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { codexTextResetAt, codexTimeZone } from './codex-reset.ts';
 
-// The text forms come from T3 Code (`codexMessageResetAt`); no capture of our own shows them.
+// No capture of our own shows these text forms.
 const FAILED_AT = Date.UTC(2026, 10, 11, 10, 0);
 
 test.each([

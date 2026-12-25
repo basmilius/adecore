@@ -146,6 +146,8 @@ export function usePromptMenus<D extends PromptDraft>({
     const [referenceQuery, setReferenceQuery] = useState<MentionQuery | null>(null);
     const [skillQuery, setSkillQuery] = useState<MentionQuery | null>(null);
     const [searched, setSearched] = useState<MentionSearch>(NO_MENTION_SEARCH);
+    // The commands follow from the text alone, so closing them has to be remembered until the text or the caret moves.
+    const [commandsDismissed, setCommandsDismissed] = useState(false);
     const providers = useProviders((row) => row.providers);
     const accounts = useProviderAccounts((row) => row.accounts);
     const reportedOf = useReportedModelsByProvider();
@@ -223,7 +225,7 @@ export function usePromptMenus<D extends PromptDraft>({
     const commands = commandQuery === null ? [] : commandsOf(commandQuery);
     const skillMatches = skillQuery === null ? [] : skillMatchesOf(skillQuery.query, skills, hostSkills);
 
-    const commandMenuOpen = commandQuery !== null && commands.length > 0;
+    const commandMenuOpen = commandQuery !== null && commands.length > 0 && !commandsDismissed;
     const skillMenuOpen = !commandMenuOpen && skillQuery !== null && skillMatches.length > 0;
     // Results belong to the query that asked for them; a closed picker shows none while the next answer is on its way.
     const files = mention === null || cwd === null ? [] : searched.files;
@@ -259,6 +261,7 @@ export function usePromptMenus<D extends PromptDraft>({
 
     /* Which picker the caret opens: `@` for a file, `$` for a skill, `#` for a reference, or none. In code a sigil is just text. */
     const trackTriggers = (value: string, selection: TextRange, state: EditorState): void => {
+        setCommandsDismissed(false);
         const empty = selection.from === selection.to;
         const tree = empty ? (ensureSyntaxTree(state, selection.from, 50) ?? syntaxTree(state)) : null;
         const caret = tree !== null && !inCode(tree, value, selection.from) ? selection.from : null;
@@ -280,6 +283,12 @@ export function usePromptMenus<D extends PromptDraft>({
         setMention(null);
         setSkillQuery(null);
         setReferenceQuery(null);
+    };
+
+    /* Closes whichever picker is open, the commands included, until the person types or moves the caret. */
+    const dismiss = (): void => {
+        close();
+        setCommandsDismissed(true);
     };
 
     const chooseMention = (path: string): void => {
@@ -455,6 +464,7 @@ export function usePromptMenus<D extends PromptDraft>({
         setMenuIndex,
         trackTriggers,
         close,
+        dismiss,
         chooseMention,
         chooseNamed,
         chooseMentionAt,

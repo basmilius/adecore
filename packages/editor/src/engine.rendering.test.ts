@@ -593,6 +593,18 @@ describe('line actions', () => {
         expect(renders).toBe(1);
     });
 
+    test('moves an action back into view by what its line leaves no room for', () => {
+        const { editor, host } = setup({ text: `short\n${'long '.repeat(400)}` });
+        const moveOf = (line: number): number => {
+            editor.setLineActions([{ id: 'comment', line, render: () => undefined }], 'review');
+
+            return Number(/calc\((-?\d+)px/.exec((host.querySelector('.se-line-action') as HTMLElement).style.transform)![1]);
+        };
+
+        expect(moveOf(0)).toBeGreaterThan(0);
+        expect(moveOf(1)).toBeLessThan(0);
+    });
+
     test('keeps one owner apart from another and takes the elements of an owner away with an empty set', () => {
         const { editor, host } = setup({ text });
         const disposed: string[] = [];

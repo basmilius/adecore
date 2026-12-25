@@ -19,7 +19,7 @@ interface CodexTransportOptions {
     spawn?: SpawnChatProcess;
     onFrame(frame: CodexFrame): void;
     onError?(error: Error): void;
-    onExit(exitCode: number | null, stderr: string | null): void;
+    onExit(exitCode: number | null, stderr: string | null, signal: string | null): void;
 }
 
 // The app-server answers every request it takes at once and does the work in notifications, so a silent one is stuck.

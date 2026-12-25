@@ -8,7 +8,7 @@ The composer rejects a dropped, pasted or picked file that breaks [the contract'
 
 ## Stored files
 
-A sent attachment is an id and a path on the host's machine. The host's `attachments.useUrl(scopeId, chatId, attachmentId)` returns `{ url, failure }`. Revoke an object URL you made when the hook lets go of it.
+A sent attachment is an id and a path on the host's machine. The host's `attachments.useUrl(scopeId, chatId, attachmentId)` returns `{ url, failure }`. Revoke an object URL you made when the hook lets go of it. Add a stable `key` when the URL changes between mounts, as an object URL does, so a picture that scrolls back into view holds its place while it loads.
 
 ```tsx
 const CHAT_HOST: Partial<ChatHost> = {

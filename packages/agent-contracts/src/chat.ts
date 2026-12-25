@@ -166,11 +166,14 @@ export const ChatQueuedMessageSchema = z.object({
     createdAt: z.number(),
     uiChoice: ChatUiChoiceOriginSchema.optional(),
     quoteSource: ChatQuoteSourceSchema.optional(),
-    references: z.array(z.string()).optional()
+    references: z.array(z.string()).optional(),
+    // The `requestId` it was sent under, so a send repeated after the host restarted finds it.
+    requestId: z.string().optional()
 });
 export type ChatQueuedMessage = z.infer<typeof ChatQueuedMessageSchema>;
 
-// A command or a monitor the CLI keeps running beside its turns, until it ends or its process does.
+// A command, a monitor or an MCP call the CLI keeps running beside its turns, until it ends or its process does. An MCP call
+// has the kind `monitor`.
 export const ChatBackgroundTaskSchema = z.object({
     // The CLI's own id for the task, which is what stopping it names.
     id: z.string().min(1),
@@ -268,13 +271,15 @@ export const ChatRequestApprovalSchema = z.object({
     // One line on what the call is about: the file, the command, the address or the pattern; empty when the input names none.
     subject: z.string(),
     description: z.string().nullable(),
+    // Why the CLI asks, in its own words; absent when it gave no reason.
+    reason: z.string().optional(),
     // The file the diff is of, and how many files the change touches when that is more than one.
     path: z.string().optional(),
     files: z.number().int().optional(),
     // The lines the change takes out and puts in, each with its `-` or `+`, without the context around them.
     diff: z.string().optional(),
     command: z.string().optional(),
-    // Set when the diff or the command was cut short; the whole call is in the thread.
+    // Set when the diff, the command or the reason was cut short; the whole call is in the thread.
     truncated: z.boolean().optional(),
     canAllowAlways: z.boolean(),
     allowAlways: z.object({ label: z.string(), description: z.string() }).optional()
@@ -295,6 +300,34 @@ export const ChatRequestSummarySchema = z.object({
     question: z.object({ questions: z.array(ChatQuestionSchema), async: z.boolean().optional() }).optional()
 });
 export type ChatRequestSummary = z.infer<typeof ChatRequestSummarySchema>;
+
+export const ChatSubagentStatusSchema = z.enum(['running', 'done', 'failed']);
+export type ChatSubagentStatus = z.infer<typeof ChatSubagentStatusSchema>;
+
+// The `origin` of a subagent row a host opened with a task of its own rather than the CLI with its tool; a legacy spelling that stored threads carry.
+export const HOST_TASK_ORIGIN = 'ruimte';
+
+/*
+ * How many subagents a chat's info names, the newest kept, and where a title is cut, in UTF-16 code units.
+ * The schema holds no `max`, for the reason `CHAT_REQUEST_LIMITS` gives.
+ */
+export const CHAT_SUBAGENT_LIMITS = { perChat: 50, title: 200 } as const;
+
+/* A subagent a chat still speaks of (`activeSubagents`), cut down to a line in a list, so a client need not attach the chat to name it. */
+export const ChatSubagentSummarySchema = z.object({
+    // The thread item, which `taskIdOfRow` reads a host's own task from.
+    id: z.string(),
+    // The call `chat.subagent` reads its conversation by.
+    toolUseId: z.string(),
+    // Empty when the call named neither the work nor a type.
+    title: z.string(),
+    status: ChatSubagentStatusSchema,
+    origin: z.enum(['native', HOST_TASK_ORIGIN]).optional(),
+    childId: z.string().optional(),
+    // Set for an agent a subagent opened, with the id of that subagent's own call.
+    parentToolUseId: z.string().optional()
+});
+export type ChatSubagentSummary = z.infer<typeof ChatSubagentSummarySchema>;
 
 export const ChatInfoSchema = z.object({
     chatId: ChatIdSchema,
@@ -329,6 +362,8 @@ export const ChatInfoSchema = z.object({
     background: z.array(ChatBackgroundTaskSchema).optional(),
     // Whether a subagent or workflow of the CLI's own still runs in the background; absent reads as none.
     delegating: z.boolean().optional(),
+    // The subagents at work and those that settled since the last message (`activeSubagents`), in thread order and at most `CHAT_SUBAGENT_LIMITS.perChat`; absent while there are none.
+    subagents: z.array(ChatSubagentSummarySchema).optional(),
     usage: ChatUsageSchema,
     // The name the CLI gave the session, when it gives one; a node that nobody named takes it.
     suggestedTitle: SuggestedTitleSchema.optional(),
@@ -441,7 +476,9 @@ export const ChatUserItemSchema = z.object({
     // Views and nodes the person picked with `#`, by id; like `chats`, the agent reads them itself.
     references: z.array(z.string()).optional(),
     // The name each of `chats` and `references` had when this was sent, by id, which is how the text spells it.
-    referenceNames: z.record(z.string(), z.string()).optional()
+    referenceNames: z.record(z.string(), z.string()).optional(),
+    // The `requestId` it was sent under, so a send repeated after the host restarted finds it.
+    requestId: z.string().optional()
 });
 
 // `state` is a frozen set: native clients validate these payloads whole, so a new state would fail them.
@@ -553,9 +590,6 @@ export const ChatFileChangeSchema = z.object({
 });
 export type ChatFileChange = z.infer<typeof ChatFileChangeSchema>;
 
-export const ChatSubagentStatusSchema = z.enum(['running', 'done', 'failed']);
-export type ChatSubagentStatus = z.infer<typeof ChatSubagentStatusSchema>;
-
 export const ChatWorkflowPhaseSchema = z.object({
     index: z.number().int(),
     title: z.string()
@@ -647,9 +681,6 @@ export const ChatSubagentUsageSchema = z.object({
 });
 export type ChatSubagentUsage = z.infer<typeof ChatSubagentUsageSchema>;
 
-// The `origin` of a subagent row a host opened with a task of its own rather than the CLI with its tool; a legacy spelling that stored threads carry.
-export const HOST_TASK_ORIGIN = 'ruimte';
-
 const TASK_ROW_PREFIX = 'task-';
 
 /* The id of the subagent row a host writes for a task of its own, which is also the row's `toolUseId`. */
@@ -713,6 +744,8 @@ export const ChatApprovalItemSchema = z.object({
     toolName: z.string(),
     input: z.unknown(),
     description: z.string().nullable(),
+    // Why the CLI asks, in its own words; absent when it gave no reason.
+    reason: z.string().optional(),
     // Whether the CLI offered a rule that would let this pass next time.
     canAllowAlways: z.boolean(),
     allowAlways: z.object({ label: z.string(), description: z.string() }).optional(),
@@ -778,7 +811,7 @@ export const ChatTurnItemSchema = z.object({
     attempt: z.number().int().positive().optional(),
     // A written resume attempt whose CLI has not accepted its prompt yet; retries reuse it.
     resumePending: z.boolean().optional(),
-    // Kept until the CLI acknowledges the wake prompt, so a saved turn cannot consume an unsent result.
+    // Kept until the CLI acknowledges the prompt of the turn, so a restart knows the agent may never have heard it.
     deliveryPending: z.boolean().optional(),
     // The tasks whose results woke the chat for this turn; only a turn the daemon opened carries them.
     taskIds: z.array(z.string()).optional(),
@@ -850,7 +883,11 @@ export const ChatNoteItemSchema = z.object({
     // What the host told the agent in front of a prompt, which a client draws as said by the host.
     said: z.literal(true).optional(),
     // The background task a message waits for, which a client offers to stop while the chat still runs it.
-    stops: z.string().min(1).optional()
+    stops: z.string().min(1).optional(),
+    // Set when the turn failed because the CLI's login no longer works, with the account (its id) a client offers to log in again.
+    signIn: z.object({ account: z.string().min(1) }).optional(),
+    // The MCP servers whose tools the chat runs without, by name, so no later note says the same server again; empty once they all connected.
+    mcpServers: z.array(z.string()).optional()
 });
 
 export const ChatCompactionItemSchema = z.object({

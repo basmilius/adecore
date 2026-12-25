@@ -752,6 +752,137 @@ describe('ClaudeProtocol', () => {
         expect(killed.handle({ type: 'system', subtype: 'task_updated', task_id: 'bchild', patch: { status: 'killed' } })).toEqual([]);
     });
 
+    test('a notification of the run before leaves a subagent that was started again at work', () => {
+        const protocol = new ClaudeProtocol();
+        const thread = fixtureThread('late-run-fixture');
+        const projector = new ThreadProjector(thread, { providerName: 'Claude' });
+
+        const send = (subtype: string, runId: string, extra: Record<string, unknown> = {}) => {
+            const frame = { type: 'system', subtype, task_id: 'aagent', tool_use_id: 'toolu_agent', run_id: runId, ...extra };
+
+            for (const event of protocol.handle(frame)) {
+                projector.project(1, event);
+            }
+
+            return thread.find('subagent', (item) => item.toolUseId === 'toolu_agent');
+        };
+
+        const start = { task_type: 'local_agent', is_backgrounded: true };
+        const end = { status: 'completed', output_file: '' };
+        send('task_started', '0mw2nt1tt-5d43c3d1', start);
+        send('task_started', '0mw2nt2aa-11111111', start);
+        expect(send('task_updated', '0mw2nt1tt-5d43c3d1', { patch: { status: 'completed' } })?.status).toBe('running');
+        expect(send('task_notification', '0mw2nt1tt-5d43c3d1', { ...end, summary: 'First round' })).toMatchObject({ status: 'running', summary: null });
+        expect(send('task_notification', '0mw2nt2aa-11111111', { ...end, summary: 'Second round' })).toMatchObject({ status: 'done', summary: 'Second round' });
+    });
+
+    // The frames as Claude Code 2.1.336 builds them and the Agent SDK 0.3.354 types them; none of our recordings holds one yet.
+    describe('a skill that runs in an agent of its own', () => {
+        const chat = () => {
+            const protocol = new ClaudeProtocol();
+            const thread = fixtureThread('forked-skill-fixture');
+            const projector = new ThreadProjector(thread, { providerName: 'Claude' });
+
+            const send = (frame: Record<string, unknown>, generation = 1) => {
+                for (const event of protocol.handle(frame)) {
+                    projector.project(generation, event);
+                }
+            };
+
+            const rows = () => thread.list().filter((item): item is ChatSubagentItem => item.kind === 'subagent');
+
+            return { thread, send, rows };
+        };
+
+        const started = (taskId: string, extra: Record<string, unknown> = {}) => ({
+            type: 'system',
+            subtype: 'task_started',
+            task_id: taskId,
+            run_id: 'run-1',
+            task_type: 'local_agent',
+            description: '/audit',
+            subagent_type: 'general-purpose',
+            prompt: 'Audit the folder',
+            is_backgrounded: false,
+            spawn_depth: 1,
+            ...extra
+        });
+
+        const assistant = (taskId: string, id: string, content: unknown) => ({
+            type: 'assistant',
+            parent_tool_use_id: 'forked-command-audit',
+            agent_id: taskId,
+            message: { id, model: 'claude-opus-5', content: [content] }
+        });
+
+        test('shows as a subagent with its commands and its text, and settles on its notification', () => {
+            const { thread, send, rows } = chat();
+            send(started('askill1', { skip_transcript: true, ambient: true }));
+            expect(rows()).toMatchObject([
+                {
+                    toolUseId: 'askill1',
+                    description: '/audit',
+                    prompt: 'Audit the folder',
+                    status: 'running',
+                    background: false,
+                    native: { agentId: 'askill1' }
+                }
+            ]);
+
+            send(assistant('askill1', 'm1', { type: 'tool_use', id: 'toolu_ls', name: 'Bash', input: { command: 'ls' } }));
+            send(assistant('askill1', 'm2', { type: 'text', text: 'Nothing is wrong.' }));
+            expect(thread.list().filter((item) => 'parentToolUseId' in item && item.parentToolUseId === 'askill1')).toMatchObject([
+                { kind: 'tool', name: 'Bash' },
+                { kind: 'assistant', text: 'Nothing is wrong.' }
+            ]);
+
+            send({
+                type: 'system',
+                subtype: 'task_notification',
+                task_id: 'askill1',
+                run_id: 'run-1',
+                status: 'completed',
+                output_file: '',
+                summary: '/audit'
+            });
+            expect(rows()).toMatchObject([{ status: 'done', result: 'Nothing is wrong.', model: 'claude-opus-5' }]);
+        });
+
+        test('gets a row per run, also when the same skill runs twice', () => {
+            const { send, rows } = chat();
+
+            for (const taskId of ['askill1', 'askill2']) {
+                send(started(taskId));
+                send(assistant(taskId, taskId, { type: 'text', text: `From ${taskId}` }));
+                send({ type: 'system', subtype: 'task_notification', task_id: taskId, status: 'completed', output_file: '', summary: '/audit' });
+            }
+
+            expect(rows().map((item) => item.result)).toEqual(['From askill1', 'From askill2']);
+        });
+
+        test('takes its row up again when a later process wakes it', () => {
+            const { send, rows } = chat();
+            send(started('askill1', { is_backgrounded: true }));
+            send({ type: 'system', subtype: 'task_notification', task_id: 'askill1', run_id: 'run-1', status: 'completed', output_file: '', summary: 'Done' });
+            send(started('askill1', { run_id: 'run-2', is_backgrounded: true }), 2);
+            expect(rows()).toMatchObject([{ status: 'running', finishedAt: null }]);
+        });
+
+        test('counts as background work once the CLI moves it there halfway', () => {
+            const { send, rows } = chat();
+            send(started('askill1'));
+            const [before] = rows();
+            send({ type: 'system', subtype: 'task_updated', task_id: 'askill1', patch: { is_backgrounded: true } });
+            expect(rows()).toEqual([{ ...before!, background: true }]);
+        });
+
+        test('is told apart from the chat itself, which runs as an agent too once it is sent to the background', () => {
+            const { send, rows } = chat();
+            send(started('smain', { subagent_type: 'main-session', is_backgrounded: true }));
+            expect(rows()).toEqual([]);
+        });
+    });
+
     test('a task notification carries what the background task came to', () => {
         const protocol = new ClaudeProtocol();
 
@@ -845,6 +976,117 @@ describe('ClaudeProtocol', () => {
             }
         });
         expect(protocol.approvalResponse('r1', 'allow')).toBeNull();
+    });
+
+    test('a permission request says why it asks, without the terminal colors around it', () => {
+        const protocol = new ClaudeProtocol();
+
+        const ask = (requestId: string, reason: string) =>
+            protocol.handle({
+                type: 'control_request',
+                request_id: requestId,
+                request: { subtype: 'can_use_tool', tool_name: 'Read', input: { file_path: '/etc/hosts' }, tool_use_id: 'toolu_1', decision_reason: reason }
+            })[0];
+
+        expect(ask('r1', '\u001b[33mPath is outside allowed working directories\u001b[39m\n')).toMatchObject({
+            type: 'approval.requested',
+            reason: 'Path is outside allowed working directories'
+        });
+        expect(ask('r2', ' ')).not.toHaveProperty('reason');
+    });
+
+    test('a request the CLI lets no rule follow from offers none, and never saves one', () => {
+        const protocol = new ClaudeProtocol();
+
+        const events = protocol.handle({
+            type: 'control_request',
+            request_id: 'r1',
+            request: {
+                subtype: 'can_use_tool',
+                tool_name: 'Bash',
+                input: { command: 'date' },
+                tool_use_id: 'toolu_1',
+                permission_suggestions: [{ type: 'addRules', rules: [{ toolName: 'Bash' }] }],
+                suppress_always_allow_rule: true
+            }
+        });
+
+        expect(events[0]).toMatchObject({ canAllowAlways: false });
+        expect(events[0]).not.toHaveProperty('allowAlways');
+        const response = protocol.approvalResponse('r1', 'allow-always');
+        expect(response).toMatchObject({ response: { response: { behavior: 'allow' } } });
+        expect(response).not.toHaveProperty('response.response.updatedPermissions');
+    });
+
+    test('servers that failed to start or need a login are named together, and said again only when more fail', () => {
+        const protocol = new ClaudeProtocol();
+
+        const start = (...mcp_servers: unknown[]) =>
+            protocol.handle({ type: 'system', subtype: 'init', session_id: 's', mcp_servers }).filter((event) => event.type === 'mcp.unavailable');
+
+        const first = [
+            { name: 'files', status: 'connected' },
+            { name: 'tracker', status: 'needs-auth', source: 'user' },
+            { name: 'search', status: 'failed' },
+            { name: 'unused', status: 'disabled' }
+        ];
+
+        const servers = [
+            { name: 'tracker', needsLogin: true },
+            { name: 'search', needsLogin: false }
+        ];
+
+        expect(start(...first, { name: 'slow', status: 'pending' })).toEqual([{ type: 'mcp.unavailable', servers }]);
+        expect(start(...first, { name: 'slow', status: 'connected' })).toEqual([]);
+        expect(start(...first, { name: 'slow', status: 'failed' })).toEqual([
+            { type: 'mcp.unavailable', servers: [...servers, { name: 'slow', needsLogin: false }] }
+        ]);
+    });
+
+    test('a server that connected after it failed leaves the list', () => {
+        const protocol = new ClaudeProtocol();
+
+        const start = (search: string, slow: string) =>
+            protocol
+                .handle({
+                    type: 'system',
+                    subtype: 'init',
+                    session_id: 's',
+                    mcp_servers: [
+                        { name: 'search', status: search },
+                        { name: 'slow', status: slow }
+                    ]
+                })
+                .filter((event) => event.type === 'mcp.unavailable');
+
+        start('failed', 'pending');
+        expect(start('connected', 'failed')).toEqual([{ type: 'mcp.unavailable', servers: [{ name: 'slow', needsLogin: false }] }]);
+        expect(start('connected', 'connected')).toEqual([{ type: 'mcp.unavailable', servers: [] }]);
+        expect(start('connected', 'connected')).toEqual([]);
+    });
+
+    test('a claude.ai connector nobody logged in to is left out, one that failed is not', () => {
+        const events = new ClaudeProtocol().handle({
+            type: 'system',
+            subtype: 'init',
+            session_id: 's',
+            mcp_servers: [
+                { name: 'claude.ai Google Drive', status: 'needs-auth', source: 'claudeai' },
+                { name: 'claude.ai Figma', status: 'needs-auth' },
+                { name: 'claude.ai Linear', status: 'failed', source: 'claudeai' },
+                { name: 'claude.ai mirror', status: 'needs-auth', source: 'user' }
+            ]
+        });
+
+        expect(events.filter((event) => event.type === 'mcp.unavailable')).toEqual([
+            {
+                type: 'mcp.unavailable',
+                servers: [
+                    { name: 'claude.ai Linear', needsLogin: false },
+                    { name: 'claude.ai mirror', needsLogin: true }
+                ]
+            }
+        ]);
     });
 
     test('a decline carries the reason the person typed', () => {
@@ -1166,6 +1408,31 @@ describe('ClaudeProtocol', () => {
         });
     }
 
+    test('a login the API turned away ends the turn as one to sign in for, and says so once', () => {
+        const protocol = new ClaudeProtocol();
+        const text = 'Failed to authenticate: OAuth session expired and could not be refreshed';
+        const started = protocol.handle({ type: 'assistant', message: { id: 'm1', content: [{ type: 'text', text }] }, error: 'authentication_failed' });
+        expect(started.filter((event) => event.type === 'note' || event.type === 'text.done')).toEqual([]);
+        expect(protocol.handle({ type: 'result', is_error: true, result: text })[0]).toMatchObject({ state: 'error', signIn: true, error: text });
+    });
+
+    for (const text of ['Invalid API key · Fix external API key', 'API Error: 401 {"error":{"type":"authentication_error","message":"invalid x-api-key"}}']) {
+        test(`a refused API key is no login to renew: ${text}`, () => {
+            const done = refused(new ClaudeProtocol(), 'authentication_failed', text)[0];
+            expect(done).toMatchObject({ state: 'error', error: text, replaceProcess: true });
+            expect(done).not.toHaveProperty('signIn');
+        });
+    }
+
+    test('what the CLI said of a refused key counts, also when the errors of the result hold something else', () => {
+        const protocol = new ClaudeProtocol();
+        const text = 'Invalid API key · Fix external API key';
+        protocol.handle({ type: 'assistant', message: { id: 'm1', content: [{ type: 'text', text }] }, error: 'authentication_failed' });
+        const done = protocol.handle({ type: 'result', is_error: true, errors: ['[ede_diagnostic] result_type=user'] })[0];
+        expect(done).toMatchObject({ state: 'error', error: text, replaceProcess: true });
+        expect(done).not.toHaveProperty('signIn');
+    });
+
     test('child authentication errors and successful recovery do not replace the parent process', () => {
         const protocol = new ClaudeProtocol();
         protocol.handle({ type: 'assistant', parent_tool_use_id: 'child', error: 'authentication_failed', message: { content: [] } });
@@ -1423,6 +1690,24 @@ describe('ClaudeProtocol', () => {
             type: 'background.ended',
             taskId: 'm1'
         });
+    });
+
+    // The frames as the Agent SDK 0.3.354 types them; none of our recordings holds one yet.
+    test('an MCP call the CLI moved to the background runs there until its task ends', () => {
+        const protocol = new ClaudeProtocol();
+        const task = { type: 'system', task_id: 'mcp1', tool_use_id: 'toolu_mcp' };
+
+        expect(protocol.handle({ ...task, subtype: 'task_started', task_type: 'mcp_task', description: 'build/run' })).toContainEqual({
+            type: 'background.started',
+            taskId: 'mcp1',
+            ref: 'toolu_mcp',
+            monitor: true,
+            description: 'build/run'
+        });
+        expect(protocol.handle({ ...task, subtype: 'task_notification', status: 'completed', summary: 'Built' }).map((event) => event.type)).toEqual([
+            'background.ended',
+            'task.done'
+        ]);
     });
 
     test('a foreground command the CLI moves to the background runs there until its task ends, and one that stays in the foreground never does', () => {
@@ -1854,6 +2139,42 @@ describe('goals', () => {
         const ended = protocol.handle({ type: 'result', subtype: 'success', is_error: false, user_message_uuids: ['prompt'] });
         expect(ended.some((event) => event.type === 'goal')).toBe(false);
     });
+
+    test('an MCP call in the background does not keep a goal open, since the check does not wait for it', () => {
+        const protocol = new ClaudeProtocol({ objective: 'docs written', status: 'active', checks: 0 });
+        protocol.beginPrompt('prompt');
+        protocol.handle({ type: 'system', subtype: 'task_started', task_id: 'mcp1', tool_use_id: 'toolu_1', task_type: 'mcp_task', description: 'build/run' });
+        protocol.handle({ type: 'assistant', message: { id: 'm1', model: 'claude', content: [{ type: 'text', text: 'done' }] } });
+        const ended = protocol.handle({ type: 'result', subtype: 'success', is_error: false, user_message_uuids: ['prompt'] });
+        expect(ended.find((event) => event.type === 'goal')).toMatchObject({ goal: { status: 'complete' } });
+    });
+
+    for (const [name, sentBack] of [
+        ['its own check', true],
+        ['another hook', false]
+    ] as const) {
+        test(`a goal is paused, not met, when Claude Code ends a turn ${name} sent back too often`, () => {
+            const protocol = new ClaudeProtocol({ objective: 'tests pass', status: 'active', checks: 8 });
+            protocol.beginPrompt('prompt');
+            protocol.handle({ type: 'assistant', message: { id: 'm1', model: 'claude', content: [{ type: 'text', text: 'one more try' }] } });
+
+            if (sentBack) {
+                protocol.handle({ type: 'user', isSynthetic: true, message: { content: 'Stop hook feedback:\n[tests pass]: two still fail' } });
+            }
+
+            // The start of the line Claude Code 2.1.336 and 2.1.354 hold; none of our recordings holds it yet.
+            const content = 'A hook blocked the turn from ending 9 consecutive times';
+            const events = protocol.handle({ type: 'system', subtype: 'informational', level: 'warning', content });
+            expect(events).toEqual([
+                { type: 'goal', goal: expect.objectContaining({ objective: 'tests pass', status: 'paused', checks: sentBack ? 9 : 8 }) },
+                { type: 'note', level: 'warning', text: expect.stringContaining('stopped working toward the goal') }
+            ]);
+
+            const ended = protocol.handle({ type: 'result', subtype: 'success', is_error: false, user_message_uuids: ['prompt'] });
+            expect(ended.some((event) => event.type === 'goal')).toBe(false);
+            expect(protocol.goalActive).toBe(false);
+        });
+    }
 
     test('the command answers of Claude Code read as the goal they leave', () => {
         expect(claudeGoalFromCommand('Goal set: ship it', null)).toEqual({ objective: 'ship it', status: 'active', checks: 0 });

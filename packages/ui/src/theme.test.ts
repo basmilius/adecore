@@ -4,6 +4,7 @@ import { treeRowStyle } from './tree/style.ts';
 
 const THEME = readFileSync(new URL('./theme.css', import.meta.url), 'utf8');
 const EDITOR = readFileSync(new URL('../../editor-react/src/editor-react.css', import.meta.url), 'utf8');
+const CHAT = readFileSync(new URL('../../agents-react/src/theme.css', import.meta.url), 'utf8');
 
 /* The declarations of the last block that starts with the selector, without its comments. */
 function block(css: string, selector: string): string {
@@ -25,6 +26,21 @@ describe('a theme scope inside another', () => {
     test('draws its text in its own side, since a color inherits as the value the window resolved', () => {
         // In the base layer, so a text utility on the scope's element still wins.
         expect(THEME).toMatch(/@layer base \{[^@]*\n {4}\[data-theme\] \{\n {8}color: var\(--text\);\n {4}\}/);
+    });
+});
+
+describe('the looping animations of work in progress', () => {
+    test('all step every fifteenth of a second, since a step between those of another is a frame of its own', () => {
+        const stepped = /([\w-]+) (?:calc\((\d+)s \/ (\d+)\)|([\d.]+)s) steps\((\d+)\) infinite/g;
+
+        const intervals = [...`${THEME}${CHAT}`.matchAll(stepped)].map(([, name, dividend, divisor, seconds, steps]) => {
+            const duration = seconds === undefined ? Number(dividend) / Number(divisor) : Number(seconds);
+
+            return { name, perSecond: Math.round((Number(steps) / duration) * 100) / 100 };
+        });
+
+        expect(new Set(intervals.map((entry) => entry.name))).toEqual(new Set(['spin', 'spinner-turn', 'spinner-precess', 'chat-shine']));
+        expect(intervals.filter((entry) => entry.perSecond !== 15)).toEqual([]);
     });
 });
 

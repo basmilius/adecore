@@ -1,0 +1,54 @@
+import { describe, expect, test } from 'bun:test';
+import { CHAT_SUBAGENT_LIMITS, ChatSubagentSummarySchema, HOST_TASK_ORIGIN, type ChatSubagentItem } from '@adecore/agent-contracts';
+import { subagentSummaries } from './subagent-summary.ts';
+
+function subagent(id: string, patch: Partial<ChatSubagentItem> = {}): ChatSubagentItem {
+    return {
+        id,
+        kind: 'subagent',
+        createdAt: 1,
+        turnId: 'turn',
+        toolUseId: `call-${id}`,
+        description: `Work ${id}`,
+        subagentType: null,
+        prompt: null,
+        background: true,
+        status: 'running',
+        startedAt: 1,
+        finishedAt: null,
+        summary: null,
+        result: null,
+        usage: null,
+        lastTool: null,
+        itemsTruncated: false,
+        ...patch
+    };
+}
+
+describe('subagent summaries', () => {
+    test('name a task of the host and the parent of a nested subagent', () => {
+        const summaries = subagentSummaries([
+            subagent('task-1', { origin: HOST_TASK_ORIGIN, childId: 'chat-2' }),
+            subagent('nested', { parentToolUseId: 'call-outer', description: '', subagentType: 'Explore' })
+        ]);
+
+        expect(summaries).toEqual([
+            { id: 'task-1', toolUseId: 'call-task-1', title: 'Work task-1', status: 'running', origin: HOST_TASK_ORIGIN, childId: 'chat-2' },
+            { id: 'nested', toolUseId: 'call-nested', title: 'Explore', status: 'running', parentToolUseId: 'call-outer' }
+        ]);
+        expect(summaries.map((summary) => ChatSubagentSummarySchema.parse(summary))).toEqual(summaries);
+    });
+
+    test('stay the same while a subagent moves on', () => {
+        expect(subagentSummaries([subagent('a', { lastTool: 'Grep', summary: 'Searching' })])).toEqual(subagentSummaries([subagent('a')]));
+    });
+
+    test('keep the newest and cut a long title', () => {
+        const items = Array.from({ length: CHAT_SUBAGENT_LIMITS.perChat + 1 }, (_, i) => subagent(`${i}`, { description: 'x'.repeat(500) }));
+        const summaries = subagentSummaries(items);
+
+        expect(summaries).toHaveLength(CHAT_SUBAGENT_LIMITS.perChat);
+        expect(summaries[0]!.id).toBe('1');
+        expect(summaries[0]!.title).toHaveLength(CHAT_SUBAGENT_LIMITS.title);
+    });
+});

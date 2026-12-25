@@ -23,6 +23,18 @@ export class AgentTimeoutError extends Error {
 }
 
 /*
+ * A session the CLI did not take up for a reason that may pass: it refused, stayed silent or went away. `cause` is
+ * what the CLI said. A chat that meets it again on the next message goes on in a new session.
+ */
+export class ResumeFailedError extends Error {
+    override readonly name = 'ResumeFailedError';
+
+    constructor(cause: Error) {
+        super(cause.message, { cause });
+    }
+}
+
+/*
  * The seam between one chat and one CLI. A backend owns a process and the protocol it speaks; it
  * reports what happened as `BackendEvent`s and never touches the thread, its item ids or its turns.
  * Everything a provider does differently lives behind this interface.
@@ -103,6 +115,9 @@ export interface TurnInput {
     mentions: string[];
     // The skills the person picked with `$`; they also sit in the text, for a CLI that expands them itself.
     skills: string[];
+    // True for a steer a person sent. A backend may then move a running command to the background so its CLI reads the steer
+    // sooner; a message of another agent waits until the command ended.
+    byPerson?: boolean;
 }
 
 export type ApprovalDecision = 'allow' | 'allow-always' | 'deny';
@@ -117,6 +132,12 @@ export interface BackendInterrupt {
 export interface BackendChange {
     selection: ModelSelection;
     runtimeMode: RuntimeMode;
+}
+
+export interface UnavailableMcpServer {
+    name: string;
+    // The server waits for a login; false for one that failed to start.
+    needsLogin: boolean;
 }
 
 /*
@@ -140,6 +161,9 @@ export type BackendEvent =
           effectiveRuntimeMode?: RuntimeMode;
           permissionMode?: string;
       }
+    // The CLI no longer has the session it was asked to resume and runs in a new one, whose `session` event follows.
+    // `text` says so to a person; the new session has read nothing of the conversation.
+    | { type: 'session.lost'; text: string }
     | { type: 'title'; title: string }
     // What the CLI predicts the person sends next, after a turn ended; only from a launch with `promptSuggestions`.
     | { type: 'prompt.suggestion'; text: string }
@@ -180,6 +204,8 @@ export type BackendEvent =
           toolName: string;
           input: unknown;
           description: string | null;
+          // Why the CLI asks, when it says so.
+          reason?: string;
           canAllowAlways: boolean;
           // A child request may arrive after the main turn ended, without starting another one.
           background?: boolean;
@@ -222,8 +248,8 @@ export type BackendEvent =
       }
     // What the workflow a Workflow call launched runs now, whole; a null name leaves the one said before.
     | { type: 'workflow.progress'; ref: string; workflow: ChatWorkflow }
-    // A command or a monitor the CLI keeps running beside its turns. `ref` is the call that started it, when a
-    // call did; `monitor` is set when the CLI's own frame already says it is one. `outputInRow` is set where what the
+    // A command, a monitor or an MCP call the CLI keeps running beside its turns. `ref` is the call that started it, when a
+    // call did; `monitor` is set when the CLI's own frame already says it is no command. `outputInRow` is set where what the
     // command writes streams into that call's row, so its output reads from there and not from the CLI.
     | { type: 'background.started'; taskId: string; ref: string | null; monitor: boolean; description: string | null; outputInRow?: boolean }
     // `stoppedByAgent` is set for work the main agent ended itself, which the CLI reports on in no turn of its own.
@@ -240,6 +266,8 @@ export type BackendEvent =
     // `replaces` is set when the CLI moved the session off that pick for good, so a chat still on it follows to `model`.
     | { type: 'model'; model: string; replaces?: string }
     | { type: 'note'; level: 'info' | 'warning' | 'error'; text: string }
+    // Every MCP server this process could not use so far, said again as the list grows.
+    | { type: 'mcp.unavailable'; servers: readonly UnavailableMcpServer[] }
     // The CLI may go quiet now without ending the turn (a retry it runs itself, a prompt sent); the next event of any kind is word from it.
     | { type: 'quiet.watch' }
     // The CLI answered a `stopTask` with an error, so the task still runs.
@@ -257,6 +285,8 @@ export type BackendEvent =
           limit?: ChatTurnLimit;
           // The next prompt needs fresh process credentials, once native work and requests have settled.
           replaceProcess?: boolean;
+          // The API no longer takes the CLI's login, which a person renews by logging in again.
+          signIn?: boolean;
       }
     // The CLI could not be reached or refused the request; the turn ends and the chat needs a new one.
     | { type: 'failed'; message: string; processAlive?: boolean }
@@ -277,7 +307,8 @@ export interface ChatBackend {
     // Starts the process if it has not started; resolves once the CLI can take a turn. Rejects with an `AgentTimeoutError` where the CLI stayed silent.
     start(): Promise<void>;
     sendTurn(input: TurnInput): void;
-    // Resolves after native acceptance; false means the turn ended before the input could join it.
+    // Resolves after native acceptance; false means the input did not join the turn (it ended, or the CLI loads a skill
+    // only at the start of one) and waits for its own.
     steerTurn?(input: TurnInput): Promise<boolean>;
     compact(): void;
     interrupt(stop?: BackendInterrupt): void;
@@ -288,6 +319,9 @@ export interface ChatBackend {
     goal?(action: ChatGoalAction): Promise<void>;
     // Ends one command or monitor the CLI runs beside its turns, for a protocol that can name one.
     stopTask?(taskId: string): void;
+    // Ends the turns the CLI's own subagents run, of these threads or of all of them, and names the threads that ran one.
+    // A turn the CLI would not end arrives as a `stop.refused` event with the thread as its `taskId`.
+    stopSubagents?(threadIds?: readonly string[]): readonly string[] | Promise<readonly string[]>;
     // The end of what such a command wrote, for a CLI that keeps it; rejects with a `ChatError`.
     backgroundOutput?(taskId: string): Promise<BackgroundOutput>;
     /*

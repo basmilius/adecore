@@ -127,9 +127,18 @@ describe('codexThreadOptions', () => {
     test('full access on Codex 0.166.0 asks only for MCP elicitations, and the modes that ask stay as they are', () => {
         expect(codexThreadOptions('full-access', '0.166.0')).toEqual({
             approvalPolicy: { granular: { mcp_elicitations: true, rules: false, sandbox_approval: false, skill_approval: false, request_permissions: false } },
+            approvalsReviewer: 'user',
             sandbox: 'danger-full-access'
         });
         expect(codexThreadOptions('auto', '0.166.0')).toEqual({ approvalPolicy: 'on-request', sandbox: 'workspace-write' });
         expect(codexThreadOptions('full-access', '0.166.0-alpha.1')).toEqual({ approvalPolicy: 'never', sandbox: 'danger-full-access' });
+    });
+
+    test('names the person as the reviewer from Codex 0.166.0 on, except in auto, where Codex chooses', () => {
+        expect(codexThreadOptions('auto', '0.166.0')).not.toHaveProperty('approvalsReviewer');
+        expect(codexThreadOptions('supervised', '0.166.0').approvalsReviewer).toBe('user');
+        expect(codexThreadOptions('auto-accept-edits', '0.166.0').approvalsReviewer).toBe('user');
+        expect(codexThreadOptions('full-access', '0.166.0').approvalsReviewer).toBe('user');
+        expect(codexThreadOptions('supervised', '0.165.2')).not.toHaveProperty('approvalsReviewer');
     });
 });

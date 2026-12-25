@@ -209,7 +209,8 @@ export default {
             hide: 'Hide',
             show: 'Show',
             openFork: 'Open fork',
-            openWaiting: 'Open to answer'
+            openWaiting: 'Open to answer',
+            logIn: 'Log in'
         },
         compaction: {
             plain: 'Context compacted',
@@ -438,6 +439,8 @@ export default {
             queuedDoesNotFit: '{{name}} does not fit beside this draft ({{reason}}). The message stays queued.',
             thatFile: 'That file',
             unreadable: 'Could not read that file',
+            filesUnstored_one: 'There is no room to keep this file with your draft. It is gone once you reload or close this window.',
+            filesUnstored_other: 'There is no room to keep these files with your draft. They are gone once you reload or close this window.',
             notSent: 'Not sent. Your message is back in the box.',
             notSentHeld: 'Not sent. Its files do not fit beside the ones added since.',
             notSentWaits: 'Not sent. Your message waits here until you put it back.',

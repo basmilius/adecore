@@ -34,7 +34,7 @@ configureChatStorage({
 });
 ```
 
-A failed write keeps the value in memory for the session. When a draft does not fit, the store saves it without its files.
+A failed write keeps the value in memory for the session. When a draft does not fit, the store saves it without its files. The files stay in the draft until the page reloads or closes, and a line under the box says so.
 
 ## Moving from older keys
 
@@ -61,15 +61,19 @@ A current key that holds anything wins. Otherwise the read tries `legacyKeys` in
 
 ## Another window
 
-Another window of the same origin sends a `storage` event. Reload the preferences when their key changes:
+Another window of the same origin sends a `storage` event. Reload a record when its key changes:
 
 ```ts
-import { CHAT_PREFERENCES_KEY, reloadChatPreferences } from '@adecore/agents-react/chat';
+import { CHAT_PREFERENCES_KEY, CHAT_STASH_KEY, reloadChatPreferences, reloadStash } from '@adecore/agents-react/chat';
 import { reloadUsagePreferences, USAGE_PREFERENCES_KEY } from '@adecore/agents-react/state';
 
 window.addEventListener('storage', (event) => {
     if (event.key === CHAT_PREFERENCES_KEY) {
         reloadChatPreferences();
+    }
+
+    if (event.key === CHAT_STASH_KEY) {
+        reloadStash();
     }
 
     if (event.key === USAGE_PREFERENCES_KEY) {
@@ -78,4 +82,4 @@ window.addEventListener('storage', (event) => {
 });
 ```
 
-`CHAT_PREFERENCES_KEY` and `USAGE_PREFERENCES_KEY` follow the configuration. Drafts and the stash have no reload.
+`CHAT_PREFERENCES_KEY`, `CHAT_STASH_KEY` and `USAGE_PREFERENCES_KEY` follow the configuration. Drafts have no reload. A window reads the stash again before it adds or deletes a prompt, so windows never overwrite each other's prompts. Without `reloadStash` the picker shows a prompt from another window only after such a change.

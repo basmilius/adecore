@@ -24,7 +24,7 @@ import type {
 } from '@anthropic-ai/claude-agent-sdk';
 import { ChatError } from '../chat-error.ts';
 import { ChatChild } from '../chat-process.ts';
-import { systemClock } from '../clock.ts';
+import { systemClock, type Clock } from '../clock.ts';
 import { errorText } from '../error-text.ts';
 import { olderThan } from './acp-backend.ts';
 import type {
@@ -41,7 +41,7 @@ import type {
 import { ClaudeProtocol } from './claude-protocol.ts';
 import { claudeEffort, claudeEnv, claudeModel, claudePermissionMode, claudeSettings, promptPrefix } from './claude.ts';
 import { cliMcpHeaders } from './cli-mcp.ts';
-import { buildUserMessage } from './input.ts';
+import { buildUserMessage, lastSkillToken } from './input.ts';
 
 // How long the messages of a CLI that exited may still take through the SDK.
 const EXIT_DRAIN_MS = 500;
@@ -63,6 +63,13 @@ function settleAfter(ms: number): Promise<void> {
 const STEER_GRACE_MS = 30_000;
 
 /*
+ * How long a foreground command runs before a person's steer moves it to the background. Most commands end sooner, and
+ * then the agent reads the result in place instead of in a turn of its own. It also stays under the 15 seconds a session
+ * waits before it answers a steer as queued.
+ */
+export const STEER_MOVES_COMMAND_MS = 10_000;
+
+/*
  * How long a turn may go without a frame from the CLI while none of its calls runs and no request waits on a person,
  * after which it fails and the CLI gets its own interrupt. The model streams while it answers, so such a silence is a CLI that stopped answering; twice the
  * ten minutes after which a host may warn about a silent process, so that warning comes first.
@@ -76,10 +83,11 @@ export const SILENT_TURN_MS = 20 * 60_000;
 const NO_NONESSENTIAL_TRAFFIC = { DISABLE_AUTOUPDATER: '1', DISABLE_BUG_COMMAND: '1', DISABLE_ERROR_REPORTING: '1', DISABLE_TELEMETRY: '1' };
 
 /*
- * The CLI starts a turn without waiting for the servers it finds itself (the person's own and their claude.ai connectors),
- * only for the ones on its command line. In the first turn of a resumed session it then tells the agent that the tools
- * the transcript knew are gone, and they return seconds later (measured on Claude Code 2.1.322). With this the first turn
- * waits until every server connected or failed, each within the CLI's own connect timeout.
+ * The CLI starts a turn without waiting for the person's claude.ai connectors. In the first turn of a resumed session it
+ * then tells the agent that the tools the transcript knew are gone, and they return seconds later (measured on Claude Code
+ * 2.1.322). With this the first turn waits until every server connected or failed, each within the CLI's own connect
+ * timeout. A new session has no tools to lose and the wait more than doubles the time to its first request (measured on
+ * Claude Code 2.1.354), so it hears of the connectors in its second request instead.
  */
 const BLOCKING_MCP_STARTUP = { MCP_CONNECTION_NONBLOCKING: 'false' };
 
@@ -143,7 +151,7 @@ function steerWithdrawal(query: Query): ((uuid: string) => Promise<boolean>) | n
 }
 
 class MessageQueue implements AsyncIterable<SDKUserMessage> {
-    private readonly messages: SDKUserMessage[] = [];
+    private readonly messages: Array<{ message: SDKUserMessage; written(): void }> = [];
     private wake: (() => void) | null = null;
     private closed = false;
 
@@ -151,9 +159,12 @@ class MessageQueue implements AsyncIterable<SDKUserMessage> {
         return !this.closed;
     }
 
-    push(message: SDKUserMessage): void {
-        this.messages.push(message);
-        this.nudge();
+    /* Settles once the SDK wrote the message to the CLI, which is when it asks for the next one. */
+    push(message: SDKUserMessage): Promise<void> {
+        return new Promise((resolve) => {
+            this.messages.push({ message, written: resolve });
+            this.nudge();
+        });
     }
 
     close(): void {
@@ -163,10 +174,11 @@ class MessageQueue implements AsyncIterable<SDKUserMessage> {
 
     async *[Symbol.asyncIterator](): AsyncGenerator<SDKUserMessage> {
         while (true) {
-            const message = this.messages.shift();
+            const next = this.messages.shift();
 
-            if (message !== undefined) {
-                yield message;
+            if (next !== undefined) {
+                yield next.message;
+                next.written();
 
                 continue;
             }
@@ -253,12 +265,15 @@ export class ClaudeBackend implements ChatBackend {
     private inputBroken = false;
     // The person asked to stop; the result frame that follows closes the turn as aborted.
     private interrupted = false;
-    private readonly steers = new Map<string, { resolve(accepted: boolean): void; reject(reason: Error): void }>();
+    private readonly steers = new Map<string, { byPerson: boolean; resolve(accepted: boolean): void; reject(reason: Error): void }>();
     private steerTimer: ReturnType<typeof setTimeout> | null = null;
     private active = false;
     // The prompt of the open turn, its main-chain calls still running, and the timer that fails it once the CLI goes silent.
     private turnPromptId: string | null = null;
     private readonly runningCalls = new Set<string>();
+    // The foreground shell commands among those calls, with when each started, until a steer moved it.
+    private readonly foregroundCommands = new Map<string, number>();
+    private moveTimer: unknown = null;
     private silence: unknown = null;
     // The watchdog failed the turn and sent the CLI's interrupt; the result that interrupt still brings belongs to no turn.
     private silenced = false;
@@ -331,7 +346,7 @@ export class ClaudeBackend implements ChatBackend {
         this.active = true;
         this.turnPromptId = promptId;
         this.protocol.beginPrompt(promptId);
-        this.push(this.userMessage(input, promptId));
+        void this.push(this.userMessage(input, promptId));
         this.watchSilence();
     }
 
@@ -340,14 +355,20 @@ export class ClaudeBackend implements ChatBackend {
             return Promise.resolve(false);
         }
 
+        // Claude Code holds a skill back until the turn is over and then answers it under the wrong one.
+        if (lastSkillToken(input.text, input.skills) !== null) {
+            return Promise.resolve(false);
+        }
+
         const promptId = input.promptId ?? randomUUID();
 
         return new Promise((resolve, reject) => {
-            this.steers.set(promptId, { resolve, reject });
+            this.steers.set(promptId, { byPerson: input.byPerson === true, resolve, reject });
             this.protocol.beginSteer(promptId);
 
             try {
-                this.push(this.userMessage(input, promptId));
+                // The CLI has to hold the steer before a command moves, or the turn goes on without it.
+                void this.push(this.userMessage(input, promptId)).then(() => this.moveCommands());
             } catch (error) {
                 this.steers.delete(promptId);
                 reject(asError(error));
@@ -496,6 +517,7 @@ export class ClaudeBackend implements ChatBackend {
     stop(): void {
         this.generation += 1;
         this.input?.close();
+        this.clearMoveTimer();
         this.clearSilence();
         this.child?.endAfterGrace();
     }
@@ -513,6 +535,10 @@ export class ClaudeBackend implements ChatBackend {
         running?.close();
 
         return child?.end() ?? Promise.resolve();
+    }
+
+    private get clock(): Clock {
+        return this.launch.clock ?? systemClock;
     }
 
     private queryOptions(executable: string, key: string | null): Options {
@@ -567,8 +593,9 @@ export class ClaudeBackend implements ChatBackend {
     private env(key: string | null): Record<string, string> {
         const entrypoint: Record<string, string> = this.options.entrypoint === undefined ? {} : { CLAUDE_CODE_ENTRYPOINT: this.options.entrypoint };
         const trust = claudePermissionMode(this.launch.runtimeMode) === 'bypassPermissions' ? {} : IGNORE_PERSISTED_TRUST;
-        // First, so a host that sets the variable itself keeps its choice.
-        const env = { ...BLOCKING_MCP_STARTUP, ...this.launch.env, ...trust, ...claudeEnv(this.launch.selection), ...entrypoint };
+        const startup = this.launch.resume ? BLOCKING_MCP_STARTUP : {};
+        // `startup` comes first, so a host that sets the variable itself keeps its choice.
+        const env = { ...startup, ...this.launch.env, ...trust, ...claudeEnv(this.launch.selection), ...entrypoint };
 
         if (key === null || !this.options.apiKey) {
             return env;
@@ -709,8 +736,23 @@ export class ClaudeBackend implements ChatBackend {
             }
 
             this.dispatch(this.protocol.handle(message));
+            this.noteForegroundCommand(message);
         } catch (error) {
             this.failed(error);
+        }
+    }
+
+    /* A command of a subagent is left out: the main agent waits for the subagent, whatever its commands do. */
+    private noteForegroundCommand(message: SDKMessage): void {
+        if (message.type !== 'system' || message.subtype !== 'task_started' || message.task_type !== 'local_bash' || message.is_backgrounded !== false) {
+            return;
+        }
+
+        const ref = message.tool_use_id;
+
+        if (ref !== undefined && this.runningCalls.has(ref)) {
+            this.foregroundCommands.set(ref, this.clock.now());
+            this.moveCommands();
         }
     }
 
@@ -727,12 +769,14 @@ export class ClaudeBackend implements ChatBackend {
                 this.runningCalls.add(event.ref);
             } else if (event.type === 'tool.done') {
                 this.runningCalls.delete(event.ref);
+                this.foregroundCommands.delete(event.ref);
             }
 
             if (event.type === 'turn.done') {
                 this.active = false;
                 this.turnPromptId = null;
                 this.runningCalls.clear();
+                this.foregroundCommands.clear();
                 this.awaitSteers();
             }
 
@@ -804,7 +848,9 @@ export class ClaudeBackend implements ChatBackend {
                 tool_use_id: options.toolUseID,
                 ...(options.agentID ? { agent_id: options.agentID } : {}),
                 ...(options.suggestions ? { permission_suggestions: options.suggestions } : {}),
-                ...(options.description ? { description: options.description } : {})
+                ...(options.description ? { description: options.description } : {}),
+                ...(options.decisionReason ? { decision_reason: options.decisionReason } : {}),
+                ...(options.suppressAlwaysAllowRule ? { suppress_always_allow_rule: true } : {})
             };
 
             try {
@@ -887,12 +933,12 @@ export class ClaudeBackend implements ChatBackend {
         return buildUserMessage({ text: input.text, attachments: input.attachments, prefix, skills: input.skills, promptId }) as SDKUserMessage;
     }
 
-    private push(message: SDKUserMessage): void {
+    private push(message: SDKUserMessage): Promise<void> {
         if (!this.input?.open || this.inputBroken) {
             throw new Error('Claude stdin is closed');
         }
 
-        this.input.push(message);
+        return this.input.push(message);
     }
 
     private requireQuery(): Query {
@@ -909,6 +955,50 @@ export class ClaudeBackend implements ChatBackend {
 
         if (this.steers.size === 0) {
             this.clearSteerTimer();
+        }
+    }
+
+    /*
+     * Claude Code reads a steer once the running calls returned, and the call of a command it moves to the background
+     * returns at once while the command runs on. So a person's steer moves every command that ran for `STEER_MOVES_COMMAND_MS`.
+     */
+    private moveCommands(): void {
+        this.clearMoveTimer();
+        const running = this.query;
+
+        // A stop takes the steer back, and a command it moved first would outlive the turn the person stopped.
+        if (running === null || this.interrupted || ![...this.steers.values()].some((steer) => steer.byPerson)) {
+            return;
+        }
+
+        const now = this.clock.now();
+        const waits: number[] = [];
+
+        for (const [ref, startedAt] of this.foregroundCommands) {
+            const wait = startedAt + STEER_MOVES_COMMAND_MS - now;
+
+            if (wait > 0) {
+                waits.push(wait);
+
+                continue;
+            }
+
+            this.foregroundCommands.delete(ref);
+
+            void running.backgroundTasks(ref).catch(() => {
+                // Background tasks are off in this CLI or it predates the request; the steer waits for the command, as before.
+            });
+        }
+
+        if (waits.length > 0) {
+            this.moveTimer = this.clock.setTimeout(() => this.moveCommands(), Math.min(...waits));
+        }
+    }
+
+    private clearMoveTimer(): void {
+        if (this.moveTimer !== null) {
+            this.clock.clearTimeout(this.moveTimer);
+            this.moveTimer = null;
         }
     }
 
@@ -942,6 +1032,8 @@ export class ClaudeBackend implements ChatBackend {
         this.active = false;
         this.turnPromptId = null;
         this.runningCalls.clear();
+        this.foregroundCommands.clear();
+        this.clearMoveTimer();
         this.clearSilence();
         this.clearSteerTimer();
 
@@ -960,12 +1052,12 @@ export class ClaudeBackend implements ChatBackend {
             return;
         }
 
-        this.silence = (this.launch.clock ?? systemClock).setTimeout(() => this.endSilentTurn(), SILENT_TURN_MS);
+        this.silence = this.clock.setTimeout(() => this.endSilentTurn(), SILENT_TURN_MS);
     }
 
     private clearSilence(): void {
         if (this.silence !== null) {
-            (this.launch.clock ?? systemClock).clearTimeout(this.silence);
+            this.clock.clearTimeout(this.silence);
             this.silence = null;
         }
     }

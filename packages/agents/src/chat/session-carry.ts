@@ -45,6 +45,9 @@ export interface SessionCarry {
     stoppedSinceLoad: boolean;
     pendingHints: readonly string[];
     queuedBriefs: [string, string][];
+    refusedResume: { sessionId: string | null; turnId: string | null } | null;
+    replacing: string | null;
+    stopped: [string, string][];
 }
 
 export type SessionCarryState = Omit<SessionCarry, 'version'>;

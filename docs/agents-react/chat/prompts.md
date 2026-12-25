@@ -10,7 +10,7 @@ import { PromptView, usePromptSession } from '@adecore/agents-react/prompts';
 
 ## What a person sees
 
-An approval names the tool and shows the command or diff, with Deny and Allow. When the CLI proposes a rule to remember, a third button grants it for good. The keyboard never starts on Allow or that button. A denial can carry a reason when the CLI takes one.
+An approval names the tool and shows the command or diff, with Deny and Allow. It says why the CLI asks when the CLI gives a reason. When the CLI proposes a rule to remember, a third button grants it for good. The keyboard never starts on Allow or that button. A denial can carry a reason when the CLI takes one.
 
 A question shows single or multiple choices, or a field for a written answer. Several questions page before they are answered together. The answer joins multiple picks with commas. A person can dismiss a question marked `async`.
 
@@ -22,7 +22,7 @@ A delegated request carries a badge with the subagent's task, and its answer goe
 
 `ChatPromptFeed` from `@adecore/agents-react/chat` feeds the same subjects to another surface. Construct it with a `ChatScope`, the main chat id and a callback, call `start()`, and `dispose()` when the surface closes. It attaches child chats through `ChatClient.observe(chatId)`, which returns a release function.
 
-`usePromptSession` holds a stack's state: the subject in front, a draft per request, sending and the last error. `PromptView` draws one subject. `answerPrompt(subject, action, actions, host)` sends a card's action, or hands it to the host's `prompts.answer` for a prompt of your app.
+`usePromptSession` holds a stack's state: the subject in front, a draft per request, sending and the last error. A draft is kept by the id `idOf` returns until its answer is sent or the page reloads, so a half-typed answer is there again when the card comes back. Two cards on the same request share it. `PromptView` draws one subject. `answerPrompt(subject, action, actions, host)` sends a card's action, or hands it to the host's `prompts.answer` for a prompt of your app.
 
 ```tsx
 import { useChatActions } from '@adecore/agents-react/chat';
