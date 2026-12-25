@@ -10,9 +10,8 @@ import type { PromptGuard } from '../../guards';
 import { toWire } from '../../image-refs';
 import { CONTINUE_PROMPT } from '../../logic/continue-after-stop';
 import { presentMentions, presentReferences, presentSkills } from '../../mentions';
-import { withQuote } from '../../quote';
 import { returnMessage } from '../../returned-messages';
-import { restorableChats, stashDraft, useStash, type StashedPrompt } from '../../stash';
+import { restorableChats, stashDraft, unstashInto, useStash, type StashedPrompt } from '../../stash';
 import { scrollTimelineToEnd } from '../../timeline-scroll';
 import type { ComposerInputHandle } from '../ComposerInput';
 import type { ChatControls } from './use-chat-controls';
@@ -261,32 +260,15 @@ export function useComposerSubmit({
     /* A person's own edit after asking to send means another message than the one they asked to send. */
     const cancelWaiting = (): void => wait(null);
 
-    /*
-     * A stashed prompt comes back as text, mentions, skills and the chats this project still has; its
-     * files were never kept. Its quote keeps leading to its reply in the chat it came from, and is plain
-     * text in any other.
-     */
+    /* A stashed prompt comes back as text, mentions, skills and the chats this project still has; its files were never kept. */
     const restoreStashed = (prompt: StashedPrompt): void => {
-        const stashedQuote = prompt.quote;
-        const here = stashedQuote !== undefined && stashedQuote.chatId === chatId;
-
         const { chats, dropped } = restorableChats(
             prompt.chats,
             new Set(menus.referables.items.filter((item) => item.kind === 'chat').map((item) => item.id)),
             chatId
         );
 
-        setDraft((current) => ({
-            ...current,
-            // Another text altogether: nothing in it names a picture the box holds, whatever it happens to read like.
-            imageRefs: [],
-            text: stashedQuote === undefined || here ? prompt.text : withQuote(stashedQuote.text, prompt.text),
-            mentions: [...prompt.mentions],
-            skills: [...prompt.skills],
-            chats,
-            references: [...prompt.references],
-            ...(here ? { quote: stashedQuote.text, quoteSource: stashedQuote.itemId } : {})
-        }));
+        setDraft((current) => unstashInto(current, prompt, chats, chatId));
 
         if (dropped > 0) {
             setNotice(t('composer.notice.stashChatsDropped', { count: dropped }), 'info');

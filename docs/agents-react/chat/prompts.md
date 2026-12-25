@@ -22,7 +22,7 @@ A delegated request carries a badge with the subagent's task, and its answer goe
 
 `ChatPromptFeed` from `@adecore/agents-react/chat` feeds the same subjects to another surface. Construct it with a `ChatScope`, the main chat id and a callback, call `start()`, and `dispose()` when the surface closes. It attaches child chats through `ChatClient.observe(chatId)`, which returns a release function.
 
-`usePromptSession` holds a stack's state: the subject in front, a draft per request, sending and the last error. `PromptView` draws one subject. `answerPrompt(subject, action, actions, host)` sends a card's action, or hands it to the host's `prompts.answer` for a prompt of your app.
+`usePromptSession` holds a stack's state: the subject in front, a draft per request, sending and the last error. A draft is kept by the id `idOf` returns until its answer is sent or the page reloads, so a half-typed answer is there again when the card comes back. Two cards on the same request share it. `PromptView` draws one subject. `answerPrompt(subject, action, actions, host)` sends a card's action, or hands it to the host's `prompts.answer` for a prompt of your app.
 
 ```tsx
 import { useChatActions } from '@adecore/agents-react/chat';
