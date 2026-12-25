@@ -35,6 +35,17 @@ test('a Codex that exits before it answers initialize fails the start with its s
     expect(backend.running).toBe(false);
 });
 
+test('a signal from outside that killed Codex is named in its exit', async () => {
+    const events: BackendEvent[] = [];
+    const fake = inProcess(fakeCodexWith({}));
+    const backend = new CodexBackend({ ...launch, spawn: fake.spawn }, { onEvent: (event) => events.push(event) }, { client: DEFAULT_CODEX_CLIENT });
+    await backend.start();
+    fake.started[0]!.killBy('SIGKILL');
+    await flush();
+
+    expect(events.at(-1)).toEqual({ type: 'exit', exitCode: null, signal: 'SIGKILL' });
+});
+
 test('a thread on Codex 0.166.0 turns the plan tool on, and one on an unknown version leaves its config alone', async () => {
     const threadConfig = async (version: string | null): Promise<unknown> => {
         const requests: Array<{ method: string; params: Record<string, unknown> }> = [];

@@ -1,11 +1,13 @@
 import { readFileSync, realpathSync, statSync } from 'node:fs';
-import { basename, dirname, join, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { attachmentImageMime, type AgentKind, type ChatAttachment, type ModelSelection, type RuntimeMode } from '@adecore/agent-contracts';
 import { isWithin } from '@adecore/utils/path';
+import { isRecord } from '@adecore/utils/record';
 import { systemClock } from '../clock.ts';
 import { errorText } from '../error-text.ts';
 import { MODE_ORDER } from '../modes.ts';
+import { certainlyWithin } from './acp-paths.ts';
 import {
     ACP_AUTH_REQUIRED,
     AcpProtocol,
@@ -39,7 +41,7 @@ import {
 } from './acp-protocol.ts';
 import { soleAgentSignIn } from './acp-sign-in.ts';
 import { AcpSubagents } from './acp-subagents.ts';
-import { acpInitialize, AcpV2Session, sessionV1, type AcpTurnState } from './acp-versions.ts';
+import { acpInitialize, AcpV2Session, sessionV1, type AcpIdleResult, type AcpTurnState } from './acp-versions.ts';
 import type {
     ApprovalDecision,
     BackendChange,
@@ -52,7 +54,7 @@ import type {
     TurnInput
 } from './backend.ts';
 import { attachmentNote } from './input.ts';
-import { JsonRpcError, JsonRpcTransport, type JsonRpcFrame } from './json-rpc-transport.ts';
+import { JsonRpcError, JsonRpcTransport, rpcErrorText, type JsonRpcFrame } from './json-rpc-transport.ts';
 
 /* How the host names itself in `initialize`. */
 export interface AcpClientInfo {
@@ -121,8 +123,12 @@ export interface AcpAgentSpec {
     // `mcpCapabilities` and uses an http server all the same.
     mcp?: { http?: boolean; sse?: boolean };
     // What the `name` of a tool call that runs an MCP tool starts with, before `<server>_<tool>`, for an agent that marks
-    // the call no other way (Antigravity 1.5's `mcp_`). Only the servers the launch passed are read from it.
+    // the call no other way (Antigravity 1.5's `mcp_`). Only the servers the launch passed are read from it. With it, a
+    // call named `call_mcp_tool` is the tool its input names (agy 1.5.26 and newer).
     mcpToolPrefix?: string;
+    // The `_meta` of a session request that has the agent offer its model every tool of these servers directly, for one
+    // that otherwise lets the model look them up. Asked for the servers of the launch with `directTools`.
+    directToolsMeta?(serverNames: string[]): Record<string, unknown>;
     // The key of a command's input that marks one the agent runs on past its turn (Antigravity 1.5's `IsDaemon`). Such a
     // command still running when its prompt ends is background work, stopped with `session/cancel` where the agent
     // `cancelsIdle`.
@@ -188,17 +194,6 @@ export const STOP_DEADLINE_MS = 15_000;
 
 // The JSON-RPC code of a request the agent has no method for.
 const METHOD_NOT_FOUND = -32601;
-
-/* A path with its symlinks followed. One that does not exist yet follows those of the nearest folder that does. */
-function realPath(path: string): string {
-    try {
-        return realpathSync(path);
-    } catch {
-        const parent = dirname(path);
-
-        return parent === path ? path : join(realPath(parent), basename(path));
-    }
-}
 
 /* What the agent starts a turn of its own with: something the thread shows, or a request for a person. */
 function opensWake(event: BackendEvent): boolean {
@@ -404,7 +399,7 @@ class AcpBackend implements ChatBackend {
             versionField: true,
             onError: (error) => this.fail(error),
             onFrame: (frame) => this.handleFrame(transport, frame),
-            onExit: (exitCode, stderr) => this.handleExit(transport, exitCode, stderr)
+            onExit: (exitCode, stderr, signal) => this.handleExit(transport, exitCode, stderr, signal)
         });
 
         this.transport = transport;
@@ -478,11 +473,14 @@ class AcpBackend implements ChatBackend {
 
     private sessionParams(): Record<string, unknown> {
         const folders = this.launch.folders ?? [];
+        const direct = this.mcpServers.filter((server) => server.directTools === true).map((server) => server.name);
+        const meta = direct.length === 0 ? undefined : this.spec.directToolsMeta?.(direct);
 
         return {
             cwd: this.launch.cwd,
             mcpServers: this.mcpServers.map((server) => acpMcpServer(server, this.launch.env)),
-            ...(folders.length > 0 && this.capabilities?.additionalDirectories ? { additionalDirectories: folders } : {})
+            ...(folders.length > 0 && this.capabilities?.additionalDirectories ? { additionalDirectories: folders } : {}),
+            ...(meta === undefined ? {} : { _meta: meta })
         };
     }
 
@@ -513,11 +511,17 @@ class AcpBackend implements ChatBackend {
         return request.mcpServer !== null && this.mcpServers.some((server) => server.allowTools === true && server.name === request.mcpServer);
     }
 
-    /* Whether a call names files and every one of them lies in the chat's folders, with the symlinks of both followed. */
-    private inFolders(paths: readonly string[]): boolean {
-        const folders = [this.launch.cwd, ...(this.launch.folders ?? [])].map(realPath);
+    /* Whether a call names files and every one of them certainly lies in the chat's folders. */
+    private inFolders({ kind, paths, workingFolders }: AcpPermissionRequest): boolean {
+        const { cwd, folders = [] } = this.launch;
+        const files = new Set(paths.map((path) => resolve(cwd, path)));
 
-        return paths.length > 0 && paths.every((path) => folders.some((folder) => isWithin(folder, realPath(resolve(this.launch.cwd, path)))));
+        // A move has two ends, so with one path the other is not known.
+        if (files.size < (kind === 'move' ? 2 : 1) || workingFolders.some((folder) => resolve(cwd, folder) !== resolve(cwd))) {
+            return false;
+        }
+
+        return paths.every((path) => certainlyWithin([cwd, ...folders], cwd, path));
     }
 
     private async openSession(transport: JsonRpcTransport, capabilities: AcpAgentCapabilities): Promise<AcpSessionInfo> {
@@ -1351,7 +1355,7 @@ class AcpBackend implements ChatBackend {
             return;
         }
 
-        const byMode = permission.allowsOnce && autoAllows(this.runtimeMode, permission.kind, this.inFolders(permission.request.paths));
+        const byMode = permission.allowsOnce && autoAllows(this.runtimeMode, permission.kind, this.inFolders(permission.request));
 
         if (byMode || this.allowsMcpTool(permission.request)) {
             this.emitAll(permission.events.filter((event) => event.type !== 'approval.requested'));
@@ -1407,7 +1411,7 @@ class AcpBackend implements ChatBackend {
             this.report(state.result);
             this.closePrompt();
             this.keepDaemons();
-            this.emitAll(this.protocol.finish(state.result, turn.promptId, turn.cancelled));
+            this.emitAll(this.finishIdle(state.result, turn.promptId, turn.cancelled));
 
             return;
         }
@@ -1416,8 +1420,24 @@ class AcpBackend implements ChatBackend {
         this.forgetWake();
 
         if (woken?.spoken === true) {
-            this.emitAll(this.protocol.finish(state.result, undefined));
+            this.emitAll(this.finishIdle(state.result, undefined, false));
         }
+    }
+
+    /* The end of a turn over version 2, where a failure is a stop reason with the error a version 1 prompt is refused with. */
+    private finishIdle(result: AcpIdleResult, promptId: string | undefined, cancelled: boolean): BackendEvent[] {
+        if (cancelled || result.stopReason !== 'error') {
+            return this.protocol.finish(result, promptId, cancelled);
+        }
+
+        if (!isRecord(result.error)) {
+            return this.protocol.abort(promptId, `${this.spec.name} ended this turn on an error and did not say why.`);
+        }
+
+        const { code, data } = result.error;
+        const limit = acpErrorLimit(typeof code === 'number' ? code : null, data, this.spec.kind ?? null);
+
+        return this.protocol.abort(promptId, rpcErrorText(result.error), limit);
     }
 
     /* The answer to a permission request, of the chat's own session or of a subagent's. */
@@ -1707,7 +1727,7 @@ class AcpBackend implements ChatBackend {
         }
     }
 
-    private handleExit(transport: JsonRpcTransport, exitCode: number | null, stderr: string | null): void {
+    private handleExit(transport: JsonRpcTransport, exitCode: number | null, stderr: string | null, signal: string | null): void {
         if (this.transport !== transport) {
             return;
         }
@@ -1721,7 +1741,7 @@ class AcpBackend implements ChatBackend {
         this.forgetCompact();
         this.cancelRequests();
         this.subagents.clear();
-        this.emit({ type: 'exit', exitCode, ...(stderr === null ? {} : { stderr }) });
+        this.emit({ type: 'exit', exitCode, ...(stderr === null ? {} : { stderr }), ...(signal === null ? {} : { signal }) });
     }
 
     /* A canceled turn still spent what it reports. A host that fails to keep it costs the record, never the end of the turn. */
