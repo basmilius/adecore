@@ -58,11 +58,25 @@ function indentInFence(e: KeyboardEvent, view: EditorView): boolean {
     return true;
 }
 
+/* Escape closes an open picker, and only that: the box or the dialog around it stays. True when it did. */
+export function closeMenu(e: KeyboardEvent, menus: ComposerMenus): boolean {
+    if (e.key !== 'Escape' || !menus.menuOpen) {
+        return false;
+    }
+
+    menus.dismiss();
+    e.stopPropagation();
+
+    return true;
+}
+
 /* The keys an open picker takes: the arrows walk it, and Tab (or Enter, outside the commands) picks. */
 export function pickInMenu(e: KeyboardEvent, menus: ComposerMenus): boolean {
     const { activeIndex } = menus;
-    // Shift+Tab walks the focus backward and Alt, Ctrl or Cmd+Tab belong to the system, so none of them picks.
-    const plainTab = e.key === 'Tab' && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey;
+    // With a modifier, Tab walks the focus backward or belongs to the system, and Enter adds a line or sends, so neither picks.
+    const plain = !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey;
+    const plainTab = plain && e.key === 'Tab';
+    const picks = plainTab || (plain && e.key === 'Enter');
 
     if (menus.commandMenuOpen) {
         if (menus.moveInMenu(e.key, menus.commands.length)) {
@@ -81,7 +95,7 @@ export function pickInMenu(e: KeyboardEvent, menus: ComposerMenus): boolean {
             return true;
         }
 
-        if (plainTab || e.key === 'Enter') {
+        if (picks) {
             menus.chooseSkill((menus.skillMatches[activeIndex] ?? menus.skillMatches[0]!).name);
 
             return true;
@@ -93,7 +107,7 @@ export function pickInMenu(e: KeyboardEvent, menus: ComposerMenus): boolean {
             return true;
         }
 
-        if (plainTab || e.key === 'Enter') {
+        if (picks) {
             menus.chooseMentionAt(activeIndex);
 
             return true;
@@ -105,7 +119,7 @@ export function pickInMenu(e: KeyboardEvent, menus: ComposerMenus): boolean {
             return true;
         }
 
-        if (plainTab || e.key === 'Enter') {
+        if (picks) {
             menus.chooseReferenceAt(activeIndex);
 
             return true;
@@ -170,8 +184,12 @@ export function composerKeyHandler(input: KeyHandlerInput): (e: KeyboardEvent, v
     return (e, view) => {
         input.noteKey(e);
 
-        // Escape leaves the node, unless it first has an edit to cancel, a predicted prompt to wave off or a recalled one to put back.
+        // Escape leaves the node, unless it first has a picker to close, an edit to cancel, a predicted prompt to wave off or a recalled one to put back.
         if (e.key === 'Escape' && !isImeKey(e)) {
+            if (closeMenu(e, input.menus)) {
+                return true;
+            }
+
             if (input.cancelEdit()) {
                 e.stopPropagation();
 
