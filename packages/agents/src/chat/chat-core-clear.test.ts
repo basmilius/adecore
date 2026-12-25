@@ -2,10 +2,11 @@ import { expect, test } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { ChatInfo } from '@adecore/agent-contracts';
+import type { ChatInfo, ChatItem } from '@adecore/agent-contracts';
 import { AgentHost } from '../host/agent-host.ts';
 import { fakeClaude } from '../testing/fake-claude.ts';
 import { inProcess } from '../testing/fake-cli.ts';
+import { fakeCodexWith } from '../testing/fake-codex.ts';
 
 test('a Claude /clear moves the chat to the new conversation, with an empty context and no goal, and a resume takes it up', async () => {
     const home = await mkdtemp(join(tmpdir(), 'adecore-clear-'));
@@ -57,6 +58,68 @@ test('a Claude /clear moves the chat to the new conversation, with an empty cont
         await chats.restart('chat');
         await turn('again');
         expect(claude.started.at(-1)!.argv).toContain(`--resume=${after.agentSessionId}`);
+    } finally {
+        await host.close();
+        await rm(home, { recursive: true, force: true });
+    }
+});
+
+test('a clear lets go of a message held for a new Codex thread, so the cleared chat keeps its own', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'adecore-clear-'));
+    const rejected = new Set<string>();
+    const codex = inProcess(fakeCodexWith({ rejectsHistory: rejected }));
+
+    const host = await AgentHost.open({
+        dataDir: home,
+        env: { HOME: home, PATH: process.env.PATH },
+        background: false,
+        command: ['claude'],
+        codexCommand: ['codex'],
+        spawn: codex.spawn
+    });
+
+    const chats = host.chats;
+    const waiting: Array<() => void> = [];
+    chats.observe(() => queueMicrotask(() => waiting.splice(0).forEach((look) => look())));
+
+    // Looked at after every chat event; no clock is involved.
+    const until = (done: () => boolean): Promise<void> =>
+        new Promise((resolve) => {
+            const look = (): void => {
+                if (done()) {
+                    resolve();
+                } else {
+                    waiting.push(look);
+                }
+            };
+
+            look();
+        });
+
+    const items = (): ChatItem[] => chats.get('chat')!.thread.list();
+
+    const turn = async (text: string): Promise<void> => {
+        await chats.send('chat', text);
+        await until(() => chats.get('chat')!.info.activeTurnId === null);
+    };
+
+    try {
+        await chats.create({ chatId: 'chat', provider: 'codex', cwd: home });
+        await turn('the lexer reads tabs wrong\nserve');
+        rejected.add(chats.get('chat')!.info.agentSessionId!);
+        await chats.send('chat', 'fix it');
+        await until(() => items().some((item) => item.kind === 'note' && item.text.includes('background work of the old session')));
+
+        await chats.clear('chat', true);
+        await turn('hello');
+        const launches = codex.started.length;
+        const sessionId = chats.get('chat')!.info.agentSessionId;
+        expect(sessionId).not.toBeNull();
+
+        await turn('again');
+        expect(codex.started).toHaveLength(launches);
+        expect(chats.get('chat')!.info.agentSessionId).toBe(sessionId);
+        expect(items().filter((item) => item.kind === 'note')).toEqual([]);
     } finally {
         await host.close();
         await rm(home, { recursive: true, force: true });

@@ -220,12 +220,14 @@ describe('findSkillQuery', () => {
     test('opens on a $ that starts a word whose name starts with a letter', () => {
         expect(findSkillQuery('run $uns', 8)).toEqual({ start: 4, query: 'uns' });
         expect(findSkillQuery('$', 1)).toEqual({ start: 0, query: '' });
+        expect(findSkillQuery('**$uns', 6)).toEqual({ start: 2, query: 'uns' });
     });
 
     test('stays closed for an amount, a closed word or a caret inside a word', () => {
         expect(findSkillQuery('it costs $20', 12)).toBeNull();
         expect(findSkillQuery('$unslop and more', 16)).toBeNull();
         expect(findSkillQuery('paid us$5', 9)).toBeNull();
+        expect(findSkillQuery('**$review**', 11)).toBeNull();
     });
 });
 
@@ -239,6 +241,11 @@ describe('insertSkill', () => {
 describe('presentSkills', () => {
     test('keeps only chosen names that still sit whole in the text', () => {
         expect(presentSkills('first $lint then $unslop', ['unslop', 'lint', 'gone'])).toEqual(['lint', 'unslop']);
+    });
+
+    test('keeps a name in bold or italics', () => {
+        expect(presentSkills('**$review** the *$lint* output', ['lint', 'review'])).toEqual(['review', 'lint']);
+        expect(presentMentions('**@src/a.ts**', ['src/a.ts'])).toEqual([]);
     });
 });
 

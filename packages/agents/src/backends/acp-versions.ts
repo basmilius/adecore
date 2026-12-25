@@ -128,7 +128,14 @@ function textEntry(text: string): unknown {
 }
 
 /* What a session said it does now, where an update of version 2 carries that. */
-export type AcpTurnState = { state: 'running' } | { state: 'idle'; result: { stopReason: string; usage?: unknown } };
+export type AcpTurnState = { state: 'running' } | { state: 'idle'; result: AcpIdleResult };
+
+export interface AcpIdleResult {
+    stopReason: string;
+    usage?: unknown;
+    // The JSON-RPC error object the stop reason `error` may carry.
+    error?: unknown;
+}
 
 export interface AcpHeard {
     sessionId: string | null;
@@ -243,7 +250,8 @@ export class AcpV2Session {
             state: 'idle',
             result: {
                 stopReason: typeof update.stopReason === 'string' ? update.stopReason : 'end_turn',
-                ...(given(update.usage) ? { usage: update.usage } : {})
+                ...(given(update.usage) ? { usage: update.usage } : {}),
+                ...(given(update.error) ? { error: update.error } : {})
             }
         };
     }

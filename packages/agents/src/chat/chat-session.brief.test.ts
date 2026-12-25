@@ -47,6 +47,15 @@ describe('a brief for one prompt', () => {
         await run.session.dispose();
     });
 
+    test('goes in front of a message that starts with a path, which is no slash command', async () => {
+        const run = rig({ promptNotes: titledNotes() });
+        run.session.send('/src/app.ts explain this', { brief: 'publish it' });
+        await flush();
+
+        expect(run.sent.map((input) => [input.text, input.preamble])).toEqual([['/src/app.ts explain this', 'Brief\npublish it']]);
+        await run.session.dispose();
+    });
+
     test('waits in the queue with its message, never reaching another', async () => {
         const run = rig({ promptNotes: titledNotes() });
         run.session.send('busy');

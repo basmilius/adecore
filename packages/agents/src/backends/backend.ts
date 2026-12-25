@@ -23,6 +23,18 @@ export class AgentTimeoutError extends Error {
 }
 
 /*
+ * A session the CLI did not take up for a reason that may pass: it refused, stayed silent or went away. `cause` is
+ * what the CLI said. A chat that meets it again on the next message goes on in a new session.
+ */
+export class ResumeFailedError extends Error {
+    override readonly name = 'ResumeFailedError';
+
+    constructor(cause: Error) {
+        super(cause.message, { cause });
+    }
+}
+
+/*
  * The seam between one chat and one CLI. A backend owns a process and the protocol it speaks; it
  * reports what happened as `BackendEvent`s and never touches the thread, its item ids or its turns.
  * Everything a provider does differently lives behind this interface.
@@ -146,6 +158,9 @@ export type BackendEvent =
           effectiveRuntimeMode?: RuntimeMode;
           permissionMode?: string;
       }
+    // The CLI no longer has the session it was asked to resume and runs in a new one, whose `session` event follows.
+    // `text` says so to a person; the new session has read nothing of the conversation.
+    | { type: 'session.lost'; text: string }
     | { type: 'title'; title: string }
     // What the CLI predicts the person sends next, after a turn ended; only from a launch with `promptSuggestions`.
     | { type: 'prompt.suggestion'; text: string }
@@ -289,7 +304,8 @@ export interface ChatBackend {
     // Starts the process if it has not started; resolves once the CLI can take a turn. Rejects with an `AgentTimeoutError` where the CLI stayed silent.
     start(): Promise<void>;
     sendTurn(input: TurnInput): void;
-    // Resolves after native acceptance; false means the turn ended before the input could join it.
+    // Resolves after native acceptance; false means the input did not join the turn (it ended, or the CLI loads a skill
+    // only at the start of one) and waits for its own.
     steerTurn?(input: TurnInput): Promise<boolean>;
     compact(): void;
     interrupt(stop?: BackendInterrupt): void;
@@ -300,6 +316,8 @@ export interface ChatBackend {
     goal?(action: ChatGoalAction): Promise<void>;
     // Ends one command or monitor the CLI runs beside its turns, for a protocol that can name one.
     stopTask?(taskId: string): void;
+    // Ends the turns the CLI's own subagents run, of these threads or of all of them, and names the threads that ran one.
+    stopSubagents?(threadIds?: readonly string[]): readonly string[];
     // The end of what such a command wrote, for a CLI that keeps it; rejects with a `ChatError`.
     backgroundOutput?(taskId: string): Promise<BackgroundOutput>;
     /*

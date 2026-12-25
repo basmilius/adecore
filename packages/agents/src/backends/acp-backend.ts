@@ -1,11 +1,13 @@
 import { readFileSync, realpathSync, statSync } from 'node:fs';
-import { basename, dirname, join, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { attachmentImageMime, type AgentKind, type ChatAttachment, type ModelSelection, type RuntimeMode } from '@adecore/agent-contracts';
 import { isWithin } from '@adecore/utils/path';
+import { isRecord } from '@adecore/utils/record';
 import { systemClock } from '../clock.ts';
 import { errorText } from '../error-text.ts';
 import { MODE_ORDER } from '../modes.ts';
+import { certainlyWithin } from './acp-paths.ts';
 import {
     ACP_AUTH_REQUIRED,
     AcpProtocol,
@@ -39,7 +41,7 @@ import {
 } from './acp-protocol.ts';
 import { soleAgentSignIn } from './acp-sign-in.ts';
 import { AcpSubagents } from './acp-subagents.ts';
-import { acpInitialize, AcpV2Session, sessionV1, type AcpTurnState } from './acp-versions.ts';
+import { acpInitialize, AcpV2Session, sessionV1, type AcpIdleResult, type AcpTurnState } from './acp-versions.ts';
 import type {
     ApprovalDecision,
     BackendChange,
@@ -52,7 +54,7 @@ import type {
     TurnInput
 } from './backend.ts';
 import { attachmentNote } from './input.ts';
-import { JsonRpcError, JsonRpcTransport, type JsonRpcFrame } from './json-rpc-transport.ts';
+import { JsonRpcError, JsonRpcTransport, resumeFailure, rpcErrorText, type JsonRpcFrame } from './json-rpc-transport.ts';
 
 /* How the host names itself in `initialize`. */
 export interface AcpClientInfo {
@@ -121,8 +123,12 @@ export interface AcpAgentSpec {
     // `mcpCapabilities` and uses an http server all the same.
     mcp?: { http?: boolean; sse?: boolean };
     // What the `name` of a tool call that runs an MCP tool starts with, before `<server>_<tool>`, for an agent that marks
-    // the call no other way (Antigravity 1.5's `mcp_`). Only the servers the launch passed are read from it.
+    // the call no other way (Antigravity 1.5's `mcp_`). Only the servers the launch passed are read from it. With it, a
+    // call named `call_mcp_tool` is the tool its input names (agy 1.5.26 and newer).
     mcpToolPrefix?: string;
+    // The `_meta` of a session request that has the agent offer its model every tool of these servers directly, for one
+    // that otherwise lets the model look them up. Asked for the servers of the launch with `directTools`.
+    directToolsMeta?(serverNames: string[]): Record<string, unknown>;
     // The key of a command's input that marks one the agent runs on past its turn (Antigravity 1.5's `IsDaemon`). Such a
     // command still running when its prompt ends is background work, stopped with `session/cancel` where the agent
     // `cancelsIdle`.
@@ -189,15 +195,26 @@ export const STOP_DEADLINE_MS = 15_000;
 // The JSON-RPC code of a request the agent has no method for.
 const METHOD_NOT_FOUND = -32601;
 
-/* A path with its symlinks followed. One that does not exist yet follows those of the nearest folder that does. */
-function realPath(path: string): string {
-    try {
-        return realpathSync(path);
-    } catch {
-        const parent = dirname(path);
+// ACP's code for something the agent does not have, which it answers for a session it no longer knows.
+const RESOURCE_NOT_FOUND = -32002;
 
-        return parent === path ? path : join(realPath(parent), basename(path));
+// What Grok 1.0.106 puts in the `data` of its "Path not found." for a session it no longer has, whose file it then misses.
+const GROK_FILE_NOT_FOUND = 'FS_NOT_FOUND';
+
+/*
+ * Whether an agent answered a resume or a load with a session it does not have: by the code, by Grok's own code in
+ * `data`, or by the words of an agent that sends neither.
+ */
+function isSessionGone(error: unknown): error is JsonRpcError {
+    if (!(error instanceof JsonRpcError)) {
+        return false;
     }
+
+    if (error.code === RESOURCE_NOT_FOUND || (isRecord(error.data) && error.data.code === GROK_FILE_NOT_FOUND)) {
+        return true;
+    }
+
+    return /\b(session (\S+ )?(not found|does not exist)|(unknown|no such) session)\b/i.test(`${error.message} ${JSON.stringify(error.data)}`);
 }
 
 /* What the agent starts a turn of its own with: something the thread shows, or a request for a person. */
@@ -296,6 +313,8 @@ class AcpBackend implements ChatBackend {
     // A loaded session replays its history as updates the thread already holds. `marked` once the agent marked a frame
     // as replayed: the first frame after it without the mark is live, and the replay is over before the load answers.
     private replaying: { marked: boolean } | null = null;
+    // While a resume waits for its answer, an exit fails the start and is no event, so the chat can still answer it with a new session.
+    private resuming = false;
     private contextPending: string | null = null;
     // `started` once the agent said it began this prompt's foreground work, so an idle of an earlier prompt ends nothing.
     private prompt: PromptState | null = null;
@@ -404,7 +423,7 @@ class AcpBackend implements ChatBackend {
             versionField: true,
             onError: (error) => this.fail(error),
             onFrame: (frame) => this.handleFrame(transport, frame),
-            onExit: (exitCode, stderr) => this.handleExit(transport, exitCode, stderr)
+            onExit: (exitCode, stderr, signal) => this.handleExit(transport, exitCode, stderr, signal)
         });
 
         this.transport = transport;
@@ -478,11 +497,14 @@ class AcpBackend implements ChatBackend {
 
     private sessionParams(): Record<string, unknown> {
         const folders = this.launch.folders ?? [];
+        const direct = this.mcpServers.filter((server) => server.directTools === true).map((server) => server.name);
+        const meta = direct.length === 0 ? undefined : this.spec.directToolsMeta?.(direct);
 
         return {
             cwd: this.launch.cwd,
             mcpServers: this.mcpServers.map((server) => acpMcpServer(server, this.launch.env)),
-            ...(folders.length > 0 && this.capabilities?.additionalDirectories ? { additionalDirectories: folders } : {})
+            ...(folders.length > 0 && this.capabilities?.additionalDirectories ? { additionalDirectories: folders } : {}),
+            ...(meta === undefined ? {} : { _meta: meta })
         };
     }
 
@@ -513,23 +535,33 @@ class AcpBackend implements ChatBackend {
         return request.mcpServer !== null && this.mcpServers.some((server) => server.allowTools === true && server.name === request.mcpServer);
     }
 
-    /* Whether a call names files and every one of them lies in the chat's folders, with the symlinks of both followed. */
-    private inFolders(paths: readonly string[]): boolean {
-        const folders = [this.launch.cwd, ...(this.launch.folders ?? [])].map(realPath);
+    /* Whether a call names files and every one of them certainly lies in the chat's folders. */
+    private inFolders({ kind, paths, workingFolders }: AcpPermissionRequest): boolean {
+        const { cwd, folders = [] } = this.launch;
+        const files = new Set(paths.map((path) => resolve(cwd, path)));
 
-        return paths.length > 0 && paths.every((path) => folders.some((folder) => isWithin(folder, realPath(resolve(this.launch.cwd, path)))));
+        // A move has two ends, so with one path the other is not known.
+        if (files.size < (kind === 'move' ? 2 : 1) || workingFolders.some((folder) => resolve(cwd, folder) !== resolve(cwd))) {
+            return false;
+        }
+
+        return paths.every((path) => certainlyWithin([cwd, ...folders], cwd, path));
     }
 
     private async openSession(transport: JsonRpcTransport, capabilities: AcpAgentCapabilities): Promise<AcpSessionInfo> {
         const resume = this.launch.resume;
+        let lost: string | null = null;
 
         if (resume) {
-            const method = capabilities.resumeSession ? 'session/resume' : capabilities.loadSession ? 'session/load' : null;
+            const methods = [...(capabilities.resumeSession ? ['session/resume'] : []), ...(capabilities.loadSession ? ['session/load'] : [])];
 
-            if (method === null) {
-                this.emit({ type: 'note', level: 'warning', text: `${this.spec.name} cannot continue a session it ran before. Started a new one.` });
-            } else {
+            if (methods.length === 0) {
+                lost = `${this.spec.name} cannot continue a session it ran before. Started a new one.`;
+            }
+
+            for (const method of methods) {
                 try {
+                    this.resuming = true;
                     this.replaying = method === 'session/load' ? { marked: false } : null;
                     const result = this.shaped(await this.authenticated(transport, method, { sessionId: resume, ...this.sessionParams() }));
                     this.sessionId = resume;
@@ -537,17 +569,18 @@ class AcpBackend implements ChatBackend {
 
                     return parseSessionInfo(result, resume, capabilities.agent);
                 } catch (error) {
-                    // A refusal means the agent no longer has the session and a fresh one keeps the chat usable; a silence or an exit says nothing about it.
-                    if (!(error instanceof JsonRpcError)) {
-                        throw error;
+                    if (isSessionGone(error)) {
+                        lost = `${this.spec.name} could not continue its session (${errorText(error)}). Started a new one.`;
+
+                        break;
                     }
 
-                    this.emit({
-                        type: 'note',
-                        level: 'warning',
-                        text: `${this.spec.name} could not continue its session (${errorText(error)}). Started a new one.`
-                    });
+                    // agy 1.5.15 refuses to resume a session it cannot read, gone ones included, and asks for a load, which tells the two apart.
+                    if (!(error instanceof JsonRpcError) || method === methods.at(-1)) {
+                        throw resumeFailure(error, transport);
+                    }
                 } finally {
+                    this.resuming = false;
                     this.replaying = null;
                 }
             }
@@ -562,6 +595,10 @@ class AcpBackend implements ChatBackend {
 
         this.sessionId = sessionId;
         this.contextPending = this.launch.instructions;
+
+        if (lost !== null) {
+            this.emit({ type: 'session.lost', text: lost });
+        }
 
         return parseSessionInfo(result, sessionId, capabilities.agent);
     }
@@ -1351,7 +1388,7 @@ class AcpBackend implements ChatBackend {
             return;
         }
 
-        const byMode = permission.allowsOnce && autoAllows(this.runtimeMode, permission.kind, this.inFolders(permission.request.paths));
+        const byMode = permission.allowsOnce && autoAllows(this.runtimeMode, permission.kind, this.inFolders(permission.request));
 
         if (byMode || this.allowsMcpTool(permission.request)) {
             this.emitAll(permission.events.filter((event) => event.type !== 'approval.requested'));
@@ -1407,7 +1444,7 @@ class AcpBackend implements ChatBackend {
             this.report(state.result);
             this.closePrompt();
             this.keepDaemons();
-            this.emitAll(this.protocol.finish(state.result, turn.promptId, turn.cancelled));
+            this.emitAll(this.finishIdle(state.result, turn.promptId, turn.cancelled));
 
             return;
         }
@@ -1416,8 +1453,24 @@ class AcpBackend implements ChatBackend {
         this.forgetWake();
 
         if (woken?.spoken === true) {
-            this.emitAll(this.protocol.finish(state.result, undefined));
+            this.emitAll(this.finishIdle(state.result, undefined, false));
         }
+    }
+
+    /* The end of a turn over version 2, where a failure is a stop reason with the error a version 1 prompt is refused with. */
+    private finishIdle(result: AcpIdleResult, promptId: string | undefined, cancelled: boolean): BackendEvent[] {
+        if (cancelled || result.stopReason !== 'error') {
+            return this.protocol.finish(result, promptId, cancelled);
+        }
+
+        if (!isRecord(result.error)) {
+            return this.protocol.abort(promptId, `${this.spec.name} ended this turn on an error and did not say why.`);
+        }
+
+        const { code, data } = result.error;
+        const limit = acpErrorLimit(typeof code === 'number' ? code : null, data, this.spec.kind ?? null);
+
+        return this.protocol.abort(promptId, rpcErrorText(result.error), limit);
     }
 
     /* The answer to a permission request, of the chat's own session or of a subagent's. */
@@ -1707,7 +1760,7 @@ class AcpBackend implements ChatBackend {
         }
     }
 
-    private handleExit(transport: JsonRpcTransport, exitCode: number | null, stderr: string | null): void {
+    private handleExit(transport: JsonRpcTransport, exitCode: number | null, stderr: string | null, signal: string | null): void {
         if (this.transport !== transport) {
             return;
         }
@@ -1721,7 +1774,12 @@ class AcpBackend implements ChatBackend {
         this.forgetCompact();
         this.cancelRequests();
         this.subagents.clear();
-        this.emit({ type: 'exit', exitCode, ...(stderr === null ? {} : { stderr }) });
+
+        if (this.resuming) {
+            return;
+        }
+
+        this.emit({ type: 'exit', exitCode, ...(stderr === null ? {} : { stderr }), ...(signal === null ? {} : { signal }) });
     }
 
     /* A canceled turn still spent what it reports. A host that fails to keep it costs the record, never the end of the turn. */

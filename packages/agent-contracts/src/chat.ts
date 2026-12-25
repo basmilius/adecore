@@ -166,7 +166,9 @@ export const ChatQueuedMessageSchema = z.object({
     createdAt: z.number(),
     uiChoice: ChatUiChoiceOriginSchema.optional(),
     quoteSource: ChatQuoteSourceSchema.optional(),
-    references: z.array(z.string()).optional()
+    references: z.array(z.string()).optional(),
+    // The `requestId` it was sent under, so a send repeated after the host restarted finds it.
+    requestId: z.string().optional()
 });
 export type ChatQueuedMessage = z.infer<typeof ChatQueuedMessageSchema>;
 
@@ -473,7 +475,9 @@ export const ChatUserItemSchema = z.object({
     // Views and nodes the person picked with `#`, by id; like `chats`, the agent reads them itself.
     references: z.array(z.string()).optional(),
     // The name each of `chats` and `references` had when this was sent, by id, which is how the text spells it.
-    referenceNames: z.record(z.string(), z.string()).optional()
+    referenceNames: z.record(z.string(), z.string()).optional(),
+    // The `requestId` it was sent under, so a send repeated after the host restarted finds it.
+    requestId: z.string().optional()
 });
 
 // `state` is a frozen set: native clients validate these payloads whole, so a new state would fail them.
@@ -806,7 +810,7 @@ export const ChatTurnItemSchema = z.object({
     attempt: z.number().int().positive().optional(),
     // A written resume attempt whose CLI has not accepted its prompt yet; retries reuse it.
     resumePending: z.boolean().optional(),
-    // Kept until the CLI acknowledges the wake prompt, so a saved turn cannot consume an unsent result.
+    // Kept until the CLI acknowledges the prompt of the turn, so a restart knows the agent may never have heard it.
     deliveryPending: z.boolean().optional(),
     // The tasks whose results woke the chat for this turn; only a turn the daemon opened carries them.
     taskIds: z.array(z.string()).optional(),

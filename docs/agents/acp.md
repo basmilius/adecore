@@ -50,7 +50,8 @@ Put it in the `ProviderRegistry` beside the others. A `kind` is any name the hos
 | `silentPrompts` | `true` for an agent that can leave a prompt open with no update at all. Every update of the prompt starts the host's quiet watch again (`quiet.watch`) while none of its calls runs and no request waits, so a silence after the first output also gets the host's note. Nothing stops the agent. |
 | `cancelsIdle` | `true` sends `session/cancel` for a stop with no prompt open, for an agent that stops the commands it runs on past its turn on it. Absent sends nothing then. |
 | `mcp` | MCP transports (`http`, `sse`) the agent takes although its `initialize` does not advertise them. |
-| `mcpToolPrefix` | What the `name` of a tool call that runs an MCP tool starts with, before `<server>_<tool>`, for an agent that marks the call no other way. See [Calls the host guards](#calls-the-host-guards). |
+| `mcpToolPrefix` | What the `name` of a tool call that runs an MCP tool starts with, before `<server>_<tool>`, for an agent that marks the call no other way. With it, a call named `call_mcp_tool` is the tool its input names. See [Calls the host guards](#calls-the-host-guards). |
+| `directToolsMeta(serverNames)` | The `_meta` of a session request that has the agent offer its model every tool of these servers directly, asked for the servers with `directTools`. agy 1.5.26 and newer reads `antigravity.eagerMcpServers`. |
 | `daemonFlag` | The key of a command's input that marks one the agent runs on past its turn. See [Turns the agent opens](#turns-the-agent-opens). |
 | `minVersion` | The oldest `x.y.z` the agent may name in `initialize.agentInfo.version`, with the `updateHint` an older one fails the start with. A version that is not `x.y.z` passes. |
 | `onContextReport()` | Called once per process, at the first `usage_update` that names the context window. |
@@ -63,7 +64,7 @@ Put it in the `ProviderRegistry` beside the others. A `kind` is any name the hos
 
 Every session request (`session/new`, `session/load`, `session/resume`) names the launch's `mcpServers`, each a `ChatMcpServer` with a `name`, a `url`, its `headers` or a `tokenVariable` and a `transport` (`http` by default, or `sse`). A server goes along only when the agent advertises that transport in `agentCapabilities.mcpCapabilities`, or the spec's `mcp` names it. Otherwise the session starts without it, and the thread gets a warning note that names it. An agent expands no variable in a session request, so a `tokenVariable` becomes an `Authorization: Bearer` header holding the value of that variable in the launch's environment.
 
-A chat with an agent session to continue uses `session/resume` (if the agent advertises `sessionCapabilities.resume`) or `session/load` (if it advertises `loadSession`). The backend drops the history a load replays, since the thread already holds it. An agent that marks replayed frames with `_meta.isReplay` (Grok) ends the replay at its first unmarked frame, so what it says live before the load answers reaches the thread. If the agent supports neither or refuses, it gets a new session and the thread gets a note. `BackendLaunch.folders` go along as `additionalDirectories` when the agent supports them.
+A chat with an agent session to continue uses `session/resume` (if the agent advertises `sessionCapabilities.resume`) or `session/load` (if it advertises `loadSession`). The backend drops the history a load replays, since the thread already holds it. An agent that marks replayed frames with `_meta.isReplay` (Grok) ends the replay at its first unmarked frame, so what it says live before the load answers reaches the thread. An agent that refuses the resume for any reason but a missing session gets the load as well, if it advertises both. If the agent supports neither, or answers that it does not have the session (error -32002, Grok's `FS_NOT_FOUND` in `data`, or a message that says so), the backend starts a new session and emits `session.lost`. The chat then [hands the thread over](/agents/chats#a-lost-session). Any other refusal fails the turn and keeps the session id. The next message tries again, and goes on in a new session if the agent refuses once more. `BackendLaunch.folders` go along as `additionalDirectories` when the agent supports them.
 
 ACP has no system prompt. The launch's `instructions` go before the first prompt of a new session. `resumeInstructions` and `resumeNote` go before the first prompt of a resumed one.
 
@@ -75,7 +76,7 @@ When a session request answers that authentication is required, the backend call
 
 ## Modes
 
-The runtime mode picks the first id in `modes` the agent offers, through `session/set_mode` or a `mode` config option. Without a matching id it falls to the next narrower runtime mode, down to `supervised`, never wider. The start fails if the agent already runs in a wider mode and offers nothing narrower.
+The runtime mode picks the first id in `modes` the agent offers, through `session/set_mode` or a `mode` config option. Without a matching id it falls to the next narrower runtime mode, down to `supervised`, never wider. The start fails if the agent already runs in a wider mode and offers nothing narrower. Leave out a mode in which the agent writes outside the chat's folders without asking; the backend then judges each edit itself.
 
 The agent asks with `session/request_permission` for what its mode does not allow. The backend answers part of that itself, so every runtime mode holds:
 
@@ -88,9 +89,11 @@ The agent asks with `session/request_permission` for what its mode does not allo
 
 Everything else becomes an approval in the thread.
 
+In `auto-accept-edits` and `auto`, an `edit` or a `move` is answered this way only when every path the request names certainly lies in `cwd` or one of `folders`. The locations, the diffs and the path fields of the tool's input all count, and so do keys that read as a path and the files a patch in the input names. A move has to name both its ends. Fields such as `from`, `source` and `target` count only in a move, since an edit may hold text in them. The backend follows each symlink before a `..` after it, and compares names the way the volume does. A path that starts with `~`, a variable or a scheme such as `file:` asks, as does a link to nothing, a location without a path, a working folder in the input other than `cwd`, and a request that names no path. A file in a folder that does not exist yet is fine.
+
 ## Calls the host guards
 
-A server in `mcpServers` with `allowTools: true` checks each call itself, so its tools run without asking in every runtime mode. The backend knows a call's server only where the agent marks it. Antigravity marks it in the tool call's `_meta.mcp.server`. Grok puts it in the `<server>__<tool>` name of its `use_tool`, which the backend matches against the launch's own server names, the longest first. With `mcpToolPrefix`, a call whose `name` is the prefix followed by `<server>_<tool>` (agy 1.5's `mcp_files_read`) is matched the same way; a name that starts with no server of the launch stays an ordinary call and asks. A call of a kind other than `other`, or one with `_meta.is_mcp_tool_call: false`, is never an MCP call. The mark of a call holds for the permission request that names only its `toolCallId`. Copilot names no server, so a host allows its tools with Copilot's own `--allow-tool=<server>`.
+A server in `mcpServers` with `allowTools: true` checks each call itself, so its tools run without asking in every runtime mode. The backend knows a call's server only where the agent marks it. Antigravity marks it in the tool call's `_meta.mcp.server`. Grok puts it in the `<server>__<tool>` name of its `use_tool`, which the backend matches against the launch's own server names, the longest first. With `mcpToolPrefix`, a call whose `name` is the prefix followed by `<server>_<tool>` (agy 1.5's `mcp_files_read`) is matched the same way; a name that starts with no server of the launch stays an ordinary call and asks. agy 1.5.26 and newer runs the tools of a server it does not load directly through `call_mcp_tool`. The backend then reads the server and the tool from `ServerName` and `ToolName` in its input, whatever kind agy gives the call, and one that names no server or no tool asks. Any other call of a kind other than `other`, or one with `_meta.is_mcp_tool_call: false`, is never an MCP call. The mark of a call holds for the permission request that names only its `toolCallId`. Copilot names no server, so a host allows its tools with Copilot's own `--allow-tool=<server>`.
 
 ACP does not tell a client which servers an agent loaded. A server of the agent's own configuration with the same name as one in `mcpServers` gets the same calls allowed, so give a server with `allowTools` a name no configuration uses. The backend refuses the clashes it can see. `start` throws before the agent runs when two servers in `mcpServers` share a name, or when one name is another followed by `__`, since `own__events__delete` could then be a tool of either. A server the agent could not take (see [A session](#a-session)) never counts, so a call to a server of that name asks.
 
@@ -104,13 +107,15 @@ A turn is one `session/prompt` and ends on its response. `stopReason` maps onto 
 | `cancelled` | Aborted after `interrupt`, else done |
 | `max_tokens`, `max_turn_requests` | Done, with a warning note |
 | `refusal` | Error |
+| `error`, over protocol version 2 | Error, with the message of the `error` beside it |
 
-A failed request ends the turn as an error and leaves the process running.
+A failed request ends the turn as an error and leaves the process running. The turn's error is the message of the JSON-RPC error, followed by the reason where the agent puts one in `data`: a text, or its `message`, `details` or `detail`, up to 1,000 characters.
 
-ACP defines no limits. The backend recognizes these agent-specific reports and ends the turn as an error with a `limit`:
+ACP's stable versions define no limits. The backend recognizes these reports and ends the turn as an error with a `limit`:
 
 | Agent | What it sends | `limit` |
 | --- | --- | --- |
+| Any | The turn fails with `-32003` and the time the quota resets in `data.resetsAt`, as ACP's draft on quotas has it | `usage`, with that reset |
 | Grok CLI | `session/prompt` fails with `-32003` whose data names `subscription:free-usage-exhausted` | `usage`, without a reset |
 | Grok CLI | `session/prompt` fails with `-32003` otherwise (a 429 after its own retry) | `overload` |
 | Grok CLI | `session/prompt` fails with `-32603` and `http_status` 529, a 5xx that says overloaded, or the stream error `overloaded_error` or `service_unavailable_error` | `overload` |
@@ -147,7 +152,7 @@ Two agents ask questions outside the protocol. Both become a `question.requested
 | --- | --- |
 | `agent_message_chunk` | `text.delta`, then one `text.done` per message. Images and resources are left out. |
 | `agent_thought_chunk` | `thinking.delta` and `thinking.done` |
-| `tool_call`, `tool_call_update` | `tool.started` on each change, `tool.done` once `completed` or `failed`. The kind names the row (`execute` is `Bash`, `read` is `Read`, `search` is `Grep`, `fetch` is `WebFetch` or `WebSearch`). A one-file diff draws as `Edit`, `Write` or `MultiEdit`, several files as unified changes. A call the agent marks as an MCP tool is named `mcp__<server>__<tool>`, with only the tool's arguments as its input. Any other call keeps its title in `description`, also when the tool has an argument of that name. |
+| `tool_call`, `tool_call_update` | `tool.started` on each change, `tool.done` once `completed` or `failed`. A completed command whose `rawOutput.exit_code` is not 0 ends as an error. The kind names the row (`execute` is `Bash`, `read` is `Read`, `search` is `Grep`, `fetch` is `WebFetch` or `WebSearch`). A one-file diff draws as `Edit`, `Write` or `MultiEdit`, several files as unified changes. A call the agent marks as an MCP tool is named `mcp__<server>__<tool>`, with only the tool's arguments as its input. Any other call keeps its title in `description`, also when the tool has an argument of that name. |
 | `plan` | A `TodoWrite` row with the whole plan |
 | `available_commands_update` | The chat's slash commands |
 | `current_mode_update` | `permissions`, with the runtime mode that agent mode falls under |

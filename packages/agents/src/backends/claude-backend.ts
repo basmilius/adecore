@@ -41,7 +41,7 @@ import type {
 import { ClaudeProtocol } from './claude-protocol.ts';
 import { claudeEffort, claudeEnv, claudeModel, claudePermissionMode, claudeSettings, promptPrefix } from './claude.ts';
 import { cliMcpHeaders } from './cli-mcp.ts';
-import { buildUserMessage } from './input.ts';
+import { buildUserMessage, lastSkillToken } from './input.ts';
 
 // How long the messages of a CLI that exited may still take through the SDK.
 const EXIT_DRAIN_MS = 500;
@@ -338,6 +338,11 @@ export class ClaudeBackend implements ChatBackend {
 
     steerTurn(input: TurnInput): Promise<boolean> {
         if (!this.query || !this.active || this.inputBroken) {
+            return Promise.resolve(false);
+        }
+
+        // Claude Code holds a skill back until the turn is over and then answers it under the wrong one.
+        if (lastSkillToken(input.text, input.skills) !== null) {
             return Promise.resolve(false);
         }
 

@@ -607,6 +607,20 @@ describe('the Claude backend', () => {
         await run.backend.dispose();
     });
 
+    test('a message that picks a skill never joins the running turn, and one that only quotes it as code does', async () => {
+        const script = scripted();
+        const run = open(script.cli);
+        await run.backend.start();
+        run.backend.sendTurn(turn('start', 'original'));
+        expect(await run.backend.steerTurn({ ...turn('then $review it', 'skill'), skills: ['review'] })).toBe(false);
+        const sending = run.backend.steerTurn({ ...turn('explain `$review`', 'quoted'), skills: ['review'] });
+        await until(() => script.users().length === 2);
+        expect(script.users()).toEqual(['original', 'quoted']);
+        script.out({ type: 'user', uuid: 'quoted', parent_tool_use_id: null, message: { role: 'user', content: [] } });
+        expect(await sending).toBe(true);
+        await run.backend.dispose();
+    });
+
     test('acknowledges a steer once the CLI replays it, without replacing the original prompt', async () => {
         const script = scripted();
         const run = open(script.cli);

@@ -539,6 +539,41 @@ describe('stopping one subagent of the CLI', () => {
         expect(row(run.session, 't1')).toMatchObject({ status: 'failed' });
         await run.session.dispose();
     });
+
+    test('a backend that can end the turn of a subagent does so for a row that is stopped and for all of them', async () => {
+        const run = rig();
+        const asked: Array<readonly string[] | undefined> = [];
+
+        run.backend.stopSubagents = (threadIds) => {
+            asked.push(threadIds);
+
+            return threadIds ?? ['thread-2'];
+        };
+
+        const notes = () => run.session.thread.list().flatMap((item) => (item.kind === 'note' ? [item.text] : []));
+
+        run.session.send('go');
+        await flush();
+
+        for (const [ref, threadId] of [
+            ['t1', 'thread-1'],
+            ['t2', 'thread-2'],
+            ['t3', 'thread-3']
+        ]) {
+            run.event({ type: 'task.started', ref: ref!, description: ref!, subagentType: null, prompt: null, background: true, threadId });
+        }
+
+        run.event({ type: 'turn.done', state: 'done', costUsd: 0 });
+        run.session.stopSubagent('t1');
+        expect(asked).toEqual([['thread-1']]);
+        expect(notes()).toEqual(['"t1" was stopped.']);
+
+        run.session.markSubagentsStopped();
+        expect(asked).toEqual([['thread-1'], undefined]);
+        expect(['t1', 't2', 't3'].map((ref) => row(run.session, ref)?.status)).toEqual(['failed', 'failed', 'failed']);
+        expect(notes().slice(1)).toEqual(['"t2" was stopped.', expect.stringContaining('"t3" was marked as stopped.')]);
+        await run.session.dispose();
+    });
 });
 
 describe('a wakeup the CLI scheduled', () => {
