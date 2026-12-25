@@ -70,7 +70,7 @@ The composer holds what it sent until that promise settles, and never sends it a
 
 An `uncertain` message never goes back into the box by itself, where the next Enter would send it a second time. It waits whole beside the box, with a line that says it may have been sent and a Put back button, so a person can look at the conversation first. The same goes for a queued message that was taken out of the queue or saved there without an answer: the machine may have let go of it, so the copy is kept, and the line says it may still be in the queue.
 
-Continue after a stopped turn goes through `onSend` as well, with a fixed prompt and no draft to bring back. A `refused` Continue puts the button back. An `uncertain` one does too, under a line that says it may have been sent, so the composer itself warns where the host says nothing.
+Continue after a stopped turn goes through `onSend` as well, with a fixed prompt and no draft to bring back. It takes the place of Stop, so it ignores the second click of a double click and any click in the first half second after Stop left. A `refused` Continue puts the button back. An `uncertain` one does too, under a line that says it may have been sent, so the composer itself warns where the host says nothing.
 
 The answer may come after the composer that sent the message is gone, such as in a view that was closed or hidden meanwhile. The message then waits for the next composer of that chat on the page and comes back there. It is kept in memory only, so it does not outlive the page.
 
@@ -100,7 +100,8 @@ The send key is the person's `sendKey` in the [chat preferences](/agents-react/g
 | Mod+Shift+Enter             | Sends the other way too, where Mod+Enter is the send key.                    |
 | Mod+Alt+Enter               | Sends, then opens a new chat through the host's `openNewChat`; without it, sends the other way. |
 | Tab, Shift+Tab in a fence   | Indent and outdent. Outside a fence, Tab moves the focus.                     |
-| Up and Down in a picker     | Move through it; Enter or Tab picks.                                         |
+| Up and Down in a picker     | Move through it; Enter or Tab picks. With a modifier, Enter does what it does without a picker and sends the text as typed. |
+| Escape in a picker          | Closes it. Enter then sends the text as typed, and the next Escape leaves the box. |
 | Up in an empty box          | Brings back an earlier message; Escape puts it back.                         |
 | PageUp, PageDown            | Scroll the thread.                                                           |
 | Mod+S                       | Stashes the draft; in an empty box, brings back the newest stashed prompt.   |

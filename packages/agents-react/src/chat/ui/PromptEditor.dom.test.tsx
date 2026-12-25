@@ -33,6 +33,7 @@ function Field() {
             label="Prompt"
             placeholder="What should the agent do?"
             skills={[{ name: 'report', description: 'Writes a report.', source: 'user' }]}
+            slashCommands={['report']}
             cwd={null}
             referables={{ items: [], chatsOnly: false }}
             footer={
@@ -85,6 +86,22 @@ test('a press on the space beside the footer writes at the end of the prompt, an
     expect(await press(container.querySelector('button')!)).toBe(false);
     expect(await press(container.querySelector('[data-testid="space"]')!)).toBe(true);
     expect(editor().state.selection.main.head).toBe('Hello'.length);
+});
+
+test('with the commands open, Escape closes them and Shift+Enter adds a line', async () => {
+    const press = async (init: KeyboardEventInit): Promise<void> => {
+        await act(async () => editor().contentDOM.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init })));
+    };
+
+    await act(async () => editor().dispatch(editor().state.replaceSelection('/re'), { userEvent: 'input.type' }));
+    expect(container.querySelector('[role="option"]')?.textContent).toContain('report');
+    await press({ key: 'Escape' });
+    expect(container.querySelector('[role="option"]')).toBeNull();
+
+    await act(async () => editor().dispatch(editor().state.replaceSelection('p'), { userEvent: 'input.type' }));
+    expect(container.querySelector('[role="option"]')).not.toBeNull();
+    await press({ key: 'Enter', shiftKey: true });
+    expect(editor().state.doc.toString()).toBe('/rep\n');
 });
 
 test('the picker opens outside the card, which would cut it off', async () => {

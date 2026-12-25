@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, jest, test } from 'bun:test';
+import { afterEach, describe, expect, jest, setSystemTime, test } from 'bun:test';
 import type {
     ChatQuestionItem,
     ChatQueuedMessage,
@@ -119,6 +119,7 @@ interface Modifiers {
     shiftKey?: boolean;
     metaKey?: boolean;
     code?: string;
+    detail?: number;
 }
 
 interface Mounted {
@@ -142,6 +143,8 @@ interface Mounted {
     visibility(visible: boolean): Promise<void>;
     /* Draws the same mounted composer for another chat, the way a view that reuses it would. */
     switchChat(chatId: string): Promise<void>;
+    /* The chat moves on under the mounted composer, such as a turn that ends. */
+    update(info: ChatThreadInfo, items: ChatThreadItem[]): Promise<void>;
     /* The chat each send went to, beside `sent`. */
     sentTo: string[];
 }
@@ -312,7 +315,7 @@ async function mount(options: Options = {}): Promise<Mounted> {
         chats: { listSkills: async () => options.skills ?? [] }
     } as unknown as ChatScope;
 
-    const info = options.info ?? infoOf();
+    let info = options.info ?? infoOf();
     const own = providerOf(options.capabilities ?? {}, options.model);
 
     useProvidersStore
@@ -396,6 +399,11 @@ async function mount(options: Options = {}): Promise<Mounted> {
             chat = chatId;
             chats.add(chatId);
             useChats.getState().reset(scope.keyOf(chatId), { ...info, chatId } as ChatThreadInfo, []);
+            await visibility(true);
+        },
+        update: async (next, items) => {
+            info = next;
+            useChats.getState().reset(scope.keyOf(chat), next, items);
             await visibility(true);
         },
         type: async (text) => {
@@ -817,6 +825,92 @@ describe('copy and paste keep chips', () => {
             skills: [],
             references: [{ id: 'view-admin-panel', name: 'Admin panel' }]
         });
+    });
+});
+
+describe('keys over an open picker', () => {
+    const skills = [{ name: 'review', description: '' }] as ChatSkill[];
+    const listbox = (composer: Mounted): Element | null => composer.page.host.querySelector('[role="listbox"]');
+
+    async function withPicker(text: string): Promise<{ composer: Mounted; left: () => number }> {
+        const composer = await mount({ skills });
+        let left = 0;
+        composer.page.host.addEventListener('keydown', () => (left += 1));
+        await settle();
+        await composer.type(text);
+        expect(listbox(composer)).not.toBeNull();
+
+        return { composer, left: () => left };
+    }
+
+    test('Shift+Enter adds a line to what was typed', async () => {
+        const { composer } = await withPicker('Please $rev');
+        await composer.press('Enter', { shiftKey: true });
+        expect(composer.text()).toBe('Please $rev\n');
+        expect(composer.sent).toEqual([]);
+    });
+
+    test('Cmd+Enter sends what was typed', async () => {
+        const { composer } = await withPicker('Please $rev');
+        await composer.press('Enter', { metaKey: true });
+        expect(composer.sent.map((entry) => entry.text)).toEqual(['Please $rev']);
+        expect(listbox(composer)).toBeNull();
+    });
+
+    test.each(['Please $rev', '/comp'])('Escape closes the picker over %p first and only then leaves the box', async (text) => {
+        const { composer, left } = await withPicker(text);
+        await composer.press('Escape');
+        expect(listbox(composer)).toBeNull();
+        expect(composer.text()).toBe(text);
+        expect(left()).toBe(0);
+
+        await composer.press('Escape');
+        expect(left()).toBe(1);
+    });
+
+    describe('over the commands', () => {
+        async function typed(text: string): Promise<Mounted> {
+            const composer = await mount({ info: infoOf({ slashCommands: ['deploy'] } as Partial<ChatThreadInfo>) });
+            await composer.type(text);
+            expect(listbox(composer)).not.toBeNull();
+
+            return composer;
+        }
+
+        test.each(['/dep', '/cl', '/deploy'])('Enter after Escape sends %p as typed', async (text) => {
+            const composer = await typed(text);
+            await composer.press('Escape');
+            await composer.press('Enter');
+            expect(composer.sent.map((entry) => entry.text)).toEqual([text]);
+        });
+
+        test('Cmd+Enter sends what was typed, and Enter the command the list points at', async () => {
+            const asTyped = await typed('/dep');
+            await asTyped.press('Enter', { metaKey: true });
+            expect(asTyped.sent.map((entry) => entry.text)).toEqual(['/dep']);
+
+            const picked = await typed('/dep');
+            await picked.press('Enter');
+            expect(picked.sent.map((entry) => entry.text)).toEqual(['/deploy']);
+        });
+
+        test('a command typed in full still runs with the list closed', async () => {
+            const cleared: string[] = [];
+            const composer = await mount({ actions: { clear: async (chatId: string) => void cleared.push(chatId) } });
+            await composer.type('/clear');
+            await composer.press('Escape');
+            await composer.press('Enter');
+            await settle();
+            expect(cleared).toEqual([CHAT]);
+            expect(composer.sent).toEqual([]);
+        });
+    });
+
+    test('typing on after Escape opens the picker again', async () => {
+        const { composer } = await withPicker('/comp');
+        await composer.press('Escape');
+        await composer.type('a');
+        expect(listbox(composer)).not.toBeNull();
     });
 });
 
@@ -1293,6 +1387,40 @@ describe('continuing after a stop', () => {
 
     const continueButton = (composer: Mounted): HTMLButtonElement | undefined =>
         [...composer.page.host.querySelectorAll('button')].find((candidate) => candidate.textContent === 'Continue');
+
+    describe('where Stop just was', () => {
+        const busy = infoOf({ activeTurnId: 'turn-1', status: 'running', running: true } as Partial<ChatThreadInfo>);
+        const STOP = 'Stop. Shift-click stops sub-agents too';
+
+        async function stoppedByClick(): Promise<Mounted> {
+            setSystemTime(1_000_000);
+            cleanups.push(() => void setSystemTime());
+            const composer = await mount({ info: busy });
+            await composer.click(composer.byLabel(STOP)!, { detail: 1 });
+            await composer.update(infoOf(), stopped);
+
+            return composer;
+        }
+
+        test('the second click of a double click does not continue the turn', async () => {
+            const composer = await stoppedByClick();
+            // Later than the grace period, as a system with a slow double click counts it.
+            setSystemTime(1_000_800);
+            await composer.click(continueButton(composer)!, { detail: 2 });
+            expect(composer.sent).toEqual([]);
+        });
+
+        test('a click right after Stop left does not continue the turn, and a later one does', async () => {
+            const composer = await stoppedByClick();
+            setSystemTime(1_000_200);
+            await composer.click(continueButton(composer)!, { detail: 1 });
+            expect(composer.sent).toEqual([]);
+
+            setSystemTime(1_000_600);
+            await composer.click(continueButton(composer)!, { detail: 1 });
+            expect(composer.sent.map((entry) => entry.text)).toEqual(['Continue.']);
+        });
+    });
 
     test('a typed send after a stop never shows Continue in between', async () => {
         const composer = await mount({ items: stopped });

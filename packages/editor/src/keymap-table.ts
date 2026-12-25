@@ -1,3 +1,5 @@
+import { layoutMark } from './layout-marks.ts';
+
 /* A shortcut: `mod` is Cmd on macOS and Ctrl elsewhere, `ctrl` and `meta` the physical keys. */
 export interface KeyChord {
     readonly mod: boolean;
@@ -285,6 +287,11 @@ function baseCharacter(code: string): string | null {
  */
 export function typesInsteadOfChord(event: { key: string; code?: string; ctrlKey: boolean; altKey: boolean }, apple: boolean): boolean {
     if (apple || !event.ctrlKey || !event.altKey || event.code === undefined || [...event.key].length !== 1) {
+        return false;
+    }
+
+    // A letter or a mark of another layout sits on another key, such as Q on the A of QWERTY, and is still the key's own.
+    if (/^[A-Za-z]$/.test(event.key) || layoutMark(event) !== null) {
         return false;
     }
 
