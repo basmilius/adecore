@@ -1,21 +1,75 @@
+import remarkGfm from 'remark-gfm';
+import remarkParse from 'remark-parse';
+import { unified } from 'unified';
 import type { TimelineRow } from '../../host/timeline-row';
 import { stripAnsi } from './ansi';
+
+interface MarkdownNode {
+    type: string;
+    value?: string;
+    children?: MarkdownNode[];
+    position?: { start: { offset?: number }; end: { offset?: number } };
+}
+
+// What text that holds no code cannot have: a backtick, a tilde fence or an indented line.
+const MAY_HOLD_CODE = /`|~~~| {4}|\t/;
+
+// Private use characters, which stand for a piece of code while the marks around it are taken out.
+const HELD_CODE = /\uE000(\d+)\uE001/g;
+
+/* The text with a placeholder for every code block and inline code, and what each of them holds. */
+function holdCode(text: string): { prose: string; held: string[] } {
+    const held: string[] = [];
+
+    if (!MAY_HOLD_CODE.test(text)) {
+        return { prose: text, held };
+    }
+
+    let prose = '';
+    let copied = 0;
+
+    const visit = (node: MarkdownNode): void => {
+        if (node.type !== 'code' && node.type !== 'inlineCode') {
+            node.children?.forEach(visit);
+
+            return;
+        }
+
+        let start = node.position!.start.offset!;
+
+        if (node.type === 'code') {
+            // The indentation before a fence goes too, or only the first line of the block would keep it.
+            const lineStart = text.lastIndexOf('\n', start - 1) + 1;
+            start = /^[ \t]*$/.test(text.slice(lineStart, start)) ? lineStart : start;
+        }
+
+        prose += `${text.slice(copied, start)}\uE000${held.length}\uE001`;
+        copied = node.position!.end.offset!;
+        held.push(node.value ?? '');
+    };
+
+    visit(unified().use(remarkParse).use(remarkGfm).parse(text) as MarkdownNode);
+
+    return { prose: prose + text.slice(copied), held };
+}
 
 /*
  * An answer is markdown on the wire and rendered text on screen, so a copy as text undoes the marks the
  * renderer swallowed. `_` stays: it is a letter in half the identifiers an agent writes (`file_path`).
+ * Code comes through as it was written.
  */
 export function stripMarkdown(text: string): string {
-    return text
-        .replace(/^ *```[^\n]*\n?/gm, '')
+    const { prose, held } = holdCode(text);
+
+    return prose
         .replace(/^ *(#{1,6}) +/gm, '')
         .replace(/^ *> ?/gm, '')
         .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
         .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
         .replace(/(\*\*|__)(?=\S)([\s\S]*?\S)\1/g, '$2')
         .replace(/\*(?=\S)([^*\n]*\S)\*/g, '$1')
-        .replace(/`+([^`]+)`+/g, '$1')
-        .trim();
+        .trim()
+        .replace(HELD_CODE, (match, index) => held[Number(index)] ?? match);
 }
 
 function outputOf(tool: { output: string | null; progress?: { output: string | null } }): string | null {
