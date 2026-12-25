@@ -817,11 +817,13 @@ interface ToolState {
     // Kept from the update that marked the call, since a later update or the permission request may name only its id.
     mcp: McpMark | null;
     locations: string[];
+    // Whether the call sent a location without a path, so not every file it touches is known.
+    unreadLocation: boolean;
     diffs: Diff[];
     // The files of a diff that came as a patch, which has no old and new text to draw an edit from.
     patches: ChatFileChange[];
-    // Every path the diffs name, also of one that parses as neither kind.
-    changedPaths: string[];
+    // The diffs as they came, whose paths are read only once the call asks for permission.
+    rawDiffs: unknown[];
     text: string[];
     // What the thread last heard, so an update that changes nothing about the row sends nothing. Kept as the row,
     // not its JSON: encoding a diff of a megabyte took over a millisecond on every status update.
@@ -1056,33 +1058,74 @@ export interface AcpPermissionRequest {
     title: string | null;
     // The MCP server whose tool the call runs, where the agent marks it (`mcpServerOf`); null for any other call.
     mcpServer: string | null;
-    // Every file the call names, as the agent wrote the paths; empty where it names none.
+    // Every file the call names, as the agent wrote the paths; empty where it names none. One it names in a way that
+    // cannot be read is an empty text.
     paths: string[];
+    // The folders its input says it runs in.
+    workingFolders: string[];
 }
 
-// The fields agents name a file or folder by, such as `file_path`, `TargetFile`, `oldPath` and `destination`. A field that
-// holds something else costs little: its text only counts as outside when it reads as a path there.
-const PATH_FIELD = /(?:path|file|file_?name|dir|directory|folder|cwd|uri|source|destination|target)s?$|^(?:from|to)$/i;
+// The fields agents name a file or folder by, such as `file_path`, `TargetFile`, `oldPath` and `dst`. `source` counts only
+// as the whole name, since a notebook edit has the text of its cell in `new_source`.
+const PATH_FIELD = /(?:path|file|file_?name|dir|directory|folder|uri|src|dst|dest|destination|target)s?$|^(?:from|to|sources?|(?:old|new)_?name)$/i;
 
-/* Every text under a path field, at any depth. */
+// The folder a call runs in, which its relative paths may start from.
+const WORKING_FOLDER = /^(?:cwd|work_?dir|working_?dir(?:ectory)?)$/i;
+
+// The lines a patch names its files on, which hold a path no field has. A `---` counts only above its `+++`.
+const PATCH_FILES = [/^\*\*\* (?:(?:Add|Update|Delete) File|Move to): (.+)$/gm, /^--- (.+)\r?\n\+\+\+ (.+)$/gm, /^(?:rename|copy) (?:from|to) (.+)$/gm];
+
+/* The files a patch names. A unified diff puts `a/` or `b/` in front of a path, which may be a folder as well, so both readings count. */
+function patchFiles(text: string): string[] {
+    return PATCH_FILES.flatMap((pattern) => [...text.matchAll(pattern)].flatMap((match) => match.slice(1)))
+        .map((header) => header.replace(/\t.*$/, '').trim())
+        .filter((file) => file !== '/dev/null')
+        .flatMap((file) => (/^[ab]\//.test(file) ? [file, file.slice(2)] : [file]));
+}
+
+/* Every text under a path field, every key that reads as a path and every file a patch names, at any depth. */
 function namedPaths(value: unknown, named = false): string[] {
     if (typeof value === 'string') {
-        return named ? [value] : [];
+        return named ? [value] : patchFiles(value);
     }
 
     if (Array.isArray(value)) {
         return value.flatMap((entry) => namedPaths(entry, named));
     }
 
-    return isRecord(value) ? Object.entries(value).flatMap(([field, entry]) => namedPaths(entry, PATH_FIELD.test(field))) : [];
+    if (!isRecord(value)) {
+        return [];
+    }
+
+    return Object.entries(value).flatMap(([field, entry]) => [
+        ...(/[\\/]/.test(field) ? [field] : []),
+        ...(WORKING_FOLDER.test(field) ? [] : namedPaths(entry, PATH_FIELD.test(field) || (named && field === 'name')))
+    ]);
 }
 
 /* The files a call touches: its locations, the paths of its diffs and those its own input names. */
-function pathsOf(tool: Pick<ToolState, 'locations' | 'changedPaths' | 'rawInput'>): string[] {
+function pathsOf(tool: Pick<ToolState, 'locations' | 'unreadLocation' | 'rawDiffs' | 'rawInput'>): string[] {
     // An agent may send an optional field it left out as an empty text.
     const input = namedPaths(tool.rawInput).filter((path) => path !== '');
 
-    return [...new Set([...tool.locations, ...tool.changedPaths, ...input])];
+    return [...new Set([...tool.locations, ...(tool.unreadLocation ? [''] : []), ...namedPaths(tool.rawDiffs), ...input])];
+}
+
+/* The folders a call's own input says it runs in, at any depth. */
+function workingFoldersOf(value: unknown): string[] {
+    if (Array.isArray(value)) {
+        return value.flatMap(workingFoldersOf);
+    }
+
+    if (!isRecord(value)) {
+        return [];
+    }
+
+    return Object.entries(value).flatMap(([field, entry]) => {
+        const folder = WORKING_FOLDER.test(field) ? filledStr(entry) : null;
+
+        return folder === null ? workingFoldersOf(entry) : [folder];
+    });
 }
 
 /*
@@ -1551,7 +1594,8 @@ export class AcpProtocol {
             kind: tool.kind,
             title: tool.title === '' ? null : tool.title,
             mcpServer: mcpServerOf(tool, mcpServers),
-            paths: pathsOf(tool)
+            paths: pathsOf(tool),
+            workingFolders: workingFoldersOf(tool.rawInput)
         };
 
         return { requestId, rpcId, kind: tool.kind, request: asked, allowsOnce: options.some((option) => option.kind === 'allow_once'), events };
@@ -1956,9 +2000,10 @@ export class AcpProtocol {
             rawOutput: undefined,
             mcp: null,
             locations: [],
+            unreadLocation: false,
             diffs: [],
             patches: [],
-            changedPaths: [],
+            rawDiffs: [],
             text: [],
             shown: null,
             settled: false,
@@ -1981,12 +2026,13 @@ export class AcpProtocol {
 
         if (call.locations) {
             tool.locations = validItems(LocationSchema, call.locations).map((location) => location.path);
+            tool.unreadLocation = tool.locations.length < call.locations.length;
         }
 
         if (call.content) {
             tool.diffs = validItems(DiffSchema, call.content);
             tool.patches = validItems(PatchSchema, call.content).flatMap(patchChanges);
-            tool.changedPaths = namedPaths(call.content.filter((entry) => isRecord(entry) && entry.type === 'diff'));
+            tool.rawDiffs = call.content.filter((entry) => isRecord(entry) && entry.type === 'diff');
 
             tool.text = validItems(ToolContentSchema, call.content).flatMap((entry) =>
                 entry.content.type === 'text' && entry.content.text ? [entry.content.text] : []

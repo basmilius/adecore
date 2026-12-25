@@ -88,7 +88,7 @@ The agent asks with `session/request_permission` for what its mode does not allo
 
 Everything else becomes an approval in the thread.
 
-In `auto-accept-edits` and `auto`, an `edit` or a `move` is answered this way only when every path the request names certainly lies in `cwd` or one of `folders`. The locations, the diffs and the path fields of the tool's input all count. The backend follows each symlink before a `..` after it, and compares names the way the volume does. A path that starts with `~`, a variable or a scheme such as `file:` asks, as does a link to nothing and a request that names no path. A file in a folder that does not exist yet is fine.
+In `auto-accept-edits` and `auto`, an `edit` or a `move` is answered this way only when every path the request names certainly lies in `cwd` or one of `folders`. The locations, the diffs and the path fields of the tool's input all count, and so do keys that read as a path and the files a patch in the input names. A move has to name both its ends. The backend follows each symlink before a `..` after it, and compares names the way the volume does. A path that starts with `~`, a variable or a scheme such as `file:` asks, as does a link to nothing, a location without a path, a working folder in the input other than `cwd`, and a request that names no path. A file in a folder that does not exist yet is fine.
 
 ## Calls the host guards
 

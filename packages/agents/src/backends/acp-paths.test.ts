@@ -65,7 +65,18 @@ describe('certainlyWithin', () => {
     });
 
     test('turns down what an agent may read as another path', () => {
-        for (const path of ['', '~', '~/a.ts', '~someone/a.ts', '$HOME/a.ts', '%USERPROFILE%/a.ts', ' /a.ts', 'vscode://file/a.ts']) {
+        for (const path of [
+            '',
+            '~',
+            '~/a.ts',
+            '~someone/a.ts',
+            '$HOME/a.ts',
+            '%USERPROFILE%/a.ts',
+            ' /a.ts',
+            'dangling ',
+            'src/a.ts\n',
+            'vscode://file/a.ts'
+        ]) {
             expect([path, within(path)]).toEqual([path, false]);
         }
 

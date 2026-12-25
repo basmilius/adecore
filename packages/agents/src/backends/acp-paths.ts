@@ -2,8 +2,8 @@ import { lstatSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, join, parse, resolve, sep } from 'node:path';
 import { isWithin } from '@adecore/utils/path';
 
-// What an agent may expand or trim before it opens the file: white space, `~`, a variable, or nothing at all.
-const EXPANDED = /^(?:$|[\s~$%])/;
+// What an agent may expand or trim before it opens the file: white space on either side, `~`, a variable, or nothing at all.
+const EXPANDED = /^(?:$|[\s~$%])|\s$/;
 
 // A `file:` URL or any other scheme, and on Windows a drive without a slash, which is relative to a folder of its own.
 const SCHEME = /^[a-z][a-z\d+.-]*:/i;

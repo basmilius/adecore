@@ -504,10 +504,16 @@ class AcpBackend implements ChatBackend {
     }
 
     /* Whether a call names files and every one of them certainly lies in the chat's folders. */
-    private inFolders(paths: readonly string[]): boolean {
+    private inFolders({ kind, paths, workingFolders }: AcpPermissionRequest): boolean {
         const { cwd, folders = [] } = this.launch;
+        const files = new Set(paths.map((path) => resolve(cwd, path)));
 
-        return paths.length > 0 && paths.every((path) => certainlyWithin([cwd, ...folders], cwd, path));
+        // A move has two ends, so with one path the other is not known.
+        if (files.size < (kind === 'move' ? 2 : 1) || workingFolders.some((folder) => resolve(cwd, folder) !== resolve(cwd))) {
+            return false;
+        }
+
+        return paths.every((path) => certainlyWithin([cwd, ...folders], cwd, path));
     }
 
     private async openSession(transport: JsonRpcTransport, capabilities: AcpAgentCapabilities): Promise<AcpSessionInfo> {
@@ -1341,7 +1347,7 @@ class AcpBackend implements ChatBackend {
             return;
         }
 
-        const byMode = permission.allowsOnce && autoAllows(this.runtimeMode, permission.kind, this.inFolders(permission.request.paths));
+        const byMode = permission.allowsOnce && autoAllows(this.runtimeMode, permission.kind, this.inFolders(permission.request));
 
         if (byMode || this.allowsMcpTool(permission.request)) {
             this.emitAll(permission.events.filter((event) => event.type !== 'approval.requested'));
