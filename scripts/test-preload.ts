@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import i18next from 'i18next';
 import { initReactI18next } from 'react-i18next';
 import { AGENTS_LOCALES } from '../packages/agents-react/src/locales.ts';
@@ -24,6 +25,10 @@ Bun.plugin({
         }));
     }
 });
+
+// It defines a custom element while it loads. A render test that lends `HTMLElement` to the process without
+// `customElements` would otherwise break it for every later test file in the same process.
+await import(Bun.resolveSync('@pierre/diffs/react', join(import.meta.dir, '../packages/agents-react')));
 
 const resources: Record<string, object> = { ui, charts, ...(await AGENTS_LOCALES.en!()) };
 
