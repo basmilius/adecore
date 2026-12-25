@@ -39,6 +39,8 @@ The palette closes on Escape and on a click outside. A row closes it by setting 
 | `1`    | The letters of the query are in the text in order.                                                          |
 | `null` | None of these.                                                                                              |
 
+Accents may be left out: `cafe` finds "Café". Such a match scores half a point less than the same match with the accents as typed, so `4.5` for a text that starts with the query, and "Cafe" stays ahead of "Café". Letters in order score `1` either way. An accent stored apart from its letter, as macOS may do in a file name, counts as the same character.
+
 An empty query scores `0` for everything. Sort within a group to keep the groups in order, or across the list for one ranking. To match more than the label, join it with a hint or keywords.
 
 ## Modes and keys of its own

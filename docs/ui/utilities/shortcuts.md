@@ -20,7 +20,9 @@ The key is a letter, a digit, one of ``, . / ; ' ` \ [ ]``, `+`, `-`, `=`, a nam
 
 ## Matching
 
-`matchesShortcut(target, event, apple)` is strict. Every modifier the shortcut does not name must be up, so Ctrl+K on a Mac is not Cmd+K. Letters, digits and punctuation match on the physical key (`event.code`), so Shift and Option do not change them. `+`, `-` and `=` match on the character, as their keys differ per layout.
+`matchesShortcut(target, event, apple)` is strict. Every modifier the shortcut does not name must be up, so Ctrl+K on a Mac is not Cmd+K. A letter matches the key that types it, so `Mod+W` is the W of AZERTY as much as that of QWERTY. When the event holds no Latin letter, as with Option on a Mac or a Cyrillic or Greek layout, the place of the key decides (`event.code`). Digits and punctuation always go by that place, so Shift and Option do not change them, and a punctuation shortcut leaves a key that types a letter alone: the M of AZERTY is not `;`. `+`, `-` and `=` match on the character, as their keys differ per layout.
+
+A character typed with AltGr, which Windows reports as Ctrl+Alt, matches nothing: AltGr+N on a Polish keyboard types `ń` and is not `Mod+Alt+N`. The event's own `getModifierState` tells, so pass the event itself rather than a copy of its fields.
 
 `isModHeld(event, apple)` says whether the platform's modifier is down during a pointer gesture, such as a Cmd-click.
 
@@ -32,7 +34,7 @@ The key is a letter, a digit, one of ``, . / ; ' ` \ [ ]``, `+`, `-`, `=`, a nam
 
 ## Recording
 
-`shortcutFromEvent(event, apple)` reads a key press as a `Shortcut`, for a screen where a person chooses their own keys. The platform's modifier becomes `mod`, so the shortcut matches and prints on every platform; Ctrl on macOS and Meta elsewhere stay `ctrl` and `meta`. Letters, digits and punctuation come from the physical key, the same way `matchesShortcut` reads them.
+`shortcutFromEvent(event, apple)` reads a key press as a `Shortcut`, for a screen where a person chooses their own keys. The platform's modifier becomes `mod`, so the shortcut matches and prints on every platform; Ctrl on macOS and Meta elsewhere stay `ctrl` and `meta`. It reads letters, digits and punctuation the way `matchesShortcut` does.
 
 It returns `null` for a modifier pressed alone and for a key `shortcut()` has no word for, such as a numpad digit or `_` where Shift and `-` type it. Whatever it returns matches the event it was read from. It does not ask for a modifier: a bare letter reads as a bare letter, and refusing it is the app's rule.
 
@@ -44,6 +46,6 @@ It returns `null` for a modifier pressed alone and for a key `shortcut()` has no
 
 ## Types
 
-A `Shortcut` is `{ mod, ctrl, meta, alt, shift, key }`. `KeyLike` is the `metaKey`, `ctrlKey`, `altKey`, `shiftKey`, `key` and `code` of a `KeyboardEvent`, which a test can write by hand.
+A `Shortcut` is `{ mod, ctrl, meta, alt, shift, key }`. `KeyLike` is the `metaKey`, `ctrlKey`, `altKey`, `shiftKey`, `key` and `code` of a `KeyboardEvent`, with `getModifierState` optional, which a test can write by hand.
 
 Bind each shortcut once, on the window, in one place. A shortcut needs a modifier; see [Principles](/ui/guide/principles#every-shortcut-needs-a-modifier).

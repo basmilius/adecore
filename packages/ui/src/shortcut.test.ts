@@ -54,6 +54,46 @@ describe('matchesShortcut', () => {
         expect(matchesShortcut(shortcut('Alt+B'), event({ altKey: true, key: 'Dead', code: 'KeyB' }), true)).toBe(true);
     });
 
+    test('letters follow the layout, so the key that types W is W wherever it sits', () => {
+        const azertyW = event({ metaKey: true, key: 'w', code: 'KeyZ' });
+        const qwertzZ = event({ ctrlKey: true, shiftKey: true, key: 'Z', code: 'KeyY' });
+
+        expect(matchesShortcut(shortcut('Mod+W'), azertyW, true)).toBe(true);
+        expect(matchesShortcut(shortcut('Mod+Z'), azertyW, true)).toBe(false);
+        expect(matchesShortcut(shortcut('Mod+Shift+Z'), qwertzZ, false)).toBe(true);
+        expect(matchesShortcut(shortcut('Mod+Shift+Y'), qwertzZ, false)).toBe(false);
+    });
+
+    test('a letter that sits where QWERTY has punctuation is the letter', () => {
+        const azertyM = event({ metaKey: true, key: 'm', code: 'Semicolon' });
+
+        expect(matchesShortcut(shortcut('Mod+M'), azertyM, true)).toBe(true);
+        expect(matchesShortcut(shortcut('Mod+;'), azertyM, true)).toBe(false);
+    });
+
+    test('a layout without Latin letters goes by the place of the key', () => {
+        expect(matchesShortcut(shortcut('Mod+W'), event({ ctrlKey: true, key: 'ц', code: 'KeyW' }), false)).toBe(true);
+        expect(matchesShortcut(shortcut('Mod+Shift+F'), event({ ctrlKey: true, shiftKey: true, key: 'Φ', code: 'KeyF' }), false)).toBe(true);
+        expect(matchesShortcut(shortcut('Mod+Q'), event({ ctrlKey: true, key: ';', code: 'KeyQ' }), false)).toBe(true);
+        expect(matchesShortcut(shortcut('Mod+I'), event({ ctrlKey: true, key: 'ı', code: 'KeyI' }), false)).toBe(true);
+    });
+
+    test('a character typed with AltGr is no shortcut, and Ctrl+Alt with the letter itself still is', () => {
+        const chat = shortcut('Mod+Alt+N');
+        const altGr = { ctrlKey: true, altKey: true, getModifierState: (name: string) => name === 'AltGraph' };
+
+        expect(matchesShortcut(chat, event({ ...altGr, key: 'ń', code: 'KeyN' }), false)).toBe(false);
+        expect(matchesShortcut(chat, event({ ...altGr, key: 'n', code: 'KeyN' }), false)).toBe(true);
+        expect(matchesShortcut(chat, event({ ctrlKey: true, altKey: true, key: 'т', code: 'KeyN', getModifierState: () => false }), false)).toBe(true);
+    });
+
+    test('Option on macOS keeps a shortcut, also where the engine answers AltGraph for it', () => {
+        const press = event({ metaKey: true, altKey: true, key: 'Dead', code: 'KeyN', getModifierState: () => true });
+
+        expect(matchesShortcut(shortcut('Mod+Alt+N'), press, true)).toBe(true);
+        expect(matchesShortcut(shortcut('Ctrl+Alt+N'), event({ ...press, metaKey: false, ctrlKey: true, key: '˜' }), true)).toBe(true);
+    });
+
     test('digits match on the physical key, so Shift+1 still is while the character is !', () => {
         expect(matchesShortcut(shortcut('Mod+1'), event({ ctrlKey: true, key: '1', code: 'Digit1' }), false)).toBe(true);
         expect(matchesShortcut(shortcut('Shift+1'), event({ shiftKey: true, key: '!', code: 'Digit1' }), true)).toBe(true);
@@ -112,6 +152,12 @@ describe('shortcutFromEvent', () => {
     test('reads a letter by the physical key, whatever Shift or Option made of the character', () => {
         expect(shortcutFromEvent(event({ metaKey: true, shiftKey: true, key: 'K', code: 'KeyK' }), true)).toEqual(shortcut('Mod+Shift+K'));
         expect(shortcutFromEvent(event({ altKey: true, key: 'Dead', code: 'KeyB' }), true)).toEqual(shortcut('Alt+B'));
+    });
+
+    test('reads the letter the layout types, also where QWERTY has punctuation', () => {
+        expect(shortcutFromEvent(event({ metaKey: true, key: 'w', code: 'KeyZ' }), true)).toEqual(shortcut('Mod+W'));
+        expect(shortcutFromEvent(event({ metaKey: true, key: 'm', code: 'Semicolon' }), true)).toEqual(shortcut('Mod+M'));
+        expect(shortcutFromEvent(event({ ctrlKey: true, key: 'ц', code: 'KeyW' }), false)).toEqual(shortcut('Mod+W'));
     });
 
     test('reads a digit by the physical key', () => {

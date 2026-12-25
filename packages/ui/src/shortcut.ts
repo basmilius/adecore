@@ -14,7 +14,7 @@ export interface Shortcut {
     key: string;
 }
 
-export type KeyLike = Pick<KeyboardEvent, 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey' | 'key' | 'code'>;
+export type KeyLike = Pick<KeyboardEvent, 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey' | 'key' | 'code'> & Partial<Pick<KeyboardEvent, 'getModifierState'>>;
 
 /* Matched on the physical key: Shift turns `[` into `{` and Option turns most keys into a dead key. */
 const PUNCTUATION_CODES: Record<string, string> = {
@@ -78,10 +78,17 @@ export function shortcut(text: string): Shortcut {
     return result;
 }
 
-// Letters and digits match on `code`: with Shift held `key` says `!` for 1, and Option's dead keys change it on macOS.
+/* The letter a key types, which sits on another key on AZERTY or QWERTZ. Null for anything else, such as a Cyrillic letter or what Option types. */
+function latinLetter(event: KeyLike): string | null {
+    return /^[A-Za-z]$/.test(event.key) ? event.key.toUpperCase() : null;
+}
+
+// Without a Latin letter to go by, `code` decides: with Shift held `key` says `!` for 1, and Option's dead keys change it on macOS.
 function matchesKey(key: string, event: KeyLike): boolean {
+    const letter = latinLetter(event);
+
     if (/^[A-Z]$/.test(key)) {
-        return event.code === `Key${key}`;
+        return letter === null ? event.code === `Key${key}` : letter === key;
     }
 
     // The numpad types the same digits, so a binding on `1` fires from either row.
@@ -92,7 +99,7 @@ function matchesKey(key: string, event: KeyLike): boolean {
     const code = PUNCTUATION_CODES[key];
 
     if (code) {
-        return event.code === code;
+        return letter === null && event.code === code;
     }
 
     if (key === 'Space') {
@@ -102,7 +109,7 @@ function matchesKey(key: string, event: KeyLike): boolean {
     return event.key === key;
 }
 
-/* Strict: every modifier the shortcut does not name has to be up, so Ctrl+K on macOS is not Cmd+K. */
+/* Strict: every modifier the shortcut does not name has to be up, so Ctrl+K on macOS is not Cmd+K. A character typed with AltGr matches nothing. */
 export function matchesShortcut(target: Shortcut, event: KeyLike, apple: boolean): boolean {
     const meta = target.meta || (target.mod && apple);
     const ctrl = target.ctrl || (target.mod && !apple);
@@ -111,7 +118,7 @@ export function matchesShortcut(target: Shortcut, event: KeyLike, apple: boolean
         return false;
     }
 
-    return matchesKey(target.key, event);
+    return !isAltGrText(event, apple) && matchesKey(target.key, event);
 }
 
 /* The punctuation keys by their code, the other way round from `PUNCTUATION_CODES`. */
@@ -126,6 +133,12 @@ function keyOfEvent(event: KeyLike): string | null {
     // An input method's own key press, with the code of the key it was typed on.
     if (key === 'Process') {
         return null;
+    }
+
+    const letter = latinLetter(event);
+
+    if (letter !== null) {
+        return letter;
     }
 
     if (/^Key[A-Z]$/.test(code)) {
@@ -147,14 +160,12 @@ function keyOfEvent(event: KeyLike): string | null {
     return CHARACTER_KEYS.has(key) || NAMED_KEYS.has(key) || FUNCTION_KEY.test(key) ? key : null;
 }
 
-type RecordedKey = KeyLike & Partial<Pick<KeyboardEvent, 'getModifierState'>>;
-
 /*
  * Windows reports AltGr as Ctrl+Alt, so a character typed with it looks like a shortcut. Some engines answer
  * `AltGraph` for Option on macOS, so macOS is ruled out. A key that types its own letter or digit is plain
  * Ctrl+Alt+<key>, so only a different character (`@` on the 2 key) is AltGr text.
  */
-export function isAltGrText(event: RecordedKey, apple: boolean): boolean {
+export function isAltGrText(event: KeyLike, apple: boolean): boolean {
     return (
         !apple &&
         event.ctrlKey &&
@@ -172,7 +183,7 @@ export function isAltGrText(event: RecordedKey, apple: boolean): boolean {
  * Null for a modifier pressed alone and for a key `shortcut()` cannot write, such as a numpad digit, or `_`
  * where Shift and `-` type it. Also null for a character typed with AltGr, not a shortcut.
  */
-export function shortcutFromEvent(event: RecordedKey, apple: boolean): Shortcut | null {
+export function shortcutFromEvent(event: KeyLike, apple: boolean): Shortcut | null {
     const key = keyOfEvent(event);
 
     if (key === null || isAltGrText(event, apple)) {

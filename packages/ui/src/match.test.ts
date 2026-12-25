@@ -34,6 +34,31 @@ describe('matchScore', () => {
         expect(matchScore('Sign out', 'signs')).toBeNull();
     });
 
+    test('finds a name a file system stores with its accents apart', () => {
+        expect(matchScore('Cafe\u0301', 'caf\u00e9')).toBe(5);
+        expect(matchScore('Caf\u00e9', 'cafe\u0301')).toBe(5);
+    });
+
+    test('finds a name with accents by a query without them, behind the same match with the accents as typed', () => {
+        const ranked = ['Le café', 'Café', 'Cafe', 'Le cafe'].sort((first, second) => (matchScore(second, 'cafe') ?? -1) - (matchScore(first, 'cafe') ?? -1));
+
+        expect(ranked).toEqual(['Cafe', 'Café', 'Le cafe', 'Le café']);
+        expect(matchScore('Cafe\u0301', 'cafe')).toBe(4.5);
+        expect(matchScore('Café', 'café')).toBe(5);
+        expect(matchScore('Résumé', 'résume')).toBe(4.5);
+    });
+
+    test('scores letters in order no higher for a text with accents', () => {
+        expect(matchScore('Thème du système', 'thsy')).toBe(1);
+        expect(matchScore('Thème du système', 'tmsm')).toBe(1);
+        expect(matchScore('Café', 'cfe')).toBe(1);
+    });
+
+    test('takes only accents off, so a syllable is not found by a part of it', () => {
+        expect(matchScore('각도', '가')).toBeNull();
+        expect(matchScore('がく', 'か')).toBeNull();
+    });
+
     test('lets an empty query match everything alike', () => {
         expect(matchScore('Anything', '')).toBe(0);
         expect(matchScore('Anything', '   ')).toBe(0);
