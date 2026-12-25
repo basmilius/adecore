@@ -130,6 +130,7 @@ exports[`the public API ./chat exports these names 1`] = `
   "sentMessageOf",
   "startingSelection",
   "statusLookOf",
+  "statusWordOf",
   "stepEffortFromComposer",
   "stepTimelineMessage",
   "stopOf",

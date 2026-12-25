@@ -54,6 +54,7 @@ import { lostWorkNote, lostWorkNoteId, toldLost, type LostWork } from './lost-wo
 import { messageWaitNote, shortLabel } from './message-wait.ts';
 import { isMainAgentOutput, ThreadProjector } from './projector.ts';
 import type { SubagentSettlement } from './subagent-settlement.ts';
+import { subagentSummaries } from './subagent-summary.ts';
 import { ChatThread } from './thread.ts';
 import { UiReplies, type UiReplyHost } from './ui-replies.ts';
 
@@ -1377,6 +1378,7 @@ export class ChatSession {
                 queueHeld: undefined,
                 background: [],
                 delegating: undefined,
+                subagents: undefined,
                 goal: undefined,
                 thinking: undefined,
                 effectiveRuntimeMode: undefined,
@@ -3835,9 +3837,9 @@ export class ChatSession {
     }
 
     private emit(events: ChatEvent[]): void {
-        const delegating = this.delegatingChange(events);
+        const delegated = this.delegatedChange(events);
 
-        for (const event of delegating === null ? events : [...events, delegating]) {
+        for (const event of delegated === null ? events : [...events, delegated]) {
             this.uiReplies.pass(event);
         }
 
@@ -3857,18 +3859,22 @@ export class ChatSession {
     }
 
     /* Said on the info as well as by the rows, since a client with the thread closed sees only the info. */
-    private delegatingChange(events: ChatEvent[]): ChatEvent | null {
-        if (!events.some((event) => event.type === 'item' && isBackgroundWork(event.item))) {
+    private delegatedChange(events: ChatEvent[]): ChatEvent | null {
+        // A message counts as well, since the subagents that settled before it leave the list.
+        if (!events.some((event) => event.type === 'item' && (event.item.kind === 'user' || event.item.kind === 'subagent' || isBackgroundWork(event.item)))) {
             return null;
         }
 
-        const delegating = runningInBackground(this.thread.list()).length > 0;
+        const { info } = this.thread;
+        const items = this.thread.list();
+        const delegating = runningInBackground(items).length > 0;
+        const subagents = subagentSummaries(items);
 
-        if (delegating === (this.thread.info.delegating ?? false)) {
+        if (delegating === (info.delegating ?? false) && JSON.stringify(subagents) === JSON.stringify(info.subagents ?? [])) {
             return null;
         }
 
-        return this.thread.patchInfo({ delegating: delegating || undefined });
+        return this.thread.patchInfo({ delegating: delegating || undefined, subagents: subagents.length === 0 ? undefined : subagents });
     }
 }
 

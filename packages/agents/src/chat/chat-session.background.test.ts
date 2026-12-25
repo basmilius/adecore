@@ -388,6 +388,34 @@ describe('subagents still at work after the turn', () => {
         expect(run.session.info.delegating).toBeUndefined();
         await run.session.dispose();
     });
+
+    test('are named on the info, foreground ones too, until the next message after they settled', async () => {
+        const run = rig();
+        run.session.send('go');
+        await flush();
+
+        for (const [ref, description] of [
+            ['first', 'Build the calendar'],
+            ['second', 'Build the weather']
+        ] as const) {
+            run.event({ type: 'task.started', ref, description, subagentType: 'general-purpose', prompt: null, background: false });
+        }
+
+        run.event({ type: 'task.done', ref: 'first', summary: 'Built', ok: true });
+        expect(run.session.info.subagents).toMatchObject([
+            { toolUseId: 'first', title: 'Build the calendar', status: 'done' },
+            { toolUseId: 'second', title: 'Build the weather', status: 'running' }
+        ]);
+
+        run.event({ type: 'task.done', ref: 'second', summary: 'Built', ok: true });
+        run.event({ type: 'turn.done', state: 'done', costUsd: 0 });
+        expect(run.session.info.subagents).toHaveLength(2);
+
+        run.session.send('thanks');
+        await flush();
+        expect(run.session.info.subagents).toBeUndefined();
+        await run.session.dispose();
+    });
 });
 
 describe('stopping one subagent of the CLI', () => {

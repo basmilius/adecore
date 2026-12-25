@@ -296,6 +296,34 @@ export const ChatRequestSummarySchema = z.object({
 });
 export type ChatRequestSummary = z.infer<typeof ChatRequestSummarySchema>;
 
+export const ChatSubagentStatusSchema = z.enum(['running', 'done', 'failed']);
+export type ChatSubagentStatus = z.infer<typeof ChatSubagentStatusSchema>;
+
+// The `origin` of a subagent row a host opened with a task of its own rather than the CLI with its tool; a legacy spelling that stored threads carry.
+export const HOST_TASK_ORIGIN = 'ruimte';
+
+/*
+ * How many subagents a chat's info names, the newest kept, and where a title is cut, in UTF-16 code units.
+ * The schema holds no `max`, for the reason `CHAT_REQUEST_LIMITS` gives.
+ */
+export const CHAT_SUBAGENT_LIMITS = { perChat: 50, title: 200 } as const;
+
+/* A subagent a chat still speaks of (`activeSubagents`), cut down to a line in a list, so a client need not attach the chat to name it. */
+export const ChatSubagentSummarySchema = z.object({
+    // The thread item, which `taskIdOfRow` reads a host's own task from.
+    id: z.string(),
+    // The call `chat.subagent` reads its conversation by.
+    toolUseId: z.string(),
+    // Empty when the call named neither the work nor a type.
+    title: z.string(),
+    status: ChatSubagentStatusSchema,
+    origin: z.enum(['native', HOST_TASK_ORIGIN]).optional(),
+    childId: z.string().optional(),
+    // Set for an agent a subagent opened, with the id of that subagent's own call.
+    parentToolUseId: z.string().optional()
+});
+export type ChatSubagentSummary = z.infer<typeof ChatSubagentSummarySchema>;
+
 export const ChatInfoSchema = z.object({
     chatId: ChatIdSchema,
     provider: AgentKindSchema,
@@ -329,6 +357,8 @@ export const ChatInfoSchema = z.object({
     background: z.array(ChatBackgroundTaskSchema).optional(),
     // Whether a subagent or workflow of the CLI's own still runs in the background; absent reads as none.
     delegating: z.boolean().optional(),
+    // The subagents at work and those that settled since the last message (`activeSubagents`), in thread order and at most `CHAT_SUBAGENT_LIMITS.perChat`; absent while there are none.
+    subagents: z.array(ChatSubagentSummarySchema).optional(),
     usage: ChatUsageSchema,
     // The name the CLI gave the session, when it gives one; a node that nobody named takes it.
     suggestedTitle: SuggestedTitleSchema.optional(),
@@ -553,9 +583,6 @@ export const ChatFileChangeSchema = z.object({
 });
 export type ChatFileChange = z.infer<typeof ChatFileChangeSchema>;
 
-export const ChatSubagentStatusSchema = z.enum(['running', 'done', 'failed']);
-export type ChatSubagentStatus = z.infer<typeof ChatSubagentStatusSchema>;
-
 export const ChatWorkflowPhaseSchema = z.object({
     index: z.number().int(),
     title: z.string()
@@ -646,9 +673,6 @@ export const ChatSubagentUsageSchema = z.object({
     durationMs: z.number().int().nonnegative()
 });
 export type ChatSubagentUsage = z.infer<typeof ChatSubagentUsageSchema>;
-
-// The `origin` of a subagent row a host opened with a task of its own rather than the CLI with its tool; a legacy spelling that stored threads carry.
-export const HOST_TASK_ORIGIN = 'ruimte';
 
 const TASK_ROW_PREFIX = 'task-';
 
