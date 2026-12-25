@@ -200,3 +200,66 @@ test('steps of a workflow that stay off the wire leave no gap for a client that 
         await rm(home, { recursive: true, force: true });
     }
 });
+
+test('a client that missed more than a link carries gets the newest page and goes on from there', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'adecore-attach-'));
+    const attachments = new AttachmentStore(home);
+    const manager = new ChatCore({ attachments, store: new ChatStore(home, { attachments }), providers });
+    const seqs: Array<number | undefined> = [];
+
+    manager.subscribe('paged', (event) => {
+        if (event.event === 'chat.event') {
+            seqs.push(event.payload.seq);
+        }
+    });
+
+    const report = (step: number): void => {
+        const agent = { index: 1, label: 'read', phaseIndex: 1, agentId: 'a1', status: 'running' as const, startedAt: 1, durationMs: null };
+        const agents = [{ ...agent, lastTool: `Tool ${step}`, promptPreview: 'x'.repeat(180 * 1024) }];
+        host!.onEvent({ type: 'workflow.progress', ref: 'wf', workflow: { name: 'Build', phases: [], agents } });
+    };
+
+    try {
+        await manager.create({ chatId: 'chat', cwd: home });
+        await manager.send('chat', 'Launch');
+        host!.onEvent({ type: 'tool.started', ref: 'wf', name: 'Workflow', input: {}, parentRef: null });
+
+        host!.onEvent({
+            type: 'approval.requested',
+            requestId: 'card',
+            ref: null,
+            toolName: 'Bash',
+            input: { command: 'ls' },
+            description: null,
+            canAllowAlways: false
+        });
+
+        report(0);
+        await manager.addNote('chat', 'info', 'Newest');
+        await manager.persisted('chat');
+        const since = manager.attach('chat', 'paged', 1).seq!;
+        manager.detach('chat', 'paged');
+        seqs.length = 0;
+
+        for (let step = 1; step <= 5; step++) {
+            report(step);
+        }
+
+        expect(manager.attach('chat', 'near', 1, since).events).toHaveLength(5);
+        report(6);
+        const page = manager.attach('chat', 'paged', 1, since);
+        expect(page.events).toBeUndefined();
+        expect(page.items).toMatchObject([{ kind: 'note', text: 'Newest' }]);
+        expect(page.pending).toMatchObject([{ kind: 'approval', requestId: 'card', decision: 'pending' }]);
+        expect(page.workflows).toMatchObject([{ state: 'running', workflow: { agents: [{ lastTool: 'Tool 6' }] } }]);
+        expect(manager.attach('chat', 'whole', undefined, since).events).toHaveLength(6);
+
+        report(7);
+        expect(page.seq).toBe(since + 6);
+        expect(seqs).toEqual([since + 7]);
+        expect(manager.attach('chat', 'paged', 1, page.seq).events).toHaveLength(1);
+    } finally {
+        await manager.shutdown();
+        await rm(home, { recursive: true, force: true });
+    }
+});
