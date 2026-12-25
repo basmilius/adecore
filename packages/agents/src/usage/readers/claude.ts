@@ -58,6 +58,7 @@ export function parseClaudeLine(line: string): UsageRecord | null {
         sessionId: asString(record.sessionId),
         cwd: asString(record.cwd),
         totals,
+        ...(usage.speed === 'fast' ? { serviceTier: 'fast' } : {}),
         dedupeKey: messageId === '' ? null : messageId
     };
 }

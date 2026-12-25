@@ -5,6 +5,7 @@ import { isNotFound } from '@adecore/utils/errors';
 import { writeAtomic } from '@adecore/utils/fs';
 import { errorText } from '../error-text.ts';
 import bundled from './prices-snapshot.json' with { type: 'json' };
+import { asObject } from './record.ts';
 
 export const LITELLM_URL = 'https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json';
 
@@ -17,12 +18,22 @@ const CACHE_READ_SHARE = 0.1;
 const CACHE_WRITE_SHARE = 1.25;
 const CACHE_WRITE_1H_SHARE = 2;
 
-export interface ModelPrice {
+export interface TokenRates {
     input: number;
     output: number;
     cacheRead: number;
     cacheWrite: number;
     cacheWrite1h: number;
+}
+
+/* The rates of a whole request once its prompt holds more than `above` tokens. */
+export interface LongContextRates extends TokenRates {
+    above: number;
+}
+
+export interface ModelPrice extends TokenRates {
+    /* Highest threshold first. */
+    longContext?: LongContextRates[];
     tiers?: Partial<Record<string, ModelPrice>>;
 }
 
@@ -49,10 +60,79 @@ interface LiteLlmEntry {
     cache_creation_input_token_cost?: unknown;
     litellm_provider?: unknown;
     mode?: unknown;
+    provider_specific_entry?: unknown;
 }
 
 function rate(value: unknown): number | null {
     return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
+}
+
+const LONG_CONTEXT_KEY = /^input_cost_per_token_above_(\d+)k_tokens$/;
+
+/* The long context rates of one service tier, named by the suffix its fields carry. A rate the table leaves out stays at `base`. */
+function longContextOf(entry: LiteLlmEntry, suffix: string, base: TokenRates, multiplier: number): LongContextRates[] {
+    const found: LongContextRates[] = [];
+
+    for (const key of Object.keys(entry)) {
+        const thousands = LONG_CONTEXT_KEY.exec(key)?.[1];
+
+        if (thousands === undefined) {
+            continue;
+        }
+
+        const read = (field: string): number | null => {
+            const named = `${field}_above_${thousands}k_tokens`;
+            const own = rate(entry[`${named}${suffix}`]);
+
+            if (own !== null) {
+                return own;
+            }
+
+            const standard = rate(entry[named]);
+
+            return standard === null ? null : standard * multiplier;
+        };
+
+        const input = read('input_cost_per_token') ?? base.input;
+
+        found.push({
+            above: Number(thousands) * 1000,
+            input,
+            output: read('output_cost_per_token') ?? base.output,
+            cacheRead: read('cache_read_input_token_cost') ?? base.cacheRead,
+            cacheWrite: read('cache_creation_input_token_cost') ?? base.cacheWrite,
+            cacheWrite1h: input * CACHE_WRITE_1H_SHARE
+        });
+    }
+
+    return found.sort((a, b) => b.above - a.above);
+}
+
+function withLongContext(rates: TokenRates, longContext: LongContextRates[]): ModelPrice {
+    return longContext.length === 0 ? rates : { ...rates, longContext };
+}
+
+function scaled(rates: TokenRates, multiplier: number): TokenRates {
+    return {
+        input: rates.input * multiplier,
+        output: rates.output * multiplier,
+        cacheRead: rates.cacheRead * multiplier,
+        cacheWrite: rates.cacheWrite * multiplier,
+        cacheWrite1h: rates.cacheWrite1h * multiplier
+    };
+}
+
+/* Fast mode of Claude is one factor over every rate, the long context ones included. */
+function fastPrice(entry: LiteLlmEntry, price: ModelPrice): ModelPrice | null {
+    const multiplier = rate(asObject(entry.provider_specific_entry)?.fast);
+
+    if (multiplier === null) {
+        return null;
+    }
+
+    const longContext = (price.longContext ?? []).map((long) => ({ ...scaled(long, multiplier), above: long.above }));
+
+    return withLongContext(scaled(price, multiplier), longContext);
 }
 
 /*
@@ -87,7 +167,7 @@ export function parsePriceTable(document: unknown): PriceTable {
             continue;
         }
 
-        const price: ModelPrice = {
+        const base: TokenRates = {
             input,
             output,
             cacheRead: rate(value.cache_read_input_token_cost) ?? input * CACHE_READ_SHARE,
@@ -95,6 +175,7 @@ export function parsePriceTable(document: unknown): PriceTable {
             cacheWrite1h: input * CACHE_WRITE_1H_SHARE
         };
 
+        const price = withLongContext(base, longContextOf(value, '', base, 1));
         const tiers: Partial<Record<string, ModelPrice>> = {};
 
         for (const [tier, multiplier] of [
@@ -102,17 +183,25 @@ export function parsePriceTable(document: unknown): PriceTable {
             ['flex', 0.5],
             ['ultrafast', 6]
         ] as const) {
-            tiers[tier] = {
+            const rates: TokenRates = {
                 input: rate(value[`input_cost_per_token_${tier}`]) ?? input * multiplier,
                 output: rate(value[`output_cost_per_token_${tier}`]) ?? output * multiplier,
                 cacheRead: rate(value[`cache_read_input_token_cost_${tier}`]) ?? price.cacheRead * multiplier,
                 cacheWrite: rate(value[`cache_creation_input_token_cost_${tier}`]) ?? price.cacheWrite * multiplier,
                 cacheWrite1h: price.cacheWrite1h * multiplier
             };
+
+            tiers[tier] = withLongContext(rates, longContextOf(value, `_${tier}`, rates, multiplier));
         }
 
         if (value.litellm_provider === 'openai') {
             price.tiers = tiers;
+        } else {
+            const fast = fastPrice(value, price);
+
+            if (fast !== null) {
+                price.tiers = { fast };
+            }
         }
 
         const key = name.trim().toLowerCase();
@@ -148,9 +237,11 @@ const REVIEW_MODELS = [
 
 export function lookupPrice(table: PriceTable, model: string, serviceTier?: string, timestampMs?: number): PriceLookup {
     const found = lookupBasePrice(table, model, timestampMs);
-    const tier = serviceTier === 'fast' ? 'priority' : serviceTier;
+    const tiers = found.price?.tiers;
+    // Codex calls its priority tier `fast`, where Claude has a Fast mode with a rate of its own.
+    const tier = serviceTier === 'fast' && tiers?.fast === undefined ? 'priority' : serviceTier;
 
-    return { ...found, price: (tier === undefined ? undefined : found.price?.tiers?.[tier]) ?? found.price };
+    return { ...found, price: (tier === undefined ? undefined : tiers?.[tier]) ?? found.price };
 }
 
 function lookupBasePrice(table: PriceTable, model: string, timestampMs?: number): PriceLookup {
@@ -194,21 +285,39 @@ function lookupBasePrice(table: PriceTable, model: string, timestampMs?: number)
     return { price: null, basis: 'unknown', pricedAs: null };
 }
 
+/*
+ * The threshold goes by the prompt of one request, so a record that sums several calls keeps the
+ * base rates: how its prompt tokens were spread over them is unknown.
+ */
+function ratesFor(totals: UsageTotals, price: ModelPrice): TokenRates {
+    if (totals.calls > 1) {
+        return price;
+    }
+
+    const prompt = totals.input + totals.cacheRead + totals.cacheWrite;
+
+    return price.longContext?.find((long) => prompt > long.above) ?? price;
+}
+
 /* Reasoning tokens are a part of the output and are never charged a second time. */
 export function costOf(totals: UsageTotals, price: ModelPrice): number {
+    const rates = ratesFor(totals, price);
+
     return (
-        totals.input * price.input +
-        totals.cacheRead * price.cacheRead +
-        Math.max(0, totals.cacheWrite - totals.cacheWrite1h) * price.cacheWrite +
-        totals.cacheWrite1h * price.cacheWrite1h +
-        totals.output * price.output
+        totals.input * rates.input +
+        totals.cacheRead * rates.cacheRead +
+        Math.max(0, totals.cacheWrite - totals.cacheWrite1h) * rates.cacheWrite +
+        totals.cacheWrite1h * rates.cacheWrite1h +
+        totals.output * rates.output
     );
 }
 
 /* What reading from the cache saved against sending the same tokens again. The premium a write
    costs is not taken off: it was paid for the turn that wrote, not for the ones that read. */
 export function cacheSavingsOf(totals: UsageTotals, price: ModelPrice): number {
-    return totals.cacheRead * (price.input - price.cacheRead);
+    const rates = ratesFor(totals, price);
+
+    return totals.cacheRead * (rates.input - rates.cacheRead);
 }
 
 interface Snapshot {
