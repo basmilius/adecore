@@ -14,7 +14,7 @@ The list has three groups, each shown only when it has providers:
 - Needs setup: a provider `setupStatusOf` flags, or a CLI whose accounts are all signed out, failing or off.
 - Not installed: a CLI the host reports with `installed: false`. Picking it opens its install page.
 
-With several accounts, they sit under the provider with their plans, and the default one has a Default pill. A provider's detail shows its version, abilities, new-chat defaults and accounts. An account shows its state, name, color, folder and environment variables. The plus beside a provider adds an account, in a new folder or, under Advanced, an existing one.
+With several accounts, they sit under the provider with their plans, and the default one has a Default pill. A provider's detail shows its version, abilities, new-chat defaults and accounts. An account shows its state, name, color, folder and environment variables. Drag an account in the list, or in its provider's detail, to put the accounts in your own order; Alt+Up and Alt+Down move the focused one. Every list and menu of accounts follows that order, and a new chat that names no account starts on the top one that is on. A host whose `useCanReorderAccounts` answers false gets no dragging. The plus beside a provider adds an account, in a new folder or, under Advanced, an existing one.
 
 Run `watchProviderAccounts(scopeId, transport)` for the scope; see [Getting started](/agents-react/getting-started#a-scope). Sign in runs the CLI's login through the host's `openLogin`; without it there is no button. A provider with a `home` but no `loginCommand` signs in from its first chat instead. The host checks every save and may refuse it, such as a reserved variable.
 
