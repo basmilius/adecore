@@ -1144,7 +1144,8 @@ test('a request that only offers to allow always is a person’s to answer, also
 });
 
 test('accept edits answers an edit only inside the chat’s folders, with symlinks followed', async () => {
-    const base = realpathSync(mkdtempSync(join(tmpdir(), 'acp-paths-')));
+    // The native form also spells out a short name of Windows, which is how the backend reads the disk.
+    const base = realpathSync.native(mkdtempSync(join(tmpdir(), 'acp-paths-')));
     const cwd = join(base, 'project');
     const extra = join(base, 'extra');
     mkdirSync(join(cwd, 'src'), { recursive: true });
