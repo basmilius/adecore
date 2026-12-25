@@ -278,6 +278,9 @@
     /* Not inline: an app that lets a person pick a monospace font overrides this variable on
        `<html>`, and `font-mono` has to follow it. */
     --font-mono: ui-monospace, "JetBrains Mono", "SF Mono", Menlo, monospace;
+    /* Tailwind's own turns smoothly, which draws the window at the display's rate for as long as one
+       icon spins. This one takes the steps of a `Spinner`, in the same frames. */
+    --animate-spin: spin 1.6s steps(24) infinite;
 }
 
 /* A line height relative to the font would put a line between two pixels. Inline, so the `em`
