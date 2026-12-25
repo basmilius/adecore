@@ -540,6 +540,34 @@ describe('where the scanner looks', () => {
                 .sort()
         ).toEqual([1, 2]);
     });
+
+    test.each([
+        ['a folder in another root', ['2026']],
+        ['the folder above another root', ['..']],
+        ['the archive beside another root', ['..', 'archived_sessions']]
+    ])('counts a session once when a root links to %s, whichever is read first', async (_shape, target) => {
+        const { home, codex } = await workspace();
+        const other = join(codex, '..', '..', 'codex-work', 'sessions');
+        const archive = join(codex, '..', 'archived_sessions');
+        await mkdir(join(codex, '2026'), { recursive: true });
+        await mkdir(archive);
+        await mkdir(other, { recursive: true });
+        await writeFile(join(codex, '2026', NAME), codexSession('live'));
+        await writeFile(join(archive, NAME.replace('0001.jsonl', '0002.jsonl')), codexSession('archived'));
+        await symlink(join(codex, ...target), join(other, 'linked'), 'junction');
+
+        const own: UsageRootPath = { provider: 'codex', path: codex };
+        const linking: UsageRootPath = { provider: 'codex', path: other, accounts: ['codex-work'] };
+
+        for (const [name, roots] of Object.entries({ first: [own, linking], last: [linking, own] })) {
+            const scanner = new UsageScanner(join(home, name), roots);
+            expect((await scanner.scan()).files).toBe(2);
+            expect(scanner.records().map((record) => [record.sessionId, record.account])).toEqual([
+                ['live', undefined],
+                ['archived', undefined]
+            ]);
+        }
+    });
 });
 
 describe('forEachLine', () => {

@@ -8,7 +8,7 @@ The host reads what the CLIs cost from their transcripts, and how much of each p
 
 The scanner reads Grok's per-session `usage.json` under `$GROK_HOME/sessions/` (default `~/.grok`) without counting a turn twice. Grok's own cost (`costUsdTicks`) wins over the price table. Grok has no plan reader, so it has no limits.
 
-Codex moves a session it archives to `archived_sessions/` beside `sessions/`. The scanner reads both and counts a file that moved once. It also follows a linked folder inside a transcript folder.
+Codex moves a session it archives to `archived_sessions/` beside `sessions/`. The scanner reads both and counts a file that moved once. It also follows a linked folder inside a transcript folder, except into a folder it reads anyway, such as the sessions of another account.
 
 ## Prices
 

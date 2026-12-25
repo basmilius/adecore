@@ -1,6 +1,6 @@
 import { createHash, type Hash } from 'node:crypto';
 import { open, readFile, readdir, realpath, stat } from 'node:fs/promises';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, sep } from 'node:path';
 import type { UsageProvider, UsageRoot } from '@adecore/agent-contracts';
 import { isNotFound } from '@adecore/utils/errors';
 import { errorText } from '../error-text.ts';
@@ -117,20 +117,38 @@ function keyOf(path: string, provider: UsageProvider): string {
     return provider === 'codex' && path.endsWith('.jsonl.zst') ? path.slice(0, -4) : path;
 }
 
+/* The folders a scan reads by themselves, whatever links to them, and the real path of every folder read so far. */
+interface ScannedFolders {
+    readonly own: readonly string[];
+    readonly walked: Set<string>;
+}
+
+async function scannedFolders(roots: readonly UsageRootPath[]): Promise<ScannedFolders> {
+    const paths = roots.flatMap((root) => [root.path, archiveOf(root)]).filter((path) => path !== null);
+    const real = await Promise.all(paths.map((path) => realpath(path).catch(() => null)));
+
+    return { own: real.filter((path) => path !== null), walked: new Set() };
+}
+
 /*
- * Every usage file under `dir`, linked folders included. `walked` holds the real path of every folder
- * read so far: the folders that are no link are walked first, so a link to one of them, or back up to a
- * folder above, is not read a second time under another name.
+ * Every usage file under `dir`, linked folders included. The folders that are no link are walked first, so a
+ * link to one of them, to a folder above or into another root is not read a second time under another name.
  */
-async function listUsageFiles(dir: string, provider: UsageProvider, walked: Set<string>): Promise<string[]> {
+async function listUsageFiles(dir: string, provider: UsageProvider, { own, walked }: ScannedFolders): Promise<string[]> {
     const out: string[] = [];
     const links: string[] = [];
 
-    const walk = async (folder: string): Promise<void> => {
+    const walk = async (folder: string, linked: boolean): Promise<void> => {
         let entries;
 
         try {
-            walked.add(await realpath(folder));
+            const real = await realpath(folder);
+
+            if (linked && (walked.has(real) || own.some((path) => real === path || real.startsWith(path + sep)))) {
+                return;
+            }
+
+            walked.add(real);
             entries = await readdir(folder, { withFileTypes: true });
         } catch {
             // A directory that cannot be read is one the scan walks past; the root itself reports status.
@@ -141,7 +159,7 @@ async function listUsageFiles(dir: string, provider: UsageProvider, walked: Set<
             const path = join(folder, entry.name);
 
             if (entry.isDirectory()) {
-                await walk(path);
+                await walk(path, linked);
             } else if (entry.isSymbolicLink()) {
                 links.push(path);
             } else if (entry.isFile() && isUsageFile(provider, entry.name)) {
@@ -150,13 +168,13 @@ async function listUsageFiles(dir: string, provider: UsageProvider, walked: Set<
         }
     };
 
-    await walk(dir);
+    await walk(dir, false);
 
     // Walking a link may find further links, which the loop reaches as they are added.
     for (const link of links) {
         try {
-            if ((await stat(link)).isDirectory() && !walked.has(await realpath(link))) {
-                await walk(link);
+            if ((await stat(link)).isDirectory()) {
+                await walk(link, true);
             }
         } catch {
             // A link to nothing.
@@ -169,18 +187,23 @@ async function listUsageFiles(dir: string, provider: UsageProvider, walked: Set<
 /* The date in the name of a rollout is the folder Codex keeps it in under `sessions`. */
 const ROLLOUT_DAY = /^rollout-(\d{4})-(\d{2})-(\d{2})T/;
 
-/*
- * Codex moves a session it archives out of `sessions` into a flat folder beside it. An archived file
- * counts under the path it had before, so one that moved counts once, whichever way it went.
- */
-async function listArchivedFiles(root: UsageRootPath, walked: Set<string>): Promise<Map<string, string>> {
-    const keys = new Map<string, string>();
+/* Codex moves a session it archives out of `sessions` into a flat folder beside it. */
+function archiveOf(root: UsageRootPath): string | null {
+    const archives = root.provider === 'codex' && root.format === undefined && basename(root.path) === 'sessions';
 
-    if (root.provider !== 'codex' || root.format !== undefined || basename(root.path) !== 'sessions') {
+    return archives ? join(dirname(root.path), 'archived_sessions') : null;
+}
+
+/* An archived file counts under the path it had before, so one that moved counts once, whichever way it went. */
+async function listArchivedFiles(root: UsageRootPath, folders: ScannedFolders): Promise<Map<string, string>> {
+    const keys = new Map<string, string>();
+    const archive = archiveOf(root);
+
+    if (archive === null) {
         return keys;
     }
 
-    for (const path of await listUsageFiles(join(dirname(root.path), 'archived_sessions'), root.provider, walked)) {
+    for (const path of await listUsageFiles(archive, root.provider, folders)) {
         const name = basename(path);
         const day = ROLLOUT_DAY.exec(name);
         keys.set(path, keyOf(day === null ? path : join(root.path, day[1]!, day[2]!, day[3]!, name), root.provider));
@@ -313,7 +336,8 @@ export class UsageScanner {
         await this.load();
         const roots: UsageRoot[] = [];
         const seen = new Set<string>();
-        const walked = new Set<string>();
+        const asked = this.roots();
+        const folders = await scannedFolders(asked);
         let files = 0;
         let changedFiles = 0;
         let sessions: ReadonlyMap<string, string> | null = null;
@@ -324,7 +348,7 @@ export class UsageScanner {
             return sessions;
         };
 
-        for (const root of this.roots()) {
+        for (const root of asked) {
             try {
                 const info = await stat(root.path);
 
@@ -348,9 +372,9 @@ export class UsageScanner {
 
             let failure: string | null = null;
             const accountOf = accountResolver(root, sessionAccounts);
-            const paths = await listUsageFiles(root.path, root.provider, walked);
+            const paths = await listUsageFiles(root.path, root.provider, folders);
             const plain = new Set(paths);
-            const archived = await listArchivedFiles(root, walked);
+            const archived = await listArchivedFiles(root, folders);
 
             for (const path of [...paths, ...archived.keys()]) {
                 if (root.provider === 'codex' && path.endsWith('.jsonl.zst') && plain.has(path.slice(0, -4))) {
