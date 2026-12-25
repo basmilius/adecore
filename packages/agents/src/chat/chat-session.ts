@@ -195,6 +195,8 @@ const TITLE_RECHECK_MS = 10_000;
 // Well inside the 60 seconds a client gives a request; the steer itself goes on after it.
 const STEER_ANSWER_MS = 15_000;
 const QUIET_TURN_MS = 3 * 60_000;
+// How long a working workflow may go without an event; a host tells a silent process by the time of the last one.
+const WORKFLOW_SIGN_MS = 60_000;
 
 export interface ChatSendExtras {
     uiChoice?: ChatUiChoiceOrigin;
@@ -309,6 +311,8 @@ export class ChatSession {
     // A message the person sent while a settings change waited goes out once it applies, paused queue or not.
     private sendAfterReplacement = false;
     private readonly workflowWarnings = new Map<string, unknown>();
+    // When each running workflow's call last went out.
+    private readonly workflowSentAt = new Map<string, number>();
     // New per backend, so thread items of a resumed CLI never overwrite older ones.
     private generation = nextGeneration();
     /*
@@ -3882,6 +3886,7 @@ export class ChatSession {
         }
 
         this.workflowWarnings.clear();
+        this.workflowSentAt.clear();
     }
 
     private watchWorkflows(generation: number, event: BackendEvent): void {
@@ -3920,17 +3925,26 @@ export class ChatSession {
             }
         }
 
+        if (item.state !== 'running') {
+            this.workflowSentAt.delete(item.id);
+        }
+
         if (item.state !== 'running' || (!progress && existing !== undefined) || (!progress && item.workflow?.stalledAt !== undefined)) {
             return;
         }
 
         if (progress) {
-            this.emit([
-                this.thread.upsert({
-                    ...item,
-                    workflow: { name: null, phases: [], agents: [], ...item.workflow, lastProgressAt: clock.now(), stalledAt: undefined }
-                })
-            ]);
+            const now = clock.now();
+
+            const moved = this.thread.upsert({
+                ...item,
+                workflow: { name: null, phases: [], agents: [], ...item.workflow, lastProgressAt: now, stalledAt: undefined }
+            });
+
+            // Steps come several a second and each event is the whole call, so one goes out only when it says something.
+            if (item.workflow === undefined || item.workflow.stalledAt !== undefined || now - (this.workflowSentAt.get(item.id) ?? 0) >= WORKFLOW_SIGN_MS) {
+                this.emit([moved]);
+            }
         }
 
         this.workflowWarnings.set(
@@ -4128,6 +4142,12 @@ export class ChatSession {
 
         for (const event of delegated === null ? events : [...events, delegated]) {
             this.uiReplies.pass(event);
+
+            if (event.type === 'item' && event.item.kind === 'tool' && event.item.name === 'Workflow') {
+                this.workflowSentAt.set(event.item.id, this.clock.now());
+            } else if (event.type === 'delta' && this.workflowSentAt.has(event.itemId)) {
+                this.workflowSentAt.set(event.itemId, this.clock.now());
+            }
         }
 
         // Every way a turn opens (a send, a wake, a turn the CLI starts itself) ends up here.
