@@ -143,7 +143,7 @@ describe('pictures Claude can look at', () => {
             content: [
                 block('image/png'),
                 block('image/jpeg'),
-                { type: 'text', text: `compare\n\nAttached files:\n- ${folder}/a.png (a.png)\n- ${folder}/b.jpg (b.jpg)` }
+                { type: 'text', text: `compare\n\nAttached files:\n- ${join(folder, 'a.png')} (a.png)\n- ${join(folder, 'b.jpg')} (b.jpg)` }
             ]
         });
     });
@@ -157,7 +157,7 @@ describe('pictures Claude can look at', () => {
                 block('image/png'),
                 {
                     type: 'text',
-                    text: `like [Image #2]\n\nAttached files:\n- [Image #1] ${folder}/c.heic (c.heic)\n- [Image #2] = image block 1, ${folder}/a.png (a.png)`
+                    text: `like [Image #2]\n\nAttached files:\n- [Image #1] ${join(folder, 'c.heic')} (c.heic)\n- [Image #2] = image block 1, ${join(folder, 'a.png')} (a.png)`
                 }
             ]
         });
@@ -167,7 +167,7 @@ describe('pictures Claude can look at', () => {
         const attachments = [picture('a.png', 'image/png', 33 * 1024 * 1024), picture('gone.png', 'image/png')];
 
         expect((buildUserMessage({ text: 'look', attachments }).message as { content: unknown[] }).content).toEqual([
-            { type: 'text', text: `look\n\nAttached files:\n- ${folder}/a.png (a.png)\n- ${folder}/gone.png (gone.png)` }
+            { type: 'text', text: `look\n\nAttached files:\n- ${join(folder, 'a.png')} (a.png)\n- ${join(folder, 'gone.png')} (gone.png)` }
         ]);
     });
 
@@ -176,7 +176,7 @@ describe('pictures Claude can look at', () => {
 
         expect((frame.message as { content: unknown[] }).content).toEqual([
             block('image/png'),
-            { type: 'text', text: `Attached files:\n- ${folder}/a.png (a.png)` },
+            { type: 'text', text: `Attached files:\n- ${join(folder, 'a.png')} (a.png)` },
             { type: 'text', text: '/review it' }
         ]);
     });
