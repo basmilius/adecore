@@ -402,12 +402,12 @@ const ANTIGRAVITY_ENV = { AGY_CLI_DISABLE_AUTO_UPDATE: '1' };
 const ANTIGRAVITY_UPDATE_HINT = `Antigravity chats need agy ${ANTIGRAVITY_MIN_VERSION} or newer. Update agy in a terminal; the update signs out every agy on this machine.`;
 
 /*
- * agy 1.5's session modes (`default`, `accept-edits`, `auto`, `plan`). Full access runs in `default` and the backend
- * answers every request itself, so no agent mode decides on its own what a full-access chat may do.
+ * agy 1.5's session modes (`default`, `accept-edits`, `auto`, `plan`). Accept edits and full access run in `default`
+ * and the backend answers the requests: agy's own `accept-edits` also writes outside the chat's folders without one
+ * (agy 1.6.2), and no agent mode decides on its own what a full-access chat may do.
  */
 const ANTIGRAVITY_MODES: AcpModeMap = {
     supervised: ['default'],
-    'auto-accept-edits': ['accept-edits'],
     auto: ['auto'],
     'full-access': ['default']
 };
@@ -422,7 +422,7 @@ const ANTIGRAVITY_HOME: ProviderHome = { env: 'GEMINI_HOME', fallback: '.gemini'
 const NO_SSH_CONNECTION = '127.0.0.1 0 127.0.0.1 0';
 
 // The person's global skills and rules in their own `~/.gemini`; the sign-in, hooks and MCP servers stay the account's.
-const ANTIGRAVITY_LINKS = ['config/skills', 'antigravity-cli/skills', 'AGENTS.md', 'GEMINI.md', 'config/skills.json'];
+const ANTIGRAVITY_LINKS = ['config/skills', 'config/rules', 'antigravity-cli/skills', 'AGENTS.md', 'GEMINI.md', 'config/skills.json'];
 
 /*
  * agy 1.5 keeps a Google sign-in in one keyring entry for every `GEMINI_HOME` unless it believes it runs over SSH; then
@@ -487,6 +487,8 @@ const ANTIGRAVITY_SPEC: VendorSpec = {
     cancelsIdle: true,
     silentPrompts: true,
     mcpToolPrefix: 'mcp_',
+    // Without it agy 1.5.26 and newer has the model reach the tools of a client's server through `call_mcp_tool`.
+    directToolsMeta: (serverNames) => ({ antigravity: { eagerMcpServers: serverNames } }),
     daemonFlag: 'IsDaemon',
     minVersion: { version: ANTIGRAVITY_MIN_VERSION, updateHint: ANTIGRAVITY_UPDATE_HINT },
     resumeCommand: 'agy {flags} --conversation {id}',

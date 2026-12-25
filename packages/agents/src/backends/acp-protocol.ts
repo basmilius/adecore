@@ -802,10 +802,13 @@ export function patchChanges(diff: z.infer<typeof PatchSchema>): ChatFileChange[
 
 /*
  * How the agent itself marks a call as a tool of an MCP server, never as a title reads: by the server and the tool
- * (`server`, with `tool` null where the agent names none), or by the `<server>__<tool>` name of Grok's `use_tool`
- * (`qualified`), which only the launch's own server names can split.
+ * (`server`, with `tool` null where the agent names none, and `input` where the call wraps the tool's own), or by the
+ * `<server>__<tool>` name of Grok's `use_tool` (`qualified`), which only the launch's own server names can split.
  */
-type McpMark = { server: string; tool: string | null } | { qualified: string };
+type McpMark = { server: string; tool: string | null; input?: Record<string, unknown> } | { qualified: string };
+
+// The tool agy 1.5.26 and newer runs an MCP tool through, with `ServerName`, `ToolName` and `Arguments` as its input.
+const AGY_MCP_CALL = 'call_mcp_tool';
 
 interface ToolState {
     title: string;
@@ -817,9 +820,13 @@ interface ToolState {
     // Kept from the update that marked the call, since a later update or the permission request may name only its id.
     mcp: McpMark | null;
     locations: string[];
+    // Whether the call sent a location without a path, so not every file it touches is known.
+    unreadLocation: boolean;
     diffs: Diff[];
     // The files of a diff that came as a patch, which has no old and new text to draw an edit from.
     patches: ChatFileChange[];
+    // The diffs as they came, whose paths are read only once the call asks for permission.
+    rawDiffs: unknown[];
     text: string[];
     // What the thread last heard, so an update that changes nothing about the row sends nothing. Kept as the row,
     // not its JSON: encoding a diff of a megabyte took over a millisecond on every status update.
@@ -934,7 +941,9 @@ function mcpRow(mark: McpMark, raw: Readonly<Record<string, unknown>>): { name: 
     // own `toolSummary` to them.
     const { toolSummary: _summary, ...given } = raw;
 
-    return mark.tool === null ? null : { name: `mcp__${mark.server}__${mark.tool}`, input: isRecord(raw.arguments) ? raw.arguments : given };
+    const input = mark.input ?? (isRecord(raw.arguments) ? raw.arguments : given);
+
+    return mark.tool === null ? null : { name: `mcp__${mark.server}__${mark.tool}`, input };
 }
 
 /* The row a tool call becomes: a name the thread has words for where the kind says which, and an input it reads a subject from. */
@@ -1047,6 +1056,13 @@ function commandStreams(raw: Record<string, unknown>): string | null {
     return stdout.endsWith('\n') ? `${stdout}${stderr}` : `${stdout}\n${stderr}`;
 }
 
+/* Whether a command ended on another exit code than 0, which agy reports on a call it calls completed. */
+function exitedOnError(tool: Pick<ToolState, 'kind' | 'rawOutput'>): boolean {
+    const exitCode = tool.kind === 'execute' && isRecord(tool.rawOutput) ? tool.rawOutput.exit_code : null;
+
+    return typeof exitCode === 'number' && exitCode !== 0;
+}
+
 /* What an agent asks permission for, in the plain form the backend judges it by. */
 export interface AcpPermissionRequest {
     // The ACP tool kind (`execute`, `edit`, `fetch`, ...), or null when the agent names none.
@@ -1054,17 +1070,77 @@ export interface AcpPermissionRequest {
     title: string | null;
     // The MCP server whose tool the call runs, where the agent marks it (`mcpServerOf`); null for any other call.
     mcpServer: string | null;
-    // Every file the call names, as the agent wrote the paths; empty where it names none.
+    // Every file the call names, as the agent wrote the paths; empty where it names none. One it names in a way that
+    // cannot be read is an empty text.
     paths: string[];
+    // The folders its input says it runs in.
+    workingFolders: string[];
 }
 
-/* The files a call touches: its locations, the paths of its diffs and the path its own input names. */
-function pathsOf(tool: Pick<ToolState, 'locations' | 'diffs' | 'patches' | 'rawInput'>): string[] {
-    // The last three are how Antigravity names the file of an edit.
-    const named = rawField(tool.rawInput, 'file_path', 'path', 'filePath', 'TargetFile', 'AbsolutePath', 'Path');
-    const changed = [...tool.diffs, ...tool.patches].map((change) => change.path);
+// The fields agents name a file or folder by, such as `file_path`, `TargetFile`, `oldPath` and `dst`.
+const PATH_FIELD = /(?:path|file|file_?name|dir|directory|folder|uri|src|dst|dest|destination)s?$/i;
 
-    return [...new Set([...tool.locations, ...changed, ...(named === null ? [] : [named])])];
+// The fields that name an end of a move. In an edit they hold text, as Antigravity puts what it replaces in `Target`.
+const MOVE_FIELD = /^(?:from|to|sources?|targets?|(?:old|new)_?name)$/i;
+
+// The folder a call runs in, which its relative paths may start from.
+const WORKING_FOLDER = /^(?:cwd|work_?dir|working_?dir(?:ectory)?)$/i;
+
+// The lines a patch names its files on, which hold a path no field has. A `---` counts only above its `+++`.
+const PATCH_FILES = [/^\*\*\* (?:(?:Add|Update|Delete) File|Move to): (.+)$/gm, /^--- (.+)\r?\n\+\+\+ (.+)$/gm, /^(?:rename|copy) (?:from|to) (.+)$/gm];
+
+/* The files a patch names. A unified diff puts `a/` or `b/` in front of a path, which may be a folder as well, so both readings count. */
+function patchFiles(text: string): string[] {
+    return PATCH_FILES.flatMap((pattern) => [...text.matchAll(pattern)].flatMap((match) => match.slice(1)))
+        .map((header) => header.replace(/\t.*$/, '').trim())
+        .filter((file) => file !== '/dev/null')
+        .flatMap((file) => (/^[ab]\//.test(file) ? [file, file.slice(2)] : [file]));
+}
+
+/* Every text under a path field, every key that reads as a path and every file a patch names, at any depth. */
+function namedPaths(value: unknown, kind: string | null, named = false): string[] {
+    if (typeof value === 'string') {
+        return named ? [value] : patchFiles(value);
+    }
+
+    if (Array.isArray(value)) {
+        return value.flatMap((entry) => namedPaths(entry, kind, named));
+    }
+
+    if (!isRecord(value)) {
+        return [];
+    }
+
+    return Object.entries(value).flatMap(([field, entry]) => {
+        const names = PATH_FIELD.test(field) || (kind === 'move' && MOVE_FIELD.test(field)) || (named && field === 'name');
+
+        return [...(/[\\/]/.test(field) ? [field] : []), ...(WORKING_FOLDER.test(field) ? [] : namedPaths(entry, kind, names))];
+    });
+}
+
+/* The files a call touches: its locations, the paths of its diffs and those its own input names. */
+function pathsOf(tool: Pick<ToolState, 'kind' | 'locations' | 'unreadLocation' | 'rawDiffs' | 'rawInput'>): string[] {
+    // An agent may send an optional field it left out as an empty text.
+    const input = namedPaths(tool.rawInput, tool.kind).filter((path) => path !== '');
+
+    return [...new Set([...tool.locations, ...(tool.unreadLocation ? [''] : []), ...namedPaths(tool.rawDiffs, tool.kind), ...input])];
+}
+
+/* The folders a call's own input says it runs in, at any depth. */
+function workingFoldersOf(value: unknown): string[] {
+    if (Array.isArray(value)) {
+        return value.flatMap(workingFoldersOf);
+    }
+
+    if (!isRecord(value)) {
+        return [];
+    }
+
+    return Object.entries(value).flatMap(([field, entry]) => {
+        const folder = WORKING_FOLDER.test(field) ? filledStr(entry) : null;
+
+        return folder === null ? workingFoldersOf(entry) : [folder];
+    });
 }
 
 /*
@@ -1122,8 +1198,9 @@ export function acpStopWords(agentName: string): AcpStopWords {
     };
 }
 
-// Grok's code for a request its API turned down with a 429, after its own retry (`RATE_LIMITED_ERROR_CODE` in xai-org/grok-build).
-const GROK_RATE_LIMITED = -32003;
+// The code ACP's draft on quotas gives a request that ran into one, with the time it resets in `data.resetsAt`. Grok sends
+// it without that time after a 429 and its own retry (`RATE_LIMITED_ERROR_CODE` in xai-org/grok-build).
+const QUOTA_EXCEEDED = -32003;
 
 // What that 429 says when an account on the free tier spent its usage; any other 429 is a rate limit.
 const GROK_FREE_USAGE = 'subscription:free-usage-exhausted';
@@ -1132,14 +1209,19 @@ const GROK_FREE_USAGE = 'subscription:free-usage-exhausted';
 const OVERLOADED_TYPES = /\b(overloaded_error|service_unavailable_error)\b/;
 
 /*
- * The limit a failed `session/prompt` names in its JSON-RPC error; null for any other failure. ACP 1 has no code
- * for a limit, so this reads Grok 1.0.62's: -32003 after a 429, which only Grok means that way, and -32603 with the
- * HTTP status or the stream error of an overloaded model once its own retries ran out. Neither says when a limit lifts.
+ * The limit a failed turn names in its JSON-RPC error; null for any other failure. From any agent, -32003 with the time
+ * the quota resets is one. Without that time an agent may mean anything by the code, so only Grok 1.0.62's counts, and
+ * its -32603 with the HTTP status or the stream error of an overloaded model once its own retries ran out.
  */
 export function acpErrorLimit(code: number | null, data: unknown, kind: AgentKind | null): ChatTurnLimit | null {
     const text = typeof data === 'string' ? data : isRecord(data) && typeof data.message === 'string' ? data.message : '';
+    const resetsAt = isRecord(data) && typeof data.resetsAt === 'string' ? Date.parse(data.resetsAt) : Number.NaN;
 
-    if (code === GROK_RATE_LIMITED && kind === 'grok') {
+    if (code === QUOTA_EXCEEDED && !Number.isNaN(resetsAt)) {
+        return { kind: 'usage', resetsAt };
+    }
+
+    if (code === QUOTA_EXCEEDED && kind === 'grok') {
         return text.includes(GROK_FREE_USAGE) ? { kind: 'usage' } : { kind: 'overload' };
     }
 
@@ -1318,7 +1400,7 @@ export class AcpProtocol {
         return this.asyncCall;
     }
 
-    /* Reads a call named `<prefix><server>_<tool>` as a tool of that server, for one of `servers` only. */
+    /* Reads a call named `<prefix><server>_<tool>` as a tool of that server, for one of `servers` only, and a `call_mcp_tool` as the tool its input names. */
     nameMcpTools(prefix: string, servers: readonly string[]): void {
         this.mcpNames = { prefix, servers: [...servers].sort((left, right) => right.length - left.length) };
     }
@@ -1340,6 +1422,20 @@ export class AcpProtocol {
         const server = names.servers.find((candidate) => rest.startsWith(`${candidate}_`) && rest.length > candidate.length + 1);
 
         return server === undefined ? undefined : { server, tool: rest.slice(server.length + 1) };
+    }
+
+    /* The mark of agy's `call_mcp_tool`; undefined for any other call, and null for one whose input names no server or no tool. */
+    private wrappedMcpMark(tool: Pick<ToolState, 'name' | 'rawInput'>): McpMark | null | undefined {
+        if (this.mcpNames === null || tool.name !== AGY_MCP_CALL) {
+            return undefined;
+        }
+
+        const { ServerName, ToolName, Arguments = {} } = isRecord(tool.rawInput) ? tool.rawInput : {};
+        const server = filledStr(ServerName);
+        const name = filledStr(ToolName);
+
+        // Arguments that are no object stay in the raw input the row then shows.
+        return server === null || name === null ? null : { server, tool: name, ...(isRecord(Arguments) ? { input: Arguments } : {}) };
     }
 
     /* The next turn is the agent's `/compact`, which ends as one marker in place of its text. */
@@ -1533,7 +1629,8 @@ export class AcpProtocol {
             kind: tool.kind,
             title: tool.title === '' ? null : tool.title,
             mcpServer: mcpServerOf(tool, mcpServers),
-            paths: pathsOf(tool)
+            paths: pathsOf(tool),
+            workingFolders: workingFoldersOf(tool.rawInput)
         };
 
         return { requestId, rpcId, kind: tool.kind, request: asked, allowsOnce: options.some((option) => option.kind === 'allow_once'), events };
@@ -1938,23 +2035,32 @@ export class AcpProtocol {
             rawOutput: undefined,
             mcp: null,
             locations: [],
+            unreadLocation: false,
             diffs: [],
             patches: [],
+            rawDiffs: [],
             text: [],
             shown: null,
             settled: false,
             refused: false
         };
 
-        const said = mcpMarkOf(call);
-        const mark = said === undefined ? this.namedMcpMark(call.name) : said;
         tool.title = call.title ?? tool.title;
         tool.name = call.name ?? tool.name;
         tool.kind = call.kind ?? tool.kind;
         tool.status = call.status ?? tool.status;
         tool.rawInput = call.rawInput ?? tool.rawInput;
         tool.rawOutput = call.rawOutput ?? tool.rawOutput;
+        const said = mcpMarkOf(call);
+        const wrapped = said === undefined ? this.wrappedMcpMark(tool) : undefined;
+        const unmarked = said === undefined && wrapped === undefined;
+        const mark = unmarked ? this.namedMcpMark(call.name) : said === undefined ? wrapped : said;
         tool.mcp = mark === undefined ? tool.mcp : mark;
+
+        // agy gives the call the kind of a command, under which no mark counts.
+        if (wrapped) {
+            tool.kind = 'other';
+        }
 
         if (isRecord(tool.rawInput) && tool.rawInput.mode === 'async') {
             this.asyncCall = call.toolCallId;
@@ -1962,11 +2068,13 @@ export class AcpProtocol {
 
         if (call.locations) {
             tool.locations = validItems(LocationSchema, call.locations).map((location) => location.path);
+            tool.unreadLocation = tool.locations.length < call.locations.length;
         }
 
         if (call.content) {
             tool.diffs = validItems(DiffSchema, call.content);
             tool.patches = validItems(PatchSchema, call.content).flatMap(patchChanges);
+            tool.rawDiffs = call.content.filter((entry) => isRecord(entry) && entry.type === 'diff');
 
             tool.text = validItems(ToolContentSchema, call.content).flatMap((entry) =>
                 entry.content.type === 'text' && entry.content.text ? [entry.content.text] : []
@@ -1997,7 +2105,7 @@ export class AcpProtocol {
                 type: 'tool.done',
                 ref: call.toolCallId,
                 output: toolOutput(tool),
-                state: tool.status === 'completed' ? 'done' : 'error',
+                state: tool.status === 'completed' && !exitedOnError(tool) ? 'done' : 'error',
                 ...(row.changes ? { changes: row.changes } : {})
             });
         }

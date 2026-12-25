@@ -205,7 +205,7 @@ export class CodexBackend implements ChatBackend {
             ...(this.launch.spawn ? { spawn: this.launch.spawn } : {}),
             onError: (error) => this.fail(error),
             onFrame: (frame) => this.handleFrame(transport, frame),
-            onExit: (exitCode, stderr) => this.handleExit(transport, exitCode, stderr)
+            onExit: (exitCode, stderr, signal) => this.handleExit(transport, exitCode, stderr, signal)
         });
 
         this.transport = transport;
@@ -1092,7 +1092,7 @@ export class CodexBackend implements ChatBackend {
         this.unnamedSteers.clear();
     }
 
-    private handleExit(transport: CodexTransport, exitCode: number | null, stderr: string | null): void {
+    private handleExit(transport: CodexTransport, exitCode: number | null, stderr: string | null, signal: string | null): void {
         if (this.transport !== transport) {
             return;
         }
@@ -1105,7 +1105,7 @@ export class CodexBackend implements ChatBackend {
             return;
         }
 
-        this.emit({ type: 'exit', exitCode, ...(stderr === null ? {} : { stderr }) });
+        this.emit({ type: 'exit', exitCode, ...(stderr === null ? {} : { stderr }), ...(signal === null ? {} : { signal }) });
     }
 
     private emit(event: BackendEvent): void {

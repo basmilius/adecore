@@ -1,5 +1,7 @@
+import { isRecord } from '@adecore/utils/record';
 import { ChatChild, MAX_LINE_LENGTH, readStreamLines, type SpawnChatProcess } from '../chat-process.ts';
 import { errorText } from '../error-text.ts';
+import { filledStr } from '../fields.ts';
 import { AgentTimeoutError, ResumeFailedError } from './backend.ts';
 
 export type JsonRpcFrame = Record<string, unknown>;
@@ -20,8 +22,9 @@ interface JsonRpcTransportOptions {
     // Notifications and server requests; responses to our own requests settle their promise instead.
     onFrame(frame: JsonRpcFrame): void;
     onError?(error: Error): void;
-    // `stderr` is the tail of what the process wrote there, for an exit with an error code only.
-    onExit(exitCode: number | null, stderr: string | null): void;
+    // `stderr` is the tail of what the process wrote there, for an exit with an error code only. `signal` is what killed
+    // the process, null where this side sent it.
+    onExit(exitCode: number | null, stderr: string | null, signal: string | null): void;
 }
 
 interface JsonRpcRequestOptions {
@@ -29,13 +32,36 @@ interface JsonRpcRequestOptions {
     timeoutMs?: number | null;
 }
 
+// An agent may put a whole response body in `data`.
+const MAX_REASON_LENGTH = 1_000;
+
+/* The reason in an error's `data`: Grok gives it as the text itself or under `message`, others under `details` or `detail`. */
+function reasonOf(data: unknown): string | null {
+    const reason = isRecord(data) ? (filledStr(data.message) ?? filledStr(data.details) ?? filledStr(data.detail)) : filledStr(data);
+
+    return filledStr(reason?.trim());
+}
+
+/* What a JSON-RPC error object says: its message, then the reason in its `data` unless the message has it already. */
+export function rpcErrorText(error: unknown): string {
+    const detail = isRecord(error) ? error : {};
+    const message = filledStr(detail.message) ?? JSON.stringify(error);
+    const reason = reasonOf(detail.data);
+
+    if (reason === null || message.includes(reason)) {
+        return message;
+    }
+
+    return `${message}: ${reason.length > MAX_REASON_LENGTH ? `${reason.slice(0, MAX_REASON_LENGTH)}…` : reason}`;
+}
+
 export class JsonRpcError extends Error {
     readonly code: number | null;
     readonly data: unknown;
 
     constructor(name: string, method: string, error: unknown) {
-        const detail = typeof error === 'object' && error !== null ? (error as { message?: unknown; code?: unknown; data?: unknown }) : {};
-        super(`${method} failed: ${typeof detail.message === 'string' ? detail.message : JSON.stringify(error)}`);
+        super(`${method} failed: ${rpcErrorText(error)}`);
+        const detail = isRecord(error) ? error : {};
         this.name = name;
         this.code = typeof detail.code === 'number' ? detail.code : null;
         this.data = detail.data;
@@ -57,6 +83,8 @@ export class JsonRpcTransport {
     private closed = false;
     // Set once stdin ended or broke; a write after an EPIPE only raises the next one.
     private inputClosed = false;
+    // Set once `kill` sent a signal, which `ChatChild.signaled` does not count.
+    private killed = false;
 
     constructor(options: JsonRpcTransportOptions) {
         this.options = options;
@@ -67,7 +95,7 @@ export class JsonRpcTransport {
             env: options.env,
             ...(options.spawn ? { spawn: options.spawn } : {}),
             onError: (error) => this.broken(error),
-            onExit: (exitCode, stderr) => this.handleExit(exitCode, stderr)
+            onExit: (exitCode, stderr, signal = null) => this.handleExit(exitCode, stderr, signal)
         });
 
         void this.readLines();
@@ -143,6 +171,7 @@ export class JsonRpcTransport {
     }
 
     kill(signal: 'SIGTERM' | 'SIGKILL' = 'SIGTERM'): void {
+        this.killed = true;
         this.child.process.kill(signal);
     }
 
@@ -274,17 +303,19 @@ export class JsonRpcTransport {
         }
     }
 
-    private handleExit(exitCode: number | null, stderr: string | null): void {
+    private handleExit(exitCode: number | null, stderr: string | null, signal: string | null): void {
         if (this.closed) {
             return;
         }
 
         this.closed = true;
-        // A CLI that exits before it answers says why only on stderr, so a start that fails on it keeps that.
+        const foreign = this.killed || this.child.signaled ? null : signal;
         const code = exitCode === null ? '' : ` with code ${exitCode}`;
+        const ended = foreign === null ? `exited${code}` : `was killed by ${foreign}`;
+        // A CLI that exits before it answers says why only on stderr, so a start that fails on it keeps that.
         const said = stderr?.trim() ? `\n\n${stderr.trim()}` : '';
-        this.rejectPending((method) => new Error(`${method} failed: ${this.options.label} exited${code}${said}`));
-        this.options.onExit(exitCode, stderr);
+        this.rejectPending((method) => new Error(`${method} failed: ${this.options.label} ${ended}${said}`));
+        this.options.onExit(exitCode, stderr, foreign);
     }
 
     private rejectPending(reason: (method: string) => Error): void {
