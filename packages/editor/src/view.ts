@@ -3016,9 +3016,13 @@ export class EditorView {
             }
 
             element.hidden = false;
-            element.style.left = `${Math.round(place.x) + LINE_ACTION_GAP}px`;
+            const left = Math.round(place.x) + LINE_ACTION_GAP;
+            const room = this.scrollLeft + this.viewportWidth - LINE_ACTION_GAP - left;
+            element.style.left = `${left}px`;
             element.style.top = `${Math.round(place.y)}px`;
             element.style.height = `${lineHeight}px`;
+            // On a line as wide as the viewport the action moves back over the text; the percentage is its own width, so nothing is measured.
+            element.style.transform = `translateX(min(0px, calc(${Math.round(room)}px - 100%)))`;
         }
 
         return true;
