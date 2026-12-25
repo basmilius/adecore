@@ -3343,7 +3343,10 @@ export class ChatSession {
     private handOverToNewSession(text: string): void {
         const turnId = this.thread.info.activeTurnId;
         const waiting = turnId !== null && this.submission?.turnId === turnId ? this.submission : null;
-        const handoff = lostConversationHandoff(this.thread.list(), waiting?.turnId ?? null);
+        const turn = turnId === null ? undefined : this.thread.get(turnId);
+        // A resumed turn makes its prompt only once the CLI started, and says itself that it sends the message again.
+        const again = waiting !== null || (turn?.kind === 'turn' && turn.deliveryPending === true);
+        const handoff = lostConversationHandoff(this.thread.list(), again ? turnId : null);
         const goesNow = handoff !== null && waiting !== null && !waiting.input.text.startsWith('/');
         const now = this.clock.now();
         this.options.promptNotes?.reset();

@@ -403,4 +403,27 @@ describe('a session the CLI no longer has', () => {
         expect(run.prompts[0]).toEndWith('Go on where you were.');
         await run.session.dispose();
     });
+
+    test('a turn taken up after a restart whose message goes out again leaves that message out of the text', async () => {
+        const turn: ChatItem = {
+            id: 't2',
+            kind: 'turn',
+            createdAt: 1,
+            turnId: 't2',
+            state: 'running',
+            origin: 'user',
+            endedAt: null,
+            costUsd: 0,
+            deliveryPending: true
+        };
+
+        const run = resuming('codex', NO_ROLLOUT, [...THREAD, turn, user('t2', 'now the parser')], 't2');
+        await run.session.resume('t2', 2, { prompt: 'Go on where you were.', note: 'Resumed.', preamble: null });
+        await flush();
+
+        const [handoff] = run.prompts[0]!.split('Continue from here.');
+        expect(handoff).toContain('Fixed in lexer.ts.');
+        expect(handoff).not.toContain('now the parser');
+        await run.session.dispose();
+    });
 });

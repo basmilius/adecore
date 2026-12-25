@@ -16,6 +16,9 @@ const CONVERSATION_NOT_FOUND = 'No conversation found with session ID:';
 // The thread as text costs the first prompt of the new session.
 const HANDOFF_BYTES = 24 * 1024;
 
+// What a turn holds once the agent took its message and went to work.
+const WORK: ReadonlySet<ChatItem['kind']> = new Set(['assistant', 'thinking', 'tool', 'subagent']);
+
 const LOST_CONVERSATION_NOTE =
     'Claude Code could not resume this conversation: its transcript is gone. Send your message again to go on in a new session, which reads this thread as text first.';
 
@@ -72,7 +75,7 @@ export function namesLostConversation(event: BackendEvent): LostConversation | n
  * turn stays out, unless an agent had worked in it already, as in a turn taken up after a restart.
  */
 export function lostConversationHandoff(items: readonly ChatItem[], failedTurnId: string | null): string | null {
-    const begun = items.some((item) => item.turnId === failedTurnId && (item.kind === 'assistant' || item.kind === 'tool' || item.kind === 'subagent'));
+    const begun = items.some((item) => item.turnId === failedTurnId && WORK.has(item.kind));
     const heard = begun ? items : items.filter((item) => item.turnId !== failedTurnId);
     const { text, extent } = boundedTranscript(heard, HANDOFF_BYTES);
 
