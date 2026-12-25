@@ -865,4 +865,24 @@ describe('an update of a tool call', () => {
         expect(state('execute', { output: 'Still running.', exit_code: null })).toBe('done');
         expect(state('other', { exit_code: 1 })).toBe('done');
     });
+
+    test('a call_mcp_tool is a tool of a server only while its input names both', () => {
+        const protocol = new AcpProtocol(1, MODES, acpStopWords('Example'));
+        protocol.nameMcpTools('mcp_', ['host']);
+
+        const ask = (rpcId: number, toolCall: Record<string, unknown>): unknown => {
+            const permission = protocol.permission(rpcId, 's', { sessionId: 's', toolCall: { toolCallId: 'c', ...toolCall }, options: [] }, ['host']);
+            const asked = permission?.events.find((event) => event.type === 'approval.requested');
+
+            return [permission?.request.mcpServer, asked?.type === 'approval.requested' ? asked.input : null];
+        };
+
+        const input = { ServerName: 'host', ToolName: 'list' };
+
+        expect(ask(1, { name: 'call_mcp_tool', kind: 'execute', rawInput: { ...input, Arguments: { view: 'main' } } })).toEqual(['host', { view: 'main' }]);
+        expect(ask(2, { rawInput: input })).toEqual(['host', {}]);
+        expect(ask(3, { rawInput: { ...input, Arguments: 'rm' } })).toEqual(['host', { ...input, Arguments: 'rm' }]);
+        expect(ask(4, { _meta: { is_mcp_tool_call: false } })).toMatchObject([null, {}]);
+        expect(ask(5, { rawInput: { ServerName: 'host' } })).toMatchObject([null, {}]);
+    });
 });

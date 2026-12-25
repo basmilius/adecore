@@ -1360,17 +1360,18 @@ export class AcpProtocol {
         return server === undefined ? undefined : { server, tool: rest.slice(server.length + 1) };
     }
 
-    /* The mark of agy's `call_mcp_tool`; undefined for any other call, and for one whose input names no server or no tool. */
-    private wrappedMcpMark(tool: Pick<ToolState, 'name' | 'rawInput'>): McpMark | undefined {
-        if (this.mcpNames === null || tool.name !== AGY_MCP_CALL || !isRecord(tool.rawInput)) {
+    /* The mark of agy's `call_mcp_tool`; undefined for any other call, and null for one whose input names no server or no tool. */
+    private wrappedMcpMark(tool: Pick<ToolState, 'name' | 'rawInput'>): McpMark | null | undefined {
+        if (this.mcpNames === null || tool.name !== AGY_MCP_CALL) {
             return undefined;
         }
 
-        const { ServerName, ToolName, Arguments } = tool.rawInput;
+        const { ServerName, ToolName, Arguments = {} } = isRecord(tool.rawInput) ? tool.rawInput : {};
         const server = filledStr(ServerName);
         const name = filledStr(ToolName);
 
-        return server === null || name === null ? undefined : { server, tool: name, input: isRecord(Arguments) ? Arguments : {} };
+        // Arguments that are no object stay in the raw input the row then shows.
+        return server === null || name === null ? null : { server, tool: name, ...(isRecord(Arguments) ? { input: Arguments } : {}) };
     }
 
     /* The next turn is the agent's `/compact`, which ends as one marker in place of its text. */
@@ -1985,11 +1986,12 @@ export class AcpProtocol {
         tool.rawOutput = call.rawOutput ?? tool.rawOutput;
         const said = mcpMarkOf(call);
         const wrapped = said === undefined ? this.wrappedMcpMark(tool) : undefined;
-        const mark = said === undefined ? (wrapped ?? this.namedMcpMark(call.name)) : said;
+        const unmarked = said === undefined && wrapped === undefined;
+        const mark = unmarked ? this.namedMcpMark(call.name) : said === undefined ? wrapped : said;
         tool.mcp = mark === undefined ? tool.mcp : mark;
 
         // agy gives the call the kind of a command, under which no mark counts.
-        if (wrapped !== undefined) {
+        if (wrapped) {
             tool.kind = 'other';
         }
 
