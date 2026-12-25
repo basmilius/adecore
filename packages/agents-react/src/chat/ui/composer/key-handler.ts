@@ -29,7 +29,8 @@ interface KeyHandlerInput {
     noteKey(e: KeyboardEvent): void;
     suggestion: PromptSuggestion | null;
     toggleStash(): void;
-    submit(how: ComposerSend): void;
+    /* `picks` is false for an Enter with a modifier, which sends the text and not the command the open menu points at. */
+    submit(how: ComposerSend, picks: boolean): void;
     /* Puts back what the composer held before a queued message was opened to edit; false when none was. */
     cancelEdit(): boolean;
     /* Lets go of the place held for files that are still being read; false when none is. */
@@ -58,6 +59,10 @@ function indentInFence(e: KeyboardEvent, view: EditorView): boolean {
     return true;
 }
 
+function isPlain(e: KeyboardEvent): boolean {
+    return !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey;
+}
+
 /* Escape closes an open picker, and only that: the box or the dialog around it stays. True when it did. */
 export function closeMenu(e: KeyboardEvent, menus: ComposerMenus): boolean {
     if (e.key !== 'Escape' || !menus.menuOpen) {
@@ -74,7 +79,7 @@ export function closeMenu(e: KeyboardEvent, menus: ComposerMenus): boolean {
 export function pickInMenu(e: KeyboardEvent, menus: ComposerMenus): boolean {
     const { activeIndex } = menus;
     // With a modifier, Tab walks the focus backward or belongs to the system, and Enter adds a line or sends, so neither picks.
-    const plain = !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey;
+    const plain = isPlain(e);
     const plainTab = plain && e.key === 'Tab';
     const picks = plainTab || (plain && e.key === 'Enter');
 
@@ -172,7 +177,7 @@ function enter(e: KeyboardEvent, view: EditorView, { host, sendKey, submit }: Ke
         return true;
     }
 
-    submit(SEND_HOW[action]);
+    submit(SEND_HOW[action], isPlain(e));
 
     return true;
 }

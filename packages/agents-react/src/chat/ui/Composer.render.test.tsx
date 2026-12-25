@@ -821,6 +821,44 @@ describe('keys over an open picker', () => {
         expect(left()).toBe(1);
     });
 
+    describe('over the commands', () => {
+        async function typed(text: string): Promise<Mounted> {
+            const composer = await mount({ info: infoOf({ slashCommands: ['deploy'] } as Partial<ChatThreadInfo>) });
+            await composer.type(text);
+            expect(listbox(composer)).not.toBeNull();
+
+            return composer;
+        }
+
+        test.each(['/dep', '/cl', '/deploy'])('Enter after Escape sends %p as typed', async (text) => {
+            const composer = await typed(text);
+            await composer.press('Escape');
+            await composer.press('Enter');
+            expect(composer.sent.map((entry) => entry.text)).toEqual([text]);
+        });
+
+        test('Cmd+Enter sends what was typed, and Enter the command the list points at', async () => {
+            const asTyped = await typed('/dep');
+            await asTyped.press('Enter', { metaKey: true });
+            expect(asTyped.sent.map((entry) => entry.text)).toEqual(['/dep']);
+
+            const picked = await typed('/dep');
+            await picked.press('Enter');
+            expect(picked.sent.map((entry) => entry.text)).toEqual(['/deploy']);
+        });
+
+        test('a command typed in full still runs with the list closed', async () => {
+            const cleared: string[] = [];
+            const composer = await mount({ actions: { clear: async (chatId: string) => void cleared.push(chatId) } });
+            await composer.type('/clear');
+            await composer.press('Escape');
+            await composer.press('Enter');
+            await settle();
+            expect(cleared).toEqual([CHAT]);
+            expect(composer.sent).toEqual([]);
+        });
+    });
+
     test('typing on after Escape opens the picker again', async () => {
         const { composer } = await withPicker('/comp');
         await composer.press('Escape');

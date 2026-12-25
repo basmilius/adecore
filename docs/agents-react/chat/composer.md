@@ -100,8 +100,8 @@ The send key is the person's `sendKey` in the [chat preferences](/agents-react/g
 | Mod+Shift+Enter             | Sends the other way too, where Mod+Enter is the send key.                    |
 | Mod+Alt+Enter               | Sends, then opens a new chat through the host's `openNewChat`; without it, sends the other way. |
 | Tab, Shift+Tab in a fence   | Indent and outdent. Outside a fence, Tab moves the focus.                     |
-| Up and Down in a picker     | Move through it; Enter or Tab picks. With a modifier, Enter does what it does without a picker. |
-| Escape in a picker          | Closes it. The next Escape leaves the box.                                   |
+| Up and Down in a picker     | Move through it; Enter or Tab picks. With a modifier, Enter does what it does without a picker and sends the text as typed. |
+| Escape in a picker          | Closes it. Enter then sends the text as typed, and the next Escape leaves the box. |
 | Up in an empty box          | Brings back an earlier message; Escape puts it back.                         |
 | PageUp, PageDown            | Scroll the thread.                                                           |
 | Mod+S                       | Stashes the draft; in an empty box, brings back the newest stashed prompt.   |
