@@ -176,10 +176,21 @@ export function unstashInto(current: ChatDraft, prompt: StashedPrompt, chats: re
 
 const storage = persistedJson<StashedPrompt[]>(storageKey, parseStash, [], () => chatStorageLegacyKeys('stash'));
 
+// Prompts put away here that storage had no room for. Only this window knows them, until a later write takes them along.
+let refused: StashedPrompt[] = [];
+
+/* The stash as every window left it, with what only this one holds. */
+function currentStash(): StashedPrompt[] {
+    const stored = storage.stored() ?? [];
+    const own = refused.filter((entry) => !stored.some((other) => other.id === entry.id));
+
+    return own.length === 0 ? stored : [...own, ...stored].sort((left, right) => right.createdAt - left.createdAt).slice(0, STASH_LIMIT);
+}
+
 /* Prompts put aside for later can move to another chat, so the shelf is shared across chats. */
 export const useStash = createChatStore<{ prompts: StashedPrompt[] }>(
     () => ({ prompts: [] }),
-    (store) => store.setState({ prompts: storage.read() })
+    (store) => store.setState({ prompts: currentStash() })
 );
 
 /* Where the stash is kept, which an app with more than one window of the same origin listens for. */
@@ -191,14 +202,22 @@ onChatStorageConfiguration(() => {
 
 /* Reads the stash again, once another window of the same origin wrote it. */
 export function reloadStash(): void {
-    useStash.setState({ prompts: storage.read() });
+    useStash.setState({ prompts: currentStash() });
 }
 
 /* Changes the stash as storage holds it now, since another window may have put a prompt there that this one never read. */
 function change(next: (prompts: StashedPrompt[]) => StashedPrompt[]): void {
-    const prompts = next(storage.read());
+    const prompts = next(currentStash());
     useStash.setState({ prompts });
-    storage.write(prompts);
+
+    if (storage.write(prompts)) {
+        refused = [];
+
+        return;
+    }
+
+    const stored = storage.stored() ?? [];
+    refused = prompts.filter((entry) => !stored.some((other) => other.id === entry.id));
 }
 
 /* Puts a draft on the shelf; false when the composer held nothing to put there. */

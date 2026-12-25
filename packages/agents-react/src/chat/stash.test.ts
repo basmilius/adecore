@@ -190,14 +190,24 @@ describe('unstashInto', () => {
 describe('a stash that several windows share', () => {
     const items = new Map<string, string>();
     let own: PropertyDescriptor | undefined;
+    let full = false;
+
+    const setItem = (key: string, value: string): void => {
+        if (full) {
+            throw new Error('quota');
+        }
+
+        items.set(key, value);
+    };
 
     beforeEach(() => {
+        full = false;
         own = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
         items.clear();
 
         Object.defineProperty(globalThis, 'localStorage', {
             configurable: true,
-            value: { getItem: (key: string) => items.get(key) ?? null, setItem: (key: string, value: string) => void items.set(key, value) }
+            value: { getItem: (key: string) => items.get(key) ?? null, setItem }
         });
 
         reloadStash();
@@ -227,6 +237,25 @@ describe('a stash that several windows share', () => {
 
         expect(stored()).toEqual(['mine again', 'theirs', 'mine']);
         expect(shown()).toEqual(stored());
+    });
+
+    test('a prompt that did not fit in storage stays here, and goes along with the next one beside what another window put there', () => {
+        full = true;
+        stashDraft({ ...EMPTY_DRAFT, text: 'first' }, 'chat-a');
+        expect(shown()).toEqual(['first']);
+        expect(stored()).toEqual([]);
+
+        full = false;
+        elsewhere(prompt('theirs'));
+        reloadStash();
+        expect(shown()).toEqual(['first', 'theirs']);
+
+        stashDraft({ ...EMPTY_DRAFT, text: 'mine again' }, 'chat-a');
+        expect(stored()).toEqual(['mine again', 'first', 'theirs']);
+
+        elsewhere(prompt('theirs'));
+        reloadStash();
+        expect(shown()).toEqual(['theirs']);
     });
 
     test('deleting takes only that prompt out of what another window left', () => {
