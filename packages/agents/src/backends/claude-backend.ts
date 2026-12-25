@@ -161,11 +161,10 @@ class MessageQueue implements AsyncIterable<SDKUserMessage> {
 
     /* Settles once the SDK wrote the message to the CLI, which is when it asks for the next one. */
     push(message: SDKUserMessage): Promise<void> {
-        const { promise, resolve } = Promise.withResolvers<void>();
-        this.messages.push({ message, written: resolve });
-        this.nudge();
-
-        return promise;
+        return new Promise((resolve) => {
+            this.messages.push({ message, written: resolve });
+            this.nudge();
+        });
     }
 
     close(): void {
