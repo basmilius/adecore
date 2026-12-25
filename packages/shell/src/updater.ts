@@ -237,14 +237,13 @@ export function createUpdater(options: UpdaterOptions) {
                 } else {
                     updater.quitAndInstall();
                 }
-
-                return true;
             } catch (e) {
                 log('Update install failed', e);
                 installFailed();
-
-                return false;
             }
+
+            // A refused password prompt on Linux does not throw: `error` fires inside the call, which then returns.
+            return installing;
         }
     };
 }
