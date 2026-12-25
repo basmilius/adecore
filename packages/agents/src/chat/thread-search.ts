@@ -60,15 +60,31 @@ function readText(source: string): string {
     return oneSpaced(textOf(parser.parse(source) as MarkdownNode)).trim();
 }
 
-// What can stand between two letters of one drawn word: emphasis and code marks, a tag, a link's brackets and target.
-const BETWEEN_LETTERS = /\]\([^()\s]*\)|\]\[[^\]]*\]|<\/?br\s*\/?>|[[*_~`\\]/gi;
+// An address, with its scheme or as a domain with a path: a person who searches for one may know it from a link's target.
+const ADDRESS = /^(?:[a-z][a-z\d+.-]*:\/\/|(?:[\w-]+\.)+[\w-]+\/)\S*$/i;
+
+// What Markdown takes out of a path or a name that was typed without backticks, such as `__init__`.
+const MARKS = /[*_\\]/;
+
+/*
+ * The first text that holds the query: the message as it reads, or its source for a query (`typed`) whose
+ * characters drawing takes away. Any other hit in the source would be on words nobody sees.
+ */
+function matchIn(source: string, pattern: RegExp, typed: boolean): RegExpExecArray | null {
+    return pattern.exec(readText(source)) ?? (typed ? pattern.exec(oneSpaced(source).trim()) : null);
+}
+
+// What can stand between two letters of one drawn word: emphasis and code marks, a tag, a link's brackets, target and title.
+const BETWEEN_LETTERS =
+    /\]\((?:[^()\s]|\([^()\s]*\))*(?:\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?\s*\)|\]\[[^\]]*\]|<\/?br\s*\/?>|[[*_~`\\]/gi;
 
 // An entity is drawn as a character its source does not hold.
 const ENTITY = /&#?\w+;/;
 
 /*
  * Parsing costs about a millisecond per kilobyte, so only a message whose source holds every word of
- * the query is parsed. It may let through a message that does not match, and must never refuse one that does.
+ * the query is parsed. It may let through a message that does not match. It refuses one that does only when
+ * Markdown this pattern does not know, such as a link's target in angle brackets, splits a word.
  */
 function mayMatch(source: string, words: readonly string[]): boolean {
     if (ENTITY.test(source)) {
@@ -114,7 +130,7 @@ function snippetOf(text: string, index: number, length: number): { snippet: stri
 
 /*
  * The messages of a thread that hold `query`, newest first, one hit per message, matched against the
- * text as it reads once drawn. Only what a person and the agent said counts: what a subagent said
+ * text as it reads once drawn. An address and a query with `*`, `_` or a backslash match the source too. Only what a person and the agent said counts: what a subagent said
  * (`parentToolUseId`) is not part of the conversation.
  */
 export function searchThreadItems(items: readonly ChatItem[], query: string, { limit }: ThreadSearchOptions): ThreadHit[] {
@@ -124,6 +140,7 @@ export function searchThreadItems(items: readonly ChatItem[], query: string, { l
 
     const pattern = new RegExp(oneSpaced(query).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
     const words = query.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+    const typed = words.length > 0 && (ADDRESS.test(query.trim()) || MARKS.test(query));
     const hits: ThreadHit[] = [];
 
     for (let i = items.length - 1; i >= 0 && hits.length < limit; i--) {
@@ -143,8 +160,7 @@ export function searchThreadItems(items: readonly ChatItem[], query: string, { l
             continue;
         }
 
-        const text = readText(source);
-        const found = pattern.exec(text);
+        const found = matchIn(source, pattern, typed);
 
         if (found === null) {
             continue;
@@ -153,7 +169,7 @@ export function searchThreadItems(items: readonly ChatItem[], query: string, { l
         hits.push({
             itemId: item.id,
             author: item.kind === 'user' ? 'person' : 'agent',
-            ...snippetOf(text, found.index, found[0].length),
+            ...snippetOf(found.input, found.index, found[0].length),
             createdAt: item.createdAt,
             turnId: item.turnId
         });

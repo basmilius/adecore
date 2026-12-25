@@ -95,6 +95,8 @@ test('finds words the Markdown marks stand between', () => {
 test('finds a word that markup splits in two', () => {
     expect(textsFound('that is **un**believable', 'unbelievable')).toBe(true);
     expect(textsFound('two [PR](https://example.com/1)s wait', 'PRs wait')).toBe(true);
+    expect(textsFound('two [PR](https://example.com/a_(b))s wait', 'PRs wait')).toBe(true);
+    expect(textsFound('two [PR](https://example.com/1 "the first")s wait', 'PRs wait')).toBe(true);
     expect(textsFound('two [PR][one]s wait\n\n[one]: https://example.com/1', 'PRs wait')).toBe(true);
     expect(textsFound('caf&eacute; open', 'café open')).toBe(true);
 });
@@ -117,6 +119,21 @@ test('keeps what a person reads as it stands', () => {
     expect(textsFound('```ts\nconst a = b ** 2;\n```', 'b ** 2')).toBe(true);
     expect(textsFound('the <span> element', 'the <span> element')).toBe(true);
     expect(textsFound('![a red chart](chart.png)', 'red chart')).toBe(true);
+});
+
+test('finds a message by the address its link goes to', () => {
+    const [hit] = searchThreadItems([assistant('a', 'merged [#198](https://example.com/pull/198) today')], 'https://example.com/pull', { limit: 1 });
+
+    expect(hit!.snippet.slice(hit!.matchStart, hit!.matchStart + hit!.matchLength)).toBe('https://example.com/pull');
+    expect(textsFound('merged [#198](https://example.com/pull/198) today', 'example.com/pull')).toBe(true);
+    expect(textsFound('read [the docs][ref]\n\n[ref]: https://example.com/needle', 'https://example.com/needle')).toBe(true);
+});
+
+test('finds a path or a name that Markdown takes marks from', () => {
+    expect(textsFound('look at src/__tests__/lexer.ts please', 'src/__tests__/lexer.ts')).toBe(true);
+    expect(textsFound('rename __init__ to init', '__init__')).toBe(true);
+    expect(textsFound('the glob packages/*/src/*.ts fails', 'packages/*/src/*.ts')).toBe(true);
+    expect(textsFound('it is in C:\\Users\\sam\\_cache', 'C:\\Users\\sam\\_cache')).toBe(true);
 });
 
 test('searches the fallback of a UI block rather than its source', () => {

@@ -78,7 +78,7 @@ While a goal is active, messages queue, `delivery: "steer"` included. `chat.goal
 
 ## Searching and resuming
 
-`searchThreadItems(items, query, { limit })` from `@adecore/agents/chat` returns up to `limit` hits, each with a snippet, for the user and assistant messages that match. The newest hits come first. A message is matched as it reads once drawn, without Markdown marks or link targets, and any run of white space counts as one space. A UI block is matched by its text fallback.
+`searchThreadItems(items, query, { limit })` from `@adecore/agents/chat` returns up to `limit` hits, each with a snippet, for the user and assistant messages that match. The newest hits come first. A message is matched as it reads once drawn, without Markdown marks or link targets, and any run of white space counts as one space. An address (`https://example.com`, `example.com/docs`) also finds the messages that link to it, and a query with `*`, `_` or a backslash the messages whose source holds it, such as `src/__tests__/lexer.ts`. A UI block is matched by its text fallback.
 
 `findClaudeSession(projectsDir, sessionId, cwd?)` returns the path of a Claude session's transcript, searching `cwd`'s project folder first. It caches the location, so call it as often as you need.
 
