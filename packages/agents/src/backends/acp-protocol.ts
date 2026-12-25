@@ -802,10 +802,13 @@ export function patchChanges(diff: z.infer<typeof PatchSchema>): ChatFileChange[
 
 /*
  * How the agent itself marks a call as a tool of an MCP server, never as a title reads: by the server and the tool
- * (`server`, with `tool` null where the agent names none), or by the `<server>__<tool>` name of Grok's `use_tool`
- * (`qualified`), which only the launch's own server names can split.
+ * (`server`, with `tool` null where the agent names none, and `input` where the call wraps the tool's own), or by the
+ * `<server>__<tool>` name of Grok's `use_tool` (`qualified`), which only the launch's own server names can split.
  */
-type McpMark = { server: string; tool: string | null } | { qualified: string };
+type McpMark = { server: string; tool: string | null; input?: Record<string, unknown> } | { qualified: string };
+
+// The tool agy 1.5.26 and newer runs an MCP tool through, with `ServerName`, `ToolName` and `Arguments` as its input.
+const AGY_MCP_CALL = 'call_mcp_tool';
 
 interface ToolState {
     title: string;
@@ -934,7 +937,9 @@ function mcpRow(mark: McpMark, raw: Readonly<Record<string, unknown>>): { name: 
     // own `toolSummary` to them.
     const { toolSummary: _summary, ...given } = raw;
 
-    return mark.tool === null ? null : { name: `mcp__${mark.server}__${mark.tool}`, input: isRecord(raw.arguments) ? raw.arguments : given };
+    const input = mark.input ?? (isRecord(raw.arguments) ? raw.arguments : given);
+
+    return mark.tool === null ? null : { name: `mcp__${mark.server}__${mark.tool}`, input };
 }
 
 /* The row a tool call becomes: a name the thread has words for where the kind says which, and an input it reads a subject from. */
@@ -1047,6 +1052,13 @@ function commandStreams(raw: Record<string, unknown>): string | null {
     return stdout.endsWith('\n') ? `${stdout}${stderr}` : `${stdout}\n${stderr}`;
 }
 
+/* Whether a command ended on another exit code than 0, which agy reports on a call it calls completed. */
+function exitedOnError(tool: Pick<ToolState, 'kind' | 'rawOutput'>): boolean {
+    const exitCode = tool.kind === 'execute' && isRecord(tool.rawOutput) ? tool.rawOutput.exit_code : null;
+
+    return typeof exitCode === 'number' && exitCode !== 0;
+}
+
 /* What an agent asks permission for, in the plain form the backend judges it by. */
 export interface AcpPermissionRequest {
     // The ACP tool kind (`execute`, `edit`, `fetch`, ...), or null when the agent names none.
@@ -1122,8 +1134,9 @@ export function acpStopWords(agentName: string): AcpStopWords {
     };
 }
 
-// Grok's code for a request its API turned down with a 429, after its own retry (`RATE_LIMITED_ERROR_CODE` in xai-org/grok-build).
-const GROK_RATE_LIMITED = -32003;
+// The code ACP's draft on quotas gives a request that ran into one, with the time it resets in `data.resetsAt`. Grok sends
+// it without that time after a 429 and its own retry (`RATE_LIMITED_ERROR_CODE` in xai-org/grok-build).
+const QUOTA_EXCEEDED = -32003;
 
 // What that 429 says when an account on the free tier spent its usage; any other 429 is a rate limit.
 const GROK_FREE_USAGE = 'subscription:free-usage-exhausted';
@@ -1132,14 +1145,19 @@ const GROK_FREE_USAGE = 'subscription:free-usage-exhausted';
 const OVERLOADED_TYPES = /\b(overloaded_error|service_unavailable_error)\b/;
 
 /*
- * The limit a failed `session/prompt` names in its JSON-RPC error; null for any other failure. ACP 1 has no code
- * for a limit, so this reads Grok 1.0.62's: -32003 after a 429, which only Grok means that way, and -32603 with the
- * HTTP status or the stream error of an overloaded model once its own retries ran out. Neither says when a limit lifts.
+ * The limit a failed turn names in its JSON-RPC error; null for any other failure. From any agent, -32003 with the time
+ * the quota resets is one. Without that time an agent may mean anything by the code, so only Grok 1.0.62's counts, and
+ * its -32603 with the HTTP status or the stream error of an overloaded model once its own retries ran out.
  */
 export function acpErrorLimit(code: number | null, data: unknown, kind: AgentKind | null): ChatTurnLimit | null {
     const text = typeof data === 'string' ? data : isRecord(data) && typeof data.message === 'string' ? data.message : '';
+    const resetsAt = isRecord(data) && typeof data.resetsAt === 'string' ? Date.parse(data.resetsAt) : Number.NaN;
 
-    if (code === GROK_RATE_LIMITED && kind === 'grok') {
+    if (code === QUOTA_EXCEEDED && !Number.isNaN(resetsAt)) {
+        return { kind: 'usage', resetsAt };
+    }
+
+    if (code === QUOTA_EXCEEDED && kind === 'grok') {
         return text.includes(GROK_FREE_USAGE) ? { kind: 'usage' } : { kind: 'overload' };
     }
 
@@ -1318,7 +1336,7 @@ export class AcpProtocol {
         return this.asyncCall;
     }
 
-    /* Reads a call named `<prefix><server>_<tool>` as a tool of that server, for one of `servers` only. */
+    /* Reads a call named `<prefix><server>_<tool>` as a tool of that server, for one of `servers` only, and a `call_mcp_tool` as the tool its input names. */
     nameMcpTools(prefix: string, servers: readonly string[]): void {
         this.mcpNames = { prefix, servers: [...servers].sort((left, right) => right.length - left.length) };
     }
@@ -1340,6 +1358,19 @@ export class AcpProtocol {
         const server = names.servers.find((candidate) => rest.startsWith(`${candidate}_`) && rest.length > candidate.length + 1);
 
         return server === undefined ? undefined : { server, tool: rest.slice(server.length + 1) };
+    }
+
+    /* The mark of agy's `call_mcp_tool`; undefined for any other call, and for one whose input names no server or no tool. */
+    private wrappedMcpMark(tool: Pick<ToolState, 'name' | 'rawInput'>): McpMark | undefined {
+        if (this.mcpNames === null || tool.name !== AGY_MCP_CALL || !isRecord(tool.rawInput)) {
+            return undefined;
+        }
+
+        const { ServerName, ToolName, Arguments } = tool.rawInput;
+        const server = filledStr(ServerName);
+        const name = filledStr(ToolName);
+
+        return server === null || name === null ? undefined : { server, tool: name, input: isRecord(Arguments) ? Arguments : {} };
     }
 
     /* The next turn is the agent's `/compact`, which ends as one marker in place of its text. */
@@ -1946,15 +1977,21 @@ export class AcpProtocol {
             refused: false
         };
 
-        const said = mcpMarkOf(call);
-        const mark = said === undefined ? this.namedMcpMark(call.name) : said;
         tool.title = call.title ?? tool.title;
         tool.name = call.name ?? tool.name;
         tool.kind = call.kind ?? tool.kind;
         tool.status = call.status ?? tool.status;
         tool.rawInput = call.rawInput ?? tool.rawInput;
         tool.rawOutput = call.rawOutput ?? tool.rawOutput;
+        const said = mcpMarkOf(call);
+        const wrapped = said === undefined ? this.wrappedMcpMark(tool) : undefined;
+        const mark = said === undefined ? (wrapped ?? this.namedMcpMark(call.name)) : said;
         tool.mcp = mark === undefined ? tool.mcp : mark;
+
+        // agy gives the call the kind of a command, under which no mark counts.
+        if (wrapped !== undefined) {
+            tool.kind = 'other';
+        }
 
         if (isRecord(tool.rawInput) && tool.rawInput.mode === 'async') {
             this.asyncCall = call.toolCallId;
@@ -1997,7 +2034,7 @@ export class AcpProtocol {
                 type: 'tool.done',
                 ref: call.toolCallId,
                 output: toolOutput(tool),
-                state: tool.status === 'completed' ? 'done' : 'error',
+                state: tool.status === 'completed' && !exitedOnError(tool) ? 'done' : 'error',
                 ...(row.changes ? { changes: row.changes } : {})
             });
         }

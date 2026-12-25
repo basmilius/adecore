@@ -493,6 +493,24 @@ describe('Antigravity', () => {
         await backend.dispose();
     });
 
+    test('has agy load the tools of a server with directTools directly, in a new session and in a loaded one', async () => {
+        const own = { name: 'host', url: 'http://127.0.0.1:4000/mcp', allowTools: true, directTools: true };
+        const other = { name: 'files', url: 'http://127.0.0.1:4001/mcp' };
+
+        const metaOf = async (method: string, overrides: Partial<BackendLaunch>): Promise<unknown> => {
+            const { backend, requests } = run(createAntigravityProvider(), { modes: AGY_MODES }, overrides);
+            await backend.start();
+            await backend.dispose();
+
+            return requests.find((request) => request.method === method)?.params._meta;
+        };
+
+        const eager = { antigravity: { eagerMcpServers: ['host'] } };
+        expect(await metaOf('session/new', { mcpServers: [own, other] })).toEqual(eager);
+        expect(await metaOf('session/load', { mcpServers: [own, other], resume: 'earlier' })).toEqual(eager);
+        expect(await metaOf('session/new', { mcpServers: [other] })).toBeUndefined();
+    });
+
     test("a turn's recorded usage lands on the usage page under Antigravity and the session's model, with no price for it", async () => {
         const home = await newHome();
         setSystemTime(Date.UTC(2026, 10, 23, 12));

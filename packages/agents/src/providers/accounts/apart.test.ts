@@ -81,6 +81,7 @@ describe('Antigravity accounts kept apart', () => {
         installs = [];
         services = [];
         await mkdir(join(dir, 'person', '.gemini', 'config', 'skills'), { recursive: true });
+        await mkdir(join(dir, 'person', '.gemini', 'config', 'rules'), { recursive: true });
         await writeFile(join(dir, 'person', '.gemini', 'GEMINI.md'), '# mine');
     });
 
@@ -139,6 +140,7 @@ describe('Antigravity accounts kept apart', () => {
 
         expect(installs).toEqual([`antigravity ${defaultHome}`]);
         expect(await readlink(join(defaultHome, 'config', 'skills'))).toBe(join(dir, 'person', '.gemini', 'config', 'skills'));
+        expect(await readlink(join(defaultHome, 'config', 'rules'))).toBe(join(dir, 'person', '.gemini', 'config', 'rules'));
 
         if (process.platform === 'win32') {
             expect(await readFile(join(defaultHome, 'GEMINI.md'), 'utf8')).toBe('# mine');

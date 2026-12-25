@@ -850,4 +850,19 @@ describe('an update of a tool call', () => {
         expect(output('stderr', { stdout: '', stderr: 'failed' })).toMatchObject({ output: 'failed' });
         expect(output('aggregated', { stdout: 'a', stderr: 'b', aggregated_output: 'b\na' })).toMatchObject({ output: 'b\na' });
     });
+
+    test('a completed command that left another exit code than 0 is a failed one', () => {
+        const state = (kind: string, rawOutput: Record<string, unknown>): unknown => {
+            const protocol = new AcpProtocol(1, MODES, acpStopWords('Example'));
+            const update = { sessionUpdate: 'tool_call', toolCallId: 'c', title: 'bun test', kind, status: 'completed', rawOutput };
+            const done = protocol.update('s', { sessionId: 's', update }).find((event) => event.type === 'tool.done');
+
+            return done?.type === 'tool.done' ? done.state : null;
+        };
+
+        expect(state('execute', { output: 'Command exited with code 1.', exit_code: 1 })).toBe('error');
+        expect(state('execute', { output: 'Command exited with code 0.', exit_code: 0 })).toBe('done');
+        expect(state('execute', { output: 'Still running.', exit_code: null })).toBe('done');
+        expect(state('other', { exit_code: 1 })).toBe('done');
+    });
 });

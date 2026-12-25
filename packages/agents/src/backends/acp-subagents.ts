@@ -1,6 +1,8 @@
+import { isRecord } from '@adecore/utils/record';
 import { z } from 'zod';
 import type { AcpPermission, AcpProtocol } from './acp-protocol.ts';
 import type { ApprovalDecision, BackendEvent } from './backend.ts';
+import { rpcErrorText } from './json-rpc-transport.ts';
 
 const FrameSchema = z.looseObject({ sessionId: z.string(), update: z.looseObject({ sessionUpdate: z.string() }) });
 
@@ -113,8 +115,11 @@ export class AcpSubagents {
         child.running = false;
         // Ends the child's last message, which is still open while nothing came after it.
         const events = this.placed(child, child.protocol.finish({ stopReason: 'end_turn' }, undefined));
-        const failed = state.stopReason === 'cancelled' || state.stopReason === 'refusal';
-        events.push({ type: 'tool.done', ref: child.ref, output: child.said, state: failed ? 'error' : 'done' });
+        const broke = state.stopReason === 'error';
+        const failed = broke || state.stopReason === 'cancelled' || state.stopReason === 'refusal';
+        const reason = broke && isRecord(state.error) ? rpcErrorText(state.error) : null;
+        const output = [child.said, reason].filter((part) => part !== null).join('\n\n') || null;
+        events.push({ type: 'tool.done', ref: child.ref, output, state: failed ? 'error' : 'done' });
         child.said = null;
 
         return events;
