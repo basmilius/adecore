@@ -44,15 +44,27 @@ describe('a link to a file in markdown', () => {
         expect(render(markdown({ text: `[it](${href})`, fileLinks: false }))).toContain('<a href=""');
     });
 
-    test.each(['javascript:alert(1)', 'javascript:42', 'data:text/html,x', 'vbscript:x', 'file://server/share/a.md', 'steam://run/1', 'tel:12345'])(
-        '%s stays refused',
-        (href) => {
-            const html = render(reply(`[it](${href})`));
+    test.each([
+        'javascript:alert(1)',
+        'javascript:42',
+        'data:text/html,x',
+        'vbscript:x',
+        'file://server/share/a.md',
+        'file:////server/share/a.md',
+        'file://localhost//server/share/a.md',
+        'file:///%5C%5Cserver/share/a.md',
+        'file:///%2Fserver/share/a.md',
+        'steam://run/1',
+        'tel:12345',
+        'example.com:8080',
+        '127.0.0.1:3000',
+        'com.example.app:42'
+    ])('%s stays refused', (href) => {
+        const html = render(reply(`[it](${href})`));
 
-            expect(html).toContain('<a href=""');
-            expect(html).not.toContain('data-file-path');
-        }
-    );
+        expect(html).toContain('<a href=""');
+        expect(html).not.toContain('data-file-path');
+    });
 
     test('an image keeps refusing the forms a link takes', () => {
         const html = render(reply('![a](file:///etc/a.png) ![b](C:/a.png)'));
