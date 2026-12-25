@@ -460,7 +460,8 @@ function rowsForItems(items: ChatThreadItem[], options: TimelineOptions, childre
                         ...(item.from === undefined ? {} : { from: item.from }),
                         ...(item.said === undefined ? {} : { said: item.said }),
                         ...(item.stops === undefined ? {} : { stops: item.stops }),
-                        ...(item.signIn === undefined ? {} : { signIn: item.signIn })
+                        ...(item.signIn === undefined ? {} : { signIn: item.signIn }),
+                        ...((item.mcpServers ?? []).length === 0 ? {} : { stays: true })
                     });
                 }
 
@@ -740,6 +741,7 @@ function deriveSettledTurn(
         kept.includes(row) ||
         trailing.has(row) ||
         row === failure ||
+        (row.kind === 'note' && row.stays === true) ||
         isImageRow(row) ||
         row.kind === 'compaction' ||
         row.kind === 'subagent' ||

@@ -67,7 +67,7 @@ The parts of an item have their own types:
 - A note about a message that waits may name in `stops` the background task it waits for. Offer to stop it (`chat.stopTask`) while `background` still lists that task.
 - A note may carry the `message` another chat sent this one, a `ChatNoteMessage` (`ChatNoteMessageSchema`) with who sent it, their title and the text.
 - A note about a turn that failed because the CLI's login no longer works has `signIn`, with the `account` id the turn ran under. Its text names the account and says to log in again. Offer that login where the client can start one.
-- A note about MCP servers whose tools the chat runs without names them in `mcpServers`.
+- A note about MCP servers whose tools the chat runs without names them in `mcpServers`. Keep it in sight after its turn. The list is empty once every server connected, and then the note may fold away.
 
 `toolFileEdit(name, input)` reads the file an `Edit`, `Write` or `MultiEdit` call changes from its `input`, as a `ToolFileEdit`: the `path`, whether the call is a `write` of the whole file, and its `pieces` (`ToolFileEditPiece`, `{ before, after }`, one per edit). It returns `null` for any other tool, for a call without a `file_path` and for a `MultiEdit` without an `edits` list. It does not read the diffs a provider reports in `changes`. The thread's diffs, the summary of an approval and a host that tracks who wrote which line all read their edits through it, and `@adecore/agents/chat` re-exports it.
 

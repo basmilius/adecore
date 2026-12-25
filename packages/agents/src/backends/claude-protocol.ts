@@ -337,6 +337,8 @@ export class ClaudeProtocol {
     private readonly subagentModels = new Map<string, string>();
     // Only main-chain errors classify the turn; each plan window can refuse it independently.
     private apiError: string | null = null;
+    // What the CLI said about a refused login, which its result does not always repeat.
+    private loginError: string | null = null;
     private readonly refusedWindows = new Map<string, number | null>();
     // Sparse refusals can omit a reset; cached metadata alone must never classify a later 429.
     private readonly refusedResets = new Map<string, number>();
@@ -426,6 +428,7 @@ export class ClaudeProtocol {
         this.steerIds.clear();
         this.promptId = promptId;
         this.apiError = null;
+        this.loginError = null;
         this.refusedWindows.clear();
         this.expireRefusedResets();
         this.lastUuid = null;
@@ -721,23 +724,30 @@ export class ClaudeProtocol {
         }
     }
 
-    /* The CLI lists its servers at the start of every turn, so one that still connects shows up in a later list if it fails. */
+    /* The CLI lists its servers at the start of every turn, so a later list may hold one that failed or connected since. */
     private noteMcpServers(servers: unknown, events: BackendEvent[]): void {
-        const known = this.unavailableServers.size;
+        let changed = false;
 
         for (const server of Array.isArray(servers) ? servers.filter(isRecord) : []) {
             const name = str(server.name);
             const needsLogin = server.status === 'needs-auth';
+
+            if (name !== null && server.status === 'connected') {
+                changed = this.unavailableServers.delete(name) || changed;
+
+                continue;
+            }
 
             // Claude Code lists every connector of claude.ai, also those the person never logged in to.
             if (name === null || (!needsLogin && server.status !== 'failed') || (needsLogin && isClaudeAiConnector(name, server.source))) {
                 continue;
             }
 
+            changed ||= this.unavailableServers.get(name) !== needsLogin;
             this.unavailableServers.set(name, needsLogin);
         }
 
-        if (this.unavailableServers.size > known) {
+        if (changed) {
             events.push({ type: 'mcp.unavailable', servers: [...this.unavailableServers].map(([name, needsLogin]) => ({ name, needsLogin })) });
         }
     }
@@ -1115,7 +1125,7 @@ export class ClaudeProtocol {
         }
 
         const error = str(frame.error);
-        // The result of the turn repeats this text and says what to do about it, so it is neither a reply nor a note here.
+        // The end of the turn says this text with what to do about it, so it is neither a reply nor a note here.
         const loginRefused = !parentRef && error === 'authentication_failed';
         const model = str(message.model);
 
@@ -1130,8 +1140,19 @@ export class ClaudeProtocol {
             events.push({ type: 'task.model', ref: parentRef, model });
         }
 
+        // The text would have opened a turn the CLI began itself, and without a turn the failure reaches no task.
+        if (loginRefused) {
+            events.push({ type: 'turn.started' });
+        }
+
         for (const block of content) {
-            if (!isRecord(block) || (loginRefused && block.type === 'text')) {
+            if (!isRecord(block)) {
+                continue;
+            }
+
+            if (loginRefused && block.type === 'text') {
+                this.loginError = str(block.text) ?? this.loginError;
+
                 continue;
             }
 
@@ -1549,13 +1570,14 @@ export class ClaudeProtocol {
         this.lastUuid = null;
         const limit = failed ? this.limit([str(frame.result), ...errors].join('\n')) : null;
         const replaceProcess = failed && this.apiError === 'authentication_failed';
-        const error = errors[0] ?? str(frame.result) ?? `The turn ended with ${str(frame.subtype) ?? 'an error'}`;
+        const error = (replaceProcess ? this.loginError : null) ?? errors[0] ?? str(frame.result) ?? `The turn ended with ${str(frame.subtype) ?? 'an error'}`;
 
         if (limit?.kind !== 'usage') {
             this.refusedResets.clear();
         }
 
         this.apiError = null;
+        this.loginError = null;
         this.refusedWindows.clear();
 
         // A Stop drops the wakeup in the CLI too; a turn that failed on a live process leaves it waiting.

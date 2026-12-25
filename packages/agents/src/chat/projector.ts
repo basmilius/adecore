@@ -1353,13 +1353,18 @@ export class ThreadProjector {
         const id = this.itemId(generation, 'mcp');
         const said = new Set(this.thread.list().flatMap((item) => (item.kind === 'note' && item.id !== id ? (item.mcpServers ?? []) : [])));
         const unsaid = servers.filter((server) => !said.has(server.name));
+        const written = this.thread.get(id);
 
         if (unsaid.length === 0) {
+            // They all connected after all, so the warning no longer holds and folds away with its turn.
+            if (written?.kind === 'note') {
+                events.push(this.thread.upsert({ ...written, mcpServers: [] }));
+            }
+
             return;
         }
 
         const extra = { id, mcpServers: unsaid.map((server) => server.name) };
-        const written = this.thread.get(id);
 
         events.push(
             written?.kind === 'note'

@@ -221,6 +221,23 @@ describe('a background command of the child', () => {
         });
     }
 
+    test('whose report the API refuses for the login fails the task at once', async () => {
+        const task = await openBuild('background bash: refused');
+        expect(tasks.get(task.id)?.status).toBe('open');
+
+        claude.started.at(-1)!.runLater();
+        await until(() => turnsOf('child').length === 2 && tasks.get(task.id)?.status !== 'open');
+        expect(tasks.get(task.id)).toMatchObject({ status: 'failed', result: { source: 'turn' } });
+        expect(tasks.get(task.id)?.result?.text).toContain('OAuth token has expired');
+        expect(turnsOf('child')).toMatchObject([{ state: 'done' }, { state: 'error', origin: 'agent' }]);
+        expect(
+            host.chats
+                .get('child')!
+                .thread.list()
+                .filter((item) => item.kind === 'note' && item.level === 'error')
+        ).toHaveLength(1);
+    });
+
     test('started by a follow-up task settles that task on the report after a message the child answered while it ran', async () => {
         const first = await openBuild('fix the lexer');
         await until(() => tasks.get(first.id)?.wake === 'sent');

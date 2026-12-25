@@ -247,6 +247,20 @@ describe('ThreadProjector', () => {
         expect(texts()).toEqual([both, 'This chat runs without the tools of an MCP server. Failed to start: "slow".']);
     });
 
+    test('the note about MCP servers drops one that connected, and names none once they all did', () => {
+        const { thread, project } = setup();
+        const search = { name: 'search', needsLogin: false };
+        const slow = { name: 'slow', needsLogin: false };
+        const text = 'This chat runs without the tools of an MCP server. Failed to start: "slow".';
+        const notes = () => thread.list().filter((item) => item.kind === 'note');
+
+        project({ type: 'mcp.unavailable', servers: [search, slow] }, { type: 'mcp.unavailable', servers: [slow] });
+        expect(notes()).toMatchObject([{ text, mcpServers: ['slow'] }]);
+
+        project({ type: 'mcp.unavailable', servers: [] });
+        expect(notes()).toMatchObject([{ text, mcpServers: [] }]);
+    });
+
     test('a request left open as the turn ends waits on until it is answered, a stop or the process takes it', () => {
         const approval = (requestId: string): BackendEvent => ({
             type: 'approval.requested',

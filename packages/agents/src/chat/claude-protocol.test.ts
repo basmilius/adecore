@@ -912,6 +912,28 @@ describe('ClaudeProtocol', () => {
         ]);
     });
 
+    test('a server that connected after it failed leaves the list', () => {
+        const protocol = new ClaudeProtocol();
+
+        const start = (search: string, slow: string) =>
+            protocol
+                .handle({
+                    type: 'system',
+                    subtype: 'init',
+                    session_id: 's',
+                    mcp_servers: [
+                        { name: 'search', status: search },
+                        { name: 'slow', status: slow }
+                    ]
+                })
+                .filter((event) => event.type === 'mcp.unavailable');
+
+        start('failed', 'pending');
+        expect(start('connected', 'failed')).toEqual([{ type: 'mcp.unavailable', servers: [{ name: 'slow', needsLogin: false }] }]);
+        expect(start('connected', 'connected')).toEqual([{ type: 'mcp.unavailable', servers: [] }]);
+        expect(start('connected', 'connected')).toEqual([]);
+    });
+
     test('a claude.ai connector nobody logged in to is left out, one that failed is not', () => {
         const events = new ClaudeProtocol().handle({
             type: 'system',
@@ -1270,6 +1292,15 @@ describe('ClaudeProtocol', () => {
             expect(done).not.toHaveProperty('signIn');
         });
     }
+
+    test('what the CLI said of a refused key counts, also when the errors of the result hold something else', () => {
+        const protocol = new ClaudeProtocol();
+        const text = 'Invalid API key · Fix external API key';
+        protocol.handle({ type: 'assistant', message: { id: 'm1', content: [{ type: 'text', text }] }, error: 'authentication_failed' });
+        const done = protocol.handle({ type: 'result', is_error: true, errors: ['[ede_diagnostic] result_type=user'] })[0];
+        expect(done).toMatchObject({ state: 'error', error: text, replaceProcess: true });
+        expect(done).not.toHaveProperty('signIn');
+    });
 
     test('child authentication errors and successful recovery do not replace the parent process', () => {
         const protocol = new ClaudeProtocol();

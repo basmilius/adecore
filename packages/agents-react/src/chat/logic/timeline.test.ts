@@ -724,6 +724,23 @@ describe('labels', () => {
         expect(ids([asked, error('n1'), tool('r1', 'Read', {}, 'done', 'tf'), error('n2'), failed])).toEqual(['uf', 'fold-tf', 'n2']);
     });
 
+    test('a warning about MCP servers stays in sight above the answer, until every server connected', () => {
+        const ids = (mcpServers: string[]): string[] =>
+            deriveTimelineRows(
+                [
+                    { id: 'tw', kind: 'turn', createdAt: 1000, turnId: 'tw', state: 'done', endedAt: 9000, costUsd: 0 },
+                    { id: 'uw', kind: 'user', createdAt: 1000, turnId: 'tw', text: 'go' },
+                    { id: 'nw', kind: 'note', createdAt: 1500, turnId: 'tw', level: 'warning', text: 'Without "tracker".', mcpServers },
+                    tool('r1', 'Read', {}, 'done', 'tw'),
+                    { id: 'aw', kind: 'assistant', createdAt: 8000, turnId: 'tw', text: 'Done.', streaming: false }
+                ],
+                options
+            ).map((row) => row.id);
+
+        expect(ids(['tracker'])).toEqual(['uw', 'fold-tw', 'nw', 'aw']);
+        expect(ids([])).toEqual(['uw', 'fold-tw', 'aw']);
+    });
+
     test('a turn the machine could not resume keeps what it last said in sight, under how long it ran', () => {
         const rows = deriveTimelineRows(
             [
