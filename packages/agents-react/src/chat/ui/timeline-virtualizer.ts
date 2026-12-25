@@ -4,7 +4,7 @@
  * `Timeline` itself compiles cleanly under the React Compiler, and stabilizes `getItemKey` while
  * row identities are unchanged so `measurementsCache` is not invalidated on content-only updates.
  */
-import { defaultRangeExtractor, useVirtualizer, type Virtualizer } from '@tanstack/react-virtual';
+import { defaultRangeExtractor, useVirtualizer, type VirtualItem, type Virtualizer } from '@tanstack/react-virtual';
 import { useState, type RefObject } from 'react';
 import type { TimelineRow } from '../../host/timeline-row';
 
@@ -55,6 +55,16 @@ function createRowKeyGetter(): (rows: readonly TimelineRow[]) => (index: number)
     };
 }
 
+/*
+ * A row that grows out of view above the reader, such as one whose picture loads, moves what they read unless the
+ * scroll follows. The library leaves that out while scrolling up, which is when those rows mount.
+ */
+function shiftsReader(row: VirtualItem, _delta: number, virtualizer: Virtualizer<HTMLDivElement, Element>): boolean {
+    const top = virtualizer.scrollOffset ?? 0;
+
+    return virtualizer.itemSizeCache.has(row.key) ? row.end <= top : row.start < top;
+}
+
 export function useTimelineVirtualizer({
     rows,
     count,
@@ -92,6 +102,8 @@ export function useTimelineVirtualizer({
         measureElement: (element, entry) => Math.round(entry?.borderBoxSize?.[0]?.blockSize ?? (element as HTMLElement).offsetHeight),
         scrollPaddingEnd: coveredHeight
     });
+
+    virtualizer.shouldAdjustScrollPositionOnItemSizeChange = shiftsReader;
 
     return {
         virtualizer,
