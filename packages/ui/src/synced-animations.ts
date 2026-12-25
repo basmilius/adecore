@@ -1,5 +1,5 @@
-/* The spinner's are the library's; an app adds its own with `syncAnimations`. */
-const names = new Set<string>(['spinner-turn', 'spinner-precess']);
+/* The spinner's and the `animate-spin` of the theme are the library's; an app adds its own with `syncAnimations`. */
+const names = new Set<string>(['spinner-turn', 'spinner-precess', 'spin']);
 
 let started = false;
 
