@@ -528,6 +528,38 @@ describe('input during an active turn', () => {
         await run.session.dispose();
     });
 
+    test('a message that starts with a path steers with what it refers to, and a slash command waits', async () => {
+        const run = rig({ references: () => ({ chats: [], references: ['node-1'], note: 'Refers to node-1' }) });
+        const steered: TurnInput[] = [];
+
+        run.backend.steerTurn = async (input) => {
+            steered.push(input);
+
+            return true;
+        };
+
+        run.session.send('original');
+        await flush();
+        expect(await run.session.sendInput('/src/app.ts explain this', { delivery: 'steer', references: ['node-1'] })).toMatchObject({ queued: false });
+        expect(steered).toMatchObject([{ text: '/src/app.ts explain this', preamble: 'Refers to node-1' }]);
+        expect(await run.session.sendInput('/review src/app.ts', { delivery: 'steer' })).toMatchObject({ queued: true });
+        expect(steered).toHaveLength(1);
+        await run.session.dispose();
+    });
+
+    test('a command with a slash in its name stays a command, once the CLI listed it or by the skill it names', async () => {
+        const run = rig({ references: () => ({ chats: [], references: ['node-1'], note: 'Refers to node-1' }) });
+        run.backend.steerTurn = () => Promise.resolve(true);
+        run.session.send('/apps/web:deploy now', { references: ['node-1'] });
+        await flush();
+        run.event({ type: 'session', agentSessionId: 'session', model: null, slashCommands: ['tools/lint'] });
+
+        expect(await run.session.sendInput('/tools/lint now', { delivery: 'steer' })).toMatchObject({ queued: true });
+        expect(await run.session.sendInput('/tools/lint.ts:12 fails', { delivery: 'steer' })).toMatchObject({ queued: false });
+        expect(run.sent.map((input) => [input.text, input.preamble])).toEqual([['/apps/web:deploy now', null]]);
+        await run.session.dispose();
+    });
+
     test('default input waits for completion even with a steering backend', async () => {
         const run = rig();
         let steers = 0;

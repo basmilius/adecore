@@ -292,7 +292,8 @@ export interface ChatBackend {
     // Starts the process if it has not started; resolves once the CLI can take a turn. Rejects with an `AgentTimeoutError` where the CLI stayed silent.
     start(): Promise<void>;
     sendTurn(input: TurnInput): void;
-    // Resolves after native acceptance; false means the turn ended before the input could join it.
+    // Resolves after native acceptance; false means the input did not join the turn (it ended, or the CLI loads a skill
+    // only at the start of one) and waits for its own.
     steerTurn?(input: TurnInput): Promise<boolean>;
     compact(): void;
     interrupt(stop?: BackendInterrupt): void;
@@ -303,6 +304,8 @@ export interface ChatBackend {
     goal?(action: ChatGoalAction): Promise<void>;
     // Ends one command or monitor the CLI runs beside its turns, for a protocol that can name one.
     stopTask?(taskId: string): void;
+    // Ends the turns the CLI's own subagents run, of these threads or of all of them, and names the threads that ran one.
+    stopSubagents?(threadIds?: readonly string[]): readonly string[];
     // The end of what such a command wrote, for a CLI that keeps it; rejects with a `ChatError`.
     backgroundOutput?(taskId: string): Promise<BackgroundOutput>;
     /*

@@ -20,11 +20,11 @@ interface UserMessageInput {
 }
 
 function isTokenStart(char: string | undefined): boolean {
-    return char === undefined || /[\s([{"']/.test(char);
+    return char === undefined || /[\s([{"'*]/.test(char);
 }
 
 function isTokenEnd(char: string | undefined): boolean {
-    return char === undefined || /[\s.,;:!?)\]}"']/.test(char);
+    return char === undefined || /[\s.,;:!?)\]}"'*]/.test(char);
 }
 
 /*
@@ -184,8 +184,8 @@ function findBacktickRun(text: string, from: number, length: number): number {
 
 /*
  * Every `$name` in the text that names one of the skills and stands as a token of its own: after the
- * start, whitespace or an opening bracket or quote, before the end, whitespace or punctuation that
- * cannot continue a name, and outside code. The longest name wins where two share a start.
+ * start, whitespace, an opening bracket or quote or the `*` of bold text, before the end, whitespace or
+ * punctuation that cannot continue a name, and outside code. The longest name wins where two share a start.
  */
 function skillTokens(text: string, skills: string[]): Array<{ index: number; name: string }> {
     const code = codeRanges(text);

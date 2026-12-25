@@ -220,8 +220,19 @@ export interface ChatSendExtras {
  * real prompt, so the brief rides in the message after the command as its arguments; the thread shows
  * the message as it was sent.
  */
-function foldedBrief(text: string, brief: string | undefined): string {
-    return brief === undefined || !text.startsWith('/') ? text : `${text}\n\n---\n${brief}`;
+function foldedBrief(text: string, brief: string | undefined, commands: readonly string[]): string {
+    return brief === undefined || !isSlashCommand(text, commands) ? text : `${text}\n\n---\n${brief}`;
+}
+
+/*
+ * Whether a message opens with a slash command, one of the `commands` the CLI listed or any other. A first word with a
+ * second slash in it (`/src/app.ts`) is a path, unless it is listed or names a skill of a subfolder (`/apps/web:deploy`),
+ * which the CLI lists only once it runs.
+ */
+function isSlashCommand(text: string, commands: readonly string[]): boolean {
+    const word = /^\/(\S*)/.exec(text)?.[1];
+
+    return word !== undefined && (!word.includes('/') || commands.includes(word) || /:[a-z][^/]*$/i.test(word));
 }
 
 /* How a turn the host went down in is taken up: what the CLI is told, the note a person reads, and what goes in front. */
@@ -836,7 +847,7 @@ export class ChatSession {
     /* The chats and views a message pointed at as the host names them; without a host's `references` they are dropped. */
     private attached(text: string, extras: ChatSendExtras): ChatAttached & { note: string | null } {
         // A slash command must stay the first thing the CLI reads, as `contextNote` keeps it.
-        if (text.startsWith('/') || !this.options.references) {
+        if (isSlashCommand(text, this.info.slashCommands) || !this.options.references) {
             return { chats: [], references: [], note: null };
         }
 
@@ -855,7 +866,7 @@ export class ChatSession {
         if (
             extras.delivery !== 'steer' ||
             this.info.queuePaused ||
-            text.startsWith('/') ||
+            isSlashCommand(text, this.info.slashCommands) ||
             // A goal runs as turns of its own; a message waits for the one running instead of joining it.
             this.goalWorks() ||
             !this.busy ||
@@ -1122,7 +1133,7 @@ export class ChatSession {
             this.emit([this.thread.patchInfo({ goal: undefined })]);
         }
 
-        const prompt = foldedBrief(text, extras.brief);
+        const prompt = foldedBrief(text, extras.brief, this.info.slashCommands);
         const { preamble, note } = this.contextNote(prompt, extras.brief);
         const attached = this.attached(prompt, extras);
         const turnId = this.openTurn(
@@ -1694,7 +1705,7 @@ export class ChatSession {
         }
 
         this.turnOpened();
-        const text = foldedBrief(wake.text, wake.brief);
+        const text = foldedBrief(wake.text, wake.brief, this.info.slashCommands);
         const { preamble, note } = this.contextNote(text, wake.brief);
         const turnId = newId('turn');
         const now = Date.now();
@@ -2415,8 +2426,8 @@ export class ChatSession {
     }
 
     /*
-     * Marks a subagent of the CLI's own as stopped: `failed` with a note that says what it means, since
-     * no CLI stops one subagent on its own. Refused while a turn runs, which may still be waiting on it.
+     * Marks a subagent of the CLI's own as stopped, `failed` with a note, and ends its turn where the CLI can.
+     * Refused while a turn runs, which may still be waiting on it.
      */
     markSubagentStopped(toolUseId: string): void {
         if (this.thread.info.activeTurnId !== null) {
@@ -2429,19 +2440,25 @@ export class ChatSession {
             return;
         }
 
-        this.markStopped([row]);
+        const threadId = row.native?.threadId;
+        this.markStopped([row], threadId === undefined ? [] : (this.backend?.stopSubagents?.([threadId]) ?? []));
     }
 
     /* Marks every running subagent of the CLI's own as stopped, for a person stopping the turn together with them. */
     markSubagentsStopped(): void {
+        // Asked for all of them, since an agent of an agent may have no row here.
+        const ended = this.backend?.stopSubagents?.() ?? [];
+
         this.markStopped(
             this.thread
                 .list()
-                .filter((item): item is ChatSubagentItem => item.kind === 'subagent' && item.status === 'running' && item.origin !== HOST_TASK_ORIGIN)
+                .filter((item): item is ChatSubagentItem => item.kind === 'subagent' && item.status === 'running' && item.origin !== HOST_TASK_ORIGIN),
+            ended
         );
     }
 
-    private markStopped(rows: readonly ChatSubagentItem[]): void {
+    /* `ended` are the threads whose turn the CLI was told to end; a row of any other thread is only marked. */
+    private markStopped(rows: readonly ChatSubagentItem[], ended: readonly string[]): void {
         if (rows.length === 0) {
             return;
         }
@@ -2452,18 +2469,27 @@ export class ChatSession {
             this.orphans.delete(row.toolUseId);
         }
 
-        const names = rows.map((row) => `"${row.description || row.subagentType || 'Sub-agent'}"`).join(', ');
+        const namesOf = (named: readonly ChatSubagentItem[]): string =>
+            named.map((row) => `"${row.description || row.subagentType || 'Sub-agent'}"`).join(', ');
+
+        const isEnded = (row: ChatSubagentItem): boolean => row.native?.threadId !== undefined && ended.includes(row.native.threadId);
+        const stopped = rows.filter(isEnded);
+        const marked = rows.filter((row) => !isEnded(row));
+        const texts: string[] = [];
+
+        if (stopped.length > 0) {
+            texts.push(`${namesOf(stopped)} ${stopped.length === 1 ? 'was' : 'were'} stopped.`);
+        }
+
+        if (marked.length > 0) {
+            texts.push(
+                `${namesOf(marked)} ${marked.length === 1 ? 'was' : 'were'} marked as stopped. ${this.options.provider.name} cannot stop one sub-agent on its own, so ${marked.length === 1 ? 'it' : 'they'} may keep working until the chat's process ends.`
+            );
+        }
 
         this.emit([
             ...rows.map((row) => this.thread.upsert({ ...row, status: 'failed', finishedAt: now })),
-            this.thread.upsert({
-                id: newId('note'),
-                kind: 'note',
-                createdAt: now,
-                turnId: null,
-                level: 'info',
-                text: `${names} ${rows.length === 1 ? 'was' : 'were'} marked as stopped. ${this.options.provider.name} cannot stop one sub-agent on its own, so ${rows.length === 1 ? 'it' : 'they'} may keep working until the chat's process ends.`
-            })
+            ...texts.map((text) => this.thread.upsert({ id: newId('note'), kind: 'note', createdAt: now, turnId: null, level: 'info', text }))
         ]);
 
         this.options.persist();
@@ -2674,7 +2700,7 @@ export class ChatSession {
      */
     private contextNote(text: string, brief?: string): { preamble: string | null; note: string | null } {
         // A slash command must stay the first thing the CLI reads; the rest waits for a real prompt. Its brief was folded into the text.
-        if (text.startsWith('/')) {
+        if (isSlashCommand(text, this.info.slashCommands)) {
             return { preamble: null, note: null };
         }
 
