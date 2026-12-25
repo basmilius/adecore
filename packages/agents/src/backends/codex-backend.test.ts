@@ -314,3 +314,61 @@ test('a steer right after the prompt goes out once Codex named the turn, and nev
     expect(await steer(false)).toEqual({ taken: true, steers: 1 });
     expect(await steer(true)).toEqual({ taken: false, steers: 0 });
 });
+
+test('a new thread and a resumed one both name who reviews their approvals', async () => {
+    const reviewers = async (extra: Partial<BackendLaunch>): Promise<unknown[]> => {
+        const requests: Array<{ method: string; params: Record<string, unknown> }> = [];
+        const fake = inProcess(fakeCodexWith({ requests }));
+        const options = { client: DEFAULT_CODEX_CLIENT, version: '0.179.0' };
+        const backend = new CodexBackend({ ...launch, ...extra, spawn: fake.spawn }, { onEvent: () => undefined }, options);
+        await backend.start();
+        await backend.dispose();
+
+        return requests
+            .filter((request) => request.method === 'thread/start' || request.method === 'thread/resume')
+            .map((request) => [request.method, request.params.approvalsReviewer]);
+    };
+
+    expect(await reviewers({ runtimeMode: 'auto' })).toEqual([['thread/start', 'auto_review']]);
+    expect(await reviewers({ runtimeMode: 'auto', resume: 'thread-1' })).toEqual([['thread/resume', 'auto_review']]);
+    expect(await reviewers({ runtimeMode: 'supervised', resume: 'thread-1' })).toEqual([['thread/resume', 'user']]);
+});
+
+test('a message that picks a skill never joins the running turn, where Codex would not load it', async () => {
+    const requests: Array<{ method: string; params: Record<string, unknown> }> = [];
+    const fake = inProcess(fakeCodexWith({ requests }));
+    const backend = new CodexBackend({ ...launch, spawn: fake.spawn }, { onEvent: () => undefined }, { client: DEFAULT_CODEX_CLIENT });
+    const input = { preamble: null, attachments: [], mentions: [], skills: [] };
+    await backend.start();
+    backend.sendTurn({ ...input, text: 'slow' });
+    await flush();
+
+    expect(await backend.steerTurn({ ...input, text: 'then $review it', skills: ['review'] })).toBe(false);
+    expect(requests.some((request) => request.method === 'turn/steer')).toBe(false);
+    expect(await backend.steerTurn({ ...input, text: 'keep it short' })).toBe(true);
+    await backend.dispose();
+});
+
+test('stopping subagents interrupts the turn each one runs in its own thread, and nothing once that turn ended', async () => {
+    const requests: Array<{ method: string; params: Record<string, unknown> }> = [];
+    const events: BackendEvent[] = [];
+    const fake = inProcess(fakeCodexWith({ requests, spawnRunsOn: true }));
+    const backend = new CodexBackend({ ...launch, spawn: fake.spawn }, { onEvent: (event) => events.push(event) }, { client: DEFAULT_CODEX_CLIENT });
+    await backend.start();
+    backend.sendTurn({ text: 'spawn agent: edit the docs', preamble: null, attachments: [], mentions: [], skills: [] });
+    await flush();
+
+    const started = events.find((event) => event.type === 'task.started');
+    const threadId = started?.type === 'task.started' ? started.threadId! : '';
+
+    expect(events.some((event) => event.type === 'turn.done')).toBe(true);
+    expect(backend.stopSubagents(['another-thread'])).toEqual([]);
+    expect(backend.stopSubagents([threadId])).toEqual([threadId]);
+    await flush();
+    expect(requests.filter((request) => request.method === 'turn/interrupt').map((request) => request.params)).toEqual([
+        { threadId, turnId: expect.stringContaining('turn-') }
+    ]);
+    expect(events).toContainEqual(expect.objectContaining({ type: 'task.done', ok: false }));
+    expect(backend.stopSubagents()).toEqual([]);
+    await backend.dispose();
+});

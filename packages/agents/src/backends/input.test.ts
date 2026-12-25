@@ -228,6 +228,7 @@ describe('a skill reference inside a longer prompt', () => {
 
     test('a skill in brackets or quotes is its own token', () => {
         expect(splitSkillPrompt('use ($review) or "$lint"', ['review', 'lint'])).toEqual({ lead: 'use (/review) or "/lint"', invocation: '/lint' });
+        expect(splitSkillPrompt('**$review** the diff', ['review'])).toEqual({ lead: '**/review** the diff', invocation: '/review' });
     });
 
     test('a skill inside inline code or a fenced block is text, and never the invocation', () => {

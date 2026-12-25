@@ -528,6 +528,25 @@ describe('input during an active turn', () => {
         await run.session.dispose();
     });
 
+    test('a message that starts with a path steers with what it refers to, and a slash command waits', async () => {
+        const run = rig({ references: () => ({ chats: [], references: ['node-1'], note: 'Refers to node-1' }) });
+        const steered: TurnInput[] = [];
+
+        run.backend.steerTurn = async (input) => {
+            steered.push(input);
+
+            return true;
+        };
+
+        run.session.send('original');
+        await flush();
+        expect(await run.session.sendInput('/src/app.ts explain this', { delivery: 'steer', references: ['node-1'] })).toMatchObject({ queued: false });
+        expect(steered).toMatchObject([{ text: '/src/app.ts explain this', preamble: 'Refers to node-1' }]);
+        expect(await run.session.sendInput('/review src/app.ts', { delivery: 'steer' })).toMatchObject({ queued: true });
+        expect(steered).toHaveLength(1);
+        await run.session.dispose();
+    });
+
     test('default input waits for completion even with a steering backend', async () => {
         const run = rig();
         let steers = 0;

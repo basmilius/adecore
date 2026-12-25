@@ -20,6 +20,10 @@ type CodexSandboxMode = 'read-only' | 'workspace-write' | 'danger-full-access';
 
 interface CodexThreadOptions {
     approvalPolicy: CodexApprovalPolicy;
+
+    /* Who answers what Codex asks: the person, or Codex's own reviewer. Left out, `approvals_reviewer` of the person's config decides. */
+    approvalsReviewer?: 'user' | 'auto_review';
+
     sandbox: CodexSandboxMode;
 }
 
@@ -71,13 +75,20 @@ const THREAD_OPTIONS: Record<RuntimeMode, CodexThreadOptions> = {
     'full-access': { approvalPolicy: 'never', sandbox: 'danger-full-access' }
 };
 
-/* `version` is what the installed Codex's `--version` said, null while unknown; full access widens to the granular policy only on a known one. */
+/*
+ * `version` is what the installed Codex's `--version` said, null while unknown. Only a known one names the reviewer
+ * and widens full access to the granular policy.
+ */
 export function codexThreadOptions(runtimeMode: RuntimeMode, version: string | null = null): CodexThreadOptions {
-    if (runtimeMode === 'full-access' && codexFrom0166(version)) {
-        return { approvalPolicy: FULL_ACCESS_GRANULAR, sandbox: 'danger-full-access' };
+    if (!codexFrom0166(version)) {
+        return THREAD_OPTIONS[runtimeMode];
     }
 
-    return THREAD_OPTIONS[runtimeMode];
+    return {
+        ...THREAD_OPTIONS[runtimeMode],
+        ...(runtimeMode === 'full-access' ? { approvalPolicy: FULL_ACCESS_GRANULAR } : {}),
+        approvalsReviewer: runtimeMode === 'auto' ? 'auto_review' : 'user'
+    };
 }
 
 /* True for the granular policy full access sends: elicitations on, every other kind off. */

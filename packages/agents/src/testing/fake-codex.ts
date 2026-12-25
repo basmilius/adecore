@@ -58,6 +58,8 @@ export interface FakeCodexOptions {
     // Item frames of a capture sent after a steer is answered, with this fake's thread and turn and the steer's
     // `clientUserMessageId`; absent sends none, as Codex 0.177.1 does for a steer a stop overtook.
     steerEchoes?: readonly Frame[];
+    // True keeps the agent of a `spawn agent:` prompt at work until its own turn is interrupted.
+    spawnRunsOn?: boolean;
 }
 
 // The API's error body as Codex passes it on, in the shape T3 Code's tests hold; no capture of a real one exists yet.
@@ -92,6 +94,8 @@ export function fakeCodexWith(options: FakeCodexOptions): FakeCli {
         let pasted: string | null = null;
         // The background terminals whose process still runs, by item id, as `thread/backgroundTerminals/list` names them.
         const liveTerminals = new Map<string, string>();
+        // The turn each agent that keeps at work runs, by its thread.
+        const childTurns = new Map<string, string>();
 
         const notify = (method: string, params: unknown): void => {
             out({ method, params, emittedAtMs: Date.now() });
@@ -602,6 +606,12 @@ export function fakeCodexWith(options: FakeCodexOptions): FakeCli {
                 agentMessage('spawned');
                 turnCompleted('completed');
 
+                if (options.spawnRunsOn) {
+                    childTurns.set(childId, childTurn);
+
+                    return;
+                }
+
                 io.later(() => {
                     inChild('item/completed', {
                         turnId: childTurn,
@@ -897,6 +907,23 @@ export function fakeCodexWith(options: FakeCodexOptions): FakeCli {
                     return;
                 }
                 case 'turn/interrupt':
+                    if (params.threadId !== threadId) {
+                        const running = childTurns.get(String(params.threadId));
+
+                        if (running === undefined || running !== params.turnId) {
+                            out({ id, error: { code: -32600, message: 'no active turn to interrupt' } });
+
+                            return;
+                        }
+
+                        childTurns.delete(String(params.threadId));
+                        out({ id, result: {} });
+                        const turn = { id: running, items: [], itemsView: 'summary', status: 'interrupted', error: null };
+                        notify('turn/completed', { threadId: params.threadId, turn });
+
+                        return;
+                    }
+
                     out({ id, result: {} });
 
                     if (slow) {

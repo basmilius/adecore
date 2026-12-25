@@ -63,7 +63,7 @@ A `WaitingOnInput` takes each of these as optional fields: `children` as `Waitin
 A subagent's stop button draws only when it can stop. `stopOf(item, turnRunning)` returns a `SubagentStop` (`task`, `native` or `mark`), or `null`:
 
 - `stop` `native`: the CLI named it by task id, and it ends on its own.
-- `stop` `mark`: no task id, so it is marked stopped once the turn ends.
+- `stop` `mark`: no task id, so it can only be stopped once the turn ended. Codex then ends the subagent's own turn; with any other CLI the row is marked stopped.
 - A task your app opened stops through `stopTask`, after the host's `confirm.stopTask`.
 
 Shift with the composer's Stop also ends every agent the chat opened, after `confirm.stopSubagents`.

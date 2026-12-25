@@ -149,6 +149,11 @@ function isBoundary(char: string | undefined): boolean {
     return char === undefined || /\s/.test(char);
 }
 
+/* Where a token may open: after a boundary, and for a skill also after the `*` of bold or italic text. A path may hold a `*` itself. */
+function opensToken(char: string | undefined, sigil: string): boolean {
+    return isBoundary(char) || (sigil === '$' && char === '*');
+}
+
 const TOKEN_END = /[.,;:!?)\]}"'”’]/;
 
 // A path at the end of a sentence still counts, so "open @a.ts." is a mention of a.ts.
@@ -168,7 +173,7 @@ function findQuery(text: string, caret: number, sigil: string): MentionQuery | n
     const before = text.slice(0, caret);
     const at = before.lastIndexOf(sigil);
 
-    if (at < 0 || !isBoundary(before[at - 1])) {
+    if (at < 0 || !opensToken(before[at - 1], sigil)) {
         return null;
     }
 
@@ -218,7 +223,7 @@ export function findMentionQuery(text: string, caret: number): MentionQuery | nu
 export function findSkillQuery(text: string, caret: number): MentionQuery | null {
     const found = findQuery(text, caret, '$');
 
-    return found === null || (found.query !== '' && !/^[A-Za-z]/.test(found.query)) ? null : found;
+    return found === null || (found.query !== '' && !/^[A-Za-z][^*]*$/.test(found.query)) ? null : found;
 }
 
 /*
@@ -290,7 +295,9 @@ function findToken(text: string, sigil: string, value: string, from: number): nu
     let index = text.indexOf(token, from);
 
     while (index >= 0) {
-        if (isBoundary(text[index - 1]) && isTokenEnd(text[index + token.length])) {
+        const end = text[index + token.length];
+
+        if (opensToken(text[index - 1], sigil) && (isTokenEnd(end) || (sigil === '$' && end === '*'))) {
             return index;
         }
 

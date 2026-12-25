@@ -123,7 +123,7 @@ import { GoalPill } from '@adecore/agents-react/chat/ui';
 
 ## Pickers and pasting
 
-`@` searches files through the host's `searchFiles` and lists the chats of `useReferableChats` above them. `$` lists the CLI's skills. A sigil opens a picker only at the start of a word.
+`@` searches files through the host's `searchFiles` and lists the chats of `useReferableChats` above them. `$` lists the CLI's skills. A sigil opens a picker only at the start of a word, and `$` also after the `*` of bold or italic text (`**$review**`).
 
 A host's `useSkills(scopeId, chatId)` adds skills of its own above the CLI's, each a `HostSkill`: the `name` the text holds as `$name`, the `title` a person reads, a `description` for the hint and an `AgentMark` as its `icon`. Typing after `$` finds one by its title or its name. Its chip shows the title under that mark, while the text, the send, a copy and a paste keep `$name`. The send lists it in `skills` like any other; leave its name out of what the CLI runs with the agents host's `hostSkillsFor`. While the list is empty, loading or failed, `$` shows the CLI's skills alone.
 

@@ -521,6 +521,11 @@ export class CodexBackend implements ChatBackend {
     }
 
     async steerTurn(input: TurnInput): Promise<boolean> {
+        // Codex loads a `$skill` as a turn starts, so in a steer the name would stay plain text.
+        if (input.skills.length > 0) {
+            return false;
+        }
+
         // A steer has to name its turn, and Codex names one only after it took the prompt.
         if (this.transport && this.turnUnnamed && !(await new Promise<boolean>((resolve) => this.unnamedSteers.add(resolve)))) {
             return false;
@@ -787,6 +792,24 @@ export class CodexBackend implements ChatBackend {
         void this.transport.request('thread/backgroundTerminals/terminate', { threadId: this.threadId, processId: taskId }).catch(() => {
             // A process that already ended has nothing to terminate; its item says so on its own.
         });
+    }
+
+    stopSubagents(threadIds?: readonly string[]): readonly string[] {
+        const transport = this.transport;
+
+        if (!transport) {
+            return [];
+        }
+
+        const running = [...this.protocol.subagentTurns].filter(([threadId]) => threadIds === undefined || threadIds.includes(threadId));
+
+        for (const [threadId, turnId] of running) {
+            void transport.request('turn/interrupt', { threadId, turnId }).catch(() => {
+                // A turn that already ended has nothing to interrupt.
+            });
+        }
+
+        return running.map(([threadId]) => threadId);
     }
 
     respondApproval(requestId: string, decision: ApprovalDecision): boolean {
