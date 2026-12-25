@@ -1259,7 +1259,7 @@ describe('ClaudeProtocol', () => {
         const protocol = new ClaudeProtocol();
         const text = 'Failed to authenticate: OAuth session expired and could not be refreshed';
         const started = protocol.handle({ type: 'assistant', message: { id: 'm1', content: [{ type: 'text', text }] }, error: 'authentication_failed' });
-        expect(started.filter((event) => event.type === 'note')).toEqual([]);
+        expect(started.filter((event) => event.type === 'note' || event.type === 'text.done')).toEqual([]);
         expect(protocol.handle({ type: 'result', is_error: true, result: text })[0]).toMatchObject({ state: 'error', signIn: true, error: text });
     });
 

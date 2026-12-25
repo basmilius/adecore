@@ -1114,6 +1114,9 @@ export class ClaudeProtocol {
             this.apiError = frame.error;
         }
 
+        const error = str(frame.error);
+        // The result of the turn repeats this text and says what to do about it, so it is neither a reply nor a note here.
+        const loginRefused = !parentRef && error === 'authentication_failed';
         const model = str(message.model);
 
         if (!parentRef) {
@@ -1128,7 +1131,7 @@ export class ClaudeProtocol {
         }
 
         for (const block of content) {
-            if (!isRecord(block)) {
+            if (!isRecord(block) || (loginRefused && block.type === 'text')) {
                 continue;
             }
 
@@ -1195,10 +1198,7 @@ export class ClaudeProtocol {
             this.noteCache(str(message.id), message.usage, events);
         }
 
-        const error = str(frame.error);
-
-        // The result of the turn names a login the API refused, with what to do about it.
-        if (error && (parentRef || error !== 'authentication_failed')) {
+        if (error && !loginRefused) {
             events.push({ type: 'note', level: 'error', text: `The request failed: ${error.replaceAll('_', ' ')}` });
         }
     }
