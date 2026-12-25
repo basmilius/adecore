@@ -31,9 +31,10 @@ export interface TaskCoordinatorDeps {
     reportOwed?(chatId: string): boolean;
     /*
      * The goal a chat's CLI works toward, while one is active: `running` while its process is there to open the
-     * next turn toward it; null once the goal is met, paused or cleared, or when there never was one.
+     * next turn toward it; null once the goal is met, paused or cleared, or when there never was one. A goal the
+     * CLI itself paused short of the end comes back with `gaveUp`.
      */
-    activeGoal?(chatId: string): { objective: string; running: boolean } | null;
+    activeGoal?(chatId: string): { objective: string; running: boolean; gaveUp?: boolean } | null;
     /* Whether a message of the parent still waits for the child and may open a turn there, which would change the result. */
     messageOwed?(task: Task): boolean;
     /* The commands and monitors a chat's CLI runs in the background right now. */
@@ -347,7 +348,8 @@ export class TaskCoordinator {
 
         if (goal !== null) {
             const { result } = resultOfTurn(turn, items, this.deps.now());
-            this.settle(task, 'failed', { ...result, text: `${result.text}\n\n${goalLostNote(goal.objective)}`, source: 'exit' });
+            const source = goal.gaveUp === true ? result.source : 'exit';
+            this.settle(task, 'failed', { ...result, text: `${result.text}\n\n${goalLostNote(goal.objective)}`, source });
 
             return;
         }

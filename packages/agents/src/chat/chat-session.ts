@@ -431,6 +431,11 @@ export class ChatSession {
         return reportsOnBackgroundWork(this.options.provider);
     }
 
+    /* Whether a person can pause a goal of this chat. */
+    get pausesGoals(): boolean {
+        return this.options.provider.capabilities.goals === 'native';
+    }
+
     /* Whether the CLI still owes the turn in which it reports on background work that ended. */
     get owesBackgroundReport(): boolean {
         return this.backgroundReport !== null;

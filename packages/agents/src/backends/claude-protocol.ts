@@ -16,6 +16,7 @@ import { claudeRuntimeMode } from './claude.ts';
 import { readClaudeEvent } from './limits.ts';
 
 type Frame = Record<string, unknown>;
+type TaskStarted = Extract<BackendEvent, { type: 'task.started' }>;
 
 // A tool result is a string or a list of content blocks; only the text is worth showing.
 function resultText(content: unknown): string {
@@ -338,8 +339,8 @@ export class ClaudeProtocol {
     private readonly liveTasks = new Set<string>();
     private readonly taskParents = new Map<string, string>();
     private readonly agentRuns = new Map<string, string>();
-    // Subagents no call opened, such as a skill with `context: fork`; their rows go by the id of the task.
-    private readonly uncalledAgents = new Set<string>();
+    // Subagents no call opened, such as a skill with `context: fork`, with how each started; their rows go by the id of the task.
+    private readonly uncalledAgents = new Map<string, TaskStarted>();
     // The main-chain response whose cache lifetime the thread has, and the lifetime of the cache last written.
     private cacheMessageId: string | null = null;
     private cacheTtlMs: number | null;
@@ -770,11 +771,6 @@ export class ClaudeProtocol {
                 this.waitingAgents.delete(agentTask);
             }
 
-            // The chat itself, once sent to the background, is a `local_agent` without a call too.
-            if (agentTask && !str(frame.tool_use_id) && frame.subagent_type !== 'main-session') {
-                this.uncalledAgents.add(agentTask);
-            }
-
             if (agentTask && frame.is_backgrounded === true) {
                 this.backgroundAgents.add(agentTask);
             }
@@ -787,10 +783,12 @@ export class ClaudeProtocol {
                 this.agentRuns.set(agentTask, run);
             }
 
-            const agentRef = this.taskRef(frame);
+            // The chat itself, once sent to the background, is a `local_agent` without a call too.
+            const uncalled = !str(frame.tool_use_id) && frame.subagent_type !== 'main-session';
+            const agentRef = uncalled ? agentTask : str(frame.tool_use_id);
 
             if (agentRef) {
-                events.push({
+                const started: TaskStarted = {
                     type: 'task.started',
                     ref: agentRef,
                     taskId: str(frame.task_id),
@@ -800,7 +798,13 @@ export class ClaudeProtocol {
                     background: frame.is_backgrounded === true,
                     ...(typeof frame.spawn_depth === 'number' ? { depth: frame.spawn_depth } : {}),
                     ...(resumed ? { resumed: true } : {})
-                });
+                };
+
+                if (uncalled) {
+                    this.uncalledAgents.set(agentRef, started);
+                }
+
+                events.push(started);
             }
 
             return;
@@ -843,6 +847,14 @@ export class ClaudeProtocol {
         if (shell && patch.is_backgrounded === true) {
             this.foregroundShells.delete(taskId);
             this.startBackground(taskId, shell.ref, shell.type, str(patch.description) ?? shell.description, events);
+        }
+
+        // An agent with a call hears this from the answer to that call.
+        const uncalled = this.uncalledAgents.get(taskId);
+
+        if (uncalled && patch.is_backgrounded === true) {
+            this.backgroundAgents.add(taskId);
+            events.push({ ...uncalled, background: true, resumed: false });
         }
 
         const status = str(patch.status);

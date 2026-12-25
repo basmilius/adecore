@@ -639,7 +639,24 @@ export function fakeClaude(io: FakeIo): FakeProgram {
             return;
         }
 
-        // `/clear` discards the conversation: the reset, a result that spent nothing, and an init under a new session id.
+        // The turn the CLI ends itself, after its Stop hooks sent the agent back too many times in a row.
+        if (text === 'stop hook limit') {
+            assistantText('Two tests still fail.');
+
+            out({
+                type: 'system',
+                subtype: 'informational',
+                level: 'warning',
+                content: 'A hook blocked the turn from ending 9 consecutive times',
+                session_id: sessionId
+            });
+
+            result();
+
+            return;
+        }
+
+        // `/clear` discards the conversation:the reset, a result that spent nothing, and an init under a new session id.
         if (text === '/clear') {
             const previous = sessionId;
             sessionId = newSessionId();

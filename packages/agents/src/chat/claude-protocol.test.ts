@@ -868,6 +868,14 @@ describe('ClaudeProtocol', () => {
             expect(rows()).toMatchObject([{ status: 'running', finishedAt: null }]);
         });
 
+        test('counts as background work once the CLI moves it there halfway', () => {
+            const { send, rows } = chat();
+            send(started('askill1'));
+            const [before] = rows();
+            send({ type: 'system', subtype: 'task_updated', task_id: 'askill1', patch: { is_backgrounded: true } });
+            expect(rows()).toEqual([{ ...before!, background: true }]);
+        });
+
         test('is told apart from the chat itself, which runs as an agent too once it is sent to the background', () => {
             const { send, rows } = chat();
             send(started('smain', { subagent_type: 'main-session', is_backgrounded: true }));
