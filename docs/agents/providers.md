@@ -101,6 +101,8 @@ A Claude chat drives Claude Code through `@anthropic-ai/claude-agent-sdk`, a dep
 
 `claude.entrypoint` names your app to the CLI as `CLAUDE_CODE_ENTRYPOINT`, on the person's sign-in and on an API key. Without it the SDK's `sdk-ts` stays. The host sets it in the process environment only, so an `env` the person put in their own Claude settings still wins.
 
+A new chat starts its first turn without waiting for the person's claude.ai connectors. Their tools are there from the turn's second request, once they connected. The first turn of a resumed session does wait for them, because the CLI would otherwise tell the agent that tools it used before are gone. Set `MCP_CONNECTION_NONBLOCKING` in the launch's `env` to choose for both: `false` waits, `true` does not.
+
 On Stop, a message sent into the running turn that the CLI has not taken in yet goes back to the queue. With an SDK that lacks the call for this, such a message runs after the Stop.
 
 ### On an API key
