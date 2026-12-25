@@ -140,6 +140,9 @@ export type BackendEvent =
           effectiveRuntimeMode?: RuntimeMode;
           permissionMode?: string;
       }
+    // The CLI no longer has the session it was asked to resume and runs in a new one, whose `session` event follows.
+    // `text` says so to a person; the new session has read nothing of the conversation.
+    | { type: 'session.lost'; text: string }
     | { type: 'title'; title: string }
     // What the CLI predicts the person sends next, after a turn ended; only from a launch with `promptSuggestions`.
     | { type: 'prompt.suggestion'; text: string }

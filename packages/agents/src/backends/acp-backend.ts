@@ -189,6 +189,23 @@ export const STOP_DEADLINE_MS = 15_000;
 // The JSON-RPC code of a request the agent has no method for.
 const METHOD_NOT_FOUND = -32601;
 
+// ACP's code for something the agent does not have, which it answers for a session it no longer knows.
+const RESOURCE_NOT_FOUND = -32002;
+
+/*
+ * Whether an agent answered a resume or a load with a session it does not have: by the code, or by the words of
+ * an agent that sends another one, which Grok puts in `data`.
+ */
+function isSessionGone(error: unknown): error is JsonRpcError {
+    if (!(error instanceof JsonRpcError)) {
+        return false;
+    }
+
+    const said = `${error.message} ${JSON.stringify(error.data)}`;
+
+    return error.code === RESOURCE_NOT_FOUND || /\b(session (\S+ )?(not found|does not exist)|(unknown|no such) session)\b/i.test(said);
+}
+
 /* A path with its symlinks followed. One that does not exist yet follows those of the nearest folder that does. */
 function realPath(path: string): string {
     try {
@@ -522,13 +539,16 @@ class AcpBackend implements ChatBackend {
 
     private async openSession(transport: JsonRpcTransport, capabilities: AcpAgentCapabilities): Promise<AcpSessionInfo> {
         const resume = this.launch.resume;
+        let lost: string | null = null;
 
         if (resume) {
-            const method = capabilities.resumeSession ? 'session/resume' : capabilities.loadSession ? 'session/load' : null;
+            const methods = [...(capabilities.resumeSession ? ['session/resume'] : []), ...(capabilities.loadSession ? ['session/load'] : [])];
 
-            if (method === null) {
-                this.emit({ type: 'note', level: 'warning', text: `${this.spec.name} cannot continue a session it ran before. Started a new one.` });
-            } else {
+            if (methods.length === 0) {
+                lost = `${this.spec.name} cannot continue a session it ran before. Started a new one.`;
+            }
+
+            for (const method of methods) {
                 try {
                     this.replaying = method === 'session/load' ? { marked: false } : null;
                     const result = this.shaped(await this.authenticated(transport, method, { sessionId: resume, ...this.sessionParams() }));
@@ -537,16 +557,16 @@ class AcpBackend implements ChatBackend {
 
                     return parseSessionInfo(result, resume, capabilities.agent);
                 } catch (error) {
-                    // A refusal means the agent no longer has the session and a fresh one keeps the chat usable; a silence or an exit says nothing about it.
-                    if (!(error instanceof JsonRpcError)) {
-                        throw error;
+                    if (isSessionGone(error)) {
+                        lost = `${this.spec.name} could not continue its session (${errorText(error)}). Started a new one.`;
+
+                        break;
                     }
 
-                    this.emit({
-                        type: 'note',
-                        level: 'warning',
-                        text: `${this.spec.name} could not continue its session (${errorText(error)}). Started a new one.`
-                    });
+                    // agy 1.5.15 refuses to resume a session it cannot read, gone ones included, and asks for a load, which tells the two apart.
+                    if (!(error instanceof JsonRpcError) || method === methods.at(-1)) {
+                        throw error;
+                    }
                 } finally {
                     this.replaying = null;
                 }
@@ -562,6 +582,10 @@ class AcpBackend implements ChatBackend {
 
         this.sessionId = sessionId;
         this.contextPending = this.launch.instructions;
+
+        if (lost !== null) {
+            this.emit({ type: 'session.lost', text: lost });
+        }
 
         return parseSessionInfo(result, sessionId, capabilities.agent);
     }

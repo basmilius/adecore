@@ -119,6 +119,12 @@ A turn that was running when the host went down is an `InterruptedRun`: the chat
 
 `limitedTurn(items)` returns the last turn of a thread when it stopped on a limit. `limitResumeAt(items, turn, now)` returns when the host takes it up again, or `null`: a usage limit at its reset, an overload after 1, 5 and 15 minutes. A session also needs the host's switch, a clock and a way to owe the resume.
 
+## A lost session
+
+A CLI can lose the session of a chat: its transcript is gone, or the API refuses the history Codex kept. The chat goes on in a new session by itself. The new session reads the thread as text in front of the person's message, through [`boundedTranscript`](/agents/tools#chat-transcripts) with 24 KB. The thread gets a note with the CLI's reason and one with that text. When a Codex thread or an ACP session is missing, a slash command goes out without the text, and the next message carries it.
+
+Only an answer that the session does not exist counts as lost. When Codex or an ACP agent refuses to resume for another reason, such as an archived thread, the turn fails with the CLI's message. The chat keeps its session, and the next message tries again.
+
 ## Parts of the core
 
 These are the pieces a host meets when it assembles a core or a backend of its own:

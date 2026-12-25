@@ -3304,6 +3304,43 @@ export class ChatSession {
         return { type: 'exit', exitCode: event.exitCode };
     }
 
+    /*
+     * A CLI that no longer had the session started a new one by itself, which hears the thread as text: in front of
+     * the prompt that waits for this start, or of the next one when none waits or a slash command must stay first.
+     */
+    private handOverToNewSession(text: string): void {
+        const turnId = this.thread.info.activeTurnId;
+        const waiting = turnId !== null && this.submission?.turnId === turnId ? this.submission : null;
+        const handoff = lostConversationHandoff(this.thread.list(), waiting?.turnId ?? null);
+        const goesNow = handoff !== null && waiting !== null && !waiting.input.text.startsWith('/');
+        const now = this.clock.now();
+        this.options.promptNotes?.reset();
+
+        this.emit([
+            // A start that still fails after this must not look for the lost session again, and hand the thread over twice.
+            this.thread.patchInfo({ agentSessionId: null }),
+            this.thread.upsert({
+                id: newId('note'),
+                kind: 'note',
+                createdAt: now,
+                turnId,
+                level: 'warning',
+                text: handoff === null ? text : `${text} It reads this conversation as text first.`
+            }),
+            ...(goesNow ? [this.thread.upsert(saidNote(waiting.turnId, now, handoff))] : [])
+        ]);
+
+        if (goesNow) {
+            waiting.input = { ...waiting.input, preamble: [handoff, waiting.input.preamble].filter((part) => part !== null).join('\n\n') };
+            waiting.carriesHistory = true;
+        } else if (handoff !== null) {
+            this.pendingPreambles = [...this.pendingPreambles, handoff];
+        }
+
+        this.pendingHistory ||= handoff !== null;
+        this.options.persist();
+    }
+
     /* Sends a held Codex send once the old session runs nothing in the background; until then a note says why it waits. */
     private sendLostWhenFree(): void {
         const lost = this.lostSend;
@@ -3372,6 +3409,12 @@ export class ChatSession {
 
         if (event.type === 'limits') {
             this.options.onLimits?.(this.launchedAccount === undefined ? event.update : { ...event.update, account: this.launchedAccount });
+
+            return;
+        }
+
+        if (event.type === 'session.lost') {
+            this.handOverToNewSession(event.text);
 
             return;
         }

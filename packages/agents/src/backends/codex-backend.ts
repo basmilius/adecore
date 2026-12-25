@@ -12,6 +12,7 @@ import { codexTextResetAt, codexTimeZone } from './codex-reset.ts';
 import { CodexTransport, type CodexClientInfo, type CodexFrame } from './codex-transport.ts';
 import { codexFrom, codexFrom0166, codexServiceTier, codexThreadOptions } from './codex.ts';
 import { attachmentNote } from './input.ts';
+import { JsonRpcError } from './json-rpc-transport.ts';
 import { CODEX_READ_TIMEOUT_MS } from './limits-probe.ts';
 import { readCodexLimitsAnswer } from './limits.ts';
 
@@ -90,6 +91,14 @@ interface CodexBackendOptions {
     client: CodexClientInfo;
     // What the installed Codex's `--version` said; absent or null while unknown.
     version?: string | null;
+}
+
+/*
+ * Whether Codex answered a resume with a thread it does not have. Codex 0.179.0 gives that no code of its own:
+ * -32600 also stands for an archived thread and for parameters it refused.
+ */
+function isThreadGone(error: unknown): error is JsonRpcError {
+    return error instanceof JsonRpcError && /no rollout found|thread not found/i.test(error.message);
 }
 
 /* The arguments that load the launch's MCP servers into an app-server, which reads them from its command line and the token from its environment. */
@@ -245,13 +254,13 @@ export class CodexBackend implements ChatBackend {
                 result = await transport.request('thread/resume', { threadId: this.launch.resume, excludeTurns: true, ...params });
                 this.contextPending = await this.resumeContext(transport, this.launch.resume);
             } catch (error) {
-                // A refusal means the thread is gone from Codex's store and a fresh one keeps the chat usable; a silence or an exit says nothing about the thread.
-                if (!(error instanceof Error) || error.name !== 'CodexRpcError') {
+                // Any other refusal, such as an archived thread or a rollout Codex could not read just now, leaves the thread there to resume later.
+                if (!isThreadGone(error)) {
                     throw error;
                 }
 
-                this.emit({ type: 'note', level: 'warning', text: `Codex could not resume its thread (${errorText(error)}). Started a new one.` });
                 result = await transport.request('thread/start', startParams);
+                this.emit({ type: 'session.lost', text: `Codex could not resume its thread (${errorText(error)}). Started a new one.` });
             }
         } else {
             result = await transport.request('thread/start', startParams);
