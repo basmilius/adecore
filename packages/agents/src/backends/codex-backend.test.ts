@@ -336,7 +336,7 @@ test('a new thread and a resumed one both name the person as the reviewer, and i
         await backend.dispose();
 
         return requests
-            .filter((request) => request.method === 'thread/start' || request.method === 'thread/resume')
+            .filter((request) => (request.method === 'thread/start' && request.params.ephemeral !== true) || request.method === 'thread/resume')
             .map((request) => [request.method, request.params.approvalsReviewer]);
     };
 
@@ -344,6 +344,45 @@ test('a new thread and a resumed one both name the person as the reviewer, and i
     expect(await reviewers({ runtimeMode: 'auto', resume: 'thread-1' })).toEqual([['thread/resume', undefined]]);
     expect(await reviewers({ runtimeMode: 'supervised' })).toEqual([['thread/start', 'user']]);
     expect(await reviewers({ runtimeMode: 'supervised', resume: 'thread-1' })).toEqual([['thread/resume', 'user']]);
+});
+
+test('a chat that starts before Codex was probed reads the version from the process, and names the person', async () => {
+    const reviewer = async (version: string | undefined): Promise<unknown> => {
+        const requests: Array<{ method: string; params: Record<string, unknown> }> = [];
+        const fake = inProcess(fakeCodexWith({ requests, version }));
+        const backend = new CodexBackend({ ...launch, spawn: fake.spawn }, { onEvent: () => undefined }, { client: DEFAULT_CODEX_CLIENT });
+        await backend.start();
+        await backend.dispose();
+
+        return requests.find((request) => request.method === 'thread/start')?.params.approvalsReviewer;
+    };
+
+    expect(await reviewer('0.179.0')).toBe('user');
+    expect(await reviewer('0.165.2')).toBeUndefined();
+});
+
+test('a chat that moves to auto gets the reviewer Codex picks for a new thread, and keeps the person where Codex picks them', async () => {
+    const settings = async (reviewer: 'user' | 'auto_review', runtimeMode: BackendLaunch['runtimeMode']): Promise<unknown[]> => {
+        const requests: Array<{ method: string; params: Record<string, unknown> }> = [];
+        const threadId = `moved-${reviewer}-${runtimeMode}`;
+
+        const run = async (mode: BackendLaunch['runtimeMode']): Promise<void> => {
+            const fake = inProcess(fakeCodexWith({ requests, reviewer }));
+            const options = { client: DEFAULT_CODEX_CLIENT, version: '0.179.0' };
+            const backend = new CodexBackend({ ...launch, runtimeMode: mode, resume: threadId, spawn: fake.spawn }, { onEvent: () => undefined }, options);
+            await backend.start();
+            await backend.dispose();
+        };
+
+        await run('supervised');
+        await run(runtimeMode);
+
+        return requests.filter((request) => request.method === 'thread/settings/update').map((request) => request.params);
+    };
+
+    expect(await settings('auto_review', 'auto')).toEqual([{ threadId: 'moved-auto_review-auto', approvalsReviewer: 'auto_review' }]);
+    expect(await settings('user', 'auto')).toEqual([]);
+    expect(await settings('auto_review', 'auto-accept-edits')).toEqual([]);
 });
 
 test('a message that picks a skill never joins the running turn, where Codex would not load it', async () => {

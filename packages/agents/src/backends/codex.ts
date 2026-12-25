@@ -21,7 +21,7 @@ type CodexSandboxMode = 'read-only' | 'workspace-write' | 'danger-full-access';
 interface CodexThreadOptions {
     approvalPolicy: CodexApprovalPolicy;
 
-    /* Who answers what Codex asks. Left out, a new thread takes the config's or Codex's own choice, and a resumed one keeps what it had. */
+    /* Who answers what Codex asks. Left out, a new thread takes the config's or Codex's own choice, and a resumed one keeps what it had until the backend asks Codex for that choice. */
     approvalsReviewer?: 'user';
 
     sandbox: CodexSandboxMode;
@@ -43,6 +43,11 @@ const FULL_ACCESS_GRANULAR: CodexGranularPolicy = {
  */
 export function codexFrom0166(version: string | null): boolean {
     return codexFrom(version, 166);
+}
+
+/* The version in the `userAgent` Codex answers `initialize` with, behind the name of the client: `<client>/0.179.0 (Mac OS …) …`. */
+export function codexVersionIn(userAgent: unknown): string | null {
+    return typeof userAgent === 'string' ? (/^[^/]+\/(\d+\.\d+\.\d+\S*)/.exec(userAgent)?.[1] ?? null) : null;
 }
 
 /* Whether a Codex of this `--version` is `0.<minor>.0` or newer; an unknown version, or a prerelease of that one, is not. */

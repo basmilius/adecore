@@ -10,7 +10,7 @@ import { codexMcpArgs } from './cli-mcp.ts';
 import { codexGoal, CodexProtocol, spentUntil } from './codex-protocol.ts';
 import { codexTextResetAt, codexTimeZone } from './codex-reset.ts';
 import { CodexTransport, type CodexClientInfo, type CodexFrame } from './codex-transport.ts';
-import { codexFrom, codexFrom0166, codexServiceTier, codexThreadOptions } from './codex.ts';
+import { codexFrom, codexFrom0166, codexServiceTier, codexThreadOptions, codexVersionIn } from './codex.ts';
 import { attachmentNote, lastSkillToken } from './input.ts';
 import { CODEX_READ_TIMEOUT_MS } from './limits-probe.ts';
 import { readCodexLimitsAnswer } from './limits.ts';
@@ -126,7 +126,8 @@ export class CodexBackend implements ChatBackend {
     private readonly host: BackendHost;
     private readonly protocol: CodexProtocol;
     private readonly client: CodexClientInfo;
-    private readonly version: string | null;
+    // What the last probe of the installed Codex read, or else what the process says of itself.
+    private version: string | null;
     // What the process runs on now, which `reconfigure` moves on from the launch.
     private selection: ModelSelection;
     private promptId: string | null = null;
@@ -219,6 +220,8 @@ export class CodexBackend implements ChatBackend {
             capabilities: { experimentalApi: true, requestAttestation: false }
         });
         this.protocol.codexHome = isRecord(initialized) && typeof initialized.codexHome === 'string' ? initialized.codexHome : null;
+        // A chat may start before anything probed Codex, and without a version its thread would name no reviewer.
+        this.version ??= isRecord(initialized) ? codexVersionIn(initialized.userAgent) : null;
         transport.notify('initialized', {});
         const tier = codexServiceTier(this.launch.selection);
 
@@ -267,9 +270,34 @@ export class CodexBackend implements ChatBackend {
             this.emit(event);
         }
 
+        // A thread that ran in another mode still names the person, and in `auto` nobody named one now.
+        if (this.launch.resume && this.launch.runtimeMode === 'auto' && isRecord(result) && result.approvalsReviewer === 'user') {
+            await this.restoreReviewer(transport, params).catch(() => {
+                // The person goes on answering, which is the safe side.
+            });
+        }
+
         await this.readGoal(transport).catch(() => {
             // An app-server without goals, or with the feature turned off, has none to report.
         });
+    }
+
+    /*
+     * Gives the resumed thread the reviewer a new one would get. Codex says which only in the answer to a new thread, so
+     * an ephemeral one asks for it; naming `auto_review` outright would force it on a session Codex finds unfit for it.
+     */
+    private async restoreReviewer(transport: CodexTransport, params: Record<string, unknown>): Promise<void> {
+        const probe = await transport.request('thread/start', { ...params, ephemeral: true });
+
+        if (!isRecord(probe) || !isRecord(probe.thread)) {
+            return;
+        }
+
+        void transport.request('thread/unsubscribe', { threadId: probe.thread.id }).catch(() => undefined);
+
+        if (typeof probe.approvalsReviewer === 'string' && probe.approvalsReviewer !== 'user') {
+            await transport.request('thread/settings/update', { threadId: this.threadId, approvalsReviewer: probe.approvalsReviewer });
+        }
     }
 
     /*

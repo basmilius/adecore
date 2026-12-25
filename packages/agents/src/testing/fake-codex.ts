@@ -24,6 +24,9 @@ const threadTurns = new Map<string, string[]>();
 // The developer instructions per thread, kept from its start the way Codex keeps them in the rollout.
 const threadInstructions = new Map<string, string | null>();
 
+// Who answers the approvals per thread, which Codex keeps across a resume that names nobody.
+const threadReviewers = new Map<string, unknown>();
+
 // The service tier per thread, which a turn Codex opens itself runs on.
 const threadTiers = new Map<string, string>();
 
@@ -58,11 +61,15 @@ export interface FakeCodexOptions {
     // Item frames of a capture sent after a steer is answered, with this fake's thread and turn and the steer's
     // `clientUserMessageId`; absent sends none, as Codex 0.177.1 does for a steer a stop overtook.
     steerEchoes?: readonly Frame[];
+    // The version `initialize` answers with; absent, one too old for every version check.
+    version?: string;
+    // Who Codex has answer the approvals of a thread that names nobody; absent, it is the person.
+    reviewer?: 'user' | 'auto_review';
     // True keeps the agent of a `spawn agent:` prompt at work until its own turn is interrupted.
     spawnRunsOn?: boolean;
 }
 
-// The API's error body as Codex passes it on, in the shape T3 Code's tests hold; no capture of a real one exists yet.
+// The API's error body as Codex passes it on; no capture of a real one exists yet.
 const REJECTED_HISTORY_BODY = JSON.stringify({
     error: { type: 'invalid_request_error', code: 'invalid_encrypted_content', message: 'Encrypted content could not be decrypted or parsed.' },
     headers: { 'x-codex-turn-state': 'opaque' },
@@ -711,7 +718,10 @@ export function fakeCodexWith(options: FakeCodexOptions): FakeCli {
         const handleRequest = (id: unknown, method: string, params: Frame): void => {
             switch (method) {
                 case 'initialize':
-                    out({ id, result: { userAgent: 'fake-codex/0.0.0', codexHome: io.cwd, platformFamily: 'unix', platformOs: 'test' } });
+                    out({
+                        id,
+                        result: { userAgent: `fake-codex/${options.version ?? '0.0.0'}`, codexHome: io.cwd, platformFamily: 'unix', platformOs: 'test' }
+                    });
 
                     return;
                 case 'model/list':
@@ -740,6 +750,12 @@ export function fakeCodexWith(options: FakeCodexOptions): FakeCli {
                         return;
                     }
 
+                    if (params.ephemeral === true) {
+                        out({ id, result: { thread: { id: 'ephemeral' }, approvalsReviewer: params.approvalsReviewer ?? options.reviewer ?? 'user' } });
+
+                        return;
+                    }
+
                     threadId = resumed ?? `fake-${Math.random().toString(36).slice(2, 8)}`;
 
                     // Codex 0.154 ignores developer instructions on a resume; only a start sets them.
@@ -747,6 +763,7 @@ export function fakeCodexWith(options: FakeCodexOptions): FakeCli {
                         threadInstructions.set(threadId, typeof params.developerInstructions === 'string' ? params.developerInstructions : null);
                     }
 
+                    threadReviewers.set(threadId, params.approvalsReviewer ?? threadReviewers.get(threadId) ?? options.reviewer ?? 'user');
                     keepTier(params);
                     threadModel = typeof params.model === 'string' ? params.model : 'fake-model';
                     threadSandbox = typeof params.sandbox === 'string' ? params.sandbox : '';
@@ -763,6 +780,7 @@ export function fakeCodexWith(options: FakeCodexOptions): FakeCli {
                             modelProvider: 'fake',
                             cwd: params.cwd,
                             approvalPolicy: threadPolicy,
+                            approvalsReviewer: threadReviewers.get(threadId),
                             sandbox: { type: threadSandbox }
                         }
                     });
