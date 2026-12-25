@@ -52,7 +52,9 @@ function rig(options: Partial<ChatSessionOptions> = {}, blocked = false) {
         stop: () => {
             stops += 1;
         },
-        dispose: () => Promise.resolve()
+        dispose: async () => {
+            stops += 1;
+        }
     };
 
     const session = new ChatSession({
