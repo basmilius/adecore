@@ -1065,9 +1065,11 @@ export interface AcpPermissionRequest {
     workingFolders: string[];
 }
 
-// The fields agents name a file or folder by, such as `file_path`, `TargetFile`, `oldPath` and `dst`. `source` counts only
-// as the whole name, since a notebook edit has the text of its cell in `new_source`.
-const PATH_FIELD = /(?:path|file|file_?name|dir|directory|folder|uri|src|dst|dest|destination|target)s?$|^(?:from|to|sources?|(?:old|new)_?name)$/i;
+// The fields agents name a file or folder by, such as `file_path`, `TargetFile`, `oldPath` and `dst`.
+const PATH_FIELD = /(?:path|file|file_?name|dir|directory|folder|uri|src|dst|dest|destination)s?$/i;
+
+// The fields that name an end of a move. In an edit they hold text, as Antigravity puts what it replaces in `Target`.
+const MOVE_FIELD = /^(?:from|to|sources?|targets?|(?:old|new)_?name)$/i;
 
 // The folder a call runs in, which its relative paths may start from.
 const WORKING_FOLDER = /^(?:cwd|work_?dir|working_?dir(?:ectory)?)$/i;
@@ -1084,31 +1086,32 @@ function patchFiles(text: string): string[] {
 }
 
 /* Every text under a path field, every key that reads as a path and every file a patch names, at any depth. */
-function namedPaths(value: unknown, named = false): string[] {
+function namedPaths(value: unknown, kind: string | null, named = false): string[] {
     if (typeof value === 'string') {
         return named ? [value] : patchFiles(value);
     }
 
     if (Array.isArray(value)) {
-        return value.flatMap((entry) => namedPaths(entry, named));
+        return value.flatMap((entry) => namedPaths(entry, kind, named));
     }
 
     if (!isRecord(value)) {
         return [];
     }
 
-    return Object.entries(value).flatMap(([field, entry]) => [
-        ...(/[\\/]/.test(field) ? [field] : []),
-        ...(WORKING_FOLDER.test(field) ? [] : namedPaths(entry, PATH_FIELD.test(field) || (named && field === 'name')))
-    ]);
+    return Object.entries(value).flatMap(([field, entry]) => {
+        const names = PATH_FIELD.test(field) || (kind === 'move' && MOVE_FIELD.test(field)) || (named && field === 'name');
+
+        return [...(/[\\/]/.test(field) ? [field] : []), ...(WORKING_FOLDER.test(field) ? [] : namedPaths(entry, kind, names))];
+    });
 }
 
 /* The files a call touches: its locations, the paths of its diffs and those its own input names. */
-function pathsOf(tool: Pick<ToolState, 'locations' | 'unreadLocation' | 'rawDiffs' | 'rawInput'>): string[] {
+function pathsOf(tool: Pick<ToolState, 'kind' | 'locations' | 'unreadLocation' | 'rawDiffs' | 'rawInput'>): string[] {
     // An agent may send an optional field it left out as an empty text.
-    const input = namedPaths(tool.rawInput).filter((path) => path !== '');
+    const input = namedPaths(tool.rawInput, tool.kind).filter((path) => path !== '');
 
-    return [...new Set([...tool.locations, ...(tool.unreadLocation ? [''] : []), ...namedPaths(tool.rawDiffs), ...input])];
+    return [...new Set([...tool.locations, ...(tool.unreadLocation ? [''] : []), ...namedPaths(tool.rawDiffs, tool.kind), ...input])];
 }
 
 /* The folders a call's own input says it runs in, at any depth. */

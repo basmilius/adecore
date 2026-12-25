@@ -1149,6 +1149,8 @@ test('accept edits asks for a move unless it names both ends inside the chat’s
     for (const [source, destination] of [
         ['src', 'dst'],
         ['src', 'dest'],
+        ['source', 'target'],
+        ['from', 'to'],
         ['old_name', 'new_name'],
         ['oldName', 'newName']
     ] as const) {
@@ -1183,7 +1185,9 @@ test('accept edits answers an ordinary edit of Copilot, Grok and Antigravity wit
         { path, file_text: 'hi' },
         { fileName: path, diff },
         { variant: 'Write', file_path: path, content: 'hi' },
-        { TargetFile: path, CodeContent: 'hi', Overwrite: false }
+        { TargetFile: path, CodeContent: 'hi', Overwrite: false },
+        // agy 1.6.2 puts the text it replaces in `Target`.
+        { Path: path, Target: '    return `~/${name}`;\n', Replacement: '    return name;\n' }
     ]) {
         expect(await askedToEdit({ kind: 'edit', locations: [{ path }], rawInput })).toBe(false);
     }
