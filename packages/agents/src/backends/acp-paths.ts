@@ -1,4 +1,4 @@
-import { lstatSync, realpathSync } from 'node:fs';
+import { lstatSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, join, parse, resolve, sep } from 'node:path';
 import { isWithin } from '@adecore/utils/path';
 
@@ -23,7 +23,7 @@ function landingOf(path: string): string | null {
         try {
             landing = realpathSync.native(next);
         } catch (error) {
-            if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || isEntry(next)) {
+            if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || !isFree(landing, next)) {
                 return null;
             }
 
@@ -34,12 +34,15 @@ function landingOf(path: string): string | null {
     return landing;
 }
 
-/* Whether the folder of `path` has an entry of that name, a link to nothing included. An entry it cannot read counts as one. */
-function isEntry(path: string): boolean {
+/*
+ * Whether a write could make `path` in `parent`: no entry has the name, a link to nothing included, and the parent is
+ * no file. Windows answers ENOENT for a path below a file, where other systems say ENOTDIR.
+ */
+function isFree(parent: string, path: string): boolean {
     try {
-        return lstatSync(path, { throwIfNoEntry: false }) !== undefined;
+        return lstatSync(path, { throwIfNoEntry: false }) === undefined && statSync(parent, { throwIfNoEntry: false })?.isDirectory() !== false;
     } catch {
-        return true;
+        return false;
     }
 }
 
