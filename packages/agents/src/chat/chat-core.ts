@@ -118,7 +118,7 @@ const DEBOUNCE_MS = 500;
 const RECENT_SENDS = 512;
 
 const DEFAULT_RESUME_WORDS: ResumeWords = {
-    prompt: 'The app restarted while you were working on the previous message. Continue where you left off.',
+    prompt: 'The app restarted while you were working on the previous message. Continue where you left off. Your last step may already have gone through: check that before you repeat one that must not happen twice, such as a push or a migration.',
     note: 'Resumed after a restart',
     preamble: null
 };
@@ -814,6 +814,7 @@ export class ChatCore {
         }
 
         await this.hooks.opened?.(session, stored ?? null);
+        session.sendHeldByLostWork();
         // A chat loaded for someone who never attaches, such as a host reading it, leaves again on its own.
         this.scheduleUnload(session.id);
 
@@ -1391,7 +1392,14 @@ export class ChatCore {
             return earlier;
         }
 
-        const sending = this.sendOnce(chatId, text, extras, uploads);
+        // Taken by the host before a restart, which the thread remembers and `recentSends` does not.
+        const taken = this.chats.get(chatId)?.sentUnder(requestId) ?? null;
+
+        if (taken !== null) {
+            return taken;
+        }
+
+        const sending = this.sendOnce(chatId, text, { ...extras, requestId }, uploads);
         this.recentSends.set(key, sending);
 
         if (this.recentSends.size > RECENT_SENDS) {
@@ -2097,8 +2105,9 @@ export class ChatCore {
 
     /*
      * Loads every stored chat whose turn was running when the host went down, that ran commands in
-     * the background then, or that shows a resume after a limit nobody owes, so `create` decides what
-     * becomes of it without waiting for a client to open it. One file at a time: it runs beside the host answering, not in front of it.
+     * the background then, whose queue waited for work of its process, or that shows a resume after a limit
+     * nobody owes, so `create` decides what becomes of it without waiting for a client to open it. One file
+     * at a time: it runs beside the host answering, not in front of it.
      */
     async recoverInterrupted(): Promise<void> {
         if (!this.store) {
@@ -2119,8 +2128,9 @@ export class ChatCore {
             const unowed = record?.info.resumeAt !== undefined && this.limitResume?.owed(chatId) === false;
             // Commands that ran in the background went down with the host, which the chat tells its agent once loaded.
             const lostCommands = (record?.info.background?.length ?? 0) > 0;
+            const heldQueue = record?.info.queueHeld !== undefined;
 
-            if (record !== null && (interruptedTurn(record) !== null || unowed || lostCommands)) {
+            if (record !== null && (interruptedTurn(record) !== null || unowed || lostCommands || heldQueue)) {
                 await this.create({ chatId }).catch((e: unknown) => console.error(`Loading chat ${chatId} after a restart failed:`, errorText(e)));
             }
         }
@@ -2428,7 +2438,7 @@ export class ChatCore {
             return { resumeTurnId: null, reason: null };
         }
 
-        if (turn.deliveryPending) {
+        if (turn.deliveryPending && turn.origin === 'agent') {
             return skip('the wake prompt was not acknowledged; its result waits for your next message');
         }
 
@@ -2436,7 +2446,8 @@ export class ChatCore {
             return skip('this machine does not resume turns');
         }
 
-        if (stored.info.agentSessionId === null) {
+        // A prompt the CLI never took goes out again as it was, which needs no session.
+        if (stored.info.agentSessionId === null && !turn.deliveryPending) {
             return skip('the agent had not started a session to resume yet');
         }
 

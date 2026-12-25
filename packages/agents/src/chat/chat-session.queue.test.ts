@@ -4,7 +4,7 @@ import type { TurnInput } from '../backends/backend.ts';
 import { ClaudeProtocol } from '../backends/claude-protocol.ts';
 import { ManualClock } from '../testing/manual-clock.ts';
 import { info, flush, rig } from './chat-session.fixture.test.ts';
-import { type ChatSessionOptions } from './chat-session.ts';
+import type { ChatSession, ChatSessionOptions } from './chat-session.ts';
 
 describe('a queue behind a usage limit', () => {
     test('an unknown reset preserves the queue without owing an automatic resume', async () => {
@@ -1008,5 +1008,97 @@ describe('a change to the chat while a background shell runs', () => {
         expect(() => run.session.compact()).toThrow(expect.objectContaining({ code: 'chat-busy' }));
         expect(run.session.info.activeTurnId).toBeNull();
         await run.session.dispose();
+    });
+});
+
+describe('a new process on the session of the one before it', () => {
+    /* A chat whose processes end only when the test says so, with one turn behind it. */
+    async function withSlowExit() {
+        const starts: number[] = [];
+        const exits: Array<() => void> = [];
+        const run = rig();
+
+        run.backend.start = async () => {
+            starts.push(exits.length);
+        };
+
+        run.backend.dispose = () => new Promise((resolve) => exits.push(resolve));
+        run.session.send('one');
+        await flush();
+        run.event({ type: 'turn.done', state: 'done', costUsd: 0 });
+
+        return { run, starts, exits };
+    }
+
+    test.each([
+        ['a change replaced it', (session: ChatSession) => void session.setAccount('claude-work')],
+        ['it was let go', (session: ChatSession) => void session.dropProcess()]
+    ])('starts once that one is gone, after %s', async (_shape, end) => {
+        const { run, starts, exits } = await withSlowExit();
+        end(run.session);
+        run.session.send('two');
+        await flush();
+        expect(exits).toHaveLength(1);
+        expect(starts).toEqual([0]);
+
+        exits[0]!();
+        await flush();
+        expect(starts).toEqual([0, 1]);
+        expect(run.sent.map((input) => input.text)).toEqual(['one', 'two']);
+    });
+
+    test('never starts when the turn it was for is stopped meanwhile', async () => {
+        const { run, starts, exits } = await withSlowExit();
+        run.session.setAccount('claude-work');
+        run.session.send('two');
+        await flush();
+        run.session.cancel();
+        exits[0]!();
+        await flush();
+        expect(starts).toEqual([0]);
+        expect(run.session.info).toMatchObject({ status: 'idle', activeTurnId: null });
+    });
+
+    test('waits for a process that was stopped while it started', async () => {
+        const run = rig({}, true);
+        const exits: Array<() => void> = [];
+        const { start } = run.backend;
+        let starts = 0;
+
+        run.backend.start = () => {
+            starts += 1;
+
+            return start();
+        };
+
+        run.backend.dispose = () => new Promise((resolve) => exits.push(resolve));
+        run.session.send('one');
+        await flush();
+        run.session.cancel();
+        run.session.send('two');
+        await flush();
+        expect(starts).toBe(1);
+
+        exits[0]!();
+        await flush();
+        expect(starts).toBe(2);
+    });
+
+    test('still waits for the first process after a stop of the one that waited for it', async () => {
+        const { run, starts, exits } = await withSlowExit();
+        run.session.setAccount('claude-work');
+        run.session.send('two');
+        await flush();
+        run.session.cancel();
+        run.session.send('three');
+        // The process that never started has nothing to end.
+        exits[1]!();
+        await flush();
+        expect(starts).toEqual([0]);
+
+        exits[0]!();
+        await flush();
+        expect(starts).toEqual([0, 2]);
+        expect(run.sent.map((input) => input.text)).toEqual(['one', 'three']);
     });
 });
