@@ -11,7 +11,8 @@ import { fakeAcpWith, type FakeAcpOptions } from '../testing/fake-acp.ts';
 import { inProcess, type FakeCli } from '../testing/fake-cli.ts';
 import { ManualClock } from '../testing/manual-clock.ts';
 import { ACP_PROMPT_LIMITS, createAcpBackend, STOP_DEADLINE_MS, type AcpAgentSpec, type AcpUsageReport } from './acp-backend.ts';
-import type { AcpSessionInfo } from './acp-protocol.ts';
+import { AcpProtocol, acpStopWords, type AcpSessionInfo } from './acp-protocol.ts';
+import { AcpSubagents } from './acp-subagents.ts';
 import type { BackendEvent, BackendLaunch, ChatBackend, TurnInput } from './backend.ts';
 
 type Frame = { id?: unknown; method?: string; params?: Record<string, unknown>; result?: unknown; error?: unknown };
@@ -893,6 +894,19 @@ test('a crash during a turn is the exit, not a second turn end', async () => {
     expect(fake.backend.running).toBe(false);
 });
 
+test('a signal from outside that killed the agent is named in its exit, and in the start it cut short', async () => {
+    const killed = run();
+    await killed.backend.start();
+    killed.backend.sendTurn(turn('slow'));
+    killed.started[0]!.killBy('SIGKILL');
+    expect(await killed.next('exit')).toEqual({ type: 'exit', exitCode: null, signal: 'SIGKILL' });
+
+    const early = run({}, {}, SPEC, () => ({ onLine: () => undefined }));
+    const starting = early.backend.start();
+    early.started[0]!.killBy('SIGABRT');
+    await expect(starting).rejects.toThrow('initialize failed: Fake was killed by SIGABRT');
+});
+
 test('the commands an agent lists before it names the session reach the thread and the spec', async () => {
     const listed: string[][] = [];
     const fake = run({ commands: ['compact', 'goal'] }, {}, { ...SPEC, onCommands: (commands) => listed.push(commands) });
@@ -1330,6 +1344,31 @@ test('a session over version 2 changes in place, each value sent with its kind',
     await fake.backend.dispose();
 });
 
+for (const [label, error, ended] of [
+    [
+        'the reason the agent gives',
+        { code: -32603, message: 'Internal error', data: { details: 'No API key.' } },
+        { state: 'error', error: 'Internal error: No API key.' }
+    ],
+    [
+        'the limit its error names',
+        { code: -32003, message: 'Quota exceeded', data: { resetsAt: '2026-12-25T18:00:00Z' } },
+        { state: 'error', error: 'Quota exceeded', limit: { kind: 'usage', resetsAt: Date.UTC(2026, 11, 25, 18) } }
+    ],
+    ['words of its own where the agent gives no reason', null, { state: 'error', error: 'Fake ended this turn on an error and did not say why.' }]
+] as const) {
+    test(`a turn that fails over version 2 ends as an error with ${label}`, async () => {
+        const fake = runV2();
+        await fake.backend.start();
+        const prompt = `fail:${error === null ? '' : JSON.stringify(error)}`;
+        fake.backend.sendTurn(turn(prompt));
+        expect(await fake.next('turn.done')).toEqual({ type: 'turn.done', promptId: `prompt-${prompt}`, costUsd: 0, ...ended });
+        expect(fake.events.filter((event) => event.type === 'text.done')).toMatchObject([{ text: 'half a reply' }]);
+        expect(fake.backend.running).toBe(true);
+        await fake.backend.dispose();
+    });
+}
+
 test('a stop over version 2 ends the turn on the idle the agent answers it with', async () => {
     const fake = runV2();
     await fake.backend.start();
@@ -1385,6 +1424,18 @@ test('a subagent in a session of its own is a row with what it did under it', as
     // Only the chat's own session speaks in the thread.
     expect(fake.events.filter((event) => event.type === 'text.done' && !event.parentRef)).toEqual([{ type: 'text.done', ref: 'message-1', text: 'delegated' }]);
     await fake.backend.dispose();
+});
+
+test('a subagent whose work failed ends as a failed row with the reason after what it said', () => {
+    const subagents = new AcpSubagents(() => new AcpProtocol(1, {}, acpStopWords('Fake')));
+    const announce = (state: Record<string, unknown>) =>
+        subagents.update('root', { sessionId: 'root', update: { sessionUpdate: 'subagent_update', sessionId: 'child', title: 'Look around', state } });
+
+    announce({ state: 'running' });
+    subagents.update('root', { sessionId: 'child', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Reading.' } } });
+    const ended = announce({ state: 'idle', stopReason: 'error', error: { code: -32603, message: 'Internal error', data: 'No API key.' } });
+
+    expect(ended?.at(-1)).toEqual({ type: 'tool.done', ref: 'subagent-child', output: 'Reading.\n\nInternal error: No API key.', state: 'error' });
 });
 
 test('a subagent’s permission request is answered to its own session', async () => {

@@ -93,6 +93,29 @@ describe('Grok 1.0.62', () => {
     });
 });
 
+describe('any agent', () => {
+    const failing = (error: unknown) => turnOf({ ...grokLimits, promptError: error }).then(turnDone);
+
+    test('ends a turn on a quota as a usage limit when its error says when it resets', async () => {
+        const quota = (data: unknown) => failing({ code: -32003, message: 'Quota exceeded', data });
+
+        expect((await quota({ resetsAt: '2026-10-21T14:00:00Z' })).limit).toEqual({ kind: 'usage', resetsAt: NOW + 2 * HOUR });
+        expect((await quota({ resetsAt: 'soon' })).limit).toBeUndefined();
+        expect((await quota({ poolId: 'weekly' })).limit).toBeUndefined();
+    });
+
+    test('says the reason an agent puts in the data of its error, once and bounded', async () => {
+        const said = async (message: string, data: unknown) => (await failing({ code: -32603, message, data })).error;
+
+        expect(await said('Internal error', 'No API key is set.')).toBe('session/prompt failed: Internal error: No API key is set.');
+        expect(await said('Internal error', { message: 'No API key is set.' })).toBe('session/prompt failed: Internal error: No API key is set.');
+        expect(await said('Internal error', { details: 'No API key is set.' })).toBe('session/prompt failed: Internal error: No API key is set.');
+        expect(await said('No API key is set.', { message: 'No API key is set.' })).toBe('session/prompt failed: No API key is set.');
+        expect(await said('Internal error', { http_status: 500 })).toBe('session/prompt failed: Internal error');
+        expect(await said('Internal error', 'x'.repeat(5_000))).toBe(`session/prompt failed: Internal error: ${'x'.repeat(1_000)}…`);
+    });
+});
+
 describe('Antigravity 1.4.1', () => {
     test('ends the turn its quota ran out in as a usage limit, without the message in the thread', async () => {
         const events = await turnOf(antigravityQuota);
