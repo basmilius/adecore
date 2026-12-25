@@ -52,7 +52,7 @@ import type {
     TurnInput
 } from './backend.ts';
 import { attachmentNote } from './input.ts';
-import { JsonRpcError, JsonRpcTransport, type JsonRpcFrame } from './json-rpc-transport.ts';
+import { JsonRpcError, JsonRpcTransport, resumeFailure, type JsonRpcFrame } from './json-rpc-transport.ts';
 
 /* How the host names itself in `initialize`. */
 export interface AcpClientInfo {
@@ -313,6 +313,8 @@ class AcpBackend implements ChatBackend {
     // A loaded session replays its history as updates the thread already holds. `marked` once the agent marked a frame
     // as replayed: the first frame after it without the mark is live, and the replay is over before the load answers.
     private replaying: { marked: boolean } | null = null;
+    // While a resume waits for its answer, an exit fails the start and is no event, so the chat can still answer it with a new session.
+    private resuming = false;
     private contextPending: string | null = null;
     // `started` once the agent said it began this prompt's foreground work, so an idle of an earlier prompt ends nothing.
     private prompt: PromptState | null = null;
@@ -550,6 +552,7 @@ class AcpBackend implements ChatBackend {
 
             for (const method of methods) {
                 try {
+                    this.resuming = true;
                     this.replaying = method === 'session/load' ? { marked: false } : null;
                     const result = this.shaped(await this.authenticated(transport, method, { sessionId: resume, ...this.sessionParams() }));
                     this.sessionId = resume;
@@ -565,9 +568,10 @@ class AcpBackend implements ChatBackend {
 
                     // agy 1.5.15 refuses to resume a session it cannot read, gone ones included, and asks for a load, which tells the two apart.
                     if (!(error instanceof JsonRpcError) || method === methods.at(-1)) {
-                        throw error;
+                        throw resumeFailure(error, transport);
                     }
                 } finally {
+                    this.resuming = false;
                     this.replaying = null;
                 }
             }
@@ -1745,6 +1749,11 @@ class AcpBackend implements ChatBackend {
         this.forgetCompact();
         this.cancelRequests();
         this.subagents.clear();
+
+        if (this.resuming) {
+            return;
+        }
+
         this.emit({ type: 'exit', exitCode, ...(stderr === null ? {} : { stderr }) });
     }
 

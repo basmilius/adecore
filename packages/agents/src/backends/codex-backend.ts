@@ -12,7 +12,7 @@ import { codexTextResetAt, codexTimeZone } from './codex-reset.ts';
 import { CodexTransport, type CodexClientInfo, type CodexFrame } from './codex-transport.ts';
 import { codexFrom, codexFrom0166, codexServiceTier, codexThreadOptions } from './codex.ts';
 import { attachmentNote } from './input.ts';
-import { JsonRpcError } from './json-rpc-transport.ts';
+import { JsonRpcError, resumeFailure } from './json-rpc-transport.ts';
 import { CODEX_READ_TIMEOUT_MS } from './limits-probe.ts';
 import { readCodexLimitsAnswer } from './limits.ts';
 
@@ -93,12 +93,19 @@ interface CodexBackendOptions {
     version?: string | null;
 }
 
+function isThreadArchived(error: unknown): boolean {
+    return error instanceof JsonRpcError && /is archived/i.test(error.message);
+}
+
 /*
- * Whether Codex answered a resume with a thread it does not have. Codex 0.179.0 gives that no code of its own:
- * -32600 also stands for an archived thread and for parameters it refused.
+ * Whether Codex can never resume the thread: it is missing, still archived or without a history to read. Codex
+ * 0.179.0 has no code for these, since -32600 also stands for parameters it refused.
  */
-function isThreadGone(error: unknown): error is JsonRpcError {
-    return error instanceof JsonRpcError && /no rollout found|thread not found/i.test(error.message);
+function isThreadLost(error: unknown): error is JsonRpcError {
+    return (
+        error instanceof JsonRpcError &&
+        (isThreadArchived(error) || /no rollout found|thread not found|rollout at .* is empty|does not start with session metadata/i.test(error.message))
+    );
 }
 
 /* The arguments that load the launch's MCP servers into an app-server, which reads them from its command line and the token from its environment. */
@@ -143,6 +150,8 @@ export class CodexBackend implements ChatBackend {
     // Events held in order behind an image being saved or a limit's reset being read.
     private ordered: Promise<void> | null = null;
     private transport: CodexTransport | null = null;
+    // While a resume waits for its answer, an exit fails the start and is no event, so the chat can still answer it with a new session.
+    private resuming = false;
     private threadId = '';
     // Codex ignores developer instructions on `thread/resume` (measured on 0.154 and 0.163), so the first prompt of a resumed process carries them.
     private contextPending: string | null = null;
@@ -251,16 +260,18 @@ export class CodexBackend implements ChatBackend {
 
         if (this.launch.resume) {
             try {
-                result = await transport.request('thread/resume', { threadId: this.launch.resume, excludeTurns: true, ...params });
+                this.resuming = true;
+                result = await this.resumeThread(transport, { threadId: this.launch.resume, excludeTurns: true, ...params });
                 this.contextPending = await this.resumeContext(transport, this.launch.resume);
             } catch (error) {
-                // Any other refusal, such as an archived thread or a rollout Codex could not read just now, leaves the thread there to resume later.
-                if (!isThreadGone(error)) {
-                    throw error;
+                if (!isThreadLost(error)) {
+                    throw resumeFailure(error, transport);
                 }
 
                 result = await transport.request('thread/start', startParams);
                 this.emit({ type: 'session.lost', text: `Codex could not resume its thread (${errorText(error)}). Started a new one.` });
+            } finally {
+                this.resuming = false;
             }
         } else {
             result = await transport.request('thread/start', startParams);
@@ -279,6 +290,25 @@ export class CodexBackend implements ChatBackend {
         await this.readGoal(transport).catch(() => {
             // An app-server without goals, or with the feature turned off, has none to report.
         });
+    }
+
+    /* Resumes a thread, one a person archived after taking it out of the archive. */
+    private async resumeThread(transport: CodexTransport, params: { threadId: string } & Record<string, unknown>): Promise<unknown> {
+        try {
+            return await transport.request('thread/resume', params);
+        } catch (error) {
+            if (!isThreadArchived(error)) {
+                throw error;
+            }
+
+            try {
+                await transport.request('thread/unarchive', { threadId: params.threadId });
+            } catch (refusal) {
+                throw refusal instanceof JsonRpcError ? error : refusal;
+            }
+
+            return transport.request('thread/resume', params);
+        }
     }
 
     /*
@@ -1070,6 +1100,11 @@ export class CodexBackend implements ChatBackend {
         this.dropSteers();
         this.transport = null;
         this.protocol.forgetPending();
+
+        if (this.resuming) {
+            return;
+        }
+
         this.emit({ type: 'exit', exitCode, ...(stderr === null ? {} : { stderr }) });
     }
 

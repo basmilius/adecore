@@ -123,7 +123,7 @@ A turn that was running when the host went down is an `InterruptedRun`: the chat
 
 A CLI can lose the session of a chat: its transcript is gone, or the API refuses the history Codex kept. The chat goes on in a new session by itself. The new session reads the thread as text in front of the person's message, through [`boundedTranscript`](/agents/tools#chat-transcripts) with 24 KB. The thread gets a note with the CLI's reason and one with that text. When a Codex thread or an ACP session is missing, a slash command goes out without the text, and the next message carries it.
 
-Only an answer that the session does not exist counts as lost. When Codex or an ACP agent refuses to resume for another reason, such as an archived thread, the turn fails with the CLI's message. The chat keeps its session, and the next message tries again.
+Codex and ACP agents can also refuse a resume. A Codex thread that is missing, empty or damaged is lost, and so is an ACP session the agent does not have. The backend takes an archived Codex thread out of the archive and resumes it, and it is lost only if that fails. Any other failure may pass, such as an overload, a silence or an exit. The turn then fails with the CLI's message and the chat keeps its session. If the next message meets a failed resume too, it goes on in a new session.
 
 ## Parts of the core
 

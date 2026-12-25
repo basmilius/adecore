@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, jest, test } from 'bun:test';
 import type { ChatItem } from '@adecore/agent-contracts';
 import { createAcpBackend } from '../backends/acp-backend.ts';
 import { CodexBackend } from '../backends/codex-backend.ts';
@@ -67,14 +67,17 @@ test('a thread without anything to read hands nothing over', () => {
 
 type Refusal = { code: number; message: string };
 
-const NO_ROLLOUT: Refusal = { code: -32600, message: 'no rollout found for thread id gone' };
-const NO_SESSION: Refusal = { code: -32002, message: 'Session not found: gone' };
+const NO_ROLLOUT: Refusal = { code: -32600, message: 'no rollout found for thread id thread-1' };
+const ARCHIVED: Refusal = { code: -32600, message: 'session thread-1 is archived. Run `codex unarchive thread-1` to unarchive it first.' };
+const BUSY: Refusal = { code: -32603, message: 'failed to read thread: resource temporarily unavailable' };
+const NO_SESSION: Refusal = { code: -32002, message: 'Session not found: thread-1' };
 
 const THREAD = [user('t1', 'the lexer reads tabs wrong'), reply('t1', 'Fixed in lexer.ts.')];
 
-/* A chat that resumes the session `gone`, which the CLI answers with `refusal` as long as the test leaves it set. */
-function resuming(kind: 'codex' | 'acp', refusal: Refusal | null, items: ChatItem[] = THREAD, activeTurnId: string | null = null) {
-    const state = { refusal };
+/* A chat that resumes the session `thread-1`, which the CLI answers with `refusal` as long as the test leaves it set. */
+function resuming(kind: 'codex' | 'acp', refusal: Refusal | 'exit' | 'silence' | null, items: ChatItem[] = THREAD, activeTurnId: string | null = null) {
+    // `unarchives` lets `thread/unarchive` lift the refusal, and `starts` false refuses a new session as well.
+    const state = { refusal, unarchives: false, starts: true };
     const methods: string[] = [];
     const prompts: string[] = [];
 
@@ -86,8 +89,26 @@ function resuming(kind: 'codex' | 'acp', refusal: Refusal | null, items: ChatIte
                 const frame = JSON.parse(line);
                 methods.push(frame.method);
 
+                if (frame.method === 'thread/unarchive' && state.unarchives) {
+                    state.refusal = null;
+                    io.out({ id: frame.id, result: {} });
+
+                    return;
+                }
+
+                if (frame.method === 'thread/start' && !state.starts) {
+                    io.out({ id: frame.id, error: { code: -32603, message: 'no new threads now' } });
+
+                    return;
+                }
+
                 if (state.refusal !== null && (frame.method === 'thread/resume' || frame.method === 'session/load')) {
-                    io.out({ jsonrpc: '2.0', id: frame.id, error: state.refusal });
+                    if (state.refusal === 'exit') {
+                        io.err('the session store crashed\n');
+                        io.exit(1);
+                    } else if (state.refusal !== 'silence') {
+                        io.out({ jsonrpc: '2.0', id: frame.id, error: state.refusal });
+                    }
 
                     return;
                 }
@@ -106,7 +127,7 @@ function resuming(kind: 'codex' | 'acp', refusal: Refusal | null, items: ChatIte
             ...info(),
             provider: 'codex',
             selection: codexProvider.catalog.normalize(undefined),
-            agentSessionId: 'gone',
+            agentSessionId: 'thread-1',
             activeTurnId,
             status: activeTurnId === null ? 'idle' : 'running'
         },
@@ -133,6 +154,8 @@ function resuming(kind: 'codex' | 'acp', refusal: Refusal | null, items: ChatIte
 describe('a session the CLI no longer has', () => {
     test.each([
         ['codex', NO_ROLLOUT, 'Codex could not resume its thread'],
+        ['codex', ARCHIVED, 'Codex could not resume its thread'],
+        ['codex', { code: -32603, message: 'rollout at /home/sessions/thread-1.jsonl is empty' }, 'Codex could not resume its thread'],
         ['acp', NO_SESSION, 'Agent could not continue its session']
     ] as const)('a %s message goes on in a new session that hears the thread first', async (kind, refusal, said) => {
         const run = resuming(kind, refusal);
@@ -148,7 +171,7 @@ describe('a session the CLI no longer has', () => {
         expect(run.notes()[0]).toMatchObject({ level: 'warning', text: expect.stringContaining(said) });
         expect(run.notes()[0]!.text).toEndWith('It reads this conversation as text first.');
         expect(run.notes()[1]).toMatchObject({ said: true, text: expect.stringContaining('the lexer reads tabs wrong') });
-        expect(run.session.info.agentSessionId).not.toBe('gone');
+        expect(run.session.info.agentSessionId).not.toBe('thread-1');
         expect(run.session.historyOwed).toBe(false);
         expect(run.turns()).toEqual(['done']);
 
@@ -159,21 +182,108 @@ describe('a session the CLI no longer has', () => {
     });
 
     test.each([
-        ['codex', { code: -32600, message: 'session gone is archived. Run `codex unarchive gone` to unarchive it first.' }],
-        ['codex', { code: -32603, message: 'failed to read thread: resource temporarily unavailable' }],
-        ['acp', { code: -32603, message: 'Internal error' }]
-    ] as const)('a %s that refuses the resume for another reason fails the turn and keeps the session', async (kind, refusal) => {
+        ['codex', BUSY, BUSY.message],
+        ['codex', 'exit', 'the session store crashed'],
+        ['acp', { code: -32603, message: 'Internal error' }, 'Internal error'],
+        ['acp', 'exit', 'the session store crashed']
+    ] as const)('a %s that refuses for a reason that may pass (%j) fails one message, and the next goes on in a new session', async (kind, refusal, said) => {
         const run = resuming(kind, refusal);
         run.session.send('now the parser');
         await flush();
         await flush();
 
         expect(run.turns()).toEqual(['error']);
-        expect(run.notes().some((note) => note.text.includes(refusal.message))).toBe(true);
+        expect(run.notes().filter((note) => note.text.includes(said))).toHaveLength(1);
+        expect(run.session.running).toBe(false);
         expect(run.methods).not.toContain('thread/start');
         expect(run.methods).not.toContain('session/new');
-        expect(run.session.info.agentSessionId).toBe('gone');
+        expect(run.session.info.agentSessionId).toBe('thread-1');
         expect(run.prompts).toEqual([]);
+
+        run.session.send('try again');
+        await flush();
+        await flush();
+        expect(run.turns()).toEqual(['error', 'done']);
+        expect(run.prompts).toHaveLength(1);
+        expect(run.prompts[0]).toContain('the lexer reads tabs wrong');
+        expect(run.prompts[0]).toContain('now the parser');
+        expect(run.prompts[0]).toEndWith('try again');
+        expect(run.session.info.agentSessionId).not.toBe('thread-1');
+        expect(run.session.historyOwed).toBe(false);
+        await run.session.dispose();
+    });
+
+    test('a refusal that passed resumes the session on the next message', async () => {
+        const run = resuming('codex', BUSY);
+        run.session.send('now the parser');
+        await flush();
+        run.state.refusal = null;
+        run.session.send('try again');
+        await flush();
+
+        expect(run.prompts).toEqual(['try again']);
+        expect(run.session.info.agentSessionId).toBe('thread-1');
+        await run.session.dispose();
+    });
+
+    test('a CLI that starts no new session either keeps the old one for a later message', async () => {
+        const run = resuming('codex', BUSY);
+        run.state.starts = false;
+
+        for (const text of ['now the parser', 'try again']) {
+            run.session.send(text);
+            await flush();
+            await flush();
+        }
+
+        expect(run.turns()).toEqual(['error', 'error']);
+        expect(run.session.info.agentSessionId).toBe('thread-1');
+        expect(run.session.historyOwed).toBe(false);
+        await run.session.dispose();
+    });
+
+    test('a resume Codex leaves unanswered starts once more, and the next message that meets it goes on in a new session', async () => {
+        jest.useFakeTimers();
+
+        try {
+            const run = resuming('codex', 'silence');
+
+            const waitOut = async (): Promise<void> => {
+                await flush();
+                jest.advanceTimersByTime(60_000);
+                await flush();
+            };
+
+            run.session.send('now the parser');
+            await waitOut();
+            await waitOut();
+            expect(run.turns()).toEqual(['error']);
+            expect(run.session.info.agentSessionId).toBe('thread-1');
+
+            run.session.send('try again');
+            await waitOut();
+            expect(run.turns()).toEqual(['error', 'done']);
+            expect(run.prompts[0]).toContain('the lexer reads tabs wrong');
+            await run.session.dispose();
+        } finally {
+            jest.useRealTimers();
+        }
+    });
+
+    test('an archived thread is taken out of the archive and goes on as it was', async () => {
+        const run = resuming('codex', ARCHIVED);
+        run.state.unarchives = true;
+        run.session.send('now the parser');
+        await flush();
+        await flush();
+
+        expect(run.methods.filter((method) => method.startsWith('thread/') && !method.includes('goal'))).toEqual([
+            'thread/resume',
+            'thread/unarchive',
+            'thread/resume'
+        ]);
+        expect(run.prompts).toEqual(['now the parser']);
+        expect(run.session.info.agentSessionId).toBe('thread-1');
         await run.session.dispose();
     });
 
@@ -198,7 +308,7 @@ describe('a session the CLI no longer has', () => {
         const prompts: string[] = [];
 
         const session = new ChatSession({
-            info: { ...info(), agentSessionId: 'gone' },
+            info: { ...info(), agentSessionId: 'thread-1' },
             items: THREAD,
             provider: {
                 ...codexProvider,
@@ -237,7 +347,7 @@ describe('a session the CLI no longer has', () => {
         session.send('now the parser');
         await flush();
 
-        expect(resumes).toEqual(['gone', null]);
+        expect(resumes).toEqual(['thread-1', null]);
         expect(prompts).toHaveLength(1);
         expect(prompts[0]!.split('the lexer reads tabs wrong')).toHaveLength(2);
         await session.dispose();

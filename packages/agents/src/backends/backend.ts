@@ -23,6 +23,18 @@ export class AgentTimeoutError extends Error {
 }
 
 /*
+ * A session the CLI did not take up for a reason that may pass: it refused, stayed silent or went away. `cause` is
+ * what the CLI said. A chat that meets it again on the next message goes on in a new session.
+ */
+export class ResumeFailedError extends Error {
+    override readonly name = 'ResumeFailedError';
+
+    constructor(cause: Error) {
+        super(cause.message, { cause });
+    }
+}
+
+/*
  * The seam between one chat and one CLI. A backend owns a process and the protocol it speaks; it
  * reports what happened as `BackendEvent`s and never touches the thread, its item ids or its turns.
  * Everything a provider does differently lives behind this interface.

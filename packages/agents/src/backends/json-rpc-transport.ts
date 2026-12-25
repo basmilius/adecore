@@ -1,6 +1,6 @@
 import { ChatChild, MAX_LINE_LENGTH, readStreamLines, type SpawnChatProcess } from '../chat-process.ts';
 import { errorText } from '../error-text.ts';
-import { AgentTimeoutError } from './backend.ts';
+import { AgentTimeoutError, ResumeFailedError } from './backend.ts';
 
 export type JsonRpcFrame = Record<string, unknown>;
 
@@ -298,4 +298,11 @@ export class JsonRpcTransport {
 
         this.pending.clear();
     }
+}
+
+/* The error a start fails with after a resume did. One the backend raised itself, such as a missing sign-in, says nothing about the session. */
+export function resumeFailure(error: unknown, transport: JsonRpcTransport): unknown {
+    const ofSession = error instanceof JsonRpcError || error instanceof AgentTimeoutError || !transport.alive;
+
+    return ofSession && error instanceof Error ? new ResumeFailedError(error) : error;
 }
