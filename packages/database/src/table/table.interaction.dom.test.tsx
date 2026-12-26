@@ -111,6 +111,14 @@ describe('the views of a table in a DOM, when the schema changes', () => {
             expect(document.body.textContent).not.toContain('The table changed');
         });
 
+        test('drops the pending changes when its connection points at another database', async () => {
+            await click(byLabel('Add row'));
+            const inserted = findAll('[role=row]').length;
+            const other: Connection = { ...connection, config: { engine: 'sqlite', path: SHOP_PATH, create: true } };
+            await mounted.rerender(<TableView connection={other} schema="main" table="customers" />);
+            await waitFor(() => expect(findAll('[role=row]')).toHaveLength(inserted - 1));
+        });
+
         test('ignores a change of another schema', async () => {
             const pages = recorded.of('rows').length;
             await notify({ connectionId: 'one', schema: 'other' });

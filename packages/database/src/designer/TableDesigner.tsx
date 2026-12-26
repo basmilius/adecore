@@ -11,7 +11,7 @@ import { useLoaded } from '../table/useLoaded.ts';
 import { useReportDirty } from '../use-report-dirty.ts';
 import { useSchemaChange } from '../use-schema-change.ts';
 import { DesignerView } from './DesignerView.tsx';
-import { planOf } from './plan.ts';
+import { planOf, sameStructure } from './plan.ts';
 import { leftChanges, recoverFrom } from './recover.ts';
 import { useReferenceColumns } from './useReferenceColumns.ts';
 
@@ -53,7 +53,8 @@ export function TableDesigner({ connection, schema, table, toolbarStart, onDirty
     const { t } = useTranslation('database');
     const client = useDatabaseClient();
     const onAction = useDatabaseAction();
-    const requested = JSON.stringify([connection.id, schema, table]);
+    // With the config, since a connection that points elsewhere has another table by that name.
+    const requested = JSON.stringify([connection.id, connection.config, schema, table]);
     const [subject, setSubject] = useState({ requested, current: table ?? null });
     const [editing, setEditing] = useState<Editing>(() => {
         const baseline = emptyDraft();
@@ -84,7 +85,7 @@ export function TableDesigner({ connection, schema, table, toolbarStart, onDirty
 
             return { dialect: dialectOf(server), structure, tables: tables.filter((info) => info.kind === 'table').map((info) => info.name) };
         },
-        JSON.stringify([connection.id, schema, subject.current])
+        JSON.stringify([requested, subject.current])
     );
 
     const snapshot = loaded.value;
@@ -151,6 +152,14 @@ export function TableDesigner({ connection, schema, table, toolbarStart, onDirty
         applying.current = true;
 
         try {
+            // The script says the whole table, so it would drop a column that someone added since.
+            if (snapshot.structure !== null && !sameStructure(snapshot.structure, await session.structure(schema, snapshot.structure.name))) {
+                settle(null);
+                setStale({ reason: 'elsewhere', table: subject.current });
+
+                return;
+            }
+
             outcome = await session.execute(statements.join(';\n'), { schema });
         } catch (e) {
             settle(messageOf(e, t('designer.failed')));

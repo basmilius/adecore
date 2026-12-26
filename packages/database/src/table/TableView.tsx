@@ -142,9 +142,10 @@ const DUPLICATE_ROWS = shortcut('Mod+D');
  */
 export function TableView({ connection, schema, table, toolbarStart, defaultWhere, defaultOrderBy, onDirtyChange, className, ref }: TableViewProps) {
     // A new table, or the same one asked for with other filters, starts from nothing: no page, no pending change.
+    // So does a connection that points elsewhere, or the changes made on one database go to another.
     return (
         <TableBody
-            key={[connection.id, schema, table, defaultWhere ?? '', defaultOrderBy ?? ''].join('\u0000')}
+            key={JSON.stringify([connection.id, connection.config, schema, table, defaultWhere ?? '', defaultOrderBy ?? ''])}
             connection={connection}
             schema={schema}
             table={table}

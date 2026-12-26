@@ -24,6 +24,14 @@ export function planOf(dialect: Dialect, schema: string, structure: TableStructu
     return { problems, statements: alterTableSql(dialect, schema, structure, draft), destructive: dropsColumns(original, draft) };
 }
 
+/* Whether two reads of a table describe the same one. The statement of a MySQL table also holds its counter, which every insert moves. */
+export function sameStructure(left: TableStructure, right: TableStructure): boolean {
+    const textOf = (structure: TableStructure): string =>
+        JSON.stringify({ ...structure, ddl: structure.ddl?.replace(/^(\).*?) AUTO_INCREMENT=\d+/m, '$1') ?? null });
+
+    return textOf(left) === textOf(right);
+}
+
 export function scriptOf(statements: readonly string[]): string {
     return statements.map((statement) => `${statement};`).join('\n');
 }

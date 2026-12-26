@@ -116,8 +116,12 @@ describe('TableDesigner in a DOM', () => {
         await click(byText('button', 'Add column'));
         expect(reported.at(-1)).toBe(true);
 
-        recorded.respond('structure', () => {
-            throw new Error('Gone');
+        recorded.onExecute((sql) => {
+            recorded.respond('structure', () => {
+                throw new Error('Gone');
+            });
+
+            return [done(sql, 0)];
         });
         await click(applyButton('Apply'));
         await click(byText('[role=dialog] button', 'Apply'));
@@ -189,6 +193,37 @@ describe('TableDesigner in a DOM', () => {
         await click(byText('button', 'Reload'));
         await waitFor(() => expect(nameFields()).toHaveLength(2));
         expect(document.body.textContent).not.toContain('The table changed');
+    });
+
+    test('runs nothing over a column that another session added since the table was read', async () => {
+        await open('customers');
+        await click(byText('button', 'Add column'));
+        await click(applyButton('Apply'));
+        recorded.respond('structure', ({ schema, table }) => tableOf(schema, table, 'added'));
+        await click(byText('[role=dialog] button', 'Apply'));
+
+        expect(recorded.executed()).toEqual([]);
+        expect(document.body.textContent).toContain('The table changed elsewhere');
+        await click(byText('button', 'Reload'));
+        await waitFor(() => expect(nameFields().map((field) => field.value)).toEqual(['added']));
+    });
+
+    test('starts again when its connection points at another database', async () => {
+        const other = '/other.sqlite';
+        client = clientOver(
+            fakeDatabaseTransport({
+                databases: {
+                    [SHOP_PATH]: shopDatabase,
+                    [other]: { schemas: { main: { customers: { columns: [tableOf('main', 'customers', 'code').columns[0]!], rows: [] } } } }
+                }
+            })
+        );
+        await open('customers');
+        await click(byText('button', 'Add column'));
+        await mounted.rerender(<TableDesigner connection={{ ...connection, config: { engine: 'sqlite', path: other } }} schema="main" table="customers" />);
+
+        await waitFor(() => expect(nameFields().map((field) => field.value)).toEqual(['code']));
+        expect(applyButton('Apply').disabled).toBe(true);
     });
 
     test('ignores a change of another schema', async () => {
@@ -268,8 +303,12 @@ describe('TableDesigner in a DOM', () => {
         await click(byText('button', 'Add column'));
         await click(applyButton('Apply'));
 
-        recorded.respond('structure', () => {
-            throw new Error('connection lost');
+        recorded.onExecute((sql) => {
+            recorded.respond('structure', () => {
+                throw new Error('connection lost');
+            });
+
+            return [done(sql, 0)];
         });
 
         await click(byText('[role=dialog] button', 'Apply'));
