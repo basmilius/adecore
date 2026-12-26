@@ -203,6 +203,44 @@ describe('QueryConsole in a DOM', () => {
         expect(methods).toEqual(['transaction', 'execute', 'transaction', 'execute']);
     });
 
+    test('with auto-commit off runs nothing when a page still loading found the session gone after the transaction began', async () => {
+        await mounted.unmount();
+        await client.dispose();
+        const rows: RowsResult = { columns: [{ name: 'id', type: 'INT', kind: 'integer' }], rows: [[1]], hasMore: true, elapsedMs: 0 };
+        recorded.onExecute((sql) => [{ kind: 'rows', sql, ...rows }]);
+        recorded.respond('page', () => rows);
+        let losePage = (): void => {};
+        let answerBegin = (): void => {};
+
+        client = clientOver((request) => {
+            if (request.method === 'page' && recorded.of('page').length === 0) {
+                void recorded.transport(request);
+
+                return new Promise((resolve) => (losePage = () => resolve({ id: request.id, ok: false, error: { code: 'unknown-session', message: 'gone' } })));
+            }
+
+            if (request.method === 'transaction') {
+                return new Promise((resolve) => (answerBegin = () => resolve({ id: request.id, ok: true, result: { active: true } })));
+            }
+
+            return recorded.transport(request);
+        });
+
+        mounted = await mount(<QueryConsole connection={connection} defaultValue="SELECT * FROM customers" />, { client, storage });
+        await click(byText('button', 'Run'));
+        await click(byLabel('Next page'));
+        await click(find('[role=switch][aria-label=Auto-commit]'));
+        await click(byText('button', 'Run'));
+        losePage();
+        await settle();
+        answerBegin();
+        await settle();
+
+        expect(recorded.executed()).toHaveLength(1);
+        expect(document.body.textContent).toContain('so nothing ran');
+        expect(document.body.textContent).not.toContain('Transaction open');
+    });
+
     test('a canceled run shows what ran before the cancel and the transaction it left open', async () => {
         await mounted.unmount();
         await client.dispose();

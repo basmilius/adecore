@@ -62,7 +62,7 @@ const page = await session.rows('main', 'customers', { offset: 0, limit: 100, wh
 | `import(schema, table, request, options?)`   | The number of rows inserted                                                                  |
 | `close()`                                    | Nothing. Closes the session.                                                                 |
 
-Every method but `close` takes `RequestOptions` (`{ signal? }`) last, and `execute` takes `ExecuteOptions`, which adds `schema`, `limit`, `cellLimit` and `maxBytes`. [Methods](/database/guide/protocol#methods) describes each on the server.
+Every method but `close` takes `RequestOptions` (`{ signal? }`) last, and `execute` takes `ExecuteOptions`, which adds `schema`, `limit`, `cellLimit`, `maxBytes` and `needsTransaction`. With `needsTransaction` it sends nothing and fails with `unknown-session` when the server lost the session that held the transaction. [Methods](/database/guide/protocol#methods) describes each on the server.
 
 `export` takes an `ExportRequest`, `{ source, format, path, header?, tableName? }`, and `import` an `ImportRequest`, `{ path, format, header, columns }`; see [Files](/database/guide/files). A `TableRef` names a table by `connectionId`, `schema` and `table`.
 

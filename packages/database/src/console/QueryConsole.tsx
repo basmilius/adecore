@@ -328,7 +328,12 @@ export function QueryConsole({
             }
 
             // A cancel that stopped the run midway still answers what ran and whether a transaction stayed open.
-            const executed = await session.execute(target, { schema: activeSchema, limit: PAGE_SIZE, signal: controller.signal });
+            const executed = await session.execute(target, {
+                schema: activeSchema,
+                limit: PAGE_SIZE,
+                signal: controller.signal,
+                needsTransaction: mode === 'manual'
+            });
             record(outcomeOf(executed.results));
 
             if (generation.current !== mine) {

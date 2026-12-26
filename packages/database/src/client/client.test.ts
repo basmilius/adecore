@@ -294,6 +294,34 @@ describe('requests', () => {
 });
 
 describe('unknown-session', () => {
+    test('an answer of the session that went says nothing of the one opened since, where a run that needs the transaction sends nothing', async () => {
+        const page = Promise.withResolvers<DatabaseResponse>();
+        const begin = Promise.withResolvers<DatabaseResponse>();
+        const ids: Record<string, string> = {};
+        const { transport, methods } = scripted((request) => {
+            const first = ids[request.method] === undefined;
+            ids[request.method] ??= request.id;
+
+            return !first ? undefined : request.method === 'page' ? page.promise : request.method === 'transaction' ? begin.promise : undefined;
+        });
+        const session = createDatabaseClient(transport).session(connection);
+        const paging = session.page('SELECT 1', { offset: 0, limit: 1 });
+        const beginning = session.transaction('begin');
+        await Bun.sleep(0);
+        page.resolve(err(ids.page!, 'unknown-session'));
+        await paging;
+        begin.resolve({ id: ids.transaction!, ok: true, result: { active: true } });
+        await beginning;
+
+        expect(session.inTransaction).toBe(false);
+        expect(await caught(session.execute('UPDATE t SET a = 1', { needsTransaction: true }))).toMatchObject({ code: 'unknown-session' });
+        expect(methods()).not.toContain('execute');
+
+        await session.transaction('begin');
+        await session.execute('UPDATE t SET a = 1', { needsTransaction: true });
+        expect(methods().filter((method) => method === 'open' || method === 'execute')).toEqual(['open', 'open', 'execute']);
+    });
+
     test.each(['execute', 'page'] as const)('takes the open transaction along when %s finds the session gone', async (method) => {
         let gone = false;
         const { transport } = scripted((request) => {
