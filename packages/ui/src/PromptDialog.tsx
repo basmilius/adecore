@@ -106,6 +106,7 @@ export function PromptDialog({
 
     const { value, body } = draft;
     const working = busy || step.busy;
+    const blocked = working || confirmDisabled || (field !== undefined && !allowEmpty && value.trim() === '');
 
     const setValue = (next: string): void => setDraft({ ...draft, value: next });
 
@@ -127,7 +128,7 @@ export function PromptDialog({
     };
 
     const submit = (): void => {
-        if (!working && !confirmDisabled && (field === undefined || allowEmpty || value.trim() !== '')) {
+        if (!blocked) {
             void run();
         }
     };
@@ -179,11 +180,7 @@ export function PromptDialog({
                             {secondary.label}
                         </Button>
                     )}
-                    <Button
-                        variant={danger ? 'danger' : 'primary'}
-                        disabled={working || confirmDisabled || (field !== undefined && !allowEmpty && value.trim() === '')}
-                        onClick={submit}
-                    >
+                    <Button variant={danger ? 'danger' : 'primary'} disabled={blocked} onClick={submit}>
                         {confirmIcon && <Icon icon={confirmIcon} size={12} />}
                         {working && confirmBusyLabel !== undefined ? confirmBusyLabel : confirmLabel}
                     </Button>

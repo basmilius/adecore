@@ -3,11 +3,8 @@ import i18next from 'i18next';
 import { act, useState } from 'react';
 import type { Root } from 'react-dom/client';
 import { ColorWheelPicker, type ColorWheelPickerProps } from './ColorWheelPicker.tsx';
+import { press, settle } from './render.fixture.test.tsx';
 import { UIProvider } from './UIProvider.tsx';
-
-const i18n = i18next.createInstance();
-
-await i18n.init({ lng: 'en', fallbackLng: 'en', resources: {}, interpolation: { escapeValue: false } });
 
 type Tone = 'red' | 'amber' | 'green' | 'blue' | 'violet' | 'gray' | 'stone' | 'plain';
 
@@ -45,7 +42,7 @@ describe('a color wheel picker in a page', () => {
         const [value, setValue] = useState<Tone>(base.value);
 
         return (
-            <UIProvider i18n={i18n}>
+            <UIProvider i18n={i18next}>
                 <ColorWheelPicker<Tone>
                     {...base}
                     {...props}
@@ -60,12 +57,6 @@ describe('a color wheel picker in a page', () => {
         );
     }
 
-    const settle = async (): Promise<void> => {
-        await act(async () => {
-            await new Promise((resolve) => setTimeout(resolve, 20));
-        });
-    };
-
     const trigger = (): HTMLButtonElement => container.querySelector<HTMLButtonElement>('button[aria-haspopup]')!;
 
     const swatch = (name: string): HTMLButtonElement | null =>
@@ -79,12 +70,6 @@ describe('a color wheel picker in a page', () => {
         await act(async () => root.render(<Harness />));
         await act(async () => trigger().click());
         await settle();
-    };
-
-    const press = async (key: string): Promise<void> => {
-        await act(async () => {
-            (document.activeElement as HTMLElement).dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
-        });
     };
 
     beforeEach(() => {

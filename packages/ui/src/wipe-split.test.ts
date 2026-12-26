@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { WIPE_KEY_STEP, splitAt, splitForKey } from './wipe-split.ts';
+import { splitAt, splitForKey } from './wipe-split.ts';
 
 describe('splitAt', () => {
     test('the pointer names its share of the frame', () => {
@@ -18,8 +18,8 @@ describe('splitAt', () => {
 
 describe('splitForKey', () => {
     test('the arrows move the handle a step', () => {
-        expect(splitForKey(0.5, 'ArrowLeft')).toBeCloseTo(0.5 - WIPE_KEY_STEP);
-        expect(splitForKey(0.5, 'ArrowRight')).toBeCloseTo(0.5 + WIPE_KEY_STEP);
+        expect(splitForKey(0.5, 'ArrowLeft')).toBeCloseTo(0.48, 5);
+        expect(splitForKey(0.5, 'ArrowRight')).toBeCloseTo(0.52, 5);
     });
 
     test('a step never leaves the frame', () => {

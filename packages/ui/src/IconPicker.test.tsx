@@ -1,35 +1,14 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import i18next from 'i18next';
+import { describe, expect, test } from 'bun:test';
 import { Bug, Cloud, GitBranch, Rocket, Server } from 'lucide-react';
-import { type ReactNode } from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
-import { setFormatSource, type FormatSource } from './format/locale.ts';
 import { IconPicker, type IconPickerGroup } from './IconPicker.tsx';
-import { fakeFormatSource } from './testing/fake-source.ts';
-import { UIProvider } from './UIProvider.tsx';
-
-const i18n = i18next.createInstance();
-
-await i18n.init({ lng: 'en', fallbackLng: 'en', resources: {}, interpolation: { escapeValue: false } });
+import { installFakeFormats, render } from './render.fixture.test.tsx';
 
 const GROUPS: IconPickerGroup[] = [
     { id: 'code', label: 'Code', icons: { 'git-branch': GitBranch, bug: Bug } },
     { id: 'infra', label: 'Infrastructure', icons: { server: Server, cloud: Cloud, rocket: Rocket } }
 ];
 
-let previousFormatSource: FormatSource;
-
-beforeEach(() => {
-    previousFormatSource = setFormatSource(fakeFormatSource());
-});
-
-afterEach(() => {
-    setFormatSource(previousFormatSource);
-});
-
-function render(node: ReactNode): string {
-    return renderToStaticMarkup(<UIProvider i18n={i18n}>{node}</UIProvider>);
-}
+installFakeFormats();
 
 describe('an icon picker', () => {
     test('offers to clear a chosen icon beside the trigger, and nothing to clear while there is none', () => {

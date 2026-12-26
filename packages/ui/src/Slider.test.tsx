@@ -1,29 +1,8 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import i18next from 'i18next';
-import { type ReactNode } from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
-import { setFormatSource, type FormatSource } from './format/locale.ts';
+import { describe, expect, test } from 'bun:test';
+import { installFakeFormats, render } from './render.fixture.test.tsx';
 import { Slider } from './Slider.tsx';
-import { fakeFormatSource } from './testing/fake-source.ts';
-import { UIProvider } from './UIProvider.tsx';
 
-const i18n = i18next.createInstance();
-
-await i18n.init({ lng: 'en', fallbackLng: 'en', resources: {}, interpolation: { escapeValue: false } });
-
-let previousFormatSource: FormatSource;
-
-beforeEach(() => {
-    previousFormatSource = setFormatSource(fakeFormatSource());
-});
-
-afterEach(() => {
-    setFormatSource(previousFormatSource);
-});
-
-function render(node: ReactNode): string {
-    return renderToStaticMarkup(<UIProvider i18n={i18n}>{node}</UIProvider>);
-}
+installFakeFormats();
 
 describe('a slider', () => {
     test('names its range input after the visible label and says the value with its unit', () => {

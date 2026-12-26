@@ -62,11 +62,18 @@ export interface SelectProps<T extends string> {
     ref?: Ref<HTMLButtonElement>;
 }
 
-export function isGroup<T extends string>(entry: SelectItem<T> | SelectGroup<T>): entry is SelectGroup<T> {
-    return Array.isArray((entry as SelectGroup<T>).items);
+/* `groups` is null for a list without them; `flat` holds every option either way. */
+export function optionsOf<T extends string>(items: SelectProps<T>['items']): { groups: SelectGroup<T>[] | null; flat: SelectItem<T>[] } {
+    if (!Array.isArray((items[0] as SelectGroup<T> | undefined)?.items)) {
+        return { groups: null, flat: items as SelectItem<T>[] };
+    }
+
+    const groups = items as SelectGroup<T>[];
+
+    return { groups, flat: groups.flatMap((group) => group.items) };
 }
 
-export const TRIGGER_SIZE = {
+const TRIGGER_SIZE = {
     sm: 'h-7 gap-1 px-2',
     md: 'h-8 gap-1.5 px-2'
 } as const;

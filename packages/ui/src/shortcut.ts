@@ -160,7 +160,6 @@ export function matchesShortcut(target: Shortcut, event: KeyLike, apple: boolean
     return !isAltGrText(event, apple) && matchesKey(target.key, event);
 }
 
-/* The punctuation keys by their code, the other way round from `PUNCTUATION_CODES`. */
 const PUNCTUATION_BY_CODE: Readonly<Record<string, string>> = /* @__PURE__ */ Object.fromEntries(
     Object.entries(PUNCTUATION_CODES).map(([key, code]) => [code, key])
 );

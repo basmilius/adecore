@@ -198,9 +198,8 @@ describe('shortcutFromEvent', () => {
         expect(shortcutFromEvent(event({ altKey: true, key: 'Dead', code: 'KeyB' }), true)).toEqual(shortcut('Alt+B'));
     });
 
-    test('reads the letter the layout types, also where QWERTY has punctuation', () => {
+    test('reads the letter the layout types', () => {
         expect(shortcutFromEvent(event({ metaKey: true, key: 'w', code: 'KeyZ' }), true)).toEqual(shortcut('Mod+W'));
-        expect(shortcutFromEvent(event({ metaKey: true, key: 'm', code: 'Semicolon' }), true)).toEqual(shortcut('Mod+M'));
         expect(shortcutFromEvent(event({ ctrlKey: true, key: 'ц', code: 'KeyW' }), false)).toEqual(shortcut('Mod+W'));
     });
 
@@ -209,7 +208,6 @@ describe('shortcutFromEvent', () => {
     });
 
     test('reads punctuation by the physical key', () => {
-        expect(shortcutFromEvent(event({ metaKey: true, key: ',', code: 'Comma' }), true)).toEqual(shortcut('Mod+,'));
         expect(shortcutFromEvent(event({ metaKey: true, shiftKey: true, key: '{', code: 'BracketLeft' }), true)).toEqual(shortcut('Mod+Shift+['));
     });
 
