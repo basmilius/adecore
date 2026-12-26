@@ -1,10 +1,25 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { ContextMenu } from '@adecore/ui';
+import { ContextMenu, setApplePlatform } from '@adecore/ui';
 import { useState } from 'react';
 import type { DatabaseNotice } from '../actions.ts';
 import type { Value } from '../protocol/index.ts';
 import type { Mounted } from '../testing/dom/harness.tsx';
-import { byText, clientOver, click, contextMenu, find, findAll, focus, MOD, mount, perform, press, type, waitFor } from '../testing/dom/harness.tsx';
+import {
+    byText,
+    clientOver,
+    click,
+    contextMenu,
+    doubleClick,
+    find,
+    findAll,
+    focus,
+    MOD,
+    mount,
+    perform,
+    press,
+    type,
+    waitFor
+} from '../testing/dom/harness.tsx';
 import { fakeDatabaseTransport } from '../testing/index.ts';
 import { DataGrid } from './DataGrid.tsx';
 import type { GridSort } from './sort.ts';
@@ -427,5 +442,120 @@ describe('DataGrid writing to a block of cells', () => {
 
         await click(byText('[role=menuitem]', 'Set NULL'));
         expect(commits).toEqual(['row:0/1=null', 'row:1/1=null', 'row:2/1=null']);
+    });
+
+    test('keeps the text typed so far when a double click selects a word in the editor', async () => {
+        await doubleClick(findAll('[role=gridcell]')[1]!);
+        await type(editor(), 'hello world');
+        await doubleClick(editor());
+        expect(editor().value).toBe('hello world');
+
+        await press(editor(), 'Enter');
+        expect(commits).toEqual(['row:0/1="hello world"']);
+    });
+
+    test('sets a picked column to NULL from the menu of a cell in it', async () => {
+        await click(columnHeaders()[1]!);
+        await contextMenu(findAll('[role=gridcell]')[3]!);
+        expect(byText('[role=menuitem]', /^Edit 3 cells…/)).toBeDefined();
+
+        await click(byText('[role=menuitem]', 'Set NULL'));
+        expect(commits).toEqual(['row:0/1=null', 'row:1/1=null', 'row:2/1=null']);
+    });
+
+    test('drops a picked column when the menu opens on a cell outside it, also on the focused one', async () => {
+        const grid = find('[role=grid]');
+        await focus(grid);
+        await press(grid, 'ArrowDown');
+        await click(columnHeaders()[1]!);
+        expect(columnHeaders()[1]!.getAttribute('aria-selected')).toBe('true');
+
+        await contextMenu(findAll('[role=gridcell]')[0]!);
+        expect(columnHeaders()[1]!.getAttribute('aria-selected')).toBe('false');
+    });
+
+    test('keeps the block under a Ctrl+click on macOS, which opens the menu', async () => {
+        const previous = setApplePlatform(() => true);
+
+        try {
+            await selectNames();
+
+            await perform(() => {
+                findAll('[role=gridcell]')[3]!.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true, ctrlKey: true }));
+            });
+
+            expect(findAll('[role=gridcell][data-ranged]')).toHaveLength(3);
+        } finally {
+            setApplePlatform(previous);
+        }
+    });
+});
+
+describe('DataGrid editing a preview', () => {
+    test('cancels the edit when the whole value fails to load', async () => {
+        const mounted = await mount(
+            <DataGrid
+                label="Posts"
+                columns={columns}
+                rows={[{ key: 'row:0', number: 1, cells: [1, { kind: 'longText', preview: LONG.slice(0, 1024), length: LONG.length }] }]}
+                editable
+                loadValue={() => Promise.reject(new Error('offline'))}
+            />
+        );
+
+        try {
+            await doubleClick(findAll('[role=gridcell]')[1]!);
+            expect(findAll('[aria-label^="Loading full value"]')).toEqual([]);
+            expect(findAll('[role=gridcell]')[1]!.textContent).toStartWith('xxx');
+        } finally {
+            await mounted.unmount();
+        }
+    });
+});
+
+describe('DataGrid picking the members of a set', () => {
+    let mounted: Mounted;
+    let commits: string[];
+
+    const openPicker = async (): Promise<void> => {
+        await doubleClick(findAll('[role=gridcell]')[0]!);
+        await waitFor(() => find('[role=menu]'));
+    };
+
+    beforeEach(async () => {
+        commits = [];
+
+        mounted = await mount(
+            <DataGrid
+                label="Tags"
+                columns={[{ name: 'tags', type: "set('a','b')", kind: 'text', nullable: true }]}
+                rows={[{ key: 'row:0', number: 1, cells: [null] }]}
+                editable
+                onCommit={(rowKey, column, value) => commits.push(`${rowKey}/${column}=${JSON.stringify(value)}`)}
+            />
+        );
+    });
+
+    afterEach(async () => {
+        await mounted.unmount();
+    });
+
+    test('leaves NULL alone when the menu closes untouched', async () => {
+        await openPicker();
+        await press(find('[role=menu]'), 'Escape');
+        expect(findAll('[role=menu]')).toEqual([]);
+        expect(commits).toEqual([]);
+    });
+
+    test('writes the members once one was toggled, and an empty set when none is left', async () => {
+        await openPicker();
+        await click(byText('[role=menuitemcheckbox]', 'b'));
+        await press(find('[role=menu]'), 'Escape');
+
+        await openPicker();
+        await click(byText('[role=menuitemcheckbox]', 'b'));
+        await click(byText('[role=menuitemcheckbox]', 'b'));
+        await press(find('[role=menu]'), 'Escape');
+        expect(commits).toEqual(['row:0/0="b"', 'row:0/0=""']);
     });
 });

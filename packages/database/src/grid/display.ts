@@ -52,7 +52,8 @@ export function numeralText(numeral: string | number, notation: NumberNotation):
 
 /* Identifiers are labels, even when the database stores their characters as a number. */
 export function columnNotation(column: GridColumn, notation: NumberNotation): NumberNotation {
-    const identifierName = (name: string): boolean => /^(?:id|.+_id)$/i.test(name) || /(?:Id|ID)$/.test(name);
+    // An uppercase name that only ends in the letters ID, such as AMOUNT_PAID, is no identifier.
+    const identifierName = (name: string): boolean => /^(?:id|.+_id)$/i.test(name) || /(?:Id|[^A-Z]ID)$/.test(name);
 
     return column.primaryKey === true ||
         column.foreignKey === true ||

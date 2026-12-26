@@ -17,10 +17,6 @@ export function rectBetween(from: CellPosition, to: CellPosition): CellRect {
     };
 }
 
-export function rectContains(rect: CellRect | null, row: number, column: number): boolean {
-    return rect !== null && row >= rect.top && row <= rect.bottom && column >= rect.left && column <= rect.right;
-}
-
 export function fullRect(rows: number, columns: number): CellRect | null {
     return rows === 0 || columns === 0 ? null : { top: 0, bottom: rows - 1, left: 0, right: columns - 1 };
 }
