@@ -549,6 +549,10 @@ export class CodexBackend implements ChatBackend {
                 // A new objective starts over, its tokens and time included.
                 if (current !== null) {
                     await transport.request('thread/goal/clear', { threadId, origin: 'user' });
+
+                    if (run.stopped) {
+                        return;
+                    }
                 }
 
                 await this.setGoal(transport, { objective: command.objective, status: 'paused' });

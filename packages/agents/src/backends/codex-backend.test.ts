@@ -346,6 +346,50 @@ test('a Stop ends a goal command where it is, and Codex starts no turn on the go
     }
 });
 
+test('a Stop while the goal before it is cleared never sets the new one', async () => {
+    const methods: string[] = [];
+    const events: BackendEvent[] = [];
+    let replacing = false;
+    const requests: NonNullable<Parameters<typeof fakeCodexWith>[0]['requests']> = [];
+
+    requests.push = (request) => {
+        if (replacing && request!.method === 'thread/goal/clear') {
+            backend.interrupt();
+        }
+
+        return methods.push(request!.method);
+    };
+
+    const fake = inProcess(fakeCodexWith({ requests }));
+
+    const backend: CodexBackend = new CodexBackend(
+        { ...launch, spawn: fake.spawn },
+        { onEvent: (event) => void events.push(event) },
+        { client: DEFAULT_CODEX_CLIENT }
+    );
+
+    const send = async (text: string): Promise<void> => {
+        backend.sendTurn({ text, preamble: null, attachments: [], mentions: [], skills: [] });
+        await flush();
+    };
+
+    await backend.start();
+    await send('/goal steps:1');
+    fake.started[0]?.runLater();
+    await flush();
+    methods.length = 0;
+    events.length = 0;
+    replacing = true;
+    await send('/goal steps:3');
+    await backend.dispose();
+
+    expect(methods).toContain('thread/goal/clear');
+    expect(methods).not.toContain('turn/start');
+    expect(methods.slice(methods.indexOf('thread/goal/clear'))).not.toContain('thread/goal/set');
+    expect(events.findLast((event) => event.type === 'goal')?.goal).toBeNull();
+    expect(events.flatMap((event) => (event.type === 'turn.done' ? [event.state] : []))).toEqual(['aborted']);
+});
+
 test('a terminal left behind by its turn whose process Codex no longer lists ends stopped, while a live one keeps running', async () => {
     const { backend, fake, events } = await startCodex();
     backend.sendTurn({ text: 'serve\nserve-lost', preamble: null, attachments: [], mentions: [], skills: [] });
