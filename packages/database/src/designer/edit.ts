@@ -20,9 +20,10 @@ function toggled(names: readonly string[], name: string): string[] {
 /*
  * What the lists of a draft call a column: its name, or its key while another column has the same
  * name. A name passes through others while it is typed, and must not take over what they are in.
+ * The key follows a NUL, which no column name can hold, so it is never read as the name of a column.
  */
 export function columnReference(columns: readonly ColumnDraft[], column: ColumnDraft): string {
-    return columns.some((other) => other.key !== column.key && other.name === column.name) ? column.key : column.name;
+    return columns.some((other) => other.key !== column.key && other.name === column.name) ? `\0${column.key}` : column.name;
 }
 
 /* Replaces the columns and lets every key, index and foreign key follow the ones they name. */

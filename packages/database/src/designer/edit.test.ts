@@ -92,7 +92,17 @@ describe('editing columns', () => {
         expect(patchColumn(clash, total, { name: 'sum' }).indexes[0]!.columns).toEqual(['user_id', 'sum']);
         expect(patchColumn(clash, keyOf(base, 'user_id'), { name: 'buyer_id' }).indexes[0]!.columns).toEqual(['buyer_id', 'user_id']);
         expect(removeColumn(clash, total).indexes[0]!.columns).toEqual(['user_id']);
-        expect(togglePrimaryKey(clash, total).primaryKey).toEqual(['id', total]);
+        expect(togglePrimaryKey(clash, total).primaryKey).toEqual(['id', columnReference(clash.columns, clash.columns[2]!)]);
+    });
+
+    test('a column named like the key of another is never taken for it', () => {
+        const id = keyOf(base, 'id');
+        const total = keyOf(base, 'total');
+        const named = patchColumn(base, keyOf(base, 'user_id'), { name: id });
+        const keyed: TableDraft = { ...named, primaryKey: ['id', id], indexes: [{ ...named.indexes[0]!, columns: ['id', id] }] };
+        const next = [{ name: 'id' }, { name: 'sum' }].reduce<TableDraft>((draft, patch) => patchColumn(draft, total, patch), keyed);
+        expect(next.primaryKey).toEqual(['id', id]);
+        expect(next.indexes[0]!.columns).toEqual(['id', id]);
     });
 
     test('a rename follows a foreign key to the table itself, and a removal takes it along', () => {
