@@ -155,12 +155,17 @@ function sameNames(left: readonly string[], right: readonly string[]): boolean {
 
 /* Takes the entry of a foreign key out of the list, since two keys may differ in nothing but when they are checked. */
 function takeTiming(timings: ForeignKeyTiming[], foreignKey: ForeignKeyInfo): string | undefined {
-    const at = timings.findIndex(
-        (timing) =>
-            sameNames(timing.columns, foreignKey.columns) &&
-            sameNames([timing.referencedTable], [foreignKey.referencedTable]) &&
-            (timing.referencedColumns.length === 0 || sameNames(timing.referencedColumns, foreignKey.referencedColumns))
-    );
+    const find = (referencedColumns: readonly string[]): number =>
+        timings.findIndex(
+            (timing) =>
+                sameNames(timing.columns, foreignKey.columns) &&
+                sameNames([timing.referencedTable], [foreignKey.referencedTable]) &&
+                sameNames(timing.referencedColumns, referencedColumns)
+        );
+
+    const named = find(foreignKey.referencedColumns);
+    // Only then one that names no columns, or it would go to another key between the same tables.
+    const at = named < 0 ? find([]) : named;
 
     return at < 0 ? undefined : timings.splice(at, 1)[0]!.clause;
 }

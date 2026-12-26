@@ -382,6 +382,11 @@ describe('when SQLite checks a foreign key', () => {
         ]);
     });
 
+    test('stays with a key that names no columns beside one that names others of the same table', () => {
+        const ddl = 'CREATE TABLE t (id INTEGER REFERENCES a DEFERRABLE INITIALLY DEFERRED REFERENCES a (alt))';
+        expect(timingsOf(ddl, [reference('a', ['alt']), reference('a')])).toEqual([undefined, 'DEFERRABLE INITIALLY DEFERRED']);
+    });
+
     test('is found for a key that names no referenced columns', () => {
         expect(timingsOf('CREATE TABLE t (id INTEGER REFERENCES [a] DEFERRABLE)', [reference('a', ['key'])])).toEqual(['DEFERRABLE']);
     });
