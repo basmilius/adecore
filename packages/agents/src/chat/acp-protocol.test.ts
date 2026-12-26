@@ -17,10 +17,10 @@ import {
 } from '../backends/acp-protocol.ts';
 import type { BackendEvent } from '../backends/backend.ts';
 import { ModelCatalog } from '../providers/catalog.ts';
+import { probeThread } from './chat-session.fixture.test.ts';
 import turnCapture from './fixtures/acp-v1-turn.json';
 import grokCompact from './fixtures/grok-1.0.70-compact.json';
 import { ThreadProjector } from './projector.ts';
-import { ChatThread } from './thread.ts';
 
 const MODES: AcpModeMap = { supervised: ['default'], 'auto-accept-edits': ['accept-edits'], 'full-access': ['bypass'] };
 
@@ -249,20 +249,13 @@ describe('AcpProtocol', () => {
     });
 
     test('a captured turn projects into a thread a person reads', () => {
-        const thread = new ChatThread({
-            chatId: 'probe',
+        const thread = probeThread({
             provider: 'example',
             cwd: '/work/demo',
             agentSessionId: 'sess_7f2a',
-            model: null,
             selection: catalog.normalize(undefined),
-            runtimeMode: 'supervised',
-            running: true,
             status: 'running',
-            activeTurnId: 'turn-1',
-            slashCommands: [],
-            usage: { contextTokens: 0, contextWindow: null, costUsd: 0, turns: 0 },
-            createdAt: 1
+            activeTurnId: 'turn-1'
         });
 
         thread.upsert({ id: 'turn-1', kind: 'turn', createdAt: 1, turnId: 'turn-1', state: 'running', promptItemId: null } as never);

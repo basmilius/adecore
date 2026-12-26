@@ -42,9 +42,9 @@ test('treats the query as plain text', () => {
     expect(searchThreadItems([user('u', 'a (b) c'), user('v', 'a b c')], '(b)', { limit: 10 }).map((hit) => hit.itemId)).toEqual(['u']);
 });
 
-test('stops at the limit', () => {
+test('stops at the limit, with the newest hits first', () => {
     const items = [user('1', 'x'), user('2', 'x'), user('3', 'x')];
-    expect(searchThreadItems(items, 'x', { limit: 2 })).toHaveLength(2);
+    expect(searchThreadItems(items, 'x', { limit: 2 }).map((hit) => hit.itemId)).toEqual(['3', '2']);
     expect(searchThreadItems(items, 'x', { limit: 0 })).toEqual([]);
 });
 
@@ -149,10 +149,4 @@ test('searches the fallback of a UI block rather than its source', () => {
 
     expect(searchThreadItems([item], 'needle', { limit: 1 })).toEqual([]);
     expect(searchThreadItems([item], 'open tasks After', { limit: 1 })).toHaveLength(1);
-});
-
-test('keeps the newest hits when there are more than the limit, newest first', () => {
-    const items = [user('1', 'x'), user('2', 'x'), user('3', 'x')];
-
-    expect(searchThreadItems(items, 'x', { limit: 2 }).map((hit) => hit.itemId)).toEqual(['3', '2']);
 });

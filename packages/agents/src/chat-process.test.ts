@@ -152,17 +152,17 @@ describe('ChatChild', () => {
 });
 
 describe('killProcessTree', () => {
-    test('signals the process group on a platform that has one', () => {
+    test.each(['SIGTERM', 'SIGKILL'] as const)('sends %s to the process group on a platform that has one', (signal) => {
         const signaled: Array<[number, string]> = [];
         const started: string[][] = [];
 
-        killProcessTree(4242, 'SIGTERM', {
+        killProcessTree(4242, signal, {
             platform: 'darwin',
-            kill: (pid, signal) => signaled.push([pid, signal]),
+            kill: (pid, sent) => signaled.push([pid, sent]),
             run: (command) => started.push(command)
         });
 
-        expect(signaled).toEqual([[-4242, 'SIGTERM']]);
+        expect(signaled).toEqual([[-4242, signal]]);
         expect(started).toEqual([]);
     });
 

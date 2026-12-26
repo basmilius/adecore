@@ -232,6 +232,40 @@ test('a transcript that cannot be read is left out, and the rest is listed', asy
     expect(codexSessions.map((session) => session.sessionId)).toEqual(['kept']);
 });
 
+test('a root that cannot be read fails the listing, and a folder below it costs only its own sessions', async () => {
+    const claude = '/home/.claude/projects';
+    const codex = '/home/.codex/sessions';
+    const folder = '/work/app';
+    const rollout = (id: string) =>
+        lines({ type: 'session_meta', payload: { id, cwd: folder } }, { type: 'event_msg', payload: { type: 'user_message', message: 'hi' } });
+
+    const { fs } = memoryFs({
+        [`${codex}/2026/10/10/rollout-1-denied.jsonl`]: { content: rollout('denied') },
+        [`${codex}/2026/10/09/rollout-1-kept.jsonl`]: { content: rollout('kept') }
+    });
+
+    const denying = (denied: string): SessionFs => ({
+        ...fs,
+        readdir: async (path) => (path.replaceAll('\\', '/') === denied ? Promise.reject(new Error('denied')) : fs.readdir(path))
+    });
+
+    const kept = await listCodexSessions({ sessionsDir: codex, folder, fs: denying(`${codex}/2026/10/10`) });
+    expect(kept.map((session) => session.sessionId)).toEqual(['kept']);
+    await expect(listCodexSessions({ sessionsDir: codex, folder, fs: denying(codex) })).rejects.toThrow('denied');
+    await expect(listClaudeSessions({ projectsDir: claude, folder, fs: denying(`${claude}/${claudeProjectSlug(folder)}`) })).rejects.toThrow('denied');
+});
+
+test('the real disk has no names in a folder that is not there or a stray file, and says so when it cannot read one', async () => {
+    const fs = await nodeSessionFs();
+
+    expect(await fs.readdir(join(import.meta.dir, 'missing'))).toEqual([]);
+    expect(await fs.readdir(import.meta.path)).toEqual([]);
+
+    if (process.platform !== 'win32') {
+        await expect(fs.readdir(join(import.meta.dir, 'x'.repeat(1_000)))).rejects.toMatchObject({ code: 'ENAMETOOLONG' });
+    }
+});
+
 test('nothing outside the given roots is read', async () => {
     const claude = '/home/.claude/projects';
     const codex = '/home/.codex/sessions';

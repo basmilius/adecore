@@ -86,7 +86,7 @@ While a goal is active, messages queue, `delivery: "steer"` included. `chat.goal
 
 `findClaudeSession(projectsDir, sessionId, cwd?)` returns the path of a Claude session's transcript, searching `cwd`'s project folder first. It caches the location, so call it as often as you need.
 
-`listClaudeSessions` and `listCodexSessions` from `@adecore/agents/chat` list CLI sessions started outside your app, newest first, as `ExternalSession` records. They read through a `SessionFs`, and `nodeSessionFs()` reads the real disk. Both leave out Codex forks and subagents (`isForkOrSubagent`).
+`listClaudeSessions` and `listCodexSessions` from `@adecore/agents/chat` list CLI sessions started outside your app, newest first, as `ExternalSession` records. They read through a `SessionFs`, and `nodeSessionFs()` reads the real disk. Both reject when the sessions folder is there but cannot be read, so show that to the user instead of an empty list. Both leave out Codex forks and subagents (`isForkOrSubagent`).
 
 ## Visuals
 

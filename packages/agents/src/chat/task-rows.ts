@@ -9,7 +9,7 @@ export const DEFAULT_TASK_REMOVED_REASON = 'it was removed';
  * writing it twice changes nothing. A new row joins the turn that is running, which is the turn that
  * ran the tool; a canceled task gets one note saying why its row failed.
  */
-export function taskRowItems(session: Pick<ChatSession, 'thread' | 'info'>, task: Task, removedReason: string = DEFAULT_TASK_REMOVED_REASON): ChatItem[] {
+export function taskRowItems(session: Pick<ChatSession, 'thread' | 'info'>, task: Task, removedReason: string): ChatItem[] {
     const id = taskRowId(task.id);
     const existing = session.thread.get(id);
     const row: ChatSubagentItem = {
