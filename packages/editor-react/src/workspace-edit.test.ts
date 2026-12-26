@@ -143,7 +143,7 @@ describe('workspace edits that move a file', () => {
         expect(order).toEqual(['save', 'rename']);
     });
 
-    test('moves a file nobody has open after the edits that were made to it at its old place', async () => {
+    test('moves a file nobody has open and saves the edits made before and after it at its new place', async () => {
         const { saved, moves, host } = setup();
 
         const edit: WorkspaceEdit = {
@@ -155,10 +155,7 @@ describe('workspace edits that move a file', () => {
         };
 
         expect(await applyWorkspaceEdit(edit, host)).toEqual({ applied: true });
-        expect(saved.map((file) => [file.path, file.text])).toEqual([
-            ['/work/app/src/b.ts', 'let count = 2;\nuse(value);'],
-            ['/work/app/src/Moved.ts', 'let count = 2;\nuse(count);']
-        ]);
+        expect(saved.map((file) => [file.path, file.text])).toEqual([['/work/app/src/Moved.ts', 'let count = 2;\nuse(count);']]);
         expect(moves).toEqual([['/work/app/src/b.ts', '/work/app/src/Moved.ts']]);
     });
 
@@ -449,7 +446,7 @@ describe('workspace edit ordering', () => {
         expect(rig.saved).toEqual([]);
     });
 
-    test('runs a rename between the edits made before and after it, in order', async () => {
+    test('saves the edits made before and after a rename once, after it', async () => {
         const { host, ...rig } = setup();
         const order: string[] = [];
 
@@ -468,7 +465,7 @@ describe('workspace edit ordering', () => {
         };
 
         expect(await applyWorkspaceEdit(edit, { ...host, files })).toEqual({ applied: true });
-        expect(order).toEqual(['save /work/app/src/b.ts', 'rename /work/app/src/b.ts /work/app/src/c.ts', 'save /work/app/src/c.ts']);
+        expect(order).toEqual(['rename /work/app/src/b.ts /work/app/src/c.ts', 'save /work/app/src/c.ts']);
         expect(rig.staged).toEqual([]);
     });
 });
@@ -839,7 +836,7 @@ describe('workspace edits to a closed file that gets opened while they run', () 
     });
 });
 
-describe('workspace edits that save a closed file more than once', () => {
+describe('workspace edits with several steps on a closed file', () => {
     const path = '/work/app/src/b.ts';
     const movedUri = 'file:///work/app/src/Moved.ts';
 
@@ -882,23 +879,41 @@ describe('workspace edits that save a closed file more than once', () => {
     const first = { textDocument: { uri: closedUri, version: null }, edits: [{ range: range(0, 4, 9), newText: 'count' }] };
     const second = (uri: string) => ({ textDocument: { uri, version: null }, edits: [{ range: range(1, 4, 9), newText: 'count' }] });
 
-    test('saves a file again at the place it moved to', async () => {
+    test('saves a file once, at the place it moved to', async () => {
         const { disk, host } = strict();
         const edit: WorkspaceEdit = { documentChanges: [first, { kind: 'rename', oldUri: closedUri, newUri: movedUri }, second(movedUri)] };
 
         expect(await applyWorkspaceEdit(edit, host)).toEqual({ applied: true });
-        expect(disk.get('/work/app/src/Moved.ts')).toEqual({ text: 'let count = 2;\nuse(count);', mtime: 7 });
+        expect(disk.get('/work/app/src/Moved.ts')).toEqual({ text: 'let count = 2;\nuse(count);', mtime: 6 });
     });
 
-    test('saves two entries of one file when another file moves', async () => {
+    test('saves two entries of one file once when another file moves', async () => {
         const { disk, host } = strict((text) => `${text}\n`);
         const edit: WorkspaceEdit = { documentChanges: [first, second(closedUri), { kind: 'rename', oldUri: 'file:///work/app/src/c.ts', newUri: movedUri }] };
 
         expect(await applyWorkspaceEdit(edit, host)).toEqual({ applied: true });
-        expect(disk.get(path)).toEqual({ text: 'let count = 2;\nuse(count);\n', mtime: 7 });
+        expect(disk.get(path)).toEqual({ text: 'let count = 2;\nuse(count);\n', mtime: 6 });
     });
 
-    test('still refuses the second save when somebody else wrote the file in between', async () => {
+    test('never saves over what somebody else wrote right after its save', async () => {
+        const { disk, host } = strict();
+        const { save } = host.files;
+
+        host.files.save = async (batch) => {
+            host.files.save = save;
+            const reason = await save(batch);
+            disk.set(path, { text: 'theirs', mtime: 9 });
+
+            return reason;
+        };
+
+        const edit: WorkspaceEdit = { documentChanges: [first, second(closedUri), { kind: 'rename', oldUri: 'file:///work/app/src/c.ts', newUri: movedUri }] };
+
+        expect(await applyWorkspaceEdit(edit, host)).toEqual({ applied: true });
+        expect(disk.get(path)).toEqual({ text: 'theirs', mtime: 9 });
+    });
+
+    test('still refuses the save when somebody else wrote the file at the place it moved to', async () => {
         const { disk, host } = strict();
         const { rename } = host.files;
 

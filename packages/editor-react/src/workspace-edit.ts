@@ -86,7 +86,7 @@ function contentChangeOf(edit: TextEdit): EditorContentChange {
 interface Reads {
     /* The text an open editor had when it was read, by the URI it was read at. */
     readonly open: Map<string, { readonly text: string; readonly version: number | null }>;
-    /* What the machine had of a file no editor held, by the URI it was read at. A save of the edit itself brings it up to date for the next one. */
+    /* What the machine had of a file no editor held, by the URI it was read at. */
     readonly disks: Map<string, DiskText>;
 }
 
@@ -258,8 +258,9 @@ function problemWith(steps: readonly WorkspaceEditStep[], host: WorkspaceEditHos
  * anything under a folder target, has unsaved work, checked again right before the step runs. `overwrite` wins
  * over `ignoreIfExists`, as the protocol says. A created file that an editor still holds shows its new text.
  * The steps run in order and a step that no longer fits stops the edit there, with the steps before it applied
- * and nothing rolled back. A text step on a file that a later step deletes or replaces is left out. A folder
- * that only exists because an earlier move in the same edit made it is looked for where it was and refused.
+ * and nothing rolled back. A closed file with several text steps is saved by the last of them. A text step
+ * on a file that a later step deletes or replaces is left out. A folder that only exists because an earlier
+ * move in the same edit made it is looked for where it was and refused.
  */
 export async function applyWorkspaceEdit(edit: WorkspaceEdit, host: WorkspaceEditHost): Promise<ApplyWorkspaceEditResult> {
     const reads: Reads = { open: new Map(), disks: new Map() };
@@ -474,7 +475,6 @@ async function runDraft(step: PlannedTextStep, host: WorkspaceEditHost, running:
         return editOpen(step, host, running, uri, host.editorOf(uri));
     }
 
-    const files = host.files!;
     const path = fileUriToPath(step.uri);
     const disk = reads.disks.get(step.readUri);
 
@@ -490,18 +490,10 @@ async function runDraft(step: PlannedTextStep, host: WorkspaceEditHost, running:
         return null;
     }
 
-    const reason = await files.save([file]);
-
-    if (reason !== null || !ahead.some((later) => later.kind === 'edits' && later.readUri === step.readUri)) {
-        return reason;
+    // Saved once, by its last step, whose text holds the earlier ones: a second save would go against a file the first changed.
+    if (ahead.some((later) => later.kind === 'edits' && later.readUri === step.readUri && later.after !== later.before)) {
+        return null;
     }
 
-    // The next save of this file goes against what this one left, or the host would refuse it as changed on disk.
-    const left = await files.read(path);
-
-    if (left !== null) {
-        reads.disks.set(step.readUri, left);
-    }
-
-    return null;
+    return host.files!.save([file]);
 }
