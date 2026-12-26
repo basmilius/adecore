@@ -80,6 +80,24 @@ describe('hit tests', () => {
         expect(elementsIn(elements, { x: -10, y: -10, w: 200, h: 200 }).map((element) => element.id)).toEqual(['a']);
     });
 
+    test('a marquee takes a line drawn to the left, whose box has a negative width', () => {
+        const drawn: DrawingElement = {
+            ...base,
+            kind: 'line',
+            id: 'a',
+            x: 100,
+            y: 0,
+            w: -100,
+            h: 50,
+            points: [
+                [0, 0],
+                [-100, 50]
+            ]
+        };
+
+        expect(elementsIn([drawn], { x: 20, y: 10, w: 20, h: 40 })).toHaveLength(1);
+    });
+
     test('a marquee takes a turned element where it is drawn', () => {
         const turned: DrawingElement = { ...rect('a', 0, 0, 400, 20), angle: Math.PI / 2 };
         expect(elementsIn([turned], { x: 195, y: 100, w: 10, h: 10 }).map((element) => element.id)).toEqual(['a']);
@@ -124,12 +142,42 @@ describe('boxes', () => {
         expect(resizeRect(from, 'n', { x: 50, y: -50 }, true)).toEqual({ x: 0, y: -50, w: 200, h: 100 });
     });
 
+    test('keeping the proportions leaves the box on the side of the pointer when it crosses one axis', () => {
+        const from = { x: 0, y: 0, w: 100, h: 50 };
+
+        expect(resizeRect(from, 'se', { x: 200, y: -10 }, true)).toEqual({ x: 0, y: 0, w: 20, h: -10 });
+        expect(resizeRect(from, 'nw', { x: 120, y: -50 }, true)).toEqual({ x: 120, y: 40, w: -20, h: 10 });
+        expect(resizeRect(from, 'se', { x: -20, y: -100 }, true)).toEqual({ x: 0, y: 0, w: -20, h: -10 });
+        expect(resizeRect(from, 'e', { x: -50, y: 25 }, true)).toEqual({ x: 0, y: 0, w: -50, h: 25 });
+        expect(resizeRect(from, 'n', { x: 50, y: 70 }, true)).toEqual({ x: 0, y: 70, w: 40, h: -20 });
+    });
+
     test('scaling a line takes its points along', () => {
         const scaled = scaleElement(line('a'), { x: 0, y: 0, w: 100, h: 100 }, { x: 0, y: 0, w: 200, h: 100 });
 
         expect(scaled.kind === 'line' && scaled.points).toEqual([
             [0, 0],
             [200, 100]
+        ]);
+    });
+
+    test('a shape dragged past its opposite side keeps a positive box and can still be picked', () => {
+        const from = { x: 0, y: 0, w: 100, h: 60 };
+        const flipped = scaleElement({ ...rect('a'), fill: 'solid' }, from, resizeRect(from, 'se', { x: -80, y: -40 }));
+
+        expect(boundsOf(flipped)).toEqual({ x: -80, y: -40, w: 80, h: 40 });
+        expect(elementAt([flipped], { x: -40, y: -20 }, 0)?.id).toBe('a');
+        expect(elementsIn([flipped], { x: -50, y: -30, w: 10, h: 10 })).toHaveLength(1);
+    });
+
+    test('a line dragged past its opposite side is mirrored inside a positive box', () => {
+        const from = { x: 0, y: 0, w: 100, h: 100 };
+        const flipped = scaleElement(line('a'), from, resizeRect(from, 'e', { x: -50, y: 50 }));
+
+        expect(boundsOf(flipped)).toEqual({ x: -50, y: 0, w: 50, h: 100 });
+        expect(absolutePoints(flipped)).toEqual([
+            { x: 0, y: 0 },
+            { x: -50, y: 100 }
         ]);
     });
 

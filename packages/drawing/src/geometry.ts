@@ -1,4 +1,4 @@
-import { centerOf, intersects, rotatePoint, unionOf, type Point, type Rect } from '@adecore/utils/geometry';
+import { centerOf, intersects, rectFromPoints, rotatePoint, unionOf, type Point, type Rect } from '@adecore/utils/geometry';
 import type { DrawingElement } from './protocol.ts';
 
 export const RESIZE_HANDLES = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'] as const;
@@ -37,8 +37,9 @@ export function drawnBoundsOf(element: DrawingElement): Rect {
     const rect = boundsOf(element);
     const angle = element.angle ?? 0;
 
+    // A line keeps its start as its corner, so one drawn to the left or upward has a negative size.
     if (angle === 0) {
-        return rect;
+        return rectFromPoints(rect, { x: rect.x + rect.w, y: rect.y + rect.h });
     }
 
     const center = centerOf(rect);
@@ -261,6 +262,44 @@ export function hitsElement(element: DrawingElement, point: Point, tolerance: nu
     }
 }
 
+/* How far a point is from a shape as if it were filled, so 0 anywhere on it. */
+export function gapToShape(element: Exclude<DrawingElement, { kind: 'line' | 'freehand' }>, point: Point): number {
+    const local = toLocal(element, point);
+
+    switch (element.kind) {
+        case 'text':
+        case 'note':
+        case 'rect':
+            return Math.hypot(
+                Math.max(element.x - local.x, 0, local.x - (element.x + element.w)),
+                Math.max(element.y - local.y, 0, local.y - (element.y + element.h))
+            );
+        case 'diamond': {
+            const corners = cornersOfDiamond(element);
+
+            if (insidePolygon(local, corners)) {
+                return 0;
+            }
+
+            return Math.min(
+                ...corners.map((corner, i) => {
+                    const next = corners[(i + 1) % corners.length]!;
+
+                    return distanceToSegmentCoords(local.x, local.y, corner.x, corner.y, next.x, next.y);
+                })
+            );
+        }
+        case 'ellipse': {
+            const dx = local.x - (element.x + element.w / 2);
+            const dy = local.y - (element.y + element.h / 2);
+            const scale = Math.hypot(dx / Math.max(element.w / 2, 0.01), dy / Math.max(element.h / 2, 0.01));
+
+            // Measured along the line to the center: the nearest point of an ellipse has no closed form.
+            return scale <= 1 ? 0 : Math.hypot(dx, dy) * (1 - 1 / scale);
+        }
+    }
+}
+
 export function elementAt(elements: readonly DrawingElement[], point: Point, tolerance: number): DrawingElement | undefined {
     for (let i = elements.length - 1; i >= 0; i--) {
         const element = elements[i]!;
@@ -286,7 +325,8 @@ export function handlePoint(rect: Rect, handle: ResizeHandle): Point {
 
 /*
  * The box a resize drag makes: the handle follows the pointer and the side across from it stays
- * put. `aspect` keeps the proportions, which is what Shift asks for.
+ * put. `aspect` keeps the proportions, which is what Shift asks for. The box mirrors on an axis
+ * only when the pointer crosses the fixed side of that axis.
  */
 export function resizeRect(rect: Rect, handle: ResizeHandle, point: Point, aspect = false): Rect {
     let { x, y, w, h } = rect;
@@ -312,19 +352,20 @@ export function resizeRect(rect: Rect, handle: ResizeHandle, point: Point, aspec
     if (aspect && rect.w > 0 && rect.h > 0) {
         const ratio = rect.h / rect.w;
         // A side handle moves one dimension, which sets the other; a corner follows the smaller pull.
-        const width = handle === 'e' || handle === 'w' ? w : handle === 'n' || handle === 's' ? h / ratio : Math.abs(w) < Math.abs(h / ratio) ? w : h / ratio;
-        const height = width * ratio;
+        const pullX = Math.abs(w);
+        const pullY = Math.abs(h) / ratio;
+        const width = handle === 'e' || handle === 'w' ? pullX : handle === 'n' || handle === 's' ? pullY : Math.min(pullX, pullY);
+
+        w = Math.sign(w) * width;
+        h = Math.sign(h) * width * ratio;
 
         if (handle.includes('w')) {
-            x = rect.x + rect.w - width;
+            x = rect.x + rect.w - w;
         }
 
         if (handle.startsWith('n')) {
-            y = rect.y + rect.h - height;
+            y = rect.y + rect.h - h;
         }
-
-        w = width;
-        h = height;
     }
 
     return { x, y, w, h };
@@ -333,23 +374,28 @@ export function resizeRect(rect: Rect, handle: ResizeHandle, point: Point, aspec
 export function scaleElement(element: DrawingElement, from: Rect, to: Rect): DrawingElement {
     const scaleX = from.w === 0 ? 1 : to.w / from.w;
     const scaleY = from.h === 0 ? 1 : to.h / from.h;
+    const w = element.w * scaleX;
+    const h = element.h * scaleY;
+    // A mirrored box gets its top left corner back, and the points move the other way to stay where they are drawn.
+    const shiftX = Math.min(w, 0);
+    const shiftY = Math.min(h, 0);
 
     const placed = {
         ...element,
-        x: to.x + (element.x - from.x) * scaleX,
-        y: to.y + (element.y - from.y) * scaleY,
-        w: element.w * scaleX,
-        h: element.h * scaleY
+        x: to.x + (element.x - from.x) * scaleX + shiftX,
+        y: to.y + (element.y - from.y) * scaleY + shiftY,
+        w: Math.abs(w),
+        h: Math.abs(h)
     };
 
     if (placed.kind === 'line') {
-        return { ...placed, points: placed.points.map(([x, y]) => [x * scaleX, y * scaleY] as [number, number]) };
+        return { ...placed, points: placed.points.map(([x, y]) => [x * scaleX - shiftX, y * scaleY - shiftY] as [number, number]) };
     }
 
     if (placed.kind === 'freehand') {
         // An explicit undefined pressure would be written as null, which a saved stroke cannot contain.
         const points = placed.points.map(([x, y, pressure]): [number, number, number?] =>
-            pressure === undefined ? [x * scaleX, y * scaleY] : [x * scaleX, y * scaleY, pressure]
+            pressure === undefined ? [x * scaleX - shiftX, y * scaleY - shiftY] : [x * scaleX - shiftX, y * scaleY - shiftY, pressure]
         );
 
         return { ...placed, points };

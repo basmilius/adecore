@@ -43,7 +43,7 @@ const picked = elementsIn(elements, rectFromPoints(dragStart, pointer));
 
 `RESIZE_HANDLES` lists the eight handles of a box (`ResizeHandle`), clockwise from `nw`, and `handlePoint(rect, handle)` places one. While a handle is dragged, `resizeRect(rect, handle, pointer, aspect)` returns the new box with the opposite side fixed. With `aspect` set (usually Shift) the box keeps its proportions.
 
-`resizeRect` does not clamp. A handle dragged past the opposite side gives a negative size, which the app normalizes or refuses before it stores the box.
+`resizeRect` does not clamp. A handle dragged past the opposite side gives a negative size. Pass that box to `scaleElement` as it is: the element comes out mirrored, in a box with a positive size.
 
 ```ts
 import { boundsOf, resizeRect, scaleElement } from '@adecore/drawing';
@@ -53,4 +53,4 @@ const to = resizeRect(from, 'se', pointer, event.shiftKey);
 const resized = scaleElement(element, from, to);
 ```
 
-`scaleElement(element, from, to)` moves and scales an element from one box to another; for a selection, pass the box around all of it as `from`. It scales the points of a line or stroke. A text gets `sized: true`, so it wraps to its box from then on. The angle, seed, stroke width, font size and corner radius stay. Both functions work on the unturned box, so turn the pointer of a rotated element into its frame with `rotatePoint` first.
+`scaleElement(element, from, to)` moves and scales an element from one box to another; for a selection, pass the box around all of it as `from`. It scales the points of a line or stroke. When `to` has a negative size, the points of a line or stroke are mirrored too. A text gets `sized: true`, so it wraps to its box from then on. The angle, seed, stroke width, font size and corner radius stay. Both functions work on the unturned box, so turn the pointer of a rotated element into its frame with `rotatePoint` first.
