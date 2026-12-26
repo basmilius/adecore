@@ -33,7 +33,7 @@ export function lineAnchorX(element: WrittenElement): number {
     return frame.x + (element.align === 'center' ? frame.w / 2 : element.align === 'right' ? frame.w : 0);
 }
 
-/* The baseline of the line at `index`, inside the element: 0.8 of its size below the top of its line. */
+/* The baseline of the line at `index`, inside the element: 0.8 of the line height below the top of its line. */
 export function lineBaselineY(element: WrittenElement, index: number): number {
     return writingFrameOf(element).y + (index + 0.8) * element.size * LINE_HEIGHT;
 }

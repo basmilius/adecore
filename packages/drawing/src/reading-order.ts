@@ -25,7 +25,7 @@ function candidatesOf(elements: readonly DrawingElement[]): LabelCandidate[] {
 /* A shape says what it is by the text inside it, which is how a box on a diagram is named. */
 function labelInside(element: LabelCandidate['element'], candidates: readonly LabelCandidate[]): string | null {
     for (const candidate of candidates) {
-        if (candidate.element.kind !== 'text' || candidate.element.id === element.id) {
+        if (candidate.element.kind !== 'text') {
             continue;
         }
 
@@ -42,16 +42,11 @@ function labelInside(element: LabelCandidate['element'], candidates: readonly La
 }
 
 /* What an arrow points at: the text at that end, or the shape there and the text it holds. */
-function labelAt(point: Point, candidates: readonly LabelCandidate[], arrowId: string): string | null {
+function labelAt(point: Point, candidates: readonly LabelCandidate[]): string | null {
     let best: { label: string; gap: number; distance: number } | null = null;
 
     for (const candidate of candidates) {
         const { element, center } = candidate;
-
-        if (element.id === arrowId) {
-            continue;
-        }
-
         const distance = Math.hypot(center.x - point.x, center.y - point.y);
         const gap = distance <= LABEL_REACH ? 0 : gapToShape(element, point);
 
@@ -105,8 +100,8 @@ export function readingOrder(elements: readonly DrawingElement[]): string[] {
         candidates ??= candidatesOf(elements);
         const center = centerOf(element);
         const endpoint = ([x, y]: [number, number]) => rotatePoint({ x: element.x + x, y: element.y + y }, center, element.angle ?? 0);
-        const from = labelAt(endpoint(element.points[0]!), candidates, element.id);
-        const to = labelAt(endpoint(element.points.at(-1)!), candidates, element.id);
+        const from = labelAt(endpoint(element.points[0]!), candidates);
+        const to = labelAt(endpoint(element.points.at(-1)!), candidates);
 
         if (!from || !to || from === to) {
             continue;

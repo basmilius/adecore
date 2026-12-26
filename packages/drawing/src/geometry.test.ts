@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { centerOf, rotatePoint, type Point } from '@adecore/utils/geometry';
 import {
-    absolutePoints,
     arrowHead,
     boundsOf,
     boundsOfElements,
@@ -175,9 +174,9 @@ describe('boxes', () => {
         const flipped = scaleElement(line('a'), from, resizeRect(from, 'e', { x: -50, y: 50 }));
 
         expect(boundsOf(flipped)).toEqual({ x: -50, y: 0, w: 50, h: 100 });
-        expect(absolutePoints(flipped)).toEqual([
-            { x: 0, y: 0 },
-            { x: -50, y: 100 }
+        expect(flipped.kind === 'line' && flipped.points).toEqual([
+            [50, 0],
+            [0, 100]
         ]);
     });
 
@@ -325,7 +324,7 @@ function referenceHitsElement(element: DrawingElement, point: Point, tolerance: 
         }
         case 'line':
         case 'freehand': {
-            const points = absolutePoints(element);
+            const points = element.points.map(([x, y]) => ({ x: element.x + x, y: element.y + y }));
 
             if (points.length === 1) {
                 return Math.hypot(local.x - points[0]!.x, local.y - points[0]!.y) <= reach;

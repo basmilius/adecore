@@ -84,14 +84,6 @@ function beyondBox(point: Point, minX: number, maxX: number, minY: number, maxY:
     return minX - point.x > far || point.x - maxX > far || minY - point.y > far || point.y - maxY > far;
 }
 
-export function absolutePoints(element: DrawingElement): Point[] {
-    if (element.kind !== 'line' && element.kind !== 'freehand') {
-        return [];
-    }
-
-    return element.points.map(([x, y]) => ({ x: element.x + x, y: element.y + y }));
-}
-
 export function isFilled(element: DrawingElement): boolean {
     return element.fill !== undefined && element.fill !== 'none';
 }
