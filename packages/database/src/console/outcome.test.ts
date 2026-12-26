@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { StatementResult } from '../protocol/index.ts';
-import { isPageable, outcomeOf } from './outcome.ts';
+import { isExportable, isPageable, outcomeOf } from './outcome.ts';
 
 const rows: StatementResult = { kind: 'rows', sql: 'SELECT 1', columns: [], rows: [[1], [2]], hasMore: false, elapsedMs: 1 };
 const done: StatementResult = { kind: 'done', sql: 'UPDATE t SET a = 1', affected: 3, lastInsertId: null, elapsedMs: 1 };
@@ -26,5 +26,19 @@ describe('isPageable', () => {
         expect(isPageable('SHOW TABLES', 'mysql')).toBe(false);
         expect(isPageable('PRAGMA table_info(t)', 'sqlite')).toBe(false);
         expect(isPageable('INSERT INTO t VALUES (1)', 'sqlite')).toBe(false);
+        expect(isPageable('WITH a AS (SELECT 1) DELETE FROM t RETURNING *', 'sqlite')).toBe(false);
+    });
+});
+
+describe('isExportable', () => {
+    test('is true for what only reads', () => {
+        for (const sql of ['(select 1)', 'WITH a AS (SELECT 1) SELECT * FROM a', 'SHOW TABLES', 'EXPLAIN SELECT 1', 'VALUES (1)']) {
+            expect(isExportable(sql, 'mysql')).toBe(true);
+        }
+    });
+
+    test('is false for a write that returns rows, also behind a WITH', () => {
+        expect(isExportable('INSERT INTO t(x) VALUES (1) RETURNING *', 'sqlite')).toBe(false);
+        expect(isExportable('WITH a AS (SELECT 1 AS x) INSERT INTO t(x) SELECT x FROM a RETURNING *', 'sqlite')).toBe(false);
     });
 });

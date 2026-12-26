@@ -5,6 +5,7 @@ import { useState, type Ref } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Connection } from '../client/types.ts';
 import type { DockerContainer, DockerTunnel, MysqlConnectionConfig, MysqlTlsMode, SqliteConnectionConfig, SshTunnel, Engine } from '../protocol/index.ts';
+import { useStableCallback } from '../use-stable-callback.ts';
 import {
     CONNECT_MODES,
     DEFAULT_HOST,
@@ -126,12 +127,15 @@ function SqliteFields({ config, onConfigChange, touched, touch, onBrowse }: Fiel
     const problem = configProblems(config).path;
     const error = useProblem(problem, 'path', touched, config.path !== '') ?? browsing.failure ?? undefined;
 
+    // The file dialog stays open while the connection can still change, so the path goes into the config of that moment.
+    const changePath = useStableCallback((path: string): void => onConfigChange({ ...config, path }));
+
     const browse = async (): Promise<void> => {
         await browsing.run(async () => {
             const picked = await onBrowse?.('database');
 
             if (picked !== null && picked !== undefined) {
-                onConfigChange({ ...config, path: picked });
+                changePath(picked);
             }
         });
 
@@ -153,7 +157,7 @@ function SqliteFields({ config, onConfigChange, touched, touch, onBrowse }: Fiel
                     label={t('connections.form.path')}
                     busy={browsing.busy}
                     onBlur={() => touch('path')}
-                    onValueChange={(path) => onConfigChange({ ...config, path })}
+                    onValueChange={changePath}
                     onBrowse={onBrowse === undefined ? undefined : () => void browse()}
                 />
             </Field>
@@ -268,7 +272,9 @@ function MysqlFields({ config, onConfigChange, touched, touch, onBrowse }: Field
             {tunnel?.kind === 'ssh' && (
                 <SshFields config={config} tunnel={tunnel} onConfigChange={onConfigChange} touched={touched} touch={touch} onBrowse={onBrowse} />
             )}
-            {tunnel?.kind === 'docker' && <DockerFields config={config} tunnel={tunnel} onConfigChange={onConfigChange} touched={touched} touch={touch} />}
+            {tunnel?.kind === 'docker' && (
+                <DockerFields key={tunnel.context} config={config} tunnel={tunnel} onConfigChange={onConfigChange} touched={touched} touch={touch} />
+            )}
             <Field label={t('connections.form.user')} orientation="horizontal">
                 <Input value={config.user} autoComplete="off" spellCheck={false} onChange={(e) => onConfigChange({ ...config, user: e.target.value })} />
             </Field>
@@ -360,7 +366,8 @@ function SshFields({ config, tunnel, onConfigChange, touched, touch, onBrowse }:
     const hostError = useProblem(problems.sshHost, 'sshHost', touched, tunnel.host !== '');
     const portError = useProblem(problems.sshPort, 'sshPort', touched, tunnel.port !== undefined);
 
-    const update = (patch: Partial<SshTunnel>): void => onConfigChange({ ...config, tunnel: { ...tunnel, ...patch } });
+    // Stable for the file dialog, as for a database path.
+    const update = useStableCallback((patch: Partial<SshTunnel>): void => onConfigChange({ ...config, tunnel: { ...tunnel, ...patch } }));
 
     const browse = async (): Promise<void> => {
         await browsing.run(async () => {
@@ -422,7 +429,7 @@ function containerDescription(container: DockerContainer, published: string): st
 
 function DockerFields({ config, tunnel, onConfigChange, touched, touch }: FieldsProps<MysqlConnectionConfig> & { tunnel: DockerTunnel }) {
     const { t } = useTranslation('database');
-    const docker = useDockerContainers();
+    const docker = useDockerContainers(tunnel.context);
     const problems = configProblems(config);
     const containers = docker.state.status === 'ready' ? docker.state.containers.filter(isMysqlContainer) : [];
     const picked = containers.find((container) => container.name === tunnel.container);
@@ -442,7 +449,11 @@ function DockerFields({ config, tunnel, onConfigChange, touched, touch }: Fields
     }));
 
     if (tunnel.container !== '' && picked === undefined) {
-        items.unshift({ value: tunnel.container, label: tunnel.container, description: t('connections.form.docker.notRunning') });
+        items.unshift({
+            value: tunnel.container,
+            label: tunnel.container,
+            description: docker.state.status === 'ready' ? t('connections.form.docker.notRunning') : undefined
+        });
     }
 
     const status = ((): { hint?: string; error?: string } => {

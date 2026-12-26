@@ -32,6 +32,7 @@ describe('connection config', () => {
     test('flags a missing or relative SQLite path', () => {
         expect(configProblems({ engine: 'sqlite', path: '' })).toEqual({ path: 'path-required' });
         expect(configProblems({ engine: 'sqlite', path: 'db.sqlite' })).toEqual({ path: 'path-relative' });
+        expect(configProblems({ engine: 'sqlite', path: ' /db.sqlite' })).toEqual({ path: 'path-relative' });
         expect(isValidConfig({ engine: 'sqlite', path: '/db.sqlite' })).toBe(true);
     });
 

@@ -2,7 +2,7 @@ import { Banner, Button, ColumnResizeHandle, Icon, IconButton, messageOf, Prompt
 import { formatNumber } from '@adecore/ui/format';
 import clsx from 'clsx';
 import { CircleAlert, CircleCheck, History, Play, Square, X } from 'lucide-react';
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { DatabaseNotice } from '../actions.ts';
 import { useDatabaseAction, useDatabaseClient, useDatabaseFiles, useDatabaseNotice, useDatabaseStorage } from '../client-context.ts';
@@ -16,7 +16,7 @@ import type { QueryConsoleEditorHandle, QueryConsoleEditorProps, QueryConsoleRun
 import type { HistoryEntry } from './history.ts';
 import { HistoryPanel } from './HistoryPanel.tsx';
 import { statementLabel } from './labels.ts';
-import { isPageable, outcomeOf } from './outcome.ts';
+import { isExportable, isPageable, outcomeOf } from './outcome.ts';
 import { useResultKeys } from './result-keys.ts';
 import { SchemaPicker } from './SchemaPicker.tsx';
 import { orderSchemas } from './schemas.ts';
@@ -52,7 +52,8 @@ export interface QueryConsoleProps {
 type Run =
     | { readonly status: 'idle' }
     | { readonly status: 'running' }
-    | { readonly status: 'done'; readonly results: readonly StatementResult[] }
+    /* `schema` is the one the run was sent with, which a page or an export of a result asks for again. */
+    | { readonly status: 'done'; readonly results: readonly StatementResult[]; readonly schema: string | undefined }
     | { readonly status: 'failed'; readonly message: string }
     | { readonly status: 'cancelled' };
 
@@ -145,16 +146,10 @@ export function QueryConsole({
     const session = useMemo(() => (connection === undefined ? null : client.session(connection, channel)), [client, connection, channel]);
     const engine = connection?.config.engine;
 
-    useEffect(
-        () => () => {
-            void session?.close();
-        },
-        [session]
-    );
-
     // Nothing is recorded without a connection, so the key of none is never written.
     const history = useConsoleHistory(connection?.id ?? '');
     const running = useRef<AbortController | null>(null);
+    // Moves on with every run and every session, so an answer to an older one is known by it.
     const generation = useRef(0);
     const editorHandle = useRef<QueryConsoleEditorHandle>(null);
     const resultsPane = useRef<HTMLElement>(null);
@@ -171,6 +166,7 @@ export function QueryConsole({
     const [endingManual, setEndingManual] = useState(false);
     const [confirming, setConfirming] = useState<{ readonly target: string; readonly statements: readonly DestructiveStatement[] } | null>(null);
     const [schemas, setSchemas] = useState<readonly SchemaInfo[]>([]);
+    const [seededSession, setSeededSession] = useState(session);
     const [seededSchema, setSeededSchema] = useState(schema);
     const [pickedSchema, setPickedSchema] = useState<string | undefined>(undefined);
     const [exporting, setExporting] = useState(false);
@@ -198,7 +194,33 @@ export function QueryConsole({
         setPickedSchema(undefined);
     }
 
-    useEffect(() => () => running.current?.abort(), []);
+    // What a session answered and the transaction it had open end with it. Auto-commit stays as the person set it.
+    if (seededSession !== session) {
+        setSeededSession(session);
+        setRun({ status: 'idle' });
+        setTab(0);
+        setPages({});
+        setPaging(false);
+        setInTransaction(false);
+        setSettling(false);
+        setEndingManual(false);
+        setConfirming(null);
+        setSchemas([]);
+        setPickedSchema(undefined);
+        setNotice(null);
+        setResultsOpen(false);
+    }
+
+    // In the commit itself, so no answer of the old session lands between it and the reset above.
+    useLayoutEffect(
+        () => () => {
+            generation.current++;
+            running.current?.abort();
+            running.current = null;
+            void session?.close();
+        },
+        [session]
+    );
 
     useEffect(() => {
         if (resultsHeight !== null) {
@@ -291,17 +313,30 @@ export function QueryConsole({
 
         try {
             if (mode === 'manual' && !inTransaction) {
-                setInTransaction(await session.transaction('begin', { signal: controller.signal }));
+                const active = await session.transaction('begin', { signal: controller.signal });
+
+                if (generation.current === mine) {
+                    setInTransaction(active);
+                }
             }
 
             // A cancel that stopped the run midway still answers what ran and whether a transaction stayed open.
             const executed = await session.execute(target, { schema: activeSchema, limit: PAGE_SIZE, signal: controller.signal });
+            record(outcomeOf(executed.results));
+
+            if (generation.current !== mine) {
+                return;
+            }
+
             setInTransaction(executed.inTransaction);
             setTab(0);
             setPages({});
-            setRun({ status: 'done', results: executed.results });
-            record(outcomeOf(executed.results));
+            setRun({ status: 'done', results: executed.results, schema: activeSchema });
         } catch (error) {
+            if (generation.current !== mine) {
+                return;
+            }
+
             if (controller.signal.aborted || isCancelled(error)) {
                 setRun({ status: 'cancelled' });
             } else {
@@ -328,10 +363,17 @@ export function QueryConsole({
             return false;
         }
 
+        const mine = generation.current;
         setSettling(true);
 
         try {
-            setInTransaction(await session.transaction(action));
+            const active = await session.transaction(action);
+
+            if (generation.current !== mine) {
+                return false;
+            }
+
+            setInTransaction(active);
 
             return true;
         } catch (error) {
@@ -343,7 +385,9 @@ export function QueryConsole({
 
             return false;
         } finally {
-            setSettling(false);
+            if (generation.current === mine) {
+                setSettling(false);
+            }
         }
     };
 
@@ -363,6 +407,8 @@ export function QueryConsole({
         }
     };
 
+    const resultSchema = run.status === 'done' ? run.schema : undefined;
+
     const loadPage = async (index: number, result: StatementResult, offset: number, before: readonly number[]): Promise<void> => {
         if (session === null) {
             return;
@@ -373,13 +419,15 @@ export function QueryConsole({
         setNotice(null);
 
         try {
-            const rows = await session.page(result.sql, { schema: activeSchema, offset, limit: PAGE_SIZE });
+            const rows = await session.page(result.sql, { schema: resultSchema, offset, limit: PAGE_SIZE });
 
             if (generation.current === mine) {
                 setPages((current) => ({ ...current, [index]: { offset, rows, before } }));
             }
         } catch (error) {
-            notify({ tone: 'error', title: t('console.pageFailed'), description: messageOf(error) });
+            if (generation.current === mine) {
+                notify({ tone: 'error', title: t('console.pageFailed'), description: messageOf(error) });
+            }
         } finally {
             setPaging(false);
         }
@@ -396,7 +444,7 @@ export function QueryConsole({
             const path = await files.save({ suggestedName: `result.${format}`, format });
 
             if (path !== null) {
-                const exported = await session.export({ source: { kind: 'query', sql: result.sql, schema: activeSchema }, format, path });
+                const exported = await session.export({ source: { kind: 'query', sql: result.sql, schema: resultSchema }, format, path });
                 notify({ tone: 'success', title: t('console.exported', { count: exported.rows, formatted: formatNumber(exported.rows) }) });
             }
         } catch (error) {
@@ -424,7 +472,7 @@ export function QueryConsole({
               }
             : undefined;
 
-    const exportBase = files !== undefined && base?.kind === 'rows' ? base : undefined;
+    const exportBase = files !== undefined && base?.kind === 'rows' && engine !== undefined && isExportable(base.sql, engine) ? base : undefined;
     // Read for the statement, not for each page of it, so paging through a result asks for nothing again.
     const keys = useResultKeys(session, engine, base);
 

@@ -36,13 +36,11 @@ export function isAbsolutePath(path: string): boolean {
 }
 
 function sqliteProblems(config: SqliteConnectionConfig): ConfigProblems {
-    const path = config.path.trim();
-
-    if (path === '') {
+    if (config.path.trim() === '') {
         return { path: 'path-required' };
     }
 
-    return isAbsolutePath(path) ? {} : { path: 'path-relative' };
+    return isAbsolutePath(config.path) ? {} : { path: 'path-relative' };
 }
 
 function isPort(port: number): boolean {
