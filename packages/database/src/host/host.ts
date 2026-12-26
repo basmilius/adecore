@@ -35,6 +35,12 @@ interface Entry {
     released: boolean;
 }
 
+interface HostedSession {
+    readonly owner: string;
+    /* The id the helper knows it by. One that started again counts from the start, so this never leaves the host. */
+    readonly helperId: string;
+}
+
 function failure(id: string, code: DatabaseErrorCode, message: string): DatabaseResponse {
     return { id, ok: false, error: { code, message } };
 }
@@ -82,8 +88,7 @@ function normalize(id: string, message: Record<string, unknown>): DatabaseRespon
 
 export function createDatabaseHost(options: DatabaseHostOptions): DatabaseHost {
     const readyTimeoutMs = options.readyTimeoutMs ?? DEFAULT_READY_TIMEOUT_MS;
-    // Session id to the owner that opened it.
-    const sessions = new Map<string, string>();
+    const sessions = new Map<string, HostedSession>();
     const inflight = new Map<string, Map<string, Entry>>();
     let running: Run | null = null;
     let counter = 0;
@@ -232,12 +237,21 @@ export function createDatabaseHost(options: DatabaseHostOptions): DatabaseHost {
         return typeof session === 'string' ? session : null;
     };
 
-    const assertSession = (request: DatabaseRequest, owner: string): void => {
-        const session = sessionOf(request);
+    /* The parameters as the helper takes them, for a request without a session or on one of the owner. */
+    const helperParams = (request: DatabaseRequest, owner: string): unknown => {
+        const id = sessionOf(request);
 
-        if (session !== null && sessions.get(session) !== owner) {
-            throw new Failure('unknown-session', `There is no open session "${session}".`);
+        if (id === null) {
+            return request.params;
         }
+
+        const session = sessions.get(id);
+
+        if (session?.owner !== owner) {
+            throw new Failure('unknown-session', `There is no open session "${id}".`);
+        }
+
+        return { ...request.params, session: session.helperId };
     };
 
     const assertActive = (entry: Entry): void => {
@@ -335,9 +349,9 @@ export function createDatabaseHost(options: DatabaseHostOptions): DatabaseHost {
             return { ...response, id: request.id } as DatabaseResponse;
         }
 
-        const session = (response.result as { readonly session?: unknown } | null)?.session;
+        const helperId = (response.result as { readonly session?: unknown } | null)?.session;
 
-        if (typeof session !== 'string') {
+        if (typeof helperId !== 'string') {
             return failure(request.id, 'internal', 'The helper opened a session without an id.');
         }
 
@@ -346,18 +360,19 @@ export function createDatabaseHost(options: DatabaseHostOptions): DatabaseHost {
         }
 
         if (entry.released) {
-            void dispatch(run, 'close', { session }).response;
+            void dispatch(run, 'close', { session: helperId }).response;
 
             return failure(request.id, 'cancelled', 'The request was cancelled.');
         }
 
-        sessions.set(session, owner);
+        const session = crypto.randomUUID();
+        sessions.set(session, { owner, helperId });
 
-        return { ...response, id: request.id } as DatabaseResponse;
+        return { id: request.id, ok: true, result: { ...response.result, session } } as DatabaseResponse;
     };
 
     const route = async (request: DatabaseRequest, owner: string, entry: Entry): Promise<DatabaseResponse> => {
-        assertSession(request, owner);
+        helperParams(request, owner);
 
         if (request.method === 'cancel') {
             return cancelOwned(request, owner);
@@ -374,9 +389,8 @@ export function createDatabaseHost(options: DatabaseHostOptions): DatabaseHost {
         }
 
         assertActive(entry);
-        assertSession(request, owner);
 
-        const sent = dispatch(run, request.method, request.params);
+        const sent = dispatch(run, request.method, helperParams(request, owner));
         entry.helperId = sent.id;
 
         return settle(request, owner, entry, run, await sent.response);
@@ -443,15 +457,15 @@ export function createDatabaseHost(options: DatabaseHostOptions): DatabaseHost {
             }
         }
 
-        for (const [session, sessionOwner] of [...sessions]) {
-            if (sessionOwner !== owner) {
+        for (const [id, session] of [...sessions]) {
+            if (session.owner !== owner) {
                 continue;
             }
 
-            sessions.delete(session);
+            sessions.delete(id);
 
             if (run !== null) {
-                closing.push(dispatch(run, 'close', { session }).response);
+                closing.push(dispatch(run, 'close', { session: session.helperId }).response);
             }
         }
 
@@ -461,7 +475,7 @@ export function createDatabaseHost(options: DatabaseHostOptions): DatabaseHost {
     const dispose = (): Promise<void> => {
         disposal ??= (async () => {
             disposed = true;
-            await Promise.all([...new Set([...inflight.keys(), ...sessions.values()])].map(release));
+            await Promise.all([...new Set([...inflight.keys(), ...[...sessions.values()].map((session) => session.owner)])].map(release));
 
             if (running !== null) {
                 abort(running, 'The database host has been disposed.');

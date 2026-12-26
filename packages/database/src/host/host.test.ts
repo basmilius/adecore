@@ -20,11 +20,9 @@ class ScriptedHelper implements HelperProcess {
     private exits: ((code: number | null) => void)[] = [];
 
     private readonly hold: ReadonlySet<string>;
-    private readonly sessionPrefix: string;
 
-    constructor(hold: ReadonlySet<string>, sessionPrefix: string) {
+    constructor(hold: ReadonlySet<string>) {
         this.hold = hold;
-        this.sessionPrefix = sessionPrefix;
     }
 
     write(line: string): void {
@@ -55,7 +53,7 @@ class ScriptedHelper implements HelperProcess {
     autoReply(message: Written): void {
         if (message.method === 'open') {
             this.reply(message.id, {
-                session: `${this.sessionPrefix}${this.written.filter((entry) => entry.method === 'open').indexOf(message) + 1}`,
+                session: `s${this.written.filter((entry) => entry.method === 'open').indexOf(message) + 1}`,
                 server: { flavor: 'sqlite', version: '3' }
             });
         } else if (message.method === 'close') {
@@ -103,7 +101,7 @@ function harness(options: HarnessOptions = {}) {
 
     const host = createDatabaseHost({
         start: () => {
-            const helper = new ScriptedHelper(new Set(hold), `s${helpers.length + 1}-`);
+            const helper = new ScriptedHelper(new Set(hold));
             helpers.push(helper);
 
             if (autoReady) {
@@ -248,7 +246,7 @@ describe('starting the helper', () => {
 
         const host = createDatabaseHost({
             start: () => {
-                const helper = new ScriptedHelper(new Set(), 's');
+                const helper = new ScriptedHelper(new Set());
                 helpers.push(helper);
                 attempts++;
                 queueMicrotask(() => (attempts === 1 ? helper.ready(PROTOCOL_VERSION + 1) : helper.ready()));
@@ -650,6 +648,15 @@ describe('the helper exits', () => {
         expect(first).not.toBe(second);
         expect((await host.handle(rows('r3', second), 'a')).ok).toBe(true);
     });
+
+    test('a session of the helper before it never reaches one the next helper gave the same id', async () => {
+        const { host, helpers } = harness();
+        const before = sessionOf(await host.handle(open('r1'), 'a'));
+        helpers[0]!.exit(1);
+        await host.handle(open('r2'), 'a');
+        expect(errorCode(await host.handle(rows('r3', before), 'a'))).toBe('unknown-session');
+        expect(helpers[1]!.methods()).toEqual(['open']);
+    });
 });
 
 describe('release', () => {
@@ -665,8 +672,8 @@ describe('release', () => {
 
         const tail = helpers[0]!.written.slice(-2);
         expect(tail[0]).toMatchObject({ method: 'cancel', params: { request: rowsId } });
-        expect(tail[1]).toMatchObject({ method: 'close', params: { session: mine } });
-        expect(helpers[0]!.written.some((message) => message.method === 'close' && message.params.session === theirs)).toBe(false);
+        expect(tail[1]).toMatchObject({ method: 'close', params: { session: 's1' } });
+        expect(helpers[0]!.methods().filter((method) => method === 'close')).toHaveLength(1);
 
         helpers[0]!.fail(rowsId, 'cancelled');
         expect(errorCode(await running)).toBe('cancelled');
@@ -715,10 +722,10 @@ describe('release', () => {
 describe('dispose', () => {
     test('closes the sessions, kills the helper and refuses later requests', async () => {
         const { host, helpers } = harness();
-        const session = sessionOf(await host.handle(open('r1'), 'a'));
+        await host.handle(open('r1'), 'a');
         await host.dispose();
 
-        expect(helpers[0]!.written.at(-1)).toMatchObject({ method: 'close', params: { session } });
+        expect(helpers[0]!.written.at(-1)).toMatchObject({ method: 'close', params: { session: 's1' } });
         expect(helpers[0]!.kills).toBe(1);
         expect(errorCode(await host.handle(open('r2'), 'a'))).toBe('helper-unavailable');
         expect(errorCode(await host.handle({ nope: 1 }, 'a'))).toBe('invalid-request');
