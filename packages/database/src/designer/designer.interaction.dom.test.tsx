@@ -95,6 +95,19 @@ describe('TableDesigner in a DOM', () => {
         expect(applyButton('Revert').disabled).toBe(true);
     });
 
+    test('reports no unsaved changes while its table does not load', async () => {
+        const reported: boolean[] = [];
+        const failing = clientOver(async (request) =>
+            request.method === 'structure' ? { id: request.id, ok: false, error: { code: 'query-failed', message: 'Gone' } } : recorded.transport(request)
+        );
+        mounted = await mount(<TableDesigner connection={connection} schema="main" table="customers" onDirtyChange={(dirty) => reported.push(dirty)} />, {
+            client: failing
+        });
+        await waitFor(() => expect(document.body.textContent).toContain('Gone'));
+        expect(reported).not.toContain(true);
+        await failing.dispose();
+    });
+
     test('shows the SQL of a new column as soon as it is added, and updates it as the column is edited', async () => {
         await open('customers');
         await click(byText('button', 'Add column'));

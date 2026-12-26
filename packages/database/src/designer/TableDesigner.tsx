@@ -55,7 +55,11 @@ export function TableDesigner({ connection, schema, table, toolbarStart, onDirty
     const onAction = useDatabaseAction();
     const requested = JSON.stringify([connection.id, schema, table]);
     const [subject, setSubject] = useState({ requested, current: table ?? null });
-    const [editing, setEditing] = useState<Editing>({ snapshot: null, baseline: emptyDraft(), draft: emptyDraft() });
+    const [editing, setEditing] = useState<Editing>(() => {
+        const baseline = emptyDraft();
+
+        return { snapshot: null, baseline, draft: baseline };
+    });
     const [confirming, setConfirming] = useState(false);
     const [failure, setFailure] = useState<string | null>(null);
     const [stale, setStale] = useState<Stale | null>(null);
