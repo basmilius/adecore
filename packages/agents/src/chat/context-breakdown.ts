@@ -6,11 +6,11 @@ const CHARS_PER_TOKEN = 4;
 // What a model is charged for a picture at the size a CLI sends it, whatever its bytes on disk.
 const IMAGE_TOKENS = 1_600;
 
-// Tools whose result is a file's contents. An MCP tool is named `<server>/<tool>`, so only the last part counts.
+// Tools whose result is a file's contents. An MCP tool is named `<server>/<tool>` or `mcp__<server>__<tool>`, so only the last part counts.
 const READ_TOOLS = new Set(['Read', 'NotebookRead', 'View', 'read_file', 'read_text_file', 'read_multiple_files']);
 
 function isReadTool(name: string): boolean {
-    return READ_TOOLS.has(name.slice(name.lastIndexOf('/') + 1));
+    return READ_TOOLS.has(name.split(/\/|__/).at(-1)!);
 }
 
 function textTokens(text: string): number {

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { executeApiTool, type ApiToolCall } from './api-tools.ts';
@@ -279,6 +279,33 @@ describe('Api coding tools', () => {
         expect(result.failed).toBe(false);
         expect(result.changes).toEqual([{ path: 'edit.txt', kind: 'update', diff: '' }]);
         expect(await Bun.file(join(project, 'edit.txt')).text()).toBe('before\nnew\nafter\n');
+    });
+
+    test('an edit keeps the byte order mark, which the model never reads', async () => {
+        await writeFile(join(project, 'edit.txt'), '\uFEFFhello world\n');
+        expect(JSON.parse((await executeApiTool(project, read('edit.txt'))).output).content).toBe('hello world');
+        await executeApiTool(project, { type: 'tool.call', id: 'edit', name: 'edit_file', path: 'edit.txt', oldText: 'hello world', newText: 'hello there' });
+        expect(await readFile(join(project, 'edit.txt'))).toEqual(Buffer.from('\uFEFFhello there\n'));
+    });
+
+    test.each([
+        ['one\r\ntwo\r\nthree\r\n', 'one\ntwo', 'one\nnew\ntwo', 'one\r\nnew\r\ntwo\r\nthree\r\n'],
+        ['one\r\ntwo\r\nthree\r\n', 'two', 'two\nnew', 'one\r\ntwo\r\nnew\r\nthree\r\n'],
+        ['one\r\ntwo\nthree\nfour\r\n', 'two\nthree', 'two\nnew', 'one\r\ntwo\nnew\nfour\r\n']
+    ])('an edit of %j matches the lines as they were read and writes the breaks of the file', async (before, oldText, newText, after) => {
+        await writeFile(join(project, 'edit.txt'), before);
+        const result = await executeApiTool(project, { type: 'tool.call', id: 'edit', name: 'edit_file', path: 'edit.txt', oldText, newText });
+        expect(result.failed).toBe(false);
+        expect(await readFile(join(project, 'edit.txt'), 'utf8')).toBe(after);
+    });
+
+    test('a search below a folder with its own .gitignore keeps to it', async () => {
+        await mkdir(join(project, 'pkg/src/gen'), { recursive: true });
+        await writeFile(join(project, 'pkg/.gitignore'), 'gen/\n');
+        await writeFile(join(project, 'pkg/src/a.ts'), 'needle');
+        await writeFile(join(project, 'pkg/src/gen/b.ts'), 'needle');
+        const result = await executeApiTool(project, { type: 'tool.call', id: 'search', name: 'search_files', path: 'pkg/src', query: 'needle' });
+        expect(JSON.parse(result.output).matches.map((match: { path: string }) => match.path)).toEqual(['pkg/src/a.ts']);
     });
 
     test('rejects ambiguous or stale edits without changing the file', async () => {

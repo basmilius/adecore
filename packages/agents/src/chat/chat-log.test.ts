@@ -26,6 +26,8 @@ describe('ChatLog', () => {
         const lines = [1, 2, 5, 6, 9, 10].map((seq) => ({ seq, at: seq, event: delta(String(seq)) }));
         const log = new ChatLog(null, { seq: 10, resetSeq: 0, lines });
         expect(log.after(5)).toBeNull();
+        expect(log.after(6)).toBeNull();
+        expect(log.after(7)).toBeNull();
         expect(log.after(8)).toEqual([delta('9'), delta('10')]);
         expect(log.after(9)).toEqual([delta('10')]);
         expect(log.after(10)).toEqual([]);

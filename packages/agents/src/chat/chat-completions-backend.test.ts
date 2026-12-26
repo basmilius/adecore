@@ -70,6 +70,7 @@ class EventLog {
 }
 
 interface RigOptions {
+    disconnected?: string;
     resume?: string;
     directory?: string;
     mode?: RuntimeMode;
@@ -126,7 +127,7 @@ async function rig(responses: Array<() => Response>, options: RigOptions = {}) {
         words: {
             noKey: 'Add an Api key.',
             unknownModel: 'Refresh the Api models.',
-            disconnected: 'Api was disconnected.',
+            disconnected: options.disconnected ?? 'Api was disconnected.',
             failed: 'Api could not finish this turn.',
             approval: 'Api requests access to this project.'
         }
@@ -378,6 +379,23 @@ describe('a chat on a chat completions API', () => {
         broken.backend.sendTurn(turn);
 
         expect(await broken.until(isDone)).toMatchObject({ state: 'error', error: 'Api could not finish this turn.' });
+    });
+
+    test('the reason a key is gone reaches the person in the words of the host, whatever they start with', async () => {
+        const chat = await rig([], { disconnected: 'The key was removed.' });
+        await chat.backend.start();
+        chat.state.key = '';
+        chat.backend.sendTurn(turn);
+
+        expect(await chat.until(isDone)).toMatchObject({ state: 'error', error: 'The key was removed.' });
+    });
+
+    test('a conversation too large to save says to start a new chat', async () => {
+        const chat = await rig([]);
+        await chat.backend.start();
+        chat.backend.sendTurn({ ...turn, text: 'a'.repeat(21 * 1024 * 1024) });
+
+        expect(await chat.until(isDone)).toMatchObject({ state: 'error', error: 'Api conversation is too large. Start a new chat.' });
     });
 
     test('a resumed chat continues the saved conversation', async () => {

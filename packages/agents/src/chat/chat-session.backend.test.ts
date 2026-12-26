@@ -3,6 +3,7 @@ import { abortedByEnd, abortedByMachine, scheduledWakeupId, type ChatInfo, type 
 import type { BackendChange, BackendEvent, BackendHost, BackendLaunch, ChatBackend, TurnInput } from '../backends/backend.ts';
 import { ClaudeProtocol } from '../backends/claude-protocol.ts';
 import { CodexBackend } from '../backends/codex-backend.ts';
+import { CODEX_REJECTED_HISTORY } from '../backends/codex-protocol.ts';
 import { DEFAULT_CODEX_CLIENT } from '../backends/codex-transport.ts';
 import { createAntigravityProvider } from '../providers/acp-vendors.ts';
 import { playAcpRecording, recordedAnswer, type AcpTimedFrame } from '../testing/fake-acp-capture.ts';
@@ -896,6 +897,122 @@ describe('backend replacement with live work', () => {
             await run.session.dispose();
         });
     }
+
+    test('a wakeup beside a command leaves the report on that command owed', async () => {
+        const run = replacementRig();
+        run.session.send('loop');
+        await flush();
+        run.event({ type: 'background.started', taskId: wakeup, ref: null, monitor: true, description: 'Scheduled wakeup' });
+        run.event({ type: 'background.started', taskId: 'b1', ref: null, monitor: false, description: 'build' });
+        run.done();
+        run.session.configure({ runtimeMode: 'auto' });
+        run.event({ type: 'background.ended', taskId: 'b1' });
+
+        expect(run.session.owesBackgroundReport).toBe(true);
+        expect(run.session.send('next').queued).toBe(true);
+
+        run.event({ type: 'text.done', ref: 'report', text: 'Built', parentRef: null });
+        run.done();
+        await flush();
+        expect(run.instances).toHaveLength(2);
+        expect(run.instances[1]!.sent.map((input) => input.text)).toEqual(['next']);
+        await run.session.dispose();
+    });
+
+    test('work that ends beside no more than a wakeup owes no report', async () => {
+        const run = replacementRig();
+        run.session.send('loop');
+        await flush();
+        run.event({ type: 'background.started', taskId: wakeup, ref: null, monitor: true, description: 'Scheduled wakeup' });
+        run.event({ type: 'tool.started', ref: 'ls', name: 'Bash', input: {}, parentRef: null });
+        run.event({ type: 'tool.done', ref: 'ls', state: 'done', output: '' });
+        run.done();
+
+        expect(run.session.owesBackgroundReport).toBe(false);
+        await run.session.dispose();
+    });
+
+    test('"always" for a request that does not offer it is an answer for this once', async () => {
+        const run = replacementRig();
+        run.session.send('ask');
+        await flush();
+        const request = { type: 'approval.requested', ref: 'ls', toolName: 'Bash', input: {}, description: null } as const;
+        run.event({ ...request, requestId: 'once', canAllowAlways: false });
+        run.event({ ...request, requestId: 'rule', canAllowAlways: true });
+        run.session.approve('once', 'allow-always');
+        run.session.approve('rule', 'allow-always');
+
+        expect(run.session.thread.list().flatMap((item) => (item.kind === 'approval' ? [item.decision] : []))).toEqual(['allow', 'allow-always']);
+        await run.session.dispose();
+    });
+});
+
+describe('a Codex send held behind the background work of a thread the API refuses', () => {
+    const refused = async (open = (run: ReturnType<typeof replacementRig>): unknown => run.session.send('now the parser')) => {
+        const run = replacementRig(codexProvider);
+        run.session.send('fix the lexer');
+        await flush();
+        run.event({ type: 'session', agentSessionId: 'thread-1', model: null });
+        run.event({ type: 'text.done', ref: 'reply', text: 'Fixed in lexer.ts.', parentRef: null });
+        run.event({ type: 'background.started', taskId: 'b1', ref: null, monitor: false, description: 'bun dev' });
+        run.done();
+        open(run);
+        await flush();
+        run.event({ type: 'turn.accepted', promptId: run.instances[0]!.sent[1]!.promptId! });
+        run.event({ type: 'turn.done', state: 'error', costUsd: 0, code: CODEX_REJECTED_HISTORY, error: 'refused' });
+        expect(run.session.info.activeTurnId).not.toBeNull();
+
+        return run;
+    };
+
+    test.each([
+        ['the process exits', (run: ReturnType<typeof replacementRig>) => run.event({ type: 'exit', exitCode: 1 })],
+        ['the host ends it', (run: ReturnType<typeof replacementRig>) => run.session.end('Stopped')],
+        [
+            'a person stops it and the work ends',
+            (run: ReturnType<typeof replacementRig>) => {
+                run.session.cancel();
+                run.event({ type: 'background.ended', taskId: 'b1' });
+            }
+        ]
+    ])('goes with its turn once %s, and the next message carries the thread to a new session', async (_shape, end) => {
+        const run = await refused();
+        end(run);
+        expect(run.session.info.activeTurnId).toBeNull();
+
+        run.session.send('second');
+        await flush();
+        expect(run.instances).toHaveLength(2);
+        expect(run.instances[1]!.launch.resume).toBeNull();
+        const [second] = run.instances[1]!.sent;
+        expect(second!.text).toBe('second');
+        expect(second!.preamble!.split('Fixed in lexer.ts.')).toHaveLength(2);
+
+        run.event({ type: 'session', agentSessionId: 'thread-2', model: null });
+        run.done();
+        await flush();
+        run.session.send('third');
+        await flush();
+        expect(run.instances).toHaveLength(2);
+        expect(run.instances[1]!.sent.map((input) => input.text)).toEqual(['second', 'third']);
+        expect(run.instances[1]!.sent[1]!.preamble).toBeNull();
+        expect(run.session.info.agentSessionId).toBe('thread-2');
+        await run.session.dispose();
+    });
+
+    test('of a turn the host opened makes a message of the person wait with it', async () => {
+        const run = await refused((opened) => opened.session.wake({ text: 'A task finished', label: 'Task', taskIds: [] }));
+        expect(run.session.send('second').queued).toBe(true);
+
+        run.event({ type: 'background.ended', taskId: 'b1' });
+        await flush();
+        expect(run.instances).toHaveLength(2);
+        expect(run.session.info.queue ?? []).toEqual([]);
+        expect(run.instances[0]!.sent.map((input) => input.text)).toEqual(['fix the lexer', 'A task finished']);
+        expect(run.instances[1]!.sent.at(-1)!.text).toBe('second');
+        expect(run.instances[1]!.sent.map((input) => input.preamble).join('\n')).toContain('Fixed in lexer.ts.');
+        await run.session.dispose();
+    });
 });
 
 describe('a settings change a running process takes in place', () => {

@@ -87,7 +87,7 @@ export class ChatLog {
 
         for (let i = 1; i < state.lines.length; i++) {
             if (state.lines[i]!.seq !== state.lines[i - 1]!.seq + 1) {
-                this.base = state.lines[i - 1]!.seq;
+                this.base = state.lines[i]!.seq - 1;
                 this.lines = state.lines.slice(i);
             }
         }

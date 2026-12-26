@@ -1065,7 +1065,8 @@ describe('a new process on the session of the one before it', () => {
 
     test.each([
         ['a change replaced it', (session: ChatSession) => void session.setAccount('claude-work')],
-        ['it was let go', (session: ChatSession) => void session.dropProcess()]
+        ['it was let go', (session: ChatSession) => void session.dropProcess()],
+        ['the host ended it', (session: ChatSession) => session.end('Stopped')]
     ])('starts once that one is gone, after %s', async (_shape, end) => {
         const { run, starts, exits } = await withSlowExit();
         end(run.session);

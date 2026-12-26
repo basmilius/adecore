@@ -1425,7 +1425,17 @@ export class ChatCore {
         extras: ChatSendExtras,
         uploads: ChatAttachmentUpload[]
     ): Promise<{ queued: boolean; turnId: string }> {
-        const session = this.require(chatId);
+        const attachments = await this.saveUploads(chatId, uploads);
+
+        return this.require(chatId).sendInput(text, { ...extras, ...(attachments.length > 0 ? { attachments } : {}) });
+    }
+
+    /*
+     * Writes the uploads of a message to files. The chat may leave memory meanwhile and is loaded again then, or be
+     * removed, so the caller asks for its session only after this.
+     */
+    private async saveUploads(chatId: string, uploads: ChatAttachmentUpload[]): Promise<ChatAttachment[]> {
+        this.require(chatId);
         const checked = ChatAttachmentUploadsSchema.safeParse(uploads);
 
         if (!checked.success) {
@@ -1434,7 +1444,11 @@ export class ChatCore {
 
         const attachments = await Promise.all(uploads.map((upload) => this.attachments.save(chatId, upload)));
 
-        return session.sendInput(text, { ...extras, ...(attachments.length > 0 ? { attachments } : {}) });
+        if (this.unloadedInfo.has(chatId)) {
+            await this.create({ chatId });
+        }
+
+        return attachments;
     }
 
     async linkUi(payload: ChatUiLinkPayload, clientId: string) {
@@ -1476,9 +1490,8 @@ export class ChatCore {
             throw new ChatError('refused-query', 'Attach to the chat before answering its UI.');
         }
 
-        const session = this.require(payload.chatId);
-        const queries = await this.uiQueries?.choiceValues(session, payload);
-        const result = session.choose(payload, queries);
+        const queries = await this.uiQueries?.choiceValues(this.require(payload.chatId), payload);
+        const result = this.require(payload.chatId).choose(payload, queries);
         await this.persisted(payload.chatId);
 
         return result;
@@ -1568,16 +1581,9 @@ export class ChatCore {
         extras: ChatSendExtras = {},
         uploads: ChatAttachmentUpload[] = []
     ): Promise<ChatQueuedMessage | null> {
-        const session = this.require(chatId);
-        const checked = ChatAttachmentUploadsSchema.safeParse(uploads);
+        const attachments = await this.saveUploads(chatId, uploads);
 
-        if (!checked.success) {
-            throw new ChatError('invalid-attachments', checked.error.issues[0]!.message);
-        }
-
-        const attachments = await Promise.all(uploads.map((upload) => this.attachments.save(chatId, upload)));
-
-        return session.editQueued(messageId, text, { ...extras, ...(attachments.length > 0 ? { attachments } : {}) });
+        return this.require(chatId).editQueued(messageId, text, { ...extras, ...(attachments.length > 0 ? { attachments } : {}) });
     }
 
     unqueue(chatId: string, messageId: string): ChatQueuedMessage {

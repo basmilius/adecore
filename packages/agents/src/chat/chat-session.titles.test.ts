@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { SUGGESTED_TITLE_LIMIT } from '@adecore/agent-contracts';
 import { flush, info, rig } from './chat-session.fixture.test.ts';
 
 describe('host-selected chat naming', () => {
@@ -200,6 +201,21 @@ describe("a host's reading of a CLI's own title", () => {
         await flush();
         expect(run.session.info.suggestedTitle).toBe('Design onboarding');
         await run.session.dispose();
+    });
+
+    test('may not make a title read from the transcript longer than the wire takes, or empty', async () => {
+        for (const [written, expected] of [
+            ['a'.repeat(200), `${'a'.repeat(SUGGESTED_TITLE_LIMIT - 1)}…`],
+            ['', undefined]
+        ] as const) {
+            const run = rig({ cliTitle: () => written, readTitle: async () => 'Onboarding' });
+            run.session.send('onboarding');
+            await flush();
+            run.event({ type: 'session', agentSessionId: 'native-session', model: null });
+            await flush();
+            expect(run.session.info.suggestedTitle).toBe(expected);
+            await run.session.dispose();
+        }
     });
 
     test('rewrites a native title held back for a generated one that failed', async () => {

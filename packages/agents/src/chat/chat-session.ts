@@ -949,7 +949,7 @@ export class ChatSession {
         try {
             const attached = this.attached(text, extras);
 
-            const said = [attached.note, ...this.heardFrom(text)].filter((part): part is string => part !== null);
+            const said = [attached.note, ...this.heardFrom(text), extras.brief ?? null].filter((part): part is string => part !== null);
 
             const accepted = await steerTurn({
                 promptId: message.id,
@@ -984,6 +984,7 @@ export class ChatSession {
                 this.thread.patchInfo({ queue: this.queue.filter((entry) => entry.id !== message.id) })
             ]);
 
+            this.queuedBriefs.delete(message.id);
             this.options.persist();
 
             return { queued: false, turnId };
@@ -1250,7 +1251,6 @@ export class ChatSession {
 
         // A held Codex send has no turn in the CLI to interrupt; stopping it lets it go.
         if (this.lostSend?.turnId === turnId) {
-            this.lostSend = null;
             this.receive(this.generation, { type: 'turn.done', state: 'aborted', costUsd: 0 });
 
             return;
@@ -1347,10 +1347,17 @@ export class ChatSession {
     }
 
     /* Answers a pending approval; false when nothing waits under that id. */
-    approve(requestId: string, decision: 'allow' | 'allow-always' | 'deny', message?: string): boolean {
+    approve(requestId: string, answer: 'allow' | 'allow-always' | 'deny', message?: string): boolean {
         const item = this.thread.get(`approval-${requestId}`);
 
-        if (item?.kind !== 'approval' || item.decision !== 'pending' || this.backend?.respondApproval(requestId, decision, message) !== true) {
+        if (item?.kind !== 'approval' || item.decision !== 'pending') {
+            return false;
+        }
+
+        // The CLI remembers nothing for a request that offers no "always", so the thread may not say it does.
+        const decision = answer === 'allow-always' && !item.canAllowAlways ? 'allow' : answer;
+
+        if (this.backend?.respondApproval(requestId, decision, message) !== true) {
             return false;
         }
 
@@ -2124,7 +2131,13 @@ export class ChatSession {
         this.backend = null;
         this.starting = null;
         this.backgroundReport = null;
-        void backend?.dispose();
+        this.dropLostSend();
+        this.queuedBriefs.clear();
+
+        if (backend !== null) {
+            void this.letGo(backend);
+        }
+
         const now = Date.now();
         const turnId = this.thread.info.activeTurnId;
         const events: ChatEvent[] = [];
@@ -3113,8 +3126,9 @@ export class ChatSession {
         return this.options.projectConfig?.() !== false;
     }
 
-    private hasNativeWork(): boolean {
-        return runningInBackground(this.thread.list()).length > 0 || (this.info.background?.length ?? 0) > 0;
+    /* Work the CLI opens a turn about once it ends. A wakeup it scheduled counts only with `wakeups`. */
+    private hasNativeWork(wakeups: boolean): boolean {
+        return runningInBackground(this.thread.list()).length > 0 || (this.info.background ?? []).some((task) => wakeups || scheduledWakeupAt(task) === null);
     }
 
     private processInUse(): boolean {
@@ -3137,11 +3151,11 @@ export class ChatSession {
     }
 
     /*
-     * Whether messages wait for the new process. A change of the host alone holds none: they go to the process
-     * there is, which is replaced once it is free.
+     * Whether messages wait for the new process, as they do behind a held Codex send. A change of the host alone
+     * holds none: they go to the process there is, which is replaced once it is free.
      */
     private holdsMessages(): boolean {
-        return this.changedByPick() && this.replacementWaits();
+        return this.lostSend !== null || (this.changedByPick() && this.replacementWaits());
     }
 
     /* The work a held message waits for, a command a person can stop first, and that command's task. */
@@ -3235,6 +3249,11 @@ export class ChatSession {
 
     /* The process the next turn runs on. `replacing` starts one in a new session, and is what the thread says about the old one. */
     private ensureBackend(replacing: string | null = null): Promise<ChatBackend> {
+        // A process started now would outlive the host.
+        if (this.frozen) {
+            return Promise.reject(new Error('The host is going down'));
+        }
+
         if (this.reconfiguring !== null && this.reconfiguring.backend === this.backend) {
             return this.reconfiguring.done;
         }
@@ -3607,6 +3626,21 @@ export class ChatSession {
         this.sendInNewSession(lost.turnId, lost.input, lost.handoff, rejectedHistoryNote());
     }
 
+    /* Lets go of a held Codex send whose turn is over. The next prompt goes to a new session and hears what the send carried. */
+    private dropLostSend(): void {
+        const lost = this.lostSend;
+
+        if (lost === null) {
+            return;
+        }
+
+        this.lostSend = null;
+        this.replaceProcess = true;
+        this.pendingPreambles = [...this.pendingPreambles, lost.handoff, lost.input.preamble].filter((part): part is string => Boolean(part));
+        this.pendingHistory ||= lost.handoff !== null;
+        this.options.promptNotes?.reset();
+    }
+
     /* The turn stays open and its send goes to a new session behind the handoff, so the thread shows the message once. */
     private sendInNewSession(turnId: string, input: TurnInput, handoff: string | null, note: string): void {
         // The refusing process read nothing and exits on its own; its exit must not end the turn that goes on.
@@ -3778,7 +3812,9 @@ export class ChatSession {
             }
         }
 
-        const hadNativeWork = (event.type === 'task.done' || event.type === 'tool.done' || event.type === 'background.ended') && this.hasNativeWork();
+        // A wakeup is reported on when it ends itself, and says nothing about other work that ends beside it.
+        const wakeup = event.type === 'background.ended' && scheduledWakeupAt({ id: event.taskId }) !== null;
+        const hadNativeWork = (event.type === 'task.done' || event.type === 'tool.done' || event.type === 'background.ended') && this.hasNativeWork(wakeup);
         const projected = this.projector.project(generation, event);
 
         if (event.type === 'turn.done') {
@@ -3789,13 +3825,17 @@ export class ChatSession {
             this.backgroundReport = null;
         } else if (event.type === 'background.ended' && event.stoppedByAgent === true) {
             // The agent ended this work itself and already knows; the CLI opens no turn to report on it.
-        } else if (event.type !== 'exit' && event.type !== 'failed' && hadNativeWork && !this.hasNativeWork() && this.reportsOnBackgroundWork) {
+        } else if (event.type !== 'exit' && event.type !== 'failed' && hadNativeWork && !this.hasNativeWork(wakeup) && this.reportsOnBackgroundWork) {
             // A wakeup that ends inside a turn is that turn's, which is the one it woke.
-            const wakeup = event.type === 'background.ended' && scheduledWakeupAt({ id: event.taskId }) !== null;
             this.backgroundReport = openTurnId !== null && !wakeup ? 'after-turn' : 'owed';
         }
 
         this.emit(projected);
+
+        if (this.lostSend !== null && this.lostSend.turnId !== this.info.activeTurnId) {
+            this.dropLostSend();
+        }
+
         this.trackSubagentOwner(generation, event);
         this.watchWorkflows(generation, event);
 
@@ -3982,16 +4022,11 @@ export class ChatSession {
 
         void this.options
             .readTitle(agentSessionId)
-            .then((read) => {
-                const title = read === null ? null : this.cliTitle(read);
-
+            .then((title) => {
                 // A clear in between started another session, whose name this is not.
-                if (title === null || title === this.thread.info.suggestedTitle || this.generation !== generation || this.prefersGeneratedTitle()) {
-                    return;
+                if (title !== null && this.generation === generation && !this.prefersGeneratedTitle()) {
+                    this.applyTitle(this.cliTitle(title));
                 }
-
-                this.emit([this.thread.patchInfo({ suggestedTitle: title })]);
-                this.options.persistSoon();
             })
             .catch(() => undefined);
     }
