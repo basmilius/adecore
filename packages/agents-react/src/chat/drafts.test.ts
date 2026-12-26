@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test';
 import { CHAT_ATTACHMENTS_MAX_COUNT } from '@adecore/agent-contracts';
+import { lendLocalStorage } from '../local-storage.fixture.test';
 import {
     DRAFT_WRITE_DELAY_MS,
     draftWithLineFeeds,
@@ -155,33 +156,11 @@ describe('pictures named in the text', () => {
     };
 
     /* Browser storage for the length of a test; `quota` is the longest value it takes. */
-    const withStorage = (quota = Infinity): Map<string, string> => {
-        const items = new Map<string, string>();
-        const own = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+    const withStorage = (quota?: number): Map<string, string> => {
+        const storage = lendLocalStorage(quota);
+        restore.push(storage.restore);
 
-        Object.defineProperty(globalThis, 'localStorage', {
-            configurable: true,
-            value: {
-                getItem: (key: string) => items.get(key) ?? null,
-                setItem: (key: string, value: string) => {
-                    if (value.length > quota) {
-                        throw new Error('QuotaExceededError');
-                    }
-
-                    items.set(key, value);
-                }
-            }
-        });
-
-        restore.push(() => {
-            if (own === undefined) {
-                Reflect.deleteProperty(globalThis, 'localStorage');
-            } else {
-                Object.defineProperty(globalThis, 'localStorage', own);
-            }
-        });
-
-        return items;
+        return storage.items;
     };
 
     /* What a reload does: storage keeps what it holds, and the page forgets the rest. */
@@ -446,7 +425,7 @@ describe('the text a draft leaves as, beside how the draft was read', () => {
     for (const { kind, mime, label } of kinds) {
         for (const { name, lead } of leads) {
             test(`a ${kind} named on a first line indented by ${name} is code in the draft and in what is sent`, () => {
-                // The proof of the review: the second file stands at the start of an indented line, the first in a sentence below it.
+                // The second file stands at the start of an indented line, the first in a sentence below it.
                 const first = { name: `first.${kind}`, mime, data: 'AAAA' };
                 const second = { name: `second.${kind}`, mime, data: 'AAAA' };
                 const placeholder = placeholderOf(first);
@@ -486,7 +465,6 @@ describe('the text a draft leaves as, beside how the draft was read', () => {
 
     for (const { kind, mime, label } of kinds) {
         for (const { name, lead } of leads) {
-            // The proof of the hercontrole: taken back, the label in code is plain characters, and the second send trimmed it into a mention.
             test(`a ${kind} in code on a first line indented by ${name} is still code after the message is taken back and sent again`, () => {
                 const first = { name: `first.${kind}`, mime, data: 'AAAA' };
                 const second = { name: `second.${kind}`, mime, data: 'AAAA' };
@@ -531,6 +509,7 @@ describe('the text a draft leaves as, beside how the draft was read', () => {
 
         expect(outgoingText({ ...EMPTY_DRAFT, text: '\n    [File #1]  \n', attachments: [file] })).toBe('    [File #1]');
         expect(outgoingText({ ...EMPTY_DRAFT, text: '\n    typed  \n', attachments: [file] })).toBe('typed');
+        expect(outgoingText({ ...EMPTY_DRAFT, text: '\n    typed (File 1)  \n' })).toBe('typed (File 1)');
         expect(outgoingText({ ...EMPTY_DRAFT, text: '\n    [File #N] and [Image #  \n', attachments: [file] })).toBe('[File #N] and [Image #');
     });
 
@@ -540,11 +519,6 @@ describe('the text a draft leaves as, beside how the draft was read', () => {
 
         expect(outgoingText(draft)).toBe('> you said\n\n    [File #1]');
         expect(fromWire(outgoingText(draft), [file]).imageRefs).toEqual([]);
-    });
-
-    test('a text without a label leaves trimmed, as it always did', () => {
-        expect(outgoingText({ ...EMPTY_DRAFT, text: '\n    typed (File 1)  \n' })).toBe('typed (File 1)');
-        expect(outgoingText({ ...EMPTY_DRAFT, text: '  hello  ' })).toBe('hello');
     });
 
     test('a pill on a first line that is no code leaves without the spaces before it, which mean nothing', () => {
@@ -580,23 +554,18 @@ describe('the text a draft leaves as, beside how the draft was read', () => {
 describe('drafts written while typing', () => {
     let writes = 0;
     let items = new Map<string, string>();
-    let ownStorage: PropertyDescriptor | undefined;
+    let restoreStorage: () => void;
 
     beforeEach(() => {
         writes = 0;
-        items = new Map();
-        ownStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+        ({ items, restore: restoreStorage } = lendLocalStorage());
+        const set = items.set.bind(items);
 
-        Object.defineProperty(globalThis, 'localStorage', {
-            configurable: true,
-            value: {
-                getItem: (key: string) => items.get(key) ?? null,
-                setItem: (key: string, value: string) => {
-                    writes += 1;
-                    items.set(key, value);
-                }
-            }
-        });
+        items.set = (key, value) => {
+            writes += 1;
+
+            return set(key, value);
+        };
 
         jest.useFakeTimers();
     });
@@ -604,12 +573,7 @@ describe('drafts written while typing', () => {
     afterEach(() => {
         flushDrafts();
         jest.useRealTimers();
-
-        if (ownStorage === undefined) {
-            Reflect.deleteProperty(globalThis, 'localStorage');
-        } else {
-            Object.defineProperty(globalThis, 'localStorage', ownStorage);
-        }
+        restoreStorage();
     });
 
     const stored = (): Record<string, { text: string }> => JSON.parse([...items.values()][0] ?? '{}');

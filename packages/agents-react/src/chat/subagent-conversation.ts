@@ -1,5 +1,6 @@
 import type { ChatApprovalItem, ChatQuestionItem, ChatSubagentResult } from '@adecore/agent-contracts';
 import type { Tolerant } from '@adecore/agent-contracts/tolerance';
+import { messageOf } from '@adecore/ui';
 import i18next from 'i18next';
 import type { ChatThreadItem } from '../chat-sink';
 import { isWaiting } from '../state/chats';
@@ -71,10 +72,6 @@ export function mergeNewest(
 
 function pendingOf(items: readonly ChatThreadItem[]): Array<ChatApprovalItem | ChatQuestionItem> {
     return items.filter(isWaiting);
-}
-
-function messageOf(error: unknown): string {
-    return error instanceof Error ? error.message : i18next.t('agent-chat:subagents.noAnswer');
 }
 
 /*
@@ -173,7 +170,7 @@ export class SubagentConversation {
                     return;
                 }
 
-                this.set({ loadingEarlier: false, error: messageOf(error) });
+                this.set({ loadingEarlier: false, error: messageOf(error, i18next.t('agent-chat:subagents.noAnswer')) });
             }
         }).finally(() => {
             this.earlier = null;
@@ -223,7 +220,7 @@ export class SubagentConversation {
             }
 
             const unsupported = errorCode(error) === 'unknown-request';
-            this.set({ status: 'failed', error: messageOf(error), unsupported });
+            this.set({ status: 'failed', error: messageOf(error, i18next.t('agent-chat:subagents.noAnswer')), unsupported });
         }
     }
 

@@ -4,14 +4,12 @@ import { createPage } from '@adecore/editor/testing';
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { ChatHostProvider, type ChatActions, type ChatHost } from '../../../host/host';
-import { ChatScopeContext, type ChatScope } from '../../../scope';
+import { lendPage } from '../../../page-globals.fixture.test';
+import { ChatScopeContext } from '../../../scope';
+import { testScope } from '../../../scope.fixture.test';
 import { ChangedFilesRow, ToolBody } from './WorkRows';
 
-const scope = {
-    id: 'whole-test',
-    keyOf: (chatId: string) => `whole-test/${chatId}`,
-    owns: (key: string) => key.startsWith('whole-test/')
-} as unknown as ChatScope;
+const scope = testScope('whole-test');
 
 const PREVIEW = 'first line of the build\n';
 const WHOLE = `${PREVIEW}and the line the thread did not keep\n`;
@@ -30,38 +28,25 @@ const stored: ChatToolItem = {
     outputRef: { id: 'a'.repeat(64), bytes: 3 * 1024 * 1024 }
 };
 
-const NAMES = ['window', 'document', 'Node', 'Element', 'HTMLElement', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame'] as const;
-
 let page: ReturnType<typeof createPage>;
 let root: Root;
-let previous: (PropertyDescriptor | undefined)[];
+let restoreGlobals: () => void;
 
 beforeEach(() => {
     page = createPage();
-    previous = [...NAMES, 'IS_REACT_ACT_ENVIRONMENT'].map((name) => Object.getOwnPropertyDescriptor(globalThis, name));
-    page.window.requestAnimationFrame = () => 0;
-    page.window.cancelAnimationFrame = () => {};
 
-    for (const name of NAMES) {
-        Object.defineProperty(globalThis, name, { value: name === 'window' ? page.window : page.window[name], configurable: true });
-    }
+    restoreGlobals = lendPage(page, {
+        getComputedStyle: page.window.getComputedStyle,
+        requestAnimationFrame: () => 0,
+        cancelAnimationFrame: () => {}
+    });
 
-    Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { value: true, configurable: true });
     root = createRoot(page.host);
 });
 
 afterEach(async () => {
     await act(async () => root.unmount());
-
-    [...NAMES, 'IS_REACT_ACT_ENVIRONMENT'].forEach((name, index) => {
-        const descriptor = previous[index];
-
-        if (descriptor === undefined) {
-            Reflect.deleteProperty(globalThis, name);
-        } else {
-            Object.defineProperty(globalThis, name, descriptor);
-        }
-    });
+    restoreGlobals();
 });
 
 async function render(actions: Partial<ChatActions>, children: ReactNode): Promise<void> {

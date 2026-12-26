@@ -6,18 +6,13 @@ import { createRoot } from 'react-dom/client';
 import type { ChatThreadEvent, ChatThreadInfo } from '../../../chat-sink';
 import { ChatHostProvider, type ChatHost } from '../../../host/host';
 import type { Referables } from '../../../host/references';
-import { ChatScopeContext, type ChatScope } from '../../../scope';
+import { ChatScopeContext } from '../../../scope';
+import { testScope } from '../../../scope.fixture.test';
 import { useChats } from '../../../state/chats';
 import { readClipboardChips } from '../../mentions';
 import { AssistantRow } from './MessageRows';
 
-const scope: ChatScope = {
-    id: 'assistant-stream-test',
-    keyOf: (chatId) => `assistant-stream-test/${chatId}`,
-    owns: (key) => key.startsWith('assistant-stream-test/'),
-    transport: {} as ChatScope['transport'],
-    chats: {} as ChatScope['chats']
-};
+const scope = testScope('assistant-stream-test');
 
 const info: ChatThreadInfo = {
     chatId: 'chat',

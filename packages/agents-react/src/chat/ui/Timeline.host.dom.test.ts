@@ -2,16 +2,11 @@ import { expect, test } from 'bun:test';
 import { act, createElement, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ChatHostProvider, takeHostReplacement, type ChatHost, type TimelineFind } from '../../host/host';
-import { ChatScopeContext, type ChatScope } from '../../scope';
+import { ChatScopeContext } from '../../scope';
+import { IDLE_TRANSPORT, testScope } from '../../scope.fixture.test';
 import { Timeline } from './Timeline';
 
-const scope: ChatScope = {
-    id: 'host-test',
-    keyOf: (chatId) => `host-test/${chatId}`,
-    owns: (key) => key.startsWith('host-test/'),
-    transport: { status: 'open', request: async () => ({}), on: () => () => {}, subscribeStatus: () => () => {} } as unknown as ChatScope['transport'],
-    chats: {} as ChatScope['chats']
-};
+const scope = testScope('host-test', { transport: IDLE_TRANSPORT });
 
 const NO_FIND: TimelineFind = { open: false, bar: null, reveal: null, hitRows: [], currentRow: null };
 

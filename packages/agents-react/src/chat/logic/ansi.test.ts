@@ -1,22 +1,16 @@
 import { describe, expect, test } from 'bun:test';
 import type { ChatToolItem } from '@adecore/agent-contracts';
-import { createInstance } from 'i18next';
 import { parseHTML } from 'linkedom';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { I18nextProvider } from 'react-i18next';
-import words from '../../locales/en/agent-chat';
-import { ChatScopeContext, type ChatScope } from '../../scope';
+import { ChatScopeContext } from '../../scope';
+import { testScope } from '../../scope.fixture.test';
 import { AnsiOutput } from '../ui/AnsiOutput';
 import { WorkLiveRow } from '../ui/rows/WorkRows';
 import { parseAnsi, stripAnsi } from './ansi';
 
-const i18n = createInstance();
-
-await i18n.init({ lng: 'en', resources: { en: { 'agent-chat': words } } });
-
 function render(props: Parameters<typeof AnsiOutput>[0]): string {
-    return renderToStaticMarkup(createElement(I18nextProvider, { i18n }, createElement('pre', null, createElement(AnsiOutput, props))));
+    return renderToStaticMarkup(createElement('pre', null, createElement(AnsiOutput, props)));
 }
 
 function plain(text: string, options?: Parameters<typeof parseAnsi>[1]): string {
@@ -234,13 +228,7 @@ describe('ANSI tool output', () => {
     });
 
     test('the live tool row renders its last twelve lines with the buffered color state', () => {
-        const scope: ChatScope = {
-            id: 'ansi-live-test',
-            keyOf: (chatId) => `ansi-live-test/${chatId}`,
-            owns: (key) => key.startsWith('ansi-live-test/'),
-            transport: {} as ChatScope['transport'],
-            chats: {} as ChatScope['chats']
-        };
+        const scope = testScope('ansi-live-test');
 
         const lines = Array.from({ length: 20 }, (_, i) => `line ${i}`).join('\n');
 
@@ -258,13 +246,7 @@ describe('ANSI tool output', () => {
             progress: { startedAt: null, description: null, output: `\x1b[32m${lines}\n` }
         };
 
-        const markup = renderToStaticMarkup(
-            createElement(
-                I18nextProvider,
-                { i18n },
-                createElement(ChatScopeContext.Provider, { value: scope }, createElement(WorkLiveRow, { chatId: 'chat', tool }))
-            )
-        );
+        const markup = renderToStaticMarkup(createElement(ChatScopeContext.Provider, { value: scope }, createElement(WorkLiveRow, { chatId: 'chat', tool })));
 
         const { document } = parseHTML(markup);
         const output = document.querySelector('pre')!;

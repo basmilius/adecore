@@ -4,6 +4,7 @@ import { createPage } from '@adecore/editor/testing';
 import { Activity, act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ChatHostProvider } from '../../host/host';
+import { lendPage } from '../../page-globals.fixture.test';
 import { VisualPageFrame } from './VisualFrame';
 
 async function withVisual(
@@ -17,18 +18,6 @@ async function withVisual(
     }) => Promise<void>
 ): Promise<void> {
     const page = createPage();
-    const names = [
-        'window',
-        'document',
-        'Node',
-        'Element',
-        'HTMLElement',
-        'MutationObserver',
-        'ResizeObserver',
-        'getComputedStyle',
-        'IS_REACT_ACT_ENVIRONMENT'
-    ] as const;
-    const previous = names.map((name) => Object.getOwnPropertyDescriptor(globalThis, name));
     const posts: Array<{ method: string; params?: unknown }> = [];
     const windows = new WeakMap<Element, { postMessage(message: { method: string }, origin: string): void }>();
     let reads = 0;
@@ -77,28 +66,19 @@ async function withVisual(
         }
     });
 
-    view.getComputedStyle = (() => ({
-        colorScheme: 'light',
-        backgroundColor: 'rgb(255, 255, 255)',
-        getPropertyValue: () => ''
-    })) as unknown as typeof getComputedStyle;
-    view.requestAnimationFrame = () => 0;
-    view.cancelAnimationFrame = () => undefined;
-
     class Observer {
         observe(): void {}
         unobserve(): void {}
         disconnect(): void {}
     }
 
-    Object.defineProperty(view, 'ResizeObserver', { value: Observer, configurable: true });
-
-    for (const name of names) {
-        Object.defineProperty(globalThis, name, {
-            value: name === 'IS_REACT_ACT_ENVIRONMENT' ? true : name === 'window' ? view : view[name as keyof typeof view],
-            configurable: true
-        });
-    }
+    const restoreGlobals = lendPage(page, {
+        MutationObserver: view.MutationObserver,
+        ResizeObserver: Observer,
+        getComputedStyle: () => ({ colorScheme: 'light', backgroundColor: 'rgb(255, 255, 255)', getPropertyValue: () => '' }),
+        requestAnimationFrame: () => 0,
+        cancelAnimationFrame: () => undefined
+    });
 
     const root = createRoot(page.host);
 
@@ -152,13 +132,7 @@ async function withVisual(
             }
         });
 
-        names.forEach((name, index) => {
-            if (previous[index]) {
-                Object.defineProperty(globalThis, name, previous[index]!);
-            } else {
-                Reflect.deleteProperty(globalThis, name);
-            }
-        });
+        restoreGlobals();
     }
 }
 

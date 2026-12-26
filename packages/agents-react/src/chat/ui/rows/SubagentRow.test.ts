@@ -5,17 +5,12 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { ChatThreadItem } from '../../../chat-sink';
 import { ChatHostProvider } from '../../../host/host';
-import { ChatScopeContext, type ChatScope } from '../../../scope';
+import { ChatScopeContext } from '../../../scope';
+import { testScope } from '../../../scope.fixture.test';
 import { forgetParsedMarkdown, parseMarkdown } from '../markdown-cache';
 import { SubagentRow } from './SubagentRow';
 
-const scope: ChatScope = {
-    id: 'subagent-row-test',
-    keyOf: (chatId) => `subagent-row-test/${chatId}`,
-    owns: (key) => key.startsWith('subagent-row-test/'),
-    transport: {} as ChatScope['transport'],
-    chats: {} as ChatScope['chats']
-};
+const scope = testScope('subagent-row-test');
 
 const item: ChatSubagentItem = {
     id: 'agent',

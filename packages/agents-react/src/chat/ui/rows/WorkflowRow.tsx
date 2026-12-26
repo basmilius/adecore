@@ -4,13 +4,12 @@ import clsx from 'clsx';
 import { ChevronRight, Square, TriangleAlert, Workflow } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useChatHost } from '../../../host/host';
 import { useChatScope } from '../../../scope';
 import { useChats } from '../../../state/chats';
-import { useChatActions } from '../../actions';
 import { threadMenuActions } from '../../logic/thread-menu-actions';
 import { hasToolBody, toolFailed } from '../../logic/tools';
 import { workflowCounts, workflowDescription, workflowPhases, type WorkflowCounts, type WorkflowPhaseView } from '../../logic/workflow';
+import { useStopTask } from '../../stop-task';
 import { useSubagentSupport } from '../../subagent-support';
 import type { SubagentStep } from '../../subagent-view';
 import { ROW_GUTTER } from '../icons';
@@ -77,7 +76,6 @@ export function WorkflowRow({
     onOpenAgent?(step: SubagentStep): void;
     place?: 'thread' | 'flyout';
 }) {
-    const host = useChatHost();
     const { t } = useTranslation('agent-chat');
     const { id, keyOf } = useChatScope();
     const [open, setOpen] = useState(false);
@@ -90,17 +88,11 @@ export function WorkflowRow({
     const description = workflowDescription(tool.input);
     const opens = place === 'thread' && hasToolBody(tool);
     const onOpen = refused ? undefined : onOpenAgent;
-    const actions = useChatActions();
+    const stopTask = useStopTask(chatId ?? '');
 
     const stop = (): void => {
-        if (chatId && workflow.taskId) {
-            void actions.stopTask(chatId, workflow.taskId).catch((error: unknown) => {
-                host.notify({
-                    kind: 'error',
-                    title: t('activity.stopFailed'),
-                    description: error instanceof Error ? error.message : t('subagents.noAnswer')
-                });
-            });
+        if (workflow.taskId) {
+            stopTask(workflow.taskId);
         }
     };
 

@@ -5,17 +5,15 @@ import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { ChatThreadInfo } from '../../../chat-sink';
 import { ChatHostProvider } from '../../../host/host';
-import { ChatScopeContext, type ChatScope } from '../../../scope';
+import { lendPage } from '../../../page-globals.fixture.test';
+import { ChatScopeContext } from '../../../scope';
+import { testScope } from '../../../scope.fixture.test';
 import { useChats } from '../../../state/chats';
 import { emptyPromptDraft } from '../../prompts/logic/prompts';
 import { ApprovalBody } from '../../prompts/ui/ApprovalBody';
 import { WorkLiveRow } from './WorkRows';
 
-const scope = {
-    id: 'approval-wait-test',
-    keyOf: (chatId: string) => `approval-wait-test/${chatId}`,
-    owns: (key: string) => key.startsWith('approval-wait-test/')
-} as unknown as ChatScope;
+const scope = testScope('approval-wait-test');
 
 const info = { chatId: 'chat', provider: 'antigravity', status: 'needs-you', activeTurnId: 'turn', background: [] } as unknown as ChatThreadInfo;
 
@@ -50,15 +48,7 @@ function approvalOf(description: string | null): ChatApprovalItem {
 
 async function render(node: ReactNode): Promise<{ text: string; done(): Promise<void> }> {
     const page = createPage();
-    const fromPage = ['window', 'document', 'Node', 'Element', 'HTMLElement'] as const;
-    const names = [...fromPage, 'IS_REACT_ACT_ENVIRONMENT'] as const;
-    const previous = names.map((name) => Object.getOwnPropertyDescriptor(globalThis, name));
-
-    for (const name of fromPage) {
-        Object.defineProperty(globalThis, name, { value: name === 'window' ? page.window : page.window[name], configurable: true });
-    }
-
-    Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { value: true, configurable: true });
+    const restoreGlobals = lendPage(page);
     const root = createRoot(page.host);
 
     await act(async () =>
@@ -74,16 +64,7 @@ async function render(node: ReactNode): Promise<{ text: string; done(): Promise<
         async done() {
             await act(async () => root.unmount());
             useChats.getState().forgetWhere((key) => key.startsWith('approval-wait-test/'));
-
-            names.forEach((name, index) => {
-                const descriptor = previous[index];
-
-                if (descriptor === undefined) {
-                    Reflect.deleteProperty(globalThis, name);
-                } else {
-                    Object.defineProperty(globalThis, name, descriptor);
-                }
-            });
+            restoreGlobals();
         }
     };
 }

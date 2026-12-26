@@ -386,10 +386,8 @@ const LABEL = /\[(?:Image|File) #[1-9][0-9]{0,2}\]/;
  * never disagree.
  *
  * A text that holds a label keeps the indentation its reading rests on (`trimmedAsRead`), whoever
- * wrote that label. A message taken back from the queue holds the labels it had in code as plain
- * characters, with no pill on them: they were code because of that indentation, and they must be
- * code again when the message is sent a second time. A text without a label leaves trimmed, byte for
- * byte as it always did.
+ * wrote that label: a message taken back from the queue holds the labels it had in code as plain
+ * characters, with no pill on them.
  */
 export function outgoingText(draft: ChatDraft): string {
     const { text } = toWire(draft);
