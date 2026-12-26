@@ -32,7 +32,7 @@ missingSides(patch); // { old: false, new: false }
 patchFits(patch, 'old\n', 'new\n', false); // true
 ```
 
-`patchFits` checks the displayed lines of single-file unified hunks only. It skips hunk counts, newline markers and multi-file syntax, so never use it to authorize applying an untrusted patch.
+A patch that `parsePatch` marks `partial`, such as a truncated or multi-file one, fits nothing. `patchFits` does not compare newline markers with the end of either text, and it only looks at the displayed lines, so never use it to authorize applying an untrusted patch.
 
 ## Computed patches
 
