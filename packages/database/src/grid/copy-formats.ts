@@ -111,10 +111,6 @@ function toJson({ columns, rows }: CopyInput): string {
     }
 
     const objects = rows.map((row) => {
-        if (columns.length === 0) {
-            return '  {}';
-        }
-
         const fields = columns.map((column, index) => `    ${JSON.stringify(column.name)}: ${jsonOf(row[index] ?? null, column.kind)}`);
 
         return `  {\n${fields.join(',\n')}\n  }`;

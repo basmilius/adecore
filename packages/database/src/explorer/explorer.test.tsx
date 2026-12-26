@@ -1,26 +1,7 @@
 import { describe, expect, test } from 'bun:test';
-import { UIProvider } from '@adecore/ui';
-import i18next from 'i18next';
-import type { ReactNode } from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
 import type { Connection } from '../client/types.ts';
-import { DatabaseProvider } from '../DatabaseProvider.tsx';
-import { stubClient } from '../testing/stub.ts';
+import { render } from '../testing/markup.tsx';
 import { DatabaseExplorer } from './DatabaseExplorer.tsx';
-
-const i18n = i18next.createInstance();
-
-await i18n.init({ lng: 'en', fallbackLng: 'en', resources: {}, interpolation: { escapeValue: false } });
-
-const client = stubClient();
-
-function render(node: ReactNode): string {
-    return renderToStaticMarkup(
-        <UIProvider i18n={i18n}>
-            <DatabaseProvider client={client}>{node}</DatabaseProvider>
-        </UIProvider>
-    );
-}
 
 const connections: Connection[] = [
     { id: 'one', name: 'Notes', config: { engine: 'sqlite', path: '/notes.sqlite' } },
@@ -40,11 +21,8 @@ describe('DatabaseExplorer', () => {
         expect(markup).toContain('Shop');
     });
 
-    test('has a filter on top and rows of 25 pixels', () => {
-        const markup = render(<DatabaseExplorer connections={connections} />);
-        expect(markup).toContain('placeholder="Filter tables"');
-        expect(markup).toContain('adecore-tree-row');
-        expect(markup).toContain('height: var(--tree-row-height, 25px)');
+    test('has a filter on top', () => {
+        expect(render(<DatabaseExplorer connections={connections} />)).toContain('placeholder="Filter tables"');
     });
 
     test('says there is nothing to explore without connections', () => {

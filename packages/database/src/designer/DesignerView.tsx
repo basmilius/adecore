@@ -164,12 +164,11 @@ export function DesignerView({
                     <ColumnsEditor draft={draft} dialect={dialect} disabled={disabled} onChange={onChange} />
                 </Tabs.Panel>
                 <Tabs.Panel value="indexes" render={<ScrollArea axis="both" />} className="grow">
-                    <IndexesEditor draft={draft} dialect={dialect} disabled={disabled} onChange={onChange} />
+                    <IndexesEditor draft={draft} disabled={disabled} onChange={onChange} />
                 </Tabs.Panel>
                 <Tabs.Panel value="foreignKeys" render={<ScrollArea axis="both" />} className="grow">
                     <ForeignKeysEditor
                         draft={draft}
-                        dialect={dialect}
                         disabled={disabled}
                         schema={schema}
                         tables={tables}

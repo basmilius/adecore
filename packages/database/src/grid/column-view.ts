@@ -5,8 +5,6 @@ export interface ColumnView {
     readonly pinned: readonly number[];
 }
 
-export const NO_COLUMN_VIEW: ColumnView = { hidden: new Set(), pinned: [] };
-
 function shownPins(count: number, view: ColumnView): number[] {
     return view.pinned.filter((index) => index < count && !view.hidden.has(index));
 }

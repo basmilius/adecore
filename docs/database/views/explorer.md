@@ -88,6 +88,7 @@ The tree takes one tab stop. The arrow keys move, Right and Left expand and coll
 - New console here starts with a `SELECT` of the table, in its schema.
 - Disconnect closes the connection's sessions and collapses it until reopened.
 - Rename asks for the new name, Truncate asks to confirm, and Drop asks for the typed table name. On failure the dialog stays open with the server's message.
+- A Copy DDL that fails, or that finds no DDL, gives a [notice](/database/guide/getting-started#notices).
 - Edit connection sends `manage-connection`.
 
 ## Props

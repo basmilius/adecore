@@ -20,7 +20,3 @@ export function rectBetween(from: CellPosition, to: CellPosition): CellRect {
 export function fullRect(rows: number, columns: number): CellRect | null {
     return rows === 0 || columns === 0 ? null : { top: 0, bottom: rows - 1, left: 0, right: columns - 1 };
 }
-
-export function rectSize(rect: CellRect): { rows: number; columns: number } {
-    return { rows: rect.bottom - rect.top + 1, columns: rect.right - rect.left + 1 };
-}

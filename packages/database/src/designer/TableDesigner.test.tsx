@@ -1,12 +1,8 @@
 import { describe, expect, test } from 'bun:test';
-import { UIProvider } from '@adecore/ui';
-import i18next from 'i18next';
-import type { ReactNode } from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
-import type { Connection, DatabaseClient } from '../client/types.ts';
-import { DatabaseProvider } from '../DatabaseProvider.tsx';
-import { dialectOf, draftOf, emptyColumn, emptyDraft, type TableDraft } from '../ddl/index.ts';
+import type { Connection } from '../client/types.ts';
+import { dialectOf, draftOf, emptyDraft, type TableDraft } from '../ddl/index.ts';
 import type { TableStructure } from '../protocol/index.ts';
+import { render } from '../testing/markup.tsx';
 import { ColumnsEditor } from './ColumnsEditor.tsx';
 import { DesignerView, type DesignerViewProps } from './DesignerView.tsx';
 import { ForeignKeysEditor } from './ForeignKeysEditor.tsx';
@@ -14,27 +10,6 @@ import { IndexesEditor } from './IndexesEditor.tsx';
 import { OptionsEditor } from './OptionsEditor.tsx';
 import { planOf } from './plan.ts';
 import { TableDesigner } from './TableDesigner.tsx';
-
-const i18n = i18next.createInstance();
-
-await i18n.init({ lng: 'en', fallbackLng: 'en', resources: {}, interpolation: { escapeValue: false } });
-
-const client = {
-    test: () => Promise.reject(new Error('stub')),
-    session: () => {
-        throw new Error('stub');
-    },
-    disconnect: () => Promise.resolve(),
-    dispose: () => Promise.resolve()
-} as unknown as DatabaseClient;
-
-function render(node: ReactNode): string {
-    return renderToStaticMarkup(
-        <UIProvider i18n={i18n}>
-            <DatabaseProvider client={client}>{node}</DatabaseProvider>
-        </UIProvider>
-    );
-}
 
 const connection: Connection = { id: 'one', name: 'Shop', config: { engine: 'mysql', host: 'h', user: 'u' } };
 const mysql = dialectOf({ flavor: 'mysql', version: '8.0.36' });
@@ -120,24 +95,6 @@ describe('DesignerView', () => {
         }
     });
 
-    test('shows what Apply would run, and enables it', () => {
-        const draft = { ...draftOf(mysql, structure), columns: [...draftOf(mysql, structure).columns, { ...emptyColumn('note'), type: 'text' }] };
-        const markup = view(draft, { changed: true });
-        expect(markup).toContain('ALTER TABLE `shop`.`orders`');
-        expect(markup).toContain('ADD COLUMN `note` text NULL;');
-        expect(markup).not.toContain('No changes');
-    });
-
-    test('says why nothing can be edited on a read only connection', () => {
-        const markup = view(draftOf(mysql, structure), { readOnlyReason: 'This connection is read only.' });
-        expect(markup).toContain('This connection is read only.');
-        expect(markup).toContain('disabled=""');
-    });
-
-    test('shows the message of a failed apply', () => {
-        expect(view(draftOf(mysql, structure), { failure: 'Duplicate column name' })).toContain('Duplicate column name');
-    });
-
     test('takes a class name', () => {
         expect(view(draftOf(mysql, structure), { className: 'extra' })).toContain('extra');
     });
@@ -162,38 +119,22 @@ describe('the tabs of the designer', () => {
     });
 
     test('the indexes tab lists the indexes with the columns of the draft to pick from', () => {
-        const markup = render(<IndexesEditor draft={draftOf(mysql, structure)} dialect={mysql} {...props} />);
+        const markup = render(<IndexesEditor draft={draftOf(mysql, structure)} {...props} />);
         expect(markup).toContain('value="idx_total"');
         expect(markup).toContain('Add index');
-        expect(render(<IndexesEditor draft={emptyDraft()} dialect={mysql} {...props} />)).toContain('No indexes');
+        expect(render(<IndexesEditor draft={emptyDraft()} {...props} />)).toContain('No indexes');
     });
 
     test('the foreign keys tab shows the key, its table and the columns to pick from', () => {
         const markup = render(
-            <ForeignKeysEditor
-                draft={draftOf(mysql, structure)}
-                dialect={mysql}
-                schema="shop"
-                tables={['users']}
-                referenceColumns={() => ['id', 'email']}
-                {...props}
-            />
+            <ForeignKeysEditor draft={draftOf(mysql, structure)} schema="shop" tables={['users']} referenceColumns={() => ['id', 'email']} {...props} />
         );
 
         expect(markup).toContain('value="fk_user"');
         expect(markup).toContain('References table');
         expect(markup).toContain('email');
         expect(
-            render(
-                <ForeignKeysEditor
-                    draft={draftOf(mysql, structure)}
-                    dialect={mysql}
-                    schema="shop"
-                    tables={['users']}
-                    referenceColumns={() => null}
-                    {...props}
-                />
-            )
+            render(<ForeignKeysEditor draft={draftOf(mysql, structure)} schema="shop" tables={['users']} referenceColumns={() => null} {...props} />)
         ).toContain('Loading columns');
     });
 

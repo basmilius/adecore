@@ -67,12 +67,13 @@ import {
     drawnRange,
     HEADER_HEIGHT,
     ROW_HEIGHT,
+    SAMPLE_ROWS,
     scrollBlock,
     scrollToReveal
 } from './layout.ts';
 import { moveFocus, type CellPosition, type NavigationKey } from './navigation.ts';
 import { pasteWrites } from './paste.ts';
-import { sortOnly, sortStateOf, type GridSort } from './sort.ts';
+import { sortStateOf, type GridSort } from './sort.ts';
 import type { ColumnRequest, FocusedCell, FocusRequest, GridColumn, GridMenuContext, GridRow } from './types.ts';
 import { loadWholeCells, previewsNotice } from './whole-cells.ts';
 
@@ -106,7 +107,7 @@ export interface DataGridProps {
     menu?(context: GridMenuContext): ReactNode;
     /* Mod+D on the selected rows, or on the row with the focus when none is selected. */
     onDuplicateRows?(rowKeys: readonly string[]): void;
-    /* Draws an arrow on the cells `canFollow` allows, and runs on a click on it or a Mod+click on the cell. */
+    /* Runs on a Mod+click on a cell `canFollow` allows. */
     onFollow?(cell: FocusedCell): void;
     /* Without it every cell can be followed. */
     canFollow?(cell: FocusedCell): boolean;
@@ -167,7 +168,7 @@ function columnTexts(column: GridColumn, index: number, rows: readonly GridRow[]
 
 function estimateWidths(columns: readonly GridColumn[], rows: readonly GridRow[], notation: NumberNotation): number[] {
     return columns.map((column, index) =>
-        estimateColumnWidth(column.name, columnTexts(column, index, rows.slice(0, 50), notation), column.primaryKey === true)
+        estimateColumnWidth(column.name, columnTexts(column, index, rows.slice(0, SAMPLE_ROWS), notation), column.primaryKey === true)
     );
 }
 
@@ -339,7 +340,7 @@ export function DataGrid({
         }
 
         const [top, bottom, list] = blockKey.split(':');
-        reportRange.current?.({ top: Number(top), bottom: Number(bottom), columns: list === '' ? [] : list!.split(',').map(Number) });
+        reportRange.current?.({ top: Number(top), bottom: Number(bottom), columns: list!.split(',').map(Number) });
     }, [blockKey]);
 
     useEffect(() => {
@@ -816,7 +817,7 @@ export function DataGrid({
                 pickColumn(index, click);
             }
         },
-        onSortDirection: (index, direction) => onSortsChange?.(sortOnly(columns[index]!.name, direction)),
+        onSortDirection: (index, direction) => onSortsChange?.([{ column: columns[index]!.name, direction }]),
         onClearSort: () => onSortsChange?.([]),
         onResize: resizeColumn,
         onFit: fitColumn,

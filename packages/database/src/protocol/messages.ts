@@ -174,10 +174,3 @@ export type DatabaseRequest<M extends DatabaseMethod = DatabaseMethod> = {
 export type DatabaseResponse<M extends DatabaseMethod = DatabaseMethod> =
     | { readonly id: string; readonly ok: true; readonly result: DatabaseResult<M> }
     | { readonly id: string; readonly ok: false; readonly error: DatabaseError };
-
-/* The first line a helper writes, before it reads a request. */
-export interface HelperReady {
-    readonly event: 'ready';
-    readonly protocol: number;
-    readonly version: string;
-}

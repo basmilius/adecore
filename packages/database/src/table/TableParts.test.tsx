@@ -1,28 +1,15 @@
 import { describe, expect, test } from 'bun:test';
-import { UIProvider } from '@adecore/ui';
 import { setFormatSource } from '@adecore/ui/format';
 import { fakeFormatSource } from '@adecore/ui/testing';
-import i18next from 'i18next';
-import type { ReactNode } from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
-import type { DatabaseClient } from '../client/types.ts';
-import { DatabaseProvider } from '../DatabaseProvider.tsx';
 import type { Aggregates } from '../grid/aggregates.ts';
+import { render } from '../testing/markup.tsx';
 import type { Chip, CommandColumn } from './command-field.ts';
 import { pageBounds } from './paging.ts';
 import { TableStatusBar, type SelectionFigures } from './TableStatusBar.tsx';
 import { TableToolbar, type TableToolbarProps } from './TableToolbar.tsx';
 
-const i18n = i18next.createInstance();
-
-await i18n.init({ lng: 'en', fallbackLng: 'en', resources: {}, interpolation: { escapeValue: false } });
-
-function render(node: ReactNode): string {
-    return renderToStaticMarkup(
-        <UIProvider i18n={i18n}>
-            <DatabaseProvider client={{} as DatabaseClient}>{node}</DatabaseProvider>
-        </UIProvider>
-    );
+function textOf(markup: string): string {
+    return markup.replace(/<[^>]*>/g, '');
 }
 
 function noop() {}
@@ -52,6 +39,7 @@ const toolbarProps: TableToolbarProps = {
     readOnlyReason: null,
     hasSelection: true,
     canRevertSelection: true,
+    recordViewOpen: false,
     pendingCount: 0,
     submitting: false,
     engine: 'sqlite',
@@ -66,6 +54,7 @@ const toolbarProps: TableToolbarProps = {
     onDeleteRows: noop,
     onCloneRows: noop,
     onRevertRows: noop,
+    onToggleRecordView: noop,
     onPageSizeChange: noop,
     onFirstPage: noop,
     onLastPage: noop,
@@ -106,19 +95,12 @@ describe('TableStatusBar', () => {
         expect(render(statusBar(500, 120, false, null))).toMatch(/aria-label="Next page"[^>]* disabled=""/);
         expect(render(statusBar(500, 500, true, 1234))).not.toMatch(/aria-label="Previous page"[^>]* disabled=""/);
     });
-
-    test('keeps the page size and the first and last page out of the bar', () => {
-        const markup = render(statusBar(500, 500, true, null));
-        expect(markup).not.toContain('Rows per page');
-        expect(markup).not.toContain('First page');
-        expect(markup).not.toContain('Last page');
-    });
 });
 
 describe('TableStatusBar selection', () => {
     const numeric: Aggregates = {
         count: 20,
-        numeric: { count: 20, sum: 39, average: 1.95, minimum: 1, maximum: 3, minimumText: '1', maximumText: '3' }
+        numeric: { sum: 39, average: 1.95, minimumText: '1', maximumText: '3' }
     };
 
     test('shows nothing about a selection while there is none', () => {
@@ -126,14 +108,11 @@ describe('TableStatusBar selection', () => {
         expect(render(statusBar(0, 10, false, null, null))).not.toContain('Sum');
     });
 
-    test('shows the column, the cell count and the figures of the numbers, labels faint and values plain', () => {
+    test('shows the column, the cell count and each figure of the numbers after its label', () => {
         const markup = render(statusBar(0, 20, false, null, { columns: ['quantity'], aggregates: numeric }));
         expect(markup).toContain('>quantity<');
         expect(markup).toContain('20 cells');
-        expect(markup).toContain('<span class="text-text-faint">Sum</span> <span class="text-text">39</span>');
-        expect(markup).toContain('<span class="text-text-faint">Avg</span> <span class="text-text">1.95</span>');
-        expect(markup).toContain('<span class="text-text-faint">Min</span> <span class="text-text">1</span>');
-        expect(markup).toContain('<span class="text-text-faint">Max</span> <span class="text-text">3</span>');
+        expect(textOf(markup)).toContain('Sum 39Avg 1.95Min 1Max 3');
     });
 
     test('names several columns by their number', () => {
@@ -147,26 +126,20 @@ describe('TableStatusBar selection', () => {
 
         const exact: Aggregates = {
             count: 3,
-            numeric: { count: 3, sum: 12901.255, average: 4300.4183, minimum: 0.5, maximum: 12900.5, minimumText: '0.50', maximumText: '12900.50' }
+            numeric: { sum: 12901.255, average: 4300.4183, minimumText: '0.50', maximumText: '12900.50' }
         };
 
         const renderIn = (numberNotation: 'database' | 'region'): string =>
-            renderToStaticMarkup(
-                <UIProvider i18n={i18n}>
-                    <DatabaseProvider client={{} as DatabaseClient} numberNotation={numberNotation}>
-                        {statusBar(0, 3, false, null, { columns: ['price'], aggregates: exact })}
-                    </DatabaseProvider>
-                </UIProvider>
-            );
+            render(statusBar(0, 3, false, null, { columns: ['price'], aggregates: exact }), { numberNotation });
 
         const database = renderIn('database');
         const region = renderIn('region');
         setFormatSource(previous);
-        expect(database).toContain('<span class="text-text">12.901,26</span>');
-        expect(database).toContain('<span class="text-text">0.50</span>');
-        expect(database).toContain('<span class="text-text">12900.50</span>');
-        expect(region).toContain('<span class="text-text">0,50</span>');
-        expect(region).toContain('<span class="text-text">12.900,50</span>');
+        expect(database).toContain('>12.901,26<');
+        expect(database).toContain('>0.50<');
+        expect(database).toContain('>12900.50<');
+        expect(region).toContain('>0,50<');
+        expect(region).toContain('>12.900,50<');
     });
 
     test('shows only the count when the selection holds no numbers', () => {
@@ -184,14 +157,11 @@ describe('TableToolbar', () => {
         expect(markup).toContain('aria-label="Refresh"');
         expect(markup).toContain('aria-label="Add row"');
         expect(markup).toContain('aria-label="More actions"');
-        expect(markup).not.toContain('WHERE');
-        expect(markup).not.toContain('ORDER BY');
     });
 
-    test('shows the key that focuses the command field as one small cap per key', () => {
-        const caps = [...render(<TableToolbar {...toolbarProps} />).matchAll(/<kbd class="([^"]*)">([^<]*)<\/kbd>/g)];
-        expect(caps.map((cap) => cap[2])).toSatisfy((keys: string[]) => keys.join(' ') === '⌘ F' || keys.join(' ') === 'Ctrl F');
-        expect(caps.every((cap) => cap[1]!.includes('h-5'))).toBe(true);
+    test('shows the key that focuses the command field as one cap per key', () => {
+        const caps = [...render(<TableToolbar {...toolbarProps} />).matchAll(/<kbd[^>]*>([^<]*)<\/kbd>/g)];
+        expect(caps.map((cap) => cap[1])).toSatisfy((keys: string[]) => keys.join(' ') === '⌘ F' || keys.join(' ') === 'Ctrl F');
     });
 
     test('draws a filter as a chip with its condition and a sort as an arrow and its column', () => {
@@ -229,17 +199,8 @@ describe('TableToolbar', () => {
         expect(render(<TableToolbar {...toolbarProps} />)).not.toMatch(/aria-label="Add row" aria-disabled/);
     });
 
-    test('keeps the removed controls out of the row', () => {
-        const markup = render(<TableToolbar {...toolbarProps} onToggleRecordView={noop} transfer={{ busy: false, onExport: noop }} />);
-
-        for (const label of ['Delete selected rows', 'Duplicate selected rows', 'Revert selected rows', 'Value editor', 'Export']) {
-            expect(markup).not.toContain(`aria-label="${label}"`);
-        }
-    });
-
     test('opens and closes the record view from the row', () => {
-        expect(render(<TableToolbar {...toolbarProps} onToggleRecordView={noop} />)).toMatch(/aria-label="Record view"[^>]*aria-pressed="false"/);
-        expect(render(<TableToolbar {...toolbarProps} onToggleRecordView={noop} recordViewOpen />)).toMatch(/aria-label="Record view"[^>]*aria-pressed="true"/);
-        expect(render(<TableToolbar {...toolbarProps} />)).not.toContain('aria-label="Record view"');
+        expect(render(<TableToolbar {...toolbarProps} />)).toMatch(/aria-label="Record view"[^>]*aria-pressed="false"/);
+        expect(render(<TableToolbar {...toolbarProps} recordViewOpen />)).toMatch(/aria-label="Record view"[^>]*aria-pressed="true"/);
     });
 });

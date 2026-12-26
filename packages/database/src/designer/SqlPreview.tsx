@@ -4,19 +4,12 @@ import { Copy } from 'lucide-react';
 import type { Ref } from 'react';
 import { useTranslation } from 'react-i18next';
 import { CODE_TEXT } from '../code-text.ts';
-import type { DraftProblem } from '../ddl/index.ts';
 import { scriptOf, type Plan } from './plan.ts';
 
 interface SqlPreviewProps {
     plan: Plan;
     className?: string;
     ref?: Ref<HTMLDivElement>;
-}
-
-function ProblemText({ problem }: { problem: DraftProblem }) {
-    const { t } = useTranslation('database');
-
-    return <>{t(`ddl.problem.${problem.code}`, { subject: problem.subject })}</>;
 }
 
 export function SqlPreview({ plan, className, ref }: SqlPreviewProps) {
@@ -40,9 +33,7 @@ export function SqlPreview({ plan, className, ref }: SqlPreviewProps) {
                 {plan.problems.length > 0 ? (
                     <ul className="flex flex-col gap-1 text-xs text-status-error">
                         {plan.problems.map((problem, i) => (
-                            <li key={`${problem.code}:${problem.subject}:${i}`}>
-                                <ProblemText problem={problem} />
-                            </li>
+                            <li key={`${problem.code}:${problem.subject}:${i}`}>{t(`ddl.problem.${problem.code}`, { subject: problem.subject })}</li>
                         ))}
                     </ul>
                 ) : script === '' ? (

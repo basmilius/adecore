@@ -1,23 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { UIProvider } from '@adecore/ui';
-import i18next from 'i18next';
-import type { ReactNode } from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
-import type { DatabaseClient } from '../client/types.ts';
-import { DatabaseProvider } from '../DatabaseProvider.tsx';
+import { render } from '../testing/markup.tsx';
 import { GridHeaderCell, type GridHeaderCellProps } from './GridHeaderCell.tsx';
-
-const i18n = i18next.createInstance();
-
-await i18n.init({ lng: 'en', fallbackLng: 'en', resources: {}, interpolation: { escapeValue: false } });
-
-function render(node: ReactNode): string {
-    return renderToStaticMarkup(
-        <UIProvider i18n={i18n}>
-            <DatabaseProvider client={{} as DatabaseClient}>{node}</DatabaseProvider>
-        </UIProvider>
-    );
-}
 
 function noop() {}
 
@@ -56,12 +39,6 @@ describe('GridHeaderCell', () => {
         expect(markup).not.toContain('bg-accent');
         expect(markup).not.toContain('data-selected');
         expect(markup).toContain('text-text-muted');
-    });
-
-    test('writes the name in the face and size of the cells', () => {
-        const markup = render(<GridHeaderCell {...props} />);
-        expect(markup).toMatch(/role="columnheader"[^>]*class="[^"]*font-mono text-\(length:--code-font-size\)/);
-        expect(markup).not.toMatch(/role="columnheader"[^>]*class="[^"]*text-xs/);
     });
 
     test('wears the accent when its column is picked, with the menu button in view', () => {

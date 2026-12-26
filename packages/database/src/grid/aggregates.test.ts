@@ -24,13 +24,13 @@ describe('aggregateBlock', () => {
     test('counts every cell and sums the numbers of numeric columns', () => {
         const result = aggregateBlock(rows, kinds, { top: 0, bottom: 3, columns: [1] });
         expect(result.count).toBe(4);
-        expect(result.numeric).toEqual({ count: 3, sum: 35, average: 35 / 3, minimum: 5, maximum: 20, minimumText: '5', maximumText: '20' });
+        expect(result.numeric).toEqual({ sum: 35, average: 35 / 3, minimumText: '5', maximumText: '20' });
     });
 
     test('reads a decimal that arrived as text and keeps its text for the extremes', () => {
         const result = aggregateBlock(rows, kinds, { top: 0, bottom: 3, columns: [2] });
         expect(result.numeric?.sum).toBeCloseTo(2.75);
-        expect(result.numeric?.count).toBe(2);
+        expect(result.numeric?.average).toBeCloseTo(1.375);
         expect(result.numeric?.minimumText).toBe('0.25');
         expect(result.numeric?.maximumText).toBe('2.50');
     });
@@ -38,8 +38,8 @@ describe('aggregateBlock', () => {
     test('leaves the text columns of a mixed block out of the numbers', () => {
         const result = aggregateBlock(rows, kinds, { top: 0, bottom: 1, columns: [0, 1] });
         expect(result.count).toBe(4);
-        expect(result.numeric?.count).toBe(2);
         expect(result.numeric?.sum).toBe(30);
+        expect(result.numeric?.average).toBe(15);
     });
 
     test('has no numbers for a block of text or of NULLs', () => {

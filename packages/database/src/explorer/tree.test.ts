@@ -12,13 +12,13 @@ import {
     folderKey,
     hasMenu,
     isSelectable,
+    loadKey,
     navigate,
     neededLoads,
     openedTableOf,
     partKey,
     schemaKey,
     selectAllSql,
-    selectionKey,
     selectionOf,
     startsOpen,
     tabStop,
@@ -610,9 +610,9 @@ describe('selecting a row', () => {
     });
 
     test('points a selection at the row of its table, else its schema, else its connection', () => {
-        expect(selectionKey({ connectionId: 'app', schema: 'shop', table: 'users' })).toBe(usersKey);
-        expect(selectionKey({ connectionId: 'app', schema: 'shop' })).toBe(schemaKey('app', 'shop'));
-        expect(selectionKey({ connectionId: 'app' })).toBe(connectionKey('app'));
+        expect(loadKey({ connectionId: 'app', schema: 'shop', table: 'users' })).toBe(usersKey);
+        expect(loadKey({ connectionId: 'app', schema: 'shop' })).toBe(schemaKey('app', 'shop'));
+        expect(loadKey({ connectionId: 'app' })).toBe(connectionKey('app'));
     });
 
     test('draws a connection, a schema and a table selected, and no other row', () => {

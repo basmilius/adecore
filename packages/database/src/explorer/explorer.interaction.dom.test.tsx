@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { ContextMenu } from '@adecore/ui';
 import { FileCode } from 'lucide-react';
-import type { DatabaseAction, ExplorerSelection } from '../actions.ts';
+import type { DatabaseAction, DatabaseNotice, ExplorerSelection } from '../actions.ts';
 import type { Connection, SchemaChange } from '../client/types.ts';
 import type { Mounted, RecordedTransport } from '../testing/dom/harness.tsx';
 import {
@@ -360,6 +360,49 @@ describe('DatabaseExplorer in a DOM', () => {
         await click(byText('[role=dialog] button', 'Truncate'));
 
         expect(find('[role=dialog]').textContent).toContain('FOREIGN KEY constraint failed');
+    });
+
+    describe('a Copy DDL that copies nothing', () => {
+        const copyDdlOf = async (table: string): Promise<void> => {
+            await openTables();
+            await contextMenu(row(table));
+            await click(byText('[role=menuitem]', 'Copy DDL'));
+        };
+
+        test('hands the app the message of the server', async () => {
+            const notices: DatabaseNotice[] = [];
+            await mounted.unmount();
+            mounted = await mount(<DatabaseExplorer connections={[connection]} />, { client, notices });
+
+            recorded.respond('structure', () => {
+                throw new Error('connection lost');
+            });
+
+            await copyDdlOf('orders');
+
+            await waitFor(() => expect(notices).toEqual([{ tone: 'error', title: 'Could not copy the DDL', description: 'connection lost' }]));
+            expect(document.body.textContent).not.toContain('connection lost');
+        });
+
+        test('says itself that a table has no DDL when the app takes no notices, until it is dismissed', async () => {
+            recorded.respond('structure', ({ schema, table }) => ({
+                schema,
+                name: table,
+                kind: 'table',
+                columns: [],
+                primaryKey: [],
+                rowKey: null,
+                indexes: [],
+                foreignKeys: [],
+                ddl: null
+            }));
+
+            await copyDdlOf('orders');
+
+            await waitFor(() => expect(mounted.container.textContent).toContain('No DDL for this table.'));
+            await click(byText('button', 'Dismiss'));
+            expect(mounted.container.textContent).not.toContain('No DDL for this table.');
+        });
     });
 
     test('loads the lists again when the shape of the database changed, and drops the columns it showed', async () => {

@@ -1,4 +1,7 @@
+import { isRecord } from '@adecore/utils/record';
+import { EXPORT_FORMATS } from '../export-formats.ts';
 import type { DatabaseError, DatabaseMethod, DatabaseRequest } from '../protocol/index.ts';
+import { TLS_MODES } from '../tls-modes.ts';
 
 export type ParsedRequest =
     | { readonly ok: true; readonly request: DatabaseRequest }
@@ -8,9 +11,7 @@ const MAX_ID_LENGTH = 200;
 const MAX_LIMIT = 10000;
 const MAX_CELL_LIMIT = 1048576;
 const MAX_BYTES = 67108864;
-const TLS_MODES = ['disable', 'prefer', 'require', 'verify'];
 const TRANSACTION_ACTIONS = ['begin', 'commit', 'rollback'];
-const EXPORT_FORMATS = ['csv', 'tsv', 'json', 'sql'];
 const DELIMITED_FORMATS = ['csv', 'tsv'];
 const HEX = /^(?:[0-9a-f]{2})*$/;
 const ABSOLUTE_PATH = /^(?:\/|[A-Za-z]:[\\/]|\\\\)/;
@@ -23,17 +24,13 @@ function fail(message: string): never {
     throw new InvalidRequest(message);
 }
 
-export function isDict(value: unknown): value is Dict {
-    return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
 function isRequestId(value: unknown): value is string {
     return typeof value === 'string' && value.length > 0 && value.length <= MAX_ID_LENGTH;
 }
 
 /* Rejects a key nobody asked for, so a typo cannot pass for an option the helper ignores. */
 function shape(value: unknown, label: string, required: readonly string[], optional: readonly string[] = []): Dict {
-    if (!isDict(value)) {
+    if (!isRecord(value)) {
         return fail(`"${label}" must be an object.`);
     }
 
@@ -115,7 +112,7 @@ function value(input: unknown, label: string): void {
         return;
     }
 
-    if (!isDict(input) || input.kind !== 'binary') {
+    if (!isRecord(input) || input.kind !== 'binary') {
         fail(`"${label}" must be a value, such as null, a boolean, a number, a string or a binary object.`);
     }
 
@@ -127,7 +124,7 @@ function value(input: unknown, label: string): void {
 }
 
 function editValue(input: unknown, label: string): void {
-    if (isDict(input) && input.kind === 'default') {
+    if (isRecord(input) && input.kind === 'default') {
         shape(input, label, ['kind']);
 
         return;
@@ -137,10 +134,8 @@ function editValue(input: unknown, label: string): void {
 }
 
 function values(input: unknown, label: string, check: (value: unknown, label: string) => void, atLeastOne: boolean): void {
-    if (!isDict(input)) {
+    if (!isRecord(input)) {
         fail(`"${label}" must be an object.`);
-
-        return;
     }
 
     const entries = Object.entries(input);
@@ -155,10 +150,8 @@ function values(input: unknown, label: string, check: (value: unknown, label: st
 }
 
 function tunnel(input: unknown, label: string): void {
-    if (!isDict(input)) {
+    if (!isRecord(input)) {
         fail(`"${label}" must be an object.`);
-
-        return;
     }
 
     if (input.kind === 'ssh') {
@@ -184,10 +177,8 @@ function tunnel(input: unknown, label: string): void {
 }
 
 function connection(input: unknown, label: string): void {
-    if (!isDict(input)) {
+    if (!isRecord(input)) {
         fail(`"${label}" must be an object.`);
-
-        return;
     }
 
     if (input.engine === 'sqlite') {
@@ -204,7 +195,7 @@ function connection(input: unknown, label: string): void {
         optional(config, 'tunnel', label, tunnel);
 
         // A Docker tunnel finds the server by its container, so the host is left empty.
-        const viaDocker = isDict(config.tunnel) && config.tunnel.kind === 'docker';
+        const viaDocker = isRecord(config.tunnel) && config.tunnel.kind === 'docker';
         (viaDocker ? anyText : filledText)(config.host, `${label}.host`);
         filledText(config.user, `${label}.user`);
         optional(config, 'port', label, port);
@@ -221,10 +212,8 @@ function connection(input: unknown, label: string): void {
 }
 
 function rowChange(input: unknown, label: string): void {
-    if (!isDict(input)) {
+    if (!isRecord(input)) {
         fail(`"${label}" must be an object.`);
-
-        return;
     }
 
     if (input.kind === 'insert') {
@@ -243,10 +232,8 @@ function rowChange(input: unknown, label: string): void {
 }
 
 function exportSource(input: unknown, label: string): void {
-    if (!isDict(input)) {
+    if (!isRecord(input)) {
         fail(`"${label}" must be an object.`);
-
-        return;
     }
 
     if (input.kind === 'table') {
@@ -340,8 +327,6 @@ const PARAMS: { readonly [M in DatabaseMethod]: (input: unknown) => void } = {
 
         if (!Array.isArray(params.changes)) {
             fail('"params.changes" must be a list.');
-
-            return;
         }
 
         params.changes.forEach((change, i) => rowChange(change, `params.changes[${i}]`));
@@ -392,8 +377,6 @@ const PARAMS: { readonly [M in DatabaseMethod]: (input: unknown) => void } = {
 
         if (!Array.isArray(params.columns)) {
             fail('"params.columns" must be a list.');
-
-            return;
         }
 
         params.columns.forEach((column, i) => {
@@ -418,7 +401,7 @@ const PARAMS: { readonly [M in DatabaseMethod]: (input: unknown) => void } = {
 
 /* Checks the whole request before anything reaches the helper, which then never has to defend itself against a page. */
 export function parseRequest(input: unknown): ParsedRequest {
-    const id = isDict(input) && isRequestId(input.id) ? input.id : '';
+    const id = isRecord(input) && isRequestId(input.id) ? input.id : '';
 
     try {
         const envelope = shape(input, 'request', ['id', 'method', 'params']);
@@ -431,7 +414,7 @@ export function parseRequest(input: unknown): ParsedRequest {
             fail('"method" must be a string.');
         }
 
-        const method = envelope.method as string;
+        const method = envelope.method;
 
         if (!Object.hasOwn(PARAMS, method)) {
             fail(`Unknown method ${JSON.stringify(method)}.`);
