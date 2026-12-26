@@ -121,6 +121,9 @@ export function wireAgents<Core extends ChatCore = ChatCore>(options: AgentWirin
         nameChat: (kind, input) => suggestChatTitle(providers, kind, input, definedEnv(env))
     });
 
+    // The releases of the last connection of each client, since one that connected again keeps what it attached since.
+    const connections = new Map<string, Array<() => void>>();
+
     const usage = new UsageService({
         home: options.dataDir,
         knownProjects: () => Promise.resolve([]),
@@ -148,13 +151,17 @@ export function wireAgents<Core extends ChatCore = ChatCore>(options: AgentWirin
                 limits.subscribe(clientId, send)
             ];
 
+            connections.set(clientId, releases);
+
             return () => {
                 for (const release of releases) {
                     release();
                 }
 
-                chats.detachAll(clientId);
-                usage.unfollow(clientId);
+                if (connections.get(clientId) === releases) {
+                    connections.delete(clientId);
+                    chats.detachAll(clientId);
+                }
             };
         },
         start: () => {

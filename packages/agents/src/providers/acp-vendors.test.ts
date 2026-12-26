@@ -2,6 +2,7 @@ import { afterEach, describe, expect, setSystemTime, test } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { AcpSessionInfo } from '../backends/acp-protocol.ts';
 import type { BackendEvent, BackendLaunch } from '../backends/backend.ts';
 import type { SpawnChatProcess } from '../chat-process.ts';
 import daemonCancelFixture from '../chat/fixtures/antigravity-1.5.15-daemon-cancel.json' with { type: 'json' };
@@ -14,6 +15,7 @@ import { inProcess } from '../testing/fake-cli.ts';
 import { ManualClock } from '../testing/manual-clock.ts';
 import { UsageService } from '../usage/usage-service.ts';
 import { ProviderAccountsService } from './accounts/service.ts';
+import { AcpAgentState } from './acp-agent-state.ts';
 import {
     AGENT_DEFAULT_MODEL,
     COPILOT_MODES,
@@ -271,6 +273,49 @@ describe('grok models', () => {
             }
         });
         expect(adoptGrokModels(catalog, store, readGrokModels(GROK_MODELS))).toBe(false);
+    });
+
+    test('the listed models keep the reasoning effort a chat learned of each one', () => {
+        const effort = (...ids: string[]) => ({ choices: ids.map((id) => ({ id, name: id, description: null })), current: 'high' });
+        const catalog = new ModelCatalog();
+        let stored: unknown;
+
+        const store = {
+            load: () => stored,
+            save: (value: unknown) => {
+                stored = value;
+            }
+        };
+
+        const state = new AcpAgentState({
+            catalog,
+            adoptModels: true,
+            store,
+            base: createGrokProvider().capabilities,
+            overrides: {},
+            signIn: () => null,
+            now: () => 1
+        });
+
+        state.session({
+            models: {
+                current: 'grok-4.7',
+                models: [
+                    { id: 'grok-4.7', name: 'Grok 4.7', contextWindow: null },
+                    { id: 'grok-4.6', name: 'Grok 4.6', contextWindow: null, thoughtLevel: effort('low', 'high') }
+                ]
+            },
+            thoughtLevel: effort('low', 'high', 'xhigh')
+        } as unknown as AcpSessionInfo);
+        const learned = catalog.list();
+        const saved = structuredClone(stored);
+
+        expect(adoptGrokModels(catalog, store, { signedIn: true, defaultModel: 'grok-4.7', models: ['grok-4.7', 'grok-4.6'] })).toBe(false);
+        expect(catalog.list()).toEqual(learned);
+        expect(stored).toEqual(saved);
+
+        expect(adoptGrokModels(catalog, store, { signedIn: true, defaultModel: 'grok-4.6', models: ['grok-4.6', 'grok-4.7'] })).toBe(true);
+        expect(catalog.list().map((model) => model.options)).toEqual([learned[1]!.options, learned[0]!.options]);
     });
 });
 

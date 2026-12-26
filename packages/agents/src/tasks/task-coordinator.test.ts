@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, setSystemTime, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, setSystemTime, spyOn, test } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -238,6 +238,32 @@ describe('the coordinator', () => {
         await owedOnce;
         expect(tasks.get(task.id)).toMatchObject({ status: 'done', result: { text: 'fixed', source: 'turn' } });
         expect(owed).toEqual([task.id]);
+    });
+
+    test('wakes the parent for a result whose file could not be written, and marking the wake writes it', async () => {
+        let failing = false;
+
+        tasks = new TaskStore(home, {
+            write: (path, text) => (failing ? Promise.reject(new Error('ENOSPC')) : writeAtomic(path, text))
+        });
+
+        coordinator = makeCoordinator();
+        const task = await open('chat-lead', 'chat-child');
+        threads.set('chat-child', [turn('t1', 'done'), answer('t1', 'fixed')]);
+        const logged = spyOn(console, 'error').mockImplementation(() => undefined);
+        failing = true;
+        ends('chat-child', turn('t1', 'done'));
+        await coordinator.settled().catch(() => undefined);
+        await coordinator.settled();
+        logged.mockRestore();
+        expect(owed).toEqual([task.id]);
+        expect(tasks.pendingWake('chat-lead').map((pending) => pending.id)).toEqual([task.id]);
+
+        failing = false;
+        await tasks.markWoken([task.id]);
+        const restarted = new TaskStore(home);
+        await restarted.load();
+        expect(restarted.get(task.id)).toMatchObject({ status: 'done', result: { text: 'fixed' }, wake: 'sent' });
     });
 
     test('a child that delegated in its turn settles only once its own tasks settled and woke it', async () => {

@@ -42,9 +42,9 @@ export function createClaudeProvider(options: ClaudeProviderOptions = {}): ChatP
     const listeners = new Set<() => void>();
     const catalog = new CappedModelCatalog(() => [...caps.values()].flat());
 
-    const takeCaps = (env: Record<string, string>, sources: ClaudeEffortCapSource[]): void => {
+    const changeCaps = (change: () => void): void => {
         const before = JSON.stringify(catalog.list());
-        caps.set(env.CLAUDE_CONFIG_DIR ?? '', sources);
+        change();
 
         if (JSON.stringify(catalog.list()) !== before) {
             for (const listener of [...listeners]) {
@@ -110,7 +110,11 @@ export function createClaudeProvider(options: ClaudeProviderOptions = {}): ChatP
         },
         askAccount: askClaudeAccount,
         probeLimits: (probeCommand, env) =>
-            probeClaude(probeCommand, env, { ...(probeSpawn ? { spawn: probeSpawn } : {}), onEffortCaps: (sources) => takeCaps(env, sources) }),
+            probeClaude(probeCommand, env, {
+                ...(probeSpawn ? { spawn: probeSpawn } : {}),
+                onEffortCaps: (sources) => changeCaps(() => caps.set(env.CLAUDE_CONFIG_DIR ?? '', sources))
+            }),
+        forgetHome: (folder) => changeCaps(() => caps.delete(folder)),
         onChange: (listener) => {
             listeners.add(listener);
 

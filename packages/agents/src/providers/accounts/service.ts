@@ -166,6 +166,8 @@ export class ProviderAccountsService implements AccountLaunches {
     // When a CLI last started under each account, by id; kept in memory, so a restart forgets it.
     private readonly launches = new Map<string, number>();
     private readonly states = new Map<string, AccountState>();
+    // How often a save rewrote a secret of each account, by id: a check that began before one asked with the old value.
+    private readonly secretRewrites = new Map<string, number>();
     private stored: StoredAccounts = {};
     private accounts: ProviderAccountMap;
     private passes: Promise<void> = Promise.resolve();
@@ -537,8 +539,10 @@ export class ProviderAccountsService implements AccountLaunches {
         }
 
         await writeAccounts(this.path, stored);
+        const before = this.accounts;
         this.stored = stored;
         this.accounts = wireAccounts(stored, this.kinds());
+        this.forgetHomes(before);
 
         for (const key of removals) {
             this.secretValues.delete(key);
@@ -546,6 +550,10 @@ export class ProviderAccountsService implements AccountLaunches {
         }
 
         const rewritten = new Set([...writes.keys()].map((key) => key.slice(0, key.indexOf('/'))));
+
+        for (const id of rewritten) {
+            this.secretRewrites.set(id, (this.secretRewrites.get(id) ?? 0) + 1);
+        }
 
         for (const id of this.states.keys()) {
             // A new secret can be a new login, which the account as the file holds it does not show.
@@ -558,6 +566,32 @@ export class ProviderAccountsService implements AccountLaunches {
         void this.queue(false);
 
         return this.snapshot();
+    }
+
+    /* Tells each provider which config folders of its accounts are gone, whether an account was removed or moved. */
+    private forgetHomes(before: ProviderAccountMap): void {
+        const foldersIn = (accounts: ProviderAccountMap, kind: AgentKind): Set<string> =>
+            new Set(
+                Object.entries(accounts)
+                    .filter(([, account]) => account.kind === kind)
+                    .map(([id, account]) => accountFolder(id, account, this.providers.get(kind), this.env))
+            );
+
+        for (const kind of this.kinds()) {
+            const provider = this.providers.get(kind);
+
+            if (provider.forgetHome === undefined) {
+                continue;
+            }
+
+            const kept = foldersIn(this.accounts, kind);
+
+            for (const folder of foldersIn(before, kind)) {
+                if (!kept.has(folder)) {
+                    provider.forgetHome(folder);
+                }
+            }
+        }
     }
 
     /*
@@ -740,11 +774,20 @@ export class ProviderAccountsService implements AccountLaunches {
             return force || state === undefined || state.drawnFor !== JSON.stringify(account) || this.now() >= state.nextAt;
         });
 
-        const results = await Promise.all(due.map(async ([id, account]) => ({ id, account, status: await this.check(id, account, installed) })));
+        const results = await Promise.all(
+            due.map(async ([id, account]) => ({
+                id,
+                account,
+                rewrites: this.secretRewrites.get(id),
+                status: await this.check(id, account, installed)
+            }))
+        );
+
         let changed = false;
 
-        for (const { id, account, status } of results) {
-            if (this.accounts[id] === undefined) {
+        for (const { id, account, rewrites, status } of results) {
+            // The save that rewrote a secret queued a pass of its own, which asks with the new value.
+            if (this.accounts[id] === undefined || this.secretRewrites.get(id) !== rewrites) {
                 continue;
             }
 

@@ -32,6 +32,9 @@ interface AcpAccountProbe {
     onCommands?(commands: string[]): void;
 }
 
+// Short, since the account's status waits on it while the answer is already known.
+const REMOVE_TIMEOUT_MS = 2_000;
+
 const SIGNED_OUT: AccountReading = { signedIn: false, email: null, plan: null, organization: null };
 const SIGNED_IN: AccountReading = { signedIn: true, email: null, plan: null, organization: null };
 
@@ -70,7 +73,7 @@ export async function askAcpAccount(probe: AcpAccountProbe): Promise<AccountRead
             ...(probe.spawn ? { spawn: probe.spawn } : {}),
             label: probe.name,
             errorName: 'AcpRpcError',
-            // The probe's own deadline covers every request.
+            // Deadlines of the probe's own cover every request.
             requestTimeoutMs: null,
             versionField: true,
             onFrame: (frame) => {
@@ -82,7 +85,7 @@ export async function askAcpAccount(probe: AcpAccountProbe): Promise<AccountRead
 
         transport = started;
 
-        const reading = async (): Promise<AccountReading> => {
+        const open = async (): Promise<{ reading: AccountReading; removal: string | null }> => {
             const { version, capabilities } = await acpInitialize(started, probe.name, {
                 name: client.name,
                 title: client.title ?? client.name,
@@ -97,7 +100,7 @@ export async function askAcpAccount(probe: AcpAccountProbe): Promise<AccountRead
                 result = version === 2 ? sessionV1(answer) : answer;
             } catch (error) {
                 if (error instanceof JsonRpcError && error.code === ACP_AUTH_REQUIRED) {
-                    return SIGNED_OUT;
+                    return { reading: SIGNED_OUT, removal: null };
                 }
 
                 throw error;
@@ -116,17 +119,17 @@ export async function askAcpAccount(probe: AcpAccountProbe): Promise<AccountRead
                 probe.onCommands?.(commands);
             }
 
-            // The answer is known by now. A session left behind would show in the agent's own history; one that cannot be removed stays empty, nothing worse.
-            if (capabilities.deleteSession) {
-                await started.request('session/delete', { sessionId }).catch(() => undefined);
-            } else if (capabilities.closeSession) {
-                await started.request('session/close', { sessionId }).catch(() => undefined);
-            }
-
-            return SIGNED_IN;
+            return { reading: SIGNED_IN, removal: capabilities.deleteSession ? 'session/delete' : capabilities.closeSession ? 'session/close' : null };
         };
 
-        return await withDeadline(reading(), probe.timeoutMs ?? ASK_TIMEOUT_MS, `${probe.name} did not answer in time`, probe.timer);
+        const { reading, removal } = await withDeadline(open(), probe.timeoutMs ?? ASK_TIMEOUT_MS, `${probe.name} did not answer in time`, probe.timer);
+
+        // A session left behind would show in the agent's own history; one that cannot be removed stays empty, nothing worse.
+        if (removal !== null) {
+            await withDeadline(started.request(removal, { sessionId }), REMOVE_TIMEOUT_MS, `${removal} got no answer`, probe.timer).catch(() => undefined);
+        }
+
+        return reading;
     } finally {
         await transport?.dispose();
         await rm(folder, { recursive: true, force: true });

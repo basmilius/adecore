@@ -28,11 +28,11 @@ export function expandHome(path: string, env: Env): string {
     const home = homeFolder(env);
 
     if (path === '~') {
-        return home;
+        return resolve(home);
     }
 
     if (startsAtHome(path)) {
-        return join(home, path.slice(2));
+        return resolve(join(home, path.slice(2)));
     }
 
     return resolve(path);
@@ -44,7 +44,7 @@ function startsAtHome(path: string): boolean {
 
 /* A folder the host can resolve the same way whatever folder it was started in. */
 function isRootedPath(path: string): boolean {
-    return path === '~' || path.startsWith('~/') || isAbsolute(path);
+    return path === '~' || startsAtHome(path) || isAbsolute(path);
 }
 
 /*
@@ -136,7 +136,8 @@ export function cliFolder(provider: ChatProvider, env: Env): string {
 
     const folder = env[provider.home.env];
 
-    if (folder === undefined) {
+    // An empty variable is an unset one; resolved, it would be the folder the host runs in.
+    if (folder === undefined || folder === '') {
         return join(homeFolder(env), provider.home.fallback);
     }
 
@@ -158,10 +159,17 @@ export function accountFolder(id: string, account: ProviderAccount, provider: Ch
     return expandHome(account.shadowHome ?? account.home, env);
 }
 
-/* Where the account's conversations are written, which a shadow home shares with its `home`. */
+/*
+ * Where the account's conversations are written, which a shadow home shares with its `home`. Always resolved, since
+ * two accounts share their conversations when these are equal.
+ */
 export function transcriptFolder(id: string, account: ProviderAccount, provider: ChatProvider, env: Env): string {
-    if (isDefaultAccount(id, account) || provider.home === undefined || account.home === undefined) {
-        return defaultFolder(provider, env);
+    if (provider.home === undefined) {
+        return '';
+    }
+
+    if (isDefaultAccount(id, account) || account.home === undefined) {
+        return resolve(defaultFolder(provider, env));
     }
 
     return expandHome(account.home, env);

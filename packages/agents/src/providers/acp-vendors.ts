@@ -1,13 +1,12 @@
 import { join } from 'node:path';
-import { ModelOptionDescriptorSchema, type ProviderInstall } from '@adecore/agent-contracts';
-import { z } from 'zod';
+import type { ProviderInstall } from '@adecore/agent-contracts';
 import { olderThan, type AcpClientInfo } from '../backends/acp-backend.ts';
 import type { AcpModeMap } from '../backends/acp-protocol.ts';
 import { copilotMcpAllowArgs, copilotMcpArgs } from '../backends/cli-mcp.ts';
 import type { SpawnChatProcess } from '../chat-process.ts';
 import { runProcess } from '../run-process.ts';
 import type { AccountReading } from './accounts/status.ts';
-import type { AcpCatalogStore } from './acp-agent-state.ts';
+import { AdoptedSchema, adoptInto, type AcpCatalogStore, type Adopted } from './acp-agent-state.ts';
 import { createAcpProvider, type AcpProviderSpec } from './acp-provider.ts';
 import antigravityModels from './antigravity-models.json' with { type: 'json' };
 import { ModelCatalog } from './catalog.ts';
@@ -218,14 +217,6 @@ async function askGrokModels(command: readonly string[], env: Record<string, str
     return readGrokModels(stdout);
 }
 
-// The part of an ACP catalog store's value that holds the models, as `AcpAgentState` writes it under `models`.
-const StoredModelsSchema = z.object({
-    defaultModel: z.string(),
-    models: z.array(z.object({ slug: z.string(), name: z.string(), contextWindow: z.number().int().positive().optional() })),
-    options: z.array(ModelOptionDescriptorSchema)
-});
-type StoredModels = z.infer<typeof StoredModelsSchema>;
-
 function loadStored(store: AcpCatalogStore | undefined): Record<string, unknown> {
     try {
         const value = store?.load();
@@ -246,22 +237,22 @@ export function adoptGrokModels(catalog: ModelCatalog, store: AcpCatalogStore | 
     }
 
     const stored = loadStored(store);
-    const known = StoredModelsSchema.safeParse(stored.models);
-    const learned = new Map((known.success ? known.data.models : catalog.list()).map((model) => [model.slug, model]));
+    const known = AdoptedSchema.safeParse(stored.models);
+    const learned = new Map<string, Adopted['models'][number]>(
+        (known.success ? known.data.models : catalog.list().map(({ slug, name }) => ({ slug, name }))).map((model) => [model.slug, model])
+    );
 
-    const models: StoredModels['models'] = listed.models.map((slug) => {
-        const model = learned.get(slug);
-        const contextWindow = model !== undefined && 'contextWindow' in model ? model.contextWindow : undefined;
+    const models: Adopted = {
+        defaultModel: listed.defaultModel,
+        models: listed.models.map((slug) => learned.get(slug) ?? { slug, name: slug }),
+        options: known.success ? known.data.options : []
+    };
 
-        return { slug, name: model?.name ?? slug, ...(contextWindow === undefined ? {} : { contextWindow }) };
-    });
-
-    const options = known.success ? known.data.options : [];
-    const changed = catalog.adopt(models, listed.defaultModel, options);
+    const changed = adoptInto(catalog, models);
 
     if (changed) {
         try {
-            store?.save({ ...stored, models: { defaultModel: listed.defaultModel, models, options } });
+            store?.save({ ...stored, models });
         } catch {
             // A store that cannot write costs the next start this list, never this reading.
         }

@@ -9,7 +9,8 @@ export interface AcpCatalogStore {
     save(value: unknown): void;
 }
 
-const AdoptedSchema = z.object({
+/* What a store holds under `models`. */
+export const AdoptedSchema = z.object({
     defaultModel: z.string().min(1),
     models: z
         .array(
@@ -26,7 +27,7 @@ const AdoptedSchema = z.object({
     options: z.array(ModelOptionDescriptorSchema)
 });
 
-type Adopted = z.infer<typeof AdoptedSchema>;
+export type Adopted = z.infer<typeof AdoptedSchema>;
 
 /*
  * The agent's models with what each can be asked for. A session tells that only of the model it runs, unless the agent
@@ -81,14 +82,24 @@ function effortOption(level: AcpThoughtLevel | null): ModelOptionDescriptor[] {
             id: 'effort',
             label: 'Reasoning',
             type: 'select',
-            defaultChoice: level.current,
+            // In the order of the schema, since the catalog compares texts and what a store gives back was parsed.
             choices: level.choices.map((choice) => ({
                 id: choice.id,
                 label: choice.name,
                 ...(choice.description === null ? {} : { description: choice.description })
-            }))
+            })),
+            defaultChoice: level.current
         }
     ];
+}
+
+/* Lays the models over the catalog; answers whether that changed it. */
+export function adoptInto(catalog: ModelCatalog, adopted: Adopted): boolean {
+    return catalog.adopt(
+        adopted.models.map((model) => (model.options === undefined ? model : { ...model, options: model.options.map(capitalized) })),
+        adopted.defaultModel,
+        adopted.options.map(capitalized)
+    );
 }
 
 /* Parses one stored part on its own, so a part a later version wrote differently costs only that part. */
@@ -295,11 +306,7 @@ export class AcpAgentState {
 
         this.adopted = adopted;
 
-        return this.options.catalog.adopt(
-            adopted.models.map((model) => (model.options === undefined ? model : { ...model, options: model.options.map(capitalized) })),
-            adopted.defaultModel,
-            adopted.options.map(capitalized)
-        );
+        return adoptInto(this.options.catalog, adopted);
     }
 
     private settle(changed: boolean): void {

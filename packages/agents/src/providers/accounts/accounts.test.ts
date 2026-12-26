@@ -72,6 +72,10 @@ describe('cliFolder', () => {
         expect(cliFolder(codex, { ...env, CODEX_HOME: '~' })).toBe(HOME);
     });
 
+    test('an empty variable is an unset one', () => {
+        expect(cliFolder(codex, { ...env, CODEX_HOME: '' })).toBe(join(HOME, '.codex'));
+    });
+
     test('keeps any other value exactly as the variable gives it', () => {
         expect(cliFolder(codex, { ...env, CODEX_HOME: 'relative/codex' })).toBe('relative/codex');
         expect(cliFolder(codex, { ...env, CODEX_HOME: '/opt/codex/' })).toBe('/opt/codex/');
@@ -91,6 +95,10 @@ describe('accountProblem', () => {
         expect(accountProblem('claude_personal', { kind: 'claude', home: 'relative/folder' }, claude, env, KINDS)).not.toBeNull();
         expect(accountProblem('claude_personal', { kind: 'claude', home: '~/.a', shadowHome: '~/.b' }, claude, env, KINDS)).not.toBeNull();
         expect(accountProblem('codex_personal', { kind: 'codex', home: '~/.codex', shadowHome: join(HOME, '.codex') }, codex, env, KINDS)).not.toBeNull();
+    });
+
+    test.if(process.platform === 'win32')('accepts a folder written as `~\\folder` on Windows', () => {
+        expect(accountProblem('claude_work', { kind: 'claude', home: '~\\.claude_work' }, claude, env, KINDS)).toBeNull();
     });
 
     test('lets a CLI without a folder variable keep a second account, which is then only unavailable', () => {
@@ -141,6 +149,15 @@ describe('canContinue', () => {
         const apart = { id: 'codex_apart', account: { kind: 'codex', home: '~/.codex_apart' } };
         expect(canContinue(work, personal, providerOf, env)).toBe(true);
         expect(canContinue(personal, apart, providerOf, env)).toBe(false);
+    });
+
+    test('one folder written with and without a trailing slash is one folder', () => {
+        const work = { id: 'codex', account: { kind: 'codex' } };
+        const slashed = { id: 'codex_personal', account: { kind: 'codex', home: '~/.codex/' } };
+        const created = { id: 'codex_two', account: { kind: 'codex', home: '/opt/codex/' } };
+        expect(canContinue(work, slashed, providerOf, env)).toBe(true);
+        expect(canContinue(work, created, providerOf, { ...env, CODEX_HOME: '/opt/codex/' })).toBe(true);
+        expect(accountProblem('codex_same', { kind: 'codex', home: '~/.codex', shadowHome: '~/.codex/' }, codex, env, KINDS)).toContain('another folder');
     });
 
     test('two Claude folders never do, and neither do two CLIs', () => {

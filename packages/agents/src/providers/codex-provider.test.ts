@@ -58,6 +58,42 @@ describe('codexServiceTier', () => {
     });
 });
 
+describe('the flags of a terminal', () => {
+    test('are asked again of a Codex that was updated or did not answer, and once of the same one', async () => {
+        let version = '0.156.0';
+        let asked = 0;
+        let help: () => Promise<string> = () => Promise.reject(new Error('codex did not finish in time'));
+
+        const provider = createCodexProvider({
+            client: DEFAULT_CODEX_CLIENT,
+            help: () => {
+                asked++;
+
+                return help();
+            },
+            detect: async () => ({ installed: true, version })
+        });
+
+        const terminal = provider.terminal!;
+        await provider.detect('codex', {});
+        await terminal.prepare!();
+        expect(terminal.extraArgs!()).toEqual([]);
+
+        help = async () => '  --help';
+        await terminal.prepare!();
+        await terminal.prepare!();
+        expect(terminal.extraArgs!()).toEqual([]);
+        expect(asked).toBe(2);
+
+        version = '0.157.0';
+        help = async () => '  --no-daemon  Run without the shared background server';
+        await provider.detect('codex', {});
+        await terminal.prepare!();
+        expect(terminal.extraArgs!()).toEqual(['--no-daemon']);
+        expect(asked).toBe(3);
+    });
+});
+
 describe('a server marked direct, by the version the registry read', () => {
     const SERVER = { name: 'own', url: 'http://127.0.0.1:4000/mcp', tokenVariable: 'OWN_TOKEN', directTools: true };
     const OMIT = 'mcp_servers.own.omit_tools_from=["code_mode","deferred"]';

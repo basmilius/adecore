@@ -20,6 +20,7 @@ import { fakeClaude } from '../testing/fake-claude.ts';
 import { inProcess, type InProcessCli } from '../testing/fake-cli.ts';
 import { AgentHost } from './agent-host.ts';
 import { memoryPortPair } from './memory-port.ts';
+import { wireAgents } from './wiring.ts';
 
 /* The session a CLI was started to resume; the SDK writes the flag with `=`. */
 function resumed(argv: string[]): string | undefined {
@@ -435,6 +436,37 @@ describe('AgentHost over a port', () => {
         ).toBe(false);
         await expect(host.chats.publishVisual('nobody', { title: 'Lost', html: '<p>x</p>' })).rejects.toMatchObject({ code: 'chat-not-found' });
         expect(await client.request('chat.removeVisual', { chatId: 'nobody', visualId: 'x' })).toMatchObject({ ok: false, error: { code: 'chat-not-found' } });
+    });
+
+    test('the late release of an old connection leaves the chats of the newer one attached', async () => {
+        const wiring = wireAgents({
+            dataDir: join(dataDir, 'wired'),
+            env: { HOME: dataDir, PATH: process.env.PATH },
+            command: ['claude'],
+            spawn: claude.spawn
+        });
+        await wiring.accounts.load();
+
+        try {
+            const heard: string[] = [];
+            const releaseOld = wiring.connect('client', () => undefined);
+            const releaseNew = wiring.connect('client', (event) => heard.push(event.event));
+            await wiring.handlers['chat.create']({ chatId: 'chat-9', provider: 'claude', cwd: dataDir }, 'client');
+            await wiring.handlers['chat.attach']({ chatId: 'chat-9' }, 'client');
+
+            releaseOld();
+            await wiring.handlers['chat.clear']({ chatId: 'chat-9' }, 'client');
+            expect(heard).toContain('chat.event');
+
+            // The last connection takes its chats along, so the next one starts attached to none.
+            releaseNew();
+            heard.length = 0;
+            wiring.connect('client', (event) => heard.push(event.event));
+            await wiring.handlers['chat.clear']({ chatId: 'chat-9' }, 'client');
+            expect(heard).not.toContain('chat.event');
+        } finally {
+            await wiring.stop();
+        }
     });
 
     test('refuses a chat whose record it cannot read, and leaves the record and its log as they are', async () => {

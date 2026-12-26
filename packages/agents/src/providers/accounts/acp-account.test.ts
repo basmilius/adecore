@@ -79,6 +79,34 @@ describe('askAcpAccount', () => {
         expect(run.sent.at(-1)?.params).toEqual({ sessionId: sessions[0]?.sessionId });
     });
 
+    test('reads a session as signed in when the agent never answers its removal', async () => {
+        const clock = new ManualClock();
+        const removing = Promise.withResolvers<void>();
+
+        const run = probe(
+            (io) => {
+                const program = agent({ deleteSession: true })(io);
+
+                return {
+                    onLine: (line) => {
+                        if ((JSON.parse(line) as Frame).method === 'session/delete') {
+                            removing.resolve();
+                        } else {
+                            program.onLine(line);
+                        }
+                    }
+                };
+            },
+            { timer: clock }
+        );
+
+        await removing.promise;
+        await Promise.resolve();
+        clock.advance(ASK_TIMEOUT_MS);
+        expect(await run.reading).toMatchObject({ signedIn: true });
+        expect(await run.fake.started[0]!.exited).toBeNull();
+    });
+
     test('reads "authentication required" as signed out and never starts a login', async () => {
         const run = probe(agent({ authMethod: 'oauth' }));
         expect(await run.reading).toEqual({ signedIn: false, email: null, plan: null, organization: null });
