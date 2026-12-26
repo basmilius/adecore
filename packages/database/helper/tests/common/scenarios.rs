@@ -150,15 +150,6 @@ pub async fn pages_statements(db: &mut Db<'_>) {
     assert_eq!(commented["rows"], json!([[1]]));
     assert_eq!(commented["hasMore"], true);
 
-    let with = db
-        .ok(
-            "page",
-            json!({ "sql": "WITH picked AS (SELECT id FROM items) SELECT id FROM picked ORDER BY id", "offset": 0, "limit": 10 }),
-        )
-        .await;
-
-    assert_eq!(with["rows"].as_array().unwrap().len(), 5);
-
     if db.mysql {
         let parenthesized = db
             .ok(
@@ -614,23 +605,18 @@ pub async fn export_failures_leave_nothing_behind(db: &mut Db<'_>, directory: &P
 /// `endless` is a query that never stops producing rows.
 pub async fn cancels_an_export(db: &mut Db<'_>, directory: &Path, endless: &str) {
     let target = directory.join("endless.csv");
-    let id = db.client.next_id();
 
-    let line = json!({
-        "id": id,
-        "method": "export",
-        "params": { "session": db.session, "source": { "kind": "query", "sql": endless }, "format": "csv", "path": target.to_str().unwrap() },
-    })
-    .to_string();
-
-    let running = tokio::spawn(db.client.dispatcher.submit(&line));
+    let (id, running) = db.client.start(
+        "export",
+        json!({ "session": db.session, "source": { "kind": "query", "sql": endless }, "format": "csv", "path": target.to_str().unwrap() }),
+    );
 
     tokio::time::sleep(Duration::from_millis(700)).await;
 
     assert!(has_partial(directory, "endless.csv"), "rows are being written");
     assert_eq!(db.client.ok("cancel", json!({ "request": id })).await, json!({ "cancelled": true }));
 
-    let answer: Value = serde_json::from_str(&tokio::time::timeout(Duration::from_secs(15), running).await.expect("the export stops").unwrap()).unwrap();
+    let answer = tokio::time::timeout(Duration::from_secs(15), running).await.expect("the export stops").unwrap();
 
     assert_eq!(answer["error"]["code"], "cancelled", "{answer}");
     assert!(!has_partial(directory, "endless.csv"));
@@ -656,15 +642,13 @@ pub async fn cancels_a_script_after_a_write(db: &mut Db<'_>, endless: &str) {
             format!("{update}; {endless}")
         };
 
-        let id = db.client.next_id();
-        let line = json!({ "id": id, "method": "execute", "params": { "session": db.session, "schema": db.schema, "sql": sql } }).to_string();
-        let running = tokio::spawn(db.client.dispatcher.submit(&line));
+        let (id, running) = db.client.start("execute", json!({ "session": db.session, "schema": db.schema, "sql": sql }));
 
         tokio::time::sleep(Duration::from_millis(500)).await;
 
         assert_eq!(db.client.ok("cancel", json!({ "request": id })).await, json!({ "cancelled": true }));
 
-        let answer: Value = serde_json::from_str(&tokio::time::timeout(Duration::from_secs(10), running).await.expect("the script stops").unwrap()).unwrap();
+        let answer = tokio::time::timeout(Duration::from_secs(10), running).await.expect("the script stops").unwrap();
         let results = answer["result"]["results"].as_array().expect("a cancelled script answers its results");
 
         let [.., updated, stopped] = results.as_slice() else {

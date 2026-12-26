@@ -9,7 +9,7 @@ use crate::error::{DatabaseError, Result};
 use crate::protocol::DelimitedFormat;
 
 const BYTE_ORDER_MARK: [u8; 3] = [0xEF, 0xBB, 0xBF];
-/// A TSV field that is exactly this stands for NULL.
+/// A field that is exactly this stands for NULL, in CSV and in TSV.
 const NULL_MARKER: &str = "\\N";
 
 #[derive(Debug, Clone, PartialEq, Eq)]

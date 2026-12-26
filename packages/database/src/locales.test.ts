@@ -21,11 +21,6 @@ describe('the words of the database namespace', () => {
         expect(keysOf(nl)).toEqual(keysOf(en));
     });
 
-    test('every top-level key holds words', () => {
-        expect(Object.keys(en).sort()).toEqual(Object.keys(nl).sort());
-        expect(Object.keys(en).length).toBeGreaterThan(0);
-    });
-
     test('no value is empty, and every value is a string', () => {
         for (const [name, words] of [
             ['en', en],

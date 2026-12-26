@@ -4,12 +4,12 @@ use crate::protocol::{BinaryValue, ColumnInfo, EditValue, ExportSource, RowChang
 use crate::quoting::Dialect;
 use crate::splitter::{first_keyword, split_statements, top_level_words};
 
-pub const MAX_LIMIT: i64 = 10_000;
-pub const DEFAULT_ROWS_CELL_LIMIT: usize = 1024;
+const MAX_LIMIT: i64 = 10_000;
+const DEFAULT_ROWS_CELL_LIMIT: usize = 1024;
 pub const DEFAULT_EXECUTE_LIMIT: usize = 500;
 pub const DEFAULT_EXECUTE_CELL_LIMIT: usize = 65_536;
-pub const DEFAULT_MAX_BYTES: usize = 8 * 1024 * 1024;
-pub const MAX_MAX_BYTES: i64 = 64 * 1024 * 1024;
+const DEFAULT_MAX_BYTES: usize = 8 * 1024 * 1024;
+const MAX_MAX_BYTES: i64 = 64 * 1024 * 1024;
 
 /// A bound parameter in terms both engines share.
 #[derive(Debug, Clone, PartialEq)]
@@ -30,7 +30,7 @@ pub struct PlannedStatement {
     pub expects_one_row: bool,
 }
 
-pub fn param_of(value: &Value) -> Result<Param> {
+fn param_of(value: &Value) -> Result<Param> {
     Ok(match value {
         Value::Null => Param::Null,
         Value::Bool(flag) => Param::Int(i64::from(*flag)),
@@ -121,7 +121,7 @@ pub fn rows_sql(dialect: Dialect, schema: &str, table: &str, filter: Option<&str
 }
 
 /// Every row of a table, filtered and ordered. The fragments end on a newline so a trailing line comment cannot swallow what follows.
-pub fn select_sql(dialect: Dialect, schema: &str, table: &str, filter: Option<&str>, order_by: Option<&str>) -> String {
+fn select_sql(dialect: Dialect, schema: &str, table: &str, filter: Option<&str>, order_by: Option<&str>) -> String {
     let mut sql = format!("SELECT * FROM {}", dialect.qualified(schema, table));
 
     if let Some(filter) = filter {
@@ -304,6 +304,13 @@ pub fn cell_sql(dialect: Dialect, schema: &str, table: &str, column: &str, key: 
     Ok((sql, params))
 }
 
+/// What a foreign key does on an update or a delete, or `None` for the default of doing nothing.
+pub fn foreign_key_action(action: &str) -> Option<String> {
+    let upper = action.trim().to_uppercase();
+
+    if upper.is_empty() || upper == "NO ACTION" { None } else { Some(upper) }
+}
+
 /// The row key of a table: its primary key, else the first unique index over columns that cannot be null.
 pub fn pick_row_key(columns: &[ColumnInfo], primary_key: &[String], unique_indexes: &[&[String]]) -> Option<Vec<String>> {
     if !primary_key.is_empty() {
@@ -318,7 +325,7 @@ pub fn pick_row_key(columns: &[ColumnInfo], primary_key: &[String], unique_index
         .map(|index_columns| index_columns.to_vec())
 }
 
-fn find_column<'a>(structure: &'a TableStructure, name: &str, index: usize) -> Result<&'a ColumnInfo> {
+fn check_column(structure: &TableStructure, name: &str, index: usize) -> Result<()> {
     let column = structure
         .columns
         .iter()
@@ -331,7 +338,7 @@ fn find_column<'a>(structure: &'a TableStructure, name: &str, index: usize) -> R
         )));
     }
 
-    Ok(column)
+    Ok(())
 }
 
 fn check_key(structure: &TableStructure, key: &RowKey, index: usize) -> Result<()> {
@@ -366,7 +373,7 @@ pub fn plan_apply(dialect: Dialect, structure: &TableStructure, changes: &[RowCh
                 let mut params = Vec::new();
 
                 for (name, value) in values {
-                    find_column(structure, name, index)?;
+                    check_column(structure, name, index)?;
 
                     if let EditValue::Value(value) = value {
                         names.push(dialect.quote_ident(name));
@@ -402,7 +409,7 @@ pub fn plan_apply(dialect: Dialect, structure: &TableStructure, changes: &[RowCh
                 let mut params = Vec::new();
 
                 for (name, value) in values {
-                    find_column(structure, name, index)?;
+                    check_column(structure, name, index)?;
                     let quoted = dialect.quote_ident(name);
 
                     match value {
@@ -412,10 +419,7 @@ pub fn plan_apply(dialect: Dialect, structure: &TableStructure, changes: &[RowCh
                         }
                         EditValue::Default(_) if dialect == Dialect::Mysql => assignments.push(format!("{quoted} = DEFAULT")),
                         EditValue::Default(_) => {
-                            return Err(DatabaseError::new(
-                                ErrorCode::Unsupported,
-                                "SQLite cannot set a column to its default in an update.",
-                            ));
+                            return Err(DatabaseError::unsupported("SQLite cannot set a column to its default in an update."));
                         }
                     }
                 }

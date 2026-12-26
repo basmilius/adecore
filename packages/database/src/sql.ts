@@ -142,7 +142,12 @@ function unquote(engine: Engine, word: string): string | null {
     return word.slice(1, -1).replaceAll(mark + mark, mark);
 }
 
-function readOrderBy(engine: Engine, text: string, resolve: (word: string) => string | undefined): ColumnSort[] | null {
+/*
+ * The sorts an ORDER BY text says, or `null` when it is anything but a plain list of columns, each with an optional
+ * direction. Empty text is an empty list. The columns of the table may not be known yet, so a column keeps the
+ * spelling the text gave it.
+ */
+export function parseOrderBy(engine: Engine, text: string): ColumnSort[] | null {
     const source = text.trim();
 
     if (source === '') {
@@ -160,10 +165,9 @@ function readOrderBy(engine: Engine, text: string, resolve: (word: string) => st
             return null;
         }
 
-        const word = unquote(engine, match[1]!);
-        const column = word === null ? undefined : resolve(word);
+        const column = unquote(engine, match[1]!);
 
-        if (column === undefined || sorts.some((sort) => sort.column === column)) {
+        if (column === null || sorts.some((sort) => sort.column === column)) {
             return null;
         }
 
@@ -173,31 +177,14 @@ function readOrderBy(engine: Engine, text: string, resolve: (word: string) => st
         if (match[3] === '') {
             return sorts;
         }
-
-        if (position >= source.length) {
-            return null;
-        }
     }
 
-    return sorts;
+    // The text ended on a comma.
+    return null;
 }
 
 function matchColumn(columns: readonly string[], word: string): string | undefined {
     return columns.find((name) => name === word) ?? columns.find((name) => name.toLowerCase() === word.toLowerCase());
-}
-
-/*
- * The sorts an ORDER BY text says, or `null` when it is anything but a plain list of the given
- * columns, each with an optional direction. Empty text is an empty list. A column is found without
- * regard to case, since both engines treat names that way.
- */
-export function parseOrderBy(engine: Engine, text: string, columns: readonly string[]): ColumnSort[] | null {
-    return readOrderBy(engine, text, (word) => matchColumn(columns, word));
-}
-
-/* The same for a text read before the columns are known, so a column keeps the spelling the text gave it. */
-export function parseOrderByLoose(engine: Engine, text: string): ColumnSort[] | null {
-    return readOrderBy(engine, text, (word) => word);
 }
 
 /* The column a word names, which may be quoted the way the engine quotes, or `undefined` when none of the columns is meant. */

@@ -1,46 +1,10 @@
-import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { describe, expect, test } from 'bun:test';
 import { join } from 'node:path';
-import { createDatabaseClient } from './client/index.ts';
 import type { Connection } from './client/types.ts';
-import { createDatabaseHost, helperPath, spawnHelper } from './host/index.ts';
-import { PROTOCOL_VERSION } from './protocol/index.ts';
+import { helperFixture } from './testing/helper-fixture.ts';
 
-/* The override, or the release build cargo leaves in this checkout; a checkout without Rust skips these tests. */
-const HELPER = helperPath();
-
-/* A build from before the protocol last changed would fail every test on the handshake, so it skips them like a missing one. */
-function speaksProtocol(): boolean {
-    if (HELPER === null) {
-        return false;
-    }
-
-    try {
-        const output = Bun.spawnSync([HELPER], { stdin: 'ignore', stdout: 'pipe', stderr: 'ignore', timeout: 5000 }).stdout.toString();
-
-        return (JSON.parse(output.split('\n')[0] ?? '') as { protocol?: unknown }).protocol === PROTOCOL_VERSION;
-    } catch {
-        return false;
-    }
-}
-
-const folder = mkdtempSync(join(tmpdir(), 'adecore-database-'));
-const host = createDatabaseHost({ start: () => spawnHelper(HELPER!) });
-const client = createDatabaseClient((request) => host.handle(request, 'test'));
+const { available, client, folder } = helperFixture();
 const shop: Connection = { id: 'shop', name: 'Shop', config: { engine: 'sqlite', path: join(folder, 'shop.sqlite'), create: true } };
-
-afterAll(async () => {
-    await client.dispose();
-    await host.dispose();
-    rmSync(folder, { recursive: true, force: true });
-});
-
-const available = speaksProtocol();
-
-if (process.env.ADECORE_REQUIRE_DATABASE_HELPER === '1' && !available) {
-    throw new Error('The database integration suite requires a release helper with the current protocol.');
-}
 
 describe.skipIf(!available)('the page, the host and the helper together', () => {
     test('a table made in the console reads back, edits and counts', async () => {

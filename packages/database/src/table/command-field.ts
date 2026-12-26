@@ -1,3 +1,4 @@
+import { shortcut } from '@adecore/ui';
 import type { Engine, ValueKind } from '../protocol/index.ts';
 import {
     equalsCondition,
@@ -5,13 +6,16 @@ import {
     memberCondition,
     notEqualsCondition,
     orderByClause,
-    parseOrderByLoose,
+    parseOrderBy,
     quoteIdentifier,
     sqlLiteral,
     type ColumnSort,
     type LiteralValue,
     type SortDirection
 } from '../sql.ts';
+
+/* The key the field shows as its hint, which the view around it binds. */
+export const FOCUS_SHORTCUT = /* @__PURE__ */ shortcut('Mod+F');
 
 /* A condition of the WHERE: `text` is what the chip shows and what editing it starts from, `sql` what goes to the server. */
 export interface FilterChip {
@@ -175,7 +179,7 @@ export function sortChipsOf(engine: Engine, orderBy: string): Chip[] {
         return [];
     }
 
-    const sorts = parseOrderByLoose(engine, text);
+    const sorts = parseOrderBy(engine, text);
 
     return sorts === null ? [{ kind: 'order', text }] : sorts.map(sortChip);
 }
@@ -330,7 +334,7 @@ export function matchColumns(columns: readonly CommandColumn[], typed: string, l
  * What the popup under the field offers for the text: the condition it already is, then for each
  * matching column to filter, sort or jump to it, and last the text as plain SQL. Empty text offers nothing.
  */
-export function suggest(engine: Engine, text: string, columns: readonly CommandColumn[], limit = SUGGESTED_COLUMNS): Suggestion[] {
+export function suggest(engine: Engine, text: string, columns: readonly CommandColumn[]): Suggestion[] {
     const typed = text.trim();
 
     if (typed === '') {
@@ -350,7 +354,7 @@ export function suggest(engine: Engine, text: string, columns: readonly CommandC
     }
 
     if (NAME_BEING_TYPED.test(text)) {
-        for (const column of matchColumns(columns, typed, limit)) {
+        for (const column of matchColumns(columns, typed)) {
             suggestions.push({ kind: 'filter', column }, { kind: 'sort', column }, { kind: 'jump', column });
         }
     }

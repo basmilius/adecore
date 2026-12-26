@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use std::collections::HashSet;
 use std::fs::{File, OpenOptions};
 use std::io::ErrorKind;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::cells::to_hex;
@@ -57,10 +57,6 @@ impl PartialFile {
                 Err(error) => return Err(error.into()),
             }
         }
-    }
-
-    pub fn partial_path(&self) -> &Path {
-        &self.partial
     }
 
     /// Moves the finished file into place, replacing an existing one.
@@ -306,7 +302,7 @@ fn plain_text(cell: &Cell) -> Cow<'_, str> {
 }
 
 fn json_string(text: &str) -> String {
-    serde_json::to_string(text).unwrap_or_else(|_| "\"\"".to_string())
+    serde_json::to_string(text).expect("a string serializes")
 }
 
 /// Digits with an optional sign, fraction and exponent, which a SQL literal can leave unquoted.
@@ -585,9 +581,9 @@ mod tests {
         {
             let (partial, _) = PartialFile::create(target.to_str().unwrap()).unwrap();
 
-            assert!(partial.partial_path().exists());
+            assert!(partial.partial.exists());
 
-            let path = partial.partial_path().to_path_buf();
+            let path = partial.partial.clone();
             drop(partial);
 
             assert!(!path.exists());
@@ -617,7 +613,7 @@ mod tests {
         let (mut first, mut first_file) = PartialFile::create(target.to_str().unwrap()).unwrap();
         let (mut second, mut second_file) = PartialFile::create(target.to_str().unwrap()).unwrap();
 
-        assert_ne!(first.partial_path(), second.partial_path());
+        assert_ne!(first.partial, second.partial);
 
         std::io::Write::write_all(&mut second_file, b"second").unwrap();
         second.commit().unwrap();
@@ -663,7 +659,7 @@ mod tests {
 
         let (mut partial, mut file) = PartialFile::create(target.to_str().unwrap()).unwrap();
 
-        assert_ne!(partial.partial_path(), collision);
+        assert_ne!(partial.partial, collision);
 
         std::io::Write::write_all(&mut file, b"exported").unwrap();
         partial.commit().unwrap();

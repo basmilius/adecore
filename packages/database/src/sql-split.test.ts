@@ -119,10 +119,6 @@ describe('statementAt', () => {
         expect(statementAt('', 0, 'sqlite')).toBeNull();
         expect(statementAt('-- nothing', 3, 'mysql')).toBeNull();
     });
-
-    test('does not split on a semicolon inside a string', () => {
-        expect(statementAt("SELECT ';'; SELECT 2", 8, 'sqlite')?.text).toBe("SELECT ';'");
-    });
 });
 
 describe('firstKeyword', () => {

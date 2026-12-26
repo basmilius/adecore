@@ -744,35 +744,26 @@ async fn cancels_a_long_query() {
     let mut client = Client::new();
     let (session, _) = seeded(&mut client, &directory).await;
 
-    let id = client.next_id();
-
-    let line = json!({
-        "id": id,
-        "method": "execute",
-        "params": { "session": session, "sql": "WITH RECURSIVE forever(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM forever) SELECT COUNT(*) FROM forever" },
-    })
-    .to_string();
-
-    let long = tokio::spawn(client.dispatcher.submit(&line));
+    let (id, long) = client.start(
+        "execute",
+        json!({ "session": session, "sql": "WITH RECURSIVE forever(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM forever) SELECT COUNT(*) FROM forever" }),
+    );
 
     tokio::time::sleep(Duration::from_millis(300)).await;
 
-    let queued_id = client.next_id();
-    let queued_line = json!({ "id": queued_id, "method": "count", "params": { "session": session, "schema": "main", "table": "users" } }).to_string();
-    let queued = tokio::spawn(client.dispatcher.submit(&queued_line));
-
+    let (_, queued) = client.start("count", json!({ "session": session, "schema": "main", "table": "users" }));
     let cancelled = client.ok("cancel", json!({ "request": id })).await;
 
     assert_eq!(cancelled, json!({ "cancelled": true }));
 
-    let answer: Value = serde_json::from_str(&tokio::time::timeout(Duration::from_secs(10), long).await.expect("the query stops").unwrap()).unwrap();
+    let answer = tokio::time::timeout(Duration::from_secs(10), long).await.expect("the query stops").unwrap();
 
     assert_eq!(answer["id"], json!(id));
     assert_eq!(answer["result"]["results"].as_array().unwrap().len(), 1, "{answer}");
     assert_eq!(answer["result"]["results"][0]["error"]["code"], "cancelled");
     assert_eq!(answer["result"]["inTransaction"], false);
 
-    let next: Value = serde_json::from_str(&queued.await.unwrap()).unwrap();
+    let next = queued.await.unwrap();
 
     assert_eq!(next["result"]["count"], 3, "the session serves the next request: {next}");
 
@@ -786,27 +777,20 @@ async fn cancels_a_request_that_is_still_queued() {
     let mut client = Client::new();
     let (session, _) = seeded(&mut client, &directory).await;
 
-    let blocker_id = client.next_id();
+    let (blocker_id, blocker) = client.start(
+        "execute",
+        json!({ "session": session, "sql": "WITH RECURSIVE forever(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM forever) SELECT COUNT(*) FROM forever" }),
+    );
 
-    let blocker_line = json!({
-        "id": blocker_id,
-        "method": "execute",
-        "params": { "session": session, "sql": "WITH RECURSIVE forever(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM forever) SELECT COUNT(*) FROM forever" },
-    })
-    .to_string();
-
-    let blocker = tokio::spawn(client.dispatcher.submit(&blocker_line));
     tokio::time::sleep(Duration::from_millis(200)).await;
 
-    let waiting_id = client.next_id();
-    let waiting_line = json!({ "id": waiting_id, "method": "count", "params": { "session": session, "schema": "main", "table": "users" } }).to_string();
-    let waiting = tokio::spawn(client.dispatcher.submit(&waiting_line));
+    let (waiting_id, waiting) = client.start("count", json!({ "session": session, "schema": "main", "table": "users" }));
 
     assert_eq!(client.ok("cancel", json!({ "request": waiting_id })).await, json!({ "cancelled": true }));
     assert_eq!(client.ok("cancel", json!({ "request": blocker_id })).await, json!({ "cancelled": true }));
 
-    let waited: Value = serde_json::from_str(&waiting.await.unwrap()).unwrap();
-    let blocked: Value = serde_json::from_str(&blocker.await.unwrap()).unwrap();
+    let waited = waiting.await.unwrap();
+    let blocked = blocker.await.unwrap();
 
     assert_eq!(waited["error"]["code"], "cancelled");
     assert_eq!(
@@ -868,22 +852,14 @@ async fn cancelling_a_finished_request_leaves_the_session_alone() {
     let mut client = Client::new();
     let (session, _) = seeded(&mut client, &directory).await;
 
-    let finished_id = client.next_id();
-    let finished_line = json!({ "id": finished_id, "method": "count", "params": { "session": session, "schema": "main", "table": "users" } }).to_string();
-    let finished: Value = serde_json::from_str(&client.dispatcher.submit(&finished_line).await).unwrap();
+    let (finished_id, finished) = client.start("count", json!({ "session": session, "schema": "main", "table": "users" }));
 
-    assert_eq!(finished["ok"], true);
+    assert_eq!(finished.await.unwrap()["ok"], true);
 
-    let long_id = client.next_id();
-
-    let long_line = json!({
-        "id": long_id,
-        "method": "execute",
-        "params": { "session": session, "sql": "WITH RECURSIVE counting(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM counting WHERE x < 3000000) SELECT COUNT(*) FROM counting" },
-    })
-    .to_string();
-
-    let long = tokio::spawn(client.dispatcher.submit(&long_line));
+    let (_, long) = client.start(
+        "execute",
+        json!({ "session": session, "sql": "WITH RECURSIVE counting(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM counting WHERE x < 3000000) SELECT COUNT(*) FROM counting" }),
+    );
 
     for _ in 0..20 {
         assert_eq!(client.ok("cancel", json!({ "request": finished_id })).await, json!({ "cancelled": false }));
@@ -891,7 +867,7 @@ async fn cancelling_a_finished_request_leaves_the_session_alone() {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
 
-    let answer: Value = serde_json::from_str(&long.await.unwrap()).unwrap();
+    let answer = long.await.unwrap();
 
     assert_eq!(answer["ok"], true, "{answer}");
     assert_eq!(answer["result"]["results"][0]["rows"], json!([[3_000_000]]));

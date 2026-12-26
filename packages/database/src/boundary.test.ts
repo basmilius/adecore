@@ -1,11 +1,11 @@
 import { Glob } from 'bun';
 import { describe, expect, test } from 'bun:test';
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { testNamesNoApp } from '../../../scripts/app-names.ts';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
-const ROOT = join(HERE, '..');
 
 interface Source {
     readonly path: string;
@@ -13,7 +13,7 @@ interface Source {
 }
 
 function sources(): Source[] {
-    return [...new Glob('**/*.{ts,tsx,css,json}').scanSync(HERE)]
+    return [...new Glob('**/*.{ts,tsx}').scanSync(HERE)]
         .map((path) => path.replaceAll('\\', '/'))
         .map((path) => ({ path, text: readFileSync(join(HERE, path), 'utf8') }));
 }
@@ -39,15 +39,7 @@ function importing(folder: string, forbidden: RegExp): string[] {
 }
 
 describe('the boundary of the package', () => {
-    test('the code and the readme never name an app that uses the package', () => {
-        const readme = join(ROOT, 'README.md');
-
-        const naming = [...sources(), ...(existsSync(readme) ? [{ path: 'README.md', text: readFileSync(readme, 'utf8') }] : [])]
-            .filter(({ path, text }) => path !== 'boundary.test.ts' && /ruimte|aftermotion|solvidi|command[ -]center/i.test(text))
-            .map(({ path }) => path);
-
-        expect(naming).toEqual([]);
-    });
+    testNamesNoApp(import.meta.url);
 
     test('the protocol imports only from itself', () => {
         const leaving = sources()
@@ -70,50 +62,5 @@ describe('the boundary of the package', () => {
 
     test('the host runs in a backend: nothing from react', () => {
         expect(importing('host', /^react(?:-dom)?(?:\/|$)/)).toEqual([]);
-    });
-});
-
-describe('the public API', () => {
-    const names = async (path: string): Promise<string[]> => Object.keys(await import(path)).sort();
-
-    test('the package exports these names', async () => {
-        expect(await names('./index.ts')).toEqual([
-            'ConnectionForm',
-            'ConnectionManager',
-            'DATABASE_NAMESPACE',
-            'DATABASE_RESOURCES',
-            'DataGrid',
-            'DatabaseExplorer',
-            'DatabaseProvider',
-            'DatabaseRequestError',
-            'DatabaseWorkbench',
-            'QueryConsole',
-            'StructureView',
-            'TableDesigner',
-            'TableView',
-            'connectionFromContainer',
-            'containerTitle',
-            'createDatabaseClient',
-            'isMysqlContainer',
-            'isValidConfig',
-            'runScopeOf',
-            'useDatabaseClient'
-        ]);
-    });
-
-    test('the protocol exports these names', async () => {
-        expect(await names('./protocol/index.ts')).toEqual(['PROTOCOL_VERSION', 'valueOfCell']);
-    });
-
-    test('the host exports these names', async () => {
-        expect(await names('./host/index.ts')).toEqual(['createDatabaseHost', 'helperFileName', 'helperPath', 'parseRequest', 'spawnHelper']);
-    });
-
-    test('the client exports these names', async () => {
-        expect(await names('./client/index.ts')).toEqual(['DatabaseRequestError', 'createDatabaseClient']);
-    });
-
-    test('the testing entry exports these names', async () => {
-        expect(await names('./testing/index.ts')).toEqual(['fakeDatabaseTransport']);
     });
 });

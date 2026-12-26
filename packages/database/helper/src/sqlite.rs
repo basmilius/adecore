@@ -17,8 +17,9 @@ use crate::protocol::*;
 use crate::quoting::Dialect;
 use crate::splitter::{split_statements, top_level_words};
 use crate::sql::{
-    DEFAULT_EXECUTE_CELL_LIMIT, DEFAULT_EXECUTE_LIMIT, Paging, Param, cell_sql, conflict, count_sql, export_query, fragment, page_sql, paging, paging_with,
-    pick_row_key, plan_apply, resolve_cell_limit, resolve_limit, resolve_max_bytes, rows_sql, single_statement, sort_tables, statement_verb, table_kind,
+    DEFAULT_EXECUTE_CELL_LIMIT, DEFAULT_EXECUTE_LIMIT, Paging, Param, cell_sql, conflict, count_sql, export_query, foreign_key_action, fragment, page_sql,
+    paging, paging_with, pick_row_key, plan_apply, resolve_cell_limit, resolve_limit, resolve_max_bytes, rows_sql, single_statement, sort_tables,
+    statement_verb, table_kind,
 };
 
 const DIALECT: Dialect = Dialect::Sqlite;
@@ -533,12 +534,6 @@ fn primary_key_of(connection: &Connection, quoted_schema: &str, table: &str) -> 
     Ok(primary.into_iter().map(|(_, name)| name).collect())
 }
 
-fn foreign_key_action(action: &str) -> Option<String> {
-    let upper = action.trim().to_uppercase();
-
-    if upper.is_empty() || upper == "NO ACTION" { None } else { Some(upper) }
-}
-
 fn result_columns(statement: &Statement<'_>) -> Vec<ResultColumn> {
     let origins = statement.columns_with_metadata();
 
@@ -701,6 +696,24 @@ fn read_cell(connection: &Connection, params: &CellParams) -> Result<CellResult>
     Ok(CellResult { value: cell_to_value(value) })
 }
 
+/// Runs `work` in a savepoint and undoes it when it fails. Releasing the outermost savepoint commits, which is where a deferred
+/// constraint fails, so that failure is undone like any other.
+fn in_savepoint<T>(connection: &Connection, name: &str, work: impl FnOnce() -> Result<T>) -> Result<T> {
+    connection.execute_batch(&format!("SAVEPOINT {name}"))?;
+
+    let outcome = work().and_then(|value| {
+        connection.execute_batch(&format!("RELEASE {name}"))?;
+
+        Ok(value)
+    });
+
+    if outcome.is_err() {
+        let _ = connection.execute_batch(&format!("ROLLBACK TO {name}; RELEASE {name}"));
+    }
+
+    outcome
+}
+
 fn apply_changes(connection: &Connection, read_only: bool, params: &ApplyParams, cancelled: &AtomicBool) -> Result<ApplyResult> {
     if read_only {
         return Err(DatabaseError::read_only());
@@ -709,9 +722,7 @@ fn apply_changes(connection: &Connection, read_only: bool, params: &ApplyParams,
     let structure = table_structure(connection, &params.schema, &params.table)?;
     let planned = plan_apply(DIALECT, &structure, &params.changes)?;
 
-    connection.execute_batch("SAVEPOINT adecore_apply")?;
-
-    let outcome = (|| {
+    in_savepoint(connection, "adecore_apply", || {
         let mut affected = 0;
 
         for (index, statement) in planned.iter().enumerate() {
@@ -728,16 +739,8 @@ fn apply_changes(connection: &Connection, read_only: bool, params: &ApplyParams,
             affected += changed;
         }
 
-        connection.execute_batch("RELEASE adecore_apply")?;
-
-        Ok(affected)
-    })();
-
-    if outcome.is_err() {
-        let _ = connection.execute_batch("ROLLBACK TO adecore_apply; RELEASE adecore_apply");
-    }
-
-    outcome.map(|affected| ApplyResult { affected })
+        Ok(ApplyResult { affected })
+    })
 }
 
 fn execute_script(connection: &Connection, params: &ExecuteParams, cancelled: &AtomicBool) -> Result<ExecuteResult> {
@@ -893,23 +896,14 @@ fn import_file(connection: &Connection, read_only: bool, params: &ImportParams, 
     let names = plan.names();
     let mut reader = ImportReader::open(params, plan)?;
 
-    connection.execute_batch("SAVEPOINT adecore_import")?;
+    let rows = in_savepoint(connection, "adecore_import", || {
+        insert_batches(connection, params, &names, &mut reader, cancelled)
+    })?;
 
-    // Releasing the outermost savepoint commits, which is where a deferred constraint fails; that failure is undone like any other.
-    let outcome = insert_batches(connection, params, &names, &mut reader, cancelled)
-        .and_then(|rows| connection.execute_batch("RELEASE adecore_import").map(|_| rows).map_err(DatabaseError::from));
-
-    match outcome {
-        Ok(rows) => Ok(ImportResult {
-            rows,
-            elapsed_ms: elapsed_ms(started.elapsed()),
-        }),
-        Err(error) => {
-            let _ = connection.execute_batch("ROLLBACK TO adecore_import; RELEASE adecore_import");
-
-            Err(error)
-        }
-    }
+    Ok(ImportResult {
+        rows,
+        elapsed_ms: elapsed_ms(started.elapsed()),
+    })
 }
 
 fn insert_batches(connection: &Connection, params: &ImportParams, names: &[String], reader: &mut ImportReader, cancelled: &AtomicBool) -> Result<u64> {

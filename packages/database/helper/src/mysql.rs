@@ -17,9 +17,9 @@ use crate::protocol::*;
 use crate::quoting::{Dialect, mysql_string_literal};
 use crate::splitter::{escapes_read_only, split_statements};
 use crate::sql::{
-    DEFAULT_EXECUTE_CELL_LIMIT, DEFAULT_EXECUTE_LIMIT, Paging, Param, PlannedStatement, bare_condition, cell_sql, conflict, count_sql, export_query, fragment,
-    page_sql, paging, paging_with, pick_row_key, plan_apply, resolve_cell_limit, resolve_limit, resolve_max_bytes, rows_sql, single_statement, sort_tables,
-    table_kind,
+    DEFAULT_EXECUTE_CELL_LIMIT, DEFAULT_EXECUTE_LIMIT, Paging, Param, PlannedStatement, bare_condition, cell_sql, conflict, count_sql, export_query,
+    foreign_key_action, fragment, page_sql, paging, paging_with, pick_row_key, plan_apply, resolve_cell_limit, resolve_limit, resolve_max_bytes, rows_sql,
+    single_statement, sort_tables, table_kind,
 };
 use crate::tunnel::Tunnel as LocalTunnel;
 
@@ -30,6 +30,7 @@ const DEFAULT_PORT: u16 = 3306;
 /// A wrong login, and one the server refuses without looking at a password, as for a user that logs in over the socket.
 const ACCESS_DENIED: [u16; 2] = [1045, 1698];
 const QUERY_INTERRUPTED_STATE: &str = "70100";
+const UNKNOWN_TABLE_STATE: &str = "42S02";
 const APPLY_SAVEPOINT: &str = "adecore_apply";
 const IMPORT_SAVEPOINT: &str = "adecore_import";
 const SYSTEM_SCHEMAS: [&str; 4] = ["information_schema", "performance_schema", "mysql", "sys"];
@@ -517,12 +518,7 @@ fn default_expression(flavor: Flavor, raw: Option<String>, extra: &str, data_typ
     }
 
     let is_expression = extra.to_lowercase().contains("default_generated");
-
-    let is_number = matches!(
-        data_type,
-        "tinyint" | "smallint" | "mediumint" | "int" | "bigint" | "decimal" | "float" | "double" | "year"
-    ) && raw.parse::<f64>().is_ok();
-
+    let is_number = matches!(mysql_kind(data_type), ValueKind::Integer | ValueKind::Decimal | ValueKind::Float) && raw.parse::<f64>().is_ok();
     let is_bit_literal = data_type == "bit" && raw.starts_with("b'");
 
     Some(if is_expression || is_number || is_bit_literal {
@@ -536,12 +532,6 @@ fn is_generated(extra: &str) -> bool {
     let lower = extra.to_lowercase();
 
     lower.contains("virtual") || lower.contains("stored generated") || lower.contains("persistent")
-}
-
-fn foreign_key_action(action: Option<String>) -> Option<String> {
-    action
-        .map(|action| action.trim().to_uppercase())
-        .filter(|action| !action.is_empty() && action != "NO ACTION")
 }
 
 impl MysqlEngine {
@@ -797,7 +787,7 @@ impl MysqlEngine {
         let (checks, triggers) = if kind == TableKind::View {
             (None, None)
         } else {
-            (self.read_checks(&schema, &table).await, Some(self.read_triggers(&schema, &table).await?))
+            (self.read_checks(&schema, &table).await?, Some(self.read_triggers(&schema, &table).await?))
         };
 
         let ddl = self.read_ddl(&schema, &table, kind).await;
@@ -818,7 +808,7 @@ impl MysqlEngine {
     }
 
     /// `None` where the server keeps no list of its checks, which MySQL before 8.0.16 does not.
-    async fn read_checks(&mut self, schema: &str, table: &str) -> Option<Vec<CheckInfo>> {
+    async fn read_checks(&mut self, schema: &str, table: &str) -> Result<Option<Vec<CheckInfo>>> {
         // A MariaDB check is named per table, a MySQL one per schema, so only MariaDB can filter the checks by table directly.
         let sql = match self.flavor {
             Flavor::Mariadb => {
@@ -832,16 +822,20 @@ impl MysqlEngine {
             }
         };
 
-        let rows: Vec<Row> = self.connection.exec(sql, (schema, table)).await.ok()?;
+        let rows: Vec<Row> = match self.connection.exec(sql, (schema, table)).await {
+            Ok(rows) => rows,
+            Err(mysql_async::Error::Server(server)) if server.state == UNKNOWN_TABLE_STATE => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
 
-        Some(
+        Ok(Some(
             rows.iter()
                 .map(|row| CheckInfo {
                     name: text_at(row, 0),
                     expression: bare_condition(&text_at(row, 1).unwrap_or_default()).to_string(),
                 })
                 .collect(),
-        )
+        ))
     }
 
     async fn read_triggers(&mut self, schema: &str, table: &str) -> Result<Vec<TriggerInfo>> {
@@ -971,8 +965,8 @@ impl MysqlEngine {
                 referenced_schema: text_at(row, 2).unwrap_or_default(),
                 referenced_table: text_at(row, 3).unwrap_or_default(),
                 referenced_columns: vec![referenced_column],
-                on_update: foreign_key_action(text_at(row, 5)),
-                on_delete: foreign_key_action(text_at(row, 6)),
+                on_update: text_at(row, 5).as_deref().and_then(foreign_key_action),
+                on_delete: text_at(row, 6).as_deref().and_then(foreign_key_action),
             });
         }
 

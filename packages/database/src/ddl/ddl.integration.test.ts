@@ -1,8 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createDatabaseClient } from '../client/index.ts';
 import type { Connection, DatabaseSession } from '../client/types.ts';
 import {
     addForeignKey,
@@ -20,8 +17,8 @@ import {
     togglePrimaryKey
 } from '../designer/edit.ts';
 import { recoverFrom } from '../designer/recover.ts';
-import { createDatabaseHost, helperPath, spawnHelper } from '../host/index.ts';
-import { PROTOCOL_VERSION, type Cell, type ConnectionConfig, type TableStructure } from '../protocol/index.ts';
+import type { Cell, ConnectionConfig, TableStructure } from '../protocol/index.ts';
+import { helperFixture } from '../testing/helper-fixture.ts';
 import {
     alterTableSql,
     createTableSql,
@@ -39,39 +36,7 @@ import {
     type TableDraft
 } from './index.ts';
 
-/* The override, or the release build cargo leaves in this checkout; a checkout without Rust skips these tests. */
-const HELPER = helperPath();
-
-/* A build from before the protocol last changed would fail every test on the handshake, so it skips them like a missing one. */
-function speaksProtocol(): boolean {
-    if (HELPER === null) {
-        return false;
-    }
-
-    try {
-        const output = Bun.spawnSync([HELPER], { stdin: 'ignore', stdout: 'pipe', stderr: 'ignore', timeout: 5000 }).stdout.toString();
-
-        return (JSON.parse(output.split('\n')[0] ?? '') as { protocol?: unknown }).protocol === PROTOCOL_VERSION;
-    } catch {
-        return false;
-    }
-}
-
-const available = speaksProtocol();
-
-if (process.env.ADECORE_REQUIRE_DATABASE_HELPER === '1' && !available) {
-    throw new Error('The DDL integration suite requires a release helper with the current protocol.');
-}
-
-const folder = mkdtempSync(join(tmpdir(), 'adecore-ddl-'));
-const host = createDatabaseHost({ start: () => spawnHelper(HELPER!) });
-const client = createDatabaseClient((request) => host.handle(request, 'test'));
-
-afterAll(async () => {
-    await client.dispose();
-    await host.dispose();
-    rmSync(folder, { recursive: true, force: true });
-});
+const { available, client, folder } = helperFixture();
 
 function mysqlConfig(url: string): ConnectionConfig {
     const parsed = new URL(url);
@@ -594,14 +559,10 @@ function defineSuite(label: string, open: () => Promise<Target>, close: (target:
     });
 }
 
-function folderOf(name: string): string {
-    return join(folder, name);
-}
-
 defineSuite(
     'SQLite',
     async () => {
-        const connection: Connection = { id: 'ddl-sqlite', name: 'DDL', config: { engine: 'sqlite', path: join(folderOf('ddl.sqlite')), create: true } };
+        const connection: Connection = { id: 'ddl-sqlite', name: 'DDL', config: { engine: 'sqlite', path: join(folder, 'ddl.sqlite'), create: true } };
         const session = client.session(connection);
 
         return { session, schema: 'main', dialect: dialectOf(await session.server()) };
