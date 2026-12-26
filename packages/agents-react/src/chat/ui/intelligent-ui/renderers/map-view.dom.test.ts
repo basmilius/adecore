@@ -3,133 +3,12 @@ import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ChatHostProvider, type UiMapSource } from '../../../../host/host';
 import type { MapViewProps, MapViewStatus } from './map-view';
-
-type Handler = (event?: unknown) => void;
-
-class FakeMap {
-    static made: FakeMap[] = [];
-    static fail = false;
-    handlers = new Map<string, Handler[]>();
-    fitted: Array<[unknown, Record<string, unknown>]> = [];
-    styles: unknown[] = [];
-    layout: Array<[string, string, unknown]> = [];
-    removed = false;
-    canvas = document.createElement('canvas');
-    touchZoomRotate = { disableRotation: () => undefined };
-
-    readonly options: Record<string, any>;
-
-    constructor(options: Record<string, any>) {
-        this.options = options;
-
-        if (FakeMap.fail) {
-            throw new Error('WebGL is not available');
-        }
-
-        FakeMap.made.push(this);
-    }
-
-    on(name: string, handler: Handler): void {
-        this.handlers.set(name, [...(this.handlers.get(name) ?? []), handler]);
-    }
-
-    emit(name: string, event: unknown = {}): void {
-        for (const handler of this.handlers.get(name) ?? []) {
-            handler(event);
-        }
-    }
-
-    getCanvas() {
-        return this.canvas;
-    }
-
-    getStyle() {
-        return {
-            layers: [
-                { id: 'place', type: 'symbol', layout: { 'text-field': '{name}' } },
-                { id: 'road', type: 'line', layout: {} },
-                { id: 'icon', type: 'symbol', layout: {} }
-            ]
-        };
-    }
-
-    setLayoutProperty(layer: string, property: string, value: unknown): void {
-        this.layout.push([layer, property, value]);
-    }
-
-    setStyle(style: unknown): void {
-        this.styles.push(style);
-    }
-
-    fitBounds(bounds: unknown, options: Record<string, unknown>): void {
-        this.fitted.push([bounds, options]);
-    }
-
-    // Twenty pixels to a degree, which puts places a degree apart one marker apart.
-    project([lon, lat]: number[]): { x: number; y: number } {
-        return { x: lon * this.scale, y: lat * this.scale };
-    }
-
-    scale = 20;
-
-    off(name: string, handler: Handler): void {
-        this.handlers.set(
-            name,
-            (this.handlers.get(name) ?? []).filter((known) => known !== handler)
-        );
-    }
-
-    zoomIn = mock(() => undefined);
-    zoomOut = mock(() => undefined);
-
-    remove(): void {
-        this.removed = true;
-    }
-}
-
-class FakeMarker {
-    static made: FakeMarker[] = [];
-    element: HTMLElement;
-    lngLat: number[] = [];
-    removed = false;
-
-    constructor(options: { element: HTMLElement }) {
-        this.element = options.element;
-        FakeMarker.made.push(this);
-    }
-
-    offset: number[] = [0, 0];
-
-    setLngLat(lngLat: number[]): this {
-        this.lngLat = lngLat;
-
-        return this;
-    }
-
-    setOffset(offset: number[]): this {
-        this.offset = offset;
-
-        return this;
-    }
-
-    addTo(): this {
-        return this;
-    }
-
-    remove(): void {
-        this.removed = true;
-    }
-}
+import { FakeMap, FakeMarker } from './maplibre.fixture.test';
 
 const workerUrls: string[] = [];
 let MapView: typeof import('./map-view').MapView;
 
-// Only a run with a DOM draws the view, and only that run swaps the package, so no other test file meets the fake.
 beforeAll(async () => {
-    if (typeof document === 'undefined') {
-        return;
-    }
-
     mock.module('maplibre-gl', () => ({ Map: FakeMap, Marker: FakeMarker, setWorkerUrl: (url: string) => workerUrls.push(url) }));
     mock.module('maplibre-gl/dist/maplibre-gl.css', () => ({}));
     ({ MapView } = await import('./map-view'));
@@ -160,10 +39,6 @@ async function draw(props: Partial<MapViewProps> = {}): Promise<void> {
 }
 
 beforeEach(() => {
-    if (typeof document === 'undefined') {
-        return;
-    }
-
     FakeMap.made = [];
     FakeMap.fail = false;
     FakeMarker.made = [];
@@ -174,10 +49,6 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-    if (typeof document === 'undefined') {
-        return;
-    }
-
     await act(async () => root.unmount());
     element.remove();
 });

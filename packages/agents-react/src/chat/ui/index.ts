@@ -33,7 +33,7 @@ export { WelcomeGreeting } from './Welcome';
 export { externalChange, composerEditorExtensions } from './composer/editor';
 
 export { FileLinkContext, useFileLinkCwd } from './file-links';
-export { type ChatFindField, type FindReveal } from './find-reveal';
+export type { ChatFindField, FindReveal } from '../../host/host';
 export type { DiffContents } from './full-diff';
 export { type UiBlockFrameProps, UiBlockFrame, type UiBlockFix } from './intelligent-ui/UiBlockFrame';
 export { uiChartData, type UiChartValues, type UiChartData } from './intelligent-ui/chart-data';

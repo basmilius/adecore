@@ -4,58 +4,11 @@ import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ChatHostProvider, type ChatHost } from '../../../../host/host';
 import { UiReply } from '../UiReply';
+import { FakeMap, FakeMarker } from './maplibre.fixture.test';
 
 // A stopped clock, so a slow runner cannot spend the time budget of a UI block before it is built.
 beforeEach(() => setSystemTime(Date.now()));
 afterEach(() => setSystemTime());
-
-class FakeMap {
-    static made: FakeMap[] = [];
-    handlers = new Map<string, Array<(event?: unknown) => void>>();
-    canvas = document.createElement('canvas');
-    removed = false;
-    touchZoomRotate = { disableRotation: () => undefined };
-
-    constructor() {
-        FakeMap.made.push(this);
-    }
-
-    on(name: string, handler: (event?: unknown) => void): void {
-        this.handlers.set(name, [...(this.handlers.get(name) ?? []), handler]);
-    }
-
-    getCanvas() {
-        return this.canvas;
-    }
-
-    fitBounds(): void {}
-
-    project(): { x: number; y: number } {
-        return { x: 0, y: 0 };
-    }
-
-    off(): void {}
-
-    remove(): void {
-        this.removed = true;
-    }
-}
-
-class FakeMarker {
-    setLngLat(): this {
-        return this;
-    }
-
-    setOffset(): this {
-        return this;
-    }
-
-    addTo(): this {
-        return this;
-    }
-
-    remove(): void {}
-}
 
 /* An observer the test drives: nothing is in view until it says so. */
 class FakeObserver {
@@ -92,10 +45,6 @@ let root: ReturnType<typeof createRoot>;
 let original: typeof IntersectionObserver | undefined;
 
 beforeAll(async () => {
-    if (typeof document === 'undefined') {
-        return;
-    }
-
     mock.module('maplibre-gl', () => ({ Map: FakeMap, Marker: FakeMarker, setWorkerUrl: () => undefined }));
     mock.module('maplibre-gl/dist/maplibre-gl.css', () => ({}));
     // The chunk is fetched before the first map asks for it, so what follows is only the page's budget.
@@ -103,10 +52,6 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
-    if (typeof document === 'undefined') {
-        return;
-    }
-
     FakeMap.made = [];
     FakeObserver.all = [];
     original = globalThis.IntersectionObserver;
@@ -129,10 +74,6 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-    if (typeof document === 'undefined') {
-        return;
-    }
-
     await act(async () => root.unmount());
     element.remove();
     Object.defineProperty(globalThis, 'IntersectionObserver', { configurable: true, writable: true, value: original });

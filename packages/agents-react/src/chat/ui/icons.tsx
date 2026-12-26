@@ -3,20 +3,18 @@ import { Hammer, Wrench } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { toolEntry } from '../logic/tool-catalog';
 
-const SIZE = 12;
-
 /* The gutter every row in the thread opens with: 16 wide, on the line box of its first row of text,
    so the mark of a tool call, a note and a fold all sit in one column and their labels start at the
    same x. The same box the menu rows and the toasts use. */
 export const ROW_GUTTER = 'grid h-5 w-4 shrink-0 place-items-center';
 
 /* The icon that says what a tool call is about; unknown tools get the wrench. */
-export function toolIcon(name: string, size: number = SIZE): ReactNode {
+export function toolIcon(name: string): ReactNode {
     const known = toolEntry(name);
 
     if (known !== undefined) {
-        return <Icon icon={known.icon} size={size} />;
+        return <Icon icon={known.icon} size={12} />;
     }
 
-    return name.startsWith('mcp__') ? <Icon icon={Hammer} size={size} /> : <Icon icon={Wrench} size={size} />;
+    return name.startsWith('mcp__') ? <Icon icon={Hammer} size={12} /> : <Icon icon={Wrench} size={12} />;
 }

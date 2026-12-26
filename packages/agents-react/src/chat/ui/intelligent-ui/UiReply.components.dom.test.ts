@@ -1,11 +1,9 @@
 import { afterEach, beforeEach, expect, setSystemTime, spyOn, test } from 'bun:test';
 import type { ChatUiDiffPayload, ChatUiDiffReading } from '@adecore/agent-contracts';
-import { compileUi, type UiNode } from '@adecore/intelligent-ui';
-import { act, createElement } from 'react';
-import { createRoot } from 'react-dom/client';
-import { ChatHostProvider, type ChatHost, type ChatToast } from '../../../host/host';
+import { act } from 'react';
+import type { ChatHost, ChatToast } from '../../../host/host';
+import { mountReply, paths, type } from './mounted-reply.fixture.test';
 import { UI_DIFF_LINES } from './renderers/diff';
-import { UiReply } from './UiReply';
 import { UI_OPEN_DIFFS } from './use-ui-diffs';
 
 // A stopped clock, so a slow runner cannot spend the time budget of a UI block before it is built.
@@ -14,74 +12,9 @@ afterEach(() => setSystemTime());
 
 type UiHost = NonNullable<ChatHost['intelligentUi']>;
 
-let scopes = 0;
-
-/* The `path` each node of the mounted block was written with, by node id: what a backend reads from the block it stored. */
-const paths = new Map<string, string>();
-
-function recordPaths(nodes: readonly UiNode[]): void {
-    for (const node of nodes) {
-        if (typeof node.props.path === 'string') {
-            paths.set(node.id, node.props.path);
-        }
-
-        recordPaths(node.children);
-    }
-}
-
-/* A finished block of `source` in a page, with `intelligentUi` as its host; every mount is a scope of its own, so no fold or input is remembered from another test. */
-async function mount(source: string, intelligentUi: Partial<UiHost> = {}, notify: ChatHost['notify'] = () => undefined) {
-    const observer = globalThis.IntersectionObserver;
-    Object.defineProperty(globalThis, 'IntersectionObserver', { configurable: true, writable: true, value: undefined });
-    const text = '```ui\n' + source + '\n```';
-    const compiled = (reply: string, final: boolean) => compileUi(reply, { id: 'components', final }).map((block) => ({ ...block, revision: 'revision' }));
-    const blocks = compiled(text, true);
-    const host: Partial<ChatHost> = { intelligentUi: { sendChoice: async () => 'sent', ...intelligentUi }, notify };
-    paths.clear();
-    recordPaths(blocks[0]!.nodes);
-    const element = document.createElement('div');
-    document.body.append(element);
-    const root = createRoot(element);
-    const scopeId = `components-${scopes++}`;
-
-    const draw = (reply: string, drawn: typeof blocks, phase: 'streaming' | 'final') =>
-        act(async () =>
-            root.render(
-                createElement(
-                    ChatHostProvider,
-                    { host },
-                    createElement(UiReply, { text: reply, blocks: drawn, context: { scopeId, chatId: 'chat', itemId: 'item', phase } })
-                )
-            )
-        );
-
-    await draw(text, blocks, 'final');
-
-    return {
-        element,
-        /* Draws the block again as a reply that has streamed in only as far as `partial`. */
-        streamed: (partial: string) => draw('```ui\n' + partial, compiled('```ui\n' + partial, false), 'streaming'),
-        finished: () => draw(text, blocks, 'final'),
-        /* Takes the block away and draws it again, as a thread does with a row that scrolls out and back in. */
-        remounted: async () => {
-            await act(async () => root.render(null));
-            await draw(text, blocks, 'final');
-        },
-        button: (label: string) => [...element.querySelectorAll('button')].find((button) => button.textContent?.trim() === label),
-        /* Lets a timer of no delay run, which is how a block first checks its links. */
-        settle: () => act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0)))),
-        unmount: async () => {
-            await act(async () => root.unmount());
-            element.remove();
-            Object.defineProperty(globalThis, 'IntersectionObserver', { configurable: true, writable: true, value: observer });
-        }
-    };
-}
-
-function type(input: HTMLInputElement | HTMLTextAreaElement, value: string): void {
-    // React tracks the value through the prototype's setter, so a plain assignment would not look like typing.
-    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value')!.set!.call(input, value);
-    input.dispatchEvent(new Event('input', { bubbles: true }));
+/* A finished block of `source` in a page, whose host sends every choice unless `intelligentUi` says otherwise. */
+function mount(source: string, intelligentUi: Partial<UiHost> = {}, notify: ChatHost['notify'] = () => undefined) {
+    return mountReply(source, { intelligentUi: { sendChoice: async () => 'sent', ...intelligentUi }, notify });
 }
 
 function press(element: Element, key: string): void {
@@ -465,6 +398,8 @@ test('a link whose check failed is checked again, and a click that fails leaves 
         await view.settle();
         expect(calls).toBe(1);
         expect(view.button('a.ts')).toBeUndefined();
+        await act(async () => view.element.querySelector<HTMLElement>('span[tabindex="0"]')!.focus());
+        expect(document.querySelector('[role="tooltip"]')!.textContent).toBe('This link has to be checked again.');
         down = false;
         await timers.run();
         expect(calls).toBe(2);

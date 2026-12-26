@@ -4,6 +4,7 @@ import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { z } from 'zod';
 import { ChatHostProvider, type ChatHost } from '../../../host/host';
+import { mountReply } from './mounted-reply.fixture.test';
 import { UiReply } from './UiReply';
 
 test('changing a query input closes its choice until matching data is read', async () => {
@@ -13,65 +14,29 @@ test('changing a query input closes its choice until matching data is read', asy
     let now = originalNow();
     Date.now = () => now;
 
-    let refresh = () => {};
-
     const sends: unknown[] = [];
     const reads: unknown[] = [];
 
-    const source =
-        '$flag = false\n$data = @Query("status", {flag: $flag})\n<Stats><Stat label="Count" value={$data.count}/></Stats><Switch value={$flag}>Flag</Switch><Choices><Choice>Choose</Choice></Choices>';
+    const view = await mountQueryBlock(
+        'query-test',
+        async (_scope, payload) => {
+            reads.push(payload.values);
 
-    const text = '```ui\n' + source + '\n```';
-    const block = compileUiBlock(source, { id: 'query-choice-test', final: true, querySchemas: { status: z.object({ flag: z.boolean() }) } });
-    expect(block.diagnostics).toEqual([]);
-    block.revision = 'revision';
-    block.start = 0;
-    block.end = text.length;
-
-    const host: Partial<ChatHost> = {
-        intelligentUi: {
-            query: async (_scope, payload) => {
-                reads.push(payload.values);
-
-                if (reads.length === 3) {
-                    throw new Error('Unavailable');
-                }
-
-                return { state: 'fresh', value: { count: reads.length }, readId: `reading-${reads.length}`, readAt: Date.now() };
-            },
-            subscribe: (_scope, _chat, listener) => {
-                refresh = listener;
-
-                return () => {};
-            },
-            sendChoice: async (_scope, payload) => {
-                sends.push(payload);
-
-                return 'sent';
+            if (reads.length === 3) {
+                throw new Error('Unavailable');
             }
-        }
-    };
 
-    const element = document.createElement('div');
-    document.body.append(element);
-    const root = createRoot(element);
+            return { state: 'fresh', value: { count: reads.length }, readId: `reading-${reads.length}`, readAt: Date.now() };
+        },
+        async (_scope, payload) => {
+            sends.push(payload);
+
+            return 'sent';
+        }
+    );
 
     try {
-        await act(async () =>
-            root.render(
-                createElement(
-                    ChatHostProvider,
-                    { host },
-                    createElement(UiReply, {
-                        text,
-                        blocks: [block],
-                        context: { scopeId: 'query-test', chatId: 'chat', itemId: 'item', phase: 'final' }
-                    })
-                )
-            )
-        );
-
-        const choose = () => [...element.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Choose')!;
+        const { element, choose, refresh } = view;
 
         expect(choose().getAttribute('aria-disabled')).not.toBe('true');
         expect(reads).toEqual([{ $flag: false }]);
@@ -100,20 +65,23 @@ test('changing a query input closes its choice until matching data is read', asy
         await act(async () => choose().click());
         expect(sends).toMatchObject([{ values: { $flag: true }, reads: { $data: 'reading-2' } }]);
     } finally {
-        await act(async () => root.unmount());
-        element.remove();
+        await view.unmount();
         Date.now = originalNow;
         Object.defineProperty(globalThis, 'IntersectionObserver', { configurable: true, writable: true, value: observer });
     }
 });
 
+type UiHost = NonNullable<ChatHost['intelligentUi']>;
+type Reader = NonNullable<UiHost['query']>;
+
 /* A block with one query on a Switch and one Choice, mounted with `query` as the host's reader. */
-async function mountQueryBlock(scopeId: string, query: NonNullable<NonNullable<ChatHost['intelligentUi']>['query']>) {
+async function mountQueryBlock(scopeId: string, query: Reader, sendChoice: UiHost['sendChoice'] = async () => 'sent') {
     const source =
         '$flag = false\n$data = @Query("status", {flag: $flag})\n<Stats><Stat label="Count" value={$data.count}/></Stats><Switch value={$flag}>Flag</Switch><Choices><Choice>Choose</Choice></Choices>';
 
     const text = '```ui\n' + source + '\n```';
     const block = compileUiBlock(source, { id: `${scopeId}-block`, final: true, querySchemas: { status: z.object({ flag: z.boolean() }) } });
+    expect(block.diagnostics).toEqual([]);
     block.revision = 'revision';
     block.start = 0;
     block.end = text.length;
@@ -130,7 +98,7 @@ async function mountQueryBlock(scopeId: string, query: NonNullable<NonNullable<C
 
                 return () => {};
             },
-            sendChoice: async () => 'sent'
+            sendChoice
         }
     };
 
@@ -154,7 +122,7 @@ async function mountQueryBlock(scopeId: string, query: NonNullable<NonNullable<C
         choose: () => [...element.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Choose')!,
         refresh: () => refresh(),
         /* Reads with `read` from now on, and draws the block anew, which runs the query effect's cleanup and starts it again. */
-        swap: async (read: typeof query) => {
+        swap: async (read: Reader) => {
             reader = read;
             await act(async () => draw({ ...block }));
         },
@@ -325,7 +293,7 @@ test('a block that scrolled in and out between two frames reads nothing', async 
 test('a changed input checks again only the links it moved, once it rested', async () => {
     const asked: string[] = [];
 
-    const host: Partial<ChatHost> = {
+    const view = await mountReply('$flag = false\n<File path="readme.md"/><Switch value={$flag}>Flag</Switch>', {
         intelligentUi: {
             link: async (_scope, payload) => {
                 asked.push(payload.nodeId);
@@ -335,37 +303,19 @@ test('a changed input checks again only the links it moved, once it rested', asy
             openLink: () => {},
             sendChoice: async () => 'sent'
         }
-    };
-
-    const text = '```ui\n$flag = false\n<File path="readme.md"/><Switch value={$flag}>Flag</Switch>\n```';
-    const { compileUi } = await import('@adecore/intelligent-ui');
-    const blocks = compileUi(text, { id: 'links-dom', final: true }).map((block) => ({ ...block, revision: 'revision' }));
-    const element = document.createElement('div');
-    document.body.append(element);
-    const root = createRoot(element);
+    });
 
     try {
         const rest = (milliseconds: number) => act(async () => void (await new Promise((resolve) => setTimeout(resolve, milliseconds))));
 
-        await act(async () =>
-            root.render(
-                createElement(
-                    ChatHostProvider,
-                    { host },
-                    createElement(UiReply, { text, blocks, context: { scopeId: 'links-test', chatId: 'chat', itemId: 'item', phase: 'final' } })
-                )
-            )
-        );
-
         await rest(10);
         expect(asked).toHaveLength(1);
-        const toggle = element.querySelector<HTMLElement>('[role="switch"]')!;
+        const toggle = view.element.querySelector<HTMLElement>('[role="switch"]')!;
         await act(async () => toggle.click());
         await rest(400);
         expect(asked).toHaveLength(1);
     } finally {
-        await act(async () => root.unmount());
-        element.remove();
+        await view.unmount();
     }
 });
 
@@ -373,32 +323,14 @@ test('a citation reveals and focuses its Source without opening its URL', async 
     const scroll = HTMLElement.prototype.scrollIntoView;
     HTMLElement.prototype.scrollIntoView = () => {};
     const urls: string[] = [];
-    const host: Partial<ChatHost> = { intelligentUi: { openUrl: (_scope, url) => urls.push(url), sendChoice: async () => 'sent' } };
 
-    const text =
-        '```ui\n<Callout tone="info">Read [1].</Callout><Sections><Section title="References"><Tabs><Tab title="Other"><Summary>Other</Summary></Tab><Tab title="Links"><Sources><Source title="Docs" url="https://adecore.dev"/></Sources></Tab></Tabs></Section></Sections>\n```';
-
-    const { compileUi } = await import('@adecore/intelligent-ui');
-    const blocks = compileUi(text, { id: 'source-dom', final: true });
-    const element = document.createElement('div');
-    document.body.append(element);
-    const root = createRoot(element);
+    const view = await mountReply(
+        '<Callout tone="info">Read [1].</Callout><Sections><Section title="References"><Tabs><Tab title="Other"><Summary>Other</Summary></Tab><Tab title="Links"><Sources><Source title="Docs" url="https://adecore.dev"/></Sources></Tab></Tabs></Section></Sections>',
+        { intelligentUi: { openUrl: (_scope, url) => urls.push(url), sendChoice: async () => 'sent' } }
+    );
 
     try {
-        await act(async () =>
-            root.render(
-                createElement(
-                    ChatHostProvider,
-                    { host },
-                    createElement(UiReply, {
-                        text,
-                        blocks,
-                        context: { scopeId: 'citation-test', chatId: 'chat', itemId: 'item', phase: 'final' }
-                    })
-                )
-            )
-        );
-
+        const { element } = view;
         const chip = element.querySelector<HTMLButtonElement>('button[aria-label="Source 1: Docs"]')!;
         expect(chip).not.toBeNull();
         const section = element.querySelector<HTMLButtonElement>('[aria-expanded]')!;
@@ -420,13 +352,10 @@ test('a citation reveals and focuses its Source without opening its URL', async 
         await act(async () => element.querySelector<HTMLButtonElement>('[data-ui-source] button')!.click());
         expect(urls).toEqual(['https://adecore.dev']);
     } finally {
-        await act(async () => root.unmount());
-        element.remove();
+        await view.unmount();
         HTMLElement.prototype.scrollIntoView = scroll;
     }
 });
-
-type Reader = NonNullable<NonNullable<ChatHost['intelligentUi']>['query']>;
 
 /*
  * A block of `source` reading `$data` from `status`, on a stopped clock and without an IntersectionObserver, so
@@ -520,7 +449,7 @@ function failed(code: string): Reader {
 
 const STAT = '$data = @Query("status", {})\n<Stats><Stat label="Count" value={$data.count}/></Stats>';
 
-test.skipIf(typeof document === 'undefined')('after a remount a failed read keeps the last live value, dimmed, with its read time and its reason', async () => {
+test('after a remount a failed read keeps the last live value, dimmed, with its read time and its reason', async () => {
     const view = await mountLive('remount-test', STAT, { state: 'fresh', value: { count: 1 }, readId: 'frozen', readAt: Date.now() });
     const figure = () => view.element.querySelector('.text-lg');
 
@@ -540,7 +469,7 @@ test.skipIf(typeof document === 'undefined')('after a remount a failed read keep
     }
 });
 
-test.skipIf(typeof document === 'undefined')('a read the host never tried changes nothing while a value stands', async () => {
+test('a read the host never tried changes nothing while a value stands', async () => {
     const view = await mountLive('untried-test', STAT);
     const figure = () => view.element.querySelector('.text-lg');
     const reason = () => view.element.querySelector('[data-ui-live-reason]')?.textContent;
@@ -565,7 +494,7 @@ test.skipIf(typeof document === 'undefined')('a read the host never tried change
     }
 });
 
-test.skipIf(typeof document === 'undefined')('a recovered read lights a value that changed while dimmed, and not one that did not', async () => {
+test('a recovered read lights a value that changed while dimmed, and not one that did not', async () => {
     const view = await mountLive('recover-test', STAT);
     const figure = () => view.element.querySelector('.text-lg');
 
@@ -590,49 +519,46 @@ test.skipIf(typeof document === 'undefined')('a recovered read lights a value th
     }
 });
 
-test.skipIf(typeof document === 'undefined')(
-    'a failed read dims every node that reads it without mounting one again, and a table lights only cells of the same rows',
-    async () => {
-        const source =
-            '$data = @Query("status", {})\n<Chart kind="bar" data={$data.series}/><Callout tone="info">Total {$data.total}</Callout><Callout tone="info">Plain</Callout><Table rows={$data.rows}><Column key="name"/><Column key="state"/></Table>';
+test('a failed read dims every node that reads it without mounting one again, and a table lights only cells of the same rows', async () => {
+    const source =
+        '$data = @Query("status", {})\n<Chart kind="bar" data={$data.series}/><Callout tone="info">Total {$data.total}</Callout><Callout tone="info">Plain</Callout><Table rows={$data.rows}><Column key="name"/><Column key="state"/></Table>';
 
-        const view = await mountLive('dim-test', source);
-        const reading = (state: string, rows = [{ name: 'core', state }]) => ({ series: [{ label: 'a', value: 1 }], total: 4, rows });
-        const callout = (text: string) => [...view.element.querySelectorAll('[role="note"], div')].find((node) => node.textContent?.trim() === text);
-        const lit = () => [...view.element.querySelectorAll('.chat-ui-changed')].map((node) => node.textContent);
+    const view = await mountLive('dim-test', source);
+    const reading = (state: string, rows = [{ name: 'core', state }]) => ({ series: [{ label: 'a', value: 1 }], total: 4, rows });
+    const callout = (text: string) => [...view.element.querySelectorAll('[role="note"], div')].find((node) => node.textContent?.trim() === text);
+    const lit = () => [...view.element.querySelectorAll('.chat-ui-changed')].map((node) => node.textContent);
 
-        try {
-            view.reads(fresh(reading('ok'), 'reading-1'));
-            await view.draw();
-            const chart = view.element.querySelector('figure');
-            expect(chart).not.toBeNull();
+    try {
+        view.reads(fresh(reading('ok'), 'reading-1'));
+        await view.draw();
+        const chart = view.element.querySelector('figure');
+        expect(chart).not.toBeNull();
 
-            view.reads(failed('unreadable'));
-            await view.later();
-            expect(view.element.querySelector('figure')).toBe(chart);
-            expect(chart!.closest('.chat-ui-stale')).not.toBeNull();
-            expect(view.element.querySelector('.chat-ui-live-text.chat-ui-stale')?.textContent).toBe('4');
-            expect(callout('Plain')?.closest('.chat-ui-live')).toBeNull();
-            expect(view.element.querySelector('table')?.closest('.chat-ui-stale')).not.toBeNull();
+        view.reads(failed('unreadable'));
+        await view.later();
+        expect(view.element.querySelector('figure')).toBe(chart);
+        expect(chart!.closest('.chat-ui-stale')).not.toBeNull();
+        expect(view.element.querySelector('.chat-ui-live-text.chat-ui-stale')?.textContent).toBe('4');
+        expect(callout('Plain')?.closest('.chat-ui-live')).toBeNull();
+        expect(view.element.querySelector('table')?.closest('.chat-ui-stale')).not.toBeNull();
 
-            view.reads(fresh(reading('bad'), 'reading-2'));
-            await view.later();
-            expect(view.element.querySelector('.chat-ui-stale')).toBeNull();
-            expect(lit()).toEqual(['bad']);
+        view.reads(fresh(reading('bad'), 'reading-2'));
+        await view.later();
+        expect(view.element.querySelector('.chat-ui-stale')).toBeNull();
+        expect(lit()).toEqual(['bad']);
 
-            view.reads(
-                fresh(
-                    reading('bad', [
-                        { name: 'new', state: 'fine' },
-                        { name: 'core', state: 'bad' }
-                    ]),
-                    'reading-3'
-                )
-            );
-            await view.later();
-            expect(lit()).toEqual([]);
-        } finally {
-            await view.unmount();
-        }
+        view.reads(
+            fresh(
+                reading('bad', [
+                    { name: 'new', state: 'fine' },
+                    { name: 'core', state: 'bad' }
+                ]),
+                'reading-3'
+            )
+        );
+        await view.later();
+        expect(lit()).toEqual([]);
+    } finally {
+        await view.unmount();
     }
-);
+});

@@ -23,7 +23,6 @@ interface Session {
 
 export interface DiffSyntaxSession {
     request(index: number): Promise<DiffSyntaxTokens | null>;
-    cancel(): void;
     dispose(): void;
 }
 
@@ -34,8 +33,8 @@ export interface DiffSyntaxRuntime {
 
 export interface DiffSyntaxRuntimeOptions {
     workerFactory?: () => Worker;
-    /* The custom themes, or a function read again whenever a document names a theme not yet sent, so a theme made later draws too. */
-    themes: readonly ThemeRegistration[] | (() => readonly ThemeRegistration[]);
+    /* The custom themes, read again whenever a document names a theme not yet sent, so a theme made later draws too. */
+    themes: () => readonly ThemeRegistration[];
     highlighter?: () => Promise<Highlighter>;
 }
 
@@ -63,8 +62,6 @@ export function createDiffSyntaxRuntime(options: DiffSyntaxRuntimeOptions): Diff
     let stopped = false;
     // The names of the custom themes the current worker or fallback has, each sent once.
     const sentThemes = new Set<string>();
-
-    const themes = (): readonly ThemeRegistration[] => (typeof options.themes === 'function' ? options.themes() : options.themes);
 
     const settle = (session: Session): void => {
         for (const pending of session.pending.values()) {
@@ -95,7 +92,7 @@ export function createDiffSyntaxRuntime(options: DiffSyntaxRuntimeOptions): Diff
     };
 
     const start = (): void => {
-        const current = themes();
+        const current = options.themes();
         sentThemes.clear();
 
         for (const theme of current) {
@@ -113,7 +110,7 @@ export function createDiffSyntaxRuntime(options: DiffSyntaxRuntimeOptions): Diff
             return;
         }
 
-        const theme = themes().find((candidate) => candidate.name === name);
+        const theme = options.themes().find((candidate) => candidate.name === name);
 
         if (theme !== undefined) {
             sentThemes.add(name);
@@ -279,13 +276,6 @@ export function createDiffSyntaxRuntime(options: DiffSyntaxRuntimeOptions): Diff
                     }
 
                     return promise;
-                },
-                cancel() {
-                    settle(session);
-
-                    if (started) {
-                        dispatch({ type: 'cancel', generation });
-                    }
                 },
                 dispose() {
                     settle(session);

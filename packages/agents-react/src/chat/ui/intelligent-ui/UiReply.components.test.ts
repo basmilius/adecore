@@ -1,24 +1,12 @@
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from 'bun:test';
-import { compileUi } from '@adecore/intelligent-ui';
-import { createElement } from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
-import { ChatHostProvider, type ChatHost } from '../../../host/host';
+import type { ChatHost } from '../../../host/host';
+import { drawn } from './drawn-reply.fixture.test';
 import { uiKeyCaps } from './key-caps';
 import { uiClipPatch } from './patch-clip';
-import { UiReply } from './UiReply';
 
 // A stopped clock, so a slow runner cannot spend the time budget of a UI block before it is built.
 beforeEach(() => setSystemTime(Date.now()));
 afterEach(() => setSystemTime());
-
-const context = { scopeId: 'scope', chatId: 'chat', itemId: 'item', phase: 'final' as const };
-
-function drawn(source: string, host: Partial<ChatHost> = {}): string {
-    const text = '```ui\n' + source + '\n```';
-    const blocks = compileUi(text, { id: 'item', final: true });
-
-    return renderToStaticMarkup(createElement(ChatHostProvider, { host }, createElement(UiReply, { text, blocks, context })));
-}
 
 describe('Meter', () => {
     test('reads its value against its max, with the mark and the tone in words', () => {
@@ -161,11 +149,11 @@ describe('Keys', () => {
 
     test('stands inline in the sentence around it, in a paragraph and in a Summary', () => {
         const apple: Partial<ChatHost> = { isApplePlatform: () => true };
-        const markup = drawn('Open the palette with <Keys>mod+K</Keys> now', apple);
+        const markup = drawn('Open the palette with <Keys>mod+K</Keys> now', {}, apple);
         expect(markup).toMatch(
             /<div class="text-xs text-text">Open the palette with <span[^>]*inline-flex[^>]*><kbd[^>]*>⌘<\/kbd><kbd[^>]*>K<\/kbd><\/span> now/
         );
-        expect(drawn('<Summary>Press <Keys>mod+K</Keys></Summary>', { isApplePlatform: () => false })).toMatch(/Press <span[^>]*><kbd[^>]*>Ctrl<\/kbd>/);
+        expect(drawn('<Summary>Press <Keys>mod+K</Keys></Summary>', {}, { isApplePlatform: () => false })).toMatch(/Press <span[^>]*><kbd[^>]*>Ctrl<\/kbd>/);
     });
 });
 

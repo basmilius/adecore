@@ -33,10 +33,6 @@ export class UiPageMemory<Value> {
             this.entries.delete(this.entries.keys().next().value!);
         }
     }
-
-    get size(): number {
-        return this.entries.size;
-    }
 }
 
 // Which tab or section a person opened, so a block the thread unmounts while scrolling comes back as they left it.

@@ -9,9 +9,8 @@ import {
     type UiNode,
     type UiViewNode
 } from '@adecore/intelligent-ui';
-import { ErrorBoundary, renewFailedOpens, Tooltip } from '@adecore/ui';
+import { ErrorBoundary, Tooltip } from '@adecore/ui';
 import {
-    Component,
     createContext,
     Fragment,
     memo,
@@ -27,6 +26,7 @@ import {
 import { useTranslation } from 'react-i18next';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import { useChatHost } from '../../../host/host';
+import { DiffFallbackBoundary } from '../diff/DiffFallbackBoundary';
 import { ReplyMarkdown } from '../Markdown';
 import { rehypeFadeWords } from '../rehype-fade';
 import { UiReplyNavigationContext } from '../reply-context';
@@ -66,10 +66,10 @@ function localState(key: string, block: UiBlock, answered?: ChatUiAnswer): UiSta
 const BLOCK = '$block';
 
 /*
- * Parents whose text is read as written: code, a short tag, and the labels of controls, whose
- * accessible name and sent text are that same string.
+ * Parents whose text is read as written: a short tag, and the labels of controls, whose accessible
+ * name and sent text are that same string.
  */
-const LITERAL_PARENTS = new Set(['CodeBlock', 'Tag', 'Choice', 'Item', 'Switch', 'Slider', 'Segmented', 'Option', 'Button', 'Column', 'Leaf']);
+const LITERAL_PARENTS = new Set(['Tag', 'Choice', 'Item', 'Switch', 'Button', 'Leaf']);
 
 /* Parents that stack their children, where a run of text and inline nodes is one paragraph. */
 const PARAGRAPHS: Readonly<Record<string, string>> = {
@@ -306,9 +306,9 @@ interface UiNodesProps {
 function UiNodes({ nodes, parent, texts, context }: UiNodesProps): ReactNode {
     const drawn = (node: UiViewNode) => {
         const body = (
-            <UiNodeBoundary node={node}>
+            <DiffFallbackBoundary fallback={<UiFallbackPart fallback={node.fallback} problem={{ kind: 'failed' }} />} resetKeys={[node]}>
                 <UiNodeBody node={node} parent={parent} texts={texts} context={context} />
-            </UiNodeBoundary>
+            </DiffFallbackBoundary>
         );
 
         const live = context.liveNode?.(node.id);
@@ -368,36 +368,6 @@ function UiNodes({ nodes, parent, texts, context }: UiNodesProps): ReactNode {
     close();
 
     return output;
-}
-
-interface UiNodeBoundaryProps {
-    node: UiViewNode;
-    children: ReactNode;
-}
-
-interface UiNodeBoundaryState {
-    failed: boolean;
-    node: UiViewNode;
-}
-
-class UiNodeBoundary extends Component<UiNodeBoundaryProps, UiNodeBoundaryState> {
-    override state = { failed: false, node: this.props.node };
-
-    static getDerivedStateFromError(): { failed: boolean } {
-        return { failed: true };
-    }
-
-    static getDerivedStateFromProps(props: UiNodeBoundaryProps, state: UiNodeBoundaryState): UiNodeBoundaryState | null {
-        return props.node === state.node ? null : { failed: false, node: props.node };
-    }
-
-    override componentDidCatch(error: unknown): void {
-        renewFailedOpens(error);
-    }
-
-    override render(): ReactNode {
-        return this.state.failed ? <UiFallbackPart fallback={this.props.node.fallback} problem={{ kind: 'failed' }} /> : this.props.children;
-    }
 }
 
 function UiNodeBody({
@@ -643,11 +613,7 @@ export function UiReply({
         <div className="flex flex-col gap-(--chat-block-gap)">
             {uiReplyParts(text, blocks, context.phase === 'streaming').map((part, index) =>
                 part.kind === 'text' ? (
-                    part.text.trim() !== '' && (
-                        <Fragment key={`text:${index}`}>
-                            <ReplyMarkdown text={part.text} streaming={context.phase === 'streaming'} reply={reply} />
-                        </Fragment>
-                    )
+                    part.text.trim() !== '' && <ReplyMarkdown key={`text:${index}`} text={part.text} streaming={context.phase === 'streaming'} reply={reply} />
                 ) : (
                     <ErrorBoundary key={JSON.stringify([context.scopeId, context.chatId, context.itemId, part.block.id])} label="UI block">
                         <UiBlockBody
