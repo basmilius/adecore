@@ -136,7 +136,12 @@ export class ChatClient {
 
         if (!this.mounted.has(chatId)) {
             this.mounted.set(chatId, { attached: false, observerOnly: true });
-            void this.attach(chatId).catch(() => undefined);
+            this.attach(chatId).catch((e: unknown) => {
+                // After a lost link the reconnect attaches the chat again.
+                if (!isConnectionError(e)) {
+                    console.warn('The chat host refused to attach an observed chat', chatId, e);
+                }
+            });
         }
 
         let released = false;

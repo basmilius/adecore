@@ -1,10 +1,11 @@
-import { describe, expect, jest, test } from 'bun:test';
-import type { AgentEventType, AgentRequestType, ChatBookmark, ChatEvent, ChatHistoryResult, ChatVisual, ProviderInfo } from '@adecore/agent-contracts';
+import { describe, expect, jest, spyOn, test } from 'bun:test';
+import type { AgentRequestType, ChatBookmark, ChatEvent, ChatHistoryResult, ChatVisual, ProviderInfo } from '@adecore/agent-contracts';
 import type { Tolerant } from '@adecore/agent-contracts/tolerance';
 import { ChatClient } from './chat-client';
 import type { ChatPage, ChatSink, ChatThreadInfo, ChatThreadItem } from './chat-sink';
 import { chatSink, useChats } from './state/chats';
-import { ChatTransportError, type ChatEventMap, type ChatRequestMap, type ChatTransport, type ChatTransportStatus } from './transport';
+import { ChatTransportError, type ChatRequestMap } from './transport';
+import { FakeLink } from './transport.fixture.test';
 
 type Call = { type: AgentRequestType; payload: unknown };
 
@@ -26,8 +27,7 @@ function info(chatId: string): ChatThreadInfo {
     };
 }
 
-class FakeTransport implements ChatTransport {
-    status: ChatTransportStatus = 'open';
+class FakeTransport extends FakeLink {
     readonly calls: Call[] = [];
     items: ChatThreadItem[] = [];
     // What `chat.list` answers: every chat the host has loaded, attached here or not.
@@ -51,8 +51,6 @@ class FakeTransport implements ChatTransport {
     // Chats `skills.list` no longer finds, as a chat closed while its request was on the wire.
     readonly skillsGone = new Set<string>();
     private readonly created = new Set<string>();
-    private readonly statusHandlers = new Set<(status: ChatTransportStatus) => void>();
-    private readonly eventHandlers = new Map<string, Set<(payload: unknown) => void>>();
 
     request<T extends AgentRequestType>(type: T, payload: ChatRequestMap[T]['payload']): Promise<ChatRequestMap[T]['result']> {
         this.calls.push({ type, payload });
@@ -122,43 +120,6 @@ class FakeTransport implements ChatTransport {
                 } as ChatRequestMap[T]['result']);
             default:
                 return Promise.resolve({} as ChatRequestMap[T]['result']);
-        }
-    }
-
-    on<E extends AgentEventType>(event: E, handler: (payload: ChatEventMap[E]) => void): () => void {
-        let handlers = this.eventHandlers.get(event);
-
-        if (!handlers) {
-            handlers = new Set();
-            this.eventHandlers.set(event, handlers);
-        }
-
-        handlers.add(handler as (payload: unknown) => void);
-
-        return () => {
-            handlers.delete(handler as (payload: unknown) => void);
-        };
-    }
-
-    subscribeStatus(handler: (status: ChatTransportStatus) => void): () => void {
-        this.statusHandlers.add(handler);
-
-        return () => {
-            this.statusHandlers.delete(handler);
-        };
-    }
-
-    emit<E extends AgentEventType>(event: E, payload: ChatEventMap[E]): void {
-        for (const handler of this.eventHandlers.get(event) ?? []) {
-            handler(payload);
-        }
-    }
-
-    setStatus(status: ChatTransportStatus): void {
-        this.status = status;
-
-        for (const handler of this.statusHandlers) {
-            handler(status);
         }
     }
 
@@ -289,6 +250,26 @@ describe('ChatClient', () => {
         expect(transport.of('chat.attach')).toHaveLength(2);
         expect(transport.of('chat.create')).toHaveLength(0);
         release();
+        client.dispose();
+    });
+
+    test('an observed chat the host refuses is reported and stays mounted for the next connection', async () => {
+        const { client, transport } = setup();
+        const warn = spyOn(console, 'warn').mockImplementation(() => undefined);
+        const refusal = new ChatTransportError('chat-not-found', 'No such chat');
+        transport.refusals['chat.attach'] = refusal;
+        const release = client.observe('child');
+        await flush();
+        expect(warn.mock.calls).toEqual([['The chat host refused to attach an observed chat', 'child', refusal]]);
+        expect(client.isMounted('child')).toBe(true);
+        release();
+        warn.mockClear();
+
+        transport.setStatus('closed');
+        client.observe('child');
+        await flush();
+        expect(warn).not.toHaveBeenCalled();
+        warn.mockRestore();
         client.dispose();
     });
 

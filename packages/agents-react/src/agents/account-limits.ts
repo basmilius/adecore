@@ -53,16 +53,6 @@ export function continueTargets(
     return roomy.map((target) => target.entry);
 }
 
-/* The one `continueTargets` suggests: the account with the most room. */
-export function continueTarget(
-    accounts: ProviderAccounts | null,
-    snapshot: UsageLimitsSnapshot | null,
-    kind: AgentKind,
-    current: string | undefined
-): AccountEntry | null {
-    return continueTargets(accounts, snapshot, kind, current)[0] ?? null;
-}
-
 /* Whether another account needs a first read or a retry before its room can be offered. */
 export function hasUnreadAccount(
     accounts: ProviderAccounts | null,
