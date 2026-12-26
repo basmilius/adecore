@@ -1,7 +1,7 @@
 import { globSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import type { MarkdownRenderer } from 'vitepress';
-import { absolute, moduleOf, publishedEntries } from '../published-exports.ts';
+import { absolute, moduleOf, publishedEntries, type PublishedEntry } from '../published-exports.ts';
 
 export type ExportKind = 'class' | 'component' | 'const' | 'enum' | 'function' | 'hook' | 'namespace' | 'type';
 
@@ -19,6 +19,23 @@ const EXPORT_TABLE_TAG = /^<ExportTable\s+entry="([^"]+)"\s*\/>$/;
 
 const DECLARATION =
     '(?:export\\s+)?(?:declare\\s+)?(?:default\\s+)?(?:abstract\\s+)?(?:async\\s+)?(function\\*?|class|const|let|var|interface|type|enum|namespace)\\s+';
+
+const DEFAULT_DECLARATION = /^export\s+default\s+(?:abstract\s+)?(?:async\s+)?(function\*?|class)\s+([\w$]+)/m;
+
+function publishedEntry(specifier: string): PublishedEntry | undefined {
+    return publishedEntries().find((candidate) => `${candidate.pkg}${candidate.entry.slice(1)}` === specifier);
+}
+
+/* The module a specifier names, in the same package or behind another package's entry point. */
+function sourceOf(from: string, specifier: string): string | null {
+    if (specifier.startsWith('.')) {
+        return moduleOf(from, specifier);
+    }
+
+    const published = publishedEntry(specifier);
+
+    return published === undefined ? null : absolute(published.file);
+}
 
 function withoutComments(text: string): string {
     return text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
@@ -61,12 +78,13 @@ function kindOf(file: string, name: string, typeOnly: boolean, seen = new Set<st
     seen.add(key);
 
     const text = withoutComments(readFileSync(file, 'utf8'));
-    const declaration = new RegExp(`^\\s*${DECLARATION}(${name.replace('$', '\\$')})\\b`, 'm').exec(text);
+    const pattern = name === 'default' ? DEFAULT_DECLARATION : new RegExp(`^\\s*${DECLARATION}(${name.replace('$', '\\$')})\\b`, 'm');
+    const declaration = pattern.exec(text);
 
     if (declaration !== null) {
         return kindOfDeclaration(
             declaration[1]!,
-            name,
+            declaration[2]!,
             file,
             text.slice(declaration.index + declaration[0].length, declaration.index + declaration[0].length + 200)
         );
@@ -83,7 +101,7 @@ function kindOf(file: string, name: string, typeOnly: boolean, seen = new Set<st
                 continue;
             }
 
-            const target = moduleOf(file, match[3]!);
+            const target = sourceOf(file, match[3]!);
 
             return target === null ? fallback : kindOf(target, original, typeOnly || match[1] !== undefined || part.trim().startsWith('type '), seen);
         }
@@ -178,7 +196,7 @@ function pageFor(name: string, pages: Page[]): Page | null {
 }
 
 function renderTable(entry: string, drawing: string, escape: (text: string) => string): string {
-    const published = publishedEntries().find((candidate) => `${candidate.pkg}${candidate.entry.slice(1)}` === entry);
+    const published = publishedEntry(entry);
 
     if (published === undefined) {
         throw new Error(`<ExportTable entry="${entry}" /> names no published entry point.`);

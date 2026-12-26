@@ -13,7 +13,7 @@ export interface PublishedEntry {
 }
 
 export function moduleOf(from: string, specifier: string): string | null {
-    const base = resolve(dirname(from), specifier);
+    const base = resolve(dirname(from), specifier).replace(/\.js$/, '');
     return (
         [base, `${base}.ts`, `${base}.tsx`, join(base, 'index.ts'), join(base, 'index.tsx')].find((path) => /\.tsx?$/.test(path) && existsSync(path)) ?? null
     );
