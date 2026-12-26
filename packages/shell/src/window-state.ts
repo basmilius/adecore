@@ -215,10 +215,11 @@ export function createWindowState(options: WindowStateOptions) {
         /*
          * Call right after constructing the window, before it is shown; it is maximized or put in full screen
          * as it was left. A key given as a function is asked at every change, for a window that shows another.
+         * `openedFrom` is the key whose bounds the window was constructed with, when that is another one.
          */
-        track: (key: string | (() => string), window: StateWindow): void => {
+        track: (key: string | (() => string), window: StateWindow, openedFrom?: string): void => {
             const keyNow = typeof key === 'function' ? key : () => key;
-            const last = windows.get(keyNow());
+            const last = windows.get(openedFrom ?? keyNow());
 
             window.once('ready-to-show', () => {
                 if (last?.fullScreen) {

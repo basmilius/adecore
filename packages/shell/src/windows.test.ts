@@ -73,7 +73,7 @@ function fakeWindow(bounds: Rectangle) {
         isMinimized: () => state.minimized,
         isMaximized: () => false,
         isFullScreen: () => state.fullScreen,
-        maximize: () => {},
+        maximize: () => void calls.push('maximize'),
         setFullScreen: (fullScreen: boolean) => void calls.push(`fullScreen:${fullScreen}`),
         getNormalBounds: () => state.bounds,
         getBounds: () => state.bounds,
@@ -102,12 +102,28 @@ function fakeWindow(bounds: Rectangle) {
         events.emit('closed');
     };
 
-    return { window: window as unknown as BrowserWindow, contents: contents as unknown as WebContents, events, contentsEvents, sent, calls, state, close };
+    /* A close the page cancels in `beforeunload`, which Electron only asks once `close` went through. */
+    const refuseUnload = (): void => {
+        events.emit('close', preventable());
+        contentsEvents.emit('will-prevent-unload', preventable());
+    };
+
+    return {
+        window: window as unknown as BrowserWindow,
+        contents: contents as unknown as WebContents,
+        events,
+        contentsEvents,
+        sent,
+        calls,
+        state,
+        close,
+        refuseUnload
+    };
 }
 
 type Fake = ReturnType<typeof fakeWindow>;
 
-function setup(sessionText: string | null = null, stateText: string | null = null, platform: NodeJS.Platform = 'darwin') {
+function setup(sessionText: string | null = null, stateText: string | null = null, platform: NodeJS.Platform = 'darwin', formerKey?: string) {
     const session = memory(sessionText);
 
     const state = createWindowState({
@@ -124,6 +140,7 @@ function setup(sessionText: string | null = null, stateText: string | null = nul
         state,
         session: session.storage,
         platform,
+        formerKey,
         create: (key, bounds, origin, state) => {
             const fake = fakeWindow({ x: bounds.x ?? 100, y: bounds.y ?? 100, width: bounds.width, height: bounds.height });
             created.push({ key, bounds, origin, state, fake });
@@ -379,6 +396,23 @@ describe('createWindows', () => {
         windows.open('b');
         expect(bounds[0]).toEqual({ x: 300, y: 200, width: 1000, height: 700 });
         expect(bounds[1]).toEqual({ x: 300 + CASCADE, y: 200 + CASCADE, width: 1000, height: 700 });
+    });
+
+    test.each([
+        ['maximized', { maximized: true, fullScreen: false }, ['maximize']],
+        ['in full screen', { maximized: false, fullScreen: true }, ['fullScreen:true']]
+    ])('that first window is %s as the one window of before was, and the next one is not', (_name, left, calls) => {
+        const main = { x: 300, y: 200, width: 1000, height: 700, ...left };
+        const { windows, created } = setup(null, JSON.stringify({ version: 1, windows: { main } }), 'darwin', 'main');
+        windows.restore();
+        windows.open('b');
+
+        for (const { fake } of created) {
+            fake.events.emit('ready-to-show');
+        }
+
+        expect(created[0]!.fake.calls).toEqual(calls);
+        expect(created[1]!.fake.calls).toEqual([]);
     });
 
     test('a key with bounds of its own opens there', () => {
@@ -702,6 +736,54 @@ describe('createWindows', () => {
         expect(session.keys()).toEqual(['a']);
     });
 
+    test.each(['the app', 'the page'])('off macOS a last window %s keeps open leaves the session to be saved', (keeper) => {
+        const { windows, created, session, app } = setupAttached('linux');
+        windows.attach(app);
+        windows.open('a');
+        const { fake } = created[0]!;
+
+        if (keeper === 'the app') {
+            const held = preventable();
+            held.preventDefault();
+            fake.close(held);
+        } else {
+            fake.refuseUnload();
+        }
+
+        windows.open('b');
+        expect(session.keys()).toEqual(['a', 'b']);
+        fake.close();
+        expect(session.keys()).toEqual(['b']);
+    });
+
+    test('a page that refuses to unload stops the quit, also after another window closed for it', () => {
+        const { windows, created, session, app, beforeQuit } = setupAttached();
+        windows.attach(app);
+        windows.open('a');
+        windows.open('b');
+        beforeQuit();
+        created[0]!.fake.close();
+        expect(session.keys()).toEqual(['a', 'b']);
+        created[1]!.fake.refuseUnload();
+        expect(session.keys()).toEqual(['b']);
+        windows.open('c');
+        expect(session.keys()).toEqual(['b', 'c']);
+    });
+
+    test('a page the app overrules does not stop the quit', () => {
+        const { windows, created, session, app, beforeQuit } = setupAttached();
+        windows.attach(app);
+        windows.open('a');
+        windows.open('b');
+        beforeQuit();
+        const overruled = preventable();
+        overruled.preventDefault();
+        created[0]!.fake.contentsEvents.emit('will-prevent-unload', overruled);
+        created[0]!.fake.close();
+        created[1]!.fake.close();
+        expect(session.keys()).toEqual(['a', 'b']);
+    });
+
     test('an app that still calls quit() and resume() from its own before-quit keeps working', () => {
         const { windows, created, session, app, events, beforeQuit } = setupAttached();
         windows.attach(app);
@@ -774,6 +856,46 @@ describe('createWindows', () => {
         created[0]!.fake.close();
         created[1]!.fake.close();
         expect(session.keys()).toEqual(['a', 'b']);
+    });
+
+    test.each(['a window', 'a later listener'])('a confirmed quit %s stops is asked about again the next time', async (stopper) => {
+        const { windows, created, app, events, beforeQuit, timer } = setupAttached();
+        let asked = 0;
+        let stopping = stopper === 'a later listener';
+
+        windows.attach(app, {
+            confirmQuit: () => {
+                asked++;
+
+                return true;
+            }
+        });
+
+        events.on('before-quit', (event) => {
+            const quit = event as ReturnType<typeof preventable>;
+
+            if (stopping && !quit.defaultPrevented) {
+                quit.preventDefault();
+            }
+        });
+
+        windows.open('a');
+        beforeQuit();
+        await settle();
+        timer.flush();
+        beforeQuit();
+
+        if (stopper === 'a window') {
+            created[0]!.fake.refuseUnload();
+        }
+
+        stopping = false;
+        expect(beforeQuit().defaultPrevented).toBe(true);
+        expect(asked).toBe(2);
+        await settle();
+        timer.flush();
+        expect(beforeQuit().defaultPrevented).toBe(false);
+        expect(asked).toBe(2);
     });
 
     test('a confirmQuit that throws lets the quit go ahead', async () => {

@@ -227,32 +227,38 @@ export function createWindows(options: WindowsOptions) {
         }
     };
 
-    const boundsFor = (key: string | null): Partial<Rectangle> & WindowSize => {
+    /* The key whose saved state a new window opens with: its own, or `formerKey` for a first window that has none. */
+    const savedKeyFor = (key: string | null): string => {
         const stateKey = key ?? UNKEYED_STATE;
 
-        if (options.state.has(stateKey)) {
-            return options.state.bounds(stateKey);
+        if (options.formerKey === undefined || options.state.has(stateKey) || focused() !== null) {
+            return stateKey;
         }
 
+        return options.state.has(options.formerKey) ? options.formerKey : stateKey;
+    };
+
+    const boundsFor = (savedKey: string): Partial<Rectangle> & WindowSize => {
         const front = focused();
 
         if (!front) {
-            return options.state.bounds(options.formerKey !== undefined && options.state.has(options.formerKey) ? options.formerKey : stateKey);
+            return options.state.bounds(savedKey);
         }
 
         const beside = front.getNormalBounds();
 
-        return options.state.bounds(stateKey, { ...beside, x: beside.x + CASCADE, y: beside.y + CASCADE });
+        return options.state.bounds(savedKey, { ...beside, x: beside.x + CASCADE, y: beside.y + CASCADE });
     };
 
     const create = (key: string | null, origin: WindowOrigin, state: string | null = null, at?: WindowPoint): BrowserWindow => {
-        const bounds = boundsFor(key);
+        const savedKey = savedKeyFor(key);
+        const bounds = boundsFor(savedKey);
         const window = options.create(key, at === undefined ? bounds : { ...bounds, x: Math.round(at.x), y: Math.round(at.y) }, origin, state);
         const entry: Entry = { window, key, state, held: [] };
         const id = window.id;
         entries.set(id, entry);
         toFront(id);
-        options.state.track(() => entry.key ?? UNKEYED_STATE, window);
+        options.state.track(() => entry.key ?? UNKEYED_STATE, window, savedKey);
 
         // The order only decides which window comes back in front, so it is written with the next change rather than at every focus.
         window.on('focus', () => {
@@ -261,19 +267,24 @@ export function createWindows(options: WindowsOptions) {
         });
 
         window.on('close', (event) => {
-            if (quitsWithLastWindow && alive().length === 1) {
-                markQuit();
-            } else if (quitEvent !== null && !quitEvent.defaultPrevented) {
-                if (event.defaultPrevented) {
-                    // A window that stays open stops Electron's quit, so a window that closes later is a person's doing.
-                    quitEvent = null;
-                } else {
-                    markQuit();
-                }
+            if (event.defaultPrevented) {
+                keptOpen();
+            }
+        });
+
+        window.webContents.on('will-prevent-unload', (event) => {
+            // Preventing this one overrules the page, which then unloads after all.
+            if (!event.defaultPrevented) {
+                keptOpen();
             }
         });
 
         window.on('closed', () => {
+            // Not at `close`, which comes before the page can still refuse.
+            if ((quitsWithLastWindow && alive().length === 0) || (quitEvent !== null && !quitEvent.defaultPrevented)) {
+                markQuit();
+            }
+
             entries.delete(id);
             order = order.filter((other) => other !== id);
 
@@ -327,6 +338,13 @@ export function createWindows(options: WindowsOptions) {
         quitConfirmed = false;
         installing = false;
         writeSession();
+    };
+
+    /* A window that stays open stops Electron's quit, so a window that closes later is a person's doing. */
+    const keptOpen = (): void => {
+        if (quitting || quitEvent !== null) {
+            resume();
+        }
     };
 
     /* The quit does not happen. Windows it already closed, the last one off macOS or all of them for an install, come back as they were. */
@@ -587,6 +605,12 @@ export function createWindows(options: WindowsOptions) {
             });
 
             app.on('before-quit', (event) => {
+                // A listener after ours stopped the quit that was confirmed, so this is another one.
+                if (quitEvent?.defaultPrevented) {
+                    quitEvent = null;
+                    quitConfirmed = false;
+                }
+
                 if (confirmQuit === undefined || quitConfirmed) {
                     quitEvent = event;
 

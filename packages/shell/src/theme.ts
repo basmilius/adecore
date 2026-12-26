@@ -36,7 +36,7 @@ export function createTheme(options: ThemeOptions) {
     const lights = options.trafficLights ?? TRAFFIC_LIGHTS;
     const initialOffset = options.windowControlsOffset ?? 0;
     const offsets = new WeakMap<ControlsWindow, number>();
-    const followers = new Map<ControlsWindow, Set<(state: WindowControlsState) => void>>();
+    const followers = new WeakMap<ControlsWindow, Set<(state: WindowControlsState) => void>>();
     let current: ThemeState | null = null;
 
     // The position of the lights and the room around them come from the same offset, so they never disagree.

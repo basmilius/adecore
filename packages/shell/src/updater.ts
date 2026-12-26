@@ -96,6 +96,8 @@ export function createUpdater(options: UpdaterOptions) {
         try {
             const result = await updater.checkForUpdates();
             download = result?.cancellationToken ?? null;
+            // With autoDownload the check started this download, and nothing else waits for it.
+            result?.downloadPromise?.catch((e: unknown) => log('Update download failed', e));
 
             // The track changed under this check, and with autoDownload its download already runs.
             if (refused(result?.updateInfo.version)) {
@@ -203,10 +205,13 @@ export function createUpdater(options: UpdaterOptions) {
 
             updater.allowPrerelease = allow;
 
+            // Before `discard`, which leaves the state idle while the check still runs.
+            if (state.status === 'checking') {
+                checkAgain = true;
+            }
+
             if (refused(state.version)) {
                 discard();
-            } else if (state.status === 'checking') {
-                checkAgain = true;
             }
         },
 
