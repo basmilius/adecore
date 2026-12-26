@@ -13,7 +13,7 @@ export default function TabsClosableDemo() {
         { id: 2, name: 'Customers' },
         { id: 3, name: 'Revenue' }
     ]);
-    const [picked, setPicked] = useState<number>(1);
+    const [picked, setPicked] = useState(1);
     const [next, setNext] = useState(4);
 
     const add = (): void => {

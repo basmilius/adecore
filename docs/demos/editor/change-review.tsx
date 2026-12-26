@@ -1,7 +1,7 @@
 import type { Editor } from '@adecore/editor';
 import { ChangeReview, RowHost } from '@adecore/editor-react';
 import { Button } from '@adecore/ui';
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import { useCallback, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { EditorFrame } from '../shared/editor-frame.tsx';
 import { SAMPLE, useEditor } from '../shared/editor.ts';
@@ -36,13 +36,12 @@ export default function ChangeReviewDemo() {
         noContainers
     );
 
-    useEffect(() => {
-        if (decided !== null) {
-            rows?.clear();
-        }
-    }, [decided, rows]);
-
     const container = containers.get('proposal');
+
+    const decide = (text: string) => {
+        rows?.clear();
+        setDecided(text);
+    };
 
     return (
         <>
@@ -63,10 +62,10 @@ export default function ChangeReviewDemo() {
                         className="border-y border-border bg-surface"
                         actions={
                             <div className="flex gap-1 px-2 py-1">
-                                <Button size="xs" variant="primary" onClick={() => setDecided('Accepted. The app applies the edit itself.')}>
+                                <Button size="xs" variant="primary" onClick={() => decide('Accepted. The app applies the edit itself.')}>
                                     Accept
                                 </Button>
-                                <Button size="xs" onClick={() => setDecided('Rejected.')}>
+                                <Button size="xs" onClick={() => decide('Rejected.')}>
                                     Reject
                                 </Button>
                             </div>

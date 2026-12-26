@@ -1,4 +1,4 @@
-import type { FormatSource } from '@adecore/ui/format';
+import { FORMAT_LANGUAGE, type FormatSource } from '@adecore/ui/format';
 import { i18n } from './i18n.ts';
 
 interface Preferences {
@@ -8,7 +8,7 @@ interface Preferences {
 
 const listeners = new Set<() => void>();
 
-let current: Preferences = { language: 'en', region: 'language' };
+let current: Preferences = { language: 'en', region: FORMAT_LANGUAGE };
 
 export const preferences = {
     get: (): Preferences => current,

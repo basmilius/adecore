@@ -22,7 +22,7 @@ import type { SubagentTask } from '@adecore/agents-react';
 export const NOW = Date.now();
 const MINUTE = 60_000;
 
-export const DEMO_CWD = '/home/sam/projects/weather-station';
+const DEMO_CWD = '/home/sam/projects/weather-station';
 
 const EFFORT: ModelOptionDescriptor = {
     id: 'effort',

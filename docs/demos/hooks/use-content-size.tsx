@@ -1,4 +1,4 @@
-import { useContentSize, useMeasuredWidth } from '@adecore/ui';
+import { Button, useContentSize, useMeasuredWidth } from '@adecore/ui';
 import { useState } from 'react';
 
 export default function UseContentSizeDemo() {
@@ -18,9 +18,9 @@ export default function UseContentSizeDemo() {
             <div ref={measureWidth} className="h-2 w-3/4 rounded-full bg-accent-soft">
                 <div className="h-2 rounded-full bg-accent" style={{ width: Math.round(width * 0.4) }} />
             </div>
-            <button type="button" className="focus-ring rounded-md text-xs text-accent" onClick={() => setWide(!wide)}>
+            <Button size="sm" variant="secondary" onClick={() => setWide(!wide)}>
                 {wide ? 'Narrow the box' : 'Widen the box'}
-            </button>
+            </Button>
         </div>
     );
 }

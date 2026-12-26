@@ -55,7 +55,7 @@ const WORDS = {
 };
 
 if (!globalI18next.isInitialized) {
-    void globalI18next.init({ lng: i18n.language || 'en', fallbackLng: 'en', resources: {}, interpolation: { escapeValue: false }, initAsync: false });
+    void globalI18next.init({ lng: i18n.language, fallbackLng: 'en', resources: {}, interpolation: { escapeValue: false }, initAsync: false });
 }
 
 for (const [language, namespaces] of Object.entries(WORDS)) {

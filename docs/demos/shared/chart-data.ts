@@ -13,7 +13,7 @@ function noise(seed: number): number {
     return value - Math.floor(value);
 }
 
-export interface HourBucket {
+interface HourBucket {
     readonly at: number;
     readonly errors: number | null;
     readonly warnings: number | null;
@@ -43,7 +43,7 @@ export function errorsPerHour(): HourBucket[] {
     });
 }
 
-export interface RunBucket {
+interface RunBucket {
     readonly at: number;
     readonly succeeded: number | null;
     readonly failed: number | null;
@@ -64,7 +64,7 @@ export function runsPerHour(): RunBucket[] {
     });
 }
 
-export interface TransactionBucket {
+interface TransactionBucket {
     readonly at: number;
     /* Milliseconds. */
     readonly p50: number | null;
@@ -100,7 +100,7 @@ export function transactionPerHalfHour(): TransactionBucket[] {
     });
 }
 
-export interface LatencyBucket {
+interface LatencyBucket {
     readonly at: number;
     readonly p95: number;
 }
