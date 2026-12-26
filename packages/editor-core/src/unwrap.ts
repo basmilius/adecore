@@ -3,7 +3,7 @@ import { isPhp, isScript, isWordCharacter } from './lexical.ts';
 import { whitespaceOf } from './line-text.ts';
 import { enclosingBraces, startsInString } from './statements.ts';
 import { placeAt } from './text-places.ts';
-import { skipTriviaBack } from './trivia.ts';
+import { skipTriviaBack, skipWhitespace } from './trivia.ts';
 import type { OffsetRange } from './types.ts';
 import type { TextEdit } from './types.ts';
 
@@ -47,19 +47,9 @@ function wordBefore(source: EditSource, end: number): { text: string; from: numb
     return from === to ? null : { text: source.slice(from, to), from };
 }
 
-function skipSpaces(source: EditSource, at: number): number {
-    let next = at;
-
-    while (/\s/u.test(source.charAt(next))) {
-        next++;
-    }
-
-    return next;
-}
-
 /* The start of the next token at or after `at`, past the whitespace and the comments before it. */
 function skipTrivia(source: EditSource, at: number): number {
-    for (let next = skipSpaces(source, at); ; next = skipSpaces(source, next)) {
+    for (let next = skipWhitespace(source, at); ; next = skipWhitespace(source, next)) {
         const char = source.charAt(next);
         const inside = char === '/' || char === '#' ? source.context(next + (char === '/' ? 2 : 1)) : undefined;
 
@@ -256,16 +246,6 @@ function doEnd(source: EditSource, close: number): number {
     return closer + 1 + (/^[ \t]*;/.exec(source.slice(closer + 1, closer + 16))?.[0].length ?? 0);
 }
 
-function lineBreakLength(source: EditSource, at: number): number {
-    const char = source.charAt(at);
-
-    if (char === '\r') {
-        return source.charAt(at + 1) === '\n' ? 2 : 1;
-    }
-
-    return char === '\n' ? 1 : 0;
-}
-
 /* The construct and the line it leaves blank, as one deletion. */
 function deleteConstruct(source: EditSource, start: number, end: number): TextEdit {
     const first = source.line(source.lineAt(start));
@@ -290,11 +270,16 @@ function unwrapEdits(source: EditSource, indentUnit: string, start: number, open
         afterOpen++;
     }
 
+    const openLine = source.line(source.lineAt(open));
     const headerLine = source.line(source.lineAt(start));
     const headerIndent = whitespaceOf(headerLine.text).length;
     // The body takes the place of the header, so the header's own indentation goes too.
     const edits: TextEdit[] = [
-        { from: source.slice(headerLine.start, start).trim() === '' ? headerLine.start : start, to: afterOpen + lineBreakLength(source, afterOpen), text: '' }
+        {
+            from: source.slice(headerLine.start, start).trim() === '' ? headerLine.start : start,
+            to: afterOpen === openLine.end ? openLine.next : afterOpen,
+            text: ''
+        }
     ];
     let delta = 0;
 
