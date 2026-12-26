@@ -184,13 +184,35 @@ async fn describes_a_table() {
     client
         .ok(
             "execute",
-            json!({ "session": session, "sql": "CREATE TRIGGER users_touch AFTER UPDATE OF email ON users BEGIN SELECT 1; END" }),
+            json!({ "session": session, "sql": "CREATE TRIGGER users_touch AFTER UPDATE OF email ON users BEGIN SELECT 1; END; CREATE INDEX users_lower ON users (lower(email)) WHERE id > 1; CREATE TABLE tags (name TEXT PRIMARY KEY) WITHOUT ROWID" }),
         )
         .await;
 
     let touched = client.ok("structure", json!({ "session": session, "schema": "main", "table": "users" })).await;
 
-    assert_eq!(touched["triggers"], json!([{ "name": "users_touch", "timing": "AFTER", "event": "UPDATE" }]));
+    assert_eq!(
+        touched["triggers"],
+        json!([{
+            "name": "users_touch",
+            "timing": "AFTER",
+            "event": "UPDATE",
+            "sql": "CREATE TRIGGER users_touch AFTER UPDATE OF email ON users BEGIN SELECT 1; END"
+        }])
+    );
+
+    let lower = touched["indexes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|index| index["name"] == "users_lower")
+        .unwrap();
+    assert_eq!(lower["columns"], json!([]));
+    assert_eq!(lower["sql"], "CREATE INDEX users_lower ON users (lower(email)) WHERE id > 1");
+
+    let tags = client.ok("structure", json!({ "session": session, "schema": "main", "table": "tags" })).await;
+
+    assert_eq!(tags["indexes"][0]["primary"], true);
+    assert!(tags["indexes"][0].get("sql").is_none());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -923,6 +945,104 @@ async fn sqlite_exports_every_format() {
     let directory = tempfile::tempdir().unwrap();
     let mut client = Client::new();
     scenarios::exports_every_format(&mut scenario_db(&mut client, &directory).await, directory.path()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sqlite_exports_a_table_with_a_generated_column() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut client = Client::new();
+    scenarios::exports_a_table_with_a_generated_column(&mut scenario_db(&mut client, &directory).await, directory.path()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sqlite_stops_an_apply_between_statements() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut client = Client::new();
+    scenarios::stops_an_apply_between_statements(&mut scenario_db(&mut client, &directory).await).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sql_export_keeps_the_storage_class_of_every_value() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut client = Client::new();
+    let mut db = scenario_db(&mut client, &directory).await;
+
+    db.script(
+        "CREATE TABLE loose (id INTEGER PRIMARY KEY, a, x REAL); CREATE TABLE loose_copy (id INTEGER PRIMARY KEY, a, x REAL); \
+         INSERT INTO loose VALUES (1, '9007199254740993', 1.5), (2, 9007199254740993, 9e999), (3, -9e999, -9e999), (4, 'Infinity', NULL)",
+    )
+    .await;
+
+    let path = directory.path().join("loose.sql");
+
+    db.ok(
+        "export",
+        json!({ "source": { "kind": "table", "schema": "main", "table": "loose" }, "format": "sql", "path": path.to_str().unwrap(), "tableName": "loose_copy" }),
+    )
+    .await;
+
+    db.script(&std::fs::read_to_string(&path).unwrap()).await;
+    let differing = db
+        .script("SELECT id, typeof(a), a, typeof(x), x FROM loose EXCEPT SELECT id, typeof(a), a, typeof(x), x FROM loose_copy")
+        .await;
+
+    assert_eq!(db.count("loose_copy").await, 4);
+    assert_eq!(differing["results"][0]["rows"], json!([]));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_expression_takes_its_kind_from_the_storage_class() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut client = Client::new();
+    let mut db = scenario_db(&mut client, &directory).await;
+    let result = db
+        .script("SELECT 9007199254740993 AS big, 9e999 AS endless, 'x' AS word, X'00' AS bytes, NULL AS missing")
+        .await;
+
+    let kinds: Vec<&Value> = result["results"][0]["columns"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|column| &column["kind"])
+        .collect();
+
+    assert_eq!(kinds, ["integer", "float", "text", "binary", "other"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_insert_behind_a_with_answers_its_id() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut client = Client::new();
+    let mut db = scenario_db(&mut client, &directory).await;
+
+    let result = db
+        .script(
+            "CREATE TABLE t (id INTEGER PRIMARY KEY, v); WITH q AS (SELECT 7 AS v) INSERT INTO t (v) SELECT v FROM q; WITH q AS (SELECT 1) UPDATE t SET v = 8",
+        )
+        .await;
+
+    assert_eq!(result["results"][1]["lastInsertId"], 1);
+    assert_eq!(result["results"][2]["lastInsertId"], json!(null));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_import_that_loses_its_transaction_leaves_nothing_behind() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut client = Client::new();
+    let mut db = scenario_db(&mut client, &directory).await;
+    db.script("CREATE TABLE t (id INTEGER PRIMARY KEY ON CONFLICT ROLLBACK)").await;
+    let path = directory.path().join("rows.csv");
+    std::fs::write(&path, "1\n2\n1\n").unwrap();
+
+    let error = db
+        .error(
+            "import",
+            json!({ "table": "t", "path": path.to_str().unwrap(), "format": "csv", "header": false, "columns": ["id"] }),
+        )
+        .await;
+
+    assert!(error["message"].as_str().unwrap().starts_with("Lines 1 to 3:"), "{error}");
+    assert_eq!(db.count("t").await, 0);
 }
 
 #[tokio::test(flavor = "multi_thread")]

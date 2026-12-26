@@ -1,8 +1,12 @@
 //! Checks the same behavior against every engine: paging, transactions, export, sample and import.
 
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
+use adecore_database_helper::engine;
+use adecore_database_helper::error::ErrorCode;
 use serde_json::{Value, json};
 
 use super::Client;
@@ -504,6 +508,41 @@ pub async fn exports_every_format(db: &mut Db<'_>, directory: &Path) {
     );
 }
 
+pub async fn exports_a_table_with_a_generated_column(db: &mut Db<'_>, directory: &Path) {
+    let columns = "(id INTEGER PRIMARY KEY, qty INTEGER, total INTEGER GENERATED ALWAYS AS (qty * 2) VIRTUAL, note VARCHAR(10))";
+
+    db.script(&format!(
+        "DROP TABLE IF EXISTS gen; DROP TABLE IF EXISTS gen_copy; CREATE TABLE gen {columns}; CREATE TABLE gen_copy {columns}; \
+         INSERT INTO gen (id, qty, note) VALUES (1, 5, 'a'), (2, 7, NULL)"
+    ))
+    .await;
+
+    let path = directory.join("gen.sql");
+    let mut params = export_params(&path, "sql", json!({ "kind": "table", "schema": db.schema, "table": "gen", "orderBy": "id" }));
+    params["tableName"] = json!("gen_copy");
+    db.ok("export", params).await;
+    db.script(&std::fs::read_to_string(&path).unwrap()).await;
+
+    let copy = db.script("SELECT * FROM gen_copy ORDER BY id").await;
+
+    assert_eq!(copy["results"][0]["rows"], json!([[1, 5, 10, "a"], [2, 7, 14, null]]));
+}
+
+/// A MySQL kill does nothing between two statements, so an apply has to look at its cancel flag itself.
+pub async fn stops_an_apply_between_statements(db: &mut Db<'_>) {
+    db.seed_items().await;
+    let connection = serde_json::from_value(db.connection.clone()).unwrap();
+    let (mut engine, _, _) = engine::connect(&connection).await.unwrap();
+
+    let params = json!({ "session": "s", "schema": db.schema, "table": "items", "changes": [{ "kind": "delete", "key": { "id": 1 } }] });
+    let stopped = engine.apply(serde_json::from_value(params).unwrap(), Arc::new(AtomicBool::new(true))).await;
+
+    assert_eq!(stopped.unwrap_err().code, ErrorCode::Cancelled);
+    assert_eq!(db.count("items").await, 5);
+
+    engine.close().await;
+}
+
 pub async fn export_failures_leave_nothing_behind(db: &mut Db<'_>, directory: &Path) {
     seed_export(db).await;
 
@@ -529,6 +568,20 @@ pub async fn export_failures_leave_nothing_behind(db: &mut Db<'_>, directory: &P
         .await;
 
     assert_eq!(writing["code"], "unsupported");
+    assert_eq!(db.count("exp").await, 3);
+
+    let behind_with = db
+        .error(
+            "export",
+            export_params(
+                &target,
+                "csv",
+                json!({ "kind": "query", "sql": "WITH a AS (SELECT 1 AS id) DELETE FROM exp WHERE id IN (SELECT id FROM a)" }),
+            ),
+        )
+        .await;
+
+    assert_eq!(behind_with["code"], "unsupported");
     assert_eq!(db.count("exp").await, 3);
 
     let several = db

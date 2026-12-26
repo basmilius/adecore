@@ -135,7 +135,7 @@ pub fn select_sql(dialect: Dialect, schema: &str, table: &str, filter: Option<&s
     sql
 }
 
-/// The one statement of `script`, provided it starts with one of the `allowed` keywords.
+/// The one statement of `script`, provided it starts with one of the `allowed` keywords and only reads.
 pub fn single_statement(script: &str, dialect: Dialect, allowed: &[&str], what: &str) -> Result<String> {
     let mut statements = split_statements(script, dialect);
 
@@ -145,14 +145,34 @@ pub fn single_statement(script: &str, dialect: Dialect, allowed: &[&str], what: 
 
     let statement = statements.remove(0);
 
-    if !allowed.contains(&first_keyword(&statement).as_str()) {
+    if !allowed.contains(&first_keyword(&statement, dialect).as_str()) {
         return Err(DatabaseError::unsupported(format!(
             "{what} takes a statement that starts with {}.",
             allowed.join(", ")
         )));
     }
 
+    if ["INSERT", "REPLACE", "UPDATE", "DELETE"].contains(&statement_verb(&statement, dialect).as_str()) {
+        return Err(DatabaseError::unsupported(format!("{what} takes a statement that only reads.")));
+    }
+
     Ok(statement)
+}
+
+const VERBS_BEHIND_WITH: [&str; 5] = ["SELECT", "INSERT", "REPLACE", "UPDATE", "DELETE"];
+
+/// The word in upper case that says what a statement does: its first one, or behind a `WITH` the first verb outside parentheses.
+pub fn statement_verb(statement: &str, dialect: Dialect) -> String {
+    let first = first_keyword(statement, dialect);
+
+    if first != "WITH" {
+        return first;
+    }
+
+    top_level_words(statement, dialect)
+        .into_iter()
+        .find(|word| VERBS_BEHIND_WITH.contains(&word.as_str()))
+        .unwrap_or(first)
 }
 
 const EXPORT_KEYWORDS: [&str; 9] = ["SELECT", "WITH", "SHOW", "PRAGMA", "EXPLAIN", "DESCRIBE", "DESC", "VALUES", "TABLE"];
@@ -518,6 +538,27 @@ mod tests {
             count_sql(Dialect::Mysql, "shop", "users", Some("a = 1")),
             "SELECT COUNT(*) FROM `shop`.`users` WHERE (a = 1\n)"
         );
+    }
+
+    #[test]
+    fn refuses_a_write_behind_a_with() {
+        let single = |sql: &str| single_statement(sql, Dialect::Sqlite, &EXPORT_KEYWORDS, "An export");
+
+        for writing in [
+            "WITH a AS (SELECT 1 AS x) INSERT INTO t(x) SELECT x FROM a RETURNING *",
+            "WITH a AS (SELECT 1) DELETE FROM t RETURNING id",
+            "WITH a AS (SELECT 1) UPDATE t SET x = 1 RETURNING x",
+        ] {
+            assert_eq!(single(writing).unwrap_err().code, ErrorCode::Unsupported, "{writing}");
+        }
+
+        for reading in [
+            "WITH a AS (SELECT 1) SELECT * FROM a",
+            "WITH a AS (SELECT 1) SELECT * FROM a FOR UPDATE",
+            "WITH a AS (SELECT 1) (SELECT * FROM a)",
+        ] {
+            assert!(single(reading).is_ok(), "{reading}");
+        }
     }
 
     #[test]

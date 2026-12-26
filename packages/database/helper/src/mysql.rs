@@ -27,7 +27,8 @@ const DIALECT: Dialect = Dialect::Mysql;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const CANCEL_DRAIN_TIMEOUT: Duration = Duration::from_secs(10);
 const DEFAULT_PORT: u16 = 3306;
-const ACCESS_DENIED: u16 = 1045;
+/// A wrong login, and one the server refuses without looking at a password, as for a user that logs in over the socket.
+const ACCESS_DENIED: [u16; 2] = [1045, 1698];
 const QUERY_INTERRUPTED_STATE: &str = "70100";
 const APPLY_SAVEPOINT: &str = "adecore_apply";
 const IMPORT_SAVEPOINT: &str = "adecore_import";
@@ -37,7 +38,7 @@ const SYSTEM_SCHEMAS: [&str; 4] = ["information_schema", "performance_schema", "
 fn escape_refused() -> DatabaseError {
     DatabaseError::new(
         ErrorCode::ReadOnly,
-        "The connection is read only. It runs no statement that makes a transaction writable, and no prepared statement.",
+        "The connection is read only. It runs no statement that makes a transaction writable, no prepared statement and no two statements as one.",
     )
 }
 
@@ -137,7 +138,7 @@ impl From<ConnectError> for DatabaseError {
     fn from(error: ConnectError) -> Self {
         match error {
             ConnectError::TimedOut => DatabaseError::connect_failed("Connecting timed out after 10 seconds."),
-            ConnectError::Failed(mysql_async::Error::Server(server)) if server.code == ACCESS_DENIED => {
+            ConnectError::Failed(mysql_async::Error::Server(server)) if ACCESS_DENIED.contains(&server.code) => {
                 DatabaseError::new(ErrorCode::AuthFailed, server.message).with_sql_state(server.state)
             }
             ConnectError::Failed(mysql_async::Error::Server(server)) => DatabaseError::connect_failed(server.message).with_sql_state(server.state),
@@ -465,6 +466,7 @@ async fn write_export<P: Protocol>(
     mut file: tokio::fs::File,
     params: &ExportParams,
     table_name: &str,
+    generated: &[String],
     cancelled: &AtomicBool,
 ) -> Result<Exporter> {
     let columns: Vec<Column> = result.columns_ref().to_vec();
@@ -476,7 +478,9 @@ async fn write_export<P: Protocol>(
     }
 
     let expected = result.columns();
-    let mut exporter = Exporter::new(params.format, DIALECT, result_columns(&columns), params.header.unwrap_or(true), table_name);
+    let names = columns.iter().map(|column| column.name_str().into_owned()).collect();
+    let kinds: Vec<ValueKind> = columns.iter().map(kind_of).collect();
+    let mut exporter = Exporter::new(params.format, DIALECT, names, generated, params.header.unwrap_or(true), table_name);
 
     while let Some(row) = result.next().await? {
         if starts_another_set(expected.as_ref(), &row) {
@@ -490,7 +494,7 @@ async fn write_export<P: Protocol>(
             return Err(DatabaseError::cancelled());
         }
 
-        exporter.push(&row_cells(row, &columns, usize::MAX));
+        exporter.push(&row_cells(row, &columns, usize::MAX), &kinds);
 
         if exporter.is_full() {
             file.write_all(&exporter.take()).await?;
@@ -614,15 +618,22 @@ impl MysqlEngine {
         let _ = self.connection.disconnect().await;
     }
 
-    /// The server tells in every OK packet whether a transaction is open. An error clears the packet, and a ping brings a new one.
-    async fn in_transaction(&mut self) -> bool {
+    /// What the server tells about the session in every OK packet. An error clears the packet, and a ping brings a new one.
+    async fn has_status(&mut self, flag: StatusFlags) -> bool {
         if self.connection.last_ok_packet().is_none() {
             let _ = self.connection.ping().await;
         }
 
-        self.connection
-            .last_ok_packet()
-            .is_some_and(|packet| packet.status_flags().contains(StatusFlags::SERVER_STATUS_IN_TRANS))
+        self.connection.last_ok_packet().is_some_and(|packet| packet.status_flags().contains(flag))
+    }
+
+    async fn in_transaction(&mut self) -> bool {
+        self.has_status(StatusFlags::SERVER_STATUS_IN_TRANS).await
+    }
+
+    /// Whether a read only session has to refuse the statement. A script can change the SQL mode, so this asks per statement.
+    async fn refuses(&mut self, statement: &str) -> bool {
+        self.read_only && escapes_read_only(statement, !self.has_status(StatusFlags::SERVER_STATUS_NO_BACKSLASH_ESCAPES).await)
     }
 
     /// Starts a unit of work: a savepoint inside the transaction a person has open, else a transaction of its own.
@@ -849,6 +860,7 @@ impl MysqlEngine {
                 name: text_at(row, 0).unwrap_or_default(),
                 timing: text_at(row, 1).unwrap_or_default().to_uppercase(),
                 event: text_at(row, 2).unwrap_or_default().to_uppercase(),
+                sql: None,
             })
             .collect())
     }
@@ -914,6 +926,7 @@ impl MysqlEngine {
                 name: index.name,
                 columns: index.columns,
                 unique: index.unique,
+                sql: None,
             })
             .collect();
 
@@ -1027,7 +1040,7 @@ impl MysqlEngine {
         }
     }
 
-    pub async fn apply(&mut self, params: ApplyParams) -> Result<ApplyResult> {
+    pub async fn apply(&mut self, params: ApplyParams, cancelled: Arc<AtomicBool>) -> Result<ApplyResult> {
         if self.read_only {
             return Err(DatabaseError::read_only());
         }
@@ -1036,16 +1049,20 @@ impl MysqlEngine {
         let planned = plan_apply(DIALECT, &structure, &params.changes)?;
 
         let nested = self.begin_unit(APPLY_SAVEPOINT).await?;
-        let outcome = self.run_planned(&planned).await;
+        let outcome = self.run_planned(&planned, &cancelled).await;
         let affected = self.conclude(nested, APPLY_SAVEPOINT, outcome).await?;
 
         Ok(ApplyResult { affected })
     }
 
-    async fn run_planned(&mut self, planned: &[PlannedStatement]) -> Result<u64> {
+    async fn run_planned(&mut self, planned: &[PlannedStatement], cancelled: &AtomicBool) -> Result<u64> {
         let mut affected = 0;
 
         for (index, statement) in planned.iter().enumerate() {
+            if cancelled.load(Ordering::SeqCst) {
+                return Err(DatabaseError::cancelled());
+            }
+
             self.connection.exec_drop(statement.sql.as_str(), my_params(&statement.params)).await?;
             let changed = self.connection.affected_rows();
 
@@ -1103,7 +1120,7 @@ impl MysqlEngine {
                 break;
             }
 
-            if self.read_only && escapes_read_only(&statement) {
+            if self.refuses(&statement).await {
                 results.push(StatementResult::Error {
                     sql: statement,
                     error: escape_refused(),
@@ -1158,7 +1175,7 @@ impl MysqlEngine {
         let (sql, table_name) = export_query(DIALECT, &params.source, params.table_name.as_deref())?;
 
         if let ExportSource::Query { schema, .. } = &params.source {
-            if self.read_only && escapes_read_only(&sql) {
+            if self.refuses(&sql).await {
                 return Err(escape_refused());
             }
 
@@ -1167,14 +1184,19 @@ impl MysqlEngine {
             }
         }
 
+        let generated = match &params.source {
+            ExportSource::Table { schema, table, .. } if params.format == FileFormat::Sql => self.generated_columns(schema, table).await?,
+            _ => Vec::new(),
+        };
+
         let (mut partial, file) = PartialFile::create(&params.path)?;
         let file = tokio::fs::File::from_std(file);
 
         // A table is prepared, so its `where` and `orderBy` cannot end the statement and start another. A query is a statement
         // the person typed, and the server prepares only some of the statements an export takes, such as not every SHOW.
         let exporter = match &params.source {
-            ExportSource::Table { .. } => write_export(self.connection.exec_iter(sql, ()).await?, file, &params, &table_name, &cancelled).await?,
-            ExportSource::Query { .. } => write_export(self.connection.query_iter(sql).await?, file, &params, &table_name, &cancelled).await?,
+            ExportSource::Table { .. } => write_export(self.connection.exec_iter(sql, ()).await?, file, &params, &table_name, &generated, &cancelled).await?,
+            ExportSource::Query { .. } => write_export(self.connection.query_iter(sql).await?, file, &params, &table_name, &generated, &cancelled).await?,
         };
 
         partial.commit()?;
@@ -1184,6 +1206,18 @@ impl MysqlEngine {
             bytes: exporter.bytes(),
             elapsed_ms: elapsed_ms(started.elapsed()),
         })
+    }
+
+    async fn generated_columns(&mut self, schema: &str, table: &str) -> Result<Vec<String>> {
+        let rows: Vec<(String, String)> = self
+            .connection
+            .exec(
+                "SELECT COLUMN_NAME, EXTRA FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?",
+                (schema, table),
+            )
+            .await?;
+
+        Ok(rows.into_iter().filter(|(_, extra)| is_generated(extra)).map(|(name, _)| name).collect())
     }
 
     pub async fn import(&mut self, params: ImportParams, cancelled: Arc<AtomicBool>) -> Result<ImportResult> {
@@ -1231,7 +1265,7 @@ impl MysqlEngine {
             }
 
             if let Err(error) = self.insert_rows(params, names, &batch).await {
-                return Err(self.locate_failure(params, names, &batch, error).await);
+                return Err(self.locate_failure(params, names, &batch, error, cancelled).await);
             }
 
             total += batch.len() as u64;
@@ -1252,9 +1286,17 @@ impl MysqlEngine {
         Ok(())
     }
 
-    /// A failed batch inserted nothing, so inserting its rows one at a time shows which line the server turns down.
-    async fn locate_failure(&mut self, params: &ImportParams, names: &[String], batch: &[ImportRow], error: DatabaseError) -> DatabaseError {
-        if error.code == ErrorCode::Cancelled {
+    /// A failed batch inserted nothing, so inserting its rows one at a time shows which line the server turns down. That takes
+    /// an open transaction: a deadlock ends it, and the rows would then stay.
+    async fn locate_failure(
+        &mut self,
+        params: &ImportParams,
+        names: &[String],
+        batch: &[ImportRow],
+        error: DatabaseError,
+        cancelled: &AtomicBool,
+    ) -> DatabaseError {
+        if error.connection_lost || error.sql_state.as_deref() == Some(QUERY_INTERRUPTED_STATE) {
             return error;
         }
 
@@ -1262,7 +1304,15 @@ impl MysqlEngine {
             return at_line(error, row.line);
         }
 
+        if !self.in_transaction().await {
+            return at_lines(error, batch);
+        }
+
         for row in batch {
+            if cancelled.load(Ordering::SeqCst) {
+                return DatabaseError::cancelled();
+            }
+
             if let Err(row_error) = self.insert_rows(params, names, std::slice::from_ref(row)).await {
                 return at_line(row_error, row.line);
             }
@@ -1329,6 +1379,21 @@ mod tests {
         assert_eq!(mariadb(Some("current_timestamp()")), Some("current_timestamp()".to_string()));
         assert_eq!(mariadb(Some("NULL")), None);
         assert_eq!(mariadb(None), None);
+    }
+
+    #[test]
+    fn a_refused_login_is_an_auth_failure() {
+        let refused = |code: u16| {
+            DatabaseError::from(ConnectError::Failed(mysql_async::Error::Server(mysql_async::ServerError {
+                code,
+                message: "Access denied for user 'root'@'localhost'".to_string(),
+                state: "28000".to_string(),
+            })))
+        };
+
+        assert_eq!(refused(1045).code, ErrorCode::AuthFailed);
+        assert_eq!(refused(1698).code, ErrorCode::AuthFailed);
+        assert_eq!(refused(1040).code, ErrorCode::ConnectFailed);
     }
 
     #[test]

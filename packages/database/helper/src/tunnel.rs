@@ -21,6 +21,7 @@ use crate::tools;
 const EXIT_GRACE: Duration = Duration::from_secs(2);
 const STDERR_LIMIT: u64 = 16 * 1024;
 const COPY_BUFFER: usize = 16 * 1024;
+const ACCEPT_PAUSE: Duration = Duration::from_millis(250);
 
 /// A program with its arguments, as started for every connection through a listener.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -84,6 +85,8 @@ pub fn docker_inspect_arguments(tunnel: &DockerTunnel) -> Vec<String> {
     arguments
 }
 
+/// Either side that hangs up has to end the other `cat` too, or a connection the server closed would look open. The extra
+/// pipe on 4 closes with the `cat` that reads from the server, which is what stops the one that writes to it.
 pub fn docker_exec_command(tunnel: &DockerTunnel, port: u16) -> CommandSpec {
     let mut arguments = docker::context_arguments(tunnel.context.as_deref());
 
@@ -93,7 +96,10 @@ pub fn docker_exec_command(tunnel: &DockerTunnel, port: u16) -> CommandSpec {
         tunnel.container.clone(),
         "bash".to_string(),
         "-c".to_string(),
-        format!("exec 3<>/dev/tcp/127.0.0.1/{port}; cat <&3 & cat >&3; kill $! 2>/dev/null"),
+        format!(
+            "exec 3<>/dev/tcp/127.0.0.1/{port} || exit; cat <&0 >&3 & up=$!; \
+             cat <&3 4> >(cat; kill $up 2>/dev/null) & wait $up 2>/dev/null; kill $! 2>/dev/null"
+        ),
     ]);
 
     CommandSpec { program: "docker", arguments }
@@ -240,10 +246,10 @@ async fn serve(listener: TcpListener, spec: CommandSpec, failures: Arc<Failures>
                 Ok((socket, _)) => {
                     connections.spawn(carry(socket, spec.clone(), failures.clone()));
                 }
+                // Too many open files, for one, passes again. Returning would end the connections that still work.
                 Err(e) => {
-                    eprintln!("adecore-database: the tunnel stopped accepting connections: {e}");
-
-                    return;
+                    eprintln!("adecore-database: the tunnel could not accept a connection: {e}");
+                    tokio::time::sleep(ACCEPT_PAUSE).await;
                 }
             },
             Some(_) = connections.join_next(), if !connections.is_empty() => {}
@@ -445,9 +451,73 @@ mod tests {
                 "shop_db_1",
                 "bash",
                 "-c",
-                "exec 3<>/dev/tcp/127.0.0.1/3306; cat <&3 & cat >&3; kill $! 2>/dev/null"
+                "exec 3<>/dev/tcp/127.0.0.1/3306 || exit; cat <&0 >&3 & up=$!; \
+                 cat <&3 4> >(cat; kill $up 2>/dev/null) & wait $up 2>/dev/null; kill $! 2>/dev/null"
             ]
         );
+    }
+
+    /// Starts the script `docker exec` runs in the container, connected to a server that has sent its greeting.
+    #[cfg(unix)]
+    async fn relay() -> (tokio::process::Child, ChildStdout, TcpStream) {
+        let tunnel = DockerTunnel {
+            container: "db".to_string(),
+            port: None,
+            context: None,
+        };
+
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let spec = docker_exec_command(&tunnel, listener.local_addr().unwrap().port());
+
+        let mut child = tokio::process::Command::new("bash")
+            .args(["-c", spec.arguments.last().unwrap()])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+
+        let (mut server, _) = listener.accept().await.unwrap();
+        let mut stdout = child.stdout.take().unwrap();
+        let mut greeting = [0; 5];
+        server.write_all(b"hello").await.unwrap();
+        stdout.read_exact(&mut greeting).await.unwrap();
+
+        assert_eq!(&greeting, b"hello");
+
+        (child, stdout, server)
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn docker_exec_ends_when_the_server_hangs_up() {
+        let (mut child, mut stdout, server) = relay().await;
+        drop(server);
+        let mut rest = Vec::new();
+
+        tokio::time::timeout(EXIT_GRACE, stdout.read_to_end(&mut rest))
+            .await
+            .expect("the output closes")
+            .unwrap();
+
+        tokio::time::timeout(EXIT_GRACE, child.wait()).await.expect("bash ends").unwrap();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn docker_exec_passes_the_last_bytes_on_when_the_client_hangs_up() {
+        let (mut child, _stdout, mut server) = relay().await;
+        let mut stdin = child.stdin.take().unwrap();
+        stdin.write_all(b"quit").await.unwrap();
+        drop(stdin);
+        let mut received = Vec::new();
+
+        tokio::time::timeout(EXIT_GRACE, server.read_to_end(&mut received))
+            .await
+            .expect("the connection to the server closes")
+            .unwrap();
+
+        assert_eq!(received, b"quit");
     }
 
     #[test]

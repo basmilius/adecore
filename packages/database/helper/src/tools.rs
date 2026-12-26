@@ -46,7 +46,7 @@ pub fn search_directories(path: Option<&OsStr>) -> Vec<PathBuf> {
 pub fn find_in(name: &str, path: Option<&OsStr>) -> Option<PathBuf> {
     search_directories(path)
         .into_iter()
-        .map(|directory| directory.join(name))
+        .map(|directory| directory.join(format!("{name}{}", env::consts::EXE_SUFFIX)))
         .find(|candidate| is_executable(candidate))
 }
 
@@ -72,12 +72,15 @@ pub fn command(name: &str) -> Option<tokio::process::Command> {
 mod tests {
     use super::*;
 
-    #[cfg(unix)]
     fn make_executable(path: &Path) {
-        use std::os::unix::fs::PermissionsExt;
-
         std::fs::write(path, "#!/bin/sh\n").unwrap();
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
     }
 
     #[test]
@@ -103,16 +106,16 @@ mod tests {
         assert_eq!(search_directories(None).len(), FALLBACK_DIRECTORIES.len());
     }
 
-    #[cfg(unix)]
     #[test]
     fn finds_an_executable_in_the_path_first() {
         let first = tempfile::tempdir().unwrap();
         let second = tempfile::tempdir().unwrap();
-        make_executable(&first.path().join("adecore-tool"));
-        make_executable(&second.path().join("adecore-tool"));
+        let file_name = if cfg!(windows) { "adecore-tool.exe" } else { "adecore-tool" };
+        make_executable(&first.path().join(file_name));
+        make_executable(&second.path().join(file_name));
         let path = env::join_paths([first.path(), second.path()]).unwrap();
 
-        assert_eq!(find_in("adecore-tool", Some(&path)), Some(first.path().join("adecore-tool")));
+        assert_eq!(find_in("adecore-tool", Some(&path)), Some(first.path().join(file_name)));
         assert_eq!(find_in("adecore-no-such-tool", Some(&path)), None);
     }
 

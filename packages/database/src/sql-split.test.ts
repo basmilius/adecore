@@ -47,6 +47,13 @@ describe('splitStatements', () => {
         expect(sqlite('SELECT 1; /* trailing */ -- more')).toEqual(['SELECT 1']);
     });
 
+    test('keeps a statement that is only a comment the MySQL server runs', () => {
+        const sql = "/*!40014 SET FOREIGN_KEY_CHECKS=0 */; DROP TABLE parent; /*M!100100 SET @a = 'b;c'; */;";
+
+        expect(mysql(sql)).toEqual(['/*!40014 SET FOREIGN_KEY_CHECKS=0 */', 'DROP TABLE parent', "/*M!100100 SET @a = 'b;c'; */"]);
+        expect(sqlite(sql)).toEqual(['DROP TABLE parent']);
+    });
+
     test('a hash only comments in MySQL', () => {
         expect(sqlite('SELECT 1 # a;b\n; SELECT 2')).toEqual(['SELECT 1 # a', 'b', 'SELECT 2']);
     });

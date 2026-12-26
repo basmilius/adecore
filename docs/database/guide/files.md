@@ -96,10 +96,10 @@ The helper streams rows, so a table larger than memory still exports, with every
 
 | Format | What it writes                                                                                                                                                                    |
 | ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `csv`  | RFC 4180, with CRLF line ends and a header unless `header` is `false`. A field with a comma, a quote or a line break is quoted. NULL and an empty string are both an empty field. |
+| `csv`  | RFC 4180, with CRLF line ends and a header unless `header` is `false`. A field with a comma, a quote or a line break is quoted. NULL and an empty string are both an empty field, written as `""` when it is the whole row. |
 | `tsv`  | Tab separated. A tab, a line feed, a carriage return and a backslash become `\t`, `\n`, `\r` and `\\`, and NULL is `\N`.                                                          |
-| `json` | An array of objects. An integer beyond 2^53 and every decimal, date and time is a string, and binary is a lowercase hex string.                                                   |
-| `sql`  | One `INSERT` per row, into `tableName` (the source table, or `result` for a query). Binary is `X'..'` on SQLite and `0x..` on MySQL.                                              |
+| `json` | An array of objects. An integer beyond 2^53 and every decimal, date and time is a string, and binary is a lowercase hex string. A repeated column name gets a number, as in `id` and `id_2`. |
+| `sql`  | One `INSERT` per row, into `tableName` (the source table, or `result` for a query). Binary is `X'..'` on SQLite and `0x..` on MySQL. Generated columns of a table are left out. |
 
 ## Importing
 
