@@ -10,6 +10,8 @@ body:
         - Ruimte
         - AfterMotion
         - Command Center
+        - Zegel
+        - Observatory
         - Other
     validations:
       required: true

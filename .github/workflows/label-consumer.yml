@@ -26,6 +26,8 @@ jobs:
               Ruimte) gh issue edit "$NUMBER" --add-label Ruimte ;;
               AfterMotion) gh issue edit "$NUMBER" --add-label AfterMotion ;;
               "Command Center") gh issue edit "$NUMBER" --add-label "Command Center" ;;
+              Zegel) gh issue edit "$NUMBER" --add-label Zegel ;;
+              Observatory) gh issue edit "$NUMBER" --add-label Observatory ;;
               *) echo "No consumer label for '$consumer'." ;;
           esac
           package=$(printf '%s\n' "$BODY" | awk '/^### Which package\?/ { found = 1; next } found && NF { print; exit }')
