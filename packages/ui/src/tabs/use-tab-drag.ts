@@ -1,4 +1,4 @@
-import { useRef, useState, type PointerEvent, type RefObject } from 'react';
+import { useLayoutEffect, useRef, useState, type PointerEvent, type RefObject } from 'react';
 import { pastDragThreshold } from '../pointer-press.ts';
 
 /* How far above or below the strip a dragged tab goes before it tears off. */
@@ -11,6 +11,7 @@ const INSERTION_INSET_PX = 2;
 /* A pressed tab: still a click, moving along the strip, out of the strip, or moving the window itself. */
 interface Press {
     key: string;
+    element: HTMLElement;
     pointerId: number;
     /* Where in the window the press began, which is where the pointer holds a window the tab goes into. */
     grab: { x: number; y: number };
@@ -107,6 +108,20 @@ export function useTabDrag(options: TabDragOptions): TabDrag {
     const strip = useRef<HTMLDivElement>(null);
     const follows = options.onTearOut !== undefined;
 
+    const letGo = (): void => {
+        press.current = null;
+        setInsertion(null);
+    };
+
+    // A tab that is removed while held hears neither its release nor its lost capture. Out of the strip the window hears the release.
+    useLayoutEffect(() => {
+        const held = press.current;
+
+        if (held !== null && (held.mode === 'press' || held.mode === 'reorder') && !held.element.isConnected) {
+            letGo();
+        }
+    });
+
     /*
      * Out of the strip the tab's element may go with it, so the release is heard on the window itself,
      * which keeps the pointer for as long as it is down.
@@ -138,7 +153,14 @@ export function useTabDrag(options: TabDragOptions): TabDrag {
 
         // Held, the pointer keeps reporting to this tab outside the window too, which is where a tab tears off.
         event.currentTarget.setPointerCapture(event.pointerId);
-        press.current = { key, pointerId: event.pointerId, grab: { x: event.clientX, y: event.clientY }, mode: 'press', landing: null };
+        press.current = {
+            key,
+            element: event.currentTarget,
+            pointerId: event.pointerId,
+            grab: { x: event.clientX, y: event.clientY },
+            mode: 'press',
+            landing: null
+        };
     };
 
     const onPointerMove = (event: PointerEvent<HTMLElement>): void => {
@@ -206,8 +228,7 @@ export function useTabDrag(options: TabDragOptions): TabDrag {
             return;
         }
 
-        press.current = null;
-        setInsertion(null);
+        letGo();
 
         if (held.mode !== 'reorder' || canceled) {
             return;
@@ -235,7 +256,7 @@ export function useTabDrag(options: TabDragOptions): TabDrag {
         try {
             event.currentTarget.setPointerCapture(event.pointerId);
         } catch {
-            press.current = null;
+            letGo();
         }
     };
 

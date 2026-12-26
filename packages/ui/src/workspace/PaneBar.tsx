@@ -32,15 +32,15 @@ function countControls(element: HTMLElement): number {
  * Whether what a pane with tabs brings fits beside its tabs. Counted again whenever it changes, as when
  * the tab in front portals other controls in, wherever it stands at the time.
  */
-function useBesideTabs(part: RefObject<HTMLElement | null>, enabled: boolean): boolean {
+function useBesideTabs(part: RefObject<HTMLElement | null>, enabled: boolean, container: HTMLElement | null, hasMenu: boolean): boolean {
     const [beside, setBeside] = useState(true);
-    const counted = useRef(beside);
+    const counted = useRef<HTMLElement | null>(null);
 
     useLayoutEffect(() => {
         const element = part.current;
-        const moved = counted.current !== beside;
+        const moved = counted.current !== null && counted.current !== element;
 
-        counted.current = beside;
+        counted.current = element;
 
         if (!enabled || element === null || typeof MutationObserver === 'undefined') {
             return;
@@ -59,7 +59,7 @@ function useBesideTabs(part: RefObject<HTMLElement | null>, enabled: boolean): b
 
         return () => observer.disconnect();
         // Again on every move: the part is a new element in its new place.
-    }, [part, enabled, beside]);
+    }, [part, enabled, beside, container, hasMenu]);
 
     return beside;
 }
@@ -69,7 +69,13 @@ function useBesideTabs(part: RefObject<HTMLElement | null>, enabled: boolean): b
  * the actions still do not fit. The width where that happened is remembered, since a folded bar fits by
  * definition and can no longer tell by overflowing when there is room again.
  */
-function useFolded(bar: RefObject<HTMLElement | null>, actions: RefObject<HTMLElement | null>, enabled: boolean): boolean {
+function useFolded(
+    bar: RefObject<HTMLElement | null>,
+    actions: RefObject<HTMLElement | null>,
+    enabled: boolean,
+    container: HTMLElement | null,
+    hasMenu: boolean
+): boolean {
     const [foldedAt, setFoldedAt] = useState<number | null>(null);
 
     useEffect(() => {
@@ -103,8 +109,8 @@ function useFolded(bar: RefObject<HTMLElement | null>, actions: RefObject<HTMLEl
         measure();
 
         return () => observer.disconnect();
-        // Again on every fold: the actions are a new element each time they come back.
-    }, [bar, actions, enabled, foldedAt]);
+        // Again on every fold and every move: the actions are a new element each time they come back, and the bar one in each place.
+    }, [bar, actions, enabled, foldedAt, container, hasMenu]);
 
     // A pane that brings no actions has nothing to fold, whatever the bar measured before it changed.
     return enabled && foldedAt !== null;
@@ -195,11 +201,17 @@ export function PaneBar({
     const partRef = useRef<HTMLSpanElement>(null);
     const hasActions = hasNode(actions);
     const hasPart = hasActions || hasNode(accessory) || hasNode(trailing);
-    const beside = useBesideTabs(partRef, tabs && hasPart);
+    const hasMenu = menu !== undefined;
+    const beside = useBesideTabs(partRef, tabs && hasPart, container, hasMenu);
     // Beside the tabs nothing folds: what does not fit there has a bar of its own.
-    const folded = useFolded(tabs ? actionsBar : bar, actionsRef, hasActions && !(tabs && beside));
+    const folded = useFolded(tabs ? actionsBar : bar, actionsRef, hasActions && !(tabs && beside), container, hasMenu);
     const inContainer = container !== null;
     const draggable = onDragStart !== undefined;
+
+    // An unfolded bar takes the popover away without closing it, and the next fold would open it again.
+    if (!folded && menuOpen) {
+        setMenuOpen(false);
+    }
 
     const actionsPart = hasActions && (
         <>

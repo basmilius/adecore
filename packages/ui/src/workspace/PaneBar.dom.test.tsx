@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import i18next from 'i18next';
 import { act, useLayoutEffect, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
@@ -129,5 +129,153 @@ describe('PaneBar with tabs', () => {
 
         expect(body.querySelector('[data-pane-actions]')).toBeNull();
         expect(body.querySelector('[data-pane-bar]')!.textContent).toContain('Action 1');
+    });
+});
+
+describe('PaneBar that folds', () => {
+    const ACTIONS_WIDTH = 300;
+    const original = globalThis.ResizeObserver;
+    const names = ['clientWidth', 'scrollWidth'] as const;
+    let observers: Map<ResizeObserver, { observed: Set<Element>; report: () => void }>;
+    let descriptors: Partial<Record<(typeof names)[number], PropertyDescriptor>>;
+    let width: number;
+
+    beforeEach(() => {
+        observers = new Map();
+        width = 600;
+        descriptors = Object.fromEntries(names.map((name) => [name, Object.getOwnPropertyDescriptor(HTMLElement.prototype, name)]));
+
+        Object.defineProperties(HTMLElement.prototype, {
+            clientWidth: { configurable: true, get: () => width },
+            scrollWidth: { configurable: true, get: () => Math.max(width, ACTIONS_WIDTH) }
+        });
+
+        globalThis.ResizeObserver = class implements ResizeObserver {
+            constructor(callback: ResizeObserverCallback) {
+                observers.set(this, { observed: new Set(), report: () => callback([], this) });
+            }
+
+            observe(element: Element): void {
+                observers.get(this)!.observed.add(element);
+            }
+
+            unobserve(element: Element): void {
+                observers.get(this)!.observed.delete(element);
+            }
+
+            disconnect(): void {
+                observers.delete(this);
+            }
+        };
+    });
+
+    afterEach(() => {
+        globalThis.ResizeObserver = original;
+
+        for (const name of names) {
+            const descriptor = descriptors[name];
+
+            if (descriptor) {
+                Object.defineProperty(HTMLElement.prototype, name, descriptor);
+            } else {
+                Reflect.deleteProperty(HTMLElement.prototype, name);
+            }
+        }
+    });
+
+    /* As in a browser, only an element in the page reports its size. */
+    const resize = async (next: number): Promise<void> => {
+        width = next;
+
+        await act(async () => {
+            for (const { observed, report } of [...observers.values()]) {
+                if ([...observed].some((element) => element.isConnected && element.hasAttribute('data-pane-bar'))) {
+                    report();
+                }
+            }
+        });
+    };
+
+    const show = async (bar: ReactNode): Promise<void> => {
+        if (root === null) {
+            const host = document.createElement('div');
+
+            document.body.append(host);
+            root = createRoot(host);
+        }
+
+        await act(async () => {
+            root!.render(<UIProvider i18n={i18n}>{bar}</UIProvider>);
+        });
+    };
+
+    const more = (): HTMLElement | null => document.querySelector('[aria-label="More"]');
+
+    const bar = (props: { container?: HTMLElement; menu?: ReactNode } = {}): ReactNode => (
+        <PaneBar title="Page" actions={<button type="button">Reload</button>} moreActionsLabel="More" {...props} />
+    );
+
+    test('keeps folding after it moves into a container and back', async () => {
+        const container = document.createElement('div');
+
+        document.body.append(container);
+        await show(bar());
+
+        await show(bar({ container }));
+        await resize(200);
+        expect(more()).not.toBeNull();
+
+        await show(bar());
+        await resize(600);
+        expect(more()).toBeNull();
+    });
+
+    test('keeps folding once it gets a context menu', async () => {
+        await show(bar());
+        await show(bar({ menu: 'Items' }));
+        await resize(200);
+        expect(more()).not.toBeNull();
+    });
+
+    test('folds again with its popover closed', async () => {
+        await show(bar());
+        await resize(200);
+        await act(async () => more()!.click());
+        expect(more()!.getAttribute('aria-expanded')).toBe('true');
+
+        await resize(600);
+        await resize(200);
+        expect(more()!.getAttribute('aria-expanded')).toBe('false');
+    });
+});
+
+describe('PaneBar with tabs in a container', () => {
+    test('counts the controls that arrive after it moved', async () => {
+        const container = document.createElement('div');
+        const host = document.createElement('div');
+        const slot = document.createElement('div');
+
+        document.body.append(container, host);
+        root = createRoot(host);
+
+        const show = async (target: HTMLElement | null): Promise<void> => {
+            await act(async () => {
+                root!.render(
+                    <UIProvider i18n={i18n}>
+                        <PaneBar title="Tabs" tabs actions={<div ref={(element) => void element?.append(slot)} />} container={target} />
+                    </UIProvider>
+                );
+            });
+        };
+
+        await show(null);
+        await show(container);
+
+        await act(async () => {
+            slot.append(...Array.from({ length: 4 }, () => document.createElement('button')));
+            await Promise.resolve();
+        });
+
+        expect(document.querySelector('[data-pane-actions]')).not.toBeNull();
     });
 });

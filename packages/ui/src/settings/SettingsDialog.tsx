@@ -191,6 +191,11 @@ function SearchField({ search, query, onQuery, onPick }: SearchFieldProps) {
                 autoComplete="off"
                 onChange={(event) => onQuery(event.target.value)}
                 onKeyDown={(event) => {
+                    // Enter and Escape belong to the input method while it composes.
+                    if (event.nativeEvent.isComposing) {
+                        return;
+                    }
+
                     // Escape clears the search first; the dialog only closes on an empty field.
                     if (event.key === 'Escape' && query) {
                         event.stopPropagation();

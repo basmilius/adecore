@@ -5,7 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { ContextMenu } from '../index.ts';
 import { UIProvider } from '../UIProvider.tsx';
 import type { WorkspaceLayout } from './context.ts';
-import { createSplitLayout, updateSplitLayout, type SplitBranch, type SplitCommand, type SplitLayout } from './model.ts';
+import { createSplitLayout, splitPanes, updateSplitLayout, type SplitBranch, type SplitCommand, type SplitLayout } from './model.ts';
 import { SplitView } from './SplitView.tsx';
 import { DocumentTab, TabStrip } from './TabStrip.tsx';
 import { Workspace } from './Workspace.tsx';
@@ -60,6 +60,14 @@ function Harness({ onClose, initial, minimumSize }: { onClose?(id: string): void
             />
         </Workspace>
     );
+}
+
+function dragEvent(type: string, x: number, y: number): Event {
+    const event = new Event(type, { bubbles: true, cancelable: true });
+    const transfer = { setData: () => {}, effectAllowed: 'all', dropEffect: 'none', types: [] };
+    Object.defineProperties(event, { clientX: { value: x }, clientY: { value: y }, dataTransfer: { value: transfer } });
+
+    return event;
 }
 
 describe('workspace interaction', () => {
@@ -268,14 +276,6 @@ describe('workspace interaction', () => {
     test('renders once for a drop zone however often the pointer moves inside it', async () => {
         await mount(<Harness />);
 
-        const dragEvent = (type: string, x: number, y: number): Event => {
-            const event = new Event(type, { bubbles: true, cancelable: true });
-            const transfer = { setData: () => {}, effectAllowed: 'all', dropEffect: 'none', types: [] };
-            Object.defineProperties(event, { clientX: { value: x }, clientY: { value: y }, dataTransfer: { value: transfer } });
-
-            return event;
-        };
-
         const view = container.querySelector<HTMLElement>('.ade-split-view')!;
         await change(() => container.querySelector('[data-document-tab="a"] [role="tab"]')!.dispatchEvent(dragEvent('dragstart', 20, 10)));
         await change(() => view.dispatchEvent(dragEvent('dragover', 780, 200)));
@@ -357,6 +357,46 @@ describe('workspace interaction', () => {
         expect(current.root).toMatchObject({ views: ['b'], active: 'b' });
         expect(document.activeElement?.getAttribute('role')).toBe('tab');
         expect(document.activeElement?.textContent).toBe('b');
+    });
+
+    test('leaves the focus where it is when a tab whose close was refused is removed later', async () => {
+        const strip = (ids: string[]): ReactNode => (
+            <>
+                <TabStrip items={ids.map((id) => ({ id, label: id }))} value="a" onValueChange={() => {}} onClose={() => {}} />
+                <input aria-label="elsewhere" />
+            </>
+        );
+
+        await mount(strip(['a', 'b']));
+        const second = container.querySelectorAll<HTMLButtonElement>('[role="tab"]')[1]!;
+        await change(() => second.focus());
+        await change(() => second.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true })));
+
+        const input = container.querySelector('input')!;
+        await change(() => input.focus());
+        await mount(strip(['a']));
+
+        expect(document.activeElement).toBe(input);
+    });
+
+    test('takes the focus back from the dialog that confirmed a close', async () => {
+        const strip = (ids: string[]): ReactNode => (
+            <>
+                <TabStrip items={ids.map((id) => ({ id, label: id }))} value="a" onValueChange={() => {}} onClose={() => {}} />
+                <div role="dialog">
+                    <button type="button">Close it</button>
+                </div>
+            </>
+        );
+
+        await mount(strip(['a', 'b']));
+        const second = container.querySelectorAll<HTMLButtonElement>('[role="tab"]')[1]!;
+        await change(() => second.focus());
+        await change(() => second.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true })));
+        await change(() => container.querySelector<HTMLElement>('[role="dialog"] button')!.focus());
+        await mount(strip(['a']));
+
+        expect(document.activeElement?.getAttribute('role')).toBe('tab');
     });
 
     test('standalone tabs navigate with the keyboard and expose their panels', async () => {
@@ -467,6 +507,57 @@ describe('workspace interaction', () => {
         await change(() => press('b', { button: 0, shiftKey: true }));
         await change(() => press('b', { button: 1 }));
         expect(closed).toEqual(['b', 'b']);
+    });
+
+    test('splits a layout that already holds the ids of an earlier drop', async () => {
+        await mount(<Harness initial={createSplitLayout(['a', 'b', 'c'])} />);
+        const prefix = container.querySelector('[role="tab"]')!.id.replace(/-tab-a$/, '');
+
+        await change(() =>
+            command({
+                type: 'move',
+                sourceId: 'main',
+                viewId: 'c',
+                targetId: 'main',
+                side: 'right',
+                newPaneId: `${prefix}-pane-0`,
+                splitId: `${prefix}-split-0`
+            })
+        );
+
+        const view = container.querySelector<HTMLElement>('.ade-split-view')!;
+        await change(() => container.querySelector('[data-document-tab="a"] [role="tab"]')!.dispatchEvent(dragEvent('dragstart', 20, 10)));
+        await change(() => view.dispatchEvent(dragEvent('dragover', 200, 390)));
+        expect(view.querySelector('.ade-drop-preview')).not.toBeNull();
+        await change(() => view.dispatchEvent(dragEvent('drop', 200, 390)));
+
+        expect(splitPanes(current.root).map((pane) => pane.views)).toEqual([['b'], ['a'], ['c']]);
+    });
+
+    test('Alt + arrow moves the focus along to a pane without tabs', async () => {
+        const initial: SplitLayout = {
+            root: {
+                type: 'split',
+                id: 'row',
+                axis: 'horizontal',
+                sizes: [0.5, 0.5],
+                children: [
+                    { type: 'pane', id: 'first', views: ['a', 'b'], active: 'a' },
+                    { type: 'pane', id: 'second', views: [], active: null }
+                ]
+            },
+            focused: 'first',
+            maximized: null
+        };
+
+        await mount(<Harness initial={initial} />);
+        const tab = container.querySelector<HTMLElement>('[role="tab"]')!;
+        await change(() => tab.focus());
+        await change(() => tab.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', altKey: true, bubbles: true, cancelable: true })));
+
+        expect(current.focused).toBe('second');
+        expect(splitPanes(current.root)[0]!.active).toBe('a');
+        expect(document.activeElement).toBe(container.querySelector('[data-split-pane="second"]'));
     });
 
     test("does not consume an editor's Alt + arrow keys", async () => {

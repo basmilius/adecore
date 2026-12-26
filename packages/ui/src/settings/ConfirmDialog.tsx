@@ -1,4 +1,4 @@
-import type { Ref } from 'react';
+import { useEffect, useRef, type Ref } from 'react';
 import { PromptDialog } from '../PromptDialog.tsx';
 
 export interface ConfirmDialogProps {
@@ -18,6 +18,15 @@ export interface ConfirmDialogProps {
 
 /* One destructive step, asked before it happens, over whichever dialog it was opened from. */
 export function ConfirmDialog({ open, onOpenChange, title, description, confirmLabel, onConfirm, className, ref }: ConfirmDialogProps) {
+    // Counts the questions, so a step that outlives its own does not close the next one.
+    const asked = useRef(0);
+
+    useEffect(() => {
+        if (open) {
+            asked.current += 1;
+        }
+    }, [open]);
+
     return (
         <PromptDialog
             ref={ref}
@@ -29,8 +38,13 @@ export function ConfirmDialog({ open, onOpenChange, title, description, confirmL
             description={description}
             confirmLabel={confirmLabel}
             onConfirm={async () => {
+                const question = asked.current;
+
                 await onConfirm();
-                onOpenChange(false);
+
+                if (asked.current === question) {
+                    onOpenChange(false);
+                }
             }}
             onOpenChange={onOpenChange}
         />
