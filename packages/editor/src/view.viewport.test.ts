@@ -203,7 +203,7 @@ describe('the scroll width', () => {
 
     test('counts an inlay for what it draws', () => {
         const { host, view } = mount(widest);
-        view.setInlays([{ id: 'hint', at: 200, text: ': void' }]);
+        view.setInlays('test', [{ id: 'hint', at: 200, text: ': void' }]);
         const geometry = view.layout.geometry(view.layout.rows[0] as never);
         expect(geometry.inlays[0]!.width).toBeGreaterThan(0);
         expect(contentWidth(host)).toBe(geometry.width + ROOM);

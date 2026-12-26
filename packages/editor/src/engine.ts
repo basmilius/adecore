@@ -103,8 +103,6 @@ class SmartEditor implements Editor {
     private lensRevisions = new Map<string, { signature: string; revision: number }>();
     private tokenizerRequest = 0;
     private settingText = false;
-    /* The hints of each owner, in the order the owners first set theirs. */
-    private readonly inlayOwners = new Map<string, readonly EditorInlayHint[]>();
     private disposed = false;
 
     private readonly engine: SmartEditorEngineOptions;
@@ -453,14 +451,12 @@ class SmartEditor implements Editor {
     }
 
     setInlayHints(hints: readonly EditorInlayHint[], owner: string = DEFAULT_WIDGET_OWNER): void {
-        if (hints.length === 0) {
-            this.inlayOwners.delete(owner);
-        } else {
-            this.inlayOwners.set(owner, hints);
-        }
+        const prefix = owner === DEFAULT_WIDGET_OWNER ? '' : `${owner}:`;
+
         this.view.setInlays(
-            [...this.inlayOwners.values()].flat().map((hint, index) => ({
-                id: hint.id ?? `hint-${index}`,
+            owner,
+            hints.map((hint, index) => ({
+                id: hint.id ?? `${prefix}hint-${index}`,
                 at: this.offsetAt(hint.position),
                 text: hint.label,
                 ...(hint.parts === undefined ? {} : { parts: hint.parts }),

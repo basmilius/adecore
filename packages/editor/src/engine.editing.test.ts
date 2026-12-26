@@ -371,6 +371,26 @@ describe('Extend Selection through the ranges of a language server', () => {
         expect(editor.getSelection()).toEqual(range(0, 0, 0, 7));
     });
 
+    test('asks a provider again after it threw before it returned a promise', async () => {
+        const { editor, press: key } = setup({ text: 'one two', language: 'typescript' });
+        let asked = 0;
+
+        editor.setSelectionRanges(() => {
+            asked++;
+
+            throw new Error('Not ready');
+        });
+
+        editor.setCaret({ line: 0, character: 5 });
+        key('w', { ctrlKey: true });
+        await flush();
+        expect(editor.getSelection()).toEqual(range(0, 4, 0, 7));
+        key('w', { ctrlKey: true });
+        await flush();
+        expect(asked).toBe(2);
+        expect(editor.getSelection()).toEqual(range(0, 0, 0, 7));
+    });
+
     test('leaves a selection alone when the text changed while the server answered', async () => {
         const { editor, press: key, type } = setup({ text: 'one two', language: 'typescript' });
 

@@ -241,6 +241,27 @@ test('timeout does not retry on edits; an explicit step retries', async () => {
     host.find.dispose();
 });
 
+test('timeout in a selection does not retry when an edit moves the selection', async () => {
+    const host = setup();
+    host.model.setSelections([{ anchor: 5, head: 9 }]);
+    host.find.set({ ...query, inSelection: true });
+    host.fire(0);
+    await flush();
+    host.searches[0]!.result.reject(new EditorSearchError('timeout', 'deadline'));
+    await flush();
+
+    for (let index = 0; index < 2; index++) {
+        host.model.applyEdits([{ from: 0, to: 0, text: 'x' }]);
+        host.find.mapBounds([{ from: 0, to: 0, insertedLength: 1 }]);
+        host.find.refresh();
+    }
+
+    expect(host.find.scope).toEqual({ from: 7, to: 11 });
+    expect(host.find.state).toEqual({ count: 0, current: null, failed: 'timeout' });
+    expect(host.timers.filter((timer) => !timer.canceled)).toHaveLength(0);
+    host.find.dispose();
+});
+
 test('large documents require an explicit step, while medium documents debounce', async () => {
     const medium = setup('a'.repeat(1_000_001));
     medium.find.set(query);
@@ -628,6 +649,58 @@ describe('a step past the marks of a limited search', () => {
         host.seeks[0]!.result.reject(new EditorSearchError('timeout', 'late'));
         await flush();
         expect(host.find.state.failed).toBeUndefined();
+        host.find.dispose();
+    });
+});
+
+describe('a step that waits for a seek of a literal find', () => {
+    /* More matches than the find marks, with the first current and a step up from it that seeks, and another waiting on it. */
+    async function waiting() {
+        const host = setup('a'.repeat(10_010));
+        const seeks: ReturnType<typeof deferred<{ from: number; to: number } | null>>[] = [];
+
+        host.client.next = () => {
+            const result = deferred<{ from: number; to: number } | null>();
+            seeks.push(result);
+
+            return result.promise;
+        };
+
+        host.find.set({ ...query, text: 'a', regex: false });
+        host.find.step(-1);
+        host.find.step(-1);
+        await flush();
+        expect(seeks).toHaveLength(1);
+
+        return { ...host, seeks };
+    }
+
+    test('is dropped when the seek fails', async () => {
+        const host = await waiting();
+        host.seeks[0]!.reject(new EditorSearchError('timeout', 'late'));
+        await flush();
+        expect(host.find.state.failed).toBe('timeout');
+        host.find.step(-1);
+        await flush();
+        host.seeks[1]!.resolve({ from: 10_009, to: 10_010 });
+        await flush();
+        expect(host.seeks).toHaveLength(2);
+        expect(host.find.currentMark).toMatchObject({ from: 10_009, to: 10_010 });
+        host.find.dispose();
+    });
+
+    test('is dropped when an edit makes the seek stale', async () => {
+        const host = await waiting();
+        host.model.applyEdits([{ from: 10_010, to: 10_010, text: 'a' }]);
+        host.find.refresh();
+        host.seeks[0]!.reject(new EditorSearchError('superseded', 'stale'));
+        await flush();
+        host.find.step(-1);
+        await flush();
+        host.seeks[1]!.resolve({ from: 10_010, to: 10_011 });
+        await flush();
+        expect(host.seeks).toHaveLength(2);
+        expect(host.find.currentMark).toMatchObject({ from: 10_010, to: 10_011 });
         host.find.dispose();
     });
 });

@@ -21,7 +21,8 @@ export function shikiDocumentHighlighter(
 
         const value = loaded.codeToHtml(code, {
             lang: grammar,
-            theme,
+            // Shiki caches the active theme by argument identity, even after a same-name replacement.
+            theme: loaded.getTheme(theme),
             grammarState: state,
             transformers: [
                 ...transformers,
@@ -50,9 +51,9 @@ export function shikiDocumentTokens(
         language,
         theme,
         (loaded, code, grammar, theme, state) => {
-            // Shiki 4.4 caches the active theme by argument identity, even after a same-name replacement.
             const value = loaded.codeToTokensBase(code, {
                 lang: grammar,
+                // By registration and not by name, as in `shikiDocumentHighlighter`.
                 theme: loaded.getTheme(theme),
                 grammarState: state,
                 tokenizeMaxLineLength: options.tokenizeMaxLineLength,

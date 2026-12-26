@@ -136,7 +136,13 @@ export class NativeInput {
             return;
         }
 
-        if (this.model.getSelections().length > 1) {
+        const selection = this.model.getPrimary();
+
+        // The platform only edits what the textarea holds of a selection.
+        const clipped =
+            Math.min(selection.anchor, selection.head) < context.from || Math.max(selection.anchor, selection.head) > context.from + context.source.length;
+
+        if (clipped || this.model.getSelectionCount() > 1) {
             this.host.replace(this.replacedText(context));
 
             return;

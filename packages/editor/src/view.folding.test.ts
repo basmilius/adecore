@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { mountEditor } from './testing.ts';
 import { mount, rendered } from './view.fixture.test.ts';
 import { EditorView } from './view.ts';
 
@@ -51,6 +52,27 @@ describe('folding', () => {
         const { view } = mount(text);
         view.refreshFolds();
         expect(view.toggleFold(4)).toBe(false);
+    });
+
+    test('stays closed when the caret goes left onto its first line, and lands where that line stops', () => {
+        const source = 'function a() { // note\n    one();\n}\nconst b = 1;';
+        const { editor, press } = mountEditor({ text: source });
+        editor.setFolds({ collapsed: [{ startLine: 0, endLine: 2 }], custom: [] });
+        editor.setCaret({ line: 3, character: 0 });
+        press('ArrowLeft');
+        expect(editor.getCaret()).toEqual({ line: 0, character: 14 });
+        expect(editor.getFolds().collapsed).toEqual([{ startLine: 0, endLine: 2 }]);
+        editor.dispose();
+    });
+
+    test('collapses the range around each caret, and around two carets in one range only that range', () => {
+        const block = (name: string): string => `function ${name}() {\n    if (x) {\n        one();\n        two();\n    }\n}\n`;
+        const { model, view } = mount(block('a') + block('b'));
+        view.refreshFolds();
+        const at = (line: number): { anchor: number; head: number } => ({ anchor: model.getLine(line).start, head: model.getLine(line).start });
+        model.setSelections([at(2), at(3), at(8)]);
+        view.collapseRegion();
+        expect(view.getFolds().collapsed.map((fold) => fold.startLine)).toEqual([1, 7]);
     });
 
     test('moves a caret out of the lines it hides', () => {

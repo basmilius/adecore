@@ -79,7 +79,7 @@ describe('rendering', () => {
 describe('inlays and ghost text', () => {
     test('shows a control in an inlay or a suggestion as a bracketed label', () => {
         const { host, view } = mount('foo(bar)');
-        view.setInlays([{ id: 'hint', at: 4, text: 'a‮b' }]);
+        view.setInlays('test', [{ id: 'hint', at: 4, text: 'a‮b' }]);
         expect(host.querySelector('.se-inlay')!.textContent).toBe('a[RLO]b');
         expect(RAW.test(host.textContent!)).toBe(false);
         view.setGhost({ at: 8, text: 'x‏y\nz⁦', accessory: undefined });

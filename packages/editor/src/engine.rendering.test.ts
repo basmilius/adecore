@@ -563,6 +563,26 @@ describe('renderCode', () => {
     });
 });
 
+describe('the hints of several owners', () => {
+    test('stay on their text when another owner sets its own after an edit', () => {
+        const { editor, host } = setup({ text: 'call(one)\ncolor' });
+
+        const left = (id: string): string => host.querySelector<HTMLElement>(`[data-inlay-id="${id}"]`)!.style.left;
+
+        const color = { position: { line: 1, character: 0 }, label: 'red' };
+        editor.setInlayHints([{ position: { line: 0, character: 5 }, label: 'name:' }]);
+        editor.applyEdits([{ range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } }, text: 'xxx' }]);
+        const moved = left('hint-0');
+        editor.setInlayHints([color], 'colors');
+        expect(left('hint-0')).toBe(moved);
+        expect(left('colors:hint-0')).toBeDefined();
+        editor.setInlayHints([], 'colors');
+        expect(left('hint-0')).toBe(moved);
+        expect(host.querySelectorAll('[data-inlay-id]')).toHaveLength(1);
+        editor.dispose();
+    });
+});
+
 describe('line actions', () => {
     const text = 'one\ntwo\nthree\n';
 

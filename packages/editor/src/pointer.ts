@@ -252,6 +252,10 @@ export class PointerSelection {
 
     /* The pointer went up, or was taken away: a selection that was carried lands, and one that was only pressed gives way to a caret. */
     end(event?: PointerEvent): void {
+        if (this.drag !== undefined && event !== undefined && event.pointerId !== this.drag.id) {
+            return;
+        }
+
         const { viewport } = this.host;
         const carry = this.drag?.carry;
 

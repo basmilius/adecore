@@ -37,9 +37,72 @@ describe('FakeEditorEngine', () => {
 
     test('follows the sticky scroll it is set to', () => {
         const editor = new FakeEditorEngine().mount(element, { text: '', theme: 'light', stickyScroll: false });
-        expect(editor.stickyScroll).toBe(true);
-        editor.setStickyScroll(false);
         expect(editor.stickyScroll).toBe(false);
+        editor.setStickyScroll(true);
+        expect(editor.stickyScroll).toBe(true);
+    });
+
+    test('starts from what it was mounted with', () => {
+        const folds = { collapsed: [{ startLine: 1, endLine: 2 }], custom: [] };
+
+        const editor = new FakeEditorEngine().mount(element, {
+            text: 'a\nb\nc',
+            theme: 'light',
+            guides: false,
+            whitespace: true,
+            rightMargin: 100,
+            foldOutline: 'always',
+            folds,
+            messages: { fold: 'Vouw' }
+        });
+
+        expect(editor.guides).toBe(false);
+        expect(editor.whitespace).toBe(true);
+        expect(editor.rightMargin).toBe(100);
+        expect(editor.foldOutline).toBe('always');
+        expect(editor.getFolds()).toEqual(folds);
+        expect(editor.messages).toEqual({ fold: 'Vouw' });
+    });
+
+    test('draws nothing of the structure of a fragment until a setter turns it on', () => {
+        const editor = new FakeEditorEngine().mount(element, { text: '', theme: 'light', partial: true });
+        expect([editor.guides, editor.stickyScroll, editor.foldOutline, editor.blocks]).toEqual([false, false, 'off', []]);
+        editor.setGuides(true);
+        expect(editor.guides).toBe(true);
+    });
+
+    test('keeps the smart keys a later call leaves out', () => {
+        const editor = new FakeEditorEngine().mount(element, { text: '', theme: 'light', smartKeys: { autoPairQuotes: false } });
+        editor.setSmartKeys({ camelHumps: true });
+        expect(editor.smartKeys).toEqual({ autoPairQuotes: false, camelHumps: true });
+    });
+
+    test('reaches no listener once disposed', () => {
+        const editor = new FakeEditorEngine().mount(element, { text: 'a', theme: 'light' });
+        const heard: string[] = [];
+        const position = { line: 0, character: 0 };
+
+        editor.onClick(() => {
+            heard.push('click');
+
+            return true;
+        });
+
+        editor.onContextMenu(() => heard.push('menu'));
+        editor.onChangeMarkHover(() => heard.push('change'));
+        editor.onGutterAction(() => heard.push('action'));
+        editor.onGutterMarker(() => heard.push('marker'));
+        editor.onFontSizeChange(() => heard.push('size'));
+        editor.setGutterAction({ line: 0, label: 'Show' });
+        editor.dispose();
+
+        expect(editor.click({ position, mod: false, alt: false, shift: false })).toBe(false);
+        editor.openContextMenu({ position, x: 0, y: 0, inSelection: false });
+        editor.hoverChangeMark(null);
+        editor.pressGutterAction();
+        editor.pressGutterMarker('a');
+        editor.zoomTo(14);
+        expect(heard).toEqual([]);
     });
 
     test('follows the wrap it is set to', () => {

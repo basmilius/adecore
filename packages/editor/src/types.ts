@@ -537,7 +537,7 @@ export type ScopeColorSource = (theme: EditorTheme) => Promise<ScopeColors | nul
 export interface EditorInlayHint {
     readonly position: EditorPosition;
     readonly label: string;
-    /* Names the hint in `onInlayHover` and `onInlayClick`; `hint-<index>` without one. */
+    /* Names the hint in `onInlayHover` and `onInlayClick`; without one `hint-<index>`, or `<owner>:hint-<index>` for an owner other than the default. */
     readonly id?: string;
     /* The label cut into pieces that the pointer tells apart; they add up to `label`. */
     readonly parts?: readonly string[];

@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import type { DocumentChange } from '@adecore/editor-core';
+import { DocumentModel, type DocumentChange } from '@adecore/editor-core';
 import { mapOffset, offsetMapper } from './offsets.ts';
 
 function verify(changes: readonly DocumentChange[], last: number): void {
@@ -31,6 +31,24 @@ test('indexed offsets retain insertion and replacement boundary affinity', () =>
         ],
         12
     );
+});
+
+test('an offset where an insertion touches a replacement lands where the document puts a caret', () => {
+    const model = new DocumentModel('0123456789');
+    model.setSelections([{ anchor: 5, head: 5 }]);
+    model.applyEdits([
+        { from: 5, to: 5, text: 'a' },
+        { from: 5, to: 8, text: 'bb' }
+    ]);
+
+    const changes = [
+        { from: 5, to: 5, insertedLength: 1 },
+        { from: 5, to: 8, insertedLength: 2 }
+    ];
+
+    expect(model.getPrimary().head).toBe(8);
+    expect(mapOffset(5, changes)).toBe(8);
+    expect(offsetMapper(changes)(5)).toBe(8);
 });
 
 test('indexed offsets match the linear mapper across simultaneous batches', () => {

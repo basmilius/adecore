@@ -30,7 +30,8 @@ function lineTokenizer(highlighter: Highlighter, language: string, theme: string
         tokenizeLine(text, state) {
             const options = {
                 lang: language,
-                theme,
+                // By registration, since Shiki keeps the old colors of a name whose theme was replaced.
+                theme: highlighter.getTheme(theme),
                 grammarState: (state ?? undefined) as GrammarState | undefined,
                 includeExplanation: 'tokenType'
             } as TokenOptions;

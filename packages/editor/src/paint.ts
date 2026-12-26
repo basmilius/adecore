@@ -387,11 +387,6 @@ export class RowPainter {
             element.dataset.rowKey = row.key;
             element.dataset.replacementId = replacement.id;
             element.setAttribute('role', 'group');
-
-            if (replacement.label !== undefined) {
-                element.setAttribute('aria-label', replacement.label);
-            }
-
             replacement.render(element);
             this.code.append(element);
             entry = this.hostEntry(row.key, element, revision);
@@ -399,6 +394,12 @@ export class RowPainter {
             entry.element.replaceChildren();
             replacement.render(entry.element);
             entry.revision = revision;
+        }
+
+        if (replacement.label === undefined) {
+            entry.element.removeAttribute('aria-label');
+        } else if (entry.element.getAttribute('aria-label') !== replacement.label) {
+            entry.element.setAttribute('aria-label', replacement.label);
         }
 
         const indent = this.layout.indentX(row.line);

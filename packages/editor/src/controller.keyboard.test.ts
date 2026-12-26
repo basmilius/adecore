@@ -325,6 +325,17 @@ describe('the clipboard', () => {
     });
 });
 
+describe('an edit the platform makes in the textarea', () => {
+    test('replaces the whole selection, also what the textarea does not hold of it', () => {
+        const { editor, page, input } = mountEditor({ text: 'word '.repeat(4000) });
+        editor.setSelection({ start: { line: 0, character: 0 }, end: { line: 0, character: 19_990 } });
+        expect(input.value.length).toBeLessThan(19_990);
+        input.value = input.value.slice(0, input.selectionStart) + input.value.slice(input.selectionEnd);
+        input.dispatchEvent(new page.window.Event('input', { bubbles: true }));
+        expect(editor.getText()).toBe('word word ');
+    });
+});
+
 describe('an input method', () => {
     function compose(window: Window, input: HTMLTextAreaElement, value: string, caret: number): void {
         input.value = value;

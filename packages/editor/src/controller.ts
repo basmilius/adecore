@@ -557,7 +557,13 @@ export class InputController {
             return { line, character: column };
         });
 
-        const chains = await provider(asked).catch(() => null);
+        let chains: Awaited<ReturnType<EditorSelectionRanges>> = null;
+
+        try {
+            chains = await provider(asked);
+        } catch {
+            // Like a server without an answer: the editor's own rule takes over.
+        }
 
         if (model.getRevision() !== revision || selectionSignature(model.getSelections()) !== selectionSignature(selections)) {
             return;
@@ -1018,11 +1024,11 @@ export class InputController {
         const selections = model.getSelections();
         const empty = selections.every((selection) => selection.anchor === selection.head);
 
+        // A set, since carets on one row of the screen share its lines.
         const text = empty
-            ? selections
-                  .map((selection) => {
-                      const { first, last } = this.view.lineSpan(model.positionAt(selection.head).line);
-                      const end = model.getLine(last);
+            ? [...new Set(selections.map((selection) => this.view.lineSpan(model.positionAt(selection.head).line).first))]
+                  .map((first) => {
+                      const end = model.getLine(this.view.lineSpan(first).last);
 
                       return model.slice(model.getLine(first).start, end.next) + (end.next === end.end ? '\n' : '');
                   })

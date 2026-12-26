@@ -210,7 +210,13 @@ export class FindController {
         }
 
         if (this.bounds !== null) {
+            const sameQuery = this.regexCache?.key === this.cacheKey();
             this.bounds = { from: mapOffset(this.bounds.from, changes), to: mapOffset(this.bounds.to, changes) };
+
+            // Bounds that moved with the text are still the same query, or a regex that timed out would run again on every edit.
+            if (this.regexCache !== undefined && sameQuery) {
+                this.regexCache = { ...this.regexCache, key: this.cacheKey() };
+            }
         }
     }
 
@@ -345,7 +351,12 @@ export class FindController {
         this.cancelMatch = undefined;
         this.regexCache = undefined;
         this.outside = null;
-        this.seeking = false;
+
+        if (this.seeking) {
+            this.seeking = false;
+            this.pendingStep = undefined;
+        }
+
         this.snapshotMemo = undefined;
         this.retained = null;
         this.searching = false;
@@ -624,6 +635,7 @@ export class FindController {
             .catch((error) => {
                 if (valid()) {
                     this.seeking = false;
+                    this.pendingStep = undefined;
                     this.failed = searchFailure(error);
                     this.options?.changed();
                 }

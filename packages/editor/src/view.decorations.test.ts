@@ -6,7 +6,7 @@ import { mount } from './view.fixture.test.ts';
 describe('inlays and widgets', () => {
     test('draws an inlay between two characters and keeps it at its character through edits', () => {
         const { host, model, view } = mount('foo(bar)');
-        view.setInlays([{ id: 'hint', at: 4, text: 'name:' }]);
+        view.setInlays('test', [{ id: 'hint', at: 4, text: 'name:' }]);
         expect(host.querySelector('.se-inlay')!.textContent).toBe('name:');
         model.applyEdits([{ from: 0, to: 0, text: 'x' }]);
         expect(view.layout.geometry(view.layout.rows[0] as never).inlays[0]!.inlay.at).toBe(5);

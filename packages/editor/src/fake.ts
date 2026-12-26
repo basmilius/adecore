@@ -262,6 +262,15 @@ export class FakeEditor implements Editor {
         this.revealedLine = options.line ?? null;
         this.column = options.column ?? null;
         this.scrollTop = options.scrollTop ?? null;
+        this.messages = options.messages ?? {};
+        this.whitespace = options.whitespace === true;
+        this.rightMargin = options.rightMargin ?? null;
+        const whole = options.partial !== true;
+        this.guides = whole && options.guides !== false;
+        this.stickyScroll = whole && options.stickyScroll !== false;
+        this.foldOutline = whole ? (options.foldOutline ?? 'hover') : 'off';
+        this.blocks = whole ? null : [];
+        this.folds = (whole && options.folding !== false ? options.folds : undefined) ?? { collapsed: [], custom: [] };
 
         if (options.line !== undefined) {
             const line = lineNumbered(this.text, options.line);
@@ -571,7 +580,7 @@ export class FakeEditor implements Editor {
     }
 
     /* What the host handed it last; null while it reads the structure itself. */
-    blocks: readonly EditorBlock[] | null = null;
+    blocks: readonly EditorBlock[] | null;
     private readonly scopes = new Set<(scope: readonly EditorBlock[]) => void>();
 
     /* The marks of every layer, in the order the layers last became non-empty. */
@@ -624,7 +633,7 @@ export class FakeEditor implements Editor {
         this.announcements.push(message);
     }
 
-    messages: Partial<EditorMessages> = {};
+    messages: Partial<EditorMessages>;
 
     setMessages(messages: Partial<EditorMessages>): void {
         this.messages = { ...this.messages, ...messages };
@@ -786,10 +795,10 @@ export class FakeEditor implements Editor {
 
     smartKeys: Partial<EditorSmartKeys>;
 
-    guides = true;
-    stickyScroll = true;
-    whitespace = false;
-    rightMargin: number | null = null;
+    guides: boolean;
+    stickyScroll: boolean;
+    whitespace: boolean;
+    rightMargin: number | null;
 
     setGuides(guides: boolean): void {
         this.guides = guides;
@@ -807,7 +816,7 @@ export class FakeEditor implements Editor {
         this.rightMargin = column;
     }
 
-    foldOutline: EditorFoldOutline = 'hover';
+    foldOutline: EditorFoldOutline;
     foldHints: EditorFoldHints | null = null;
 
     setFoldOutline(outline: EditorFoldOutline): void {
@@ -902,7 +911,7 @@ export class FakeEditor implements Editor {
     }
 
     setSmartKeys(keys: Partial<EditorSmartKeys>): void {
-        this.smartKeys = keys;
+        this.smartKeys = { ...this.smartKeys, ...keys };
     }
 
     setIndentation(indentation: EditorIndentation): void {
@@ -1037,7 +1046,7 @@ export class FakeEditor implements Editor {
         this.selections = [...this.selections.slice(0, -1), { anchor: offset, head: offset }];
     }
 
-    folds: EditorFolds = { collapsed: [], custom: [] };
+    folds: EditorFolds;
 
     getFolds(): EditorFolds {
         return this.folds;
@@ -1353,6 +1362,12 @@ export class FakeEditor implements Editor {
         this.blurs.clear();
         this.finds.clear();
         this.scopes.clear();
+        this.clickHandlers.clear();
+        this.contextListeners.clear();
+        this.changeHovers.clear();
+        this.gutterActionListeners.clear();
+        this.gutterMarkerListeners.clear();
+        this.fontSizeListeners.clear();
         this.tracked.clear();
         this.dropGhost();
     }

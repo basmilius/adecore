@@ -133,6 +133,8 @@ const BRACKET_FRAME_LIMIT = 256 * 1024;
 /* The space between the last character of a line and what the host puts after it. */
 const LINE_ACTION_GAP = 28;
 const NOTICE_MS = 3000;
+/* Under this name the rows and the accessory of a suggestion stand beside those of the host's owners. */
+const GHOST_OWNER = '__ghost';
 const DEFAULT_HEIGHT = 400;
 const DEFAULT_WIDTH = 800;
 const FOLD_LIMIT = 2_000_000;
@@ -295,7 +297,8 @@ export class EditorView {
     private rendering = false;
     private frameGeometry: { top: number; left: number; width: number; height: number } | null = null;
     private disposed = false;
-    private inlays: Inlay[] = [];
+    /* The hints of each owner, in the order the owners set theirs. */
+    private readonly inlays = new Map<string, readonly Inlay[]>();
     private readonly inlayHoverListeners = new Set<(target: { id: string; part: number | null; rect: EditorRect } | null) => void>();
     private inlayHover: { id: string; part: number | null } | null = null;
     private inlayLink: { id: string; part: number | null } | null = null;
@@ -543,12 +546,19 @@ export class EditorView {
         return this.lineNumberProvider === null ? String(line + 1) : (this.lineNumberLabels[line] ?? null);
     }
 
-    setInlays(inlays: readonly Inlay[]): void {
-        this.inlays = inlays.map((inlay) => ({
-            ...inlay,
-            text: inlay.text.replace(/[\r\n]/g, ' '),
-            ...(inlay.parts === undefined ? {} : { parts: inlay.parts.map((part) => part.replace(/[\r\n]/g, ' ')) })
-        }));
+    setInlays(owner: string, inlays: readonly Inlay[]): void {
+        if (inlays.length === 0) {
+            this.inlays.delete(owner);
+        } else {
+            this.inlays.set(
+                owner,
+                inlays.map((inlay) => ({
+                    ...inlay,
+                    text: inlay.text.replace(/[\r\n]/g, ' '),
+                    ...(inlay.parts === undefined ? {} : { parts: inlay.parts.map((part) => part.replace(/[\r\n]/g, ' ')) })
+                }))
+            );
+        }
 
         this.configureText();
     }
@@ -852,9 +862,12 @@ export class EditorView {
             this.hoverOffset = null;
             const batches = snapshot.changes ?? [];
 
-            if (this.ghost !== null && batches.length > 0) {
+            const dropsGhost = this.ghost !== null && batches.length > 0;
+
+            // Its rows leave in the one configure below: the layout must not measure the new text before it hears of the changes.
+            if (dropsGhost) {
                 this.ghost = null;
-                this.layoutGhostParts();
+                this.blocks.delete(GHOST_OWNER);
             }
 
             for (const changes of batches) {
@@ -890,6 +903,12 @@ export class EditorView {
                 }
 
                 this.viewport.scrollTop = Math.max(0, this.layout.rowForLine(this.model.positionAt(offset).line).top + anchor.delta);
+                // The next edit can come before a render reads the anchor again.
+                this.topAnchor = { offset, delta: anchor.delta };
+            }
+
+            if (dropsGhost) {
+                this.setLineActions(GHOST_OWNER, []);
             }
 
             this.find.refresh();
@@ -909,7 +928,13 @@ export class EditorView {
     /* Moves everything anchored to an offset along with one batch of changes. */
     private followEdit(changes: readonly DocumentChange[]): void {
         const map = offsetMapper(changes);
-        this.inlays = this.inlays.map((inlay) => ({ ...inlay, at: map(inlay.at) }));
+
+        for (const [owner, inlays] of this.inlays) {
+            this.inlays.set(
+                owner,
+                inlays.map((inlay) => ({ ...inlay, at: map(inlay.at) }))
+            );
+        }
 
         for (const [owner, blocks] of this.blocks) {
             this.blocks.set(
@@ -1018,13 +1043,15 @@ export class EditorView {
     }
 
     private displayedInlays(): Inlay[] {
+        const hints = [...this.inlays.values()].flat();
+
         const inlays = this.composition
-            ? [...this.inlays, { id: '__composition', at: this.model.getPrimary().head, text: this.composition, composition: true }]
-            : this.inlays;
+            ? [...hints, { id: '__composition', at: this.model.getPrimary().head, text: this.composition, composition: true }]
+            : hints;
 
         const [first = ''] = this.ghost?.text.split(/\r?\n/) ?? [];
 
-        return this.ghost === null || first === '' ? inlays : [...inlays, { id: '__ghost', at: this.ghost.at, text: first, ghost: true }];
+        return this.ghost === null || first === '' ? inlays : [...inlays, { id: GHOST_OWNER, at: this.ghost.at, text: first, ghost: true }];
     }
 
     /* A suggestion after the caret: its first line in the text, the rest in rows under the line, and the host's accessory after the first line. */
@@ -1037,15 +1064,14 @@ export class EditorView {
     private layoutGhostParts(): void {
         const ghost = this.ghost;
         const [, ...rest] = ghost?.text.split(/\r?\n/) ?? [];
-        const owner = '__ghost';
 
         this.setBlockWidgets(
-            owner,
+            GHOST_OWNER,
             ghost === null || rest.length === 0
                 ? []
                 : [
                       {
-                          id: owner,
+                          id: GHOST_OWNER,
                           at: ghost.at,
                           placement: 'below',
                           height: rest.length * this.layout.metrics.lineHeight,
@@ -1058,7 +1084,7 @@ export class EditorView {
         );
 
         this.setLineActions(
-            owner,
+            GHOST_OWNER,
             ghost?.accessory === undefined
                 ? []
                 : [
@@ -1256,20 +1282,16 @@ export class EditorView {
 
     /* Folds, at every caret, the range that starts on its line, or else the innermost open range around it. */
     collapseRegion(): void {
-        const carets = this.model.getSelections();
-        const primary = this.model.getPrimary().head;
-
-        for (const caret of carets) {
+        // All read before any folds, so two carets in one range do not fold the range around it too.
+        const targets = this.model.getSelections().map((caret) => {
             const range = this.soleFoldAt(this.model.positionAt(caret.head).line);
 
-            if (range !== undefined && !this.isCollapsed(range)) {
-                this.setCollapsed(range, true);
-            } else {
-                const open = this.foldsAt(primary).find((candidate) => !this.isCollapsed(candidate));
+            return range !== undefined && !this.isCollapsed(range) ? range : this.foldsAt(caret.head).find((candidate) => !this.isCollapsed(candidate));
+        });
 
-                if (open !== undefined) {
-                    this.setCollapsed(open, true);
-                }
+        for (const range of targets) {
+            if (range !== undefined) {
+                this.setCollapsed(range, true);
             }
         }
 

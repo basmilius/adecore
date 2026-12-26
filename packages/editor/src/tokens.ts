@@ -33,6 +33,8 @@ export class TokenCache {
     /* The state the last line of the edited stretch ended in before the edit; the same state now means the lines below are right. */
     private pivotLine = -1;
     private pivotState: unknown;
+    /* Lines past the frontier that earlier edits left to recolor, top to bottom; a recoloring that comes out right goes on at the next of them. */
+    private pending: number[] = [];
     private lines: number;
     private readonly source: TokenSource;
 
@@ -119,6 +121,7 @@ export class TokenCache {
         const last = changes.at(-1);
         const lastNew = last === undefined ? -1 : lineOf(last.from + shift + last.insertedLength);
         const lastOld = lastNew - delta;
+        const pending = [this.frontier, ...this.pending.filter((line) => line > this.frontier)];
         this.frontier = Math.min(this.frontier, firstLine);
 
         if (last === undefined && Number.isFinite(this.staleFrom)) {
@@ -143,6 +146,7 @@ export class TokenCache {
             return;
         }
 
+        this.pending = pending.filter((line) => line > lastOld && line < this.entries.length).map((line) => line + delta);
         const old = this.entries[lastOld];
         this.pivotLine = old ? lastNew : -1;
         this.pivotState = old?.state;
@@ -218,10 +222,17 @@ export class TokenCache {
                     (previous !== undefined && line >= this.reusableFrom && tokenizer.sameState(previous.state, next.state)));
 
             if (settled) {
-                this.frontier = Math.min(this.entries.length, this.staleFrom);
-                this.forgetPivot();
+                const next = this.pending.find((candidate) => candidate > line) ?? Number.POSITIVE_INFINITY;
+                this.frontier = Math.min(this.entries.length, this.staleFrom, next);
 
-                break;
+                if (this.frontier !== next) {
+                    this.forgetPivot();
+
+                    break;
+                }
+
+                this.pivotLine = -1;
+                this.reusableFrom = next;
             }
 
             if (now() > deadline) {
@@ -235,6 +246,7 @@ export class TokenCache {
     private forgetPivot(): void {
         this.reusableFrom = Number.POSITIVE_INFINITY;
         this.pivotLine = -1;
+        this.pending = [];
     }
 
     covers(line: number): boolean {

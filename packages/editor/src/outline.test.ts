@@ -50,6 +50,17 @@ describe('describeHeader', () => {
         expect(describeHeader('if (a > b) {')).toEqual({});
         expect(describeHeader('} else if (x) {')).toEqual({});
         expect(describeHeader('items.map((item) => {')).toEqual({});
+        expect(describeHeader('foreach ($items as $item) {')).toEqual({});
+        expect(describeHeader('match ($x) {')).toEqual({});
+        expect(describeHeader('using (var x = y) {')).toEqual({});
+        expect(describeHeader('lock (this) {')).toEqual({});
+        expect(describeHeader('func (s *Server) Run() {')).toEqual({});
+        expect(describeHeader('impl<T> Foo<T> {')).toEqual({});
+    });
+
+    test('names a method after a word that is control flow elsewhere', () => {
+        expect(describeHeader('match(path: string) {')).toEqual({ name: 'match', kind: 'method' });
+        expect(describeHeader('async lock() {')).toEqual({ name: 'lock', kind: 'method' });
     });
 
     test('shortens a header to a label', () => {

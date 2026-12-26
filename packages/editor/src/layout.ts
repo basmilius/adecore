@@ -1338,7 +1338,7 @@ export class EditorLayout {
 
             const line = this.document.getLine(next.line);
 
-            return direction < 0 ? line.end : line.start;
+            return direction < 0 ? (next.head ?? line.end) : line.start;
         }
 
         return offset;
