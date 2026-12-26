@@ -903,3 +903,163 @@ describe('workspace edits to a closed file that gets opened while they run', () 
         expect(editor.getText()).toBe('let count = 2;\nuse(value);');
     });
 });
+
+describe('workspace edits that save a closed file more than once', () => {
+    const path = '/work/app/src/b.ts';
+    const movedUri = 'file:///work/app/src/Moved.ts';
+
+    /* A disk that takes a save only against the mtime a file has, and may change the text it writes. */
+    function strict(tidy: (text: string) => string = (text) => text) {
+        const rig = setup();
+
+        const disk = new Map<string, DiskText>([
+            [path, { text: 'let value = 2;\nuse(value);', mtime: 5 }],
+            ['/work/app/src/c.ts', { text: '', mtime: 5 }]
+        ]);
+
+        const files: ProjectFiles = {
+            ...rig.host.files,
+            read: async (from) => disk.get(from) ?? null,
+            save: async (batch) => {
+                for (const file of batch) {
+                    const there = disk.get(file.path);
+
+                    if (there === undefined || there.mtime !== file.disk.mtime) {
+                        return `${file.path} changed on disk`;
+                    }
+
+                    disk.set(file.path, { text: tidy(file.text), mtime: there.mtime + 1 });
+                }
+
+                return null;
+            },
+            rename: async (from, to) => {
+                disk.set(to, disk.get(from)!);
+                disk.delete(from);
+
+                return null;
+            }
+        };
+
+        return { disk, host: { ...rig.host, files } };
+    }
+
+    const first = { textDocument: { uri: closedUri, version: null }, edits: [{ range: range(0, 4, 9), newText: 'count' }] };
+    const second = (uri: string) => ({ textDocument: { uri, version: null }, edits: [{ range: range(1, 4, 9), newText: 'count' }] });
+
+    test('saves a file again at the place it moved to', async () => {
+        const { disk, host } = strict();
+        const edit: WorkspaceEdit = { documentChanges: [first, { kind: 'rename', oldUri: closedUri, newUri: movedUri }, second(movedUri)] };
+
+        expect(await applyWorkspaceEdit(edit, host)).toEqual({ applied: true });
+        expect(disk.get('/work/app/src/Moved.ts')).toEqual({ text: 'let count = 2;\nuse(count);', mtime: 7 });
+    });
+
+    test('saves two entries of one file when another file moves', async () => {
+        const { disk, host } = strict((text) => `${text}\n`);
+        const edit: WorkspaceEdit = { documentChanges: [first, second(closedUri), { kind: 'rename', oldUri: 'file:///work/app/src/c.ts', newUri: movedUri }] };
+
+        expect(await applyWorkspaceEdit(edit, host)).toEqual({ applied: true });
+        expect(disk.get(path)).toEqual({ text: 'let count = 2;\nuse(count);\n', mtime: 7 });
+    });
+
+    test('still refuses the second save when somebody else wrote the file in between', async () => {
+        const { disk, host } = strict();
+        const { rename } = host.files;
+
+        host.files.rename = async (from, to) => {
+            const reason = await rename(from, to);
+            disk.set(to, { text: 'theirs', mtime: 9 });
+
+            return reason;
+        };
+
+        const edit: WorkspaceEdit = { documentChanges: [first, { kind: 'rename', oldUri: closedUri, newUri: movedUri }, second(movedUri)] };
+
+        expect(await applyWorkspaceEdit(edit, host)).toEqual({ applied: false, failureReason: '/work/app/src/Moved.ts changed on disk' });
+        expect(disk.get('/work/app/src/Moved.ts')?.text).toBe('theirs');
+    });
+});
+
+describe('workspace edits that change an open file and then discard it', () => {
+    const movedUri = 'file:///work/app/src/Moved.ts';
+    const editOpen = { textDocument: { uri: openUri, version: null }, edits: [{ range: range(0, 4, 9), newText: 'count' }] };
+
+    function discarding() {
+        const rig = setup();
+        const savedText = rig.editor.getText();
+        const calls: string[] = [];
+
+        const files: ProjectFiles = {
+            ...rig.host.files,
+            supportsOverwrite: true,
+            isUnsaved: () => rig.editor.getText() !== savedText,
+            isFolder: async (path) => path === '/work/app/src',
+            create: async (path) => (calls.push(`create ${path}`), null),
+            rename: async (from, to) => (calls.push(`rename ${from} ${to}`), null),
+            delete: async (path) => (calls.push(`delete ${path}`), null)
+        };
+
+        return { ...rig, calls, host: { ...rig.host, files } };
+    }
+
+    test.each<[string, NonNullable<WorkspaceEdit['documentChanges']>, string[]]>([
+        ['deletes it', [{ kind: 'delete', uri: openUri }], ['delete /work/app/src/a.ts']],
+        ['deletes the folder around it', [{ kind: 'delete', uri: 'file:///work/app/src', options: { recursive: true } }], ['delete /work/app/src']],
+        ['creates it anew', [{ kind: 'create', uri: openUri, options: { overwrite: true } }], ['create /work/app/src/a.ts']],
+        [
+            'moves another file over it',
+            [{ kind: 'rename', oldUri: closedUri, newUri: openUri, options: { overwrite: true } }],
+            ['rename /work/app/src/b.ts /work/app/src/a.ts']
+        ],
+        [
+            'moves it and deletes it there',
+            [
+                { kind: 'rename', oldUri: openUri, newUri: movedUri },
+                { kind: 'delete', uri: movedUri }
+            ],
+            ['rename /work/app/src/a.ts /work/app/src/Moved.ts', 'delete /work/app/src/Moved.ts']
+        ]
+    ])('does not count its own edit as unsaved work when a later step %s', async (_name, later, ran) => {
+        const { calls, host } = discarding();
+
+        expect(await applyWorkspaceEdit({ documentChanges: [editOpen, ...later] }, host)).toEqual({ applied: true });
+        expect(calls).toEqual(ran);
+    });
+
+    test('keeps the edit of a file that moves away before another one at its old place is deleted', async () => {
+        const { editor, host } = discarding();
+        host.files.isUnsaved = () => false;
+
+        const edit: WorkspaceEdit = {
+            documentChanges: [
+                editOpen,
+                { kind: 'rename', oldUri: openUri, newUri: movedUri },
+                { kind: 'rename', oldUri: closedUri, newUri: openUri },
+                { kind: 'delete', uri: openUri }
+            ]
+        };
+
+        expect(await applyWorkspaceEdit(edit, host)).toEqual({ applied: true });
+        expect(editor.getText()).toBe('let count = 1;\nvalue + 1;');
+    });
+});
+
+describe('workspace edits that stop halfway', () => {
+    test('stage the closed files that the steps before it changed', async () => {
+        const { editor, staged, host } = setup();
+        const files: ProjectFiles = { ...host.files, create: async () => 'No permission' };
+
+        const edit: WorkspaceEdit = {
+            documentChanges: [
+                { textDocument: { uri: openUri, version: null }, edits: [{ range: range(0, 4, 9), newText: 'count' }] },
+                { textDocument: { uri: closedUri, version: null }, edits: [{ range: range(0, 4, 9), newText: 'count' }] },
+                { kind: 'create', uri: 'file:///work/app/src/c.ts' }
+            ]
+        };
+
+        expect(await applyWorkspaceEdit(edit, { ...host, files })).toEqual({ applied: false, failureReason: 'No permission' });
+        expect(editor.getText()).toBe('let count = 1;\nvalue + 1;');
+        expect(staged.map((file) => file.text)).toEqual(['let count = 2;\nuse(value);']);
+    });
+});
