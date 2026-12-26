@@ -14,20 +14,18 @@ describe('chatActivity', () => {
     });
 
     test('subagents still at work keep an idle chat busy, ahead of its background commands', () => {
-        expect(chatActivity({ ...idle, delegating: true, background: [{ id: 'b', kind: 'command', command: 'sleep 9', startedAt: 0 }] as never })).toBe(
-            'delegating'
-        );
+        expect(chatActivity({ ...idle, delegating: true, background: [{ id: 'b', kind: 'command', command: 'sleep 9', startedAt: 0 }] })).toBe('delegating');
     });
 
     test('only background commands, an open request, an active goal or a queue still hold a chat', () => {
-        expect(chatActivity({ ...idle, background: [{ id: 'b', kind: 'command', command: 'sleep 9', startedAt: 0 }] as never })).toBe('background');
-        expect(chatActivity({ ...idle, requests: [{ requestId: 'r' }] as never })).toBe('holding');
-        expect(chatActivity({ ...idle, goal: { status: 'active', objective: 'x' } as never })).toBe('holding');
-        expect(chatActivity({ ...idle, queue: [{ id: 'q' }] as never })).toBe('holding');
+        expect(chatActivity({ ...idle, background: [{ id: 'b', kind: 'command', command: 'sleep 9', startedAt: 0 }] })).toBe('background');
+        expect(chatActivity({ ...idle, requests: [{ requestId: 'r' }] })).toBe('holding');
+        expect(chatActivity({ ...idle, goal: { status: 'active' } })).toBe('holding');
+        expect(chatActivity({ ...idle, queue: [{ id: 'q' }] })).toBe('holding');
     });
 
     test('a chat with none of that is settled', () => {
         expect(chatActivity(idle)).toBe('settled');
-        expect(chatActivity({ ...idle, goal: { status: 'paused', objective: 'x' } as never })).toBe('settled');
+        expect(chatActivity({ ...idle, goal: { status: 'paused' } })).toBe('settled');
     });
 });

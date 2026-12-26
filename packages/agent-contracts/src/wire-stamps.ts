@@ -135,8 +135,8 @@ export function wireStampsIn(schema: z.core.$ZodType): WireStampAt[] {
     return found;
 }
 
-export type StampedRead =
-    | { readonly success: true; readonly data: unknown; readonly degraded: readonly WireDegradation[] }
+export type ToleratedRead<T> =
+    | { readonly success: true; readonly data: T; readonly degraded: readonly WireDegradation[] }
     | { readonly success: false; readonly error: z.ZodError };
 
 /*
@@ -144,7 +144,7 @@ export type StampedRead =
  * parse makes it. Otherwise each stamp degrades the nearest open container around what failed and the rest is read as
  * strictly as before; what has no open container around it refuses the whole input, as a strict parse does.
  */
-export function readStamped(schema: z.core.$ZodType, input: unknown): StampedRead {
+export function readStamped(schema: z.core.$ZodType, input: unknown): ToleratedRead<unknown> {
     const strict = z.safeParse(schema, input);
 
     if (strict.success) {

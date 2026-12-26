@@ -15,9 +15,10 @@ import type {
 import type { RuntimeMode } from './model.ts';
 import type { Task, TaskResult, TaskStatus } from './task.ts';
 import type { UsageProvider } from './usage.ts';
-import { readStamped, type WireDegradation } from './wire-stamps.ts';
+import { readStamped, type ToleratedRead } from './wire-stamps.ts';
 
 export { lossyItems, openUnion, openValues, wireStampOf, wireStampsIn, type WireDegradation, type WireStamp, type WireStampAt } from './wire-stamps.ts';
+export type { ToleratedRead } from './wire-stamps.ts';
 
 declare const unknownWord: unique symbol;
 
@@ -85,10 +86,6 @@ export type TolerantWith<T, Unions extends OpenUnionTable, Words extends OpenWor
 
 /* `T` as `readTolerant` may hand it over with the open unions and vocabularies of these contracts. */
 export type Tolerant<T> = TolerantWith<T, OpenUnions, OpenWords>;
-
-export type ToleratedRead<T> =
-    | { readonly success: true; readonly data: T; readonly degraded: readonly WireDegradation[] }
-    | { readonly success: false; readonly error: z.ZodError };
 
 /*
  * Reads what a host sent the way a client of an older version should: the strict parse when it holds, otherwise

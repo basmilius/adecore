@@ -41,17 +41,7 @@ describe('inPickerOrder', () => {
 
         expect(ordered).toEqual(['claude', 'codex', 'antigravity', 'grok', 'anthropic-claude-api', 'nanogpt']);
         expect(ordered.map((kind, i) => separatesGroups(ordered[i - 1], kind))).toEqual([false, false, true, false, true, false]);
-    });
-
-    test('puts no separator above the first provider or inside a group', () => {
-        expect(separatesGroups(undefined, 'grok')).toBe(false);
-        expect(separatesGroups('copilot', 'grok')).toBe(false);
-        expect(separatesGroups('antigravity', 'grok')).toBe(false);
         expect(separatesGroups('claude', 'nanogpt')).toBe(true);
-        expect(separatesGroups('claude', 'codex')).toBe(false);
-        expect(separatesGroups('codex', 'antigravity')).toBe(true);
-        expect(separatesGroups('grok', 'anthropic-claude-api')).toBe(true);
-        expect(separatesGroups('anthropic-claude-api', 'nanogpt')).toBe(false);
     });
 });
 

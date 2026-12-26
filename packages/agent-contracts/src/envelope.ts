@@ -56,15 +56,11 @@ export function parseRequest(input: unknown): ParseResult<Request> {
 }
 
 export function parseServerFrame(input: unknown): ParseResult<ServerFrame> {
-    if (typeof input === 'object' && input !== null) {
-        const frame = input as { type?: unknown; event?: unknown };
+    if (typeof input === 'object' && input !== null && !('ok' in input) && 'type' in input && input.type === 'event') {
+        const event = EventSchema.safeParse(input);
 
-        if (!('ok' in input) && frame.type === 'event' && typeof frame.event === 'string' && frame.event !== '') {
-            const event = EventSchema.safeParse(input);
-
-            if (event.success) {
-                return toResult(event);
-            }
+        if (event.success) {
+            return toResult(event);
         }
     }
 

@@ -1,3 +1,5 @@
+import { isLowSurrogate } from '@adecore/utils/text';
+
 let graphemes: Intl.Segmenter | undefined;
 
 /*
@@ -41,9 +43,7 @@ export function appendToolOutput(output: string | null, text: string): string {
         return whole;
     }
 
-    const unit = whole.charCodeAt(start);
-
-    if (unit >= 0xdc00 && unit <= 0xdfff) {
+    if (isLowSurrogate(whole.charCodeAt(start))) {
         start += 1;
     }
 

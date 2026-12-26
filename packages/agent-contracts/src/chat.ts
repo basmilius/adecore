@@ -726,9 +726,9 @@ export const ChatSubagentItemSchema = z.object({
     itemsTruncated: z.boolean(),
     // Where the CLI keeps this subagent's own conversation; set once the daemon found it.
     native: z.object({ agentId: z.string().optional(), threadId: z.string().optional() }).optional(),
-    // Who opened it: the CLI with its own tool, or a verb with `--task` that made a node; absent is `native`.
+    // Who opened it: the CLI with its own tool, or a tool of the host that made a node for a task; absent is `native`.
     origin: z.enum(['native', HOST_TASK_ORIGIN]).optional(),
-    // The node a `--task` opened, whose own conversation this row stands for.
+    // The node opened for the task, whose own conversation this row stands for.
     childId: z.string().optional(),
     // Set for an agent a subagent opened, with the id of that subagent's own Agent call; its row hangs under that one.
     parentToolUseId: z.string().optional()
@@ -1340,21 +1340,27 @@ export type ChatAttachResult = z.infer<typeof ChatAttachResultSchema>;
 export const ChatDeliverySchema = z.enum(['steer', 'queue']);
 export type ChatDelivery = z.infer<typeof ChatDeliverySchema>;
 
-export const ChatSendPayloadSchema = z
-    .object({
-        chatId: ChatIdSchema,
-        text: z.string(),
-        delivery: ChatDeliverySchema.optional(),
-        mentions: z.array(z.string().min(1)).max(64).optional(),
-        skills: z.array(z.string().min(1)).max(16).optional(),
-        chats: z.array(ChatIdSchema).max(16).optional(),
-        quoteSource: ChatQuoteSourceSchema.optional(),
-        attachments: ChatAttachmentUploadsSchema.optional(),
-        references: z.array(z.string().min(1)).max(16).optional(),
-        // Chosen by the client per message, so a send repeated after a dropped connection answers as the first one did.
-        requestId: z.string().min(1).max(128).optional()
-    })
-    .refine((payload) => payload.text.trim() !== '' || (payload.attachments?.length ?? 0) > 0, { message: 'A message needs text or an attachment' });
+const ChatMessageFieldsSchema = z.object({
+    chatId: ChatIdSchema,
+    text: z.string(),
+    delivery: ChatDeliverySchema.optional(),
+    mentions: z.array(z.string().min(1)).max(64).optional(),
+    skills: z.array(z.string().min(1)).max(16).optional(),
+    chats: z.array(ChatIdSchema).max(16).optional(),
+    quoteSource: ChatQuoteSourceSchema.optional(),
+    attachments: ChatAttachmentUploadsSchema.optional(),
+    references: z.array(z.string().min(1)).max(16).optional(),
+    // Chosen by the client per message, so a send repeated after a dropped connection answers as the first one did.
+    requestId: z.string().min(1).max(128).optional()
+});
+
+const MESSAGE_CONTENT_ERROR = { message: 'A message needs text or an attachment' };
+
+function hasMessageContent(payload: { readonly text: string; readonly attachments?: readonly unknown[] | undefined }): boolean {
+    return payload.text.trim() !== '' || (payload.attachments?.length ?? 0) > 0;
+}
+
+export const ChatSendPayloadSchema = ChatMessageFieldsSchema.refine(hasMessageContent, MESSAGE_CONTENT_ERROR);
 export type ChatSendPayload = z.infer<typeof ChatSendPayloadSchema>;
 
 // Daemons before completion follow-ups omit `turnId`; keeping it optional lets newer clients finish the send.
@@ -1402,18 +1408,9 @@ export const ChatUnqueueResultSchema = z.object({
 export type ChatUnqueueResult = z.infer<typeof ChatUnqueueResultSchema>;
 
 // A queued message written anew where it stands in the queue, keeping its id, turn and time.
-export const ChatEditQueuedPayloadSchema = z
-    .object({
-        chatId: ChatIdSchema,
-        messageId: z.string().min(1),
-        text: z.string(),
-        mentions: z.array(z.string().min(1)).max(64).optional(),
-        skills: z.array(z.string().min(1)).max(16).optional(),
-        chats: z.array(ChatIdSchema).max(16).optional(),
-        attachments: ChatAttachmentUploadsSchema.optional(),
-        references: z.array(z.string().min(1)).max(16).optional()
-    })
-    .refine((payload) => payload.text.trim() !== '' || (payload.attachments?.length ?? 0) > 0, { message: 'A message needs text or an attachment' });
+export const ChatEditQueuedPayloadSchema = ChatMessageFieldsSchema.omit({ delivery: true, quoteSource: true, requestId: true })
+    .extend({ messageId: z.string().min(1) })
+    .refine(hasMessageContent, MESSAGE_CONTENT_ERROR);
 export type ChatEditQueuedPayload = z.infer<typeof ChatEditQueuedPayloadSchema>;
 
 // Null once nothing waits under that id any more, as when it went out meanwhile.
