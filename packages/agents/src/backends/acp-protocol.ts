@@ -799,10 +799,10 @@ function patchHunks(text: string): Array<{ path: string; diff: string }> {
 }
 
 /*
- * The folders the paths of a patch may be relative to, the likeliest first: the one that fits the most files, then the
- * highest. One file alone cannot tell, since `docs/notes.md` also ends with the path of a `notes.md` at the root.
+ * The folder the paths of a patch are relative to: the one that fits the most files, then the highest. One file alone
+ * cannot tell, since `docs/notes.md` also ends with the path of a `notes.md` at the root.
  */
-function patchRoots(paths: readonly string[], hunks: readonly { path: string }[]): string[] {
+function patchRoot(paths: readonly string[], hunks: readonly { path: string }[]): string | undefined {
     const fits = new Map<string, number>();
 
     for (const path of paths) {
@@ -814,7 +814,7 @@ function patchRoots(paths: readonly string[], hunks: readonly { path: string }[]
         }
     }
 
-    return [...fits].sort(([one, oneFits], [other, otherFits]) => otherFits - oneFits || one.length - other.length).map(([root]) => root);
+    return [...fits].sort(([one, oneFits], [other, otherFits]) => otherFits - oneFits || one.length - other.length)[0]?.[0];
 }
 
 /* The files a diff of version 2 changes, each with its part of the patch; a file the patch leaves out has none. */
@@ -823,20 +823,16 @@ export function patchChanges(diff: z.infer<typeof PatchSchema>): ChatFileChange[
     const diffs = new Map(hunks.map((hunk) => [hunk.path, hunk.diff]));
     const changes = validItems(PatchChangeSchema, diff.changes);
 
-    const roots = patchRoots(
+    const root = patchRoot(
         changes.map((change) => change.path),
         hunks
     );
 
-    return changes.map((change) => {
-        const root = roots.find((candidate) => change.path.startsWith(candidate) && diffs.has(change.path.slice(candidate.length)));
-
-        return {
-            path: change.path,
-            kind: change.operation === 'add' || change.operation === 'copy' ? 'add' : change.operation === 'delete' ? 'delete' : 'update',
-            diff: root === undefined ? '' : diffs.get(change.path.slice(root.length))!
-        };
-    });
+    return changes.map((change) => ({
+        path: change.path,
+        kind: change.operation === 'add' || change.operation === 'copy' ? 'add' : change.operation === 'delete' ? 'delete' : 'update',
+        diff: root !== undefined && change.path.startsWith(root) ? (diffs.get(change.path.slice(root.length)) ?? '') : ''
+    }));
 }
 
 /*

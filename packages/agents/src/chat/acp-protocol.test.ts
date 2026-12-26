@@ -689,6 +689,18 @@ describe('tool rows', () => {
 
         expect(changes.map((change) => change.diff)).toEqual(['@@ -1,1 +1,1 @@\n-old\n+root\n', '@@ -1,1 +1,1 @@\n-old\n+nested\n']);
     });
+
+    test('a file the patch leaves out gets no part, also when its name is that of a file in the patch', () => {
+        const section = (path: string) => `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1,1 +1,1 @@\n-old\n+${path}\n`;
+
+        const changes = patchChanges({
+            type: 'diff',
+            changes: ['/repo/a.md', '/repo/docs/a.md', '/repo/b.md'].map((path) => ({ operation: 'modify', path })),
+            patch: { format: 'git_patch', text: section('a.md') + section('b.md') }
+        });
+
+        expect(changes.map((change) => change.diff)).toEqual(['@@ -1,1 +1,1 @@\n-old\n+a.md\n', '', '@@ -1,1 +1,1 @@\n-old\n+b.md\n']);
+    });
 });
 
 describe('the usage of a prompt response', () => {
