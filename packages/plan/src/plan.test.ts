@@ -585,6 +585,8 @@ describe('structure', () => {
     test('moves an item and never into itself', () => {
         const plan = planOf([step('a', { steps: [step('b')] }), step('c')]);
         expect(codeOf(apply(plan, [{ op: 'move', id: 'a', under: 'b' }], 'agent'))).toBe('plan-bad-position');
+        expect(codeOf(apply(plan, [{ op: 'move', id: 'a', after: 'a' }], 'agent'))).toBe('plan-bad-position');
+        expect(codeOf(apply(plan, [{ op: 'move', id: 'a', after: 'b' }], 'agent'))).toBe('plan-bad-position');
         const moved = applied(apply(plan, [{ op: 'move', id: 'b', after: 'c' }], 'agent')).plan;
         expect(moved.items.map((item) => item.id)).toEqual(['a', 'c', 'b']);
         expect(stepIn(moved, 'a').steps).toBeUndefined();
@@ -922,6 +924,14 @@ describe('plan read', () => {
     });
 });
 
+test('the compact text keeps an item with a line break in its title on one line', () => {
+    const plan = planOf([step('a', { title: 'one\n[x] 2 two', state: 'active' })], { title: 'The\nplan', status: 'Half\nway' });
+
+    expect(renderPlanText(plan)).toBe(
+        'Plan "The plan" (plan-1, steps, rev 3): 0 of 1 done\nStatus: Half way. Now: "one [x] 2 two" [a]\n\n[~] 1 one [x] 2 two [a]'
+    );
+});
+
 describe('markdown', () => {
     const withoutIds = (plan: Plan): unknown =>
         JSON.parse(JSON.stringify(plan, (key, value) => (key === 'id' || key === 'by' || key === 'at' || key === 'checks' ? undefined : value)));
@@ -1029,7 +1039,11 @@ describe('markdown', () => {
         '- [ ] box',
         '1. first',
         'plain words',
-        '**bold** words'
+        '**bold** words',
+        '    indented',
+        '  - indented dash',
+        '\ttabbed',
+        '  \\ indented escape'
     ];
 
     const TITLES = ['Heads up', 'a**b', 'a\\b', '*', '**', 'x * y', 'C:\\path\\**', 'ends in \\'];
@@ -1057,6 +1071,12 @@ describe('markdown', () => {
         { name: 'a quoted description', draft: { meta: { title: 'T' }, items: [{ type: 'step', title: 'a', description: '> quoted' }] } },
         { name: 'a blank line in a description', draft: { meta: { title: 'T' }, items: [{ type: 'step', title: 'a', description: 'one\n\n\ntwo' }] } },
         { name: 'a code fence with a dash in it', draft: { meta: { title: 'T' }, items: [{ type: 'step', title: 'a', description: '```\n- x\n```' }] } },
+        {
+            name: 'indented code in a description',
+            draft: { meta: { title: 'T' }, items: [{ type: 'step', title: 'a', description: '```py\nif x:\n    y()\n\n    z()\n```' }] }
+        },
+        { name: 'an indented first line', draft: { meta: { title: 'T' }, items: [{ type: 'step', title: 'a', description: '    y()\nplain' }] } },
+        { name: 'a summary with indented code', draft: { meta: { title: 'T', summary: 'if x:\n    y()' }, items: [{ type: 'step', title: 'a' }] } },
         { name: 'a summary that is a list', draft: { meta: { title: 'T', summary: '- point' }, items: [{ type: 'step', title: 'a' }] } },
         { name: 'a summary that is a heading', draft: { meta: { title: 'T', summary: '# not title' }, items: [{ type: 'step', title: 'a' }] } },
         { name: 'a summary over two paragraphs', draft: { meta: { title: 'T', summary: 'p1\n\np2' }, items: [] } },
@@ -1087,6 +1107,28 @@ describe('markdown', () => {
             expect(again).toEqual(source);
         });
     }
+
+    test('takes the indent of the first line off a description, however deep it starts', () => {
+        for (const indent of ['  ', '      ', '\t']) {
+            const parsed = parsePlanMarkdown(`- [ ] A\n${indent}if x:\n${indent}    y()`);
+            expect(parsed).toEqual({ ok: true, draft: { items: [{ type: 'step', title: 'A', description: 'if x:\n    y()' }] } });
+        }
+    });
+
+    test('writes a title with a line break in it on one line', () => {
+        const { again, markdown } = roundTrip({
+            meta: { title: 'The\nplan' },
+            items: [
+                { type: 'step', title: 'one\n- [x] two' },
+                { type: 'text', title: 'Heads\r\nup' },
+                { type: 'section', title: 'Part\rtwo', items: [] }
+            ]
+        });
+
+        expect(markdown).toBe('# The plan\n\n- [ ] one - [x] two\n\n> **Heads up**\n\n## Part two\n');
+        expect(again).toMatchObject({ meta: { title: 'The plan' }, items: [{ title: 'one - [x] two' }, { title: 'Heads up' }, { title: 'Part two' }] });
+        expect(stepToMarkdown(step('a', { title: 'one\ntwo' }), (state) => state)).toBe('- [ ] one two');
+    });
 
     test('goes out and back in whatever Markdown the text of a plan holds', () => {
         let state = 7;

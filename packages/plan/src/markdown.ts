@@ -1,6 +1,6 @@
 import type { PlanDraft, PlanDraftItem, PlanDraftSection, PlanDraftStep, PlanDraftText } from './apply.ts';
 import type { Plan, PlanItem, PlanStep, PlanStepState } from './protocol.ts';
-import { PLAN_STATE_MARKERS } from './text.ts';
+import { oneLine, PLAN_STATE_MARKERS } from './text.ts';
 import { refuse, stepState, type PlanRefusal } from './tree.ts';
 
 const INDENT = '    ';
@@ -26,8 +26,13 @@ function escapeLine(line: string): string {
     return MARKUP.test(line.trimStart()) ? `\\${line}` : line;
 }
 
+/* The reader takes the indent of the first line as that of the whole text, so an indented first line is escaped too. */
 function escapeText(text: string): string {
-    return text.split('\n').map(escapeLine).join('\n');
+    return text
+        .split('\n')
+        .map(escapeLine)
+        .join('\n')
+        .replace(/^(\s*\n)?(?=[ \t]+\S)/, '$&\\');
 }
 
 function escapeBold(title: string): string {
@@ -56,7 +61,7 @@ export function stepToMarkdown(step: PlanStep, describe: (state: PlanStepState) 
     const state = stepState(step);
     const label = state === 'open' || state === 'done' ? '' : ` (${describe(state)})`;
 
-    return [`- ${state === 'done' ? '[x]' : '[ ]'} ${step.title}${label}`, ...noteLines(step, INDENT)].join('\n');
+    return [`- ${state === 'done' ? '[x]' : '[ ]'} ${oneLine(step.title)}${label}`, ...noteLines(step, INDENT)].join('\n');
 }
 
 /*
@@ -66,7 +71,7 @@ export function stepToMarkdown(step: PlanStep, describe: (state: PlanStepState) 
  * A line of text the reader would take for markup starts with a backslash, which the reader drops.
  */
 export function planToMarkdown(plan: Plan): string {
-    const blocks: string[] = [`# ${plan.meta.title}`];
+    const blocks: string[] = [`# ${oneLine(plan.meta.title)}`];
 
     if (plan.meta.summary) {
         blocks.push(escapeText(plan.meta.summary));
@@ -75,10 +80,14 @@ export function planToMarkdown(plan: Plan): string {
     const stepLines = (step: PlanStep, depth: number): string[] => {
         const indent = INDENT.repeat(depth);
         const inner = INDENT.repeat(depth + 1);
-        const lines = [`${indent}- ${PLAN_STATE_MARKERS[stepState(step)]} ${step.title}`];
+        const lines = [`${indent}- ${PLAN_STATE_MARKERS[stepState(step)]} ${oneLine(step.title)}`];
 
-        for (const line of step.description?.split('\n') ?? []) {
-            lines.push(line === '' ? '' : `${inner}${escapeLine(line)}`);
+        if (step.description) {
+            lines.push(
+                ...escapeText(step.description)
+                    .split('\n')
+                    .map((line) => (line === '' ? '' : `${inner}${line}`))
+            );
         }
 
         lines.push(...noteLines(step, inner));
@@ -91,9 +100,11 @@ export function planToMarkdown(plan: Plan): string {
     };
 
     const textBlock = (item: Extract<PlanItem, { type: 'text' }>): string => {
-        const [first = '', ...rest] = item.description?.split('\n') ?? [];
+        const lines = item.description?.split('\n') ?? [];
+        // The reader trims what follows the title, so an indented first line goes under it.
+        const first = /^\s/.test(lines[0] ?? '') ? '' : lines.shift();
 
-        return [`> **${escapeBold(item.title)}**${first ? ` ${first}` : ''}`, ...rest.map((line) => `> ${escapeQuoted(line)}`)].join('\n');
+        return [`> **${escapeBold(oneLine(item.title))}**${first ? ` ${first}` : ''}`, ...lines.map((line) => `> ${escapeQuoted(line)}`)].join('\n');
     };
 
     const itemBlocks = (items: readonly PlanItem[]): string[] => {
@@ -145,7 +156,7 @@ export function planToMarkdown(plan: Plan): string {
         }
 
         flushLoose();
-        blocks.push(`## ${item.title}`);
+        blocks.push(`## ${oneLine(item.title)}`);
 
         if (item.description) {
             blocks.push(escapeText(item.description));
@@ -176,6 +187,18 @@ function indentOf(line: string): number {
     return width;
 }
 
+function dropIndent(line: string, width: number): string {
+    let rest = line;
+    let left = width;
+
+    while (left > 0 && /^[ \t]/.test(rest)) {
+        left -= indentOf(rest[0]!);
+        rest = rest.slice(1);
+    }
+
+    return rest;
+}
+
 function appendLine(value: string | undefined, line: string, blanks = 0): string {
     return value === undefined ? line : `${value}\n${'\n'.repeat(blanks)}${line}`;
 }
@@ -191,6 +214,7 @@ export function parsePlanMarkdown(markdown: string): { ok: true; draft: PlanDraf
     let text: PlanDraftText | null = null;
     // The text the last line of prose went on and the blank lines since, so a paragraph break inside it stays.
     let continuing: object | null = null;
+    let proseIndent = 0;
     let blanks = 0;
 
     const container = (): PlanDraftItem[] => (section ? section.items : draft.items) as PlanDraftItem[];
@@ -222,13 +246,16 @@ export function parsePlanMarkdown(markdown: string): { ok: true; draft: PlanDraf
         continuing = null;
         blanks = 0;
 
-        const blanksBefore = (target: object): number => {
+        const appendProse = (value: string | undefined, target: object): string => {
+            if (previous !== target) {
+                proseIndent = indent;
+            }
+
             continuing = target;
 
-            return previous === target ? gap : 0;
+            return appendLine(value, dropEscape(dropIndent(raw, proseIndent)), previous === target ? gap : 0);
         };
 
-        const plain = dropEscape(content);
         const heading = /^(#{1,6})\s+(.*)$/.exec(content);
 
         if (heading && indent < 4) {
@@ -297,7 +324,7 @@ export function parsePlanMarkdown(markdown: string): { ok: true; draft: PlanDraf
             if (quote) {
                 owner.note = appendLine(owner.note, quote[1]!);
             } else {
-                owner.description = appendLine(owner.description, plain, blanksBefore(owner));
+                owner.description = appendProse(owner.description, owner);
             }
 
             continue;
@@ -322,13 +349,13 @@ export function parsePlanMarkdown(markdown: string): { ok: true; draft: PlanDraf
         }
 
         if (!section && draft.items.length === 0) {
-            draft.meta = { ...draft.meta, summary: appendLine(draft.meta?.summary, plain, blanksBefore(draft)) };
+            draft.meta = { ...draft.meta, summary: appendProse(draft.meta?.summary, draft) };
 
             continue;
         }
 
         if (section && section.items.length === 0) {
-            section.description = appendLine(section.description, plain, blanksBefore(section));
+            section.description = appendProse(section.description, section);
 
             continue;
         }
