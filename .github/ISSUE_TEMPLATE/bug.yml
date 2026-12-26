@@ -63,8 +63,8 @@ body:
   - type: textarea
     id: impact
     attributes:
-      label: Impact on the other app
-      description: Whether the other app uses the same component or shell part in the same way, with its call sites, or that it does not.
+      label: Impact on the other apps
+      description: The other apps' call sites that use the same component or shell part in the same way. Say so when there are none.
     validations:
       required: true
   - type: input

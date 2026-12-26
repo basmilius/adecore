@@ -17,8 +17,7 @@ const DOCS = absolute('docs');
 
 const EXPORT_TABLE_TAG = /^<ExportTable\s+entry="([^"]+)"\s*\/>$/;
 
-const DECLARATION =
-    '(?:export\\s+)?(?:declare\\s+)?(?:default\\s+)?(?:abstract\\s+)?(?:async\\s+)?(function\\*?|class|const|let|var|interface|type|enum|namespace)\\s+';
+const DECLARATION = '(?:abstract\\s+)?(?:async\\s+)?(function\\*?|class|const|let|var|interface|type|enum|namespace)\\s+';
 
 const DEFAULT_DECLARATION = /^export\s+default\s+(?:abstract\s+)?(?:async\s+)?(function\*?|class)\s+([\w$]+)/m;
 
@@ -78,7 +77,10 @@ function kindOf(file: string, name: string, typeOnly: boolean, seen = new Set<st
     seen.add(key);
 
     const text = withoutComments(readFileSync(file, 'utf8'));
-    const pattern = name === 'default' ? DEFAULT_DECLARATION : new RegExp(`^\\s*${DECLARATION}(${name.replace('$', '\\$')})\\b`, 'm');
+    const pattern =
+        name === 'default'
+            ? DEFAULT_DECLARATION
+            : new RegExp(`^\\s*(?:export\\s+)?(?:declare\\s+)?(?:default\\s+)?${DECLARATION}(${name.replace('$', '\\$')})\\b`, 'm');
     const declaration = pattern.exec(text);
 
     if (declaration !== null) {
@@ -110,7 +112,10 @@ function kindOf(file: string, name: string, typeOnly: boolean, seen = new Set<st
     return fallback;
 }
 
-/* Every name an entry point exports, with the module it comes from, in the order the entry lists them. */
+/*
+ * Every name an entry point exports, with the module it comes from, in the order the entry lists them.
+ * A default export has no name of its own and is left out.
+ */
 export function exportRows(file: string, seen = new Set<string>()): ExportRow[] {
     if (seen.has(file)) {
         return [];
@@ -145,7 +150,7 @@ export function exportRows(file: string, seen = new Set<string>()): ExportRow[] 
         }
     }
 
-    for (const match of text.matchAll(new RegExp(`^export\\s+${DECLARATION.slice('(?:export\\s+)?'.length)}([\\w$]+)`, 'gm'))) {
+    for (const match of text.matchAll(new RegExp(`^export\\s+(?:declare\\s+)?${DECLARATION}([\\w$]+)`, 'gm'))) {
         const end = match.index + match[0].length;
 
         add(match[2]!, kindOfDeclaration(match[1]!, match[2]!, file, text.slice(end, end + 200)), file);
