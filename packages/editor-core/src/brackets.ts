@@ -72,12 +72,12 @@ function isCloser(character: string): boolean {
     return character === ')' || character === ']' || character === '}';
 }
 
-/* Where a comment that runs to `terminator` ends in `text`, or `to` when it goes on past it. */
-function commentEnd(state: BracketState, text: string, at: number, to: number, terminator: string): number {
+/* Where a comment that runs to `terminator` ends in `text`, or the end of `text` when it goes on past it. */
+function commentEnd(state: BracketState, text: string, at: number, terminator: string): number {
     const end = text.indexOf(terminator, at);
 
-    if (end < 0 || end + terminator.length > to) {
-        return to;
+    if (end < 0) {
+        return text.length;
     }
 
     state.mode = 'code';
@@ -86,11 +86,11 @@ function commentEnd(state: BracketState, text: string, at: number, to: number, t
 }
 
 /*
- * Lexes `text` from `from` to `to`, continuing `state`, and reports every bracket of the code at its offset plus
- * `offset`. A piece has to end at a line break or the end of the text, as nothing here looks past one.
+ * Lexes `text`, continuing `state`, and reports every bracket of the code at its offset plus `offset`. A piece of a
+ * document has to end at a line break or where the document does, as nothing here looks past one.
  */
-export function lexBrackets(state: BracketState, rules: LexerRules, text: string, from: number, to: number, offset: number, visitor: BracketVisitor): void {
-    for (let at = from; at < to; at++) {
+export function lexBrackets(state: BracketState, rules: LexerRules, text: string, offset: number, visitor: BracketVisitor): void {
+    for (let at = 0; at < text.length; at++) {
         const char = text[at]!;
 
         if (state.mode !== 'code') {
@@ -98,7 +98,7 @@ export function lexBrackets(state: BracketState, rules: LexerRules, text: string
                 case 'line-comment': {
                     const end = text.indexOf('\n', at);
 
-                    if (end < 0 || end >= to) {
+                    if (end < 0) {
                         return;
                     }
 
@@ -108,11 +108,11 @@ export function lexBrackets(state: BracketState, rules: LexerRules, text: string
                     continue;
                 }
                 case 'block-comment':
-                    at = commentEnd(state, text, at, to, '*/');
+                    at = commentEnd(state, text, at, '*/');
 
                     continue;
                 case 'markup-comment':
-                    at = commentEnd(state, text, at, to, '-->');
+                    at = commentEnd(state, text, at, '-->');
 
                     continue;
                 case 'string':
@@ -152,8 +152,6 @@ export function lexBrackets(state: BracketState, rules: LexerRules, text: string
 
                     continue;
             }
-
-            continue;
         }
 
         if (isSpace(char)) {
@@ -209,7 +207,7 @@ export function lexBrackets(state: BracketState, rules: LexerRules, text: string
         } else if (isWordCharacter(char)) {
             const start = at;
 
-            while (at + 1 < to && isWordCharacter(text[at + 1]!)) {
+            while (at + 1 < text.length && isWordCharacter(text[at + 1]!)) {
                 at++;
             }
 
@@ -226,7 +224,7 @@ export function scanBrackets(text: string, language = 'typescript'): BracketInde
     const unmatched = new Set<number>();
     let open: number[] = [];
 
-    lexBrackets(initialBracketState(), lexerRules(language), text, 0, text.length, 0, {
+    lexBrackets(initialBracketState(), lexerRules(language), text, 0, {
         open(at) {
             open.push(at);
         },

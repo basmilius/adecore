@@ -1,7 +1,7 @@
 import { editRegions, phpLiteralAt, phpTagAt, type EditRegions } from './edit-regions.ts';
 import type { EditPlan, EditSource } from './edit-source.ts';
 import { type BlockComment, type CommentSyntax, commentSyntax } from './languages.ts';
-import { indentText, isBlank, rangeOf, whitespaceOf } from './line-text.ts';
+import { indentText, isBlank, rangeOf, touchedLines, whitespaceOf } from './line-text.ts';
 import { hasJsx } from './markup-regions.ts';
 import { mapOffset } from './offsets.ts';
 import { indentationColumn } from './structure.ts';
@@ -35,18 +35,13 @@ function syntaxOf(regions: EditRegions, options: CommentOptions, line: number, o
     return options.lineToken === undefined ? syntax : { ...syntax, line: options.lineToken };
 }
 
-/* The runs of adjacent lines the selections touch. A selection that ends at the start of a line does not touch it. */
+/* The runs of adjacent lines the selections touch, from the top of the text down. */
 function blocksOf(source: EditSource, selections: readonly Selection[], span?: CommentOptions['lineSpan']): Block[] {
     const blocks: Block[] = [];
     const ordered = selections.map((selection, index) => ({ ...rangeOf(selection), index })).sort((left, right) => left.from - right.from);
 
     for (const { from, to, index } of ordered) {
-        let first = source.lineAt(from);
-        let last = source.lineAt(to);
-
-        if (last > first && source.line(last).start === to) {
-            last--;
-        }
+        let { first, last } = touchedLines(source, from, to);
 
         if (span) {
             first = span(first).first;
@@ -207,7 +202,7 @@ export function planLineComments(source: EditSource, selections: readonly Select
         return null;
     }
 
-    return { edits, selections: finalSelections(source, selections, blocks, edits, allCommented, placed, lineBased, options.lineSpan) };
+    return { edits, selections: finalSelections(source, selections, blocks, edits, placed, lineBased, options.lineSpan) };
 }
 
 /* The indentation of the least indented non-blank line, infinite when every line is blank. */
@@ -282,10 +277,9 @@ function commentLine(
     return { from: short ? start : markerAt, to: blank ? start + text.length : end, text: padding + open + (blank ? '  ' : ` ${body} `) + close };
 }
 
+/* Null for a blank line, which has no comment to take off; any other line has the markers of `syntax`. */
 function uncommentLine(start: number, text: string, syntax: CommentSyntax): TextEdit | null {
-    const trimmed = text.trim();
-
-    if (trimmed === '') {
+    if (isBlank(text)) {
         return null;
     }
 
@@ -293,21 +287,10 @@ function uncommentLine(start: number, text: string, syntax: CommentSyntax): Text
     let rest: string;
 
     if (syntax.line !== null) {
-        const marker = syntax.line.trimEnd();
-
-        if (!trimmed.startsWith(marker)) {
-            return null;
-        }
-
-        const body = text.slice(leading.length + marker.length);
+        const body = text.slice(leading.length + syntax.line.trimEnd().length);
         rest = body.startsWith(' ') ? body.slice(1) : body;
     } else {
         const { open, close } = syntax.block!;
-
-        if (!trimmed.startsWith(open) || !trimmed.endsWith(close)) {
-            return null;
-        }
-
         const inner = text.trimEnd().slice(leading.length + open.length, -close.length);
         rest = (inner.startsWith(' ') ? inner.slice(1) : inner).replace(/ $/, '');
         rest += text.slice(text.trimEnd().length);
@@ -327,16 +310,13 @@ function finalSelections(
     selections: readonly Selection[],
     blocks: readonly Block[],
     edits: readonly TextEdit[],
-    allCommented: boolean,
     placed: ReadonlySet<number>,
     syntaxes: ReadonlyMap<number, CommentSyntax>,
     span: CommentOptions['lineSpan']
 ): Selection[] {
-    const sorted = [...edits].sort((left, right) => left.from - right.from);
-
     const result = selections.map((selection) => ({
-        anchor: mapOffset(selection.anchor, sorted, true),
-        head: mapOffset(selection.head, sorted, true)
+        anchor: mapOffset(selection.anchor, edits, true),
+        head: mapOffset(selection.head, edits, true)
     }));
 
     const moveCarets = blocks.every((block) => block.carets.length === 1 || block.first === block.last);
@@ -358,7 +338,7 @@ function finalSelections(
                     continue;
                 }
 
-                result[index] = caretAfter(source, sorted, line, span?.(line).last ?? line, selection.head, allCommented, placed, syntax);
+                result[index] = caretAfter(source, edits, line, span?.(line).last ?? line, selection.head, placed, syntax);
 
                 continue;
             }
@@ -367,7 +347,7 @@ function finalSelections(
             const whole = source.line(line).start === from && source.line(lastLine).next === to;
 
             if (whole) {
-                const start = geometryOf(source, sorted, line).start;
+                const start = geometryOf(source, edits, line).start;
 
                 result[index] =
                     selection.anchor <= selection.head ? { anchor: start, head: result[index]!.head } : { anchor: result[index]!.anchor, head: start };
@@ -384,13 +364,12 @@ function caretAfter(
     line: number,
     lastLine: number,
     offset: number,
-    allCommented: boolean,
     placed: ReadonlySet<number>,
     syntax: CommentSyntax
 ): Selection {
     const geometry = geometryOf(source, edits, line);
 
-    if (placed.has(line) && !allCommented) {
+    if (placed.has(line)) {
         const caret = syntax.line === null ? geometry.start + geometry.length - syntax.block!.close.length - 1 : geometry.start + geometry.length;
 
         return { anchor: caret, head: caret };

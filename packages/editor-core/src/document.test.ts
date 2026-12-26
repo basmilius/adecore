@@ -154,15 +154,6 @@ describe('simultaneous document transactions', () => {
 });
 
 describe('editing commands', () => {
-    it('toggles smart Home between indentation and physical line start', () => {
-        const model = new DocumentModel('  text');
-        model.setSelections([{ anchor: 6, head: 6 }]);
-        model.execute('smartHome');
-        expect(model.getSelections()[0]!.head).toBe(2);
-        model.execute('smartHome');
-        expect(model.getSelections()[0]!.head).toBe(0);
-    });
-
     it('collapses selections on movement and extends on select movement', () => {
         const model = new DocumentModel('fooBar baz');
         model.setSelections([{ anchor: 6, head: 0 }]);

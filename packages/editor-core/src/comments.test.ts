@@ -1,44 +1,7 @@
 import { describe, expect, it, test } from 'bun:test';
 import { DocumentModel } from './document.ts';
+import { parse, run } from './marked-text.fixture.test.ts';
 import type { CommandOptions, EditorCommand } from './types.ts';
-
-/* `¦` marks a caret, `[` and `]` a selection. */
-function parse(source: string): { text: string; selections: { anchor: number; head: number }[] } {
-    const open = source.indexOf('[');
-    const close = source.indexOf(']');
-
-    if (open >= 0 && close >= 0) {
-        const text = source.slice(0, open) + source.slice(open + 1, close) + source.slice(close + 1);
-
-        return { text, selections: [{ anchor: open, head: close - 1 }] };
-    }
-
-    const caret = source.indexOf('¦');
-
-    return { text: source.replace('¦', ''), selections: [{ anchor: caret, head: caret }] };
-}
-
-function render(model: DocumentModel): string {
-    const [selection] = model.getSelections();
-    const text = model.getText();
-
-    if (selection!.anchor === selection!.head) {
-        return text.slice(0, selection!.head) + '¦' + text.slice(selection!.head);
-    }
-
-    const from = Math.min(selection!.anchor, selection!.head);
-    const to = Math.max(selection!.anchor, selection!.head);
-
-    return `${text.slice(0, from)}[${text.slice(from, to)}]${text.slice(to)}`;
-}
-
-function run(command: EditorCommand, source: string, expected: string, options: CommandOptions = {}): void {
-    const initial = parse(source);
-    const model = new DocumentModel(initial.text);
-    model.setSelections(initial.selections);
-    model.execute(command, { language: 'typescript', ...options });
-    expect(render(model)).toBe(expected);
-}
 
 function line(source: string, expected: string, options: CommandOptions = {}): void {
     return run('toggleLineComment', source, expected, options);
@@ -46,6 +9,23 @@ function line(source: string, expected: string, options: CommandOptions = {}): v
 
 function block(source: string, expected: string, options: CommandOptions = {}): void {
     return run('toggleBlockComment', source, expected, options);
+}
+
+/* Toggles the comment of the line at `index` from a caret at its start, and tells whether the command did anything. */
+function toggleLine(model: DocumentModel, index: number, language: string): boolean {
+    const { start } = model.getLine(index);
+    model.setSelections([{ anchor: start, head: start }]);
+
+    return model.execute('toggleLineComment', { language });
+}
+
+/* The block command leaves a marked PHP text as it is, and says so. */
+function refusesBlock(source: string): void {
+    const initial = parse(source);
+    const model = new DocumentModel(initial.text);
+    model.setSelections([initial.selection]);
+    expect(model.execute('toggleBlockComment', { language: 'php' })).toBe(false);
+    expect(model.getText()).toBe(initial.text);
 }
 
 describe('line comments', () => {
@@ -60,15 +40,15 @@ describe('line comments', () => {
     });
 
     it('puts the markers at the smallest indentation', () => {
-        line('[    a\n  b\n      c]', '[  //   a\n  // b\n  //     c]');
-        line('[\ta\n\t\tb]', '[\t// a\n\t// \tb]');
+        line('«    a\n  b\n      c»', '«  //   a\n  // b\n  //     c»');
+        line('«\ta\n\t\tb»', '«\t// a\n\t// \tb»');
     });
 
     it('comments blank lines of a selection with a bare marker and decides by the others', () => {
-        line('[a\n\nb]', '[// a\n//\n// b]');
-        line('[// a\n//\n// b]', '[a\n\nb]');
-        line('[// a\n\n// b]', '[a\n\nb]');
-        line('[// a\nb]', '[// // a\n// b]');
+        line('«a\n\nb»', '«// a\n//\n// b»');
+        line('«// a\n//\n// b»', '«a\n\nb»');
+        line('«// a\n\n// b»', '«a\n\nb»');
+        line('«// a\nb»', '«// // a\n// b»');
     });
 
     it('aligns with a comment on the line above', () => {
@@ -81,8 +61,8 @@ describe('line comments', () => {
     });
 
     it('keeps a selection of whole lines whole', () => {
-        line('[one\ntwo\n]three', '[// one\n// two\n]three');
-        line('o[ne\ntw]o', '// o[ne\n// tw]o');
+        line('«one\ntwo\n»three', '«// one\n// two\n»three');
+        line('o«ne\ntw»o', '// o«ne\n// tw»o');
     });
 
     it('keeps the direction of a selection', () => {
@@ -128,7 +108,7 @@ describe('line comments', () => {
     it('wraps each line where the language has only block comments', () => {
         line('a { color: red; }¦\nb', '/* a { color: red; } */\nb¦', { language: 'css' });
         line('/* a { color: red; } */¦\nb', 'a { color: red; }\nb¦', { language: 'css' });
-        line('[a\n\nb]', '[/* a */\n\n/* b */]', { language: 'css' });
+        line('«a\n\nb»', '«/* a */\n\n/* b */»', { language: 'css' });
         line('<div>¦\nb', '<!-- <div> -->\nb¦', { language: 'html' });
         line('  <div>¦\nx', '  <!-- <div> -->\nx¦', { language: 'html' });
         line('# title¦\nb', '<!-- # title -->\nb¦', { language: 'markdown' });
@@ -147,8 +127,8 @@ describe('line comments', () => {
 
 describe('block comments', () => {
     it('wraps a selection and takes the markers off again', () => {
-        block('foo [bar] baz', 'foo [/* bar */] baz');
-        block('foo [/* bar */] baz', 'foo [bar] baz');
+        block('foo «bar» baz', 'foo «/* bar */» baz');
+        block('foo «/* bar */» baz', 'foo «bar» baz');
         block('foo /* bar ¦*/ baz', 'foo bar¦ baz');
     });
 
@@ -187,25 +167,25 @@ describe('block comments', () => {
     });
 
     it('puts a selection of whole lines between lines of their own', () => {
-        block('[a\n  b\n]c', '[/*\na\n  b\n*/\n]c');
-        block('[  a\n  b\n]c', '[  /*\n  a\n  b\n  */\n]c');
+        block('«a\n  b\n»c', '«/*\na\n  b\n*/\n»c');
+        block('«  a\n  b\n»c', '«  /*\n  a\n  b\n  */\n»c');
     });
 
     it('uses the markers of the language and skips what has none', () => {
-        block('[<div>]\nx', '[<!-- <div> -->]\nx', { language: 'html' });
-        block('[<!-- x -->]\ny', '[x]\ny', { language: 'html' });
-        block('[a { }]\ny', '[/* a { } */]\ny', { language: 'css' });
-        block('[x]\ny', '[x]\ny', { language: 'python' });
+        block('«<div>»\nx', '«<!-- <div> -->»\nx', { language: 'html' });
+        block('«<!-- x -->»\ny', '«x»\ny', { language: 'html' });
+        block('«a { }»\ny', '«/* a { } */»\ny', { language: 'css' });
+        block('«x»\ny', '«x»\ny', { language: 'python' });
     });
 
     it('refuses a selection that holds a closing marker or cuts through a comment', () => {
-        block('[a /* b */ c]\nx', '[a /* b */ c]\nx');
-        block('/* a [b] c */\nx', '/* a [b] c */\nx');
+        block('«a /* b */ c»\nx', '«a /* b */ c»\nx');
+        block('/* a «b» c */\nx', '/* a «b» c */\nx');
     });
 
     it('uses the markers of the region in a Vue file', () => {
-        block('<script>\n[foo()]\n</script>', '<script>\n[/* foo() */]\n</script>', { language: 'vue' });
-        block('<template>\n[<div/>]\n</template>', '<template>\n[<!-- <div/> -->]\n</template>', { language: 'vue' });
+        block('<script>\n«foo()»\n</script>', '<script>\n«/* foo() */»\n</script>', { language: 'vue' });
+        block('<template>\n«<div/>»\n</template>', '<template>\n«<!-- <div/> -->»\n</template>', { language: 'vue' });
     });
 });
 
@@ -225,9 +205,7 @@ describe('comments in embedded markup', () => {
                 const source = `const view = (\n    <div>\n        ¦${text}\n    </div>\n);`;
                 const model = commented(source, language);
                 expect(model.getText()).toBe(source.replace('¦' + text, `{/* ${text} */}`));
-                const at = model.getLine(2).start;
-                model.setSelections([{ anchor: at, head: at }]);
-                model.execute('toggleLineComment', { language });
+                toggleLine(model, 2, language);
                 expect(model.getText()).toBe(source.replace('¦', ''));
             }
         });
@@ -256,8 +234,8 @@ describe('comments in embedded markup', () => {
     });
 
     it('wraps and unwraps a selected JSX text range', () => {
-        block('const view = <div>[text]</div>;', 'const view = <div>[{/* text */}]</div>;', { language: 'tsx' });
-        block('const view = <div>[{/* text */}]</div>;', 'const view = <div>[text]</div>;', { language: 'tsx' });
+        block('const view = <div>«text»</div>;', 'const view = <div>«{/* text */}»</div>;', { language: 'tsx' });
+        block('const view = <div>«{/* text */}»</div>;', 'const view = <div>«text»</div>;', { language: 'tsx' });
         block('const view = <div>{/* te¦xt */}</div>;', 'const view = <div>te¦xt</div>;', { language: 'tsx' });
     });
 
@@ -359,9 +337,7 @@ describe('JSX line comment context remains stable across toggles', () => {
     it('keeps a self-closing element within JavaScript parentheses in script syntax', () => {
         const source = 'const view = <div>{items.map(item => (\n    <li />\n))}</div>;';
         const model = new DocumentModel(source);
-        const at = model.getLine(1).start;
-        model.setSelections([{ anchor: at, head: at }]);
-        model.execute('toggleLineComment', { language: 'tsx' });
+        toggleLine(model, 1, 'tsx');
         expect(model.getLine(1).text).toBe('    // <li />');
     });
 });
@@ -370,33 +346,23 @@ describe('JSX attribute comments retain child context', () => {
     it('toggles a child after commenting an attribute and restores both', () => {
         const source = 'const view = <div>\n    <Foo\n        bar="x"\n    />\n    text\n</div>;';
         const model = new DocumentModel(source);
-
-        const toggle = (line: number) => {
-            const at = model.getLine(line).start;
-            model.setSelections([{ anchor: at, head: at }]);
-            model.execute('toggleLineComment', { language: 'tsx' });
-        };
-
-        toggle(2);
+        toggleLine(model, 2, 'tsx');
         const attributeComment = model.getText();
         expect(model.getLine(2).text).toBe('        // bar="x"');
-        toggle(4);
+        toggleLine(model, 4, 'tsx');
         expect(model.getLine(4).text).toBe('    {/* text */}');
-        toggle(4);
+        toggleLine(model, 4, 'tsx');
         expect(model.getText()).toBe(attributeComment);
-        toggle(2);
+        toggleLine(model, 2, 'tsx');
         expect(model.getText()).toBe(source);
     });
 
     it('recognizes children around block comments between attributes', () => {
         const source = 'const view = <div>\n    <Foo\n        /* bar="x" */\n    />\n    text\n</div>;';
         const model = new DocumentModel(source);
-        const at = model.getLine(4).start;
-        model.setSelections([{ anchor: at, head: at }]);
-        model.execute('toggleLineComment', { language: 'tsx' });
+        toggleLine(model, 4, 'tsx');
         expect(model.getLine(4).text).toBe('    {/* text */}');
-        model.setSelections([{ anchor: at, head: at }]);
-        model.execute('toggleLineComment', { language: 'tsx' });
+        toggleLine(model, 4, 'tsx');
         expect(model.getText()).toBe(source);
     });
 });
@@ -454,9 +420,7 @@ describe('PHP tag scans preserve comments and malformed input', () => {
     it('finds a script after many malformed tag starts', () => {
         const source = '<a'.repeat(1000) + '<script>\nrun();\n</script>';
         const model = new DocumentModel(source);
-        const at = model.getLine(1).start;
-        model.setSelections([{ anchor: at, head: at }]);
-        model.execute('toggleLineComment', { language: 'php' });
+        toggleLine(model, 1, 'php');
         expect(model.getLine(1).text).toBe('// run();');
     });
 
@@ -464,9 +428,7 @@ describe('PHP tag scans preserve comments and malformed input', () => {
         for (const expression of ['$nonce', '"?>"']) {
             const source = `<script <?= ${expression} ?>>\nrun();\n</script>`;
             const model = new DocumentModel(source);
-            const at = model.getLine(1).start;
-            model.setSelections([{ anchor: at, head: at }]);
-            model.execute('toggleLineComment', { language: 'php' });
+            toggleLine(model, 1, 'php');
             expect(model.getLine(1).text).toBe('// run();');
         }
     });
@@ -476,9 +438,7 @@ describe('PHP tag scans preserve comments and malformed input', () => {
 
         for (let line = 0; line < 3; line++) {
             const model = new DocumentModel(source);
-            const at = model.getLine(line).start;
-            model.setSelections([{ anchor: at, head: at }]);
-            expect(model.execute('toggleLineComment', { language: 'php' })).toBe(false);
+            expect(toggleLine(model, line, 'php')).toBe(false);
             expect(model.getText()).toBe(source);
         }
     });
@@ -492,20 +452,14 @@ describe('PHP tag scans preserve comments and malformed input', () => {
     it('does not close an HTML comment at a marker in a PHP string', () => {
         const source = '<!--\n<?php echo "-->"; ?>\n<p>protected</p>\n-->\n<p>outside</p>';
         const model = new DocumentModel(source);
-        let at = model.getLine(2).start;
-        model.setSelections([{ anchor: at, head: at }]);
-        expect(model.execute('toggleLineComment', { language: 'php' })).toBe(false);
-        at = model.getLine(4).start;
-        model.setSelections([{ anchor: at, head: at }]);
-        model.execute('toggleLineComment', { language: 'php' });
+        expect(toggleLine(model, 2, 'php')).toBe(false);
+        toggleLine(model, 4, 'php');
         expect(model.getLine(4).text).toBe('<!-- <p>outside</p> -->');
     });
 
     it('does not close a raw script at a namespaced tag', () => {
         const model = new DocumentModel('<script>\n</script:other>\nrun();\n</script>');
-        const at = model.getLine(2).start;
-        model.setSelections([{ anchor: at, head: at }]);
-        model.execute('toggleLineComment', { language: 'php' });
+        toggleLine(model, 2, 'php');
         expect(model.getLine(2).text).toBe('// run();');
     });
 });
@@ -513,9 +467,7 @@ describe('PHP tag scans preserve comments and malformed input', () => {
 test('PHP comment lookup handles many tags without repeatedly scanning their whole line', () => {
     const source = '<div></div>'.repeat(1000) + '<script>\nrun();\n</script>';
     const model = new DocumentModel(source);
-    const at = model.getLine(1).start;
-    model.setSelections([{ anchor: at, head: at }]);
-    expect(model.execute('toggleLineComment', { language: 'php' })).toBe(true);
+    expect(toggleLine(model, 1, 'php')).toBe(true);
     expect(model.getLine(1).text).toBe('// run();');
 });
 
@@ -526,9 +478,7 @@ describe('PHP literal values stay unchanged by comment commands', () => {
 
             for (let line = 1; line <= 3; line++) {
                 const model = new DocumentModel(source);
-                const at = model.getLine(line).start;
-                model.setSelections([{ anchor: at, head: at }]);
-                expect(model.execute('toggleLineComment', { language: 'php' })).toBe(false);
+                expect(toggleLine(model, line, 'php')).toBe(false);
                 expect(model.getText()).toBe(source);
             }
         }
@@ -540,9 +490,7 @@ describe('PHP literal values stay unchanged by comment commands', () => {
 
             for (let line = 1; line <= 3; line++) {
                 const model = new DocumentModel(source);
-                const at = model.getLine(line).start;
-                model.setSelections([{ anchor: at, head: at }]);
-                expect(model.execute('toggleLineComment', { language: 'php' })).toBe(false);
+                expect(toggleLine(model, line, 'php')).toBe(false);
                 expect(model.getText()).toBe(source);
             }
         }
@@ -611,8 +559,8 @@ describe('PHP comment boundary safety', () => {
 
     test('closing-tag text in HTML can still be commented and toggled back', () => {
         line('<div>?>¦</div>', '<!-- <div>?></div> -->¦', { language: 'php' });
-        block('[<div>?> text</div>]', '[<!--\n<div>?> text</div>\n-->]', { language: 'php' });
-        block('[run();]', '[/*\nrun();\n*/]', { language: 'php' });
+        block('«<div>?> text</div>»', '«<!--\n<div>?> text</div>\n-->»', { language: 'php' });
+        block('«run();»', '«/*\nrun();\n*/»', { language: 'php' });
     });
 });
 
@@ -622,35 +570,27 @@ test('PHP comment lookup does not charge every tag for the whole template', () =
     const model = new DocumentModel(source);
     expect(model.execute('toggleLineComment', { language: 'php' })).toBe(true);
     expect(model.getLine(0).text).toBe('<!-- ' + row.trimEnd() + ' -->');
-    const end = model.getLine(6000).start;
-    model.setSelections([{ anchor: end, head: end }]);
-    model.execute('toggleLineComment', { language: 'php' });
+    toggleLine(model, 6000, 'php');
     expect(model.getLine(6000).text).toBe('<!-- <p>last</p> -->');
 });
 
 test('immediately closed HTML comments do not swallow later PHP markup', () => {
     for (const empty of ['<!-->', '<!--->']) {
         const model = new DocumentModel(empty + '\n<p>text</p>');
-        const at = model.getLine(1).start;
-        model.setSelections([{ anchor: at, head: at }]);
-        expect(model.execute('toggleLineComment', { language: 'php' })).toBe(true);
+        expect(toggleLine(model, 1, 'php')).toBe(true);
         expect(model.getLine(1).text).toBe('<!-- <p>text</p> -->');
     }
 });
 
 test('PHP block selections can end in a line comment', () => {
     for (const token of ['//', '#']) {
-        block('<?php\n[$a = 1; ' + token + ' note]', '<?php\n[/*\n$a = 1; ' + token + ' note\n*/]', { language: 'php' });
+        block('<?php\n«$a = 1; ' + token + ' note»', '<?php\n«/*\n$a = 1; ' + token + ' note\n*/»', { language: 'php' });
     }
 });
 
 test('PHP block selections still refuse mismatched comment contexts', () => {
-    for (const source of ['<?php\n$a = 1; /* x [y */ z]', '<?php\n[$a = 1; /* x]', '<?php\n$a = 1; // [note\nnext();]']) {
-        const initial = parse(source);
-        const model = new DocumentModel(initial.text);
-        model.setSelections(initial.selections);
-        expect(model.execute('toggleBlockComment', { language: 'php' })).toBe(false);
-        expect(model.getText()).toBe(initial.text);
+    for (const source of ['<?php\n$a = 1; /* x «y */ z»', '<?php\n«$a = 1; /* x»', '<?php\n$a = 1; // «note\nnext();»']) {
+        refusesBlock(source);
     }
 });
 
@@ -658,11 +598,9 @@ test('PHP script comments preserve their script region and PHP islands', () => {
     line('<script>\ncall();¦\n</script>', '<script>\n// call();\n</script>¦', { language: 'php' });
     const source = '<script>\nvar value = <?php\n$value = 1;\n?>;\n</script>';
     const model = new DocumentModel(source);
-    const at = model.getLine(1).start;
-    model.setSelections([{ anchor: at, head: at }]);
-    expect(model.execute('toggleLineComment', { language: 'php' })).toBe(false);
+    expect(toggleLine(model, 1, 'php')).toBe(false);
     expect(model.getText()).toBe(source);
-    block('<script>\n[call(); // note]\n</script>', '<script>\n[/* call(); // note */]\n</script>', { language: 'php' });
+    block('<script>\n«call(); // note»\n</script>', '<script>\n«/* call(); // note */»\n</script>', { language: 'php' });
 });
 
 test('comment commands leave multiline script templates unchanged', () => {
@@ -691,8 +629,8 @@ test('PHP comments leave multiline tag boundaries and attributes unchanged', () 
         expect(model.getText()).toBe(source);
     }
 
-    block('<div [title="x"]>', '<div [title="x"]>', { language: 'php' });
-    block('[<div title="x]">', '[<div title="x]">', { language: 'php' });
+    block('<div «title="x"»>', '<div «title="x"»>', { language: 'php' });
+    block('«<div title="x»">', '«<div title="x»">', { language: 'php' });
     const model = new DocumentModel(source);
     model.setSelections([{ anchor: 0, head: source.length }]);
     model.execute('toggleLineComment', { language: 'php' });
@@ -707,35 +645,25 @@ test('PHP title and textarea contents stay literal under comment commands', () =
         model.setSelections([{ anchor: bounds.start, head: bounds.end }]);
         expect(model.execute('toggleLineComment', { language: 'php' })).toBe(false);
         expect(model.execute('toggleBlockComment', { language: 'php' })).toBe(false);
-        const at = model.getLine(3).start;
-        model.setSelections([{ anchor: at, head: at }]);
-        model.execute('toggleLineComment', { language: 'php' });
+        toggleLine(model, 3, 'php');
         expect(model.getLine(3).text).toBe('<!-- <p>markup</p> -->');
     }
 });
 
 test('PHP and script block selections leave a partial line comment intact', () => {
-    for (const sample of ['<?php\n[$a = 1; // fo]o', '<?php\n[$a = 1; # fo]o', '<script>\n[a = 1; // fo]o\n</script>', '<?php\n[$a; // foo ]?>']) {
-        const initial = parse(sample);
-        const model = new DocumentModel(initial.text);
-        model.setSelections(initial.selections);
-        expect(model.execute('toggleBlockComment', { language: 'php' })).toBe(false);
-        expect(model.getText()).toBe(initial.text);
+    for (const sample of ['<?php\n«$a = 1; // fo»o', '<?php\n«$a = 1; # fo»o', '<script>\n«a = 1; // fo»o\n</script>', '<?php\n«$a; // foo »?>']) {
+        refusesBlock(sample);
     }
 
-    block('<?php\n[$a; // note]  ', '<?php\n[/* $a; // note */]  ', { language: 'php' });
+    block('<?php\n«$a; // note»  ', '<?php\n«/* $a; // note */»  ', { language: 'php' });
 });
 
 test('block selections cannot cross PHP script-element boundaries', () => {
     for (const sample of [
-        '<script>[a();</script><script>b();]</script>',
-        '<script>[a();</SCRIPT ><script>b();]</script>',
-        '<script>[a();</script><?php $b = 1;]'
+        '<script>«a();</script><script>b();»</script>',
+        '<script>«a();</SCRIPT ><script>b();»</script>',
+        '<script>«a();</script><?php $b = 1;»'
     ]) {
-        const initial = parse(sample);
-        const model = new DocumentModel(initial.text);
-        model.setSelections(initial.selections);
-        expect(model.execute('toggleBlockComment', { language: 'php' })).toBe(false);
-        expect(model.getText()).toBe(initial.text);
+        refusesBlock(sample);
     }
 });

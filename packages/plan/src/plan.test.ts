@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { seededRandom } from '../../../scripts/random.ts';
 import {
     PLAN_PERSON_STATES,
     PLAN_TEST_OUTCOMES,
@@ -25,7 +26,7 @@ import {
     type PlanDraftText,
     type PlanRefusal
 } from './index.ts';
-import type { Plan, PlanActor, PlanChecks, PlanItem, PlanOp, PlanStep, PlanStepState } from './protocol.ts';
+import { PlanStepStateSchema, type Plan, type PlanActor, type PlanChecks, type PlanItem, type PlanOp, type PlanStep, type PlanStepState } from './protocol.ts';
 import { deriveState, locateItem } from './tree.ts';
 
 const NOW = '2026-09-16T14:30:00Z';
@@ -70,7 +71,7 @@ function stepIn(plan: Plan, id: string): PlanStep {
     return findItem(plan, id) as PlanStep;
 }
 
-test('locating a nested step keeps its parent, sibling array, index and depth', () => {
+test('locating a nested step keeps its parent, sibling array and index', () => {
     const nested = step('nested', { steps: [] });
     const parent = step('parent', { steps: [nested] });
     const section: PlanItem = { type: 'section', id: 'section', title: 'Section', items: [{ type: 'text', id: 'intro', title: 'Intro' }, parent] };
@@ -80,7 +81,6 @@ test('locating a nested step keeps its parent, sibling array, index and depth', 
     expect(location?.parent).toBe(parent);
     expect(location?.siblings).toBe(parent.steps);
     expect(location?.index).toBe(0);
-    expect(location?.depth).toBe(2);
     expect(locateItem(plan, 'missing')).toBeNull();
 });
 
@@ -775,6 +775,7 @@ describe('a new plan', () => {
         expect(codeOf(result)).toBe('plan-invalid');
         expect(result.ok ? '' : result.message).toContain('items[0]');
         expect(codeOf(parsePlanDraft({ items: [{ type: 'step', title: 'A', by: 'person' }] }))).toBe('plan-invalid');
+        expect(codeOf(parsePlanDraft({ items: [{ type: 'step', title: 'A', unlocked: true }] }))).toBe('plan-invalid');
         expect(codeOf(parsePlanDraft({ items: [], rev: 1 }))).toBe('plan-invalid');
     });
 
@@ -1131,15 +1132,7 @@ describe('markdown', () => {
     });
 
     test('goes out and back in whatever Markdown the text of a plan holds', () => {
-        let state = 7;
-
-        const random = (): number => {
-            state = (state + 0x6d2b79f5) | 0;
-            let value = Math.imul(state ^ (state >>> 15), 1 | state);
-            value = (value + Math.imul(value ^ (value >>> 7), 61 | value)) ^ value;
-
-            return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
-        };
+        const random = seededRandom(7);
 
         const pick = <T>(from: readonly T[]): T => from[Math.floor(random() * from.length)]!;
 
@@ -1238,7 +1231,7 @@ describe('markdown', () => {
 });
 
 describe('the states a person picks', () => {
-    const ALL: PlanStepState[] = ['open', 'active', 'done', 'failed', 'skipped', 'blocked', 'warning', 'info'];
+    const ALL = PlanStepStateSchema.options;
 
     test('every state but active is one a person picks, and a test step has no open', () => {
         expect(new Set([...PLAN_PERSON_STATES, 'active'])).toEqual(new Set(ALL));

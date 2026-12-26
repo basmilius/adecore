@@ -1,42 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { DocumentModel } from './document.ts';
-import type { CommandOptions, EditorCommand } from './types.ts';
-
-/* `¦` marks a caret, `«` and `»` a selection. */
-function parse(source: string): { text: string; selection: { anchor: number; head: number } } {
-    const open = source.indexOf('«');
-    const close = source.indexOf('»');
-
-    if (open >= 0 && close >= 0) {
-        return { text: source.slice(0, open) + source.slice(open + 1, close) + source.slice(close + 1), selection: { anchor: open, head: close - 1 } };
-    }
-
-    const caret = source.indexOf('¦');
-
-    return { text: source.replace('¦', ''), selection: { anchor: caret, head: caret } };
-}
-
-function render(model: DocumentModel): string {
-    const selection = model.getSelections()[0]!;
-    const text = model.getText();
-
-    if (selection.anchor === selection.head) {
-        return text.slice(0, selection.head) + '¦' + text.slice(selection.head);
-    }
-
-    const from = Math.min(selection.anchor, selection.head);
-    const to = Math.max(selection.anchor, selection.head);
-
-    return `${text.slice(0, from)}«${text.slice(from, to)}»${text.slice(to)}`;
-}
-
-function run(command: EditorCommand, source: string, expected: string, options: CommandOptions = {}): void {
-    const initial = parse(source);
-    const model = new DocumentModel(initial.text);
-    model.setSelections([initial.selection]);
-    model.execute(command, { language: 'typescript', ...options });
-    expect(render(model)).toBe(expected);
-}
+import { run } from './marked-text.fixture.test.ts';
 
 describe('start new line', () => {
     it('opens a line below, whatever the caret splits, indented as Enter would', () => {

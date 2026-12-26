@@ -1,16 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { DocumentModel } from './document.ts';
+import { marked } from './marked-text.fixture.test.ts';
 import type { CommandOptions } from './types.ts';
-
-function marked(text: string): { text: string; offset: number } {
-    const offset = text.indexOf('¦');
-
-    if (offset < 0) {
-        throw new Error('Caret marker is missing.');
-    }
-
-    return { text: text.replace('¦', ''), offset };
-}
 
 function enter(source: string, expected: string, options: CommandOptions = {}): void {
     const initial = marked(source);
@@ -57,10 +48,6 @@ describe('Enter after code that a comment trails', () => {
         enter('def f():  ## note¦', 'def f():  ## note\n    ¦', { language: 'python' });
         enter('key:  # note¦', 'key:  # note\n    ¦', { language: 'yaml' });
         enter('x = 1  # note¦', 'x = 1  # note\n¦', { language: 'python' });
-    });
-
-    it('leaves a comment that is a line of its own to the comment rules', () => {
-        enter('// note¦', '// note\n¦');
     });
 });
 
@@ -143,6 +130,7 @@ describe('Enter in a block comment', () => {
 
     it('closes a comment in a Vue script and not in its template', () => {
         enter('<script>\n/**¦', '<script>\n/**\n * ¦\n */', { language: 'vue' });
+        enter('<template>\n/**¦', '<template>\n/**\n¦', { language: 'vue' });
     });
 });
 

@@ -1,18 +1,7 @@
 import { describe, expect, it } from 'bun:test';
+import { seededRandom } from '../../../scripts/random.ts';
 import { DocumentModel } from './document.ts';
 import type { Selection } from './types.ts';
-
-function random(seed: number): () => number {
-    let state = seed;
-
-    return () => {
-        state = (state + 0x6d2b79f5) | 0;
-        let value = Math.imul(state ^ (state >>> 15), 1 | state);
-        value = (value + Math.imul(value ^ (value >>> 7), 61 | value)) ^ value;
-
-        return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
-    };
-}
 
 /* The merge the document did before it sorted: every selection against every one before it, in the order they came. */
 function mergedOneByOne(text: string, selections: readonly Selection[]): Selection[] {
@@ -49,7 +38,7 @@ function mergedOneByOne(text: string, selections: readonly Selection[]): Selecti
 
 describe('many carets', () => {
     it('merge as they did one by one', () => {
-        const next = random(42);
+        const next = seededRandom(42);
         const text = 'ab\r\ncd😀ef\n'.repeat(20);
         const document = new DocumentModel(text);
 

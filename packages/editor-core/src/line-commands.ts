@@ -2,9 +2,11 @@ import type { EditPlan, EditSource } from './edit-source.ts';
 import { caseLabel, lineContinues } from './enter.ts';
 import { commentSyntax } from './languages.ts';
 import { indentsByBrackets } from './lexical.ts';
-import { isBlank, rangeOf, whitespaceOf } from './line-text.ts';
+import { isBlank, rangeOf, touchedLines, whitespaceOf } from './line-text.ts';
 import { markupGuard } from './markup-regions.ts';
 import { mapOffset } from './offsets.ts';
+import { wordCharacter } from './search.ts';
+import { skipWhitespace } from './trivia.ts';
 import type { Selection, TextEdit } from './types.ts';
 import type { TypingContext } from './typing-state.ts';
 
@@ -14,22 +16,9 @@ interface LineCommandOptions {
     unit: string;
 }
 
-const identifier = /[\p{L}\p{N}\p{M}\p{Pc}$]/u;
-
 /* How far the edits in front of an offset moved it. An edit that starts at the offset is not in front of it. */
 function shiftBefore(offset: number, edits: readonly TextEdit[]): number {
     return edits.filter((edit) => edit.from < offset).reduce((sum, edit) => sum + edit.text.length - (Math.min(edit.to, offset) - edit.from), 0);
-}
-
-function skipWhitespace(source: EditSource, from: number): number {
-    const last = source.line(source.lineCount - 1).end;
-    let offset = from;
-
-    while (offset < last && /\s/.test(source.charAt(offset))) {
-        offset++;
-    }
-
-    return offset;
 }
 
 /* What goes where two lines meet: nothing before a closer, a comma or a dot and after an opener, else a space. */
@@ -106,13 +95,9 @@ function joinRanges(source: EditSource, selections: readonly Selection[]): JoinR
     const ranges: JoinRange[] = [];
 
     for (const { from, to } of selections.map(rangeOf).sort((left, right) => left.from - right.from)) {
-        const first = source.lineAt(from);
-        let last = source.lineAt(from === to ? skipWhitespace(source, source.line(first).end) : to);
-
-        if (from !== to && last > first && source.line(last).start === to) {
-            last--;
-        }
-
+        const touched = touchedLines(source, from, to);
+        const { first } = touched;
+        const last = from === to ? source.lineAt(skipWhitespace(source, source.line(first).end)) : touched.last;
         const previous = ranges.at(-1);
 
         if (previous && first <= previous.last) {
@@ -214,11 +199,11 @@ function wordAround(source: EditSource, offset: number): { from: number; to: num
     let from = column;
     let to = column;
 
-    while (from > 0 && identifier.test(line.text[from - 1]!)) {
+    while (from > 0 && wordCharacter.test(line.text[from - 1]!)) {
         from--;
     }
 
-    while (to < line.text.length && identifier.test(line.text[to]!)) {
+    while (to < line.text.length && wordCharacter.test(line.text[to]!)) {
         to++;
     }
 
