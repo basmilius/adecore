@@ -1,4 +1,3 @@
-import type { EditorRange } from '@adecore/editor';
 import { StaleResultError, type Location, type PrepareRenameResult, type WorkspaceEdit } from '@adecore/lsp';
 import { messageOf } from './error-message.ts';
 import { KEY_PRIORITY } from './key-priority.ts';
@@ -70,7 +69,7 @@ export class RenameFeature {
         const { editor, uri } = this.language;
 
         if (!this.language.service.supports(METHOD, uri)) {
-            this.tell('error', this.say('unavailable'));
+            this.tell(this.say('unavailable'));
 
             return;
         }
@@ -84,7 +83,7 @@ export class RenameFeature {
             answer = prepare ? await this.language.service.prepareRename(uri, caret) : { defaultBehavior: true };
         } catch (error) {
             if (!(error instanceof StaleResultError)) {
-                this.tell('error', this.say('nothing'));
+                this.tell(this.say('nothing'));
             }
 
             return;
@@ -97,7 +96,7 @@ export class RenameFeature {
         );
 
         if (target === null) {
-            this.tell('error', this.say('nothing'));
+            this.tell(this.say('nothing'));
 
             return;
         }
@@ -193,7 +192,7 @@ export class RenameFeature {
         if (this.session !== session) {
             // The edit's own change of this file closes the input, so a reason that comes later has no place there.
             if (failure !== null) {
-                this.tell('error', this.say('failed', { message: failure }));
+                this.tell(this.say('failed', { message: failure }));
             }
 
             return;
@@ -239,7 +238,7 @@ export class RenameFeature {
             }
 
             const found = occurrencesOf(locations, uri);
-            editor.setHighlights(found.inFile.map((range: EditorRange) => ({ range, kind: 'write' as const })));
+            editor.setHighlights(found.inFile.map((range) => ({ range, kind: 'write' as const })));
             this.publish({ occurrences: { count: found.count, files: found.files } });
 
             return locations;
@@ -352,8 +351,8 @@ export class RenameFeature {
         });
     }
 
-    private tell(kind: 'success' | 'error', title: string): void {
-        this.language.project.host.notify?.({ id: TOAST_ID, kind, title });
+    private tell(title: string): void {
+        this.language.project.host.notify?.({ id: TOAST_ID, kind: 'error', title });
     }
 
     private say(key: string, options?: Record<string, unknown>): string {

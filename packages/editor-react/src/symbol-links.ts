@@ -1,4 +1,4 @@
-import type { Location, SymbolInformation, WorkspaceSymbol, WorkspaceSymbolResult } from '@adecore/lsp';
+import type { Location, WorkspaceSymbolResult } from '@adecore/lsp';
 import { uniqueBy } from './unique.ts';
 
 /* The classes a name in a signature has: a pointer, an underline and the accent, all only on hover, so the signature keeps its colors at rest. */
@@ -31,20 +31,13 @@ export function declaredNameOf(code: string): string | null {
 /* The symbol kinds a type name can mean: module, namespace, class, enum, interface, struct and type parameter. */
 const TYPE_KINDS = new Set([2, 3, 5, 10, 11, 23, 26]);
 
-interface Found {
-    readonly name: string;
-    readonly kind: number;
-    readonly containerName?: string;
-    readonly location: Location | { uri: string };
-}
-
 /*
  * The places a type name leads to among the symbols a server found for it. Only symbols of exactly that name
  * count, those that are types ahead of the rest, and when several are left the ones whose container (a
  * namespace) the current file names, which is how a file says which `Message` it means.
  */
 export function placesOfName(result: WorkspaceSymbolResult, name: string, fileText: string): Location[] {
-    const found: Found[] = ((result ?? []) as (SymbolInformation | WorkspaceSymbol)[]).filter((symbol) => symbol.name === name);
+    const found = (result ?? []).filter((symbol) => symbol.name === name);
     const types = found.filter((symbol) => TYPE_KINDS.has(symbol.kind));
     let candidates = types.length > 0 ? types : found;
 

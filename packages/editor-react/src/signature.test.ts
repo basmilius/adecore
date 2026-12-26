@@ -4,6 +4,7 @@ import { FakeEditorEngine } from '@adecore/editor/fake';
 import { mountEditor } from '@adecore/editor/testing';
 import type { SignatureInformation } from '@adecore/lsp';
 import { EditorLanguage } from './editor-language.ts';
+import type { EditorNotification } from './host-types.ts';
 import { ProjectLanguage } from './project-language.ts';
 import { FakeLanguageService, ManualTimers, keyOf, settle } from './testing.ts';
 
@@ -41,7 +42,8 @@ async function setup(
     });
 
     const timers = new ManualTimers();
-    const project = new ProjectLanguage(service);
+    const notices: EditorNotification[] = [];
+    const project = new ProjectLanguage(service, { notify: (notice) => notices.push(notice) });
     const editor = new FakeEditorEngine().mount({} as HTMLElement, { text: 'score', theme: 'light' });
     const language = new EditorLanguage(project, editor, uri, 'typescript', timers);
     await language.document.ready;
@@ -54,6 +56,8 @@ async function setup(
         editor,
         timers,
         language,
+        service,
+        notices,
         contexts,
         view: () => language.popups.slot('signature').get(),
         setActive: (next: number) => {
@@ -125,6 +129,30 @@ describe('overloads', () => {
 
         expect(view()).not.toBeNull();
         expect(contexts().at(-1)).toEqual({ triggerKind: 1, isRetrigger: false });
+    });
+
+    test('a server that fails is reported for the shortcut and not while typing', async () => {
+        const { editor, timers, language, service, notices } = await setup();
+
+        service.respond(
+            'textDocument/signatureHelp',
+            () => {
+                throw new Error('server down');
+            },
+            { triggerCharacters: ['('] }
+        );
+
+        editor.type('score(');
+        timers.advance(100);
+        await settle();
+
+        expect(notices).toEqual([]);
+
+        editor.press(keyOf(language.shortcuts.parameterInfo));
+        timers.advance(100);
+        await settle();
+
+        expect(notices).toEqual([{ id: 'language-signature', kind: 'error', title: 'Could not look up parameters: server down' }]);
     });
 });
 
