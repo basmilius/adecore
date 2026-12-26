@@ -152,7 +152,6 @@ function ancestorsOf(uri: string): string[] {
  */
 export async function planWorkspaceOperations(edit: WorkspaceEdit, source: WorkspaceEditSource): Promise<WorkspaceEditPlan> {
     const probes = new Map<string, Promise<Probe>>();
-    const folders = new Map<string, Promise<boolean>>();
     // null is a tombstone: the URI, and everything under it, is gone.
     const overlay = new Map<string, Node | null>();
     // Renames in order, to find where a file under a moved folder was read from.
@@ -170,17 +169,6 @@ export async function planWorkspaceOperations(edit: WorkspaceEdit, source: Works
             })();
 
             probes.set(uri, found);
-        }
-
-        return found;
-    };
-
-    const folderAt = (uri: string): Promise<boolean> => {
-        let found = folders.get(uri);
-
-        if (found === undefined) {
-            found = source.isFolder === undefined ? Promise.resolve(true) : source.isFolder(uri);
-            folders.set(uri, found);
         }
 
         return found;
@@ -381,7 +369,7 @@ export async function planWorkspaceOperations(edit: WorkspaceEdit, source: Works
 
             const recursive = change.options?.recursive === true;
 
-            if (found.kind !== 'text' && !recursive && (await folderAt(found.readUri ?? change.uri))) {
+            if (found.kind !== 'text' && !recursive && (source.isFolder === undefined || (await source.isFolder(found.readUri ?? change.uri)))) {
                 throw new LspError(`${change.uri} may be a folder, so deleting it needs recursive set`);
             }
 
@@ -391,5 +379,5 @@ export async function planWorkspaceOperations(edit: WorkspaceEdit, source: Works
         }
     }
 
-    return { steps: steps.map((step) => (step.kind === 'create' ? { ...step } : step)) };
+    return { steps };
 }

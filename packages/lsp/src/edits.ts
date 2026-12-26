@@ -26,41 +26,8 @@ export function checkPosition(position: Position): void {
     }
 }
 
-/* A line ends at `\n`, `\r\n` or a lone `\r`, which is how the protocol counts lines. */
 export function offsetAt(text: string, position: Position): number {
-    checkPosition(position);
-    let line = 0;
-    let offset = 0;
-
-    while (line < position.line && offset < text.length) {
-        const char = text.charCodeAt(offset++);
-
-        if (char === CR) {
-            if (text.charCodeAt(offset) === LF) {
-                offset++;
-            }
-
-            line++;
-        } else if (char === LF) {
-            line++;
-        }
-    }
-
-    if (line !== position.line) {
-        throw new LspError('Edit line is outside the document');
-    }
-
-    let end = offset;
-
-    while (end < text.length && text[end] !== '\r' && text[end] !== '\n') {
-        end++;
-    }
-
-    if (offset + position.character > end) {
-        throw new LspError('Edit character is outside the line');
-    }
-
-    return offset + position.character;
+    return offsetsIn(text)(position);
 }
 
 export function positionAt(text: string, offset: number): Position {
@@ -95,11 +62,10 @@ export function positionAt(text: string, offset: number): Position {
     return { line, character: offset - lineStart };
 }
 
-export function endPosition(text: string): Position {
-    return positionAt(text, text.length);
-}
-
-/* `offsetAt` for many positions in one text: the starts of its lines are found once instead of on every call. */
+/*
+ * `offsetAt` for many positions in one text: the starts of its lines are found once instead of on every
+ * call. A line ends at `\n`, `\r\n` or a lone `\r`, which is how the protocol counts lines.
+ */
 function offsetsIn(text: string): (position: Position) => number {
     const starts = [0];
 
@@ -178,8 +144,9 @@ export function applyContentChanges(text: string, changes: readonly ContentChang
             continue;
         }
 
-        const start = offsetAt(result, change.range.start);
-        const end = offsetAt(result, change.range.end);
+        const offsetOf = offsetsIn(result);
+        const start = offsetOf(change.range.start);
+        const end = offsetOf(change.range.end);
 
         if (end < start) {
             throw new LspError('Change range is reversed');

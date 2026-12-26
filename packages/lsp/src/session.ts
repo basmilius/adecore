@@ -1,7 +1,8 @@
 import { ErrorCodes, JsonRpcConnection, LspError, type RequestHandler } from './connection.ts';
 import { LspDocument } from './document.ts';
-import { createsTaken, deletesTaken, renamesTaken, type CreatedFile, type DeletedFile, type RenamedFile } from './file-operations.ts';
+import { filesTaken, renamesTaken, type CreatedFile, type DeletedFile, type RenamedFile } from './file-operations.ts';
 import { globMatch } from './glob.ts';
+import { listen } from './listeners.ts';
 import type {
     ApplyWorkspaceEditParams,
     ApplyWorkspaceEditResult,
@@ -609,13 +610,7 @@ export class LspSession {
     }
 
     onDiagnostics(listener: (params: PublishDiagnosticsParams) => void): Disposable {
-        this.diagnosticListeners.add(listener);
-
-        return {
-            dispose: () => {
-                this.diagnosticListeners.delete(listener);
-            }
-        };
+        return listen(this.diagnosticListeners, listener);
     }
 
     /* What the server registered to hear about, which is nothing until it registers for `workspace/didChangeWatchedFiles`. */
@@ -632,11 +627,10 @@ export class LspSession {
 
     /* The files a server asked to hear about when they are renamed, created or deleted, from its capabilities and its registrations. */
     fileOperationFilters(operation: FileOperation): FileOperationFilter[] {
-        const fileOperations = (this.serverCapabilities.workspace as { fileOperations?: Record<string, ProviderOptions> } | undefined)?.fileOperations;
         const method = `workspace/${operation}Files`;
 
         return [
-            ...(fileOperations?.[operation]?.filters ?? []),
+            ...(this.serverCapabilities.workspace?.fileOperations?.[operation]?.filters ?? []),
             ...[...this.registrations.values()]
                 .filter((registration) => registration.method === method)
                 .flatMap((registration) => registration.registerOptions?.filters ?? [])
@@ -654,31 +648,25 @@ export class LspSession {
 
     /* What the server would change before these files are made, or null when it takes none of them or has nothing to say. */
     async willCreateFiles(files: readonly CreatedFile[], options?: RequestOptions): Promise<WorkspaceEdit | null> {
-        return this.askBefore('willCreate', createsTaken(this.fileOperationFilters('willCreate'), files), options);
+        return this.askBefore('willCreate', filesTaken(this.fileOperationFilters('willCreate'), files), options);
     }
 
     async didCreateFiles(files: readonly CreatedFile[]): Promise<void> {
-        await this.tellAfter('didCreate', createsTaken(this.fileOperationFilters('didCreate'), files));
+        await this.tellAfter('didCreate', filesTaken(this.fileOperationFilters('didCreate'), files));
     }
 
     /* What the server would change before these files are deleted, or null when it takes none of them or has nothing to say. */
     async willDeleteFiles(files: readonly DeletedFile[], options?: RequestOptions): Promise<WorkspaceEdit | null> {
-        return this.askBefore('willDelete', deletesTaken(this.fileOperationFilters('willDelete'), files), options);
+        return this.askBefore('willDelete', filesTaken(this.fileOperationFilters('willDelete'), files), options);
     }
 
     async didDeleteFiles(files: readonly DeletedFile[]): Promise<void> {
-        await this.tellAfter('didDelete', deletesTaken(this.fileOperationFilters('didDelete'), files));
+        await this.tellAfter('didDelete', filesTaken(this.fileOperationFilters('didDelete'), files));
     }
 
     /* Registrations and the refresh requests of the server both land here, since each can change what a document may ask. */
     onCapabilitiesChanged(listener: () => void): Disposable {
-        this.capabilityListeners.add(listener);
-
-        return {
-            dispose: () => {
-                this.capabilityListeners.delete(listener);
-            }
-        };
+        return listen(this.capabilityListeners, listener);
     }
 
     shutdown(): Promise<void> {

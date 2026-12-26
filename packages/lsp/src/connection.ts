@@ -1,4 +1,5 @@
-import { asError } from './as-error.ts';
+import { asError } from '@adecore/utils/errors';
+import { listen } from './listeners.ts';
 import type { Disposable, LspTransport, RequestId, RequestOptions, RpcMessage, RpcRequest, WorkDoneProgress } from './protocol.ts';
 
 export const ErrorCodes = {
@@ -186,27 +187,17 @@ export class JsonRpcConnection {
     }
 
     onError(listener: (error: Error) => void): Disposable {
-        this.errors.add(listener);
-
-        return {
-            dispose: () => {
-                this.errors.delete(listener);
-            }
-        };
+        return listen(this.errors, listener);
     }
 
     onClose(listener: (error?: Error) => void): Disposable {
-        this.closes.add(listener);
+        const listening = listen(this.closes, listener);
 
         if (this.closed) {
             listener(this.failure);
         }
 
-        return {
-            dispose: () => {
-                this.closes.delete(listener);
-            }
-        };
+        return listening;
     }
 
     reportError(error: unknown): void {

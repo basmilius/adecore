@@ -1,4 +1,5 @@
-import { asError } from './as-error.ts';
+import { asError } from '@adecore/utils/errors';
+import { listen } from './listeners.ts';
 import type { Disposable, LspTransport, RpcMessage } from './protocol.ts';
 
 const DEFAULT_MAX_MESSAGE_BYTES = 32 * 1024 * 1024;
@@ -16,31 +17,23 @@ class TransportEvents {
     private error?: Error;
 
     onMessage(listener: (message: unknown) => void): Disposable {
-        this.messages.add(listener);
+        const listening = listen(this.messages, listener);
 
         for (const message of this.backlog.splice(0)) {
             listener(message);
         }
 
-        return {
-            dispose: () => {
-                this.messages.delete(listener);
-            }
-        };
+        return listening;
     }
 
     onClose(listener: (error?: Error) => void): Disposable {
-        this.closes.add(listener);
+        const listening = listen(this.closes, listener);
 
         if (this.closed) {
             listener(this.error);
         }
 
-        return {
-            dispose: () => {
-                this.closes.delete(listener);
-            }
-        };
+        return listening;
     }
 
     receive(message: unknown): void {

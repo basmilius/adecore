@@ -264,6 +264,13 @@ describe('capabilities and server requests', () => {
         await flush();
         expect(changed).toHaveBeenCalledTimes(2);
         expect(transport.sent).toContainEqual({ jsonrpc: '2.0', id: 1, result: null });
+        const hover = { id: 'hover', method: 'textDocument/hover' };
+        transport.emit({ jsonrpc: '2.0', id: 3, method: 'client/registerCapability', params: { registrations: [hover] } });
+        await flush();
+        expect(changed).toHaveBeenCalledTimes(3);
+        transport.emit({ jsonrpc: '2.0', id: 4, method: 'client/unregisterCapability', params: { unregisterations: [hover] } });
+        await flush();
+        expect(changed).toHaveBeenCalledTimes(4);
         await session.shutdown();
     });
 
