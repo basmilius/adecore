@@ -108,6 +108,22 @@ describe('TableDesigner in a DOM', () => {
         await failing.dispose();
     });
 
+    test('reports no unsaved changes after an apply whose table does not load again', async () => {
+        const reported: boolean[] = [];
+        mounted = await mount(<TableDesigner connection={connection} schema="main" table="customers" onDirtyChange={(dirty) => reported.push(dirty)} />, {
+            client
+        });
+        await click(byText('button', 'Add column'));
+        expect(reported.at(-1)).toBe(true);
+
+        recorded.respond('structure', () => {
+            throw new Error('Gone');
+        });
+        await click(applyButton('Apply'));
+        await click(byText('[role=dialog] button', 'Apply'));
+        expect(reported.at(-1)).toBe(false);
+    });
+
     test('shows the SQL of a new column as soon as it is added, and updates it as the column is edited', async () => {
         await open('customers');
         await click(byText('button', 'Add column'));

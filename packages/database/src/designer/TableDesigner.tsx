@@ -175,6 +175,8 @@ export function TableDesigner({ connection, schema, table, toolbarStart, onDirty
         }
 
         settle(null);
+        // Applied, so nothing of it is unsaved any more, also when the table does not load again.
+        setEditing((now) => ({ ...now, baseline: draft }));
 
         // The client has told its listeners already: `execute` does for a statement that creates, alters or drops.
         if (wasNew || draft.name !== draft.originalName) {
