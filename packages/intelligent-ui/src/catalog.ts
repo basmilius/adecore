@@ -410,7 +410,8 @@ export const UI_CATALOG = {
             .strictObject({ title: text, url: text.regex(/^https?:\/\//i).optional(), node: name.optional() })
             .refine((props) => (props.url === undefined) !== (props.node === undefined), 'Give url or node, exclusively.'),
         parent: 'Sources',
-        needs: 'title url|node'
+        needs: 'title url|node',
+        link: { type: 'Node', props: { id: 'node' } }
     },
     File: {
         group: 'links',

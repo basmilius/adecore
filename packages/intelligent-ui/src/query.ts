@@ -2,7 +2,7 @@ import { UiBudget, UiFailure, type UiLimits } from './budget.ts';
 import { UI_CATALOG_VERSION } from './catalog.ts';
 import type { UiBlock } from './compiler.ts';
 import { copyUiValue, evaluateUiExpression, sameUiValue, type UiValue } from './expression.ts';
-import { uiNodeFallback } from './fallback.ts';
+import { uiChildrenFallback, uiNodeFallback } from './fallback.ts';
 import { uiVisibleInputs } from './inputs.ts';
 import { type UiViewNode } from './model.ts';
 import { evaluateUiBlock, uiInputValues, UiState } from './runtime.ts';
@@ -82,8 +82,16 @@ export function uiQueryFallback(block: UiBlock, queries: Readonly<Record<string,
         state.setQuery(name, value, block);
     }
 
-    const text = (nodes: readonly UiViewNode[]): string =>
-        nodes.map((node) => (node.error ? node.fallback : uiNodeFallback(node.type, node.props, text(node.children)))).join('');
+    const read = (node: UiViewNode): UiViewNode => {
+        const children = node.children.map(read);
+        const fallback = node.error ? node.fallback : uiNodeFallback(node.type, node.props, uiChildrenFallback(node.type, node.props, children));
 
-    return text(evaluateUiBlock(block, state).nodes).trim() || block.fallback;
+        return { ...node, children, fallback };
+    };
+
+    const text = evaluateUiBlock(block, state)
+        .nodes.map((node) => read(node).fallback)
+        .join('');
+
+    return text.trim() || block.fallback;
 }

@@ -18,7 +18,7 @@ $limit = 20
 
 ## Declarations
 
-`$name = value` at the top of the block declares a variable with a literal JSON default. The default fixes the type: `$limit` can become another number, never a string or `null`. See [syntax](/intelligent-ui/language/syntax#declarations).
+`$name = value` at the top of the block declares a variable with a literal JSON default. The default fixes the type: `$limit` can become another number, never a string or `null`. An option or a Button that would set another type changes nothing, and the compiler warns with `unsettable_value`. See [syntax](/intelligent-ui/language/syntax#declarations).
 
 ## Bindings
 

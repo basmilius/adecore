@@ -63,6 +63,27 @@ test('the query fallback reads every node the way the compiled fallback does', (
     expect(uiQueryFallback(block, { $rows: { count: 4 } })).toBe('Rows: 4\nDocs: https://adecore.dev\nsrc/a.ts Entry');
 });
 
+test('the query fallback numbers places, marks the chosen option and closes a label the way the compiled one does', () => {
+    const block = compileUiBlock(
+        '$rows = @Query("rows", {limit: 2, repo: "."})\n$kind = "a"\n<Map><Place lat={52} lon={5}>One</Place><Place lat={51} lon={4}>Two</Place></Map><Select value={$kind}>Kind<Option value="a">A</Option><Option value="b">B</Option></Select>',
+        { id: 'b', final: true, querySchemas: schemas }
+    );
+
+    expect(block.fallback).toBe('1. One (52, 5)\n2. Two (51, 4)\nKind\nA (chosen)\nB');
+    expect(uiQueryFallback(block, { $rows: [] })).toBe(block.fallback);
+});
+
+test('a link for every row of a query fits the budget', () => {
+    const block = compileUiBlock('$rows = @Query("rows", {limit: 2, repo: "."})\n<Each items={$rows} as="row"><File path={row.path}>{row.name}</File></Each>', {
+        id: 'b',
+        final: true,
+        querySchemas: schemas
+    });
+
+    const rows = Array.from({ length: 60 }, (_, i) => ({ path: `src/${i}.ts`, name: `File ${i}`, lines: i, state: 'added' }));
+    expect(Object.values(uiLinkTargets(block, {}, { $rows: rows }))).toHaveLength(60);
+});
+
 test('a host passes its own limits to every budget behind query arguments, links and choices', () => {
     const block = compileUiBlock(
         '$rows = @Query("rows", {limit: $limit, repo: "."})\n$limit = 3\n<Slider min={1} max={10} value={$limit}>Rows</Slider><File path="src/a.ts"/><Choices><Choice context="Go">Go</Choice></Choices>',

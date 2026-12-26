@@ -1,10 +1,11 @@
-import { uiActionProp, uiActionTarget, uiLocalState } from './actions.ts';
-import { UiBudget, UiFailure, type UiLimits } from './budget.ts';
+import { uiActionProp, uiActionTarget, uiLocalState, uiStateHolds } from './actions.ts';
+import { safeKey, UiBudget, UiFailure, type UiLimits } from './budget.ts';
 import { isUiComponent, UI_CATALOG, UI_CATALOG_VERSION } from './catalog.ts';
 import type { UiBlock, UiNode } from './compiler.ts';
 import { unreadableEventTime } from './event-warning.ts';
 import { copyUiValue, evaluateUiExpression, sameUiValue, type UiExpression, type UiValue } from './expression.ts';
 import { uiCompiledNodes, uiVisibleInputs } from './inputs.ts';
+import { evaluateInScope } from './interpreter.ts';
 import type { UiBinding, UiEvaluation, UiViewNode } from './model.ts';
 import { normalizeUiProps, uiPropsMessage } from './normalize.ts';
 import { uiDiagnostic } from './syntax.ts';
@@ -82,9 +83,8 @@ export class UiState {
         }
 
         const next = copyUiValue(value, new UiBudget(this.limits));
-        const initial = this.defaults[name];
 
-        if (Array.isArray(next) !== Array.isArray(initial) || typeof next !== typeof initial || (next === null) !== (initial === null)) {
+        if (!uiStateHolds(this.defaults[name], next)) {
             throw new UiFailure('invalid_value', 'The state type cannot change.');
         }
 
@@ -119,6 +119,17 @@ export class UiState {
 
         for (const listener of this.listeners) {
             listener();
+        }
+    }
+}
+
+/* Runs a person's change; one the state cannot hold leaves it as it was. */
+function attempt(change: () => void): void {
+    try {
+        change();
+    } catch (error) {
+        if (!(error instanceof UiFailure)) {
+            throw error;
         }
     }
 }
@@ -175,7 +186,7 @@ export function evaluateUiBlock(block: UiBlock, state = new UiState(block), limi
 
             for (const [key, expression] of Object.entries(node.expressions)) {
                 if (key !== actionProp) {
-                    props[key] = evaluateUiExpression(expression, variables, budget);
+                    props[key] = evaluateInScope(expression, variables, budget);
                 }
             }
 
@@ -228,7 +239,7 @@ export function evaluateUiBlock(block: UiBlock, state = new UiState(block), limi
 
             if (node.type === 'Each') {
                 const items = props.items as UiValue[];
-                const name = props.as as string;
+                const name = safeKey(props.as as string);
                 const expanded: UiViewNode[] = [];
                 // Reserve all iterations before allocating children, including nested Each blocks.
                 budget.iteration(items.length);
@@ -263,7 +274,7 @@ export function evaluateUiBlock(block: UiBlock, state = new UiState(block), limi
                         const changed = entry.schema.safeParse({ ...props, [key]: value });
 
                         if (changed.success) {
-                            state.set(name, value);
+                            attempt(() => state.set(name, value));
                         }
                     }
                 };
@@ -280,14 +291,7 @@ export function evaluateUiBlock(block: UiBlock, state = new UiState(block), limi
                         return;
                     }
 
-                    try {
-                        state.run(action);
-                    } catch (error) {
-                        // An action that cannot apply to the current state leaves it as it was.
-                        if (!(error instanceof UiFailure)) {
-                            throw error;
-                        }
-                    }
+                    attempt(() => state.run(action));
                 };
             }
 

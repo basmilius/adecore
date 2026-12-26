@@ -73,6 +73,21 @@ describe('bounded expressions', () => {
         expect(() => expression('@Query("tasks", {})')).toThrow();
     });
 
+    test('a string that holds a bracket or an operator is never read as that symbol', () => {
+        expect(expression('@Join(["a", "b"], ")")')).toBe('a)b');
+        expect(expression('@Count(")")')).toBe(1);
+        expect(expression('["a", "]"]')).toEqual(['a', ']']);
+        expect(expression('{"}": 1}')).toEqual({ '}': 1 });
+        expect(() => expression('1 "+" 2')).toThrow('Unexpected token');
+        expect(() => expression('[1 "," 2]')).toThrow('Expected ]');
+    });
+
+    test('a join costs what it writes, not its whole text again per item', () => {
+        const items = Array(300).fill('x'.repeat(48));
+        expect(expression('@Join($items)', { $items: items })).toBe(items.join(', '));
+        expect(() => expression('@Join($items)', { $items: Array(400).fill('x'.repeat(48)) })).toThrow('string budget');
+    });
+
     test('budgets count helper work and bound strings, depth and time', () => {
         const parsed = parseUiExpression('@Sum($items)');
         expect(() => evaluateUiExpression(parsed, { $items: Array(30).fill(1) }, new UiBudget({ iterations: 40 }))).toThrow('iteration budget');
@@ -187,6 +202,7 @@ describe('streaming compiler', () => {
         expect(uiMayReferenceHost('<Summary>Plain</Summary>')).toBe(false);
         expect(uiMayReferenceHost('$rows = @Query("rows", {})')).toBe(true);
         expect(uiMayReferenceHost('<Diff path="a.ts"/>')).toBe(true);
+        expect(uiMayReferenceHost('<Sources><Source title="Mail" node="mail:1"/></Sources>')).toBe(true);
         expect(uiMayReferenceHost('<Nodes/>')).toBe(false);
         expect(uiMayReferenceHost('<Map><Place lat={52} lon={5}>Utrecht</Place></Map>')).toBe(false);
     });
@@ -336,6 +352,43 @@ describe('local state and evaluation', () => {
         const tampered = compile('$count = 1\n<Button action={@Reset()}>Reset</Button>');
         tampered.nodes[0].expressions.action = parseUiExpression('@Set($other, 1)');
         expect(evaluateUiBlock(tampered).nodes[0].error).toBe('refused_binding');
+    });
+
+    test('an Each over state costs its rows once, not once for every expression inside it', () => {
+        const rows = Array.from({ length: 100 }, (_, i) => ({ name: `row ${i}`, passed: i, failed: false }));
+        const compiled = block(`$rows = ${JSON.stringify(rows)}\n<Table rows={$rows}/><Each items={$rows} as="row"><Tag>{row.name}</Tag></Each>`);
+        const evaluated = evaluateUiBlock(compiled);
+        expect([...compiled.diagnostics, ...evaluated.diagnostics]).toEqual([]);
+        expect(evaluated.nodes).toHaveLength(101);
+        expect(evaluated.nodes[100].children[0].props.text).toBe('row 99');
+    });
+
+    test('a list drawn again and again counts against the budget every time', () => {
+        const rows = JSON.stringify(Array(100).fill('x'));
+        const evaluated = evaluateUiBlock(block(`$rows = ${rows}\n<Each items={$rows} as="row"><Checklist value={$rows}/></Each>`));
+        expect(evaluated.nodes[0].error).toBe('budget_exceeded');
+    });
+
+    test('an Each cannot name its item after a prototype key', () => {
+        expect(evaluateUiBlock(block('<Each items={[1]} as="constructor"><Tag>x</Tag></Each>')).nodes[0].error).toBe('refused_access');
+    });
+
+    test('an option or a Button value the state can never hold is reported, and picking it changes nothing', () => {
+        for (const [source, value, held] of [
+            ['$p = null\n<Segmented value={$p}><Option value="a">A</Option><Option value="b">B</Option></Segmented>', 'a', null],
+            ['$p = "1"\n<Select value={$p}><Option value="1">One</Option><Show when={true}><Option value={2}>Two</Option></Show></Select>', 2, '1'],
+            ['$p = null\n<Map value={$p}><Place lat={52} lon={5} value="a">A</Place></Map>', 'a', null]
+        ] as const) {
+            const compiled = block(source);
+            expect(compiled.diagnostics.map((item) => [item.code, item.severity])).toEqual([['unsettable_value', 'warning']]);
+            const state = new UiState(compiled);
+            evaluateUiBlock(compiled, state).nodes[0].bindings.value.onValueChange(value);
+            expect(state.scope().$p).toBe(held);
+        }
+
+        const button = block('$p = null\n<Button action={@Set($p, "a")}>A</Button>');
+        expect(button.diagnostics.map((item) => item.message)).toEqual(['$p starts as null and keeps that type, so it can never become "a".']);
+        expect(block('$p = "a"\n<Radio value={$p}><Option value="b">B</Option></Radio><Button action={@Set($p, "c")}>C</Button>').diagnostics).toEqual([]);
     });
 
     test('resolves Show and Each and bounds repeated output before allocation', () => {

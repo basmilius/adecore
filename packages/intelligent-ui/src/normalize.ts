@@ -73,7 +73,7 @@ export function uiWritten(key: string, value: unknown): string {
     return typeof value === 'string' ? `${key}=${JSON.stringify(value)}` : `${key}={${JSON.stringify(value)}}`;
 }
 
-function clipped(value: unknown): string {
+export function clipped(value: unknown): string {
     const text = JSON.stringify(value) ?? 'undefined';
 
     return text.length > 48 ? `${text.slice(0, 45)}...` : text;
@@ -154,8 +154,13 @@ function readQuantities(type: string, entry: UiNormalEntry, props: Record<string
             return;
         }
 
-        // A number beside one with a unit would silently take that unit.
-        if (quantity.props.some((key) => typeof props[key] === 'number')) {
+        // A number beside one with a unit would silently take that unit, unless the unit is written for both.
+        if (given === undefined && quantity.props.some((key) => typeof props[key] === 'number')) {
+            return;
+        }
+
+        // The same for a number written as text, where the component can show the words instead; the props of a Meter share one scale.
+        if (given === undefined && read.some((item) => item.unit === '') && quantity.props.some((key) => entry.schema.shape[key].safeParse('').success)) {
             return;
         }
     }
@@ -209,7 +214,7 @@ function readSeries(type: string, entry: UiNormalEntry, props: Record<string, Ui
         }
     }
 
-    units.delete('');
+    const bare = units.delete('') || records.some((row) => [...keys].some((key) => typeof row[key] === 'number'));
 
     if (columns.length === 0 || units.size > 1) {
         return;
@@ -218,7 +223,8 @@ function readSeries(type: string, entry: UiNormalEntry, props: Record<string, Ui
     const [unit] = [...units];
     const given = series.unit === undefined ? undefined : props[series.unit];
 
-    if (unit !== undefined && (series.unit === undefined || (given !== undefined && given !== unit))) {
+    // A number without a unit would silently take the one another value has.
+    if (unit !== undefined && (series.unit === undefined || (given === undefined ? bare : given !== unit))) {
         return;
     }
 

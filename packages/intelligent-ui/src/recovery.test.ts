@@ -51,6 +51,12 @@ describe('a malformed prop', () => {
         }
     });
 
+    test('a CodeBlock ends at its closing tag with whitespace before the bracket', () => {
+        const compiled = block('<CodeBlock>x</CodeBlock >\n<Summary>Done</Summary>');
+        expect(compiled.diagnostics).toEqual([]);
+        expect(compiled.nodes.map((node) => node.children[0].props.text)).toEqual(['x', 'Done']);
+    });
+
     test('a tag that lost a prop and is never closed ends at its own bracket', () => {
         const compiled = block('<Summary>One</Summary>\n<Stat value=>\n<Summary>Two</Summary>');
         expect(compiled.nodes.map((node) => node.type)).toEqual(['Summary', 'Stat', 'Summary']);

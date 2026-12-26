@@ -3,7 +3,7 @@ import { UI_COMPONENT_ALIASES } from './aliases.ts';
 import { isUiComponent, UI_CATALOG } from './catalog.ts';
 import { compileUiBlock } from './compiler.ts';
 import type { UiViewNode } from './model.ts';
-import { evaluateUiBlock } from './runtime.ts';
+import { evaluateUiBlock, UiState } from './runtime.ts';
 
 // A stopped clock, so a slow runner cannot spend the time budget of a UI block before it is built.
 beforeEach(() => setSystemTime(Date.now()));
@@ -160,6 +160,14 @@ describe('a quantity', () => {
     test('a number beside a quantity does not take its unit', () => {
         const stat = first('<Stats><Stat label="Build" value="12 min" previous={600}/></Stats>', 'Stat');
         expect(stat.props).toEqual({ label: 'Build', value: '12 min', previous: 600 });
+        expect(first('<Stats><Stat label="Build" value="12 min" previous="600"/></Stats>', 'Stat').props).toEqual(stat.props);
+
+        for (const previous of ['"10"', '{10}']) {
+            const written = first(`<Stats><Stat label="Build" value="12 min" previous=${previous} unit="min"/></Stats>`, 'Stat');
+            expect(written.props, previous).toEqual({ label: 'Build', value: 12, previous: 10, unit: 'min' });
+        }
+
+        expect(first('<Meter value="71%" max="100">Coverage</Meter>', 'Meter').props).toEqual({ value: 71, max: 100, unit: '%' });
     });
 
     test('a component without a unit reads only a percentage', () => {
@@ -170,6 +178,20 @@ describe('a quantity', () => {
     test('a number that steers something never reads a unit', () => {
         expect(reading('$n = 3\n<Slider value={$n} min="0 px" max={10}>Count</Slider>').errors).toEqual(['Slider:invalid_props']);
         expect(reading('<Map><Place lat="52.09 N" lon={5.12}>Utrecht</Place></Map>').errors).toEqual(['Place:invalid_props']);
+    });
+
+    test('a chart gives no series the unit of another one', () => {
+        for (const data of [
+            [{ label: 'A', ms: '12 ms', runs: 5 }],
+            [
+                { label: 'A', ms: '12 ms' },
+                { label: 'B', ms: '7' }
+            ]
+        ]) {
+            const source = (unit: string) => `<Chart kind="bar"${unit} data={${JSON.stringify(data)}}/>`;
+            expect(first(source(''), 'Chart').props).toEqual({ kind: 'bar', data });
+            expect(first(source(' unit="ms"'), 'Chart').props).toMatchObject({ unit: 'ms', data: [{ ms: 12 }, ...data.slice(1).map(() => ({ ms: 7 }))] });
+        }
     });
 
     test('a chart reads a series written as text, with the unit its values share', () => {
@@ -252,6 +274,17 @@ describe('words and props', () => {
             { label: 'CI', value: 21, unit: 'min' }
         ]);
         expect(read.nodes[0].children[0].children).toEqual([]);
+    });
+
+    test('a Stat value between its tags keeps its expressions among the text', () => {
+        const compiled = block('$done = 3\n$total = 5\n<Stats><Stat label="Passed"> {$done} of {$total} </Stat><Stat label="Share">{$done}%</Stat></Stats>');
+        expect(compiled.fallback).toBe('Passed: 3 of 5\nShare: 3 %');
+        const state = new UiState(compiled);
+        state.set('$done', 4);
+        expect(evaluateUiBlock(compiled, state).nodes[0].children.map((child) => child.props)).toEqual([
+            { label: 'Passed', value: '4 of 5' },
+            { label: 'Share', value: 4, unit: '%' }
+        ]);
     });
 });
 

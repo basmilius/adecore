@@ -74,7 +74,7 @@ An agent writes HTML and JSX from habit, so the compiler reads the forms below a
 
 A value is converted only where one reading exists. A number is digits with an optional sign and decimal point: `"1,5"`, `"1e3"` and `"ten"` are never numbers. A scalar prop, such as the `value` of an `Option`, is never converted, since `"1"` and `1` are two values there.
 
-A quantity, a number with its unit behind it, reads as a number only where the number is shown and steers nothing: `value` and `previous` on a `Stat`, the series of a `Chart`, and a percentage on a `Progress`. Quantities that share a prop for the unit must agree on it. `"21 min 38 sec"` and `"6,777"` stay text on a `Stat`, which shows them as written. A `Slider`, a `Place` and a `File` line never read a unit.
+A quantity, a number with its unit behind it, reads as a number only where the number is shown and steers nothing: `value` and `previous` on a `Stat`, the series of a `Chart`, and a percentage on a `Progress`. Quantities that share a prop for the unit must agree on it, and a number without a unit never takes the one of another value: a `Stat` or a `Chart` that mixes the two keeps both as written, unless it names its `unit`. `"21 min 38 sec"` and `"6,777"` stay text on a `Stat`, which shows them as written. A `Slider`, a `Place` and a `File` line never read a unit.
 
 An alias of a prop yields to the real prop when both are written, and the words of a component win over a prop that carries them. An optional prop is left out only when its value is of the wrong kind; a number out of range, such as a latitude of 200, stays `invalid_props`.
 
@@ -128,6 +128,7 @@ Every problem becomes a `UiDiagnostic` with a `code`, a `message`, a source rang
 | `coerced_prop`                                                    | A value written in another type, read as the type the schema asks for                         |
 | `dropped_prop`                                                    | An optional prop with a value nothing could read, left out                                    |
 | `too_many_series`                                                 | A Chart with more numeric series than a drawing holds; the rest stay in its values            |
+| `unsettable_value`                                                | An option or a `@Set` value of another type than the default of the state it writes           |
 | `unknown_component`                                               | A name outside the catalog                                                                    |
 | `invalid_parent`, `invalid_child`                                 | A component in the wrong place                                                                |
 | `invalid_expression`, `incomplete_expression`, `invalid_value`    | An expression that does not parse or evaluate                                                 |

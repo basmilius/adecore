@@ -40,6 +40,15 @@ describe('the number of children after an Each or a Show drew them', () => {
         expect(evaluateUiBlock(shown).nodes[0].error).toBeUndefined();
     });
 
+    test('alternatives in a Show count towards the maximum only where they draw', () => {
+        const panes = '<Pane>One</Pane><Pane>Two</Pane>';
+        const alternatives = block(`$on = true\n<Columns><Show when={$on}>${panes}</Show><Show when={!$on}>${panes}</Show></Columns>`);
+        expect(alternatives.diagnostics).toEqual([]);
+        expect(evaluateUiBlock(alternatives).nodes[0].children).toHaveLength(2);
+        const certain = block(`$on = true\n<Columns>${panes}${panes}<Show when={$on}>${panes}</Show></Columns>`);
+        expect(certain.diagnostics.map((item) => item.message)).toEqual(['Columns takes 2 to 3 of Pane.']);
+    });
+
     test('a container still being written is not refused for the children it has not got yet', () => {
         expect(evaluateUiBlock(block('<Timeline>', false)).nodes[0].error).toBeUndefined();
     });

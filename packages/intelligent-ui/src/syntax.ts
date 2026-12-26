@@ -34,7 +34,8 @@ const WARNING_CODES = new Set([
     'dropped_prop',
     'too_many_series',
     'too_many_children',
-    'unreadable_time'
+    'unreadable_time',
+    'unsettable_value'
 ]);
 
 // A number or a boolean written without quotes or braces, up to what ends a prop.
@@ -272,14 +273,14 @@ class UiParser {
 
                 if (node.type === 'CodeBlock') {
                     const contentStart = this.position;
-                    const close = this.source.indexOf('</CodeBlock>', contentStart);
-                    this.position = close === -1 ? this.source.length : close;
+                    const close = this.closingTag('CodeBlock');
+                    this.position = close?.index ?? this.source.length;
                     const text = this.node('$text', contentStart);
                     text.text = this.source.slice(contentStart, this.position);
                     node.children.push(text);
 
-                    if (close !== -1) {
-                        this.position += '</CodeBlock>'.length;
+                    if (close) {
+                        this.position += close[0].length;
                         node.complete = true;
                     } else if (this.final) {
                         this.diagnose(new UiFailure('unclosed_tag', 'The CodeBlock tag is not closed.'), start, node.id);
@@ -291,7 +292,7 @@ class UiParser {
                 }
 
                 // A tag that lost a prop and has no closing tag anywhere after it was meant to close itself.
-                if (node.invalid && this.final && !this.closesLater(node.type)) {
+                if (node.invalid && this.final && !this.closingTag(node.type)) {
                     node.complete = true;
                     node.end = this.position;
 
@@ -509,12 +510,12 @@ class UiParser {
         return { value: this.source.slice(start), complete: false };
     }
 
-    /* Whether a closing tag for this type follows, written the way `tag` accepts one: whitespace may stand before its `>`. */
-    private closesLater(type: string): boolean {
+    /* The next closing tag for this type, written the way `tag` accepts one: whitespace may stand before its `>`. */
+    private closingTag(type: string): RegExpExecArray | null {
         const closing = new RegExp(`</${type}\\s*>`, 'g');
         closing.lastIndex = this.position;
 
-        return closing.test(this.source);
+        return closing.exec(this.source);
     }
 
     private whitespace(): void {
