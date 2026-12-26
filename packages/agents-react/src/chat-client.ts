@@ -91,7 +91,8 @@ export class ChatClient {
                 this.sink.apply(chatId, event);
 
                 if (previous !== undefined || (!this.sink.historyIdentity && this.mounted.get(chatId)?.attached)) {
-                    this.rememberSequence(chatId, seq);
+                    // A transient info or a preview has no place in the stream, so the last place still holds.
+                    this.rememberSequence(chatId, seq ?? previous);
                 }
             }),
             // Every chat on the machine, attached or not, so a node waiting on a person says so on a view nobody has open.
@@ -194,9 +195,16 @@ export class ChatClient {
         // The account belonged to the CLI the chat leaves, and the seq to its stream: the new chat's
         // stream starts over, so offering it the old seq would read as nothing missed and reset nothing.
         const { attached: _attached, account: _account, seq: _seq, observerOnly: _observerOnly, ...options } = entry;
-        this.rememberSequence(chatId, undefined);
+
+        // The chat stays mounted until the host answers, so a reconnect after a failed kill attaches it again.
+        try {
+            await this.transport.request('chat.kill', { chatId });
+        } finally {
+            // A kill whose answer got lost may still have ended the stream.
+            this.rememberSequence(chatId, undefined);
+        }
+
         this.mounted.delete(chatId);
-        await this.transport.request('chat.kill', { chatId });
 
         try {
             await this.open(chatId, { ...options, provider, selection });

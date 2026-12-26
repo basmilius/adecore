@@ -1,3 +1,4 @@
 [test]
-# The root's preloads, so a run from this folder compiles and dedupes the way `bun run test` does.
+# The root's preloads and ignored files, so a run from this folder compiles, dedupes and selects the way `bun run test` does.
+pathIgnorePatterns = ["**/*.integration.test.ts", "**/*.integration.test.tsx", "**/*.perf.test.ts", "**/*.dom.test.ts", "**/*.dom.test.tsx"]
 preload = ["../ui/src/testing/dedupe.ts", "../../scripts/test-preload.ts"]

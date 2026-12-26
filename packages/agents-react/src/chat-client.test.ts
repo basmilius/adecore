@@ -46,6 +46,8 @@ class FakeTransport implements ChatTransport {
     sendsOnce = false;
     // How many sends the link drops before their answer comes.
     dropSends = 0;
+    // Whether the link drops before the answer to `chat.kill` comes.
+    dropKill = false;
     // Chats `skills.list` no longer finds, as a chat closed while its request was on the wire.
     readonly skillsGone = new Set<string>();
     private readonly created = new Set<string>();
@@ -96,6 +98,14 @@ class FakeTransport implements ChatTransport {
                 }
 
                 return Promise.resolve({ queued: false, turnId: 'turn-test' } as ChatRequestMap[T]['result']);
+            case 'chat.kill':
+                if (this.dropKill) {
+                    this.setStatus('closed');
+
+                    return Promise.reject(new ChatTransportError('disconnected', 'The link closed before the answer'));
+                }
+
+                return Promise.resolve({} as ChatRequestMap[T]['result']);
             case 'chat.removeVisual':
                 return Promise.resolve({ visuals: [] } as ChatRequestMap[T]['result']);
             case 'chat.list':
@@ -431,6 +441,18 @@ describe('ChatClient', () => {
         expect(sink.resets).toHaveLength(2);
     });
 
+    test('an event without a seq leaves the one a reconnect offers', async () => {
+        const { transport, client } = setup();
+        transport.attachResult = () => ({ seq: 4 });
+        await client.open('a', {});
+        transport.emit('chat.event', { chatId: 'a', event: { type: 'info', info: info('a'), transient: true } });
+
+        transport.setStatus('closed');
+        transport.setStatus('open');
+        await flush();
+        expect(transport.of('chat.attach').at(-1)?.payload).toMatchObject({ since: 4 });
+    });
+
     test('the newest page comes with where it starts and every request that still waits', async () => {
         const { transport, sink, client } = setup();
         const waiting: ChatThreadItem = {
@@ -515,6 +537,36 @@ describe('ChatClient', () => {
 
         await expect(client.retarget('fresh', 'codex', { model: 'gpt-5.5', options: {} })).rejects.toThrow('No account');
         expect(sink.forgotten).toEqual(['fresh']);
+    });
+
+    test('a chat whose switch to another CLI lost the link attaches as it was once the link is back', async () => {
+        const { transport, sink, client } = setup();
+        await client.open('fresh', { provider: 'claude', cwd: '/tmp' });
+        transport.setStatus('closed');
+
+        await expect(client.retarget('fresh', 'codex', { model: 'gpt-5.5', options: {} })).rejects.toThrow('offline');
+        expect(client.isMounted('fresh')).toBe(true);
+
+        transport.setStatus('open');
+        await flush();
+        expect(transport.of('chat.attach')).toHaveLength(2);
+        expect(transport.of('chat.attach').at(-1)?.payload).toEqual({ chatId: 'fresh', historyLimit: 90, create: { provider: 'claude', cwd: '/tmp' } });
+        expect(sink.forgotten).toEqual([]);
+    });
+
+    test('a chat whose link drops while its switch to another CLI is on the wire attaches as it was', async () => {
+        const { transport, client } = setup();
+        transport.attachResult = () => ({ seq: 0 });
+        await client.open('fresh', { provider: 'claude' });
+        transport.dropKill = true;
+
+        await expect(client.retarget('fresh', 'codex', { model: 'gpt-5.5', options: {} })).rejects.toThrow('The link closed');
+
+        transport.setStatus('open');
+        await flush();
+        expect(transport.of('chat.attach')).toHaveLength(2);
+        // The host may have removed the chat before the link dropped, so the thread is read whole.
+        expect(transport.of('chat.attach').at(-1)?.payload).toEqual({ chatId: 'fresh', historyLimit: 90, create: { provider: 'claude' } });
     });
 
     test('a chat closed while its attach is on the wire is detached once the host answers', async () => {
@@ -710,6 +762,25 @@ describe('ChatClient cached history', () => {
             expect(row()?.order).toHaveLength(180);
             expect(row()?.order[0]).toBe('item-0');
             expect(row()?.history).toBeUndefined();
+        } finally {
+            fixture.close();
+        }
+    });
+
+    test('a transient info keeps the checkpoint and the events after it move it on', async () => {
+        const fixture = cached();
+        const { client, transport, row } = fixture;
+
+        try {
+            await client.open('existing', {});
+            await client.loadEarlier('existing', 'page:90');
+            transport.emit('chat.event', { chatId: 'existing', event: { type: 'info', info: info('existing'), transient: true } });
+            transport.emit('chat.event', { chatId: 'existing', seq: 8, event: { type: 'info', info: info('existing') } });
+            transport.setStatus('closed');
+            transport.setStatus('open');
+            await flush();
+            expect(transport.of('chat.attach').at(-1)?.payload).toEqual({ chatId: 'existing', historyLimit: 90, since: 8, create: {} });
+            expect(row()?.order).toHaveLength(180);
         } finally {
             fixture.close();
         }
