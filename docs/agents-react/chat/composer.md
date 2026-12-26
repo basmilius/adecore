@@ -170,11 +170,7 @@ Where the host changes a queued message where it stands ([`useCanEditQueued`](/a
 
 ## Holding a prompt card
 
-While a person types, an approval or question card stays out of the way, so a key meant for the text never answers it. The composer shows a Show now bar meanwhile. `holdsPrompt(input)` decides from `HoldInput`, `holdLiftsIn(input)` returns the time left, and `PROMPT_HOLD_PAUSE_MS` is the typing pause that lifts it. Sending or leaving the box (`send` or `blur`) lifts it at once.
-
-## Menus for screen readers
-
-`composerMenuAria(input)` builds the combobox and listbox attributes of the pickers from a `ComposerMenuAriaInput`. `optionIdOf` gives each option its id. `clampMenuIndex(index, count)` keeps a highlighted index inside a shrunk list.
+While a person types, an approval or question card stays out of the way, so a key meant for the text never answers it. The composer shows a Show now bar meanwhile. A typing pause of two seconds lifts the hold. Sending or leaving the box lifts it at once.
 
 ## Quoting
 
