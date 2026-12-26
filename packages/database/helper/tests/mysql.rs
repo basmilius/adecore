@@ -152,6 +152,16 @@ impl Sandbox {
         self.client.error(method, params).await
     }
 
+    async fn opened_tables(&mut self) -> u64 {
+        let status = self.script("SHOW SESSION STATUS LIKE 'Opened_tables'").await;
+        let count = &status["results"][0]["rows"][0][1];
+
+        count
+            .as_str()
+            .and_then(|text| text.parse().ok())
+            .unwrap_or_else(|| panic!("no count in {status}"))
+    }
+
     async fn finish(mut self) {
         if self.turn.is_some() {
             empty_database(&mut self.client, &self.session, &self.schema).await;
@@ -336,6 +346,93 @@ async fn describes_checks_and_triggers() {
     let view = sandbox.ok("structure", json!({ "table": "ledger_ids" })).await;
 
     assert!(view.get("checks").is_none() && view.get("triggers").is_none(), "{view}");
+
+    sandbox.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn describes_foreign_keys() {
+    let Some(mut sandbox) = Sandbox::new("foreign_keys").await else {
+        return;
+    };
+
+    // A URL that names a database allows no second one.
+    if sandbox.target.database.is_some() {
+        sandbox.finish().await;
+
+        return;
+    }
+
+    let schema = sandbox.schema.clone();
+    let other = format!("{schema}_other");
+
+    sandbox
+        .script(&format!(
+            "DROP DATABASE IF EXISTS `{other}`; CREATE DATABASE `{other}`; \
+             CREATE TABLE pair (a INT, b INT, PRIMARY KEY (a, b)); \
+             CREATE TABLE `{other}`.pair (a INT, b INT, PRIMARY KEY (a, b)); \
+             CREATE TABLE `{other}`.owner (id INT PRIMARY KEY); \
+             CREATE TABLE child (id INT PRIMARY KEY, a INT, b INT, parent_id INT, owner_id INT, \
+                 CONSTRAINT child_owner FOREIGN KEY (owner_id) REFERENCES `{other}`.owner (id) ON DELETE CASCADE ON UPDATE NO ACTION, \
+                 CONSTRAINT child_pair FOREIGN KEY (a, b) REFERENCES pair (a, b) ON DELETE NO ACTION ON UPDATE CASCADE, \
+                 CONSTRAINT child_parent FOREIGN KEY (parent_id) REFERENCES child (id) ON DELETE SET NULL ON UPDATE NO ACTION); \
+             CREATE TABLE `{other}`.child (id INT PRIMARY KEY, a INT, b INT, \
+                 CONSTRAINT child_pair FOREIGN KEY (b, a) REFERENCES `{other}`.pair (a, b) ON DELETE CASCADE ON UPDATE NO ACTION)"
+        ))
+        .await;
+
+    let child = sandbox.ok("structure", json!({ "table": "child" })).await;
+    let session = sandbox.session.clone();
+
+    let namesake = sandbox
+        .client
+        .ok("structure", json!({ "session": session, "schema": other, "table": "child" }))
+        .await;
+
+    sandbox.script(&format!("DROP TABLE child; DROP DATABASE `{other}`")).await;
+
+    assert_eq!(
+        child["foreignKeys"],
+        json!([
+            { "name": "child_owner", "columns": ["owner_id"], "referencedSchema": other, "referencedTable": "owner", "referencedColumns": ["id"], "onUpdate": null, "onDelete": "CASCADE" },
+            { "name": "child_pair", "columns": ["a", "b"], "referencedSchema": schema, "referencedTable": "pair", "referencedColumns": ["a", "b"], "onUpdate": "CASCADE", "onDelete": null },
+            { "name": "child_parent", "columns": ["parent_id"], "referencedSchema": schema, "referencedTable": "child", "referencedColumns": ["id"], "onUpdate": null, "onDelete": "SET NULL" }
+        ])
+    );
+    assert_eq!(
+        namesake["foreignKeys"],
+        json!([{ "name": "child_pair", "columns": ["b", "a"], "referencedSchema": other, "referencedTable": "pair", "referencedColumns": ["a", "b"], "onUpdate": null, "onDelete": "CASCADE" }])
+    );
+
+    sandbox.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn describing_a_table_leaves_the_others_closed() {
+    let Some(mut sandbox) = Sandbox::new("opened").await else {
+        return;
+    };
+
+    const OTHERS: u64 = 30;
+
+    let others: Vec<String> = (0..OTHERS).map(|i| format!("other_{i}")).collect();
+    let creates: Vec<String> = others.iter().map(|name| format!("CREATE TABLE {name} (id INT PRIMARY KEY)")).collect();
+
+    sandbox.script(&creates.join("; ")).await;
+    sandbox
+        .script("CREATE TABLE child (id INT PRIMARY KEY, other_id INT, CONSTRAINT child_other FOREIGN KEY (other_id) REFERENCES other_0 (id))")
+        .await;
+
+    // The first description also opens tables of the server's own.
+    sandbox.ok("structure", json!({ "table": "child" })).await;
+    sandbox.script(&format!("FLUSH TABLES {}", others.join(", "))).await;
+
+    let before = sandbox.opened_tables().await;
+    let child = sandbox.ok("structure", json!({ "table": "child" })).await;
+    let opened = sandbox.opened_tables().await - before;
+
+    assert_eq!(child["foreignKeys"][0]["name"], "child_other");
+    assert!(opened < OTHERS, "the server opened {opened} tables to describe one");
 
     sandbox.finish().await;
 }
