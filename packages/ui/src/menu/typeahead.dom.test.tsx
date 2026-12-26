@@ -8,8 +8,7 @@ import { Kbd } from '../Kbd.tsx';
 import { EDIT_SHORTCUTS } from '../shortcut.ts';
 import * as Menu from './index.parts.ts';
 
-// Runs with the DOM preload: `bun test --preload ./packages/ui/src/file-tree/testing/preload.ts packages/ui/src/menu/typeahead.test.tsx`.
-describe.skipIf(typeof document === 'undefined')('typing in an open menu', () => {
+describe('typing in an open menu', () => {
     let container: HTMLDivElement;
     let root: Root;
 

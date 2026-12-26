@@ -303,6 +303,18 @@ describe('a field', () => {
         expect(markup).toContain('role="alert"');
     });
 
+    test('shows no line for the false a condition leaves', () => {
+        const markup = render(
+            <Field label="Name" hint={false} error={false}>
+                <Input />
+            </Field>
+        );
+
+        expect(markup).not.toContain('role="alert"');
+        expect(markup).not.toContain('aria-invalid');
+        expect(markup).not.toContain('aria-describedby');
+    });
+
     test('names a group with its label when the control is no input, and leaves an input inside it unconnected', () => {
         const markup = render(
             <Field group label="Ground" hint="Behind every frame">

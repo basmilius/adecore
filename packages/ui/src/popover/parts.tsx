@@ -65,7 +65,7 @@ export function PreviewCardPopup({ variant = 'menu', side = 'bottom', align = 's
 
     return (
         <BasePreviewCard.Portal>
-            <BasePreviewCard.Positioner className="z-(--z-popup)" {...placement} side={side} align={align} sideOffset={sideOffset}>
+            <BasePreviewCard.Positioner className="popup-positioner" render={renderPositioner} {...placement} side={side} align={align} sideOffset={sideOffset}>
                 <BasePreviewCard.Popup ref={mergeRefs(setPopup, ref)} className={withClass(POPUP_VARIANT[variant], className)} {...popupProps} />
                 {scrollbars}
             </BasePreviewCard.Positioner>

@@ -91,4 +91,39 @@ describe('the toast stack', () => {
         expect(store.getState().toasts[0]?.deadline?.pausedAt).toBeUndefined();
         await act(async () => store.getState().dismiss('deleted'));
     });
+
+    test('runs on once the toast that had the focus is dismissed, unless the pointer is still on the stack', async () => {
+        const store = createToastStore();
+        const { createRoot } = await import('react-dom/client');
+        root = createRoot(container);
+        await act(async () => root.render(<Toasts store={store} />));
+
+        await act(async () => {
+            for (const id of ['first', 'second', 'third']) {
+                store.getState().show({ id, kind: 'error', title: id });
+            }
+        });
+
+        const stack = container.querySelector('[role="status"]') as HTMLElement;
+        const pausedAt = (): number | undefined => store.getState().toasts[0]?.deadline?.pausedAt;
+
+        const dismissFirst = async (): Promise<void> => {
+            const button = container.querySelector('button') as HTMLButtonElement;
+            await act(async () => button.focus());
+            expect(pausedAt()).toBeDefined();
+            await act(async () => button.click());
+        };
+
+        await dismissFirst();
+        expect(store.getState().toasts.map((toast) => toast.id)).toEqual(['second', 'third']);
+        expect(pausedAt()).toBeUndefined();
+
+        await act(async () => stack.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })));
+        await dismissFirst();
+        expect(pausedAt()).toBeDefined();
+
+        await act(async () => stack.dispatchEvent(new MouseEvent('pointerout', { bubbles: true })));
+        expect(pausedAt()).toBeUndefined();
+        await act(async () => store.getState().dismiss('third'));
+    });
 });

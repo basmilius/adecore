@@ -26,6 +26,11 @@ test.each(cases)('rejects %s', (_name, text, options, rule) => {
     expect(problems.every((problem) => problem.location.startsWith('Component.tsx'))).toBe(true);
 });
 
+test('names the namespace of the package that is checked', () => {
+    const [problem] = designProblemsIn([{ path: 'Component.tsx', text: "useTranslation('ui')" }], { namespace: 'charts' });
+    expect(problem?.rule).toContain("useTranslation('charts')");
+});
+
 test('permits named frames, token colors, row buttons, and nested or overlaid icons', () => {
     const text = `<><iframe title="Preview" /><div className="text-accent focus:outline-accent-on-surface" />
         <button role="checkbox" className="h-8 px-2 rounded-lg" />

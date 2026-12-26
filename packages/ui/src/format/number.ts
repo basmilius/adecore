@@ -73,9 +73,8 @@ export function formatPercent(value: number): string {
 /* Narrow, or a Dutch region writes a dollar amount as `US$ 5.480,96`. */
 const moneySpec = specCache((key: `${string}|${number | ''}`) => {
     const [currency, digits] = key.split('|');
-    const maximumFractionDigits = Number(digits);
 
-    return { style: 'currency', currency, currencyDisplay: 'narrowSymbol', ...(maximumFractionDigits ? { maximumFractionDigits } : {}) };
+    return { style: 'currency', currency, currencyDisplay: 'narrowSymbol', ...(digits === '' ? {} : { maximumFractionDigits: Number(digits) }) };
 });
 
 /* An amount in the currency it is already in, as a bank statement would print it. */
@@ -94,7 +93,8 @@ export function formatUsdSignificant(value: number): string {
 export function formatTokens(value: number): string {
     const rounded = Math.round(value);
 
-    if (rounded >= 1_000_000) {
+    // From half a thousand below, or it would round to `1,000K`.
+    if (rounded >= 999_500) {
         return `${formatDecimal(rounded >= 10_000_000 ? Math.round(rounded / 1_000_000) : rounded / 1_000_000)}M`;
     }
 
@@ -115,7 +115,8 @@ export function formatBytes(bytes: number, whole = false): string {
     let value = Math.max(0, bytes);
     let unit = 0;
 
-    while (value >= 1024 && unit < UNITS.length - 1) {
+    // Rounded as it is written, or just under a megabyte would read `1,024 KB`.
+    while (Math.round(value) >= 1024 && unit < UNITS.length - 1) {
         value /= 1024;
         unit++;
     }

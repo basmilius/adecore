@@ -37,12 +37,22 @@ export class Prefetcher {
         }
     }
 
+    /* Ahead of whatever still waits, also when it was waiting itself. */
     prefetch(load: Loader): Promise<void> {
         if (!this.allowed()) {
             return Promise.resolve();
         }
 
-        this.enqueue(load);
+        const waiting = this.queue.indexOf(load);
+
+        if (waiting !== -1) {
+            this.queue.splice(waiting, 1);
+        } else if (this.queued.has(load)) {
+            return this.drain();
+        }
+
+        this.queued.add(load);
+        this.queue.unshift(load);
 
         return this.drain();
     }

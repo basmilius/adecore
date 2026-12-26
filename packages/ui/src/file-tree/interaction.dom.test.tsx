@@ -14,6 +14,7 @@ function Harness({
     onLoad,
     onContext,
     onDrag,
+    onRename,
     resetKey,
     rowIcon,
     fitContent,
@@ -29,6 +30,7 @@ function Harness({
     onLoad?(path: string): void;
     onContext?(path: string | null): void;
     onDrag?(path: string | null): void;
+    onRename?(path: string): void;
     resetKey?: string;
     paths?: string[];
 }) {
@@ -38,7 +40,8 @@ function Harness({
         paths,
         initialExpansion: 'open',
         flattenEmptyDirectories: true,
-        dragAndDrop: { canDrag: () => true, canDrop: () => false }
+        dragAndDrop: { canDrag: () => true, canDrop: () => false },
+        renaming: { onRename: (event) => onRename?.(event.destinationPath) }
     });
 
     useLayoutEffect(() => {
@@ -137,6 +140,25 @@ describe('file tree interaction', () => {
         expect(activated).toEqual([]);
         await change(() => row('src/one.ts').dispatchEvent(new MouseEvent('click', { bubbles: true, composed: true })));
         expect(activated).toEqual(['src/one.ts']);
+    });
+
+    test('leaves the keys and clicks in the rename field of the engine to it', async () => {
+        const activated: string[] = [];
+        const renamed: string[] = [];
+        await mount(<Harness onActivate={(path) => activated.push(path)} onRename={(path) => renamed.push(path)} />);
+        await change(() => void exposed.startRenaming('README.md'));
+
+        const input = exposed.getFileTreeContainer()!.shadowRoot!.querySelector<HTMLInputElement>('input')!;
+
+        await change(() => {
+            input.value = 'NOTES.md';
+            input.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+            input.dispatchEvent(new MouseEvent('click', { bubbles: true, composed: true, cancelable: true }));
+        });
+
+        await change(() => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, composed: true, cancelable: true })));
+        expect(renamed).toEqual(['NOTES.md']);
+        expect(activated).toEqual([]);
     });
 
     test('retains mixed/disabled checkbox semantics and prevents a control key from reaching its row', async () => {

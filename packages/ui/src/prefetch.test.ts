@@ -52,6 +52,19 @@ describe('prefetching lazy modules', () => {
         expect(log).toEqual(['idle', 'start workspace', 'end workspace']);
     });
 
+    test('a single prefetch goes ahead of everything that still waits, also when it waits itself', async () => {
+        const log: string[] = [];
+        const prefetcher = new Prefetcher((run) => queueMicrotask(run));
+        const history = loader('history', log);
+        prefetcher.register(loader('git', log));
+        prefetcher.register(loader('drawing', log));
+        prefetcher.register(history);
+        void prefetcher.prefetchEverything();
+        void prefetcher.prefetch(history);
+        await prefetcher.prefetch(loader('settings', log));
+        expect(log.filter((entry) => entry.startsWith('start'))).toEqual(['start git', 'start settings', 'start history', 'start drawing']);
+    });
+
     test('loads each module once, however often it is asked for', async () => {
         const log: string[] = [];
         const prefetcher = new Prefetcher(eagerIdle(log));

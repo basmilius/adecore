@@ -172,6 +172,10 @@ export function Waveform({
                       duration: formatClockDuration(duration * 1000)
                   }),
                   onPointerDown: (e: PointerEvent<HTMLDivElement>) => {
+                      if (e.button !== 0) {
+                          return;
+                      }
+
                       e.currentTarget.setPointerCapture(e.pointerId);
                       seekAt(e);
                   },

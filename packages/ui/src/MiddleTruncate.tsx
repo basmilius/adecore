@@ -37,7 +37,7 @@ function textMeasure(element: HTMLElement): ((text: string) => number) | null {
 }
 
 function sameCut(first: MiddleCut | null, second: MiddleCut | null): boolean {
-    return first?.head === second?.head && first?.tail === second?.tail;
+    return first?.head === second?.head && first?.middle === second?.middle && first?.tail === second?.tail;
 }
 
 /* The part it cuts stays in the element at no width, so selecting, copying and finding read the whole text. */

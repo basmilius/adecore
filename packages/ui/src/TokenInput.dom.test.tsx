@@ -14,15 +14,16 @@ describe('a token input', () => {
     let commits: string[];
     let removed: string[];
 
-    const mount = async (value: string, tokens = TOKENS): Promise<HTMLInputElement> => {
+    const mount = async (value: string, state: { disabled?: boolean; readOnly?: boolean } = {}): Promise<HTMLInputElement> => {
         const { createRoot } = await import('react-dom/client');
         root = createRoot(container);
 
         await act(async () =>
             root.render(
                 <TokenInput
+                    {...state}
                     label="To"
-                    tokens={tokens}
+                    tokens={TOKENS}
                     value={value}
                     onValueChange={() => {}}
                     onCommit={(text) => commits.push(text)}
@@ -87,5 +88,14 @@ describe('a token input', () => {
 
         await act(async () => buttons[0]!.click());
         expect(removed).toEqual(['sanne@example.com']);
+    });
+
+    test.each([{ disabled: true }, { readOnly: true }])('keeps its tokens with %o', async (state) => {
+        const input = await mount('', state);
+        expect(input.disabled).toBe(state.disabled === true);
+        expect(input.readOnly).toBe(state.readOnly === true);
+        await press(input, 'Backspace');
+        await act(async () => container.querySelector('button')!.click());
+        expect(removed).toEqual([]);
     });
 });

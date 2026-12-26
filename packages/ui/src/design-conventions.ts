@@ -431,7 +431,7 @@ export function designProblemsIn(files: readonly DesignSource[], options: Design
         ],
         [
             'namespace',
-            'words are read through useTranslation of the database namespace, never the global i18next',
+            `words are read through useTranslation('${options.namespace}'), never the global i18next`,
             () => {
                 if (options.namespace === undefined) {
                     return [];

@@ -16,7 +16,7 @@ export interface CheckboxProps {
 
     disabled?: boolean;
     className?: string;
-    ref?: Ref<HTMLButtonElement>;
+    ref?: Ref<HTMLElement>;
 }
 
 /* Picked or not, as one item out of a list or an option that waits for a Save button. */

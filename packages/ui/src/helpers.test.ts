@@ -27,6 +27,31 @@ describe('two refs on one element', () => {
         expect(object.current).toBe('node');
         expect(called).toEqual(['node']);
     });
+
+    test('are let go of the way React does: by the cleanup a callback returned, else with null', () => {
+        const object: { current: string | null } = { current: null };
+        const plain: (string | null)[] = [];
+        const cleaned: (string | null)[] = [];
+
+        const release = mergeRefs<string>(
+            object,
+            (node) => {
+                plain.push(node);
+            },
+            (node) => {
+                cleaned.push(node);
+
+                return () => {
+                    cleaned.push('cleanup');
+                };
+            }
+        )('node');
+
+        (release as () => void)();
+        expect(object.current).toBeNull();
+        expect(plain).toEqual(['node', null]);
+        expect(cleaned).toEqual(['node', 'cleanup']);
+    });
 });
 
 describe('the words of the library in an app', () => {

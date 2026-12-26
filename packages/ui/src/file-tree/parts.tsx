@@ -46,8 +46,14 @@ export type FileTreeRootProps = useRender.ComponentProps<'div'> & {
     treeProps?: Omit<PierreProps, 'model'>;
 };
 
-function inSlot(event: Event): boolean {
-    return event.composedPath().some((node) => node instanceof HTMLElement && node.hasAttribute('data-tree-slot'));
+/* A caller's control in a row, or the engine's own rename and search fields: neither speaks for the row it is in. */
+function inControl(event: Event): boolean {
+    return event
+        .composedPath()
+        .some(
+            (node) =>
+                node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement || (node instanceof HTMLElement && node.hasAttribute('data-tree-slot'))
+        );
 }
 
 export function FileTreeRoot({
@@ -82,11 +88,7 @@ export function FileTreeRoot({
     const [frame, setFrame] = useState<HTMLDivElement | null>(null);
     const { attach, bar } = useFileTreeShift(model, resetKey);
 
-    const frameRef = (node: Element | null) => {
-        setFrame(node as HTMLDivElement | null);
-        attach(node as HTMLElement | null);
-        mergeRefs<Element>(ref)(node);
-    };
+    const frameRef = (node: HTMLDivElement | null) => mergeRefs<HTMLDivElement>(setFrame, attach, ref)(node);
 
     const subscribeToRows = (listener: () => void): (() => void) => (fitContent ? model.subscribe(listener) : () => {});
 
@@ -163,7 +165,7 @@ export function FileTreeRoot({
         }
 
         const onClickRow = (event: MouseEvent): void => {
-            if (event.defaultPrevented || inSlot(event) || extendsSelection(event)) {
+            if (event.defaultPrevented || inControl(event) || extendsSelection(event)) {
                 return;
             }
 
@@ -175,7 +177,7 @@ export function FileTreeRoot({
         };
 
         const onKey = (event: KeyboardEvent): void => {
-            if (event.defaultPrevented || inSlot(event)) {
+            if (event.defaultPrevented || inControl(event)) {
                 return;
             }
 
@@ -209,7 +211,7 @@ export function FileTreeRoot({
         const withTargets =
             <RowEvent extends Event>(handle?: (path: string, targets: readonly string[], event: RowEvent) => void) =>
             (event: RowEvent): void => {
-                if (inSlot(event)) {
+                if (inControl(event)) {
                     return;
                 }
 
