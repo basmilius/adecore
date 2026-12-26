@@ -134,8 +134,8 @@ export function TableToolbar({
                     size="sm"
                     label={t('table.addRow')}
                     tooltip={tooltipOf(t('table.addRow'))}
-                    aria-disabled={readOnly || undefined}
-                    onClick={() => !readOnly && onAddRow()}
+                    aria-disabled={readOnly || submitting || undefined}
+                    onClick={() => !readOnly && !submitting && onAddRow()}
                 />
                 {onToggleRecordView !== undefined && (
                     <IconButton

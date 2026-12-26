@@ -22,7 +22,7 @@ The workbench nests its own [`DatabaseProvider`](/database/guide/getting-started
 - A table opened with a condition, such as a foreign key jump, always gets its own tab, titled `orders (filtered)`.
 - Consoles open as Console 1, Console 2 and so on, on the connection and schema of the front tab, else the explorer's selection, else the first connection. The button at the end of the strip opens one too.
 - A designer of an existing table opens once. After a new table is created, its tab becomes that table's designer.
-- A tab closes with its button, a middle click, Delete or Backspace, or Cmd or Ctrl+W. A table tab with pending edits asks first.
+- A tab closes with its button, a middle click, Delete or Backspace, or Cmd or Ctrl+W. A table tab with pending edits and a designer with changes not applied ask first.
 - The explorer column resizes from its edge, between 200 pixels and half the window.
 
 With `storage` on the provider, the workbench keeps the open tabs, the front tab, console text and each table's data or structure switch under `database:workbench`. It drops tabs of missing connections, except while `connections` is empty and may still be loading.

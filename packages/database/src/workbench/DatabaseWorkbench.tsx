@@ -240,14 +240,19 @@ export function DatabaseWorkbench({ connections, onConnectionsChange, className,
                 );
             case 'designer':
                 return (
-                    <DesignerTab connection={connection} tab={tab} onTableChange={(table) => setState((current) => setDesignerTable(current, tab.id, table))} />
+                    <DesignerTab
+                        connection={connection}
+                        tab={tab}
+                        onTableChange={(table) => setState((current) => setDesignerTable(current, tab.id, table))}
+                        onDirtyChange={(isDirty) => markDirty(tab.id, isDirty)}
+                    />
                 );
         }
     };
 
     const canOpenConsole = consoleContext() !== null;
     const closingTab = state.tabs.find((tab) => tab.id === closing);
-    const closingTable = closingTab?.kind === 'table' ? closingTab.ref.table : '';
+    const closingTable = closingTab?.kind === 'table' ? closingTab.ref.table : closingTab?.kind === 'designer' ? closingTab.table : '';
 
     return (
         <DatabaseProvider onAction={onAction}>
@@ -333,7 +338,7 @@ export function DatabaseWorkbench({ connections, onConnectionsChange, className,
                 <PromptDialog
                     open={closing !== null}
                     danger
-                    title={t('workbench.discard.title', { table: closingTable })}
+                    title={closingTable === undefined ? t('workbench.discard.newTable') : t('workbench.discard.title', { table: closingTable })}
                     description={t('workbench.discard.description')}
                     confirmLabel={t('workbench.discard.confirm')}
                     onConfirm={() => {

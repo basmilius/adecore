@@ -91,6 +91,12 @@ describe('ImportForm', () => {
         expect(markup).toMatch(/disabled=""[^>]*>Import</);
     });
 
+    test('shows no spinner once a new sample could not be read', () => {
+        const markup = render(<ImportForm {...props} sample={null} error="The file is gone." />);
+        expect(markup).toContain('The file is gone.');
+        expect(markup).not.toContain('Reading the file');
+    });
+
     test('shows the reason an import failed', () => {
         expect(render(<ImportForm {...props} error="Row 3 has too many fields." />)).toContain('Row 3 has too many fields.');
     });

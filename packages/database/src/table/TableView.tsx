@@ -19,6 +19,7 @@ import type { TFunction } from 'i18next';
 import { ArrowDownWideNarrow, ArrowUpRight, CircleAlert, CircleCheck, CopyPlus, Download, Filter, FilterX, RefreshCw, Trash2, Undo2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from 'react';
 import { useTranslation } from 'react-i18next';
+import type { DatabaseNotice } from '../actions.ts';
 import { useDatabaseAction, useDatabaseClient, useDatabaseFiles, useDatabaseNotice, useDatabaseStorage } from '../client-context.ts';
 import { DatabaseRequestError, type Connection } from '../client/types.ts';
 import { aggregateBlock, blockSize, type RangeBlock } from '../grid/aggregates.ts';
@@ -29,6 +30,7 @@ import { ValueDock } from '../grid/ValueDock.tsx';
 import { valueOfCell, type EditValue, type RowChange, type TableStructure, type Value } from '../protocol/index.ts';
 import type { LiteralValue, SqlTarget } from '../sql.ts';
 import { parseStoredSize } from '../stored-size.ts';
+import { useReportDirty } from '../use-report-dirty.ts';
 import { useSchemaChange } from '../use-schema-change.ts';
 import { useStableCallback } from '../use-stable-callback.ts';
 import {
@@ -218,9 +220,16 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
     const structure = structureLoad.value;
     const loaded = rowsLoad.value?.result ?? null;
     const loadedOffset = rowsLoad.value?.offset ?? 0;
+    const [selectedOn, setSelectedOn] = useState(loaded);
+
+    // Row keys are positions in the page, so a selection goes with the page it was made on.
+    if (loaded !== selectedOn) {
+        setSelectedOn(loaded);
+        setSelected(NO_KEYS);
+    }
 
     const readOnlyReason = readOnlyReasonOf(connection, structure, t);
-    const editable = readOnlyReason === null && structure !== null && loaded !== null && !rowsLoad.loading;
+    const editable = readOnlyReason === null && structure !== null && loaded !== null && !rowsLoad.loading && !submitting;
 
     const columns = useMemo(() => (loaded === null ? [] : buildGridColumns(loaded, structure)), [loaded, structure]);
 
@@ -240,7 +249,13 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
         orderBy: applied.orderBy,
         onImported: () => {
             setCounted(null);
-            rowsLoad.reload();
+
+            // The grid took edits while the file was picked and read, and a reload would move the rows under them.
+            if (isPendingEmpty(pending)) {
+                rowsLoad.reload();
+            } else {
+                setShapeChanged(true);
+            }
         },
         report:
             onNotice === undefined
@@ -258,9 +273,6 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
     });
 
     const changeCount = pendingCount(pending);
-    const dirty = changeCount > 0;
-    const reportDirty = useRef(onDirtyChange);
-    const reportedDirty = useRef(false);
     const sorts = useMemo(() => sortsOf(chips), [chips]);
     const commandColumns = useMemo((): CommandColumn[] => columns.map((column) => ({ name: column.name, type: column.type })), [columns]);
     const rowByKey = useMemo(() => new Map(rows.map((row) => [row.key, row])), [rows]);
@@ -295,16 +307,7 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
         }
     });
 
-    useEffect(() => {
-        reportDirty.current = onDirtyChange;
-    });
-
-    useEffect(() => {
-        if (dirty !== reportedDirty.current) {
-            reportedDirty.current = dirty;
-            reportDirty.current?.(dirty);
-        }
-    }, [dirty]);
+    useReportDirty(changeCount > 0, onDirtyChange);
 
     useEffect(() => {
         const controller = new AbortController();
@@ -368,7 +371,6 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
             setCounting(false);
             setCounted(null);
             setOffset(0);
-            setSelected(NO_KEYS);
             setFailure(null);
             setChips([...next]);
         });
@@ -424,10 +426,7 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
     };
 
     const goToPage = (nextOffset: number): void => {
-        guard(() => {
-            setOffset(Math.max(0, nextOffset));
-            setSelected(NO_KEYS);
-        });
+        guard(() => setOffset(Math.max(0, nextOffset)));
     };
 
     const changePageSize = (size: number): void => {
@@ -465,11 +464,14 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
         return null;
     };
 
+    // A count can take long, so the jump goes by the pending changes and the page size there are once it arrives.
+    const showLastPage = useStableCallback((total: number): void => goToPage(lastPageOffset(total, pageSize)));
+
     const goToLast = async (): Promise<void> => {
         const total = counted ?? (await countRows());
 
         if (total !== null) {
-            goToPage(lastPageOffset(total, pageSize));
+            showLastPage(total);
         }
     };
 
@@ -596,6 +598,14 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
         }
     };
 
+    const showNotice = (found: DatabaseNotice): void => {
+        if (onNotice === undefined) {
+            setFailure(found.description ?? found.title);
+        } else {
+            onNotice(found);
+        }
+    };
+
     const queryMenu = (context: GridMenuContext): ReactNode => {
         const cell = context.cell;
         const name = cell === null ? undefined : columns[cell.column]?.name;
@@ -642,7 +652,7 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
                     <Kbd shortcut={DUPLICATE_ROWS} />
                 </ContextMenu.Item>
                 {canRevert(context.rowKeys) && (
-                    <ContextMenu.Item onClick={() => revertRowKeys(context.rowKeys)}>
+                    <ContextMenu.Item disabled={!editable} onClick={() => revertRowKeys(context.rowKeys)}>
                         <Icon icon={Undo2} size={14} />
                         {t('table.menu.revertRows', { count, formatted: formatNumber(count) })}
                     </ContextMenu.Item>
@@ -709,8 +719,8 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
                 start={toolbarStart}
                 refreshing={rowsLoad.loading}
                 readOnlyReason={readOnlyReason}
-                hasSelection={selected.size > 0}
-                canRevertSelection={selected.size > 0 && canRevert(selected)}
+                hasSelection={editable && selected.size > 0}
+                canRevertSelection={editable && selected.size > 0 && canRevert(selected)}
                 recordViewOpen={recordOpen}
                 transfer={
                     files === undefined
@@ -783,6 +793,7 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
                                 editable={editable}
                                 onCommit={commit}
                                 loadValue={loadValue}
+                                onNotice={showNotice}
                                 onFocusedCellChange={followInGrid}
                                 onFollow={onAction === undefined ? undefined : follow}
                                 canFollow={(cell) => referenceAt(cell) !== null}
@@ -806,7 +817,7 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
                                 onSelectedKeysChange={setSelected}
                                 onCommit={commit}
                                 loadValue={loadValue}
-                                onNotice={(notice) => (onNotice === undefined ? setFailure(notice.description ?? notice.title) : onNotice(notice))}
+                                onNotice={showNotice}
                                 sorts={sorts}
                                 onSortsChange={changeSorts}
                                 onFocusedCellChange={setFocus}
