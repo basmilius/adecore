@@ -449,11 +449,12 @@ export function planBlockComment(source: EditSource, selections: readonly Select
     const regions = editRegions(source, options.language);
     const edits: TextEdit[] = [];
     const result: Selection[] = [];
+    // The offsets shift from the top of the text down, while the selections stand in the order they were added.
+    const ordered = selections.map((selection, index) => ({ selection, index, ...rangeOf(selection) })).sort((left, right) => left.from - right.from);
     let offsetDelta = 0;
+    let unwrapped = { from: -1, delta: 0 };
 
-    for (const selection of selections) {
-        const { from, to } = rangeOf(selection);
-
+    for (const { selection, index, from, to } of ordered) {
         if (/^php$/i.test(options.language)) {
             const context = source.context(from);
             const { mode } = context;
@@ -493,12 +494,17 @@ export function planBlockComment(source: EditSource, selections: readonly Select
             const innerStart = found.from + block.open.length + (source.charAt(found.from + block.open.length) === ' ' ? 1 : 0);
             const closeAt = found.to - block.close.length;
             const innerEnd = closeAt - (source.charAt(closeAt - 1) === ' ' && closeAt - 1 >= innerStart ? 1 : 0);
-            edits.push({ from: found.from, to: innerStart, text: '' }, { from: innerEnd, to: found.to, text: '' });
+
+            // Several carets can sit in one comment, which loses its markers once.
+            if (unwrapped.from !== found.from) {
+                edits.push({ from: found.from, to: innerStart, text: '' }, { from: innerEnd, to: found.to, text: '' });
+                unwrapped = { from: found.from, delta: offsetDelta - (innerStart - found.from) };
+                offsetDelta -= innerStart - found.from + (found.to - innerEnd);
+            }
+
             const head = Math.min(Math.max(selection.head, innerStart), innerEnd);
             const anchor = Math.min(Math.max(selection.anchor, innerStart), innerEnd);
-            const removedBefore = innerStart - found.from;
-            result.push({ anchor: anchor - removedBefore + offsetDelta, head: head - removedBefore + offsetDelta });
-            offsetDelta -= innerStart - found.from + (found.to - innerEnd);
+            result[index] = { anchor: anchor + unwrapped.delta, head: head + unwrapped.delta };
 
             continue;
         }
@@ -511,7 +517,7 @@ export function planBlockComment(source: EditSource, selections: readonly Select
             const text = `${block.open}  ${block.close}`;
             edits.push({ from, to, text });
             const caret = from + offsetDelta + block.open.length + 1;
-            result.push({ anchor: caret, head: caret });
+            result[index] = { anchor: caret, head: caret };
             offsetDelta += text.length;
 
             continue;
@@ -520,7 +526,9 @@ export function planBlockComment(source: EditSource, selections: readonly Select
         const wrapped = wrapRange(source, from, to, block, options);
         edits.push(...wrapped);
         const added = wrapped.reduce((sum, edit) => sum + edit.text.length, 0);
-        result.push({ anchor: from + offsetDelta, head: to + added + offsetDelta });
+        const start = from + offsetDelta;
+        const end = to + added + offsetDelta;
+        result[index] = selection.anchor > selection.head ? { anchor: end, head: start } : { anchor: start, head: end };
         offsetDelta += added;
     }
 

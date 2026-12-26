@@ -83,7 +83,7 @@ export function lexerRules(language: string): LexerRules {
 }
 
 export function isScript(language: string): boolean {
-    return /^(typescript|javascript|typescriptreact|javascriptreact|tsx|jsx|ts|js|vue)$/i.test(language);
+    return /^(typescript|javascript|typescriptreact|javascriptreact|tsx|jsx|ts|js|mjs|cjs|mts|cts|vue)$/i.test(language);
 }
 
 export function isPhp(language: string): boolean {
@@ -104,7 +104,7 @@ export function indentsByBrackets(language: string): boolean {
 }
 
 export function hasSmartSemicolon(language: string): boolean {
-    return /^(typescript|javascript|typescriptreact|javascriptreact|tsx|jsx|ts|js|php)$/i.test(language);
+    return /^(typescript|javascript|typescriptreact|javascriptreact|tsx|jsx|ts|js|mjs|cjs|mts|cts|php)$/i.test(language);
 }
 
 export function isWordCharacter(character: string): boolean {

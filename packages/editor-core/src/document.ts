@@ -17,7 +17,7 @@ import { lexicalFolds } from './lexical-folds.ts';
 import { hasSmartSemicolon, isPhp } from './lexical.ts';
 import { planAutoIndent, planJoinLines, planToggleCase, properIndent, spacingBetween } from './line-commands.ts';
 import { type LineOrder, planConvertIndents, planLineOrder } from './line-order.ts';
-import { rangeOf, whitespaceOf } from './line-text.ts';
+import { isBlank, rangeOf, whitespaceOf } from './line-text.ts';
 import { mapOffset, offsetMapper } from './offsets.ts';
 import { planPaste } from './paste.ts';
 import { postfixOperands, type PostfixOperand } from './postfix-operands.ts';
@@ -937,11 +937,7 @@ export class DocumentModel {
         const textChanges = transaction.edits.some((edit) => changesText(this.rope, edit));
         const appliedRevision = this.revision + Number(textChanges);
 
-        const changed = this.applySelectionEdits(
-            plans,
-            { source: 'input', historyGroup: options.historyGroup ?? 'typing', expectedRevision: options.expectedRevision },
-            transaction
-        );
+        const changed = this.applySelectionEdits(plans, { source: 'input', historyGroup: options.historyGroup ?? 'typing' }, transaction);
 
         this.statementClosers.clear();
 
@@ -2462,12 +2458,23 @@ export class DocumentModel {
 
             if (previous && range.from <= previous.to) {
                 previous.to = Math.max(previous.to, range.to);
+
+                if (previous.text !== '' || range.text !== '') {
+                    previous.text = this.joiningText(previous);
+                }
             } else {
                 merged.push({ ...range });
             }
         }
 
         return this.applyEdits(merged, { source: 'command' });
+    }
+
+    /* The text for deletions that ran together into one that joins two lines. One from the start of a line keeps the indentation it has. */
+    private joiningText({ from, to, text }: TextEdit): string {
+        const before = this.slice(this.boundsOf(from).start, from);
+
+        return isBlank(before) ? text : spacingBetween(before, this.slice(to, this.boundsOf(to).end).trimEnd());
     }
 
     private applySelectionEdits(plans: readonly SelectionEdit[], options: DocumentEditOptions, transaction = selectionTransaction(plans)): boolean {
@@ -2741,6 +2748,8 @@ export class DocumentModel {
         this.selectionHistory.push(this.selections.map((selection) => ({ ...selection })));
         this.selections = normalized;
         this.groupOpen = false;
+        this.statementClosers.clear();
+        this.arrows.clear();
         this.emit();
 
         return true;

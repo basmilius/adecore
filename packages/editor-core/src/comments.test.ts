@@ -152,6 +152,36 @@ describe('block comments', () => {
         block('foo /* bar ¦*/ baz', 'foo bar¦ baz');
     });
 
+    /* The selections after the command, for the ones it starts from. */
+    function toggled(text: string, selections: readonly (readonly [number, number])[]): [string, [number, number][]] {
+        const model = new DocumentModel(text);
+        model.setSelections(selections.map(([anchor, head]) => ({ anchor, head })));
+        model.execute('toggleBlockComment', { language: 'typescript' });
+
+        return [model.getText(), model.getSelections().map(({ anchor, head }) => [anchor, head])];
+    }
+
+    it('keeps the direction of a selection it wraps', () => {
+        expect(toggled('foo bar baz', [[7, 4]])).toEqual(['foo /* bar */ baz', [[13, 4]]]);
+    });
+
+    it('keeps every caret in its place, several in one comment and added in any order', () => {
+        const carets = [
+            [21, 21],
+            [9, 9],
+            [11, 11]
+        ] as const;
+
+        expect(toggled('foo /* a b c */ yyyy zzzz', carets)).toEqual([
+            'foo a b c yyyy /*  */zzzz',
+            [
+                [18, 18],
+                [6, 6],
+                [8, 8]
+            ]
+        ]);
+    });
+
     it('opens an empty comment at the caret', () => {
         block('foo¦', 'foo/* ¦ */');
     });

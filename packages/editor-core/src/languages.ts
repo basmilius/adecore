@@ -75,6 +75,14 @@ export function isPlainText(language: string): boolean {
     return /^(plaintext|text|txt|log)$/i.test(language);
 }
 
+/* Whether the element a line opens with ends on that line, by a closing tag or by closing itself. */
+function closesOnLine(text: string, element: string): boolean {
+    const tags = [...text.matchAll(new RegExp(`<(/?)${element}\\b(?:"[^"]*"|'[^']*'|[^'">])*>`, 'g'))];
+    const depth = tags.reduce((open, [tag, slash]) => open + (slash === '/' ? -1 : tag.endsWith('/>') ? 0 : 1), 0);
+
+    return tags.length > 0 && depth <= 0;
+}
+
 /* The region of a `.vue` file a line is in, from the top-level tags above it. */
 export function vueRegionAt(lineText: (line: number) => string, line: number): VueRegion | null {
     let region: VueRegion | null = null;
@@ -84,7 +92,9 @@ export function vueRegionAt(lineText: (line: number) => string, line: number): V
         const open = /^<(template|script|style)\b/.exec(text);
 
         if (open) {
-            region = open[1] as VueRegion;
+            if (index === line || !closesOnLine(text, open[1]!)) {
+                region = open[1] as VueRegion;
+            }
         } else if (/^<\/(template|script|style)\s*>/.test(text) && index < line) {
             region = null;
         }

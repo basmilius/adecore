@@ -78,7 +78,7 @@ export function scanStructure(text: string): StructureRange[] {
 
             for (offset++; offset < text.length; offset++) {
                 if (text[offset] === '\\') {
-                    offset++;
+                    offset += text.startsWith('\r\n', offset + 1) ? 2 : 1;
                 } else if (text[offset] === character) {
                     result.push({ from: start, to: offset + 1, innerFrom: start + 1, innerTo: offset, kind: 'string' });
 

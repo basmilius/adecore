@@ -171,7 +171,11 @@ class JsxScanner {
         let at = from + 1;
 
         while (at < text.length && text[at] !== quote && text[at] !== '\n') {
-            at += text[at] === '\\' ? 2 : 1;
+            if (text[at] === '\\') {
+                at += text.startsWith('\r\n', at + 1) ? 2 : 1;
+            }
+
+            at++;
         }
 
         return Math.min(text.length, at + 1);

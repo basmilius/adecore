@@ -27,9 +27,10 @@ export interface EnterPlan {
     caret: number;
 }
 
+const plusLanguages = 'typescript javascript typescriptreact javascriptreact tsx jsx ts js mjs cjs mts cts java csharp cs kotlin scala dart swift go groovy';
 const concatenation = new Map<string, string>();
 
-for (const id of 'typescript javascript typescriptreact javascriptreact tsx jsx ts js java csharp cs kotlin scala dart swift go groovy'.split(' ')) {
+for (const id of plusLanguages.split(' ')) {
     concatenation.set(id, '+');
 }
 
@@ -42,8 +43,10 @@ const lookBack = 50;
 export const caseLabel = /^(?:case\b[^]*|default)\s*:$/;
 /* The longest text a JSX attribute is looked for in on an Enter. */
 const jsxScanLimit = 2_000_000;
-/* How far past the caret a comment is searched for its end. */
-const commentReach = 20_000;
+/* How much text is read at a time in search of the end of a comment. */
+const commentStep = 20_000;
+/* A `/*` where a comment can open, unlike the one in a glob such as `src/*.ts`. */
+const commentOpener = /(?:^|[\s([{,;=])\/\*/gm;
 
 function isIndentOnly(text: string): boolean {
     return /^[\t ]*$/.test(text);
@@ -482,7 +485,7 @@ class Enter {
         const code = source.slice(startLine.start, open);
         const lead = this.commentLead(code);
         const newline = source.newline(index);
-        const closeAt = this.closingOf(open, from);
+        const closeAt = this.closingOf(from);
         const isDoc = source.slice(open, open + 3) === '/**' && source.slice(open, open + 4) !== '/**/';
         const caretText = line.text.trimStart();
         const onStar = index > startIndex && caretText.startsWith('*') && !caretText.startsWith('*/');
@@ -548,16 +551,36 @@ class Enter {
         return `${whitespaceOf(line.text)}*${isDoc && inside !== '' ? inside : ' '}`;
     }
 
-    /* Where the comment opened at `open` ends after `from`, or null when it runs on or swallows another comment. */
-    private closingOf(open: number, from: number): number | null {
-        const text = this.source.slice(from, from + commentReach);
-        const close = text.indexOf('*/');
+    /* Where the comment around `from` ends, or null when it runs on or swallows another comment. */
+    private closingOf(from: number): number | null {
+        const { source } = this;
+        const end = source.line(source.lineCount - 1).end;
 
-        if (close < 0) {
-            return null;
+        for (let at = from; at < end; at += commentStep) {
+            // One character extra finds a closer that sits across two steps.
+            const close = source.slice(at, at + commentStep + 1).indexOf('*/');
+
+            if (close >= 0) {
+                return this.opensComment(from, at + close) ? null : at + close;
+            }
         }
 
-        return this.source.slice(open + 2, from + close).includes('/*') ? null : from + close;
+        return null;
+    }
+
+    /* Whether another comment opens in the text. A line with a margin star belongs to the comment around it, whatever it quotes. */
+    private opensComment(from: number, to: number): boolean {
+        const { source } = this;
+
+        for (const match of source.slice(from, to).matchAll(commentOpener)) {
+            const line = source.line(source.lineAt(from + match.index + match[0].length));
+
+            if (!/^\s*\*(?:\s|$)/.test(line.text)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }
 

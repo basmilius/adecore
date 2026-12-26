@@ -117,7 +117,7 @@ export function lexBrackets(state: BracketState, rules: LexerRules, text: string
                     continue;
                 case 'string':
                     if (char === '\\') {
-                        at++;
+                        at += text.startsWith('\r\n', at + 1) ? 2 : 1;
                     } else if (char === state.quote || (rules.script && (char === '\n' || char === '\r'))) {
                         state.mode = 'code';
                     }

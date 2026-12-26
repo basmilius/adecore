@@ -306,6 +306,22 @@ describe('the arrow of PHP', () => {
         expect(shown()).toBe('$user->1¦');
     });
 
+    it('forgets the arrow once the selection grows', () => {
+        const { model } = php('$a¦', ['-']);
+        model.execute('expandSelection', { language: 'php' });
+        const { from, to } = { from: model.getPrimary().anchor, to: model.getPrimary().head };
+        const expected = `${model.getText().slice(0, from)}5${model.getText().slice(to)}`;
+        model.typeText('5', { language: 'php' });
+        expect(from).toBeLessThan(to);
+        expect(model.getText()).toBe(expected);
+    });
+
+    it('types the key that takes the arrow back at the revision it was typed at', () => {
+        const { model, shown } = php('$a¦', ['-']);
+        expect(model.typeText('1', { language: 'php', expectedRevision: model.getRevision() })).toBe(true);
+        expect(shown()).toBe('$a-1¦');
+    });
+
     it('decides for every caret on its own', () => {
         const model = new DocumentModel(`${OPEN}$a\n1`);
 
@@ -351,6 +367,21 @@ describe('backspace in the indentation of a bracketed language', () => {
         expect(backspace('{\n    a();\n    ¦b();\n}')).toBe('{\n    a(); ¦b();\n}');
         expect(backspace('{\n  ¦  b();\n}')).toBe('{ ¦b();\n}');
         expect(backspace('f(\n    ¦a\n)', 'typescript')).toBe('f(¦a\n)');
+    });
+
+    it('spaces the join when the deletion of another caret touches it', () => {
+        const backspaced = (text: string, carets: readonly number[]): string => {
+            const model = new DocumentModel(text);
+            model.setSelections(carets.map((caret) => ({ anchor: caret, head: caret })));
+            model.execute('smartBackspace', { language: 'typescript', tabSize: 4 });
+
+            return model.getText();
+        };
+
+        expect(backspaced('if (a) {\n    foo\n    bar\n}', [16, 21])).toBe('if (a) {\n    fo bar\n}');
+        expect(backspaced('if (a) {\n    foo\n    bar\n}', [21, 22])).toBe('if (a) {\n    foo ar\n}');
+        expect(backspaced('if (a) {\n    foo\n\n    bar\n}', [17, 22])).toBe('if (a) {\n    foo bar\n}');
+        expect(backspaced('if (a) {\n        foo\n}', [13, 17])).toBe('if (a) {\n    foo\n}');
     });
 
     it('takes the place of a blank line above', () => {
