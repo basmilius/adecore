@@ -215,7 +215,7 @@ export function withoutRanges(text: string, ranges: readonly TextRange[]): strin
         cursor = range.to;
     }
 
-    return ranges.length === 0 ? text : out + text.slice(cursor);
+    return out + text.slice(cursor);
 }
 
 /* The query, unless its sigil opens a token that is already a chip, which the picker has nothing to add to. */

@@ -4,7 +4,9 @@ import type { ToolLook, ToolLookMatch } from '../../host/host';
 import type { CommandLookWord, LookRun } from './command-looks';
 import { toolResultText } from './tools';
 
-const FOLD_LENGTH = 40;
+// A folded value keeps this many characters of what it says.
+export const FOLD_LENGTH = 40;
+
 // An ACP agent titles a call of an MCP tool with the server and the tool, each agent with a separator of its own.
 const TITLE_SEPARATORS = ['__', '_', '-'];
 const TOOL_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
@@ -23,7 +25,6 @@ interface McpCall {
 /* A call of a look's MCP server read as a tool of its own. */
 interface ToolLookRun extends LookRun {
     readonly look: ToolLook;
-    readonly match: ToolLookMatch;
     readonly call: McpCall;
 }
 
@@ -166,7 +167,6 @@ function read(item: ChatToolItem, looks: readonly ToolLook[]): ToolLookRun | nul
 
     return {
         look,
-        match,
         call,
         label: match.label,
         group: match.group,

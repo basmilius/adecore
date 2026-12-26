@@ -1,6 +1,6 @@
-import { VISUAL_LIMITS, visualFrameHeight, type ChatVisual } from '@adecore/agent-contracts/visual';
+import { VISUAL_LIMITS, type ChatVisual } from '@adecore/agent-contracts/visual';
 
-/* A frame before anything measured its page: room for a chart, never taller than the page may grow. */
+/* A frame before anything measured its page: room for a chart. */
 export const DEFAULT_HEIGHT_PX = 240;
 
 /* Plenty for the visuals of a long session; the oldest goes first. */
@@ -26,6 +26,10 @@ export function visualContentHeight(height: number): number {
     return Math.min(MAX_CONTENT_HEIGHT_PX, Math.max(VISUAL_LIMITS.minHeight, Math.ceil(height)));
 }
 
+/*
+ * The height a frame `width` CSS pixels wide starts at: what the page reported in a frame that wide
+ * before, else what the host measured, else a modest default.
+ */
 export function initialVisualContentHeight(visual: Pick<ChatVisual, 'id' | 'heights'>, width: number): number {
     const cached = remembered.get(keyOf(visual.id, width));
 
@@ -37,14 +41,6 @@ export function initialVisualContentHeight(visual: Pick<ChatVisual, 'id' | 'heig
     const above = visual.heights?.filter(([measured]) => measured >= width).sort((left, right) => left[0] - right[0])[0];
 
     return below || above ? visualContentHeight(Math.max(below?.[1] ?? 0, above?.[1] ?? 0)) : DEFAULT_HEIGHT_PX;
-}
-
-/*
- * The height a frame `width` CSS pixels wide starts at: what the page reported in a frame that wide
- * before, else what the host measured, else a modest default.
- */
-export function initialVisualHeight(visual: Pick<ChatVisual, 'id' | 'maxHeight' | 'heights'>, width: number): number {
-    return remembered.get(keyOf(visual.id, width)) ?? visualFrameHeight(visual, width) ?? clampVisualHeight(visual, DEFAULT_HEIGHT_PX);
 }
 
 export function rememberVisualHeight(visualId: string, width: number, height: number): void {

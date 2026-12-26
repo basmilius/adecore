@@ -11,8 +11,8 @@ import type {
     ChatUserItem,
     ModelSelection
 } from '@adecore/agent-contracts';
-import { numberedFiles, numberedImages, WAITING_NOTE_PREFIX, type ChatAttachmentKind } from '@adecore/agent-contracts';
-import { Button, Icon, IconButton, MiddleTruncate, Tooltip, useTickingText } from '@adecore/ui';
+import { isChatImage, numberedFiles, numberedImages, WAITING_NOTE_PREFIX, type ChatAttachmentKind } from '@adecore/agent-contracts';
+import { Button, Icon, IconButton, messageOf, MiddleTruncate, Tooltip, useTickingText } from '@adecore/ui';
 import { formatAgo, formatElapsedShort, formatMoment, formatNumber, formatTokens } from '@adecore/ui/format';
 import clsx from 'clsx';
 import {
@@ -54,7 +54,7 @@ import { useChatRow, useCurrentItem } from '../../../state/chats';
 import { useProviderAccounts } from '../../../state/provider-accounts';
 import { useProviders } from '../../../state/providers';
 import { useChatActions } from '../../actions';
-import { fileBadge, formatBytes, isImageAttachment } from '../../attachments';
+import { fileBadge, formatBytes } from '../../attachments';
 import { messageReferenceTokens, referencedBy } from '../../chat-references';
 import { selectionSwitchText } from '../../logic/selection-switch';
 import { thoughtLine, thoughtPreview } from '../../logic/thought';
@@ -303,7 +303,7 @@ function NamedFile({ chatId, named, lit, highlight, onLink }: NamedCardProps) {
 
 /*
  * A kind is numbered once the text names one of it: every picture then, or every other file, so a
- * label finds its attachment by its place in the list. A message that names nothing draws as before.
+ * label finds its attachment by its place in the list. A message that names nothing gets plain cards without numbers.
  */
 function namedAttachments(item: ChatUserItem): Named[] {
     const attachments = item.attachments ?? [];
@@ -389,7 +389,7 @@ export function UserRow({ chatId, item }: UserRowProps) {
                                     );
                                 }
 
-                                return isImageAttachment(attachment.mime) ? (
+                                return isChatImage(attachment) ? (
                                     <AttachmentThumb key={attachment.id} chatId={chatId} attachment={attachment} />
                                 ) : (
                                     <AttachmentLink key={attachment.id} chatId={chatId} attachment={attachment} />
@@ -510,7 +510,7 @@ function LimitedMessageState({ chatId }: { chatId: string }) {
                 host.notify({
                     kind: 'error',
                     title: t('rows.message.deliverFailed'),
-                    description: error instanceof Error ? error.message : t('subagents.noAnswer')
+                    description: messageOf(error, t('subagents.noAnswer'))
                 });
             })
             .finally(() => setSending(false));

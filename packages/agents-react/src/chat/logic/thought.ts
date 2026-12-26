@@ -6,7 +6,7 @@ const LIST_MARKER = /^[ \t]*(?:[-*+]|\d+[.)])[ \t]+/gm;
 // A sentence ends on a stop with white space after it, so `a.ts` and `1.5` stay whole.
 const SENTENCE_END = /[.!?]["'”’)\]]*(?=\s)/;
 
-export function flattenThought(text: string): string {
+function flattenThought(text: string): string {
     return stripMarkdown(text.replace(LIST_MARKER, '')).replace(/\s+/g, ' ').trim();
 }
 

@@ -198,7 +198,7 @@ export function hasToolBody(tool: ChatToolItem): boolean {
     return lines.command !== null || lines.args.length > 0 || lines.text !== null;
 }
 
-// What `GET /fs/file` will serve; a path with another suffix is not worth asking the host about.
+// The formats every browser draws; a path with another suffix is not worth asking the host about.
 const IMAGE_SUFFIXES = ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg'];
 
 export function readImagePath(name: string, input: unknown): string | null {

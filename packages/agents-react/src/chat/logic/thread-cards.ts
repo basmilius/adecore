@@ -3,7 +3,7 @@ import type { ThreadCard } from '../../host/host';
 import type { TimelineRow } from '../../host/timeline-row';
 
 /* A row that belongs to a moment rather than to an item of the thread: an app's card, or a visual an agent published. */
-export interface TimedRow {
+interface TimedRow {
     /* In milliseconds on the clock of a chat item's `createdAt`. */
     at: number;
     row: TimelineRow;
@@ -42,40 +42,9 @@ function rowTime(row: TimelineRow): number | null {
     }
 }
 
-const cachedCardRows = new WeakMap<ThreadCard, TimedRow>();
-const cachedVisualRows = new WeakMap<ChatVisual, TimedRow>();
-
-function cardRowOf(card: ThreadCard): TimedRow {
-    const id = `app-card-${card.id}`;
-    const cached = cachedCardRows.get(card);
-
-    if (cached !== undefined && cached.at === card.at && cached.row.id === id) {
-        return cached;
-    }
-
-    const entry: TimedRow = { at: card.at, row: { kind: 'app-card', id, card } };
-    cachedCardRows.set(card, entry);
-
-    return entry;
-}
-
-function visualRowOf(visual: ChatVisual): TimedRow {
-    const id = `visual-${visual.id}`;
-    const cached = cachedVisualRows.get(visual);
-
-    if (cached !== undefined && cached.at === visual.at && cached.row.id === id) {
-        return cached;
-    }
-
-    const entry: TimedRow = { at: visual.at, row: { kind: 'visual', id, visual } };
-    cachedVisualRows.set(visual, entry);
-
-    return entry;
-}
-
 /* Prefixed, so a card never shares a key with a row of the chat's own. */
-export function cardRows(cards: readonly ThreadCard[]): TimedRow[] {
-    return cards.map(cardRowOf);
+function cardRows(cards: readonly ThreadCard[]): TimedRow[] {
+    return cards.map((card) => ({ at: card.at, row: { kind: 'app-card', id: `app-card-${card.id}`, card } }));
 }
 
 /*
@@ -83,8 +52,10 @@ export function cardRows(cards: readonly ThreadCard[]): TimedRow[] {
  * client holds began, while there is a page before it: a visual from before then belongs to that
  * page and waits for it, rather than stacking up at the top of the thread.
  */
-function visualRows(visuals: readonly ChatVisual[], heldFrom: number | null = null): TimedRow[] {
-    return visuals.filter((visual) => heldFrom === null || visual.at >= heldFrom).map(visualRowOf);
+function visualRows(visuals: readonly ChatVisual[], heldFrom: number | null): TimedRow[] {
+    return visuals
+        .filter((visual) => heldFrom === null || visual.at >= heldFrom)
+        .map((visual) => ({ at: visual.at, row: { kind: 'visual', id: `visual-${visual.id}`, visual } }));
 }
 
 /*
@@ -125,7 +96,7 @@ export function withTimedRows(rows: TimelineRow[], timed: readonly TimedRow[]): 
  * What goes among a thread's rows by its moment: the visuals, then the app's cards, so a visual comes
  * first among rows of the same moment. `visuals` is null where the host draws none.
  */
-export function timedRowsOf(cards: readonly ThreadCard[], visuals: readonly ChatVisual[] | null, heldFrom: number | null = null): TimedRow[] {
+export function timedRowsOf(cards: readonly ThreadCard[], visuals: readonly ChatVisual[] | null, heldFrom: number | null): TimedRow[] {
     return [...(visuals === null ? [] : visualRows(visuals, heldFrom)), ...cardRows(cards)];
 }
 

@@ -1,10 +1,7 @@
 import { matchesShortcut, shortcut, type KeyLike } from '@adecore/ui';
 import { isImeKey } from '../../ime-key';
 
-/*
- * The keys inside a prompt card. Bare keys are allowed here and nowhere else on a canvas because a card
- * is a widget the keyboard is already in. They only mean something while the focus is inside one.
- */
+/* The keys inside a prompt card. They only mean something while the focus is inside one, so they may be bare. */
 export const PROMPT_SHORTCUTS = {
     primary: shortcut('Mod+Enter'),
     previousPrompt: shortcut('Mod+Shift+ArrowLeft'),

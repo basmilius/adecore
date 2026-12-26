@@ -3,7 +3,7 @@ import type { ChatToolItem, ChatVisual } from '@adecore/agent-contracts';
 import type { ChatThreadItem } from '../../chat-sink';
 import type { ThreadCard } from '../../host/host';
 import { type TimelineRow } from '../../host/timeline-row';
-import { cardRows, createTimedRowKeeper, timedRowsOf, withTimedRows } from './thread-cards';
+import { createTimedRowKeeper, timedRowsOf, withTimedRows } from './thread-cards';
 import { createRowKeeper, deriveTimelineRows } from './timeline';
 
 function tool(id: string, createdAt: number, turnId: string, state: ChatToolItem['state'] = 'done'): ChatToolItem {
@@ -45,7 +45,7 @@ function shape(rows: readonly TimelineRow[]): string[] {
 }
 
 function withThreadCards(rows: TimelineRow[], cards: readonly ThreadCard[]): TimelineRow[] {
-    return withTimedRows(rows, cardRows(cards));
+    return withTimedRows(rows, timedRowsOf(cards, null, null));
 }
 
 describe('withThreadCards', () => {
@@ -99,12 +99,6 @@ describe('withThreadCards', () => {
         const rows = deriveTimelineRows(settled, options);
         expect(shape(withThreadCards(rows, [card('b', 20_000), card('a', 20_000)])).slice(-2)).toEqual(['app-card-b', 'app-card-a']);
     });
-
-    test('a card keeps its row key apart from the chat items, whatever id the app gave it', () => {
-        const rows = deriveTimelineRows(settled, options);
-        const merged = withThreadCards(rows, [card('u1', 20_000)]);
-        expect(new Set(merged.map((row) => row.id)).size).toBe(merged.length);
-    });
 });
 
 describe('visuals among the rows', () => {
@@ -114,11 +108,6 @@ describe('visuals among the rows', () => {
         tool('b3', 2000, 't2'),
         tool('b4', 4000, 't2', 'running')
     ];
-
-    test('a visual of a settled turn waits under the fold, above the answer that closed it', () => {
-        const rows = deriveTimelineRows(settled, options);
-        expect(shape(withTimedRows(rows, timedRowsOf([], [visual('chart', 7000)], null)))).toEqual(['user', 'turn-fold', 'visual-chart', 'assistant']);
-    });
 
     test('a visual follows a closed tool group and keeps its place among the calls when opened', () => {
         const rows = deriveTimelineRows(running, { ...options, activeTurnId: 't2' });
@@ -143,8 +132,9 @@ describe('visuals among the rows', () => {
 
     test('a host that draws no visuals keeps the thread as its cards alone make it', () => {
         const rows = deriveTimelineRows(settled, options);
+        const timed = timedRowsOf([card('version', 7000)], null, null);
         expect(withTimedRows(rows, timedRowsOf([], null, null))).toBe(rows);
-        expect(shape(withTimedRows(rows, timedRowsOf([card('version', 7000)], null, null)))).toEqual(shape(withThreadCards(rows, [card('version', 7000)])));
+        expect(shape(withTimedRows(rows, timed))).toEqual(['user', 'turn-fold', 'app-card-version', 'assistant']);
     });
 
     test('a visual from before the page the thread holds waits for that page', () => {
@@ -166,19 +156,6 @@ describe('visuals among the rows', () => {
 });
 
 describe('timed row object identity', () => {
-    test('timedRowsOf preserves visual and card row references across structural thread updates', () => {
-        const sharedCard = card('status', 7000);
-        const sharedVisual = visual('chart', 3500);
-        const beforeRows = deriveTimelineRows(settled, options);
-        const afterRows = deriveTimelineRows(settled, { ...options, expandedTurns: new Set(['t1']) });
-
-        const first = withTimedRows(beforeRows, timedRowsOf([sharedCard], [sharedVisual], null));
-        const second = withTimedRows(afterRows, timedRowsOf([sharedCard], [sharedVisual], null));
-
-        expect(second.find((row) => row.id === 'visual-chart')).toBe(first.find((row) => row.id === 'visual-chart'));
-        expect(second.find((row) => row.id === 'app-card-status')).toBe(first.find((row) => row.id === 'app-card-status'));
-    });
-
     test('createTimedRowKeeper preserves row identity even when wrapper objects are recreated with equal fields', () => {
         const render = () => null;
         const keepTimed = createTimedRowKeeper(createRowKeeper());

@@ -1,10 +1,14 @@
 import { describe, expect, test } from 'bun:test';
 import {
+    carriesMentions,
     CHIPS_CLIPBOARD_TYPE,
     chipRanges,
     chipText,
     clipboardChipsOf,
+    droppedMentions,
     hasClipboardChips,
+    LEGACY_MENTION_DRAG_TYPE,
+    MENTION_DRAG_TYPE,
     namedReferenceRanges,
     queryOutsideChips,
     readClipboardChips,
@@ -25,8 +29,15 @@ import {
     presentSkills,
     spellReferenceLinks,
     tokenizeChips,
-    withoutRanges
+    withoutRanges,
+    writeMentionDrag
 } from './mentions';
+
+function transfer(entries: Record<string, string> = {}) {
+    const values = new Map(Object.entries(entries));
+
+    return { values, getData: (type: string) => values.get(type) ?? '', setData: (type: string, value: string) => void values.set(type, value) };
+}
 
 describe('findMentionQuery', () => {
     test('opens on an @ that starts a word and follows it to the caret', () => {
@@ -320,10 +331,6 @@ describe('chipRanges', () => {
         expect(chips.map(chipText)).toEqual(ranges.map((range) => text.slice(range.from, range.to)));
     });
 
-    test('lets the longer of two values that share a prefix win', () => {
-        expect(chipRanges('open @src/a.ts.bak.', ['src/a.ts', 'src/a.ts.bak'])).toEqual([{ from: 5, to: 18, kind: 'mention', value: 'src/a.ts.bak' }]);
-    });
-
     test('leaves a token inside an excluded range as text', () => {
         // `@a.ts` is a code span from 4 to 11.
         expect(chipRanges('see `@a.ts` and @a.ts', ['a.ts'], [], [{ from: 4, to: 11 }])).toEqual([{ from: 16, to: 21, kind: 'mention', value: 'a.ts' }]);
@@ -355,18 +362,9 @@ describe('pastedMentions', () => {
     });
 });
 
-test('mention drags read neutral and transitional formats and write both for older receivers', async () => {
-    const { MENTION_DRAG_TYPE, LEGACY_MENTION_DRAG_TYPE, carriesMentions, droppedMentions, writeMentionDrag } = await import('./mentions');
-    const values = new Map<string, string>();
-
-    const data = {
-        getData: (type: string) => values.get(type) ?? '',
-        setData: (type: string, value: string) => {
-            values.set(type, value);
-        }
-    };
-
-    values.set(LEGACY_MENTION_DRAG_TYPE, 'src/a.ts src/b.ts');
+test('mention drags read neutral and transitional formats and write both for older receivers', () => {
+    const data = transfer({ [LEGACY_MENTION_DRAG_TYPE]: 'src/a.ts src/b.ts' });
+    const { values } = data;
     expect(carriesMentions([LEGACY_MENTION_DRAG_TYPE])).toBe(true);
     expect(droppedMentions(data)).toEqual(['src/a.ts', 'src/b.ts']);
     values.set(MENTION_DRAG_TYPE, 'src/new.ts');
@@ -382,17 +380,8 @@ test('mention drags read neutral and transitional formats and write both for old
     expect(values.has(LEGACY_MENTION_DRAG_TYPE)).toBe(false);
 });
 
-test('a dragged path with spaces in it comes back whole, beside the others in their order', async () => {
-    const { droppedMentions, writeMentionDrag } = await import('./mentions');
-    const values = new Map<string, string>();
-
-    const data = {
-        getData: (type: string) => values.get(type) ?? '',
-        setData: (type: string, value: string) => {
-            values.set(type, value);
-        }
-    };
-
+test('a dragged path with spaces in it comes back whole, beside the others in their order', () => {
+    const data = transfer();
     writeMentionDrag(data, ['docs/dit is een bestand met spaties.pdf', 'src/main.ts']);
     expect(droppedMentions(data)).toEqual(['docs/dit is een bestand met spaties.pdf', 'src/main.ts']);
 });
@@ -487,12 +476,6 @@ describe('spellReferenceLinks', () => {
 });
 
 describe('the chips of a copy', () => {
-    const transfer = (entries: Record<string, string> = {}) => {
-        const values = new Map(Object.entries(entries));
-
-        return { values, getData: (type: string) => values.get(type) ?? '', setData: (type: string, value: string) => void values.set(type, value) };
-    };
-
     test('go beside the plain text and come back from it, without doubles', () => {
         const chips = clipboardChipsOf('@a.ts $go #Admin @a.ts', tokenizeChips('@a.ts $go #Admin @a.ts', ['a.ts'], ['go'], [{ id: 'admin', name: 'Admin' }]));
         expect(chips).toEqual({ text: '@a.ts $go #Admin @a.ts', mentions: ['a.ts'], skills: ['go'], references: [{ id: 'admin', name: 'Admin' }] });

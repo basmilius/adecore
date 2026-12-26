@@ -39,7 +39,7 @@ function entry(icon: LucideIcon, summary: readonly string[], rest: Partial<ToolE
  */
 export const TOOL_CATALOG: Record<string, ToolEntry> = {
     Read: entry(Eye, ['file_path'], { readsImage: true }),
-    // Only `readImagePath` ever had this one, which is why it has no sentence of its own yet.
+    // The locales have no group sentence for this name, so a run of these reads as calls.
     NotebookRead: entry(Eye, ['file_path', 'notebook_path'], { grouped: false, readsImage: true }),
     // These three read as "Edited 3 files" through `changesFiles`, so they carry no copy of that sentence.
     Edit: entry(SquarePen, ['file_path'], { grouped: false, changesFiles: true }),

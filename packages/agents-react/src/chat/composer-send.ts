@@ -54,9 +54,8 @@ const UNANSWERED = new Set(['disconnected', 'timeout', 'bad-reply']);
 
 /*
  * The outcome of a request that failed, read from the code every transport puts on a refusal. A link
- * that was down never carried the request, and a host that answers with a code refused it. A request
- * that went out without an answer anyone read, or a failure that says nothing about itself, leaves it
- * open whether the host acted on the request.
+ * that was down never carried the request, so its code counts as refused too. A failure without a code
+ * says nothing about the host, so it is uncertain.
  */
 export function failedSendOutcome(error: unknown): Exclude<ChatSendOutcome, 'sent'> {
     const code = errorCode(error);

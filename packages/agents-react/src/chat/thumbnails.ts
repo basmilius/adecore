@@ -1,8 +1,7 @@
 import type { ChatAttachmentUpload } from '@adecore/agent-contracts';
-import i18next from 'i18next';
 import { useEffect, useState } from 'react';
 import { uploadPreviewUrl } from './attachments';
-import { imageForDisplay } from './image-display';
+import { dataUrlOf, imageForDisplay } from './image-display';
 
 /* The edge of a composer thumbnail: a few times the 56 px it is drawn at, so a sharp screen still gets a sharp one. */
 export const THUMBNAIL_PX = 256;
@@ -16,14 +15,14 @@ interface ThumbnailCrop {
 }
 
 /* The square in the middle of an image that a thumbnail shows, the same part `object-cover` would. */
-export function thumbnailCrop(width: number, height: number, max: number = THUMBNAIL_PX): ThumbnailCrop {
+export function thumbnailCrop(width: number, height: number): ThumbnailCrop {
     const size = Math.max(1, Math.min(width, height));
 
     return {
         sx: Math.max(0, Math.floor((width - size) / 2)),
         sy: Math.max(0, Math.floor((height - size) / 2)),
         size,
-        out: Math.min(max, size)
+        out: Math.min(THUMBNAIL_PX, size)
     };
 }
 
@@ -36,15 +35,6 @@ function bytesOf(base64: string): Uint8Array<ArrayBuffer> {
     }
 
     return bytes;
-}
-
-function dataUrlOf(blob: Blob): Promise<string> {
-    return new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onerror = () => reject(reader.error ?? new Error(i18next.t('agent-chat:attachments.unreadableThumbnail')));
-        reader.onload = () => resolve(String(reader.result));
-        reader.readAsDataURL(blob);
-    });
 }
 
 /*

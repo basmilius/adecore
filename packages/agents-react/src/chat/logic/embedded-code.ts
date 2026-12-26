@@ -45,11 +45,8 @@ export interface ShellSimpleCommand {
     readonly heredocs: readonly ShellHeredoc[];
 }
 
-type Span = ShellSpan;
-type Word = ShellWord;
-
 interface SimpleCommand {
-    readonly words: Word[];
+    readonly words: ShellWord[];
     readonly redirects: ShellRedirect[];
     readonly heredocs: ShellHeredoc[];
 }
@@ -163,7 +160,7 @@ function programOf(word: string): string {
 function parseCommands(source: string, from: number, to: number): SimpleCommand[] {
     const commands: SimpleCommand[] = [];
     let current: SimpleCommand = { words: [], redirects: [], heredocs: [] };
-    const pending: { command: SimpleCommand; delimiter: string; strip: boolean; operator: Span }[] = [];
+    const pending: { command: SimpleCommand; delimiter: string; strip: boolean; operator: ShellSpan }[] = [];
     // The start of the `2` of a `2>&1` just read, which the redirect after it begins at.
     let descriptorStart: number | null = null;
 
@@ -184,10 +181,10 @@ function parseCommands(source: string, from: number, to: number): SimpleCommand[
         return index;
     };
 
-    const readWord = (start: number): Word => {
+    const readWord = (start: number): ShellWord => {
         let index = start;
         let text = '';
-        let quoted: Span | null = null;
+        let quoted: ShellSpan | null = null;
         let parts = 0;
         let bare = true;
 
@@ -243,7 +240,7 @@ function parseCommands(source: string, from: number, to: number): SimpleCommand[
         return { start, end, text, body };
     };
 
-    const readHeredoc = (start: number, delimiter: string, strip: boolean): { body: Span; next: number } => {
+    const readHeredoc = (start: number, delimiter: string, strip: boolean): { body: ShellSpan; next: number } => {
         let index = start;
 
         while (index < to) {
@@ -367,7 +364,7 @@ function closingParen(source: string, open: number, to: number): number {
 }
 
 /* The index of the word a command runs, past variable assignments, wrappers and runners; -1 for none. */
-function programIndex(words: readonly Word[]): number {
+function programIndex(words: readonly ShellWord[]): number {
     let index = 0;
 
     while (index < words.length) {

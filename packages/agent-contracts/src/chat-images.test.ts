@@ -57,6 +57,7 @@ describe('attachment kinds', () => {
 
     test('pictures are any image type', () => {
         expect(isChatImage({ mime: 'IMAGE/HEIC' })).toBe(true);
+        expect(isChatImage({ mime: ' image/png' })).toBe(true);
         expect(isChatImage({ mime: 'image/svg+xml' })).toBe(true);
         expect(isChatImage({ mime: 'application/pdf' })).toBe(false);
     });

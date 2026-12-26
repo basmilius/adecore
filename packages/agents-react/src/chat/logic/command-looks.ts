@@ -2,11 +2,9 @@ import { clipText, type ChatToolItem } from '@adecore/agent-contracts';
 import type { CommandLook, CommandLookMatch, CommandLookSent, ToolLook } from '../../host/host';
 import type { Look } from '../../host/timeline-row';
 import { EMBEDDED_CODE_LIMIT, shellCommands, type EmbeddedCode, type ShellSimpleCommand, type ShellWord } from './embedded-code';
-import { matchToolLook } from './tool-looks';
+import { FOLD_LENGTH, matchToolLook } from './tool-looks';
 import { shellCommand } from './tools';
 
-// A folded value keeps this many characters of what it says.
-const FOLD_LENGTH = 40;
 // Rows redraw often and a thread holds many commands, so each is read once per set of looks.
 const CACHE_LIMIT = 300;
 
