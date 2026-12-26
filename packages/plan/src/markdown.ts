@@ -9,7 +9,7 @@ const INDENT = '    ';
 const MARKUP = /^(#{1,6}\s|(-{3,}|\*{3,}|_{3,})$|[-*+]\s|>|\\)/;
 
 function escapeLine(line: string): string {
-    return MARKUP.test(line.trimStart()) ? `\\${line}` : line;
+    return MARKUP.test(line.trim()) ? `\\${line}` : line;
 }
 
 /* The reader takes the indent of the first line as that of the whole text, so an indented first line is escaped too. */

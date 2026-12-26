@@ -10,7 +10,10 @@ interface FallbackChild {
     readonly error?: string;
 }
 
-/* The children of a Map: each Place that drew is numbered, also inside a Show or an Each, in order, and anything else is as it is. */
+/*
+ * The children of a Map: each Place that drew is numbered, also inside a Show or an Each, in order, and anything else is as it is.
+ * A Show or an Each that failed while it was evaluated has no children, so its own text stands for them.
+ */
 function numberedPlaces(children: readonly FallbackChild[]): string {
     let number = 0;
 
@@ -19,7 +22,7 @@ function numberedPlaces(children: readonly FallbackChild[]): string {
             .map((child) =>
                 child.type === 'Place' && !child.error
                     ? `${++number}. ${child.fallback}`
-                    : child.type === 'Show' || child.type === 'Each'
+                    : (child.type === 'Show' || child.type === 'Each') && (!child.error || child.children.length > 0)
                       ? visit(child.children)
                       : child.fallback
             )

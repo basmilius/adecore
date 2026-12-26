@@ -22,10 +22,10 @@ const LANGUAGE_CONTROL = new Map([
     ['cpp', CPP_CONTROL],
     ['c++', CPP_CONTROL],
     ['java', /^(?:synchronized|try(?=\s*\())\b/],
-    ['dart', /^await\s+for\b/],
-    ['rust', /^match\b/],
-    ['rs', /^match\b/]
+    ['dart', /^await\s+for\b/]
 ]);
+/* A Rust condition has no parentheses to tell a header by, and the other words of `CONTROL` are plain names there. */
+const RUST_CONTROL = /^(?:else\s+if|if|for|while|match)\b/;
 const PYTHON_BLOCK = /^(?:async\s+)?(?:if|elif|else|for|while|def|class|try|except|finally|with|match|case)\b/;
 
 function startNewLine(source: EditSource, line: number, options: CompleteStatementOptions): CaretEdit {
@@ -145,7 +145,7 @@ function completeBraced(source: EditSource, lineIndex: number, caret: number, op
 
     const rust = /^(?:rust|rs)$/i.test(options.language);
     const goesOn = inline === '' && continues(source.slice(line.start, end), context, options.language);
-    const control = LANGUAGE_CONTROL.get(options.language.toLowerCase())?.exec(head) ?? CONTROL.exec(head);
+    const control = rust ? RUST_CONTROL.exec(head) : (LANGUAGE_CONTROL.get(options.language.toLowerCase())?.exec(head) ?? CONTROL.exec(head));
 
     if (control) {
         const condition = head.slice(control[0].length).trim();

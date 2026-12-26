@@ -145,6 +145,33 @@ describe('TokenCache', () => {
         expect(colors(cache, 13)).toEqual([...Array.from({ length: 9 }, () => 'code'), ...Array.from({ length: 4 }, () => 'comment')]);
     });
 
+    test('comes back to every line edited below the frontier, whatever order the edits came in', () => {
+        const { model, cache, edit } = setup(Array.from({ length: 12 }, () => 'code').join('\n'));
+        cache.advance(20, 1000, stopped);
+        edit(model.getLine(2).start, model.getLine(2).start, 'x');
+        edit(model.getLine(8).start, model.getLine(8).start, '/*');
+        edit(model.getLine(1).start, model.getLine(1).start, 'x');
+        cache.advance(20, 1000, stopped);
+        expect(colors(cache, 12)).toEqual([...Array.from({ length: 8 }, () => 'code'), ...Array.from({ length: 4 }, () => 'comment')]);
+    });
+
+    test('recolors from the topmost change when a redo brings a change above the first one', () => {
+        const { model, cache } = setup(Array.from({ length: 12 }, () => 'code').join('\n'));
+        const below = model.getLine(8).start;
+        const above = model.getLine(2).start;
+        model.applyEdits([{ from: below, to: below, text: 'x' }]);
+        model.applyEdits([{ from: above, to: above, text: '/*' }], { joinPrevious: true });
+        model.undo();
+        cache.advance(20, 1000, stopped);
+
+        const listener = model.subscribe((snapshot) => cache.edited(snapshot.changes!, (offset) => model.positionAt(offset).line));
+
+        model.redo();
+        listener.dispose();
+        cache.advance(20, 1000, stopped);
+        expect(colors(cache, 12)).toEqual(['code', 'code', ...Array.from({ length: 10 }, () => 'comment')]);
+    });
+
     test('goes on below what it recolored of an opened comment after a second edit on its line', () => {
         const { model, cache, counter, edit } = setup(Array.from({ length: 12 }, () => 'code').join('\n'));
         cache.advance(20, 1000, stopped);

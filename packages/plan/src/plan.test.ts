@@ -1116,6 +1116,16 @@ describe('markdown', () => {
         }
     });
 
+    test('keeps a rule with spaces after it as text', () => {
+        const { again, markdown } = roundTrip({
+            meta: { title: 'T' },
+            items: [{ type: 'section', title: 'S', description: '---  \nafter', items: [{ type: 'step', title: 'a' }] }]
+        });
+
+        expect(markdown).toContain('\\---');
+        expect(again).toMatchObject({ items: [{ type: 'section', description: '---\nafter', items: [{ title: 'a' }] }] });
+    });
+
     test('writes a title with a line break in it on one line', () => {
         const { again, markdown } = roundTrip({
             meta: { title: 'The\nplan' },

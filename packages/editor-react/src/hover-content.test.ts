@@ -71,6 +71,13 @@ describe('splitDocTags', () => {
 
         expect(splitDocTags(text)).toEqual({ markdown: text, tags: [] });
     });
+
+    test('takes the tags after a line that starts with a code span of three backticks', () => {
+        expect(splitDocTags('```share()``` counts.\n\n_@since_ 1.0')).toEqual({
+            markdown: '```share()``` counts.',
+            tags: [{ name: 'since', markdown: '1.0' }]
+        });
+    });
 });
 
 describe('the Baseline status of a CSS property', () => {

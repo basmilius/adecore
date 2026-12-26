@@ -28,6 +28,15 @@ describe('two refs on one element', () => {
         expect(called).toEqual(['node']);
     });
 
+    test('take no value a callback happens to return for a cleanup', () => {
+        let held: string | null = null;
+        const hold: (node: string | null) => void = (node) => (held = node);
+        const release = mergeRefs<string>(hold)('node') as () => void;
+
+        release();
+        expect(held).toBeNull();
+    });
+
     test('are let go of the way React does: by the cleanup a callback returned, else with null', () => {
         const object: { current: string | null } = { current: null };
         const plain: (string | null)[] = [];

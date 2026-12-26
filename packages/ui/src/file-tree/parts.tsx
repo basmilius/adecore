@@ -46,14 +46,9 @@ export type FileTreeRootProps = useRender.ComponentProps<'div'> & {
     treeProps?: Omit<PierreProps, 'model'>;
 };
 
-/* A caller's control in a row, or the engine's own rename and search fields: neither speaks for the row it is in. */
+/* A caller's control in a row, or the engine's rename field: neither speaks for the row it is in. Its search field does, since the keys there move the tree's focus. */
 function inControl(event: Event): boolean {
-    return event
-        .composedPath()
-        .some(
-            (node) =>
-                node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement || (node instanceof HTMLElement && node.hasAttribute('data-tree-slot'))
-        );
+    return event.composedPath().some((node) => node instanceof HTMLElement && node.matches('[data-tree-slot], [data-item-rename-input]'));
 }
 
 export function FileTreeRoot({

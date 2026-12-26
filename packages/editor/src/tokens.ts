@@ -36,7 +36,7 @@ export class TokenCache {
     /* The state the last line of the edited stretch ended in before the edit; the same state now means the lines below are right. */
     private pivotLine = -1;
     private pivotState: unknown;
-    /* Lines past the frontier that earlier edits left to recolor, top to bottom; a recoloring that comes out right goes on at the next of them. */
+    /* Lines that edits left to recolor, top to bottom; a recoloring that comes out right goes on at the next of them. */
     private pending: number[] = [];
     private lines: number;
     private readonly source: TokenSource;
@@ -98,9 +98,10 @@ export class TokenCache {
             return;
         }
 
-        const first = batches[0]?.[0];
+        // The text above the topmost change is the same in every batch, so that offset stands in the document as it is now too.
+        const top = batches.reduce((from, changes) => Math.min(from, changes[0]?.from ?? from), Number.POSITIVE_INFINITY);
 
-        if (first === undefined) {
+        if (top === Number.POSITIVE_INFINITY) {
             this.entries = [];
             this.staleFrom = Number.POSITIVE_INFINITY;
             this.frontier = 0;
@@ -109,7 +110,7 @@ export class TokenCache {
             return;
         }
 
-        const firstLine = lineOf(first.from);
+        const firstLine = lineOf(top);
         const changes = batches.length === 1 ? batches[0]! : [];
         let shift = 0;
 
@@ -141,11 +142,13 @@ export class TokenCache {
             }
 
             this.forgetPivot();
+            this.pending = pending.filter((line) => line < this.entries.length);
 
             return;
         }
 
-        this.pending = pending.filter((line) => line > lastOld && line < this.entries.length).map((line) => line + delta);
+        const below = pending.filter((line) => line > lastOld && line < this.entries.length).map((line) => line + delta);
+        this.pending = [...pending.filter((line) => line < firstLine), firstLine, ...below];
         const old = this.entries[lastOld];
         this.pivotLine = old ? lastNew : -1;
         this.pivotState = old?.state;

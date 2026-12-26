@@ -3594,7 +3594,10 @@ export class ChatSession {
         this.sendInNewSession(lost.turnId, lost.input, lost.handoff, rejectedHistoryNote());
     }
 
-    /* Lets go of a held Codex send whose turn is over. The next prompt goes to a new session and hears what the send carried. */
+    /*
+     * Lets go of a held Codex send whose turn is over. The next prompt goes to a new session and hears what the send
+     * carried, with the message itself in the handoff, since nothing sends that one again.
+     */
     private dropLostSend(): void {
         const lost = this.lostSend;
 
@@ -3602,10 +3605,11 @@ export class ChatSession {
             return;
         }
 
+        const handoff = lostConversationHandoff(this.thread.list(), null);
         this.lostSend = null;
         this.replaceProcess = true;
-        this.pendingPreambles = [...this.pendingPreambles, lost.handoff, lost.input.preamble].filter((part): part is string => Boolean(part));
-        this.pendingHistory ||= lost.handoff !== null;
+        this.pendingPreambles = [...this.pendingPreambles, handoff, lost.input.preamble].filter((part): part is string => Boolean(part));
+        this.pendingHistory ||= handoff !== null;
         this.options.promptNotes?.reset();
     }
 

@@ -81,6 +81,9 @@ const TAG_LINE = /^(?:_@([\w-]+)_|\*@([\w-]+)\*|@([\w-]+))(?:\s+|$)([\s\S]*)$/;
 /* Tags whose text is a block of its own, which a row of the tag list has no room for. */
 const BLOCK_TAGS = new Set(['example']);
 
+/* Where a fenced block opens or closes. A line with more backticks behind the first ones holds a code span. */
+const FENCE_LINE = /^\s*```+[^`]*$/;
+
 /*
  * The docblock tags of hover prose apart from the rest, so a card can list them as rows instead of a
  * paragraph each. Only a paragraph that holds nothing but tag lines is taken; prose that mentions an
@@ -95,7 +98,7 @@ export function splitDocTags(markdown: string): { readonly markdown: string; rea
         const lines = paragraph.split('\n');
         const code = fenced;
 
-        fenced = lines.reduce((open, line) => (line.trimStart().startsWith('```') ? !open : open), fenced);
+        fenced = lines.reduce((open, line) => (FENCE_LINE.test(line) ? !open : open), fenced);
 
         const matches = lines.map((line) => TAG_LINE.exec(line.trim()));
         const names = matches.map((match) => (match === null ? null : (match[1] ?? match[2] ?? match[3])!));

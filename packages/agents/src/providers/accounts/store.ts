@@ -157,12 +157,12 @@ function linkProblem(
     }
 
     for (const folder of [account.home, account.shadowHome]) {
-        if (folder !== undefined && !isDirectory(expandHome(folder, env))) {
+        if (folder !== undefined && !isDirectory(resolve(expandHome(folder, env)))) {
             return `${folder} is not a folder on this machine`;
         }
     }
 
-    if (accountFolder(id, account, provider, env) === resolve(defaultFolder(provider, env))) {
+    if (resolve(accountFolder(id, account, provider, env)) === resolve(defaultFolder(provider, env))) {
         return `${defaultFolder(provider, env)} is the folder of the default ${provider.name} account`;
     }
 

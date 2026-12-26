@@ -84,6 +84,11 @@ describe('Complete Current Statement', () => {
         complete('match x { _ => 1 }.min(2)|', 'match x { _ => 1 }.min(2);|', options);
     });
 
+    it('ends a Rust statement that starts with a name other languages keep for a header', () => {
+        complete('switch.toggle()|', 'switch.toggle();|', { language: 'rust' });
+        complete('with = 3|', 'with = 3;|', { language: 'rust' });
+    });
+
     it('opens a block after the headers only one language has', () => {
         complete('lock (a|', 'lock (a) {\n    |\n}', { language: 'csharp' });
         complete('using (var a = b)|', 'using (var a = b) {\n    |\n}', { language: 'csharp' });

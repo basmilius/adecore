@@ -44,8 +44,9 @@ export class CodexTransport extends JsonRpcTransport {
      * Ends an app-server opened for one question. `initialize` starts a sync of the plugin marketplaces in its group,
      * `git` over ssh among it; a signal halfway through an ssh agent's request makes the agent ask the person about an
      * unknown app. So the group gets `GROUP_DRAIN_MS` to empty after the input closed, and a signal only past that.
+     * Windows has no group to look at, so there the app-server itself is what may outlast the bound.
      */
-    async drain({ clock = systemClock, groupAlive = processGroupAlive }: CodexDrainSeams = {}): Promise<void> {
+    async drain({ clock = systemClock, groupAlive = (pid) => this.alive || processGroupAlive(pid) }: CodexDrainSeams = {}): Promise<void> {
         this.end();
         const until = clock.now() + GROUP_DRAIN_MS;
 

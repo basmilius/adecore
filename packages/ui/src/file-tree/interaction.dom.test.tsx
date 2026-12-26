@@ -16,6 +16,7 @@ function Harness({
     fitContent,
     highlight,
     emptyLabel,
+    search,
     paths = ['src/one.ts', 'src/two.ts', 'README.md']
 }: {
     highlight?: string;
@@ -28,6 +29,7 @@ function Harness({
     onDrag?(path: string | null): void;
     onRename?(path: string): void;
     resetKey?: string;
+    search?: boolean;
     paths?: string[];
 }) {
     const [checked, setChecked] = useState(false);
@@ -37,7 +39,8 @@ function Harness({
         initialExpansion: 'open',
         flattenEmptyDirectories: true,
         dragAndDrop: { canDrag: () => true, canDrop: () => false },
-        renaming: { onRename: (event) => onRename?.(event.destinationPath) }
+        renaming: { onRename: (event) => onRename?.(event.destinationPath) },
+        search
     });
 
     useLayoutEffect(() => {
@@ -160,6 +163,17 @@ describe('file tree interaction', () => {
         await change(() => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, composed: true, cancelable: true })));
         expect(renamed).toEqual(['NOTES.md']);
         expect(activated).toEqual([]);
+    });
+
+    test('opens the match that Enter lands on in the search field of the engine', async () => {
+        const activated: string[] = [];
+        await mount(<Harness search onActivate={(path) => activated.push(path)} />);
+        await change(() => exposed.openSearch('two'));
+
+        const input = exposed.getFileTreeContainer()!.shadowRoot!.querySelector<HTMLInputElement>('[data-file-tree-search-input]')!;
+
+        await change(() => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, composed: true, cancelable: true })));
+        expect(activated).toEqual(['src/two.ts']);
     });
 
     test('retains mixed/disabled checkbox semantics and prevents a control key from reaching its row', async () => {

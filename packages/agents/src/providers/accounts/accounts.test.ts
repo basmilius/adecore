@@ -46,6 +46,11 @@ describe('accountEnv', () => {
         expect(env.ANTHROPIC_API_KEY).toBe('sk-ant');
     });
 
+    test('keeps a trailing slash of a stored folder, since Claude Code finds its login by the exact text', () => {
+        const next = accountEnv('claude_personal', { kind: 'claude', home: '~/.claude_personal/' }, claude, env);
+        expect(next.CLAUDE_CONFIG_DIR).toBe(join(HOME, '.claude_personal/'));
+    });
+
     test('starts Codex in the shadow home when there is one', () => {
         const next = accountEnv('codex_personal', { kind: 'codex', home: '~/.codex', shadowHome: '~/.codex_personal' }, codex, env);
         expect(next.CODEX_HOME).toBe(join(HOME, '.codex_personal'));

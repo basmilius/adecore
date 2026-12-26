@@ -381,4 +381,10 @@ describe('renaming columns in SQLite', () => {
         const [statement] = alterTableSql(sqlite, 'main', people, { ...everyone, indexes: [{ ...everyone.indexes[0]!, columns: ['name'] }] }).slice(1);
         expect(statement).toBe('CREATE UNIQUE INDEX "living" ON "people" ("name") WHERE born > 1950');
     });
+
+    test('carries the new name of a column into the condition of an index whose columns change', () => {
+        const draft = peopleWith({ name: { name: 'born' }, born: { name: 'name' } });
+        const db = applied({ ...draft, indexes: draft.indexes.map((index) => ({ ...index, columns: ['born'] })) });
+        expect(sqlIn(db, 'living')).toBe('CREATE UNIQUE INDEX "living" ON "people" ("born") WHERE "name" > 1950');
+    });
 });

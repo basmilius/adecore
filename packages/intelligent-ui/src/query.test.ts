@@ -69,6 +69,16 @@ test('the query fallback numbers places, marks the chosen option and closes a la
     expect(uiQueryFallback(block, { $rows: [] })).toBe(block.fallback);
 });
 
+test('the query fallback keeps the places of an Each whose reading has another shape', () => {
+    const block = compileUiBlock(
+        '$rows = @Query("rows", {limit: 2, repo: "."})\n<Map><Place address="A">One</Place><Each items={$rows.items} as="row"><Place address="B">Two</Place></Each></Map>',
+        { id: 'b', final: true, querySchemas: schemas }
+    );
+
+    expect(uiQueryFallback(block, { $rows: { items: [1] } })).toBe('1. One, A\n2. Two, B');
+    expect(uiQueryFallback(block, { $rows: {} })).toBe('1. One, A\nTwo, B');
+});
+
 test('a link for every row of a query fits the budget', () => {
     const block = compileUiBlock('$rows = @Query("rows", {limit: 2, repo: "."})\n<Each items={$rows} as="row"><File path={row.path}>{row.name}</File></Each>', {
         id: 'b',

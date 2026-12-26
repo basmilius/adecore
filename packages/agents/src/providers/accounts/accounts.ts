@@ -21,15 +21,16 @@ export function isDefaultAccount(id: string, account: Pick<ProviderAccount, 'kin
     return id === account.kind;
 }
 
+/* A trailing slash after `~/` stays: Claude Code keeps a login under a hash of this exact text. Resolve it to compare two folders. */
 export function expandHome(path: string, env: Env): string {
     const home = homeFolder(env);
 
     if (path === '~') {
-        return resolve(home);
+        return home;
     }
 
     if (startsAtHome(path)) {
-        return resolve(join(home, path.slice(2)));
+        return join(home, path.slice(2));
     }
 
     return resolve(path);
@@ -94,7 +95,7 @@ export function accountProblem(
         return 'A shadow home is an absolute path or starts with ~';
     }
 
-    if (expandHome(account.shadowHome, env) === expandHome(account.home, env)) {
+    if (resolve(expandHome(account.shadowHome, env)) === resolve(expandHome(account.home, env))) {
         return 'The shadow home has to be another folder than the config folder';
     }
 
@@ -169,7 +170,7 @@ export function transcriptFolder(id: string, account: ProviderAccount, provider:
         return resolve(defaultFolder(provider, env));
     }
 
-    return expandHome(account.home, env);
+    return resolve(expandHome(account.home, env));
 }
 
 /*

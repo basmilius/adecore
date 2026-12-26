@@ -66,8 +66,14 @@ export function LanguagePopups<Language extends EditorLanguage>({ language, cont
     return (
         <>
             <RenderedDocs language={language} />
+            {/* A card keeps its scroll position while it is up, so the card of another place or signature needs a key of its own to start at its top. */}
             {hover !== null && hoverRect !== null && (
-                <AnchoredPopup rect={hoverRect} onPointerEnter={() => language.hover.holdCard(true)} onPointerLeave={() => language.hover.holdCard(false)}>
+                <AnchoredPopup
+                    key={`hover:${hover.anchor.line}:${hover.anchor.character}`}
+                    rect={hoverRect}
+                    onPointerEnter={() => language.hover.holdCard(true)}
+                    onPointerLeave={() => language.hover.holdCard(false)}
+                >
                     <HoverCard
                         language={language}
                         problems={hover.problems}
@@ -79,7 +85,7 @@ export function LanguagePopups<Language extends EditorLanguage>({ language, cont
                 </AnchoredPopup>
             )}
             {signature !== null && signatureRect !== null && (
-                <AnchoredPopup rect={signatureRect} placement={{ prefer: 'above' }}>
+                <AnchoredPopup key={`signature:${signature.model.label}`} rect={signatureRect} placement={{ prefer: 'above' }}>
                     <SignatureCard model={signature.model} />
                 </AnchoredPopup>
             )}

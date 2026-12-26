@@ -958,6 +958,7 @@ describe('a Codex send held behind the background work of a thread the API refus
         const [second] = run.instances[1]!.sent;
         expect(second!.text).toBe('second');
         expect(second!.preamble!.split('Fixed in lexer.ts.')).toHaveLength(2);
+        expect(second!.preamble!.split('now the parser')).toHaveLength(2);
 
         run.event({ type: 'session', agentSessionId: 'thread-2', model: null });
         run.done();

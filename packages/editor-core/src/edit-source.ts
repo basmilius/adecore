@@ -24,7 +24,7 @@ export interface CaretEdit extends TextEdit {
     caret: number;
 }
 
-/* Edits to apply togetherand the selections that stand after them. */
+/* Edits to apply together and the selections that stand after them. */
 export interface EditPlan {
     edits: TextEdit[];
     selections: Selection[];

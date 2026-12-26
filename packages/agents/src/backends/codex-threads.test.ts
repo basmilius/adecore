@@ -6,8 +6,8 @@ import { ManualClock } from '../testing/manual-clock.ts';
 import { codexThreads } from './codex-threads.ts';
 import { DEFAULT_CODEX_CLIENT } from './codex-transport.ts';
 
-/* One question to an app-server whose group empties when `alive` says so, with how the process was ended. */
-async function ask(alive: () => boolean): Promise<{ clock: ManualClock; ended: string[] }> {
+/* One question to an app-server whose group empties when `alive` says so, or that stays after its input closed, with how the process was ended. */
+async function ask(alive: (() => boolean) | 'stuck'): Promise<{ clock: ManualClock; ended: string[] }> {
     const clock = new ManualClock();
 
     const fake = inProcess((io) => ({
@@ -32,7 +32,7 @@ async function ask(alive: () => boolean): Promise<{ clock: ManualClock; ended: s
                 end: () => {
                     ended.push('end');
 
-                    return child.stdin.end();
+                    return alive === 'stuck' ? undefined : child.stdin.end();
                 }
             },
             kill: (signal) => {
@@ -42,7 +42,7 @@ async function ask(alive: () => boolean): Promise<{ clock: ManualClock; ended: s
         };
     };
 
-    await codexThreads(DEFAULT_CODEX_CLIENT, { clock, groupAlive: alive }).listItems(
+    await codexThreads(DEFAULT_CODEX_CLIENT, alive === 'stuck' ? { clock } : { clock, groupAlive: alive }).listItems(
         { command: ['codex', 'app-server'], cwd: '/tmp', env: {}, spawn },
         { threadId: 'thread-1', limit: 10, sortDirection: 'desc' }
     );
@@ -73,5 +73,12 @@ test('an app-server whose group still runs past the bound is signaled', async ()
     expect(ended).toEqual(['end']);
 
     await pass(clock, 250);
+    expect(ended).toEqual(['end', 'SIGTERM']);
+});
+
+test('an app-server that stays after its input closed is signaled past the bound, also where no group can be asked', async () => {
+    const { clock, ended } = await ask('stuck');
+    await pass(clock, 10_000);
+
     expect(ended).toEqual(['end', 'SIGTERM']);
 });

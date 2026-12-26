@@ -3,6 +3,7 @@ import { createIndexSql, createTableParts, recreateIndexSql } from './create.ts'
 import { quote, sqliteSchemaPrefix, tableName, type Dialect } from './dialect.ts';
 import type { TableDiff } from './diff.ts';
 import { isAutoIndex, isSelfReference, type ColumnDraft, type TableDraft } from './draft.ts';
+import { indexConditionOf } from './parse.ts';
 import { dropIndexSql } from './statements.ts';
 
 /* Whether `ALTER TABLE .. ADD COLUMN` takes the column; it refuses a key, a stored computed value, or a NOT NULL column with nothing to fill the rows with. */
@@ -33,6 +34,14 @@ function needsRebuild(dialect: Dialect, original: TableDraft, diff: TableDiff): 
     }
 
     if (diff.addedColumns.some((added) => added.placed || !addable(dialect, added.column))) {
+        return true;
+    }
+
+    // The condition of an index names the columns as they were, which only a rebuild still has when it makes the index again.
+    if (
+        diff.addedIndexes.some((index) => index.sql !== undefined && indexConditionOf(index.sql) !== '') &&
+        (diff.droppedColumns.length > 0 || diff.keptColumns.some((kept) => kept.renamed))
+    ) {
         return true;
     }
 

@@ -335,7 +335,7 @@ export function RecordView({
                                                     icon={ArrowUpRight}
                                                     size="xs"
                                                     label={t('grid.followReference')}
-                                                    onClick={() => cellKey !== null && onFollow?.(cellKey)}
+                                                    onClick={() => onFollow?.(cellKey)}
                                                 />
                                             )}
                                             {expandable && (

@@ -252,9 +252,14 @@ function entryValue({ label, as }: UiProps<'Entry'>, written: string): ReactNode
         return null;
     }
 
+    // Four digits are a year, which a moment would draw without the year itself.
+    if (as === 'date' && /^\d{4}$/.test(written)) {
+        return null;
+    }
+
     const column: UiTableColumn = { key: 'value', title: label, as };
-    // A date in milliseconds arrives here as its digits, which a table would get as a number. Four digits are a year.
-    const cell = uiTableCell(as === 'date' && /^(?!\d{4}$)\d+$/.test(written) ? Number(written) : written, column);
+    // A date in milliseconds arrives here as its digits, which a table would get as a number.
+    const cell = uiTableCell(as === 'date' && /^\d+$/.test(written) ? Number(written) : written, column);
 
     return cell.kind === 'empty' || cell.kind === 'text' ? null : cellContent(cell, column);
 }
