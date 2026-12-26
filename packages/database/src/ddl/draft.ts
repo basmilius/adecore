@@ -10,6 +10,7 @@ import {
     optionsOf,
     tableChecksOf,
     type CarriedClauses,
+    type ForeignKeyTiming,
     type TableOptions
 } from './parse.ts';
 
@@ -145,6 +146,25 @@ function foreignKeyDraftOf(foreignKey: ForeignKeyInfo, at: number): ForeignKeyDr
     };
 }
 
+function sameNames(left: readonly string[], right: readonly string[]): boolean {
+    return sameList(
+        left.map((name) => name.toLowerCase()),
+        right.map((name) => name.toLowerCase())
+    );
+}
+
+/* Takes the entry of a foreign key out of the list, since two keys may differ in nothing but when they are checked. */
+function takeTiming(timings: ForeignKeyTiming[], foreignKey: ForeignKeyInfo): string | undefined {
+    const at = timings.findIndex(
+        (timing) =>
+            sameNames(timing.columns, foreignKey.columns) &&
+            sameNames([timing.referencedTable], [foreignKey.referencedTable]) &&
+            (timing.referencedColumns.length === 0 || sameNames(timing.referencedColumns, foreignKey.referencedColumns))
+    );
+
+    return at < 0 ? undefined : timings.splice(at, 1)[0]!.clause;
+}
+
 export function draftOf({ engine }: Dialect, structure: TableStructure): TableDraft {
     const { ddl } = structure;
     const clauses = columnClausesOf(ddl, engine);
@@ -181,7 +201,7 @@ export function draftOf({ engine }: Dialect, structure: TableStructure): TableDr
             })),
         foreignKeys: structure.foreignKeys.map((foreignKey, at) => ({
             ...foreignKeyDraftOf(foreignKey, at),
-            timing: timings.find((timing) => sameList(timing.columns, foreignKey.columns))?.clause
+            timing: takeTiming(timings, foreignKey)
         })),
         checks: tableChecksOf(ddl, engine),
         triggers: (structure.triggers ?? []).flatMap((trigger) => trigger.sql ?? []),

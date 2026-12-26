@@ -35,11 +35,22 @@ function clockSql({ type, carried }: ColumnDraft): string {
     return carried.updatesClock && /^(?:timestamp|datetime)\b/i.test(type) ? `ON UPDATE CURRENT_TIMESTAMP${/\(\d+\)/.exec(type)?.[0] ?? ''}` : '';
 }
 
-/* Only MariaDB keeps a check inside the column, as it does for `json`, and its rename leaves the old name in there. */
+const QUOTED_PART = /'(?:[^'\\]|\\[\s\S])*'|"(?:[^"\\]|\\[\s\S])*"|`(?:[^`]|``)*`/g;
+
+/*
+ * Only MariaDB keeps a check inside the column, as it does for `json`, and its rename leaves the old name in there.
+ * Quoted parts are taken whole, so a text value that spells the name keeps it.
+ */
 function mysqlChecksSql(dialect: Dialect, column: ColumnDraft): string {
     const { originalName, name, carried } = column;
 
-    return originalName === null ? carried.checks : carried.checks.replaceAll(quote(dialect, originalName), () => quote(dialect, name));
+    if (originalName === null) {
+        return carried.checks;
+    }
+
+    const before = quote(dialect, originalName);
+
+    return carried.checks.replace(QUOTED_PART, (part) => (part === before ? quote(dialect, name) : part));
 }
 
 interface ColumnSqlOptions {

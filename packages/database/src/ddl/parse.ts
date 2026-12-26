@@ -85,15 +85,20 @@ export function definitionOf(ddl: string | null, engine: Engine): Definition | n
 
 const QUOTED_NAME = /^(?:'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\])/;
 
-function leadingName(item: string): string {
-    const quoted = QUOTED_NAME.exec(item)?.[0];
+/* The name an item starts with, as written. */
+function writtenName(item: string): string {
+    return (QUOTED_NAME.exec(item) ?? /^[^\s(]*/.exec(item))![0];
+}
 
-    if (quoted === undefined) {
-        return /^[^\s(]*/.exec(item)![0];
+function leadingName(item: string): string {
+    const written = writtenName(item);
+
+    if (!QUOTED_NAME.test(written)) {
+        return written;
     }
 
-    const mark = quoted[0]!;
-    const name = quoted.slice(1, -1);
+    const mark = written[0]!;
+    const name = written.slice(1, -1);
 
     return mark === '[' ? name : name.replaceAll(mark + mark, mark);
 }
@@ -159,26 +164,43 @@ export function tableChecksOf(ddl: string | null, engine: Engine): string[] {
     return items.filter((item) => /^(?:CONSTRAINT\s+(?:\w+|"+)\s+)?CHECK\s*\(/i.test(outlineOf(item, engine)));
 }
 
-interface ForeignKeyTiming {
+export interface ForeignKeyTiming {
     readonly columns: readonly string[];
+    readonly referencedTable: string;
+    /* Empty for a key that names no columns and so points at the primary key. */
+    readonly referencedColumns: readonly string[];
     /* Such as `DEFERRABLE INITIALLY DEFERRED`. */
-    readonly clause: string;
+    readonly clause: string | undefined;
 }
 
 const DEFERRABLE = /\b(?:NOT\s+)?DEFERRABLE(?:\s+INITIALLY\s+(?:DEFERRED|IMMEDIATE))?\b/i;
 
+/* Every foreign key of a table with when it is checked. A column can hold several, each from its own `REFERENCES`. */
 export function foreignKeyTimingsOf(ddl: string | null, engine: Engine): ForeignKeyTiming[] {
     return (definitionOf(ddl, engine)?.items ?? []).flatMap((item) => {
         const outline = outlineOf(item, engine);
-        const clause = DEFERRABLE.exec(outline)?.[0];
+        const targets = [...outline.matchAll(/\bREFERENCES\b\s*/gi)];
 
-        if (clause === undefined) {
+        if (targets.length === 0) {
             return [];
         }
 
         const listed = /\bFOREIGN\s+KEY\s*\(/i.test(outline) ? definitionOf(item, engine)!.items : [item];
+        const columns = listed.map(leadingName);
 
-        return [{ columns: listed.map(leadingName), clause }];
+        return targets.map((target, at) => {
+            const start = target.index + target[0].length;
+            const end = targets[at + 1]?.index ?? item.length;
+            const written = item.slice(start, end);
+            const rest = written.slice(writtenName(written).length).trimStart();
+
+            return {
+                columns,
+                referencedTable: leadingName(written),
+                referencedColumns: rest.startsWith('(') ? definitionOf(rest, engine)!.items.map(leadingName) : [],
+                clause: DEFERRABLE.exec(outline.slice(start, end))?.[0]
+            };
+        });
     });
 }
 

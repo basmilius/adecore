@@ -211,6 +211,31 @@ describe('alterTableSql for MySQL', () => {
         ).toBe('ALTER TABLE `shop`.`orders`\n    ADD COLUMN `note` text NULL AFTER `double`,\n    MODIFY COLUMN `user_id` bigint NULL AFTER `note`');
     });
 
+    test('a column that moves behind a renamed one stops counting up before its key goes', () => {
+        const [id, userId, status, total, double] = base.columns;
+        const next = withColumns([userId!, { ...status!, name: 'state' }, { ...id!, autoIncrement: false }, total!, double!], { primaryKey: ['user_id'] });
+        const [first, second] = alterTableSql(mysql, 'shop', structure, next);
+        expect(first).toContain('DROP PRIMARY KEY');
+        expect(first).toContain('MODIFY COLUMN `id` bigint NOT NULL');
+        expect(first).not.toContain('AUTO_INCREMENT');
+        expect(second).toContain('MODIFY COLUMN `id` bigint NOT NULL AFTER `state`');
+    });
+
+    test('a rename leaves a text value in the check of a column that spells its old name', () => {
+        const coded: TableStructure = {
+            ...structure,
+            name: 'coded',
+            columns: [columnInfo('code', 'varchar(20)')],
+            primaryKey: [],
+            indexes: [],
+            foreignKeys: [],
+            ddl: "CREATE TABLE `coded` (\n  `code` varchar(20) DEFAULT NULL CHECK (`code` <> '`code`')\n) ENGINE=InnoDB"
+        };
+        const original = draftOf(mysql, coded);
+        const [statement] = alterTableSql(mysql, 'shop', coded, { ...original, columns: [{ ...original.columns[0]!, name: 'sku' }] });
+        expect(statement).toContain("CHECK (`sku` <> '`code`')");
+    });
+
     test('a definition keeps what only the DDL says about the column', () => {
         const events: TableStructure = {
             ...structure,

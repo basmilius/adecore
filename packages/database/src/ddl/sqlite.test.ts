@@ -357,6 +357,36 @@ describe('a table SQLite rebuilt', () => {
     });
 });
 
+describe('when SQLite checks a foreign key', () => {
+    const reference = (referencedTable: string, referencedColumns = ['id']): TableStructure['foreignKeys'][number] => ({
+        name: null,
+        columns: ['id'],
+        referencedSchema: 'main',
+        referencedTable,
+        referencedColumns,
+        onUpdate: null,
+        onDelete: null
+    });
+
+    const timingsOf = (ddl: string, foreignKeys: TableStructure['foreignKeys']): (string | undefined)[] =>
+        draftOf(sqlite, { ...people, indexes: [], triggers: [], foreignKeys, ddl }).foreignKeys.map((foreignKey) => foreignKey.timing);
+
+    test('stays with its own key when one column has several', () => {
+        // SQLite lists the last key of a table first.
+        const keys = [reference('b'), reference('a')];
+        const deferred = 'DEFERRABLE INITIALLY DEFERRED';
+        expect(timingsOf(`CREATE TABLE t (id INTEGER REFERENCES a (id) ${deferred} REFERENCES "b" (id))`, keys)).toEqual([undefined, deferred]);
+        expect(timingsOf(`CREATE TABLE t (id INTEGER, FOREIGN KEY (id) REFERENCES a (id), FOREIGN KEY ("ID") REFERENCES B (id) ${deferred})`, keys)).toEqual([
+            deferred,
+            undefined
+        ]);
+    });
+
+    test('is found for a key that names no referenced columns', () => {
+        expect(timingsOf('CREATE TABLE t (id INTEGER REFERENCES [a] DEFERRABLE)', [reference('a', ['key'])])).toEqual(['DEFERRABLE']);
+    });
+});
+
 describe('renaming columns in SQLite', () => {
     test('passes names on and swaps them in an order the server takes', () => {
         const chained = applied(peopleWith({ name: { name: 'born' }, born: { name: 'year' } }));

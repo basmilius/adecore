@@ -53,7 +53,10 @@ export function mysqlAlterSql(dialect: Dialect, schema: string, original: TableD
     }
 
     for (const kept of diff.keptColumns) {
-        if (kept.renamed || (kept.redefined && !kept.moved)) {
+        // The first of two statements may drop the key under the column, which the server refuses while the column still counts up.
+        const stopsCounting = split && kept.original.autoIncrement && !kept.column.autoIncrement;
+
+        if (kept.renamed || (kept.redefined && !kept.moved) || stopsCounting) {
             early.push(column(kept.renamed ? 'CHANGE' : 'MODIFY', kept.column, kept.original.name, null));
         }
     }
