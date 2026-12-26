@@ -40,6 +40,12 @@ describe('patchFits', () => {
         expect(patchFits(patch, 'one\ntwo\n', '  one\nTWO\n', true)).toBe(true);
     });
 
+    test('a blank shared line fits without the space Git leaves out under diff.suppressBlankEmpty', () => {
+        const patch = '@@ -1,2 +1,2 @@\n\n-old\n+new\n';
+        expect(patchFits(patch, '\nold\n', '\nnew\n', false)).toBe(true);
+        expect(patchFits(patch, 'text\nold\n', 'text\nnew\n', false)).toBe(false);
+    });
+
     test('a file without a final newline fits', () => {
         const patch = ['--- a/x.txt', '+++ b/x.txt', '@@ -1 +1 @@', '-a', '\\ No newline at end of file', '+b', '\\ No newline at end of file', ''].join('\n');
         expect(patchFits(patch, 'a', 'b', false)).toBe(true);

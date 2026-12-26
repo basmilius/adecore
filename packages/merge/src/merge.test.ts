@@ -144,6 +144,15 @@ describe('splitBlocks', () => {
         expect(blocks.map((block) => block.kind)).toEqual(['stable', 'conflict', 'stable']);
     });
 
+    test('an insert conflicts with a change that starts at the same line, not with one that ends there', () => {
+        const base = ['a', 'b', 'c'];
+        const theirs = ['a', 'theirs', 'c'];
+        const before = splitBlocks(base, ['a', 'ours', 'b', 'c'], theirs);
+        const after = splitBlocks(base, ['a', 'b', 'ours', 'c'], theirs);
+        expect(before.map((block) => block.kind)).toEqual(['stable', 'conflict', 'stable']);
+        expect(after.map((block) => block.kind)).toEqual(['stable', 'theirs', 'ours', 'stable']);
+    });
+
     test('a file that only one side added to is that side whole', () => {
         expect(splitBlocks([], [], ['a'])).toEqual([{ kind: 'theirs', base: [], ours: [], theirs: ['a'] }]);
     });
