@@ -2,8 +2,8 @@ import { Button, EmptyState, Field, Icon, IconButton, Input, Select, Spinner, ty
 import clsx from 'clsx';
 import { Plus, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { FOREIGN_KEY_ACTIONS } from '../ddl/index.ts';
-import { addForeignKey, patchForeignKey, removeForeignKey, setReferencedTable, toggleForeignKeyColumn } from './edit.ts';
+import { FOREIGN_KEY_ACTIONS, isSelfReference, type ForeignKeyDraft } from '../ddl/index.ts';
+import { addForeignKey, columnReference, patchForeignKey, removeForeignKey, setReferencedTable, toggleForeignKeyColumn } from './edit.ts';
 import type { EditorProps } from './editor-props.ts';
 import { NamePicker } from './NamePicker.tsx';
 
@@ -11,17 +11,17 @@ interface ForeignKeysEditorProps extends EditorProps {
     schema: string;
     /* The tables a key can point at. */
     tables: readonly string[];
-    /* The columns of a table, or `null` while they load. */
-    referenceColumns(table: string): readonly string[] | null;
+    /* The columns of the other table a key points at, or `null` while they load. */
+    referenceColumns(foreignKey: ForeignKeyDraft): readonly string[] | null;
 }
 
 /* The engine's own behavior, which a key has without a clause. */
 const DEFAULT_ACTION = 'default';
 
-/* The foreign keys of the table. Each points at a table of the same schema, picked from the list, and at columns of that table. */
+/* The foreign keys of the table. Each points at a table, picked from those of the same schema, and at columns of that table. */
 export function ForeignKeysEditor({ draft, schema, tables, referenceColumns, disabled, onChange, className, ref }: ForeignKeysEditorProps) {
     const { t } = useTranslation('database');
-    const columns = draft.columns.map((column) => column.name);
+    const columns = draft.columns.map((column) => ({ value: columnReference(draft.columns, column), name: column.name }));
 
     const actions = [
         { value: DEFAULT_ACTION, label: t('designer.foreignKeys.engineDefault') },
@@ -33,7 +33,9 @@ export function ForeignKeysEditor({ draft, schema, tables, referenceColumns, dis
             <div>
                 {draft.foreignKeys.length === 0 && <EmptyState>{t('designer.foreignKeys.empty')}</EmptyState>}
                 {draft.foreignKeys.map((foreignKey) => {
-                    const referenced = foreignKey.referencedTable === '' ? [] : referenceColumns(foreignKey.referencedTable);
+                    const referenced = isSelfReference(draft, foreignKey)
+                        ? columns
+                        : (foreignKey.referencedTable === '' ? [] : referenceColumns(foreignKey))?.map((name) => ({ value: name, name }));
 
                     const choices =
                         tables.includes(foreignKey.referencedTable) || foreignKey.referencedTable === '' ? tables : [...tables, foreignKey.referencedTable];
@@ -92,11 +94,11 @@ export function ForeignKeysEditor({ draft, schema, tables, referenceColumns, dis
                                         options={columns}
                                         value={foreignKey.columns}
                                         disabled={disabled}
-                                        onToggle={(name) => onChange(toggleForeignKeyColumn(draft, foreignKey.key, 'columns', name))}
+                                        onToggle={(column) => onChange(toggleForeignKeyColumn(draft, foreignKey.key, 'columns', column))}
                                     />
                                 </Field>
                                 <Field label={t('designer.foreignKeys.referencedColumns')} group>
-                                    {referenced === null ? (
+                                    {referenced === undefined ? (
                                         <Spinner size={14} label={t('designer.foreignKeys.loadingColumns')} />
                                     ) : (
                                         <NamePicker
@@ -104,7 +106,7 @@ export function ForeignKeysEditor({ draft, schema, tables, referenceColumns, dis
                                             options={referenced}
                                             value={foreignKey.referencedColumns}
                                             disabled={disabled}
-                                            onToggle={(name) => onChange(toggleForeignKeyColumn(draft, foreignKey.key, 'referencedColumns', name))}
+                                            onToggle={(column) => onChange(toggleForeignKeyColumn(draft, foreignKey.key, 'referencedColumns', column))}
                                         />
                                     )}
                                 </Field>

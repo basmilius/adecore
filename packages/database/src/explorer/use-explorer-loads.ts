@@ -47,7 +47,8 @@ function touches(change: SchemaChange, target: LoadTarget): boolean {
 export function useExplorerLoads(connections: readonly Connection[]): ExplorerLoads {
     const client = useDatabaseClient();
     const [loads, setLoads] = useState<Loads>(EMPTY);
-    // Written before the state is, so a strict-mode second effect run does not fetch twice.
+    // Written before the state is, so a strict-mode second effect run does not fetch twice. Every run
+    // puts an object of its own here, by which it knows whether it is still the last one.
     const started = useRef(new Map<string, LoadTarget>());
     const configs = useRef(new Map<string, Connection['config']>());
 
@@ -70,6 +71,12 @@ export function useExplorerLoads(connections: readonly Connection[]): ExplorerLo
 
     /* A silent load keeps showing what it replaces, so a reload does not blink the tree. */
     const run = (target: LoadTarget, connection: Connection, silent: boolean): void => {
+        const key = loadKey(target);
+        const began = { ...target };
+        started.current.set(key, began);
+
+        const isLast = (): boolean => started.current.get(key) === began;
+
         if (!silent) {
             store(target, { status: 'loading' });
         }
@@ -85,24 +92,34 @@ export function useExplorerLoads(connections: readonly Connection[]): ExplorerLo
 
         request.then(
             (value) => {
+                if (!isLast()) {
+                    return;
+                }
+
                 store(target, { status: 'ready', value });
 
                 if (target.schema === undefined) {
                     // Chained after the schemas so the version never opens a session by itself.
                     session.server().then(
-                        (info) => setLoads((current) => ({ ...current, versions: new Map(current.versions).set(connection.id, info.version) })),
+                        (info) => {
+                            if (isLast()) {
+                                setLoads((current) => ({ ...current, versions: new Map(current.versions).set(connection.id, info.version) }));
+                            }
+                        },
                         () => undefined
                     );
                 }
             },
-            (e: unknown) => store(target, { status: 'error', message: messageOf(e) })
+            (e: unknown) => {
+                if (isLast()) {
+                    store(target, { status: 'error', message: messageOf(e) });
+                }
+            }
         );
     };
 
     const start = (target: LoadTarget): void => {
-        const key = loadKey(target);
-
-        if (started.current.has(key)) {
+        if (started.current.has(loadKey(target))) {
             return;
         }
 
@@ -112,7 +129,6 @@ export function useExplorerLoads(connections: readonly Connection[]): ExplorerLo
             return;
         }
 
-        started.current.set(key, target);
         run(target, connection, false);
     };
 

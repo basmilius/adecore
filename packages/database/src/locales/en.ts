@@ -496,6 +496,7 @@ export default {
         revert: 'Revert',
         dismiss: 'Dismiss',
         changed: 'The table changed elsewhere. Reloading discards your edits.',
+        halfway: 'Some statements ran, so the table is different now. Reloading discards your edits.',
         reload: 'Reload',
         failed: 'Could not apply changes.',
         copy: 'Copy',
@@ -596,6 +597,7 @@ export default {
         },
         discard: {
             title: 'Close {{table}}?',
+            newTable: 'Close the new table?',
             description: 'Unsubmitted changes are lost.',
             confirm: 'Close tab'
         }

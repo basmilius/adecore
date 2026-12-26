@@ -496,6 +496,7 @@ export default {
         revert: 'Terugdraaien',
         dismiss: 'Sluiten',
         changed: 'De tabel is elders gewijzigd. Opnieuw laden gooit je wijzigingen weg.',
+        halfway: 'Een deel van de statements is uitgevoerd, dus de tabel is nu anders. Opnieuw laden gooit je wijzigingen weg.',
         reload: 'Opnieuw laden',
         failed: 'Kon de wijzigingen niet toepassen.',
         copy: 'Kopiëren',
@@ -596,6 +597,7 @@ export default {
         },
         discard: {
             title: '{{table}} sluiten?',
+            newTable: 'De nieuwe tabel sluiten?',
             description: 'Niet-opgeslagen wijzigingen gaan verloren.',
             confirm: 'Tabblad sluiten'
         }

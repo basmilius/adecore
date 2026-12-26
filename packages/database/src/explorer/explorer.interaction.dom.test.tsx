@@ -392,6 +392,51 @@ describe('DatabaseExplorer in a DOM', () => {
         expect(recorded.of('close')).toHaveLength(1);
     });
 
+    /* Mounts the explorer over a transport that holds the first request of this method, and answers how to let it go. */
+    const holdFirst = async (method: 'open' | 'schemas'): Promise<(error?: Error) => Promise<void>> => {
+        await mounted.unmount();
+        const gate = Promise.withResolvers<void>();
+        let first = true;
+
+        client = clientOver(async (request) => {
+            if (request.method === method && first) {
+                first = false;
+                await gate.promise;
+            }
+
+            return recorded.transport(request);
+        });
+
+        mounted = await mount(<DatabaseExplorer connections={[connection]} />, { client, actions });
+        await focus(row('Shop'));
+        await press(row('Shop'), 'ArrowRight');
+
+        return (error) => perform(() => (error === undefined ? gate.resolve() : gate.reject(error)));
+    };
+
+    test('keeps the tree of an edited connection when the open of the old one fails late', async () => {
+        const release = await holdFirst('open');
+        const edited: Connection = { ...connection, config: { ...connection.config, readOnly: true } };
+        await mounted.rerender(<DatabaseExplorer connections={[edited]} />);
+        expect(labels()).toContain('customers');
+
+        await release(new Error('timeout'));
+        expect(labels()).toContain('customers');
+        expect(document.body.textContent).not.toContain('timeout');
+    });
+
+    test('loads again after a disconnect that a pending load outlived', async () => {
+        const release = await holdFirst('schemas');
+        await contextMenu(row('Shop'));
+        await click(byText('[role=menuitem]', 'Disconnect'));
+        await release();
+
+        await focus(row('Shop'));
+        await press(row('Shop'), 'ArrowRight');
+        expect(labels()).toContain('customers');
+        expect(document.body.textContent).not.toContain('Try again');
+    });
+
     test('does not select the row under the pointer when a click follows a press in the menu', async () => {
         await openTables();
         await contextMenu(row('customers'));
