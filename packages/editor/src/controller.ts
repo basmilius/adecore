@@ -341,10 +341,6 @@ export class InputController {
         this.copyListeners.clear();
     }
 
-    private blockedByReadOnly(): boolean {
-        return this.view.blockedByReadOnly();
-    }
-
     private inputGroup(): string {
         const now = Date.now();
 
@@ -366,7 +362,7 @@ export class InputController {
     }
 
     private replaceSelections(text: string): void {
-        if (this.blockedByReadOnly()) {
+        if (this.view.blockedByReadOnly()) {
             return;
         }
 
@@ -385,7 +381,7 @@ export class InputController {
 
     /* Pastes as a paste from the clipboard does; false when a read-only editor refused. */
     pasteText(text: string, options: EditorPasteOptions = {}): boolean {
-        if (this.blockedByReadOnly()) {
+        if (this.view.blockedByReadOnly()) {
             return false;
         }
 
@@ -462,7 +458,7 @@ export class InputController {
 
         if (name === 'pasteAsPlainText') {
             // The clipboard is read once a person asks, and an editor with no way to read it does nothing.
-            if (this.blockedByReadOnly() || globalThis.navigator?.clipboard?.readText === undefined) {
+            if (this.view.blockedByReadOnly() || globalThis.navigator?.clipboard?.readText === undefined) {
                 return false;
             }
 
@@ -520,11 +516,10 @@ export class InputController {
         const step = this.wheelZoom.step(event);
 
         if (step !== 0) {
-            this.options.zoom(step as -1 | 1);
+            this.options.zoom(step);
         }
     }
 
-    /* Runs a model command on every caret, with the folds that would hide its result opened first. */
     command(name: EditorRunCommand): boolean {
         if (VIEW_COMMANDS.has(name as EditorViewCommand)) {
             return this.viewCommand(name as EditorViewCommand);
@@ -590,11 +585,12 @@ export class InputController {
         this.view.revealCaret();
     }
 
+    /* Runs a model command on every caret, with the folds that would hide its result opened first. */
     private modelCommand(name: EditorCommand): boolean {
         const { model } = this.view;
         const modifies = MODIFYING.has(name);
 
-        if ((modifies || name === 'undo' || name === 'redo') && this.blockedByReadOnly()) {
+        if ((modifies || name === 'undo' || name === 'redo') && this.view.blockedByReadOnly()) {
             return false;
         }
 
@@ -654,7 +650,7 @@ export class InputController {
     }
 
     private typeText(text: string): void {
-        if (this.blockedByReadOnly()) {
+        if (this.view.blockedByReadOnly()) {
             return;
         }
 
@@ -810,7 +806,7 @@ export class InputController {
 
     /* Carries the text of a selection to a place in the text, or copies it there, as one step of the history, and selects it where it landed. */
     private dropText(from: number, to: number, offset: number, copy: boolean): void {
-        if (this.blockedByReadOnly()) {
+        if (this.view.blockedByReadOnly()) {
             return;
         }
 
@@ -973,7 +969,7 @@ export class InputController {
     private beforeInput(event: InputEvent): void {
         if (this.view.settings.readOnly) {
             event.preventDefault();
-            this.blockedByReadOnly();
+            this.view.blockedByReadOnly();
 
             return;
         }
@@ -1037,7 +1033,7 @@ export class InputController {
 
         event.clipboardData?.setData('text/plain', text);
         lineClip = empty ? text : null;
-        const blocked = cut && this.blockedByReadOnly();
+        const blocked = cut && this.view.blockedByReadOnly();
 
         // A cut that a read-only editor refuses took nothing out, so it is told as the copy it came to.
         emit(this.copyListeners, { text, wholeLines: empty, cut: cut && !blocked });

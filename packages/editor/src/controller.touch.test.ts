@@ -151,21 +151,34 @@ describe('the input', () => {
 });
 
 describe('the virtual keyboard', () => {
-    test('reveals the caret only when the visual viewport shrinks while the input has focus', () => {
+    /* A focused editor on a page with a visual viewport 800px high. */
+    function mountWithVisualViewport() {
         const listeners = new Set<() => void>();
-        const viewport = { height: 800, addEventListener: (_type: string, listener: () => void) => listeners.add(listener), removeEventListener: () => {} };
+
+        const viewport = {
+            height: 800,
+            scale: 1,
+            addEventListener: (_type: string, listener: () => void) => listeners.add(listener),
+            removeEventListener: (_type: string, listener: () => void) => listeners.delete(listener)
+        };
+
         const page = createPage();
         Object.defineProperty(page.window, 'visualViewport', { configurable: true, value: viewport });
         const editor = createSmartEditorEngine({ tokenizer: async () => null }).mount(page.host, { text: 'one\ntwo', theme: 'dark' });
         const input = page.host.querySelector('.se-input')!;
         Object.defineProperty(page.document, 'activeElement', { configurable: true, get: () => input });
-        const reveal = jest.spyOn(EditorView.prototype, 'revealCaret');
 
-        const resize = (height: number): void => {
-            viewport.height = height;
+        const resize = (height: number, scale = 1): void => {
+            Object.assign(viewport, { height, scale });
             listeners.forEach((listener) => listener());
         };
 
+        return { editor, listeners, resize };
+    }
+
+    test('reveals the caret only when the visual viewport shrinks while the input has focus', () => {
+        const { editor, resize } = mountWithVisualViewport();
+        const reveal = jest.spyOn(EditorView.prototype, 'revealCaret');
         resize(500);
         expect(reveal).toHaveBeenCalledTimes(1);
         resize(700);
@@ -177,27 +190,11 @@ describe('the virtual keyboard', () => {
     });
 
     test('does not reveal the caret while the person zooms in', () => {
-        const listeners = new Set<() => void>();
-
-        const viewport = {
-            height: 800,
-            scale: 1,
-            addEventListener: (_type: string, listener: () => void) => listeners.add(listener),
-            removeEventListener: () => {}
-        };
-
-        const page = createPage();
-        Object.defineProperty(page.window, 'visualViewport', { configurable: true, value: viewport });
-        const editor = createSmartEditorEngine({ tokenizer: async () => null }).mount(page.host, { text: 'one\ntwo', theme: 'dark' });
-        const input = page.host.querySelector('.se-input')!;
-        Object.defineProperty(page.document, 'activeElement', { configurable: true, get: () => input });
+        const { editor, resize } = mountWithVisualViewport();
         const reveal = jest.spyOn(EditorView.prototype, 'revealCaret');
-        viewport.height = 400;
-        viewport.scale = 2;
-        listeners.forEach((listener) => listener());
+        resize(400, 2);
         expect(reveal).toHaveBeenCalledTimes(0);
-        viewport.height = 300;
-        listeners.forEach((listener) => listener());
+        resize(300, 2);
         expect(reveal).toHaveBeenCalledTimes(1);
         reveal.mockRestore();
         editor.dispose();
@@ -209,26 +206,11 @@ describe('the virtual keyboard', () => {
     });
 
     test('listens for a resize of the visual viewport while mounted and lets go on dispose', () => {
-        const listeners = new Set<() => void>();
-        const page = createPage();
-
-        Object.defineProperty(page.window, 'visualViewport', {
-            configurable: true,
-            value: {
-                addEventListener: (_type: string, listener: () => void) => listeners.add(listener),
-                removeEventListener: (_type: string, listener: () => void) => listeners.delete(listener)
-            }
-        });
-
-        const editor = createSmartEditorEngine({ tokenizer: async () => null }).mount(page.host, { text: 'one\ntwo', theme: 'dark' });
+        const { editor, listeners, resize } = mountWithVisualViewport();
         expect(listeners.size).toBe(1);
         editor.focus();
-        expect(() => listeners.forEach((listener) => listener())).not.toThrow();
+        expect(() => resize(500)).not.toThrow();
         editor.dispose();
         expect(listeners.size).toBe(0);
-    });
-
-    test('mounts where there is no visual viewport', () => {
-        expect(() => mountEditor().editor.dispose()).not.toThrow();
     });
 });

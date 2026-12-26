@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { column, row } from './controller.fixture.test.ts';
-import { mountEditor, pointer } from './testing.ts';
+import { clipboard, mountEditor, pointer } from './testing.ts';
 
 describe('the keyboard', () => {
     test('completes the arrow of PHP from a typed minus, and makes it a minus again for a key that cannot follow it', () => {
@@ -282,45 +282,30 @@ describe('the keyboard', () => {
 });
 
 describe('the clipboard', () => {
-    function clipboardEvent(window: Window, name: string, data: { text?: string }): { event: Event; written: string[] } {
-        const written: string[] = [];
-        const event = new (window as unknown as { Event: typeof Event }).Event(name, { bubbles: true, cancelable: true });
-        Object.assign(event, { clipboardData: { getData: () => data.text ?? '', setData: (_type: string, text: string) => written.push(text) } });
-
-        return { event, written };
-    }
-
     test('pastes at every caret, with the line breaks of the document', () => {
         const { editor, page, input } = mountEditor({ text: 'a\r\nb' });
-        const { event } = clipboardEvent(page.window, 'paste', { text: 'x\ny' });
-        input.dispatchEvent(event);
-        expect(event.defaultPrevented).toBe(true);
+        expect(clipboard(page.window, input, 'paste', { text: 'x\ny' }).prevented).toBe(true);
         expect(editor.getText()).toBe('x\r\ny' + 'a\r\nb');
     });
 
     test('copies the selection', () => {
-        const { page, input, press } = mountEditor({ text: 'hello world' });
+        const { press, clip } = mountEditor({ text: 'hello world' });
         press('ArrowRight', { shiftKey: true });
         press('ArrowRight', { shiftKey: true });
-        const { event, written } = clipboardEvent(page.window, 'copy', {});
-        input.dispatchEvent(event);
-        expect(written).toEqual(['he']);
+        expect(clip('copy')).toBe('he');
     });
 
     test('copies and cuts the whole line when nothing is selected', () => {
-        const { editor, page, input } = mountEditor({ text: 'one\ntwo\nthree', line: 2 });
-        const copy = clipboardEvent(page.window, 'copy', {});
-        input.dispatchEvent(copy.event);
-        expect(copy.written).toEqual(['two\n']);
-        const cut = clipboardEvent(page.window, 'cut', {});
-        input.dispatchEvent(cut.event);
+        const { editor, clip } = mountEditor({ text: 'one\ntwo\nthree', line: 2 });
+        expect(clip('copy')).toBe('two\n');
+        clip('cut');
         expect(editor.getText()).toBe('one\nthree');
     });
 
     test('refuses a paste and a cut in a read-only editor', () => {
-        const { editor, page, input } = mountEditor({ text: 'abc', readOnly: true });
-        input.dispatchEvent(clipboardEvent(page.window, 'paste', { text: 'x' }).event);
-        input.dispatchEvent(clipboardEvent(page.window, 'cut', {}).event);
+        const { editor, clip } = mountEditor({ text: 'abc', readOnly: true });
+        clip('paste', 'x');
+        clip('cut');
         expect(editor.getText()).toBe('abc');
     });
 });

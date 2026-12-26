@@ -219,7 +219,7 @@ class SmartEditor implements Editor {
             .catch(() => null)
             .then((colors) => {
                 if (!this.disposed && request === this.tokenizerRequest) {
-                    this.view.setScopeColors(colors ?? null);
+                    this.view.setScopeColors(colors);
                 }
             });
 
@@ -551,7 +551,7 @@ class SmartEditor implements Editor {
         const { find } = this.view;
         const match = find.currentMatch;
 
-        if (this.blockedByReadOnly()) {
+        if (this.view.blockedByReadOnly()) {
             return false;
         }
 
@@ -569,16 +569,10 @@ class SmartEditor implements Editor {
             return false;
         }
 
-        try {
-            // The next match is looked for after what was written, or a replacement that holds the query would find itself again.
-            find.pendingAnchor = match.to;
+        // The next match is looked for after what was written, or a replacement that holds the query would find itself again.
+        find.pendingAnchor = match.to;
 
-            if (!this.model.replace(match, replacement, { preserveCase: replaceOptions.preserveCase })) {
-                find.pendingAnchor = undefined;
-
-                return false;
-            }
-        } catch {
+        if (!this.model.replace(match, replacement, { preserveCase: replaceOptions.preserveCase })) {
             find.pendingAnchor = undefined;
 
             return false;
@@ -594,7 +588,7 @@ class SmartEditor implements Editor {
         const { find } = this.view;
         const query = find.activeQuery;
 
-        if (query === null || find.state.noSelection === true || this.blockedByReadOnly()) {
+        if (query === null || find.state.noSelection === true || this.view.blockedByReadOnly()) {
             return 0;
         }
 
@@ -633,7 +627,7 @@ class SmartEditor implements Editor {
     async replaceAllAsync(replacement: string, options: EditorReplaceOptions = {}): Promise<number> {
         const { find } = this.view;
 
-        if (this.disposed || this.blockedByReadOnly() || find.activeQuery === null || find.state.noSelection) {
+        if (this.disposed || this.view.blockedByReadOnly() || find.activeQuery === null || find.state.noSelection) {
             return 0;
         }
 
@@ -722,10 +716,6 @@ class SmartEditor implements Editor {
         } catch {
             return false;
         }
-    }
-
-    private blockedByReadOnly(): boolean {
-        return this.view.blockedByReadOnly();
     }
 
     onFind(listener: (state: EditorFindState) => void): () => void {
@@ -1143,18 +1133,6 @@ class SmartEditor implements Editor {
     }
 }
 
-class SmartEditorEngine implements EditorEngine {
-    private readonly options: SmartEditorEngineOptions;
-
-    constructor(options: SmartEditorEngineOptions) {
-        this.options = options;
-    }
-
-    mount(element: HTMLElement, options: EditorOptions): Editor {
-        return new SmartEditor(this.options, element, options);
-    }
-}
-
-export function createSmartEditorEngine(options: SmartEditorEngineOptions): EditorEngine {
-    return new SmartEditorEngine(options);
+export function createSmartEditorEngine(engineOptions: SmartEditorEngineOptions): EditorEngine {
+    return { mount: (element, options) => new SmartEditor(engineOptions, element, options) };
 }

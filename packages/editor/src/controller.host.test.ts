@@ -2,6 +2,16 @@ import { describe, expect, jest, test } from 'bun:test';
 import { column, row } from './controller.fixture.test.ts';
 import { mountEditor, pointer } from './testing.ts';
 
+/* An editor whose first timers already ran. */
+function mountSettled(text = 'one\ntwo\nthree') {
+    jest.useFakeTimers();
+    const mounted = mountEditor({ text });
+    jest.runAllTimers();
+    jest.useRealTimers();
+
+    return mounted;
+}
+
 describe('the folds a server names', () => {
     test('take the characters it gives as where a collapsed fold hides from and shows again from', () => {
         const { editor, page } = mountEditor({ text: '<?php\nuse A;\nuse B;\n\nfinal class C {}', language: 'php' });
@@ -14,10 +24,7 @@ describe('the folds a server names', () => {
 
 describe('the fold control', () => {
     test('folds on the first press, whatever repaints before the button is released', () => {
-        jest.useFakeTimers();
-        const { page, viewport } = mountEditor({ text: 'function a() {\n    one();\n}\nconst b = 1;\n' });
-        jest.runAllTimers();
-        jest.useRealTimers();
+        const { page, viewport } = mountSettled('function a() {\n    one();\n}\nconst b = 1;\n');
 
         const toggle = (): HTMLElement => page.host.querySelector('.se-fold-toggle') as HTMLElement;
 
@@ -32,10 +39,7 @@ describe('the fold control', () => {
 
 describe('the gutter action', () => {
     test('draws one button on its line and reports a press without moving the caret', () => {
-        jest.useFakeTimers();
-        const { editor, page, viewport } = mountEditor({ text: 'one\ntwo\nthree' });
-        jest.runAllTimers();
-        jest.useRealTimers();
+        const { editor, page, viewport } = mountSettled();
         const pressed: number[] = [];
         editor.onGutterAction((line) => pressed.push(line));
         editor.setGutterAction({ line: 1, label: 'Show code actions' });
@@ -52,10 +56,7 @@ describe('the gutter action', () => {
 
 describe('gutter markers', () => {
     test('draw one button per line for every owner, report a press without moving the caret and go with their owner', () => {
-        jest.useFakeTimers();
-        const { editor, page, viewport } = mountEditor({ text: 'one\ntwo\nthree' });
-        jest.runAllTimers();
-        jest.useRealTimers();
+        const { editor, page, viewport } = mountSettled();
         const pressed: string[] = [];
         editor.onGutterMarker((id) => pressed.push(id));
         editor.setGutterMarkers([{ id: 'edit', line: 2, label: 'Show inline edit' }], 'inline-edit');
@@ -119,27 +120,6 @@ describe('the context menu', () => {
 });
 
 describe('widgets', () => {
-    test("draws the host's own row under its line and takes it away when the widgets are set again", () => {
-        jest.useFakeTimers();
-        const { editor, page } = mountEditor({ text: 'one\ntwo\nthree' });
-        jest.runAllTimers();
-        jest.useRealTimers();
-        editor.setWidgets([{ id: 'peek', line: 0, height: 40, render: (container) => (container.textContent = 'references') }]);
-        const widget = page.host.querySelector('.se-widget') as HTMLElement;
-        expect(widget.textContent).toBe('references');
-        editor.setWidgets([]);
-        expect(page.host.querySelectorAll('.se-widget')).toHaveLength(0);
-    });
-
-    function mountRows() {
-        jest.useFakeTimers();
-        const mounted = mountEditor({ text: 'one\ntwo\nthree' });
-        jest.runAllTimers();
-        jest.useRealTimers();
-
-        return mounted;
-    }
-
     const row = (id: string, line: number, placement?: 'above' | 'below') => ({
         id,
         line,
@@ -154,7 +134,7 @@ describe('widgets', () => {
             .map((element) => element.textContent!);
 
     test('keeps the rows of each owner until that owner sets its own again', () => {
-        const { editor, page } = mountRows();
+        const { editor, page } = mountSettled();
         editor.setWidgets([row('peek', 0)]);
         editor.setWidgets([row('keep', 1)], 'review');
         expect(drawn(page.host)).toEqual(['peek', 'keep']);
@@ -167,7 +147,7 @@ describe('widgets', () => {
     });
 
     test('orders rows under one line by the name of their owner, whichever set its rows last', () => {
-        const { editor, page } = mountRows();
+        const { editor, page } = mountSettled();
         editor.setWidgets([row('second', 0)], 'review');
         editor.setWidgets([row('third', 0)], 'review-b');
         editor.setWidgets([row('first', 0), row('first-b', 0)], 'conflict');
@@ -178,7 +158,7 @@ describe('widgets', () => {
     });
 
     test('puts a row above its line, and moves the rows of every owner with their lines', () => {
-        const { editor, page, type } = mountRows();
+        const { editor, page, type } = mountSettled();
         editor.setWidgets([row('over', 1, 'above')], 'a');
         editor.setWidgets([row('under', 1)], 'b');
         expect(drawn(page.host)).toEqual(['over', 'under']);
@@ -191,21 +171,12 @@ describe('widgets', () => {
 });
 
 describe('code vision', () => {
-    function mountLens(text = 'one\n    two\nthree') {
-        jest.useFakeTimers();
-        const mounted = mountEditor({ text });
-        jest.runAllTimers();
-        jest.useRealTimers();
+    const code = 'one\n    two\nthree';
 
-        return mounted;
-    }
-
-    const pressed: string[] = [];
-
-    const entry = (id: string, text: string, icon?: 'user' | 'users') => ({ id, text, ...(icon ? { icon } : {}), activate: () => void pressed.push(id) });
+    const entry = (id: string, text: string, icon?: 'user' | 'users') => ({ id, text, ...(icon ? { icon } : {}), activate: () => undefined });
 
     test('draws a row above the declaration, in its indentation, and the entries as buttons', () => {
-        const { editor, page } = mountLens();
+        const { editor, page } = mountSettled(code);
         editor.setCodeVision([{ id: 'two', line: 1, entries: [entry('usages', '2 usages'), entry('authors', 'Ada', 'user')] }]);
         const row = page.host.querySelector('.se-lens') as HTMLElement;
         expect(Number.parseFloat(row.style.left)).toBeCloseTo(4 * 7.8, 1);
@@ -215,7 +186,7 @@ describe('code vision', () => {
     });
 
     test('holds its height with no entries, so the text stays put when they arrive', () => {
-        const { editor, page } = mountLens();
+        const { editor, page } = mountSettled(code);
 
         const second = () => (page.host.querySelector('[data-line="1"]') as HTMLElement).style.top;
 
@@ -228,7 +199,7 @@ describe('code vision', () => {
     });
 
     test('draws an entry again only when its words change, and a press reaches the entry set last', () => {
-        const { editor, page } = mountLens();
+        const { editor, page } = mountSettled(code);
         editor.setCodeVision([{ id: 'two', line: 1, entries: [entry('usages', '2 usages')] }]);
         const first = page.host.querySelector('.se-lens-entry');
         const calls: string[] = [];
@@ -242,7 +213,7 @@ describe('code vision', () => {
     });
 
     test('follows its declaration through an edit above it, and leaves the widgets alone', () => {
-        const { editor, page, type } = mountLens();
+        const { editor, page, type } = mountSettled(code);
         editor.setWidgets([{ id: 'peek', line: 2, height: 40, render: (container) => (container.textContent = 'peek') }]);
         editor.setCodeVision([{ id: 'two', line: 1, entries: [entry('usages', '2 usages')] }]);
         editor.setCaret({ line: 0, character: 3 });
