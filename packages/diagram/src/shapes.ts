@@ -14,7 +14,7 @@ export interface ShapePaths {
     detail: string | null;
 }
 
-function roundedRect(box: Rect, radius: number): string {
+export function roundedRect(box: Rect, radius: number): string {
     const corner = Math.round(Math.min(radius, box.w / 2, box.h / 2));
     const right = box.x + box.w;
     const bottom = box.y + box.h;

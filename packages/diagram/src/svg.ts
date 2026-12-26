@@ -1,6 +1,6 @@
 import { DEFAULT_FONT_STACKS, DEFAULT_PALETTE, DEFAULT_PAPER, escapeXml } from '@adecore/drawing';
 import type { DrawingColor } from '@adecore/drawing/protocol';
-import { GROUP_DASH, GROUP_LINE_WIDTH, groupLabelBaselineY, layoutOf, type DiagramLayout } from './layout.ts';
+import { GROUP_DASH, GROUP_LINE_WIDTH, GROUP_RADIUS, groupLabelBaselineY, layoutOf, type DiagramLayout } from './layout.ts';
 import type { DiagramDocument } from './protocol.ts';
 import { LINE_WIDTH, arrowHeadPath, dashOf, edgeLabelLinesOf, edgePath, shapePaths, textLinesOf } from './shapes.ts';
 import { SUB_SIZE } from './text.ts';
@@ -51,7 +51,7 @@ export function toSvg(document: Pick<DiagramDocument, 'meta' | 'nodes' | 'groups
         const tone = palette[group.tone ?? DEFAULT_GROUP_TONE];
 
         parts.push(
-            `<rect x="${box.x}" y="${box.y}" width="${box.w}" height="${box.h}" rx="12" fill="none" stroke="${tone}" stroke-width="${GROUP_LINE_WIDTH}" stroke-dasharray="${GROUP_DASH.join(' ')}"/>`,
+            `<rect x="${box.x}" y="${box.y}" width="${box.w}" height="${box.h}" rx="${GROUP_RADIUS}" fill="none" stroke="${tone}" stroke-width="${GROUP_LINE_WIDTH}" stroke-dasharray="${GROUP_DASH.join(' ')}"/>`,
             `<text x="${box.labelBox.x}" y="${groupLabelBaselineY(box)}" font-size="${SUB_SIZE}" font-weight="600" fill="${tone}">${escapeXml(group.label)}</text>`
         );
     }

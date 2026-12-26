@@ -65,6 +65,7 @@ export const GROUP_LABEL_BAND = 24;
 /* A group's outline is thin and dashed, so it reads as a region and not as a node. */
 export const GROUP_LINE_WIDTH = 1;
 export const GROUP_DASH = [6, 4];
+export const GROUP_RADIUS = 12;
 const GROUP_LABEL_INSET = 12;
 /* Room between a layer's widest box and the first thing in the channel after it. */
 const EDGE_CLEAR = 20;
