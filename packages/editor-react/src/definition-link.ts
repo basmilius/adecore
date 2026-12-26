@@ -1,9 +1,9 @@
 import type { EditorPosition } from '@adecore/editor';
 import { isIdentifierCharacter } from './completion-model.ts';
 import type { DocumentLinksFeature } from './document-links.ts';
-import { locationsOf } from './hover-content.ts';
 import type { LanguageContext } from './language-context.ts';
 import { lineTextOf } from './line-text.ts';
+import { uniqueLocations } from './navigation.ts';
 import { wordRangeAt } from './rename-model.ts';
 
 /* Reports the Mod key going down and up, from the window since the editor only says where the pointer is. */
@@ -141,7 +141,7 @@ export class DefinitionLinkFeature {
         this.language.service
             .definition(uri, pointer, { signal: controller.signal })
             .then((result) => {
-                if (request === this.request && locationsOf(result).length > 0) {
+                if (request === this.request && uniqueLocations(result).length > 0) {
                     this.drawn = true;
                     editor.setLink(word);
                 }

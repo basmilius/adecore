@@ -1,5 +1,5 @@
-import type { Hover, Location, LocationLink, MarkedString, NavigationResult } from '@adecore/lsp';
-import { dedent, replaceOutsideCode } from './doc-comment-model.ts';
+import type { Hover, MarkedString } from '@adecore/lsp';
+import { decodeEntities, dedent, replaceOutsideCode } from './doc-comment-model.ts';
 
 export interface SignatureBlock {
     readonly language: string;
@@ -68,21 +68,6 @@ export function escapeMarkdown(text: string): string {
 
 export function isEmptyHover(text: HoverText): boolean {
     return text.signatures.length === 0 && text.markdown === '';
-}
-
-function isLink(entry: Location | LocationLink): entry is LocationLink {
-    return 'targetUri' in entry;
-}
-
-/* Where a navigation result leads, as plain locations: the part of a link that names the symbol is the one to land on. */
-export function locationsOf(result: NavigationResult): Location[] {
-    if (result === null) {
-        return [];
-    }
-
-    const list = Array.isArray(result) ? (result as (Location | LocationLink)[]) : [result];
-
-    return list.map((entry) => (isLink(entry) ? { uri: entry.targetUri, range: entry.targetSelectionRange } : entry));
 }
 
 /* One `@tag` of a docblock, the way a server writes it into a hover: `_@since_ 1.0` or `*@param* `name` - what it is`. */
@@ -179,15 +164,6 @@ function withoutOpenTag(block: SignatureBlock): SignatureBlock {
 
 const HTML_CODE = /<(code|pre)>([\s\S]*?)<\/\1>/g;
 const INLINE_TAG = /\{@(see|link|linkplain)\s+([^}\s]+)(?:\s+([^}]+?))?\s*\}/g;
-
-function decodeEntities(text: string): string {
-    return text
-        .replace(/&lt;/g, '<')
-        .replace(/&gt;/g, '>')
-        .replace(/&quot;/g, '"')
-        .replace(/&#0?39;/g, "'")
-        .replace(/&amp;/g, '&');
-}
 
 /*
  * What a docblock writes for a reader of its source, written for one of a hover: a `<code>` or `<pre>`

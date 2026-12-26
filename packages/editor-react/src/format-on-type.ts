@@ -1,7 +1,6 @@
 import type { EditorTextChange } from '@adecore/editor';
-import type { TextEdit } from '@adecore/lsp';
 import type { LanguageContext } from './language-context.ts';
-import { comparePositions } from './positions.ts';
+import { comparePositions, overlaps } from './positions.ts';
 import type { SnippetFeature } from './snippet-session.ts';
 
 const METHOD = 'textDocument/onTypeFormatting';
@@ -11,13 +10,6 @@ const LINE_BREAK = /^\r?\n[ \t]*(\r?\n[ \t]*)?$/;
 
 /* A closer with the whitespace the editor replaced in front of it when it moved the closer back to its opener's indentation. */
 const DEDENTED = /^[ \t]+(\S)$/u;
-
-/* The overlapping edits of a server answer have no single meaning, so an answer that has them is not applied. */
-function overlaps(edits: readonly TextEdit[]): boolean {
-    const ordered = [...edits].sort((left, right) => comparePositions(left.range.start, right.range.start));
-
-    return ordered.some((edit, index) => index > 0 && comparePositions(ordered[index - 1]!.range.end, edit.range.start) > 0);
-}
 
 /* The sibling features FormatOnTypeFeature drives, which the editor language hands over. */
 interface FormatOnTypePeers {

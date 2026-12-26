@@ -1,74 +1,22 @@
 import './test-setup.ts';
 import { expect, test } from 'bun:test';
-import { mountEditor, press } from '@adecore/editor/testing';
+import { press } from '@adecore/editor/testing';
 import { act, createElement } from 'react';
-import { createRoot } from 'react-dom/client';
 import { FindReplace } from './FindReplace.tsx';
-
-const GLOBALS = ['window', 'document', 'Element', 'HTMLElement', 'Node', 'getComputedStyle'] as const;
-
-/* The widget beside a real editor on one page, with the globals React reads pointing at that page. */
-async function withWidget(run: (context: ReturnType<typeof setup>) => Promise<void>): Promise<void> {
-    const context = setup();
-    const previous = GLOBALS.map((name) => Object.getOwnPropertyDescriptor(globalThis, name));
-
-    for (const name of GLOBALS) {
-        const { page } = context.mounted;
-
-        Object.defineProperty(globalThis, name, {
-            value: name === 'document' ? page.document : (page.window as never as Record<string, unknown>)[name],
-            configurable: true
-        });
-    }
-
-    const globals = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
-    const previousAct = globals.IS_REACT_ACT_ENVIRONMENT;
-    globals.IS_REACT_ACT_ENVIRONMENT = true;
-
-    try {
-        await run(context);
-    } finally {
-        await act(async () => context.root.unmount());
-        globals.IS_REACT_ACT_ENVIRONMENT = previousAct;
-        context.mounted.editor.dispose();
-
-        GLOBALS.forEach((name, index) => {
-            const descriptor = previous[index];
-
-            if (descriptor === undefined) {
-                Reflect.deleteProperty(globalThis, name);
-            } else {
-                Object.defineProperty(globalThis, name, descriptor);
-            }
-        });
-    }
-}
+import { besideEditor, mountBesideEditor } from './test-support.ts';
 
 function setup() {
-    const mounted = mountEditor({ text: 'one\ntwo\nthree' });
-    // linkedom has no focus: the element that was told to take it is the active one until it leaves the page.
-    const active = new Set<Element>();
-
-    (mounted.page.window.HTMLElement.prototype as unknown as { focus(this: Element): void }).focus = function (this: Element) {
-        active.clear();
-        active.add(this);
-    };
+    const context = mountBesideEditor('one\ntwo\nthree');
+    const { document, window } = context.mounted.page;
 
     // React falls back to the old IE input events and to a selection API on a page that has neither.
-    Object.assign(mounted.page.window, { getSelection: () => ({ anchorNode: null, anchorOffset: 0, focusNode: null, focusOffset: 0 }) });
-    Object.assign(mounted.page.window.HTMLElement.prototype, { attachEvent: () => undefined, detachEvent: () => undefined });
+    Object.assign(window, { getSelection: () => ({ anchorNode: null, anchorOffset: 0, focusNode: null, focusOffset: 0 }) });
+    Object.assign(window.HTMLElement.prototype, { attachEvent: () => undefined, detachEvent: () => undefined });
 
-    Object.defineProperty(mounted.page.document, 'activeElement', {
-        configurable: true,
-        get: () => [...active].find((element) => element.isConnected) ?? mounted.page.document.body
-    });
+    const outside = document.createElement('button');
+    document.body.append(outside);
 
-    const container = mounted.page.document.createElement('div');
-    mounted.page.document.body.append(container);
-    const outside = mounted.page.document.createElement('button');
-    mounted.page.document.body.append(outside);
-
-    return { mounted, container, outside, root: createRoot(container) };
+    return { ...context, outside };
 }
 
 /* What a browser does on a focus, which React's input handling waits for when the page has no support for the input event. */
@@ -82,7 +30,7 @@ async function openWidget(context: ReturnType<typeof setup>, onClose: () => void
 }
 
 test('Escape in the replace field hands the keyboard back to the editor', async () => {
-    await withWidget(async (context) => {
+    await besideEditor(setup(), async (context) => {
         await openWidget(context);
         const fields = context.container.querySelectorAll<HTMLInputElement>('input[type="text"]');
         focusField(context, fields[1]!);
@@ -97,7 +45,7 @@ test('Escape in the replace field hands the keyboard back to the editor', async 
 });
 
 test('the editor gets the keyboard when the widget goes away with the focus inside it', async () => {
-    await withWidget(async (context) => {
+    await besideEditor(setup(), async (context) => {
         await openWidget(context);
         focusField(context, context.container.querySelector<HTMLInputElement>('input[type="text"]')!);
         await act(async () => context.root.render(null));
@@ -107,7 +55,7 @@ test('the editor gets the keyboard when the widget goes away with the focus insi
 });
 
 test('the widget leaves the focus alone when it goes away while the person is elsewhere', async () => {
-    await withWidget(async (context) => {
+    await besideEditor(setup(), async (context) => {
         await openWidget(context);
         context.outside.focus();
         await act(async () => context.root.render(null));

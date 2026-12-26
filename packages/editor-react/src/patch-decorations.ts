@@ -2,6 +2,7 @@ import type { Editor, EditorChangeMark, EditorLineHighlight } from '@adecore/edi
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { patchLayoutOf, type PatchLayout, type PatchLayoutLine, type PatchLimits } from './patch-layout.ts';
+import { realTimers, type Timers } from './timers.ts';
 
 /* The sentences a screen reader reads with a line of the patch, in the host's words. */
 export interface PatchLineLabels {
@@ -25,15 +26,7 @@ export interface PatchDecorationOptions {
     timer?: PatchTimer;
 }
 
-export interface PatchTimer {
-    set(callback: () => void, delay: number): unknown;
-    clear(handle: unknown): void;
-}
-
-const DEFAULT_TIMER: PatchTimer = {
-    set: (callback, delay) => setTimeout(callback, delay),
-    clear: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>)
-};
+export type PatchTimer = Timers;
 
 export interface PatchDecoration {
     readonly layout: PatchLayout;
@@ -108,7 +101,7 @@ export function decoratePatch(editor: Editor, options: PatchDecorationOptions = 
     let disposed = false;
     let length = 0;
     let wait: unknown = null;
-    const timer = options.timer ?? DEFAULT_TIMER;
+    const timer = options.timer ?? realTimers;
     const delay = options.delay ?? 150;
     const immediateBelow = options.immediateBelow ?? 100_000;
 

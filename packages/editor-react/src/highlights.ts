@@ -20,19 +20,17 @@ function editorHighlightsOf(highlights: readonly DocumentHighlight[]): EditorHig
         .sort((left, right) => comparePositions(left.range.start, right.range.start));
 }
 
-/* The range before the caret when stepping back, or after it when stepping forward, wrapping round the document; null for no ranges. */
+/* The range before the caret when stepping back, or after it when stepping forward, wrapping round the document; null for no ranges. `ranges` are in the order of the text. */
 function neighborRange(ranges: readonly EditorRange[], from: EditorPosition, direction: 1 | -1): EditorRange | null {
     if (ranges.length === 0) {
         return null;
     }
 
-    const ordered = [...ranges].sort((left, right) => comparePositions(left.start, right.start));
-
     if (direction === 1) {
-        return ordered.find((range) => comparePositions(range.start, from) > 0) ?? ordered[0]!;
+        return ranges.find((range) => comparePositions(range.start, from) > 0) ?? ranges[0]!;
     }
 
-    return [...ordered].reverse().find((range) => comparePositions(range.start, from) < 0) ?? ordered[ordered.length - 1]!;
+    return ranges.findLast((range) => comparePositions(range.start, from) < 0) ?? ranges.at(-1)!;
 }
 
 /*
@@ -126,7 +124,7 @@ export class HighlightsFeature {
         const before = caret.character > 0 ? editor.textInRange({ start: { line: caret.line, character: caret.character - 1 }, end: caret }) : '';
         const after = editor.textInRange({ start: caret, end: { line: caret.line, character: caret.character + 1 } });
 
-        return (before !== '' && isIdentifierCharacter(before)) || (after !== '' && isIdentifierCharacter(after));
+        return isIdentifierCharacter(before) || isIdentifierCharacter(after);
     }
 
     private set(highlights: readonly EditorHighlight[]): void {

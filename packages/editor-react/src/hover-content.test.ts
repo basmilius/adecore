@@ -1,6 +1,6 @@
 import './test-setup.ts';
 import { describe, expect, test } from 'bun:test';
-import { docblockMarkdown, hoverSectionsOf, hoverTextOf, markdownParts, isEmptyHover, locationsOf, splitDocTags, splitSignatures } from './hover-content.ts';
+import { docblockMarkdown, hoverSectionsOf, hoverTextOf, markdownParts, isEmptyHover, splitDocTags, splitSignatures } from './hover-content.ts';
 
 describe('splitSignatures', () => {
     test('takes the leading code as the signature and the prose after the rule as the documentation', () => {
@@ -35,16 +35,6 @@ describe('hoverTextOf', () => {
 
     test('knows an empty hover', () => {
         expect(isEmptyHover(hoverTextOf({ contents: '' }))).toBe(true);
-    });
-});
-
-describe('locationsOf', () => {
-    test('lands links on the name of the symbol', () => {
-        const range = { start: { line: 1, character: 2 }, end: { line: 1, character: 5 } };
-
-        expect(locationsOf([{ targetUri: 'file:///a.ts', targetRange: range, targetSelectionRange: range }])).toEqual([{ uri: 'file:///a.ts', range }]);
-        expect(locationsOf(null)).toEqual([]);
-        expect(locationsOf({ uri: 'file:///b.ts', range })).toEqual([{ uri: 'file:///b.ts', range }]);
     });
 });
 

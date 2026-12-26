@@ -2,7 +2,6 @@ import type { EditorRange, EditorSemanticToken } from '@adecore/editor';
 import { StaleResultError, type SemanticTokens, type SemanticTokensDelta, type SemanticTokensLegend } from '@adecore/lsp';
 import { covers, withMargin } from './inlay-hints.ts';
 import type { LanguageContext } from './language-context.ts';
-import { lineTextOf } from './line-text.ts';
 import { Refresher } from './refresher.ts';
 import { applySemanticEdits } from './semantic-delta.ts';
 import { decodeSemanticTokens } from './semantic-model.ts';
@@ -123,15 +122,6 @@ export class SemanticTokensFeature {
         );
     }
 
-    private viewport(): EditorRange {
-        const { editor } = this.language;
-
-        return withMargin(editor.getVisibleRange(), editor.positionAt(Number.MAX_SAFE_INTEGER), (line) => ({
-            line,
-            character: lineTextOf(editor, line).length
-        }));
-    }
-
     private async refresh(signal: AbortSignal): Promise<void> {
         const { service } = this.language.project;
         const { editor, uri } = this.language;
@@ -145,7 +135,7 @@ export class SemanticTokensFeature {
 
         if (!full || (range && !this.complete && this.held === null && this.isLarge())) {
             try {
-                await this.askRange(this.viewport(), legend, signal, true);
+                await this.askRange(withMargin(editor), legend, signal, true);
             } catch (error) {
                 // Ahead of a full answer the range is only a first paint, so a server that fails on it is still asked in full.
                 if (!full || signal.aborted || error instanceof StaleResultError) {
@@ -253,7 +243,7 @@ export class SemanticTokensFeature {
 
         editor.setSemanticTokens(this.drawn);
 
-        if (!this.complete && this.covered !== null && !covers(this.covered, editor.getVisibleRange())) {
+        if (!covers(this.covered, editor.getVisibleRange())) {
             this.scrolled.later();
         }
     }
@@ -266,6 +256,6 @@ export class SemanticTokensFeature {
             return;
         }
 
-        await this.askRange(this.viewport(), legend, signal, false);
+        await this.askRange(withMargin(this.language.editor), legend, signal, false);
     }
 }

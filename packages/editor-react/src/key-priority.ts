@@ -1,8 +1,8 @@
 import type { EditorKeyHandler } from '@adecore/editor';
 
 /*
- * Where each feature of an editor sees a key through `EditorLanguage.onKey`, the highest first. A hundred
- * apart, so a handler of the app can stand between two features; 0, the default, comes after all of them.
+ * Where each feature of an editor sees a key through `EditorLanguage.onKey`, the highest first. Spaced,
+ * so a handler of the app can stand between two features; 0, the default, comes after all of them.
  */
 export const KEY_PRIORITY = {
     // Tab only: the suggestion a person asked for is taken before a list; one that came by itself gives way to the list in the handler.
@@ -12,7 +12,7 @@ export const KEY_PRIORITY = {
     hover: 1400,
     completion: 1300,
     snippets: 1200,
-    // Between snippets and markup, so the spacing of a hundred bends here: Tab has to reach the templates after a running snippet and before Emmet.
+    // Tab has to reach the templates after a running snippet and before Emmet.
     templates: 1150,
     markup: 1100,
     signature: 1000,

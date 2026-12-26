@@ -1,5 +1,5 @@
 import type { EditorContentChange, EditorPosition, EditorRange } from '@adecore/editor';
-import { comparePositions, endOfInsertion } from './positions.ts';
+import { comparePositions, shiftPosition } from './positions.ts';
 
 /* Where an edit left the carets of one file, the primary last. */
 export interface EditPlace {
@@ -31,11 +31,7 @@ function follow(position: EditorPosition, change: EditorContentChange): EditorPo
         return start;
     }
 
-    const landed = endOfInsertion(start, change.text);
-
-    return position.line === end.line
-        ? { line: landed.line, character: landed.character + position.character - end.character }
-        : { line: position.line + landed.line - end.line, character: position.character };
+    return shiftPosition(position, change);
 }
 
 /*

@@ -1,4 +1,5 @@
 import type { EditorContentChange, EditorPosition, EditorRange } from '@adecore/editor';
+import type { TextEdit } from '@adecore/lsp';
 
 export function comparePositions(left: EditorPosition, right: EditorPosition): number {
     return left.line === right.line ? left.character - right.character : left.line - right.line;
@@ -46,6 +47,18 @@ export function shiftRange(range: EditorRange, changes: readonly EditorContentCh
     }
 
     return { start, end };
+}
+
+/*
+ * Whether the edits of a server answer overlap, which gives them no single meaning. An insertion may stand in front of
+ * a replacement at the same place, in either order.
+ */
+export function overlaps(edits: readonly TextEdit[]): boolean {
+    const ordered = [...edits].sort(
+        (left, right) => comparePositions(left.range.start, right.range.start) || comparePositions(left.range.end, right.range.end)
+    );
+
+    return ordered.some((edit, index) => index > 0 && comparePositions(ordered[index - 1]!.range.end, edit.range.start) > 0);
 }
 
 /* A range holds a position from its start up to and including its end, so a caret at either edge of a word is on it. An empty range holds only its own place. */

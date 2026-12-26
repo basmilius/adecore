@@ -71,10 +71,6 @@ class DocumentSync {
         this.ready.catch(() => undefined);
     }
 
-    get text(): string {
-        return this.editor.getText();
-    }
-
     dispose(): void {
         this.disposed = true;
         this.pending = [];

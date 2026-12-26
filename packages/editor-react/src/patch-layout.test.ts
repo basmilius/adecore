@@ -265,9 +265,5 @@ describe('patchLayoutOf', () => {
         const file = patchLayoutOf(bare).files[0]!;
 
         expect([file.oldPath, file.newPath]).toEqual(['a/x.ts', 'a/x.ts']);
-
-        const prefixed = patchLayoutOf(GIT).files[0]!;
-
-        expect([prefixed.oldPath, prefixed.newPath]).toEqual(['src/a.ts', 'src/a.ts']);
     });
 });

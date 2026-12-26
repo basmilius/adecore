@@ -154,38 +154,9 @@ export interface RenameFile {
     readonly rows: readonly RenameRow[];
 }
 
-function lineStarts(text: string): number[] {
-    const starts = [0];
-
-    for (let index = 0; index < text.length; index++) {
-        const code = text.charCodeAt(index);
-
-        if (code === 13 && text.charCodeAt(index + 1) === 10) {
-            index++;
-            starts.push(index + 1);
-        } else if (code === 10 || code === 13) {
-            starts.push(index + 1);
-        }
-    }
-
-    return starts;
-}
-
 /* The lines of a file an edit touches, each once, as they read before and after. An edit across lines is shown from its first line. */
 export function renameRowsOf(text: string, edits: readonly TextEdit[]): RenameRow[] {
-    const starts = lineStarts(text);
-
-    const lineAt = (line: number): { from: number; to: number } => {
-        const from = starts[line] ?? text.length;
-        let to = (starts[line + 1] ?? text.length + 1) - 1;
-
-        while (to > from && (text[to - 1] === '\n' || text[to - 1] === '\r')) {
-            to--;
-        }
-
-        return { from, to: Math.min(to, text.length) };
-    };
-
+    const lines = text.split(/\r\n|\r|\n/);
     const byLine = new Map<number, TextEdit[]>();
 
     for (const edit of edits) {
@@ -195,8 +166,7 @@ export function renameRowsOf(text: string, edits: readonly TextEdit[]): RenameRo
     return [...byLine]
         .sort((left, right) => left[0] - right[0])
         .map(([line, own]) => {
-            const { from, to } = lineAt(line);
-            const before = text.slice(from, to);
+            const before = lines[line] ?? '';
             let after = before;
 
             for (const edit of [...own].sort((left, right) => right.range.start.character - left.range.start.character)) {
