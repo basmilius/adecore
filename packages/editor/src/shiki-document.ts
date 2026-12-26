@@ -1,5 +1,5 @@
 import type { GrammarState, Highlighter, ShikiTransformer, ThemedToken } from 'shiki';
-import { documentLanguageOf, loadGrammar } from './shiki-grammar.ts';
+import { documentLanguageOf, ensureTheme, loadGrammar } from './shiki-grammar.ts';
 
 export interface ShikiDocumentTokenOptions {
     readonly reset?: ReadonlySet<number>;
@@ -92,11 +92,7 @@ function documentHighlighter<Value>(
 
     const prepare = async (): Promise<{ highlighter: Highlighter; language: string }> => {
         const loaded = await highlighter();
-
-        if (!loaded.getLoadedThemes().includes(theme)) {
-            await loaded.loadTheme(theme as Parameters<Highlighter['loadTheme']>[0]);
-        }
-
+        await ensureTheme(loaded, theme);
         const documentLanguage = documentLanguageOf(language);
 
         const known =

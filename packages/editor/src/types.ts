@@ -611,9 +611,9 @@ export interface EditorGutterMarker {
 
 /*
  * How the view follows a caret that was moved from outside. `relative` keeps it in view with a line
- * of margin, `center` puts a target out of view a third from the top and leaves one in view alone, and
- * `centerDown` and `centerUp` do the same for a step through results that goes one way, so each next one
- * lands where the eye expects it.
+ * of margin, `center` always puts the target a third from the top, and `centerDown` and `centerUp` do so
+ * only when it is out of view or on the wrong side of that mark, so stepping through results in one
+ * direction lands each next one where the eye expects it.
  */
 export type EditorReveal = 'relative' | 'center' | 'centerDown' | 'centerUp';
 
@@ -668,6 +668,7 @@ export interface EditorTrackedRange {
     dispose(): void;
 }
 
+/* An optional member came after the first release, so an editor from before it still fits. */
 export interface Editor {
     getText(): string;
     /*
@@ -686,7 +687,7 @@ export interface Editor {
     onSave(listener: () => void): () => void;
     /* The focus left the editor and every widget of its own, such as its suggestions. */
     onBlur(listener: () => void): () => void;
-    /* Puts the cursor at the start of a one-based line and scrolls it into view, a third from the top when it was out of view. */
+    /* Puts the cursor at the start of a one-based line and scrolls it into view, a third from the top without a `reveal`. */
     revealLine(line: number, reveal?: EditorReveal): void;
     /*
      * Marks every match and moves to the first one from the cursor on; null takes the marks away. The
@@ -714,28 +715,28 @@ export interface Editor {
     /* Changes what it does as a person types; the keys left out stay as they are. */
     setSmartKeys(keys: Partial<EditorSmartKeys>): void;
     setGuides(guides: boolean): void;
-    /* Optional so an editor from before it still fits. */
+    /* Whether the headers of the blocks that scrolled out of view stay pinned at the top. */
     setStickyScroll?(sticky: boolean): void;
     setWhitespace(whitespace: boolean): void;
     /* The column to draw a line at; null takes it away. */
     setRightMargin(column: number | null): void;
     setFoldOutline(outline: EditorFoldOutline): void;
-    /* The words that mark a TODO comment; an empty list draws none. Optional so an editor from before it still fits. */
+    /* The words that mark a TODO comment; an empty list draws none. */
     setTodoWords?(words: readonly string[]): void;
     setLabel(label: string): void;
     /* What a language server knows about the folds: the bodies of symbols and the ranges it folds. They follow their text through edits until set again; null forgets them. */
     setFoldHints(hints: EditorFoldHints | null): void;
-    /* The places Method Up and Down stop at, such as the names of a language server's symbols. They follow their text through edits until set again; null goes back to the editor's own reading of the structure. Optional so an editor from before it still fits. */
+    /* The places Method Up and Down stop at, such as the names of a language server's symbols. They follow their text through edits until set again; null goes back to the editor's own reading of the structure. */
     setDeclarations?(positions: readonly EditorPosition[] | null): void;
-    /* A command that navigates (Method Up and Down, Code Block Start and End) moved the primary caret away from `from`. Optional so an editor from before it still fits. */
+    /* A command that navigates (Method Up and Down, Code Block Start and End) moved the primary caret away from `from`. */
     onNavigate?(listener: (from: EditorPosition) => void): () => void;
-    /* Whether the editor has the keyboard focus. Optional so an editor from before it still fits. */
+    /* Whether the editor has the keyboard focus. */
     hasFocus?(): boolean;
-    /* The texts of the other open documents, which Hippie completion takes words from after those of this one; null takes them away. Optional so an editor from before it still fits. */
+    /* The texts of the other open documents, which Hippie completion takes words from after those of this one; null takes them away. */
     setWordSources?(source: (() => readonly string[]) | null): void;
-    /* Told after a copy or cut, with the text it put on the clipboard. Optional so an editor from before it still fits. */
+    /* Told after a copy or cut, with the text it put on the clipboard. */
     onCopy?(listener: (copy: EditorCopy) => void): () => void;
-    /* Pastes `text` as a paste from the clipboard does: at every caret, with indent on paste, and refused with its notice when the editor is read-only. False when nothing was pasted. Optional so an editor from before it still fits. */
+    /* Pastes `text` as a paste from the clipboard does: at every caret, with indent on paste, and refused with its notice when the editor is read-only. False when nothing was pasted. */
     paste?(text: string, options?: EditorPasteOptions): boolean;
     /*
      * Marks that follow their lines through edits until the host sets them again. Every layer (default: the unnamed one)
@@ -776,7 +777,7 @@ export interface Editor {
      * editor's and a row as high as a line. Call it from `EditorWidget.render`.
      */
     renderCode(container: HTMLElement, text: string, options?: EditorCodeBlockOptions): void;
-    /* Optional for older implementations. Null when the pointer leaves or the mark is no longer visible. */
+    /* Null when the pointer leaves or the mark is no longer visible. */
     onChangeMarkHover?(listener: (hover: EditorChangeMarkHover | null) => void): () => void;
     /* The pointer rests on a bar, or null when it left it or the bar is gone. */
     onAttributionHover(listener: (hover: EditorAttributionHover | null) => void): () => void;
@@ -788,10 +789,9 @@ export interface Editor {
     setLink(range: EditorRange | null): void;
     /* Colors by what the language servers know, over what the grammar made of the text; null takes them away. */
     setSemanticTokens(tokens: readonly EditorSemanticToken[] | null): void;
-    /* Hints to draw as soft pills in the text, replacing the ones set before. They follow their text through edits until set again. */
-    /* Each owner sets its own hints and keeps those of the others; ids stay unique across owners. */
+    /* The hints of one owner (`default` without one), drawn as soft pills in the text, replacing the ones it set before and leaving every other owner's alone. They follow their text through edits until set again; ids are unique across owners. */
     setInlayHints(hints: readonly EditorInlayHint[], owner?: string): void;
-    /* The pointer moved onto a hint or one of its parts, or null when it left them. Optional so an editor from before it still fits. */
+    /* The pointer moved onto a hint or one of its parts, or null when it left them. */
     onInlayHover?(listener: (target: EditorInlayTarget | null) => void): () => void;
     /* Handlers see a press of the primary button on a hint before the editor does, the first to take it winning. */
     onInlayClick?(handler: EditorInlayClickHandler): () => void;
@@ -862,7 +862,7 @@ export interface Editor {
     /*
      * Lines drawn as rows of the host's own DOM, replacing the ones the same owner set before; other
      * owners keep theirs. Where two owners claim the same first line the owner that sorts first keeps
-     * it, and a line the person folded draws its fold instead. Optional so an editor from before it still fits.
+     * it, and a line the person folded draws its fold instead.
      */
     setReplacements?(replacements: readonly EditorReplacement[], owner?: string): void;
     /* The actions of one owner (`default` without one), replacing the ones it set before and leaving every other owner's alone. A line that a fold hides has none. */
@@ -884,30 +884,30 @@ export interface Editor {
     /*
      * Call right before writing the file: cleans up the whitespace as the options say, as one undo step, and
      * marks the text as saved, so `modified` counts from here next time. Call it on every save, with all off too.
-     * False when the text did not change. Optional so an editor from before it still fits.
+     * False when the text did not change.
      */
     cleanUpWhitespace?(options: EditorWhitespaceCleanup): boolean;
-    /* Marks the text as saved without a cleanup, such as after a reload from disk. Optional so an editor from before it still fits. */
+    /* Marks the text as saved without a cleanup, such as after a reload from disk. */
     markSaved?(): void;
     setTheme(theme: EditorTheme): void;
     /* Reads the code face off the page again, after the page changed its size, family or ligatures. */
     refreshFont(): void;
-    /* Draws the code at a size of its own, kept inside the zoom range in whole pixels; null goes back to the page's size. Optional so an editor from before it still fits. */
+    /* Draws the code at a size of its own, kept inside the zoom range in whole pixels; null goes back to the page's size. */
     setFontSize?(size: number | null): void;
-    /* The size the code is drawn at, in pixels. Optional so an editor from before it still fits. */
+    /* The size the code is drawn at, in pixels. */
     getFontSize?(): number;
-    /* A person zoomed: the new size in pixels, or null when they went back to the page's size. Not told of `setFontSize`. Optional so an editor from before it still fits. */
+    /* A person zoomed: the new size in pixels, or null when they went back to the page's size. Not told of `setFontSize`. */
     onFontSizeChange?(listener: (size: number | null) => void): () => void;
     setReadOnly(readOnly: boolean, reason?: string): void;
-    /* Whether the editor refuses edits. Optional so an editor from before it still fits. */
+    /* Whether the editor refuses edits. */
     isReadOnly?(): boolean;
-    /* What the text at a position is written in and whether it is code, a comment or a string. Optional so an editor from before it still fits. */
+    /* What the text at a position is written in and whether it is code, a comment or a string. */
     placeAt?(position: EditorPosition): EditorTextPlace;
-    /* Every expression that ends right before the `.` at `dot`, innermost first. Optional so an editor from before it still fits. */
+    /* Every expression that ends right before the `.` at `dot`, innermost first. */
     postfixOperands?(dot: EditorPosition): readonly EditorPostfixOperand[];
-    /* What a range can be surrounded with; null for a blank range. Optional so an editor from before it still fits. */
+    /* What a range can be surrounded with; null for a blank range. */
     surroundShape?(range: EditorRange): EditorSurroundShape | null;
-    /* What can be unwrapped or removed around a position, innermost first. Optional so an editor from before it still fits. */
+    /* What can be unwrapped or removed around a position, innermost first. */
     unwrapTargets?(position: EditorPosition): readonly EditorUnwrapTarget[];
     /* Runs an editing command on every caret, as its key would. False when it changed nothing. */
     runCommand(command: EditorRunCommand): boolean;

@@ -55,12 +55,11 @@ function selectorScore(selector: string, stack: readonly string[]): number | nul
  * equal one. Undefined where no rule colors it, which is where the editor keeps what the grammar said.
  */
 export function scopeColorsOf(rules: readonly ThemeRule[]): ScopeColors {
-    const flat = rules.flatMap((rule, order) =>
+    const flat = rules.flatMap((rule) =>
         (typeof rule.scope === 'string' ? rule.scope.split(',') : (rule.scope ?? [])).map((selector) => ({
             selector: selector.trim(),
             color: rule.settings?.foreground,
-            fontStyle: rule.settings?.fontStyle,
-            order
+            fontStyle: rule.settings?.fontStyle
         }))
     );
 
@@ -79,10 +78,11 @@ export function scopeColorsOf(rules: readonly ThemeRule[]): ScopeColors {
 
                 return score === null ? [] : [{ ...entry, score }];
             })
-            .sort((left, right) => right.score - left.score || right.order - left.order);
+            .sort((left, right) => left.score - right.score);
 
-        const color = fitting.find((entry) => entry.color)?.color;
-        const fontStyle = fitting.find((entry) => entry.fontStyle !== undefined)?.fontStyle;
+        // The sort keeps the order of the rules at an equal score, so the last fit is the later rule.
+        const color = fitting.findLast((entry) => entry.color)?.color;
+        const fontStyle = fitting.findLast((entry) => entry.fontStyle !== undefined)?.fontStyle;
         const style = color === undefined ? undefined : { color, fontStyle: fontStyleOf(fontStyle) };
         cache.set(key, style);
 

@@ -195,10 +195,7 @@ describe('embedded grammars added while editing', () => {
 
         try {
             const tokenizer = (await shikiTokenizers(async () => fresh)('typescript', THEME, ''))!;
-            const load = spyOn(fresh, 'loadLanguage');
             expect(tokenizer.prepare).toBeUndefined();
-            expect(load).not.toHaveBeenCalled();
-            load.mockRestore();
         } finally {
             fresh.dispose();
         }

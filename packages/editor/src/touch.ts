@@ -123,7 +123,7 @@ export class TouchSelection {
         const contact = this.contact;
         this.timer = undefined;
 
-        if (contact === undefined || contact.moved) {
+        if (contact === undefined) {
             return;
         }
 
@@ -136,10 +136,7 @@ export class TouchSelection {
     }
 
     private clearTimer(): void {
-        if (this.timer !== undefined) {
-            clearTimeout(this.timer);
-        }
-
+        clearTimeout(this.timer);
         this.timer = undefined;
     }
 

@@ -1,10 +1,5 @@
 import type { DocumentChange } from '@adecore/editor-core';
-import type { LineToken, LineTokenizer } from './types.ts';
-
-interface Entry {
-    tokens: readonly LineToken[];
-    state: unknown;
-}
+import type { LineToken, LineTokenizer, TokenizedLine } from './types.ts';
 
 /* A line this long is left uncolored: a grammar can spend seconds on it, and nobody reads it in colors. */
 const LONGEST_COLORED_LINE = 20000;
@@ -12,6 +7,14 @@ const LONGEST_COLORED_LINE = 20000;
 interface TokenSource {
     getLineCount(): number;
     getLineText(line: number): string;
+}
+
+function tokenizedLine(tokenizer: LineTokenizer, text: string, state: unknown): TokenizedLine {
+    if (text.length > LONGEST_COLORED_LINE) {
+        return { tokens: [{ length: text.length, color: '', fontStyle: 0 }], state };
+    }
+
+    return tokenizer.tokenizeLine(text, state);
 }
 
 /*
@@ -23,12 +26,12 @@ interface TokenSource {
  */
 export class TokenCache {
     private tokenizer: LineTokenizer | null = null;
-    private entries: (Entry | undefined)[] = [];
+    private entries: (TokenizedLine | undefined)[] = [];
     /* Every line above it is colored for the text as it is now. */
     private frontier = 0;
     /* Colors survive a rebuild, but the states below this boundary cannot settle recoloring. */
     private staleFrom = Number.POSITIVE_INFINITY;
-    /* The last line the edit touched; lines below it may be told right by their old state. */
+    /* The first line from which an old state may tell the colors are right: the one below the edit, or the pending line the recoloring went on at. */
     private reusableFrom = Number.POSITIVE_INFINITY;
     /* The state the last line of the edited stretch ended in before the edit; the same state now means the lines below are right. */
     private pivotLine = -1;
@@ -73,11 +76,7 @@ export class TokenCache {
         let state: unknown = null;
 
         return lines.map((text) => {
-            if (text.length > LONGEST_COLORED_LINE) {
-                return [{ length: text.length, color: '', fontStyle: 0 }];
-            }
-
-            const result = tokenizer.tokenizeLine(text, state);
+            const result = tokenizedLine(tokenizer, text, state);
             state = result.state;
 
             return result.tokens;
@@ -178,8 +177,8 @@ export class TokenCache {
 
     /*
      * Colors lines from the frontier until `until` is reached, the colors are right for the rest of
-     * the document, or `budget` milliseconds are spent. Returns the first line that changed, so a
-     * view knows what to draw again, or null when nothing did.
+     * the document, or `budget` milliseconds are spent. Returns the first and last line whose colors
+     * became right, so a view knows what to draw again, or null when none did.
      */
     advance(until: number, budget: number, now: () => number = () => performance.now()): { from: number; to: number } | null {
         const tokenizer = this.tokenizer;
@@ -189,25 +188,16 @@ export class TokenCache {
         }
 
         this.revalidate();
-        const count = this.source.getLineCount();
-        const limit = Math.min(until, count - 1);
+        const limit = Math.min(until, this.source.getLineCount() - 1);
         const deadline = now() + budget;
         const from = this.frontier;
 
-        while (this.frontier <= limit && this.frontier < count) {
+        while (this.frontier <= limit) {
             const line = this.frontier;
             const text = this.source.getLineText(line);
             const state = line === 0 ? null : (this.entries[line - 1]?.state ?? null);
             const previous = this.entries[line];
-            let next: Entry;
-
-            if (text.length > LONGEST_COLORED_LINE) {
-                next = { tokens: [{ length: text.length, color: '', fontStyle: 0 }], state };
-            } else {
-                const result = tokenizer.tokenizeLine(text, state);
-                next = { tokens: result.tokens, state: result.state };
-            }
-
+            const next = tokenizedLine(tokenizer, text, state);
             this.entries[line] = next;
             this.frontier = line + 1;
             const fresh = line < this.staleFrom;
