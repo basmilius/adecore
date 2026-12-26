@@ -6,7 +6,7 @@ import type { AgentKind, ProviderAccount, ProviderAccounts, ProviderInfo } from 
 import type { AgentEvent } from '../../events.ts';
 import { memorySecrets } from '../../testing/accounts.ts';
 import { providerFor } from '../../testing/providers.ts';
-import { ProviderAccountsService } from './service.ts';
+import { ProviderAccountsService, type ProviderAccountsOptions } from './service.ts';
 import type { ShadowHomeReport } from './shadow-home.ts';
 import { applySharedConfig, removeSharedConfig, type SharedConfigReport } from './shared-config.ts';
 import type { AccountReading } from './status.ts';
@@ -33,6 +33,14 @@ const signedInProviders = {
         askAccount: async () => ({ signedIn: true, email: null, plan: null, organization: null })
     })
 };
+
+/* A service whose folders all exist, on a machine without a keychain. */
+async function loadedService(home: string, offered: ProviderAccountsOptions['providers']): Promise<ProviderAccountsService> {
+    const service = new ProviderAccountsService({ home, providers: offered, env, secrets: null, folderExists: () => true });
+    await service.load();
+
+    return service;
+}
 
 interface Asked {
     kind: AgentKind;
@@ -97,8 +105,6 @@ describe('ProviderAccountsService', () => {
             },
             removeShared: async (from, into) => {
                 removals.push(`${into} <- ${from}`);
-
-                return [];
             },
             secrets,
             now: () => clock,
@@ -1034,21 +1040,6 @@ describe('ProviderAccountsService for a CLI that signs in from its chat', () => 
     let dir: string;
     let asked: AgentKind[];
 
-    const make = async (): Promise<ProviderAccountsService> => {
-        const service = new ProviderAccountsService({
-            home: dir,
-            providers: withAcme,
-            env,
-            secrets: null,
-            folderExists: () => true,
-            prepareShadow: async () => ({ linked: [], unshared: [], sharedLogin: false })
-        });
-
-        await service.load();
-
-        return service;
-    };
-
     beforeEach(async () => {
         dir = await mkdtemp(join(tmpdir(), 'ruimte-accounts-'));
         asked = [];
@@ -1059,19 +1050,19 @@ describe('ProviderAccountsService for a CLI that signs in from its chat', () => 
     });
 
     test('names it apart from the CLIs a terminal signs in', async () => {
-        const snapshot = (await make()).snapshot();
+        const snapshot = (await loadedService(dir, withAcme)).snapshot();
         expect(snapshot.loginCommands).toEqual({ claude: 'claude auth login' });
         expect(snapshot.chatLogins).toEqual(['acme']);
     });
 
     test('makes it an account in a folder of its own', async () => {
-        const service = await make();
+        const service = await loadedService(dir, withAcme);
         const created = await service.create({ kind: 'acme', label: 'Work' });
         expect(created.accounts.acme_work).toEqual({ kind: 'acme', label: 'Work', home: join(dir, 'accounts', 'acme_work') });
     });
 
     test('takes its account as ready without asking who is signed in', async () => {
-        const service = await make();
+        const service = await loadedService(dir, withAcme);
         await service.create({ kind: 'acme', label: 'Work' });
         await service.refresh();
         expect(service.snapshot().statuses.find((status) => status.id === 'acme_work')).toMatchObject({ state: 'ready' });
@@ -1117,23 +1108,8 @@ describe('ProviderAccountsService for a CLI with a reader of its own', () => {
         await rm(dir, { recursive: true, force: true });
     });
 
-    const make = async (): Promise<ProviderAccountsService> => {
-        const service = new ProviderAccountsService({
-            home: dir,
-            providers: withReaders,
-            env,
-            secrets: null,
-            folderExists: () => true,
-            prepareShadow: async () => ({ linked: [], unshared: [], sharedLogin: false })
-        });
-
-        await service.load();
-
-        return service;
-    };
-
     test('asks the provider who is signed in', async () => {
-        const service = await make();
+        const service = await loadedService(dir, withReaders);
 
         await service.save({ reader_work: { kind: 'reader', home: '~/.reader_work' } });
         await service.refresh();
@@ -1142,11 +1118,11 @@ describe('ProviderAccountsService for a CLI with a reader of its own', () => {
     });
 
     test('names the CLIs whose login nothing notices', async () => {
-        expect((await make()).snapshot().silentLogins).toEqual(['silent']);
+        expect((await loadedService(dir, withReaders)).snapshot().silentLogins).toEqual(['silent']);
     });
 
     test('says by its kind that a CLI without a reader cannot say who is signed in to an account', async () => {
-        const service = await make();
+        const service = await loadedService(dir, withReaders);
 
         await service.save({ silent_work: { kind: 'silent', home: '~/.silent_work' } });
         await service.refresh();
@@ -1184,8 +1160,7 @@ describe('ProviderAccountsService for a CLI without a config folder', () => {
     };
 
     const stateOf = async (): Promise<string | undefined> => {
-        const service = new ProviderAccountsService({ home: dir, providers: withBare, env, secrets: null, folderExists: () => true });
-        await service.load();
+        const service = await loadedService(dir, withBare);
 
         return (await service.refresh()).statuses.find((status) => status.id === 'bare')?.state;
     };
@@ -1208,8 +1183,7 @@ describe('ProviderAccountsService for a CLI without a config folder', () => {
 
     test('asks it once it named one, and offers that sign-in where it says it is signed out', async () => {
         signIn = '/opt/bare acp --login';
-        const service = new ProviderAccountsService({ home: dir, providers: withBare, env, secrets: null, folderExists: () => true });
-        await service.load();
+        const service = await loadedService(dir, withBare);
         const snapshot = await service.refresh();
 
         expect(snapshot.statuses.find((status) => status.id === 'bare')).toMatchObject({ state: 'signed-out' });

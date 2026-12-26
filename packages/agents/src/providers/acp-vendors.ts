@@ -4,9 +4,10 @@ import { olderThan, type AcpClientInfo } from '../backends/acp-backend.ts';
 import type { AcpModeMap } from '../backends/acp-protocol.ts';
 import { copilotMcpAllowArgs, copilotMcpArgs } from '../backends/cli-mcp.ts';
 import type { SpawnChatProcess } from '../chat-process.ts';
+import { Listeners } from '../listeners.ts';
 import { runProcess } from '../run-process.ts';
 import type { AccountReading } from './accounts/status.ts';
-import { AdoptedSchema, adoptInto, type AcpCatalogStore, type Adopted } from './acp-agent-state.ts';
+import { AdoptedSchema, adoptInto, replaceCapabilities, type AcpCatalogStore, type Adopted } from './acp-agent-state.ts';
 import { createAcpProvider, type AcpProviderSpec } from './acp-provider.ts';
 import antigravityModels from './antigravity-models.json' with { type: 'json' };
 import { ModelCatalog } from './catalog.ts';
@@ -81,7 +82,7 @@ export const GROK_MODES: AcpModeMap = { supervised: ['default'] };
 export const COPILOT_MODES: AcpModeMap = { supervised: ['https://agentclientprotocol.com/protocol/session-modes#agent'] };
 
 /* The login Grok is asked to use: the key in the environment where there is one, else the one `grok login` left. */
-export function grokAuthMethod(env: Record<string, string | undefined>): string {
+function grokAuthMethod(env: Record<string, string | undefined>): string {
     return env.XAI_API_KEY ? 'xai.api_key' : 'cached_token';
 }
 
@@ -261,38 +262,21 @@ export function adoptGrokModels(catalog: ModelCatalog, store: AcpCatalogStore | 
     return changed;
 }
 
-/* Lays the capabilities one provider learned over another's, in place, since a host may hold the object itself. */
-function copyCapabilities(target: ChatProvider, source: ChatProvider): void {
-    const capabilities = target.capabilities as unknown as Record<string, unknown>;
-
-    for (const key of Object.keys(capabilities)) {
-        delete capabilities[key];
-    }
-
-    Object.assign(capabilities, source.capabilities);
-}
-
 /*
  * Grok's login follows the launch's environment, so a chat runs on the provider of its login: the stored one or the key.
  * Both share the catalog and the store, and what either learns is laid over the listed one and told to its listeners.
  */
 export function createGrokProvider(options: AcpVendorOptions = {}): ChatProvider {
     const catalog = shippedAgentCatalog('grok');
-    const listeners = new Set<() => void>();
+    const listeners = new Listeners();
     const byLogin = new Map<string, ChatProvider>();
-
-    const notify = (): void => {
-        for (const listener of [...listeners]) {
-            listener();
-        }
-    };
 
     const learned = (source: ChatProvider): void => {
         if (source !== listed) {
-            copyCapabilities(listed, source);
+            replaceCapabilities(listed.capabilities, source.capabilities);
         }
 
-        notify();
+        listeners.notify();
     };
 
     const forLogin = (authMethod: string): ChatProvider => {
@@ -313,19 +297,13 @@ export function createGrokProvider(options: AcpVendorOptions = {}): ChatProvider
 
     return {
         ...listed,
-        onChange: (listener) => {
-            listeners.add(listener);
-
-            return () => {
-                listeners.delete(listener);
-            };
-        },
+        onChange: (listener) => listeners.add(listener),
         askAccount: async (command, env): Promise<AccountReading> => {
             const listed = await askGrokModels(command, env);
 
             // Signed out, Grok still lists models, which are not the account's.
             if (listed.signedIn && adoptGrokModels(catalog, options.catalogStore, listed)) {
-                notify();
+                listeners.notify();
             }
 
             return { signedIn: listed.signedIn, email: null, plan: null, organization: null };
@@ -460,7 +438,8 @@ const ANTIGRAVITY_SPEC: VendorSpec = {
             'full-access': ['--dangerously-skip-permissions']
         }
     },
-    oneShotArgs: antigravityOneShotArgs,
+    // Headless agy soft-denies every call that would ask (antigravity.google/docs/cli/headless), so it reads and answers.
+    oneShotArgs: (prompt) => ['-p', prompt, '--output-format', 'text'],
     // Every `agy -p` stays in the account's conversation list, so it is the last CLI asked and names no chat.
     oneShotApart: true,
     oneShotEnv: ANTIGRAVITY_ENV,
@@ -488,14 +467,6 @@ const ANTIGRAVITY_SPEC: VendorSpec = {
     // agy reads a prompt only from `-p` (answers and exits), `-i` (runs it and stays) or stdin.
     firstPromptArgs: (prompt) => ['-i', prompt]
 };
-
-/*
- * A single prompt to `agy`. Headless it soft-denies every call that would ask (antigravity.google/docs/cli/headless),
- * so it reads and answers.
- */
-export function antigravityOneShotArgs(prompt: string): string[] {
-    return ['-p', prompt, '--output-format', 'text'];
-}
 
 /*
  * Where every Antigravity turn's usage is logged under a host's data folder. agy keeps its conversations in a format of

@@ -14,6 +14,7 @@ import {
     type ProviderInfo
 } from '@adecore/agent-contracts';
 import { Serializer } from '@adecore/utils/async';
+import { isRecord } from '@adecore/utils/record';
 import { ClientSinks } from '../../client-sinks.ts';
 import { errorText } from '../../error-text.ts';
 import type { AgentEvent, AgentSink } from '../../events.ts';
@@ -26,7 +27,6 @@ import {
     defaultFolder,
     expandHome,
     isDefaultAccount,
-    isOfferedKind,
     transcriptFolder,
     type AccountProviders,
     type Env
@@ -72,7 +72,7 @@ export interface ProviderAccountsOptions {
      */
     ownsSettings?: OwnsSettings;
     applyShared?: typeof applySharedConfig;
-    removeShared?: typeof removeSharedConfig;
+    removeShared?: (...args: Parameters<typeof removeSharedConfig>) => Promise<unknown>;
     linkApart?: typeof linkApartEntries;
     // Where sensitive values are kept; null on a machine without a keychain. Absent is the platform's own.
     secrets?: SecretStore | null;
@@ -115,7 +115,7 @@ function slugOf(label: string): string {
 }
 
 function sensitiveNames(entry: unknown): string[] {
-    const variables = typeof entry === 'object' && entry !== null ? (entry as { env?: unknown }).env : undefined;
+    const variables = isRecord(entry) ? entry.env : undefined;
 
     if (!Array.isArray(variables)) {
         return [];
@@ -297,7 +297,7 @@ export class ProviderAccountsService implements AccountLaunches {
 
         if (account.kind !== kind) {
             throw refuse(
-                `it is an account of ${isOfferedKind(account.kind, this.kinds()) ? this.providers.get(account.kind).name : account.kind}, not of ${provider.name}`
+                `it is an account of ${this.kinds().includes(account.kind) ? this.providers.get(account.kind).name : account.kind}, not of ${provider.name}`
             );
         }
 
@@ -405,7 +405,7 @@ export class ProviderAccountsService implements AccountLaunches {
                 throw new InvalidAccountError(`${id}: no account on this machine has that id`);
             }
 
-            const provider = isOfferedKind(account.kind, this.kinds()) ? this.providers.get(account.kind) : null;
+            const provider = this.kinds().includes(account.kind) ? this.providers.get(account.kind) : null;
             const share = provider?.home?.share;
 
             if (provider === null || share === undefined) {
@@ -605,7 +605,7 @@ export class ProviderAccountsService implements AccountLaunches {
         for (const [id, entry] of Object.entries(stored)) {
             const kind = (entry as { kind: string }).kind;
 
-            if (!isOfferedKind(kind, this.kinds())) {
+            if (!this.kinds().includes(kind)) {
                 for (const name of sensitiveNames(entry)) {
                     kept.add(secretKey(id, name));
                 }
@@ -743,7 +743,7 @@ export class ProviderAccountsService implements AccountLaunches {
         state: ProviderAccountStatus['state'],
         fields: Partial<Omit<ProviderAccountStatus, 'id' | 'kind' | 'state'>> = {}
     ): ProviderAccountStatus {
-        const provider = isOfferedKind(account.kind, this.kinds()) ? this.providers.get(account.kind) : null;
+        const provider = this.kinds().includes(account.kind) ? this.providers.get(account.kind) : null;
         const folder = provider === null ? '' : accountFolder(id, account, provider, this.env);
 
         return {
@@ -827,7 +827,7 @@ export class ProviderAccountsService implements AccountLaunches {
     private async check(id: string, account: ProviderAccount, installed: ProviderInfo[]): Promise<ProviderAccountStatus> {
         const kind = account.kind;
 
-        if (!isOfferedKind(kind, this.kinds())) {
+        if (!this.kinds().includes(kind)) {
             return this.status(id, account, 'unavailable', { message: `This version of ${this.host.name} does not know this CLI` });
         }
 

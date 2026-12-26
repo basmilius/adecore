@@ -1,6 +1,8 @@
 import { ModelOptionDescriptorSchema, type ModelOptionDescriptor, type ProviderCapabilities } from '@adecore/agent-contracts';
+import { isRecord } from '@adecore/utils/record';
 import { z } from 'zod';
 import type { AcpAuthMethod, AcpSessionInfo, AcpThoughtLevel } from '../backends/acp-protocol.ts';
+import { Listeners } from '../listeners.ts';
 import type { ModelCatalog } from './catalog.ts';
 
 /* Where a provider keeps what its agent reported, so a host that starts again offers it before the agent runs. The value is the provider's own. */
@@ -102,6 +104,15 @@ export function adoptInto(catalog: ModelCatalog, adopted: Adopted): boolean {
     );
 }
 
+/* Makes `target` say what `next` says, in place, since a host may hold the object itself. */
+export function replaceCapabilities(target: Partial<ProviderCapabilities>, next: ProviderCapabilities): void {
+    for (const key of Object.keys(target) as Array<keyof ProviderCapabilities>) {
+        delete target[key];
+    }
+
+    Object.assign(target, next);
+}
+
 /* Parses one stored part on its own, so a part a later version wrote differently costs only that part. */
 function storedPart<T>(schema: z.ZodType<T>, value: unknown): T | null {
     const parsed = schema.safeParse(value);
@@ -131,7 +142,7 @@ export class AcpAgentState {
     // Changed in place, so a host that spread the provider into a value of its own reads the same object.
     readonly capabilities: ProviderCapabilities;
     private readonly options: AcpAgentStateOptions;
-    private readonly listeners = new Set<() => void>();
+    private readonly listeners = new Listeners();
     private adopted: Adopted | null = null;
     // Whether the agent reported its context window in a `usage_update`, once in any session.
     private reportsContext = false;
@@ -149,11 +160,7 @@ export class AcpAgentState {
     }
 
     onChange(listener: () => void): () => void {
-        this.listeners.add(listener);
-
-        return () => {
-            this.listeners.delete(listener);
-        };
+        return this.listeners.add(listener);
     }
 
     session(info: AcpSessionInfo): void {
@@ -171,7 +178,7 @@ export class AcpAgentState {
         this.save();
 
         if (changed) {
-            this.notify();
+            this.listeners.notify();
         }
     }
 
@@ -212,7 +219,7 @@ export class AcpAgentState {
         this.save();
 
         if (changed) {
-            this.notify();
+            this.listeners.notify();
         }
     }
 
@@ -250,21 +257,20 @@ export class AcpAgentState {
             return;
         }
 
-        if (typeof stored !== 'object' || stored === null) {
+        if (!isRecord(stored)) {
             return;
         }
 
-        const record = stored as Record<string, unknown>;
-        const adopted = storedPart(AdoptedSchema, record.models);
+        const adopted = storedPart(AdoptedSchema, stored.models);
 
         if (adopted !== null && this.options.adoptModels) {
             this.adopt(adopted);
         }
 
-        this.reportsContext = record.reportsContext === true;
-        this.commands = storedPart(z.array(z.string()), record.commands);
-        this.checkedAt = storedPart(z.number().nonnegative(), record.checkedAt);
-        this.signInLine = storedPart(z.string().min(1), record.signIn);
+        this.reportsContext = stored.reportsContext === true;
+        this.commands = storedPart(z.array(z.string()), stored.commands);
+        this.checkedAt = storedPart(z.number().nonnegative(), stored.checkedAt);
+        this.signInLine = storedPart(z.string().min(1), stored.signIn);
         this.refresh();
     }
 
@@ -287,13 +293,7 @@ export class AcpAgentState {
             return false;
         }
 
-        const capabilities = this.capabilities as Partial<ProviderCapabilities>;
-
-        for (const key of Object.keys(capabilities) as Array<keyof ProviderCapabilities>) {
-            delete capabilities[key];
-        }
-
-        Object.assign(capabilities, next);
+        replaceCapabilities(this.capabilities, next);
 
         return true;
     }
@@ -312,7 +312,7 @@ export class AcpAgentState {
     private settle(changed: boolean): void {
         if (changed) {
             this.save();
-            this.notify();
+            this.listeners.notify();
         }
     }
 
@@ -321,12 +321,6 @@ export class AcpAgentState {
             this.options.store?.save(this.stored());
         } catch {
             // A store that cannot write costs the next start what it would have kept, never this session.
-        }
-    }
-
-    private notify(): void {
-        for (const listener of [...this.listeners]) {
-            listener();
         }
     }
 

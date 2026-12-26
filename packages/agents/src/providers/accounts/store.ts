@@ -10,6 +10,7 @@ import {
 } from '@adecore/agent-contracts';
 import { isNotFound } from '@adecore/utils/errors';
 import { writeAtomic } from '@adecore/utils/fs';
+import { isRecord } from '@adecore/utils/record';
 import { CodedError } from '../../coded-error.ts';
 import { errorText } from '../../error-text.ts';
 import type { ChatProvider } from '../provider.ts';
@@ -20,7 +21,6 @@ import {
     expandHome,
     folderVariablesOf,
     isDefaultAccount,
-    isOfferedKind,
     readAccount,
     withDefaults,
     type AccountProviders,
@@ -75,9 +75,9 @@ export async function readAccounts(path: string, providers: AccountProviders, en
         throw e;
     }
 
-    const entries = typeof parsed === 'object' && parsed !== null ? (parsed as { accounts?: unknown }).accounts : null;
+    const entries = isRecord(parsed) ? parsed.accounts : null;
 
-    if (typeof entries !== 'object' || entries === null || Array.isArray(entries)) {
+    if (!isRecord(entries)) {
         await keepUnread(path, 'the accounts');
 
         return {};
@@ -189,13 +189,13 @@ export function acceptAccounts(
     const reserved = { host, folderVariables: folderVariablesOf(providers) };
 
     for (const [id, account] of Object.entries(withDefaults(saved, providers.kinds))) {
-        if (!isOfferedKind(account.kind, providers.kinds)) {
-            if (isOfferedKind(id, providers.kinds)) {
+        if (!providers.kinds.includes(account.kind)) {
+            if (providers.kinds.includes(id)) {
                 throw new InvalidAccountError(`"${id}" is the id of the default ${id} account`);
             }
 
             const kept = before[id];
-            const keptKind = typeof kept === 'object' && kept !== null ? (kept as { kind?: unknown }).kind : undefined;
+            const keptKind = isRecord(kept) ? kept.kind : undefined;
             stored[id] = keptKind === account.kind ? kept : account;
 
             continue;
@@ -225,7 +225,7 @@ type KeptField = 'order' | 'shareConfig';
  */
 function withKeptFields(account: ProviderAccount, before: unknown, take: KeptField | undefined): ProviderAccount {
     const { order: sentOrder, shareConfig: sentShare, ...rest } = account;
-    const kept = typeof before === 'object' && before !== null ? (before as { order?: unknown; shareConfig?: unknown }) : {};
+    const kept: Record<string, unknown> = isRecord(before) ? before : {};
     const order = take === 'order' ? sentOrder : kept.order;
     const shareConfig = take === 'shareConfig' ? sentShare : kept.shareConfig;
 
