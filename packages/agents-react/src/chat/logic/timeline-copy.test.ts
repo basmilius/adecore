@@ -35,6 +35,12 @@ describe('stripMarkdown', () => {
         expect(stripMarkdown('the field is `file_path` and the_other_one')).toBe('the field is file_path and the_other_one');
     });
 
+    test('takes out double underscores around words, and keeps the ones inside a name', () => {
+        expect(stripMarkdown('This is __bold__, **so is __this__** and (__that__).')).toBe('This is bold, so is this and (that).');
+        expect(stripMarkdown('I call mcp__docs__search now.')).toBe('I call mcp__docs__search now.');
+        expect(stripMarkdown('foo__bar in one\n\nand baz__qux')).toBe('foo__bar in one\n\nand baz__qux');
+    });
+
     test('keeps code as it was written', () => {
         expect(stripMarkdown('Run `rm -rf dist/*.js build/*.js` in `__init__.py`.')).toBe('Run rm -rf dist/*.js build/*.js in __init__.py.');
         expect(stripMarkdown('```bash\n# clean\nrm -rf dist/*.js build/*.js\n```')).toBe('# clean\nrm -rf dist/*.js build/*.js');

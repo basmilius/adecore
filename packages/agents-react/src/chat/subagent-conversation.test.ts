@@ -186,6 +186,18 @@ describe('SubagentConversation', () => {
         expect(machine.asked.at(-1)).toMatchObject({ watch: false });
     });
 
+    test('only the last view of a conversation over a link lets the machine go', async () => {
+        const machine = new FakeMachine();
+        const { conversation: first } = await open(machine);
+        const { conversation: second } = await open(machine);
+        const { conversation: elsewhere } = await open(new FakeMachine());
+        first.dispose();
+        expect(machine.asked.filter((asked) => asked.watch === false)).toEqual([]);
+        second.dispose();
+        expect(machine.asked.filter((asked) => asked.watch === false)).toHaveLength(1);
+        elsewhere.dispose();
+    });
+
     test('a machine from before the panel says so, and a history that expired starts over from the newest end', async () => {
         const old = new FakeMachine();
         old.fail = new ChatTransportError('unknown-request', 'Unknown request type: chat.subagent');

@@ -107,8 +107,22 @@ const INTERPRETERS: Record<string, Interpreter> = {
     sqlite3: { language: 'sql', client: true, script: () => false, takesValue: new Set(['-cmd', '-separator', '-newline', '-nullvalue']), positional: 1 }
 };
 
-// Programs that run the next word as the command; their own options are skipped along with them.
-const WRAPPERS = new Set(['sudo', 'env', 'exec', 'nohup', 'time', 'command', 'nice']);
+// Programs that run the next word as the command, each with its options that take the word after them as a value.
+const WRAPPERS = new Map<string, ReadonlySet<string>>([
+    [
+        'sudo',
+        new Set([
+            ...['-u', '-g', '-h', '-p', '-C', '-D', '-R', '-T', '-U', '-r', '-t'],
+            ...['--user', '--group', '--host', '--prompt', '--close-from', '--chdir', '--chroot', '--command-timeout', '--other-user', '--role', '--type']
+        ])
+    ],
+    ['env', new Set(['-u', '-C', '-P', '--unset', '--chdir'])],
+    ['exec', new Set(['-a'])],
+    ['nohup', new Set()],
+    ['time', new Set(['-f', '-o', '--format', '--output'])],
+    ['command', new Set()],
+    ['nice', new Set(['-n', '--adjustment'])]
+]);
 // Tools that run a program of a project's environment as `<tool> run <program>`.
 const RUNNERS = new Set(['uv', 'poetry', 'pipenv']);
 
@@ -358,14 +372,15 @@ function programIndex(words: readonly Word[]): number {
 
     while (index < words.length) {
         const text = words[index]!.text;
+        const takesValue = WRAPPERS.get(programOf(text));
 
         if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(text)) {
             index++;
-        } else if (WRAPPERS.has(programOf(text))) {
+        } else if (takesValue !== undefined) {
             index++;
 
             while (index < words.length && words[index]!.text.startsWith('-')) {
-                index++;
+                index += takesValue.has(words[index]!.text) ? 2 : 1;
             }
         } else if (RUNNERS.has(programOf(text)) && words[index + 1]?.text === 'run') {
             index += 2;
@@ -382,7 +397,7 @@ function codeOf(command: SimpleCommand): EmbeddedCode[] {
     const found: EmbeddedCode[] = [];
     const at = programIndex(command.words);
     const program = at === -1 ? '' : programOf(command.words[at]!.text);
-    const interpreter = INTERPRETERS[program];
+    const interpreter = Object.hasOwn(INTERPRETERS, program) ? INTERPRETERS[program] : undefined;
     let readsFile = false;
 
     if (interpreter !== undefined) {
@@ -453,10 +468,10 @@ function writtenLanguage(command: SimpleCommand, program: string): string | null
 
     for (const target of targets) {
         const dot = target.lastIndexOf('.');
-        const language = dot === -1 ? undefined : EXTENSIONS[target.slice(dot + 1).toLowerCase()];
+        const extension = target.slice(dot + 1).toLowerCase();
 
-        if (language !== undefined) {
-            return language;
+        if (dot !== -1 && Object.hasOwn(EXTENSIONS, extension)) {
+            return EXTENSIONS[extension]!;
         }
     }
 

@@ -46,7 +46,12 @@ const WIDTH_WAKE_PX = 5;
 /* Below every row, so a tick before the rows this client holds sorts first and its stretch reaches the first row of the thread. */
 export const EARLIER_ROW = -1;
 
-/* A message before the rows this client holds, as the outline (`outlineItems`) has it; its row id is the one the thread will draw it with. */
+const TURN_START = 'start-';
+
+/*
+ * A message before the rows this client holds, as the outline (`outlineItems`) has it; its id is the one of the row
+ * the thread will draw, except for a turn that opened under its message (`rowOfTick`).
+ */
 function earlierTick(item: ChatThreadItem, bookmarks: ReadonlyMap<string, ChatBookmark>): ScrubberTick | null {
     const bookmark = bookmarks.get(item.id) ?? null;
     const rowIndex = EARLIER_ROW;
@@ -58,7 +63,15 @@ function earlierTick(item: ChatThreadItem, bookmarks: ReadonlyMap<string, ChatBo
     }
 
     if (item.kind === 'turn' && ((item.taskIds?.length ?? 0) > 0 || (item.messageFrom?.length ?? 0) > 0)) {
-        return { id: `start-${item.id}`, rowIndex, kind: 'wake', text: agentTurnLabel(item), createdAt: item.createdAt, turnId: item.id, bookmark: null };
+        return {
+            id: `${TURN_START}${item.id}`,
+            rowIndex,
+            kind: 'wake',
+            text: agentTurnLabel(item),
+            createdAt: item.createdAt,
+            turnId: item.id,
+            bookmark: null
+        };
     }
 
     if (item.kind === 'assistant' && bookmark !== null) {
@@ -116,6 +129,39 @@ export function ticksOf(
     });
 
     return before.length === 0 ? held : [...before, ...held];
+}
+
+/*
+ * The row a jump to the tick `id` lands on, or -1 while the thread holds none. A turn that opened under the
+ * messages that woke it has no line of its own, so its tick lands on the first of those messages.
+ */
+export function rowOfTick(
+    rows: readonly TimelineRow[],
+    id: string,
+    items: Readonly<Record<string, ChatThreadItem>> = {},
+    order: readonly string[] = []
+): number {
+    const own = rows.findIndex((row) => row.id === id);
+
+    if (own !== -1 || !id.startsWith(TURN_START)) {
+        return own;
+    }
+
+    const opened = order.indexOf(id.slice(TURN_START.length));
+
+    const message = order.slice(0, Math.max(0, opened)).findLast((itemId) => {
+        const item = items[itemId];
+
+        return item?.kind === 'note' && item.message !== undefined;
+    });
+
+    let index = rows.findIndex((row) => row.id === message);
+
+    while (rows[index - 1]?.kind === 'message') {
+        index--;
+    }
+
+    return index;
 }
 
 /* One drawn tick: a message, or a run of messages merged once the height has fewer pixels than they need. */

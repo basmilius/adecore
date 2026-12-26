@@ -102,7 +102,8 @@ export function useUploadThumbnail(upload: ChatAttachmentUpload): string | null 
     const cached = made.get(upload);
 
     useEffect(() => {
-        if (made.has(upload)) {
+        // What the draw read, not what `made` holds by now: one finished in between would never be drawn.
+        if (cached !== undefined) {
             return;
         }
 
@@ -117,7 +118,7 @@ export function useUploadThumbnail(upload: ChatAttachmentUpload): string | null 
         return () => {
             canceled = true;
         };
-    }, [upload]);
+    }, [upload, cached]);
 
     return cached ?? (ready?.upload === upload ? ready.url : null);
 }

@@ -22,10 +22,10 @@ const COLOR_LEVELS = [0, 95, 135, 175, 215, 255];
 // Consume non-color controls too, so cursor commands and OSC links never become visible text or HTML.
 /* oxlint-disable no-control-regex */
 const ESCAPES =
-    /(?:\x1b\[|\x9b)([0-?]*[ -/]*)([@-~]|$)|(?:\x1b\]|\x9d)[^\x07\x1b\x9c]*(?:\x07|\x1b\\|\x9c|$)|\x1b[PX^_][^\x1b\x9c]*(?:\x1b\\|\x9c|$)|\x1b[ -/]*[@-~]|\x1b$|[\x00-\x08\x0b\x0c\x0e-\x1a\x1c-\x1f\x7f-\x9f]/g;
+    /(?:\x1b\[|\x9b)([0-?]*[ -/]*)([@-~]|$)|(?:\x1b\]|\x9d)[^\x07\x1b\x9c]*(?:\x07|\x1b\\|\x9c|$)|\x1b[PX^_][^\x1b\x9c]*(?:\x1b\\|\x9c|$)|\x1b[ -/]*[@-~]|\x1b$|\r(?!\n)|[\x00-\x08\x0b\x0c\x0e-\x1a\x1c-\x1f\x7f-\x9f]/g;
 /* oxlint-enable no-control-regex */
 
-// Copied output must read as the output does, so it settles backspaces and line erases the same way.
+// Copied output must read as the output does, so it settles redrawn lines, backspaces and line erases the same way.
 export function stripAnsi(text: string): string {
     return styledTokens(text)
         .map((token) => token.content)
@@ -33,8 +33,8 @@ export function stripAnsi(text: string): string {
 }
 
 /*
- * What a backspace or an erase-in-line leaves of the text so far. The cursor is always at the end of the
- * line here, so a backspace takes the last character and never crosses a line break.
+ * What a backspace or an erase-in-line leaves of the text so far. The cursor is at the end of the line
+ * here, so a backspace takes the last character and never crosses a line break.
  */
 function eraseBack(tokens: AnsiToken[], wholeLine: boolean): void {
     while (tokens.length > 0) {
@@ -252,31 +252,47 @@ function styledTokens(text: string, from = 0): AnsiToken[] {
     const tokens: AnsiToken[] = [];
     let state: AnsiState = {};
     let position = 0;
+    // After a carriage return the cursor stands at the start of the line, whose text stays until something is drawn over it.
+    let returned = false;
 
-    for (const match of scanned.matchAll(ESCAPES)) {
+    const show = (end: number): void => {
         const start = Math.max(position, shownFrom);
 
-        if (match.index > start) {
-            tokens.push({ content: scanned.slice(start, match.index), style: styleOf(state) });
+        if (end <= start) {
+            return;
         }
+
+        const content = scanned.slice(start, end);
+
+        // The rest of a longer line goes too, so a progress bar that redraws itself reads as its last frame.
+        if (returned && !/^\r?\n/.test(content)) {
+            eraseBack(tokens, true);
+        }
+
+        returned = false;
+        tokens.push({ content, style: styleOf(state) });
+    };
+
+    for (const match of scanned.matchAll(ESCAPES)) {
+        show(match.index);
 
         if (match[2] === 'm') {
             state = applyRendition(state, match[1]!);
+        } else if (match[0] === '\r') {
+            returned = true;
         } else if (match[0] === '\x08') {
-            eraseBack(tokens, false);
-        } else if (match[2] === 'K' && (match[1] === '1' || match[1] === '2')) {
-            // `K` and `0K` change nothing with the cursor at the end of the line; `1K` and `2K` clear what came before it.
+            if (!returned) {
+                eraseBack(tokens, false);
+            }
+        } else if (match[2] === 'K' && (match[1] === '2' || (match[1] === '1') !== returned)) {
+            // `2K` clears the line, `1K` what stands before the cursor, and `K` and `0K` what stands after it.
             eraseBack(tokens, true);
         }
 
         position = match.index + match[0].length;
     }
 
-    const start = Math.max(position, shownFrom);
-
-    if (start < scanned.length) {
-        tokens.push({ content: scanned.slice(start), style: styleOf(state) });
-    }
+    show(scanned.length);
 
     return tokens;
 }

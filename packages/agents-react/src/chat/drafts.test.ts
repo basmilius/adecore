@@ -36,6 +36,17 @@ describe('text offered to a chat prompt', () => {
     });
 });
 
+test('a composer takes what is offered again once the second one of its chat goes', () => {
+    const taken: string[] = [];
+    const first = takeDraftOffers('chat-a', (text) => taken.push(`first ${text}`));
+    const second = takeDraftOffers('chat-a', (text) => taken.push(`second ${text}`));
+    offerDraft('chat-a', 'one');
+    second();
+    offerDraft('chat-a', 'two');
+    first();
+    expect(taken).toEqual(['second one', 'first two']);
+});
+
 describe('a queued message taken back to edit', () => {
     const upload = (name: string) => ({ name, mime: 'text/plain', data: 'aGVsbG8=' });
 

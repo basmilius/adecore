@@ -328,6 +328,7 @@ export default {
         },
         loading: 'Gesprek laden',
         loadingEarlier: 'Eerdere berichten laden',
+        earlierFailed: 'Kon eerdere berichten niet laden',
         stripFailed: 'Kon de berichten niet tonen',
         cardFailed: 'Kon deze kaart niet tonen',
         actions: {
@@ -439,6 +440,7 @@ export default {
             queuedDoesNotFit: '{{name}} past niet naast dit concept ({{reason}}). Het bericht blijft in de wachtrij.',
             thatFile: 'Dat bestand',
             unreadable: 'Kon dat bestand niet lezen',
+            draftUnstored: 'Er is geen ruimte om dit concept te bewaren. Het is weg zodra je dit venster herlaadt of sluit.',
             filesUnstored_one: 'Er is geen ruimte om dit bestand bij je concept te bewaren. Het is weg zodra je dit venster herlaadt of sluit.',
             filesUnstored_other: 'Er is geen ruimte om deze bestanden bij je concept te bewaren. Ze zijn weg zodra je dit venster herlaadt of sluit.',
             notSent: 'Niet verstuurd. Je bericht staat weer in het invoerveld.',
@@ -498,6 +500,8 @@ export default {
             attachments_other: '{{count}} bijlagen',
             alreadySent: 'Al verstuurd',
             editFailed: 'Kon het bericht niet bewerken',
+            removeFailed: 'Kon het bericht niet verwijderen',
+            sendNowFailed: 'Kon het bericht niet versturen',
             editing: 'Je bewerkt een bericht in de wachtrij. Escape annuleert.',
             sendNow: 'Nu versturen',
             paused: 'Wachtrij gepauzeerd. Verstuur een bericht of kies Nu versturen.',
@@ -930,6 +934,7 @@ export default {
         unknownComponent: 'Deze versie kan {{component}} niet tonen',
         renderFailed: 'Kon dit deel niet tonen',
         unreadable: 'Kon het blok niet lezen',
+        openFailed: 'Kon deze link niet openen',
         live: {
             label: 'Live',
             read: 'gelezen {{time}}',

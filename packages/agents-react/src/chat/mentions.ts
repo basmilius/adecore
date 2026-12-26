@@ -161,6 +161,9 @@ function isTokenEnd(char: string | undefined): boolean {
     return isBoundary(char) || TOKEN_END.test(char!);
 }
 
+// More path behind a dot names another file than the one picked, so "@a.ts.bak" is no mention of a.ts.
+const LONGER_PATH = /^\.[\p{L}\p{N}_-]/u;
+
 // A path goes on after a dot or a colon (`a.ts`, `C:`), so only the rest ends a file query.
 const PATH_GOES_ON = /[.:]$/;
 
@@ -171,7 +174,12 @@ const PATH_GOES_ON = /[.:]$/;
  */
 function findQuery(text: string, caret: number, sigil: string): MentionQuery | null {
     const before = text.slice(0, caret);
-    const at = before.lastIndexOf(sigil);
+    let at = before.lastIndexOf(sigil);
+
+    // A folder of a path may start with the sigil itself (`@app/@modal`).
+    while (sigil === '@' && at > 0 && before[at - 1] === '/') {
+        at = before.lastIndexOf(sigil, at - 1);
+    }
 
     if (at < 0 || !opensToken(before[at - 1], sigil)) {
         return null;
@@ -295,9 +303,11 @@ function findToken(text: string, sigil: string, value: string, from: number): nu
     let index = text.indexOf(token, from);
 
     while (index >= 0) {
-        const end = text[index + token.length];
+        const after = index + token.length;
+        const end = text[after];
+        const ends = sigil === '@' ? isTokenEnd(end) && !LONGER_PATH.test(text.slice(after, after + 3)) : isTokenEnd(end) || (sigil === '$' && end === '*');
 
-        if (opensToken(text[index - 1], sigil) && (isTokenEnd(end) || (sigil === '$' && end === '*'))) {
+        if (opensToken(text[index - 1], sigil) && ends) {
             return index;
         }
 
@@ -367,12 +377,13 @@ export function chipText(segment: ChipSegment): string {
 
 /*
  * The paths in a pasted text that is nothing but `@path` tokens, which is what copying mentions from
- * a list of files puts on the clipboard. Any other text, an email address included, is text.
+ * a list of files puts on the clipboard. Any other text, an email address included, is text; an `@`
+ * inside a path only starts a folder or a file.
  */
 export function pastedMentions(text: string): string[] {
     const tokens = text.trim().split(/\s+/);
 
-    if (tokens.some((token) => !/^@[^\s@]+$/.test(token))) {
+    if (tokens.some((token) => !/^@(?:\/@|[^\s@])+$/.test(token))) {
         return [];
     }
 

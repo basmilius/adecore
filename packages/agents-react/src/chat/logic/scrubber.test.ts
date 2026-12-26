@@ -6,6 +6,7 @@ import {
     layoutTicks,
     messageAt,
     messagesInView,
+    rowOfTick,
     slotInView,
     slotOf,
     stepMessage,
@@ -74,6 +75,41 @@ describe('ticksOf', () => {
 
         const ticks = ticksOf(deriveTimelineRows(woken, options));
         expect(ticks.map((tick) => [tick.id, tick.kind, tick.text])).toEqual([['start-t5', 'wake', 'Woken by a message: Message from Lexer']]);
+    });
+
+    test('a wake whose turn stands under its messages lands on the first of them, and any other on its own line', () => {
+        const message = (id: string, from: string) => ({
+            id,
+            kind: 'note' as const,
+            createdAt: 8500,
+            turnId: null,
+            level: 'info' as const,
+            text: id,
+            message: { from, name: from, text: id }
+        });
+
+        const woken = {
+            id: 't5',
+            kind: 'turn' as const,
+            createdAt: 9000,
+            turnId: 't5',
+            state: 'done' as const,
+            endedAt: 10000,
+            costUsd: 0,
+            origin: 'agent' as const,
+            messageFrom: ['chat-2', 'chat-3']
+        };
+
+        const held = [...thread, message('n1', 'chat-2'), message('n2', 'chat-3'), woken] as ChatThreadItem[];
+        const rows = deriveTimelineRows(held, options);
+        const items = Object.fromEntries(held.map((item) => [item.id, item]));
+        const order = held.map((item) => item.id);
+        const [tick] = ticksOf([], new Map(), [woken]);
+
+        expect(rows[rowOfTick(rows, tick!.id, items, order)]?.id).toBe('n1');
+        expect(rows[rowOfTick(rows, 'start-t2', items, order)]?.id).toBe('start-t2');
+        expect(rowOfTick(rows, 'start-t9', items, order)).toBe(-1);
+        expect(rowOfTick([], 'u1')).toBe(-1);
     });
 
     test('a bookmark marks the tick of its message, and a marked reply gets a tick of its own, or its fold does', () => {

@@ -12,7 +12,7 @@ import { useHostComposerStatus, useHostExtraPrompts, useHostSendDelivery } from 
 import { useChatScope } from '../../scope';
 import { useProviders } from '../../state/providers';
 import { failedSendOutcome, sendOutcome, type ChatSendAnswer } from '../composer-send';
-import { isEmptyDraft, outgoingText, useFilesUnstored } from '../drafts';
+import { isEmptyDraft, outgoingText, useUnstoredPart } from '../drafts';
 import { PROMPT_MAX_CHARS, promptGuard } from '../guards';
 import { draftFiles, type DraftImages, type ImageRef } from '../image-refs';
 import { canSteer } from '../logic/steer';
@@ -250,7 +250,9 @@ function ChatComposer({
     const heldLine = waitingBeside === undefined ? null : heldMessageNotice(waitingBeside, editingId !== null, t);
 
     // A queued message open in the box is no draft: its files are kept by the machine.
-    const filesUnstored = useFilesUnstored(chatId) && box.editing === null && draft.attachments.length > 0;
+    const unstoredPart = useUnstoredPart(chatId);
+    const draftUnstored = unstoredPart === 'draft' && box.editing === null && !isEmptyDraft(draft);
+    const filesUnstored = unstoredPart === 'files' && box.editing === null && draft.attachments.length > 0;
 
     const pending = usePendingRequests(chatId);
     const compactionOffer = useCompactionOffer(chatId, info, capabilities?.compaction);
@@ -468,9 +470,13 @@ function ChatComposer({
                                 )}
                             </div>
                         )}
-                        {filesUnstored && (
+                        {(draftUnstored || filesUnstored) && (
                             <div className="px-5 pb-1 text-xs text-text-muted @max-md/composer:px-3.5" role="status">
-                                <span>{t('composer.notice.filesUnstored', { count: draft.attachments.length })}</span>
+                                <span>
+                                    {draftUnstored
+                                        ? t('composer.notice.draftUnstored')
+                                        : t('composer.notice.filesUnstored', { count: draft.attachments.length })}
+                                </span>
                             </div>
                         )}
                         {notice.notice && (

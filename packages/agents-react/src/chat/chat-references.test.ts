@@ -101,6 +101,10 @@ describe('referenceSuggestions over a design', () => {
         ]);
     });
 
+    test('a machine that takes only chats gets no canvas or design above them', () => {
+        expect(referenceSuggestions({ items, chatsOnly: true }, 'header', [], 8).map((item) => item.id)).toEqual(['header']);
+    });
+
     test('the limit cuts from the end, so no chat stays without its design', () => {
         expect(rows('', [], 5).map(([id]) => id)).toEqual(['board', 'site', 'header', 'planner', 'shop']);
     });

@@ -328,6 +328,7 @@ export default {
         },
         loading: 'Loading conversation',
         loadingEarlier: 'Loading earlier messages',
+        earlierFailed: 'Could not load earlier messages',
         stripFailed: 'Could not show the messages',
         cardFailed: 'Could not show this card',
         actions: {
@@ -439,6 +440,7 @@ export default {
             queuedDoesNotFit: '{{name}} does not fit beside this draft ({{reason}}). The message stays queued.',
             thatFile: 'That file',
             unreadable: 'Could not read that file',
+            draftUnstored: 'There is no room to keep this draft. It is gone once you reload or close this window.',
             filesUnstored_one: 'There is no room to keep this file with your draft. It is gone once you reload or close this window.',
             filesUnstored_other: 'There is no room to keep these files with your draft. They are gone once you reload or close this window.',
             notSent: 'Not sent. Your message is back in the box.',
@@ -498,6 +500,8 @@ export default {
             attachments_other: '{{count}} attachments',
             alreadySent: 'Already sent',
             editFailed: 'Could not edit message',
+            removeFailed: 'Could not remove message',
+            sendNowFailed: 'Could not send message',
             editing: 'Editing a queued message. Escape cancels.',
             sendNow: 'Send now',
             paused: 'Queue paused. Send a message or choose Send now.',
@@ -930,6 +934,7 @@ export default {
         unknownComponent: 'This version cannot show {{component}}',
         renderFailed: 'Could not show this part',
         unreadable: 'Could not read block',
+        openFailed: 'Could not open this link',
         live: {
             label: 'Live',
             read: 'read {{time}}',

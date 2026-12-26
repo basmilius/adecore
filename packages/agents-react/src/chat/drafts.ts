@@ -3,6 +3,7 @@ import { create } from 'zustand';
 import { persistedJson } from '../persisted-json';
 import { chatStorageAdapter, chatStorageKey, chatStorageLegacyKeys, createChatStore } from '../storage';
 import { checkAttachmentLimits, uploadBytes } from './attachments';
+import { createComposerRegistry } from './composer-registry';
 import { restoredImageRefs, shiftImageRefs, storedImageRefs, toWire, validImageRefs, withLineFeeds, type ImageRef, type StoredImageRef } from './image-refs';
 import { withQuote } from './quote';
 
@@ -97,15 +98,47 @@ function trackDraft(chatId: string, held: boolean): void {
     useDrafts.setState({ ids: held ? [...ids, chatId] : ids.filter((id) => id !== chatId) });
 }
 
-/*
- * The drafts whose files storage did not take, whole, by chat, each with the record it got instead. The
- * next composer of the chat finds the files here for as long as the page lives.
- */
-const useUnstoredDrafts = create<{ byChat: Record<string, { draft: ChatDraft; record: string }> }>(() => ({ byChat: {} }));
+interface UnstoredDrafts {
+    /*
+     * The drafts whose files storage did not take, whole, by chat, each with the record it got instead. The
+     * next composer of the chat finds the files here for as long as the page lives.
+     */
+    byChat: Record<string, { draft: ChatDraft; record: string }>;
 
-/* Whether the files of a chat's draft end with the page; never where the app keeps nothing past it anyway. */
-export function useFilesUnstored(chatId: string): boolean {
-    return useUnstoredDrafts((state) => state.byChat[chatId] !== undefined && Boolean(chatStorageAdapter()));
+    /* The chats whose draft storage did not take at all, not even without its files. */
+    refused: readonly string[];
+}
+
+const useUnstoredDrafts = create<UnstoredDrafts>(() => ({ byChat: {}, refused: [] }));
+
+/* What of a chat's draft ends with the page, the whole of it or its files; null where the app keeps nothing past it anyway. */
+export function useUnstoredPart(chatId: string): 'draft' | 'files' | null {
+    return useUnstoredDrafts((state) => {
+        if (!chatStorageAdapter()) {
+            return null;
+        }
+
+        return state.refused.includes(chatId) ? 'draft' : state.byChat[chatId] === undefined ? null : 'files';
+    });
+}
+
+/* Every draft goes to storage in one record, so a write it takes keeps what it refused before as well. */
+function writeDrafts(drafts: Record<string, DraftRecord>): boolean {
+    const stored = storage.write(drafts);
+
+    if (stored && useUnstoredDrafts.getState().refused.length > 0) {
+        useUnstoredDrafts.setState({ refused: [] });
+    }
+
+    return stored;
+}
+
+function trackRefused(chatId: string): void {
+    const { refused } = useUnstoredDrafts.getState();
+
+    if (!refused.includes(chatId)) {
+        useUnstoredDrafts.setState({ refused: [...refused, chatId] });
+    }
 }
 
 function trackUnstored(chatId: string, unstored: { draft: ChatDraft; record: string } | null): void {
@@ -197,14 +230,14 @@ export function writeDraft(chatId: string, draft: ChatDraft): void {
     if (isEmptyDraft(draft)) {
         trackUnstored(chatId, null);
         delete drafts[chatId];
-        storage.write(drafts);
+        writeDrafts(drafts);
 
         return;
     }
 
     drafts[chatId] = recordOf(draft, true);
 
-    if (storage.write(drafts)) {
+    if (writeDrafts(drafts)) {
         trackUnstored(chatId, null);
 
         return;
@@ -213,7 +246,11 @@ export function writeDraft(chatId: string, draft: ChatDraft): void {
     // A file can outgrow the storage quota; the text is the part worth keeping then.
     const record = recordOf(draft, false);
     drafts[chatId] = record;
-    storage.write(drafts);
+
+    if (!writeDrafts(drafts)) {
+        trackRefused(chatId);
+    }
+
     trackUnstored(chatId, draft.attachments.length === 0 ? null : { draft, record: JSON.stringify(record) });
 }
 
@@ -399,17 +436,11 @@ export function giveBackUnsent(
 
 type DraftTaker = (text: string) => void;
 
-/* The composers on screen, by chat. One that is not mounted reads what was offered from storage when it is. */
-const takers = new Map<string, DraftTaker>();
+/* A composer that is not mounted reads what was offered from storage when it is. */
+const takers = createComposerRegistry<DraftTaker>();
 
 export function takeDraftOffers(chatId: string, take: DraftTaker): () => void {
-    takers.set(chatId, take);
-
-    return () => {
-        if (takers.get(chatId) === take) {
-            takers.delete(chatId);
-        }
-    };
+    return takers.register(chatId, take);
 }
 
 /*
@@ -417,7 +448,7 @@ export function takeDraftOffers(chatId: string, take: DraftTaker): () => void {
  * composer owns its draft and writes it back to storage itself, so it has to be the one to take it.
  */
 export function offerDraft(chatId: string, text: string): void {
-    const take = takers.get(chatId);
+    const take = takers.latest(chatId);
 
     if (take) {
         take(text);

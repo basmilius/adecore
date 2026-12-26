@@ -660,6 +660,18 @@ describe('labels', () => {
         expect(summarizeGroup([tool('1', 'Write', { file_path: 'a' }), tool('2', 'Write', { file_path: 'b' })])).toBe('Wrote 2 files');
     });
 
+    test('a patch counts the files in its changes, each once', () => {
+        const patch = (id: string, paths: string[]): ChatToolItem => ({
+            ...tool(id, 'ApplyPatch', { summary: paths.join(', ') }),
+            changes: paths.map((path) => ({ path, kind: 'update', diff: '' }))
+        });
+
+        expect(summarizeGroup([patch('1', ['a.ts', 'b.ts', 'c.ts'])])).toBe('Edited 3 files');
+        expect(summarizeGroup([patch('1', ['a.ts']), patch('2', ['a.ts'])])).toBe('Edited 1 file');
+        expect(summarizeTurn([patch('1', ['a.ts', 'b.ts']), patch('2', ['b.ts'])])).toEqual(['Edited 2 files']);
+        expect(summarizeGroup([patch('1', [])])).toBe('Edited 1 file');
+    });
+
     test('an edit that failed or was refused counts as a call, never as a file edited', () => {
         expect(summarizeTurn([tool('1', 'Write', { file_path: 'a' }, 'error')])).toEqual(['1 tool call']);
 

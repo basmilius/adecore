@@ -78,6 +78,12 @@ function messageOf(error: unknown): string {
 }
 
 /*
+ * The conversations that are open, by the link they are read over. A host counts a client that holds a
+ * conversation once, however many views of it the client draws, so only the last one may let go.
+ */
+const holding = new WeakMap<ChatTransport, Set<SubagentConversation>>();
+
+/*
  * One subagent's conversation as a panel follows it. Opening asks for the newest page and holds the
  * conversation on the machine, which then says whenever it grew; each time, the newest page is asked
  * again and laid over what is there. A socket that comes back holds it again, and letting go is the
@@ -108,7 +114,11 @@ export class SubagentConversation {
     }
 
     start(): Promise<void> {
+        const open = holding.get(this.transport) ?? new Set();
+        holding.set(this.transport, open.add(this));
+
         this.unsubscribe.push(
+            () => open.delete(this),
             this.transport.on('chat.subagentChanged', (event) => {
                 if (event.chatId === this.chatId && event.toolUseId === this.toolUseId) {
                     void this.refresh();
@@ -183,7 +193,9 @@ export class SubagentConversation {
             off();
         }
 
-        if (this.transport.status === 'open') {
+        const heldElsewhere = [...(holding.get(this.transport) ?? [])].some((other) => other.chatId === this.chatId && other.toolUseId === this.toolUseId);
+
+        if (this.transport.status === 'open' && !heldElsewhere) {
             void this.transport.request('chat.subagent', { chatId: this.chatId, toolUseId: this.toolUseId, limit: 1, watch: false }).catch(() => undefined);
         }
     }

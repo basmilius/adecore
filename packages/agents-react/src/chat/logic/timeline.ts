@@ -120,7 +120,7 @@ export function summarizeGroup(tools: ChatToolItem[], looks?: readonly CommandLo
 
     // Counts the files rather than the calls: three edits to one file are one file edited.
     if (tools.every((tool) => isFileChange(tool.name)) && failed.length < tools.length) {
-        const paths = new Set(tools.filter((tool) => !failedFileChange(tool)).map(editedPath));
+        const paths = new Set(tools.filter((tool) => !failedFileChange(tool)).flatMap(editedPaths));
 
         return i18next.t('agent-chat:group.edited', { count: paths.size });
     }
@@ -137,8 +137,15 @@ function failedFileChange(tool: ChatToolItem): boolean {
     return isFileChange(tool.name) && tool.state === 'error';
 }
 
-function editedPath(tool: ChatToolItem): string {
-    return (tool.input as { file_path?: string })?.file_path ?? tool.id;
+/* The files a call changed; a patch names them in its changes alone, and a call that names none counts as one file. */
+function editedPaths(tool: ChatToolItem): string[] {
+    const path = (tool.input as { file_path?: string })?.file_path;
+
+    if (path !== undefined) {
+        return [path];
+    }
+
+    return tool.changes === undefined || tool.changes.length === 0 ? [tool.id] : tool.changes.map((change) => change.path);
 }
 
 /*
@@ -178,7 +185,7 @@ export function summarizeTurn(tools: readonly ChatToolItem[], looks?: readonly C
         } else if (failedFileChange(tool)) {
             other += 1;
         } else if (isFileChange(tool.name)) {
-            edited.add(editedPath(tool));
+            editedPaths(tool).forEach((path) => edited.add(path));
             add('agent-chat:group.edited', (count) => i18next.t('agent-chat:group.edited', { count }), edited.size);
         } else if (toolEntry(tool.name)?.grouped === true) {
             const key = toolSentenceKey(tool.name);
@@ -458,7 +465,7 @@ function rowsForItems(items: ChatThreadItem[], options: TimelineOptions, childre
                         level: item.level,
                         text: item.text,
                         ...(item.from === undefined ? {} : { from: item.from }),
-                        ...(item.said === undefined ? {} : { said: item.said }),
+                        ...(item.said === undefined ? {} : { said: item.said, createdAt: item.createdAt }),
                         ...(item.stops === undefined ? {} : { stops: item.stops }),
                         ...(item.signIn === undefined ? {} : { signIn: item.signIn }),
                         ...((item.mcpServers ?? []).length === 0 ? {} : { stays: true })

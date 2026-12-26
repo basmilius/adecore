@@ -41,10 +41,18 @@ async function add(scope: ChatScope, host: Notifier, chatId: string, itemId: str
 
 /* Marks a message and opens the field for its name at once, before the host answered. */
 export async function placeBookmark(scope: ChatScope, host: Notifier, chatId: string, itemId: string): Promise<void> {
-    useBookmarkNaming.getState().open(scope.keyOf(chatId), itemId);
+    const chatKey = scope.keyOf(chatId);
+    useBookmarkNaming.getState().open(chatKey, itemId);
 
-    if (!(await add(scope, host, chatId, itemId))) {
-        useBookmarkNaming.getState().close();
+    if (await add(scope, host, chatId, itemId)) {
+        return;
+    }
+
+    const naming = useBookmarkNaming.getState();
+
+    // The person may have opened the field of another message while the request was on its way.
+    if (naming.chatKey === chatKey && naming.itemId === itemId) {
+        naming.close();
     }
 }
 

@@ -70,5 +70,5 @@ export function toolSentenceKey(name: string): string {
 }
 
 export function toolEntry(name: string): ToolEntry | undefined {
-    return TOOL_CATALOG[name];
+    return Object.hasOwn(TOOL_CATALOG, name) ? TOOL_CATALOG[name] : undefined;
 }

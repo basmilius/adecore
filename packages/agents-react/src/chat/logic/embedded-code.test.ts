@@ -41,6 +41,21 @@ describe('embeddedCode', () => {
         expect(found(`env node -e 'x'`)).toEqual([['javascript', 'x']]);
     });
 
+    test('an option of a wrapper that takes a value does not make that value the program', () => {
+        const programs = (line: string) => shellCommands(line).map(({ program }) => program?.name);
+        expect(programs('sudo -u root rm -rf x')).toEqual(['rm']);
+        expect(programs('sudo -E --user=root rm x')).toEqual(['rm']);
+        expect(programs('nice -n 10 make')).toEqual(['make']);
+        expect(programs('nice -10 make')).toEqual(['make']);
+        expect(programs('env -u NAME LEVEL=2 make')).toEqual(['make']);
+        expect(embeddedCode("sudo -u postgres psql -c 'select 1'")).toEqual([{ start: 26, end: 34, language: 'sql' }]);
+    });
+
+    test('a program or a file named like a member of every object is no known one', () => {
+        expect(embeddedCode('constructor --foo')).toEqual([]);
+        expect(embeddedCode("cat > a.constructor <<'EOF'\nhi\nEOF")).toEqual([]);
+    });
+
     test('every command of a pipeline or a list is looked at', () => {
         expect(found(`echo start && node -e 'a()' | python3 -c 'b()'; ls`)).toEqual([
             ['javascript', 'a()'],

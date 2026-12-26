@@ -131,6 +131,28 @@ describe('ANSI tool output', () => {
         expect(plain('\x1b[31mred\x1b[2Kgone')).toBe('gone');
     });
 
+    test('a line redrawn after a carriage return keeps only what was drawn last', () => {
+        expect(stripAnsi('start\n10%\r50%\r100%\ndone')).toBe('start\n100%\ndone');
+        expect(stripAnsi('10%\r\x1b[K50%\r\x1b[K100%')).toBe('100%');
+        expect(plain('a\n10%\r20%\nb', { tailLines: 2 })).toBe('20%\nb');
+        expect(plain('abc\r\bd')).toBe('d');
+    });
+
+    test('a carriage return erases nothing by itself, and one before a line break is part of the break', () => {
+        expect(stripAnsi('Bar 100%\r\x1b[?25h\n')).toBe('Bar 100%\n');
+        expect(stripAnsi('Bar 100%\r')).toBe('Bar 100%');
+        expect(stripAnsi('one\r\ntwo\r\n')).toBe('one\r\ntwo\r\n');
+        expect(stripAnsi('gone\r\x1b[K\r\nnext')).toBe('\r\nnext');
+        expect(stripAnsi('kept\r\x1b[1K')).toBe('kept');
+    });
+
+    test('a style set in a line that was redrawn still holds after it', () => {
+        expect(parseAnsi('\x1b[31merr\nx\x1b[0m\rdone').tokens).toEqual([
+            { content: 'err\n', style: { color: 'var(--term-ansi-red)' } },
+            { content: 'done', style: {} }
+        ]);
+    });
+
     test('settles a backspace in the tail of a long output the same way', () => {
         expect(plain('a\nb\nxy\bz', { tailLines: 2 })).toBe('b\nxz');
     });

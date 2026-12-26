@@ -39,6 +39,14 @@ describe('findMentionQuery', () => {
         expect(findMentionQuery('@done and more', 14)).toBeNull();
         expect(findMentionQuery('@src/chat', 4)).toBeNull();
     });
+
+    test('goes on into a folder that starts with an @, and into no other word that holds one', () => {
+        expect(findMentionQuery('see @app/@mo', 12)).toEqual({ start: 4, query: 'app/@mo' });
+        expect(findMentionQuery('@app/@modal/@s', 14)).toEqual({ start: 0, query: 'app/@modal/@s' });
+        expect(findMentionQuery('@bas@host', 9)).toBeNull();
+        expect(findMentionQuery('see app/@mo', 11)).toBeNull();
+        expect(findMentionQuery('/@mo', 4)).toBeNull();
+    });
 });
 
 describe('mentionPick', () => {
@@ -197,6 +205,14 @@ describe('presentMentions', () => {
         expect(presentMentions('fix @b.ts then @a.ts', ['a.ts', 'b.ts', 'gone.ts'])).toEqual(['b.ts', 'a.ts']);
         expect(presentMentions('@a.tsx', ['a.ts'])).toEqual([]);
     });
+
+    test('a path that goes on behind a dot is another file, and a dot that ends a sentence is not', () => {
+        expect(presentMentions('open @a.ts.bak please', ['a.ts'])).toEqual([]);
+        expect(presentMentions('open @a.ts.', ['a.ts'])).toEqual(['a.ts']);
+        expect(presentMentions('open @a.ts... and @a.ts:12', ['a.ts'])).toEqual(['a.ts']);
+        expect(presentMentions('@a.ts:12', ['a.ts'])).toEqual(['a.ts']);
+        expect(presentMentions('@a.ts.bak and @a.ts', ['a.ts'])).toEqual(['a.ts']);
+    });
 });
 
 describe('tokenizeChips', () => {
@@ -327,6 +343,8 @@ describe('pastedMentions', () => {
     test('reads the paths of a text that is only @paths, one per line or space apart', () => {
         expect(pastedMentions('@README.md\n@src/sample.txt\n')).toEqual(['README.md', 'src/sample.txt']);
         expect(pastedMentions('@a.ts @a.ts @b.ts')).toEqual(['a.ts', 'b.ts']);
+        expect(pastedMentions('@app/@modal/page.tsx')).toEqual(['app/@modal/page.tsx']);
+        expect(pastedMentions('@bas@host')).toEqual([]);
     });
 
     test('leaves any other text alone', () => {

@@ -1,4 +1,4 @@
-import type { ChatToolItem } from '@adecore/agent-contracts';
+import { clipText, type ChatToolItem } from '@adecore/agent-contracts';
 import { isRecord } from '@adecore/utils/record';
 import type { ToolLook, ToolLookMatch } from '../../host/host';
 import type { CommandLookWord, LookRun } from './command-looks';
@@ -110,7 +110,7 @@ export function mcpCallOf(item: Pick<ChatToolItem, 'name' | 'input' | 'output'>,
 function folded(text: string): string {
     const line = text.replace(/\s+/g, ' ');
 
-    return line.length > FOLD_LENGTH ? `${line.slice(0, FOLD_LENGTH)}…` : line;
+    return line.length > FOLD_LENGTH ? `${clipText(line, FOLD_LENGTH)}…` : line;
 }
 
 function scalarText(value: unknown): string | null {

@@ -1,4 +1,4 @@
-import type { AgentKind, ChatForkPayload, ModelSelection, ProviderInfo } from '@adecore/agent-contracts';
+import { clipText, type AgentKind, type ChatForkPayload, type ModelSelection, type ProviderInfo } from '@adecore/agent-contracts';
 import i18next from 'i18next';
 import type { ChatThreadInfo, ChatThreadItem, ChatThreadTurn } from '../../chat-sink';
 import type { TimelineRow } from '../../host/timeline-row';
@@ -138,7 +138,7 @@ export function forkPointLabel(point: ForkPoint, maxPrompt = 60): string {
         return where;
     }
 
-    const prompt = point.prompt.length > maxPrompt ? `${point.prompt.slice(0, maxPrompt - 1)}…` : point.prompt;
+    const prompt = point.prompt.length > maxPrompt ? `${clipText(point.prompt, maxPrompt - 1)}…` : point.prompt;
 
     return i18next.t('agent-chat:fork.point.about', { where, prompt });
 }
@@ -196,6 +196,12 @@ export interface ForkCliChoice {
     account?: string;
 }
 
+function sameSelection(left: ModelSelection, right: ModelSelection): boolean {
+    const ids = new Set([...Object.keys(left.options), ...Object.keys(right.options)]);
+
+    return left.model === right.model && [...ids].every((id) => left.options[id] === right.options[id]);
+}
+
 export function forkPayload(input: {
     chatId: string;
     turnId: string;
@@ -206,7 +212,7 @@ export function forkPayload(input: {
 }): ChatForkPayload {
     const { cli, worktree } = input;
     const provider = cli !== undefined && cli.chosen.provider !== cli.original.provider ? cli.chosen.provider : null;
-    const selection = cli !== undefined && (provider !== null || cli.chosen.selection.model !== cli.original.selection.model) ? cli.chosen.selection : null;
+    const selection = cli !== undefined && (provider !== null || !sameSelection(cli.chosen.selection, cli.original.selection)) ? cli.chosen.selection : null;
     const account = cli?.chosen.account !== undefined && (provider !== null || cli.chosen.account !== cli.original.account) ? cli.chosen.account : null;
 
     return {

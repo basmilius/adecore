@@ -25,6 +25,7 @@ import { type TimelineRow } from '../../host/timeline-row';
 import { useChatScope } from '../../scope';
 import { useChatRow, useChats } from '../../state/chats';
 import { providersOf } from '../../state/providers';
+import { errorMessage } from '../../transport';
 import { useForkedTurns } from '../forks';
 import { bookmarkRows } from '../logic/bookmarks';
 import { forkRefusal } from '../logic/fork';
@@ -33,6 +34,7 @@ import {
     STRIP_INSET_PX,
     STRIP_WIDTH_PX,
     messagesInView,
+    rowOfTick,
     stepMessage,
     threadPaddingLeft,
     STRIP_CLEARANCE_PX,
@@ -203,7 +205,7 @@ interface ThreadRowProps extends Omit<RowProps, 'openConversation'> {
 
 /* Memoized with stable props, so a streamed word or a scroll draws only the rows it changed. */
 const ThreadRow = memo(function ThreadRow({ row, previous, index, top, measure, chatId, flashNonce, bookmark, ...actions }: ThreadRowProps) {
-    const header = replyHeader(row, previous);
+    const header = replyHeader(row, previous, useChatHost().saidBy !== undefined);
 
     return (
         <RowContainer row={row} previous={previous} index={index} top={top} ref={measure}>
@@ -313,6 +315,7 @@ export function Timeline({
     const [loadingEarlier, setLoadingEarlier] = useState(false);
     const loadingEarlierRef = useRef(false);
     const askedCursorRef = useRef<string | null>(null);
+    const pageFailedRef = useRef<(failedChat: string, error: unknown) => void>(() => undefined);
     const anchorRef = useRef<ReadingAnchor | null>(null);
     const headRef = useRef<string | undefined>(undefined);
 
@@ -328,7 +331,7 @@ export function Timeline({
         // A page that failed is asked for again on the next scroll; the thread keeps what it has.
         void scope.chats
             .loadEarlier(chatId, cursor)
-            .catch(() => undefined)
+            .catch((error: unknown) => pageFailedRef.current(chatId, error))
             .finally(() => {
                 loadingEarlierRef.current = false;
                 setLoadingEarlier(false);
@@ -729,8 +732,12 @@ export function Timeline({
     const chatFind = useHostTimelineFind(findOptions);
     const searching = chatFind.open;
 
+    const findWaitsRef = useRef(false);
+
     // A find covers the whole thread, so every page before this one comes in while it is open.
     useEffect(() => {
+        findWaitsRef.current = searching;
+
         if (searching) {
             loadEarlier();
         }
@@ -793,7 +800,7 @@ export function Timeline({
             return;
         }
 
-        const index = rows.findIndex((row) => row.id === seeking.itemId);
+        const index = rowOfTick(rows, seeking.itemId, items, order);
 
         if (index !== -1) {
             setSeeking(null);
@@ -829,7 +836,28 @@ export function Timeline({
 
         setSeeking(null);
         seeking.options?.onMissing?.();
-    }, [seeking, rows, items, turns, virtualizer, cursor, loadEarlier, keyOf, chatId, loadingHistory]);
+    }, [seeking, rows, items, order, turns, virtualizer, cursor, loadEarlier, keyOf, chatId, loadingHistory]);
+
+    /*
+     * A jump ends with the page it waited for, or the next change of the thread would run it long after
+     * the person went on. `onMissing` stays out of it, since the message may well be on that page.
+     */
+    useLayoutEffect(() => {
+        pageFailedRef.current = (failedChat, error) => {
+            if (failedChat !== chatId || (seeking === null && revealing === null && !findWaitsRef.current)) {
+                return;
+            }
+
+            findWaitsRef.current = false;
+            setSeeking(null);
+            setRevealing(null);
+            host.notify({ kind: 'error', title: t('timeline.earlierFailed'), description: errorMessage(error) });
+        };
+
+        return () => {
+            pageFailedRef.current = () => undefined;
+        };
+    }, [chatId, seeking, revealing, host, t]);
 
     const waitingForThread = seeking !== null && (items === undefined || loadingHistory);
 
