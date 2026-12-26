@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { createPageKeys, PAGE_KEY_MS } from './page-keys.ts';
+import { createPageKeys } from './page-keys.ts';
 
 const COMMAND_T = { type: 'keyDown', meta: true, control: false };
 
@@ -26,7 +26,7 @@ describe('whether the page had the key that fired a menu item', () => {
         const clock = at(0);
         const keys = createPageKeys(clock.now);
         keys.saw(COMMAND_T);
-        clock.pass(PAGE_KEY_MS + 1);
+        clock.pass(1001);
         expect(keys.take()).toBe(false);
     });
 

@@ -43,16 +43,6 @@ export function createTheme(options: ThemeOptions) {
     const controlsOf = (window: ControlsWindow): WindowControlsState =>
         windowControlsOf(platform, { fullscreen: window.isFullScreen(), trafficLights: lights, offset: offsets.get(window) ?? initialOffset });
 
-    const notify = (window: ControlsWindow) => {
-        if (window.isDestroyed()) {
-            return;
-        }
-
-        const state = controlsOf(window);
-
-        followers.get(window)?.forEach((send) => send(state));
-    };
-
     // The colors a page reports win over the ones per theme. Only the two colors are taken from what crossed IPC.
     const overlayOf = (theme: Pick<ThemeState, 'resolved' | 'overlay'>) => {
         if (!options.overlay) {
@@ -138,7 +128,8 @@ export function createTheme(options: ThemeOptions) {
 
             offsets.set(window, offset);
             window.setWindowButtonPosition(trafficLightsAt(offset, lights));
-            notify(window);
+            const state = controlsOf(window);
+            followers.get(window)?.forEach((send) => send(state));
         }
     };
 }

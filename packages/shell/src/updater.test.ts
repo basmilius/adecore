@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { AppUpdater } from 'electron-updater';
 import type { UpdateState } from './bridge/update.ts';
-import { createUpdater, describeUpdateError, UPDATE_INTERVAL_MS } from './updater.ts';
+import { createUpdater, describeUpdateError } from './updater.ts';
 
 function fakeUpdater() {
     const listeners = new Map<string, (...args: never[]) => void>();
@@ -132,7 +132,7 @@ describe('createUpdater', () => {
         updater.configure(false);
         expect(fake.autoDownload).toBe(false);
         expect(intervals).toHaveLength(1);
-        expect(intervals[0]!.ms).toBe(UPDATE_INTERVAL_MS);
+        expect(intervals[0]!.ms).toBe(3_600_000);
         intervals[0]!.run();
         await Promise.resolve();
         expect(calls).toEqual(['check']);

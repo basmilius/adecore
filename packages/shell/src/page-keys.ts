@@ -6,7 +6,7 @@ export interface PageKey {
 }
 
 /* How long after the page had a key the menu may still be answering it: the page's round trip, with room for a busy one. */
-export const PAGE_KEY_MS = 1000;
+const PAGE_KEY_MS = 1000;
 
 /*
  * Whether a menu item that Electron says its accelerator fired answers a key the page already had.

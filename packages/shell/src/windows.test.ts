@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { BrowserWindow, Rectangle, WebContents } from 'electron';
-import { createWindowState, type WindowStateStorage } from './window-state.ts';
-import { CASCADE, createWindows, type QuitRequest, type WindowOrigin } from './windows.ts';
+import { createWindowState, type WindowStateOptions, type WindowStateStorage } from './window-state.ts';
+import { createWindows, type QuitRequest, type WindowOrigin } from './windows.ts';
 
 const DISPLAY = { workArea: { x: 0, y: 25, width: 2560, height: 1415 } };
 
@@ -16,6 +16,10 @@ function memory(text: string | null = null) {
     };
 
     return { storage, keys: () => (JSON.parse(current!) as { windows: (string | null)[] }).windows };
+}
+
+function stateOf(storage = memory().storage, displays: WindowStateOptions['displays'] = () => [DISPLAY]) {
+    return createWindowState({ storage, displays, defaults: { width: 1440, height: 900 }, setTimeout: () => null });
 }
 
 type Listener = (...args: unknown[]) => void;
@@ -125,14 +129,7 @@ type Fake = ReturnType<typeof fakeWindow>;
 
 function setup(sessionText: string | null = null, stateText: string | null = null, platform: NodeJS.Platform = 'darwin', formerKey?: string) {
     const session = memory(sessionText);
-
-    const state = createWindowState({
-        storage: memory(stateText).storage,
-        displays: () => [DISPLAY],
-        defaults: { width: 1440, height: 900 },
-        setTimeout: () => null
-    });
-
+    const state = stateOf(memory(stateText).storage);
     const created: { key: string | null; bounds: Partial<Rectangle>; origin: WindowOrigin; state: string | null; fake: Fake }[] = [];
     const fronts: BrowserWindow[] = [];
 
@@ -190,14 +187,7 @@ function manualTimer() {
 function setupAttached(platform: NodeJS.Platform = 'darwin') {
     const timer = manualTimer();
     const session = memory();
-
-    const state = createWindowState({
-        storage: memory().storage,
-        displays: () => [DISPLAY],
-        defaults: { width: 1440, height: 900 },
-        setTimeout: () => null
-    });
-
+    const state = stateOf();
     const created: { key: string | null; fake: Fake }[] = [];
 
     const windows = createWindows({
@@ -365,20 +355,12 @@ describe('createWindows', () => {
         windows.open('a');
         windows.open('b');
         const front = created[0]!.bounds;
-        expect(created[1]!.bounds).toEqual({ x: (front.x ?? 100) + CASCADE, y: (front.y ?? 100) + CASCADE, width: 1440, height: 900 });
+        expect(created[1]!.bounds).toEqual({ x: (front.x ?? 100) + 24, y: (front.y ?? 100) + 24, width: 1440, height: 900 });
     });
 
     test('a first window without bounds of its own opens where the one window of before stood', () => {
         const saved = JSON.stringify({ version: 1, windows: { main: { x: 300, y: 200, width: 1000, height: 700, maximized: false, fullScreen: false } } });
-        const stateStorage = memory(saved);
-
-        const state = createWindowState({
-            storage: stateStorage.storage,
-            displays: () => [DISPLAY],
-            defaults: { width: 1440, height: 900 },
-            setTimeout: () => null
-        });
-
+        const state = stateOf(memory(saved).storage);
         const bounds: Partial<Rectangle>[] = [];
 
         const windows = createWindows({
@@ -395,7 +377,7 @@ describe('createWindows', () => {
         windows.restore();
         windows.open('b');
         expect(bounds[0]).toEqual({ x: 300, y: 200, width: 1000, height: 700 });
-        expect(bounds[1]).toEqual({ x: 300 + CASCADE, y: 200 + CASCADE, width: 1000, height: 700 });
+        expect(bounds[1]).toEqual({ x: 324, y: 224, width: 1000, height: 700 });
     });
 
     test.each([
@@ -518,14 +500,7 @@ describe('createWindows', () => {
 
     test('a window that shows another key keeps its bounds under the new one', () => {
         const stateStorage = memory();
-
-        const state = createWindowState({
-            storage: stateStorage.storage,
-            displays: () => [DISPLAY],
-            defaults: { width: 1440, height: 900 },
-            setTimeout: () => null
-        });
-
+        const state = stateOf(stateStorage.storage);
         let fake: Fake | null = null;
 
         const windows = createWindows({
@@ -545,54 +520,25 @@ describe('createWindows', () => {
     });
 
     test('attach answers a second instance, the dock icon, the quit and the last window', () => {
-        const listeners = new Map<string, () => void>();
-        let quits = 0;
-
-        const app = {
-            on: (event: string, listener: () => void) => void listeners.set(event, listener),
-            quit: () => void quits++
-        } as unknown as Parameters<ReturnType<typeof createWindows>['attach']>[0];
-
-        const session = memory();
-
-        const state = createWindowState({
-            storage: memory().storage,
-            displays: () => [DISPLAY],
-            defaults: { width: 1440, height: 900 },
-            setTimeout: () => null
-        });
-
-        const fakes: Fake[] = [];
-
-        const windows = createWindows({
-            state,
-            session: session.storage,
-            platform: 'linux',
-            create: (_key, bounds) => {
-                const fake = fakeWindow({ x: 10, y: 40, width: bounds.width, height: bounds.height });
-                fakes.push(fake);
-
-                return fake.window;
-            }
-        });
-
+        const { windows, created, session, app, events, quits } = setupAttached('linux');
         windows.attach(app);
-        listeners.get('activate')!();
-        listeners.get('second-instance')!();
-        expect(fakes).toHaveLength(0);
+        events.emit('activate');
+        events.emit('second-instance');
+        expect(created).toHaveLength(0);
         windows.restore();
         windows.open('a');
-        fakes[1]!.state.minimized = true;
-        listeners.get('second-instance')!();
-        expect(fakes[1]!.calls).toEqual(['restore', 'show', 'focus']);
-        fakes[0]!.close();
+        const [first, last] = created.map(({ fake }) => fake);
+        last!.state.minimized = true;
+        events.emit('second-instance');
+        expect(last!.calls).toEqual(['restore', 'show', 'focus']);
+        first!.close();
         expect(session.keys()).toEqual(['a']);
-        fakes[1]!.close();
+        last!.close();
         expect(session.keys()).toEqual(['a']);
-        listeners.get('window-all-closed')!();
-        expect(quits).toBe(1);
-        listeners.get('activate')!();
-        expect(fakes).toHaveLength(3);
+        events.emit('window-all-closed');
+        expect(quits()).toBe(1);
+        events.emit('activate');
+        expect(created).toHaveLength(3);
     });
 
     test('a dock click while no window shows brings back one off every display and leaves a minimized one in the dock', () => {
@@ -627,14 +573,7 @@ describe('createWindows', () => {
         const builtIn = { workArea: { x: 0, y: 25, width: 1512, height: 957 }, bounds: { x: 0, y: 0, width: 1512, height: 982 } };
         const external = { workArea: { x: 1512, y: 25, width: 2560, height: 1415 }, bounds: { x: 1512, y: 0, width: 2560, height: 1440 } };
         let displays = [builtIn, external];
-
-        const state = createWindowState({
-            storage: memory().storage,
-            displays: () => displays,
-            defaults: { width: 1440, height: 900 },
-            setTimeout: () => null
-        });
-
+        const state = stateOf(memory().storage, () => displays);
         const fakes: Fake[] = [];
 
         const windows = createWindows({
@@ -667,14 +606,7 @@ describe('createWindows', () => {
 
     test('a window in full screen below the camera notch stays in full screen', () => {
         const builtIn = { workArea: { x: 0, y: 38, width: 1728, height: 1079 }, bounds: { x: 0, y: 0, width: 1728, height: 1117 } };
-
-        const state = createWindowState({
-            storage: memory().storage,
-            displays: () => [builtIn],
-            defaults: { width: 1440, height: 900 },
-            setTimeout: () => null
-        });
-
+        const state = stateOf(memory().storage, () => [builtIn]);
         const fakes: Fake[] = [];
 
         const windows = createWindows({
@@ -981,19 +913,12 @@ describe('createWindows', () => {
     });
 
     test('on macOS the app stays when its last window closes, and that window leaves the session', () => {
-        const listeners = new Map<string, () => void>();
-        let quits = 0;
-
-        const app = { on: (event: string, listener: () => void) => void listeners.set(event, listener), quit: () => void quits++ } as unknown as Parameters<
-            ReturnType<typeof createWindows>['attach']
-        >[0];
-
-        const { windows, created, session } = setup();
+        const { windows, created, session, app, events, quits } = setupAttached();
         windows.attach(app);
         windows.open('a');
         created[0]!.fake.close();
-        listeners.get('window-all-closed')!();
-        expect(quits).toBe(0);
+        events.emit('window-all-closed');
+        expect(quits()).toBe(0);
         expect(session.keys()).toEqual([]);
     });
 });

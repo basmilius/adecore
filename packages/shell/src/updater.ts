@@ -2,7 +2,7 @@ import type { AppUpdater, UpdateCheckResult } from 'electron-updater';
 import type { UpdateErrorCode, UpdateState } from './bridge/update.ts';
 
 /* Often enough that a release lands the same day, rarely enough to be invisible. */
-export const UPDATE_INTERVAL_MS = 60 * 60 * 1000;
+const UPDATE_INTERVAL_MS = 60 * 60 * 1000;
 
 /*
  * electron-updater puts the whole HTTP exchange in the message of a failed check: every response

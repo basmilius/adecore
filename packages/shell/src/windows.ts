@@ -5,7 +5,7 @@ import { reachableOn, saveWindowFile, type WindowSize, type WindowState, type Wi
 const UNKEYED_STATE = 'start';
 
 /* How far a new window sits from the one in front, when its key has no bounds of its own. */
-export const CASCADE = 24;
+const CASCADE = 24;
 
 /* Why a window opens: it was open at the last quit, it is the one window of a start without a session, or something asked for it. */
 export type WindowOrigin = 'session' | 'first' | 'opened';
