@@ -122,10 +122,15 @@ export interface ColumnClauses {
     readonly carried: CarriedClauses;
 }
 
+// A name in an outline: quoted, or bare, where SQLite takes every character beyond ASCII.
+const NAME = '(?:"+|[\\w$\\u0080-\\uffff]+)';
+const CONSTRAINT = `CONSTRAINT\\s+${NAME}\\s+`;
+
 const GENERATED = /\b(?:GENERATED\s+ALWAYS\s+)?AS\s*\("*\)(?:\s*(?:VIRTUAL|STORED|PERSISTENT)\b)?/gi;
-const COLLATION = /\b(?:CHARACTER\s+SET\s+\w+(?:\s+COLLATE\s+\w+)?|COLLATE\s+(?:\w+|"+))/gi;
+const COLLATION = new RegExp(`\\b(?:CHARACTER\\s+SET\\s+\\w+(?:\\s+COLLATE\\s+\\w+)?|COLLATE\\s+${NAME})`, 'gi');
 const ATTRIBUTE = /\b(?:INVISIBLE|SRID\s+\d+)\b/gi;
-const CHECK = /(?:\bCONSTRAINT\s+(?:\w+|"+)\s+)?\bCHECK\s*\("*\)/gi;
+const CHECK = new RegExp(`(?:\\b${CONSTRAINT})?\\bCHECK\\s*\\("*\\)`, 'gi');
+const TABLE_CHECK = new RegExp(`^(?:${CONSTRAINT})?CHECK\\s*\\(`, 'i');
 
 function columnClausesIn(item: string, engine: Engine): ColumnClauses {
     const outline = outlineOf(item, engine);
@@ -161,7 +166,7 @@ export function columnClausesOf(ddl: string | null, engine: Engine): ReadonlyMap
 export function tableChecksOf(ddl: string | null, engine: Engine): string[] {
     const items = definitionOf(ddl, engine)?.items ?? [];
 
-    return items.filter((item) => /^(?:CONSTRAINT\s+(?:\w+|"+)\s+)?CHECK\s*\(/i.test(outlineOf(item, engine)));
+    return items.filter((item) => TABLE_CHECK.test(outlineOf(item, engine)));
 }
 
 /* What a `UNIQUE` or `PRIMARY KEY` of an SQLite table says beyond its columns. */
@@ -170,6 +175,8 @@ export interface KeyClauses {
     readonly terms: ReadonlyMap<string, string>;
     /* `ON CONFLICT REPLACE`; empty without one. */
     readonly conflict: string;
+    /* The column that says `PRIMARY KEY DESC` itself, in lower case. Only there does it keep an integer key from being the rowid. */
+    readonly descending?: string | undefined;
 }
 
 export interface KeyDefinition extends KeyClauses {
@@ -178,8 +185,8 @@ export interface KeyDefinition extends KeyClauses {
     readonly columns: readonly string[];
 }
 
-const TABLE_KEY = /^(?:CONSTRAINT\s+(?:\w+|"+)\s+)?(UNIQUE|PRIMARY\s+KEY)\s*\(/i;
-const COLUMN_KEY = /\b(?:(UNIQUE)|PRIMARY\s+KEY(?:\s+(?:ASC|DESC))?)\b(\s+ON\s+CONFLICT\s+\w+)?/gi;
+const TABLE_KEY = new RegExp(`^(?:${CONSTRAINT})?(UNIQUE|PRIMARY\\s+KEY)\\s*\\(`, 'i');
+const COLUMN_KEY = /\b(?:(UNIQUE)|PRIMARY\s+KEY(?:\s+(?:ASC|(DESC)))?)\b(\s+ON\s+CONFLICT\s+\w+)?/gi;
 const CONFLICT = /\bON\s+CONFLICT\s+\w+/i;
 
 /* The keys an SQLite table declares, in the order in which it makes an index for each. */
@@ -195,7 +202,8 @@ export function keysOf(ddl: string | null): KeyDefinition[] {
                 primary: match[1] === undefined,
                 columns: [name],
                 terms: new Map(),
-                conflict: (match[2] ?? '').trim()
+                conflict: (match[3] ?? '').trim(),
+                descending: match[2] === undefined ? undefined : name
             }));
         }
 

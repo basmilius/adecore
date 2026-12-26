@@ -1,3 +1,4 @@
+import { sqlLiteral } from '../sql.ts';
 import { columnSql, defaultClause } from './column.ts';
 import { createIndexSql, createTableParts, recreateIndexSql } from './create.ts';
 import { quote, sqliteSchemaPrefix, tableName, type Dialect } from './dialect.ts';
@@ -143,6 +144,21 @@ function createTriggerSql(dialect: Dialect, schema: string, sql: string): string
     return sql.replace(/^CREATE TRIGGER /, (head) => head + sqliteSchemaPrefix(dialect, schema));
 }
 
+/* Hands the counter of an `AUTOINCREMENT` to the new table, whose copied rows only show the highest id that is still there. */
+function sequenceSql(dialect: Dialect, schema: string, original: TableDraft, draft: TableDraft, temporary: string): string[] {
+    if (![original, draft].every(({ columns }) => columns.some((column) => column.autoIncrement))) {
+        return [];
+    }
+
+    const sequence = tableName(dialect, schema, 'sqlite_sequence');
+    const to = sqlLiteral('sqlite', temporary);
+
+    return [
+        `DELETE FROM ${sequence} WHERE name = ${to}`,
+        `INSERT INTO ${sequence} (name, seq) SELECT ${to}, seq FROM ${sequence} WHERE name = ${sqlLiteral('sqlite', original.name)}`
+    ];
+}
+
 /* The steps of https://www.sqlite.org/lang_altertable.html under "Making Other Kinds Of Table Schema Changes", which keep the rows, the indexes, the triggers and the foreign keys of other tables intact. */
 function rebuildSql(dialect: Dialect, schema: string, original: TableDraft, draft: TableDraft, diff: TableDiff): string[] {
     const target = tableName(dialect, schema, original.name);
@@ -157,8 +173,11 @@ function rebuildSql(dialect: Dialect, schema: string, original: TableDraft, draf
     if (copied.length > 0) {
         const into = copied.map(({ name }) => quote(dialect, name)).join(', ');
         const from = copied.map(({ originalName }) => quote(dialect, originalName)).join(', ');
-        statements.push(`INSERT INTO ${tableName(dialect, schema, temporary)} (${into}) SELECT ${from} FROM ${target}`);
+        // Spelled out, or a key that says `ON CONFLICT REPLACE` or `IGNORE` drops the rows that conflict without a word.
+        statements.push(`INSERT OR ABORT INTO ${tableName(dialect, schema, temporary)} (${into}) SELECT ${from} FROM ${target}`);
     }
+
+    statements.push(...sequenceSql(dialect, schema, original, interim, temporary));
 
     const changed = new Set(diff.addedIndexes.map((index) => index.key));
 

@@ -431,6 +431,60 @@ function defineSuite(label: string, open: () => Promise<Target>, close: (target:
             await session.execute('DROP TABLE "people"');
         });
 
+        test.skipIf(mysql)('a rebuild stops at rows its new key would replace, and keeps them', async () => {
+            const { dialect, schema, session } = target;
+            await run(['CREATE TABLE "tags" (name TEXT UNIQUE ON CONFLICT REPLACE, note TEXT)', `INSERT INTO "tags" VALUES ('a', 'one'), ('A', 'two')`]);
+            const before = await read('tags');
+            const original = draftOf(dialect, before);
+            const folded: TableDraft = {
+                ...original,
+                indexes: original.indexes.map((index) => ({ ...index, clauses: { ...index.clauses!, terms: new Map([['name', 'COLLATE NOCASE']]) } }))
+            };
+            const statements = alterTableSql(dialect, schema, before, patchColumn(folded, folded.columns[1]!.key, { type: 'BLOB' }));
+            const outcome = await session.execute(statements.join(';\n'), { schema });
+            const failed = outcome.results.at(-1)!;
+            expect(failed.kind).toBe('error');
+            await recoverFrom(session, statements, failed.sql, outcome.inTransaction);
+            expect(await session.count(schema, 'tags')).toBe(2);
+            await session.execute('DROP TABLE "tags"');
+        });
+
+        test.skipIf(mysql)('a rebuild keeps the counter of an AUTOINCREMENT and the conflict clause of its key', async () => {
+            const { dialect, schema, session } = target;
+            await run([
+                'CREATE TABLE "tickets" (id INTEGER PRIMARY KEY ON CONFLICT REPLACE AUTOINCREMENT, note TEXT)',
+                `INSERT INTO "tickets" (note) VALUES ('a'), ('b'), ('c')`,
+                'DELETE FROM "tickets" WHERE id > 1'
+            ]);
+
+            const before = await read('tickets');
+            const original = draftOf(dialect, before);
+            await run(alterTableSql(dialect, schema, before, patchColumn(original, original.columns[1]!.key, { type: 'BLOB' })));
+            await run([`INSERT INTO "tickets" (note) VALUES ('d')`, `INSERT INTO "tickets" VALUES (1, 'again')`]);
+
+            expect((await session.rows(schema, 'tickets', { offset: 0, limit: 9, orderBy: 'id' })).rows).toEqual([
+                [1, 'again'],
+                [4, 'd']
+            ]);
+            await session.execute('DROP TABLE "tickets"');
+        });
+
+        test.skipIf(mysql)('a rebuild keeps a descending integer key, which is not the rowid and may be NULL', async () => {
+            const { dialect, schema, session } = target;
+            await run(['CREATE TABLE "scores" (id INTEGER PRIMARY KEY DESC, note TEXT)', `INSERT INTO "scores" VALUES (7, 'a'), (NULL, 'b')`]);
+            const before = await read('scores');
+            expect(before.columns[0]).toMatchObject({ nullable: true, autoIncrement: false });
+
+            const original = draftOf(dialect, before);
+            await run(alterTableSql(dialect, schema, before, patchColumn(original, original.columns[1]!.key, { type: 'BLOB' })));
+
+            expect((await session.rows(schema, 'scores', { offset: 0, limit: 9, orderBy: 'note' })).rows).toEqual([
+                [7, 'a'],
+                [null, 'b']
+            ]);
+            await session.execute('DROP TABLE "scores"');
+        });
+
         test.skipIf(!mysql)('a changed column keeps its collation, its clock and its check, and a new one goes before the one moved behind it', async () => {
             const { dialect, schema, session } = target;
             // MySQL refuses to rename a column a check names; MariaDB keeps that check inside the column.

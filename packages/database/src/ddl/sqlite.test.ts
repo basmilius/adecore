@@ -157,7 +157,9 @@ describe('alterTableSql for SQLite', () => {
                 '    UNIQUE ("body")',
                 ') STRICT'
             ].join('\n'),
-            'INSERT INTO "new_notes" ("id", "title", "body", "author_id") SELECT "id", "title", "body", "author_id" FROM "notes"',
+            'INSERT OR ABORT INTO "new_notes" ("id", "title", "body", "author_id") SELECT "id", "title", "body", "author_id" FROM "notes"',
+            `DELETE FROM "sqlite_sequence" WHERE name = 'new_notes'`,
+            `INSERT INTO "sqlite_sequence" (name, seq) SELECT 'new_notes', seq FROM "sqlite_sequence" WHERE name = 'notes'`,
             'DROP TABLE "notes"',
             'ALTER TABLE "new_notes" RENAME TO "notes"',
             'CREATE INDEX "idx_title" ON "notes" ("title")',
@@ -171,7 +173,7 @@ describe('alterTableSql for SQLite', () => {
     test('keeps the indexes the draft keeps and copies only the columns that survive', () => {
         const draft: TableDraft = { ...base, columns: base.columns.filter((candidate) => candidate.name !== 'body'), indexes: [base.indexes[0]!] };
         const statements = alter({ ...draft, columns: [...draft.columns, addedColumn('pinned', 'INTEGER')] });
-        expect(statements).toContain('INSERT INTO "new_notes" ("id", "title", "author_id") SELECT "id", "title", "author_id" FROM "notes"');
+        expect(statements).toContain('INSERT OR ABORT INTO "new_notes" ("id", "title", "author_id") SELECT "id", "title", "author_id" FROM "notes"');
         expect(statements).toContain('CREATE INDEX "idx_title" ON "notes" ("title")');
         expect(statements.join('\n')).not.toContain('UNIQUE');
     });
@@ -403,6 +405,24 @@ test('a rebuild keeps what the keys of a table say beyond their columns', () => 
     expect(db.query('SELECT team, mail, code FROM members').values()).toEqual([['a', 'ADA@X', 'two']]);
     expect(() => db.run("INSERT INTO members VALUES ('A', 'eve@x', 'two', NULL)")).not.toThrow();
     expect(db.query('SELECT count(*) FROM members').values()).toEqual([[1]]);
+});
+
+test('a rebuild keeps a check and a key whose name goes beyond ASCII', () => {
+    const ddl =
+        'CREATE TABLE cafes (stars INTEGER CONSTRAINT étoiles CHECK (stars > 0), city TEXT, CONSTRAINT café CHECK (stars < 6), CONSTRAINT clé UNIQUE (city COLLATE NOCASE))';
+    const original = draftOf(sqlite, {
+        ...structure,
+        name: 'cafes',
+        columns: [columnInfo('stars', 'INTEGER'), columnInfo('city', 'TEXT')],
+        primaryKey: [],
+        rowKey: null,
+        indexes: [{ name: 'sqlite_autoindex_cafes_1', columns: ['city'], unique: true, primary: false }],
+        ddl
+    });
+
+    expect(original.columns[0]!.carried.checks).toBe('CONSTRAINT étoiles CHECK (stars > 0)');
+    expect(original.checks).toEqual(['CONSTRAINT café CHECK (stars < 6)']);
+    expect(original.indexes[0]!.clauses?.terms.get('city')).toBe('COLLATE NOCASE');
 });
 
 describe('when SQLite checks a foreign key', () => {

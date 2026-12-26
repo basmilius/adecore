@@ -292,6 +292,7 @@ describe('alterTableSql for MySQL', () => {
             })[0]!.split('\n    ')[1]!;
 
         expect(changed('code', { name: 'sku' })).toBe('CHANGE COLUMN `code` `sku` varchar(20) CHARACTER SET latin1 COLLATE latin1_bin NULL INVISIBLE');
+        expect(changed('code', { type: "enum('collate','abc')" })).toContain("enum('collate','abc') CHARACTER SET latin1 COLLATE latin1_bin");
         expect(changed('code', { type: 'varchar(20) COLLATE latin1_general_ci' })).toBe(
             'MODIFY COLUMN `code` varchar(20) COLLATE latin1_general_ci NULL INVISIBLE'
         );

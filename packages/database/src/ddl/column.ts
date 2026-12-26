@@ -25,7 +25,7 @@ const OWN_COLLATION = /\b(?:COLLATE|CHARSET|CHARACTER\s+SET)\b/i;
 
 /* The collation it had, unless the type it has now names one or, on MySQL, takes none. */
 function collationSql(dialect: Dialect, { type, carried }: ColumnDraft): string {
-    const applies = !OWN_COLLATION.test(type) && (dialect.engine === 'sqlite' || TEXT_TYPE.test(type));
+    const applies = !OWN_COLLATION.test(outlineOf(type, dialect.engine)) && (dialect.engine === 'sqlite' || TEXT_TYPE.test(type));
 
     return applies ? carried.collation : '';
 }
@@ -54,11 +54,11 @@ function mysqlChecksSql(dialect: Dialect, column: ColumnDraft): string {
 }
 
 interface ColumnSqlOptions {
-    /* SQLite only: the column is the whole primary key, which an `AUTOINCREMENT` has to be declared on. */
-    readonly inlinePrimaryKey?: boolean;
+    /* SQLite only: the `PRIMARY KEY ..` of a column that is the whole key. */
+    readonly primaryKey?: string | undefined;
 }
 
-export function columnSpecSql(dialect: Dialect, column: ColumnDraft, { inlinePrimaryKey = false }: ColumnSqlOptions = {}): string {
+export function columnSpecSql(dialect: Dialect, column: ColumnDraft, { primaryKey }: ColumnSqlOptions = {}): string {
     const mysql = dialect.engine === 'mysql';
     const parts: string[] = [];
 
@@ -72,8 +72,8 @@ export function columnSpecSql(dialect: Dialect, column: ColumnDraft, { inlinePri
         parts.push(column.generatedClause);
     }
 
-    if (inlinePrimaryKey) {
-        parts.push('PRIMARY KEY AUTOINCREMENT');
+    if (primaryKey !== undefined) {
+        parts.push(primaryKey);
     }
 
     // MariaDB takes neither NULL nor NOT NULL after the expression of a computed column.

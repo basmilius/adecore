@@ -85,6 +85,25 @@ function keySql(dialect: Dialect, word: 'PRIMARY KEY' | 'UNIQUE', columns: reado
     return `${word} (${terms.join(', ')}) ${clauses?.conflict ?? ''}`.trimEnd();
 }
 
+/* The key a column of an SQLite table has to declare itself: one with `AUTOINCREMENT`, or a descending one that is not the rowid. */
+function columnKeyOf(draft: TableDraft): { readonly column: string; readonly sql: string } | null {
+    const { primaryKey, primaryKeyClauses: clauses } = draft;
+    const column = draft.columns.find(({ name }) => name === primaryKey[0]);
+
+    // A WITHOUT ROWID table has no rowid to count or to be.
+    if (column === undefined || primaryKey.length !== 1 || draft.options.withoutRowid) {
+        return null;
+    }
+
+    const conflict = clauses?.conflict ? ` ${clauses.conflict}` : '';
+
+    if (column.autoIncrement) {
+        return { column: column.name, sql: `PRIMARY KEY${conflict} AUTOINCREMENT` };
+    }
+
+    return clauses?.descending === column.name.toLowerCase() ? { column: column.name, sql: `PRIMARY KEY DESC${conflict}` } : null;
+}
+
 interface CreateParts {
     readonly table: string;
     /* SQLite creates its indexes after the table, where MySQL declares them inside it. */
@@ -95,15 +114,10 @@ interface CreateParts {
 export function createTableParts(dialect: Dialect, schema: string, draft: TableDraft, name: string): CreateParts {
     const sqlite = dialect.engine === 'sqlite';
 
-    // SQLite declares AUTOINCREMENT on the column itself, which then is the whole primary key; a WITHOUT ROWID table has no rowid to count.
-    const autoColumn =
-        sqlite && draft.primaryKey.length === 1 && !draft.options.withoutRowid
-            ? draft.columns.find((column) => column.name === draft.primaryKey[0] && column.autoIncrement)?.name
-            : undefined;
+    const columnKey = sqlite ? columnKeyOf(draft) : null;
+    const lines = draft.columns.map((column) => columnSql(dialect, column, { primaryKey: column.name === columnKey?.column ? columnKey.sql : undefined }));
 
-    const lines = draft.columns.map((column) => columnSql(dialect, column, { inlinePrimaryKey: column.name === autoColumn }));
-
-    if (draft.primaryKey.length > 0 && autoColumn === undefined) {
+    if (draft.primaryKey.length > 0 && columnKey === null) {
         lines.push(keySql(dialect, 'PRIMARY KEY', draft.primaryKey, draft.primaryKeyClauses));
     }
 
