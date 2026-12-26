@@ -294,6 +294,34 @@ test('a Stop during that goal turn ends the prompt waiting for it, which never g
     ]);
 });
 
+test('a steer Codex refuses and a held prompt a Stop drops leave the note of the resume for the next prompt', async () => {
+    const run = await resumeGoal((frame, io) => {
+        if (frame.method === 'turn/steer') {
+            io.out({ id: frame.id, error: { code: -32600, message: 'no active turn to steer' } });
+
+            return;
+        }
+
+        answerTurns(frame, io);
+    });
+
+    expect(await run.backend.steerTurn({ ...PROMPT, text: 'steer' })).toBe(false);
+    run.backend.sendTurn(PROMPT);
+    run.backend.interrupt();
+    await run.playTo(HANDSHAKE_DONE);
+    run.backend.sendTurn({ ...PROMPT, promptId: 'prompt-2' });
+    await run.playTo(HANDSHAKE_DONE);
+    await run.backend.dispose();
+
+    const texts = run.sent.flatMap(({ frame }) =>
+        frame.method === 'turn/steer' || frame.method === 'turn/start'
+            ? (frame.params?.input as Array<{ text: string }> | undefined)?.map((block) => block.text)
+            : []
+    );
+
+    expect(texts).toEqual(['Linked context.\n\nsteer', 'Linked context.\n\nhello']);
+});
+
 test('a prompt sent while Codex runs a turn it opened itself without an active goal goes out at once', async () => {
     const methods: string[] = [];
 

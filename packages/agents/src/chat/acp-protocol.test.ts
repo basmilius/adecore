@@ -10,6 +10,7 @@ import {
     resolveAcpMode,
     runtimeModeOf,
     configStateOf,
+    patchChanges,
     toolRow,
     unifiedDiff,
     type AcpModeMap
@@ -676,6 +677,27 @@ describe('tool rows', () => {
     test('a unified diff of identical texts is nothing', () => {
         expect(unifiedDiff('same\n', 'same\n')).toBeNull();
         expect(unifiedDiff('a\nb\n', 'a\n')).toBe('@@ -2,1 +1,0 @@\n-b\n');
+    });
+
+    test('a unified diff shows a change of only the final newline', () => {
+        expect(unifiedDiff('a\nb', 'a\nb\n')).toBe('@@ -2,1 +2,1 @@\n-b\n\\ No newline at end of file\n+b\n');
+        expect(unifiedDiff('a\n', 'a')).toBe('@@ -1,1 +1,1 @@\n-a\n+a\n\\ No newline at end of file\n');
+        expect(unifiedDiff('', '\n')).toBe('@@ -0,0 +1,1 @@\n+\n');
+    });
+
+    test('a file of a patch gets its own part, also beside a file of the same name at the root', () => {
+        const section = (path: string, text: string) => `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1,1 +1,1 @@\n-old\n+${text}\n`;
+
+        const changes = patchChanges({
+            type: 'diff',
+            changes: ['/repo/README.md', '/repo/docs/README.md'].map((path) => ({ operation: 'modify', path })),
+            patch: { format: 'git_patch', text: section('README.md', 'root') + section('docs/README.md', 'nested') }
+        });
+
+        expect(changes.map((change) => [change.path, change.diff])).toEqual([
+            ['/repo/README.md', '@@ -1,1 +1,1 @@\n-old\n+root\n'],
+            ['/repo/docs/README.md', '@@ -1,1 +1,1 @@\n-old\n+nested\n']
+        ]);
     });
 });
 

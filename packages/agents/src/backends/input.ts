@@ -48,8 +48,13 @@ function codeRanges(text: string): Array<[number, number]> {
     let from = 0;
 
     for (const [start, end] of [...blocks, [text.length, text.length] as [number, number]]) {
-        for (const [spanStart, spanEnd] of inlineRanges(text.slice(from, start))) {
-            ranges.push([from + spanStart, from + spanEnd]);
+        // A span ends with its paragraph. The split keeps the blank lines, so the parts add up to the whole.
+        for (const part of text.slice(from, start).split(/(\n[ \t\r]*(?=\n))/)) {
+            for (const [spanStart, spanEnd] of inlineRanges(part)) {
+                ranges.push([from + spanStart, from + spanEnd]);
+            }
+
+            from += part.length;
         }
 
         from = end;
@@ -79,10 +84,13 @@ function splitIndent(line: string): { columns: number; rest: string } {
 /*
  * Fenced blocks (three or more backticks or tildes, indented up to three columns, closed by a fence
  * of the same character that is at least as long and has only spaces after it; an unclosed one runs
- * to the end) and indented blocks (four columns, which cannot interrupt a paragraph).
+ * to the end) and indented blocks (four columns, which cannot interrupt a paragraph). Inside a list item the columns
+ * count from where the text of that item starts.
  */
 function blockRanges(text: string): Array<[number, number]> {
     const ranges: Array<[number, number]> = [];
+    // The columns where the text of each open list item starts, the innermost last.
+    const items: number[] = [];
     let fence: { char: string; length: number; start: number } | null = null;
     let afterParagraph = false;
     let offset = 0;
@@ -90,9 +98,25 @@ function blockRanges(text: string): Array<[number, number]> {
     for (const raw of text.split('\n')) {
         const lineStart = offset;
         const lineEnd = offset + raw.length;
-        const { columns, rest } = splitIndent(raw.endsWith('\r') ? raw.slice(0, -1) : raw);
+        const { columns: indent, rest: line } = splitIndent(raw.endsWith('\r') ? raw.slice(0, -1) : raw);
+        // Three or more of the same mark are a rule, which would otherwise read as an item.
+        const rule = /^([-*_])(?:[ \t]*\1){2,}[ \t]*$/.test(line);
+        const marker = fence !== null || rule ? null : /^(?:[-*+]|\d{1,9}[.)])(?:[ \t]{1,4}(?![ \t])|(?=[ \t]|$))/.exec(line);
 
         offset = lineEnd + 1;
+
+        // A line that goes on with a paragraph may be indented less than its item.
+        while (fence === null && line !== '' && (!afterParagraph || marker !== null) && items.length > 0 && indent < items.at(-1)!) {
+            items.pop();
+        }
+
+        const columns = indent - (items.at(-1) ?? 0);
+        const opens = columns < 4 ? marker : null;
+        const rest = opens === null ? line : line.slice(opens[0].length);
+
+        if (opens !== null) {
+            items.push(indent + opens[0].length);
+        }
 
         if (fence !== null) {
             const closing = columns < 4 ? /^(`+|~+)[ \t]*$/.exec(rest) : null;

@@ -106,6 +106,22 @@ describe('ClaudeProtocol', () => {
         }
     );
 
+    test.each(['overloaded', 'rate_limit', 'authentication_failed'])(
+        'a background turn the API refused with %s says nothing of how the person’s own turn fails',
+        (error) => {
+            const protocol = new ClaudeProtocol(null, () => 0);
+            protocol.beginPrompt('mine');
+            protocol.handle({ type: 'assistant', error, message: { id: 'm-1', model: '<synthetic>', content: [{ type: 'text', text: 'login!' }] } });
+            protocol.handle({ type: 'result', subtype: 'success', is_error: true, origin: { kind: 'task-notification' } });
+
+            const ended = protocol
+                .handle({ type: 'result', subtype: 'error_max_turns', is_error: true, user_message_uuids: ['mine'] })
+                .find((event) => event.type === 'turn.done');
+
+            expect(ended).toEqual({ type: 'turn.done', promptId: 'mine', state: 'error', costUsd: 0, error: 'The turn ended with error_max_turns' });
+        }
+    );
+
     test('the live resumed task result leaves the user prompt pending until its replay and matching result', () => {
         const protocol = new ClaudeProtocol();
         const promptId = resumedTaskCapture.frames[2].uuid;
@@ -2039,6 +2055,34 @@ describe('a wakeup the CLI scheduled', () => {
             ['turn.wakeup', '2026-11-23T09:33:02.024Z']
         ]);
         expect(notes.filter((text) => text.startsWith('Claude scheduled a recurring task'))).toHaveLength(1);
+    });
+
+    test('a one-shot job that fires while the wakeup waits marks its own turn and leaves the wakeup waiting', () => {
+        const captured = frames.findIndex((frame) => JSON.stringify(frame).includes('"CronCreate"'));
+
+        for (const wait of [30_000, 3_600_000]) {
+            let now = Date.parse('2026-11-23T09:31:07.928Z');
+            const protocol = new ClaudeProtocol(null, () => now);
+            // The turn of the capture that makes the one-shot job, due at 09:33.
+            const made = frames.slice(captured, results.find((index) => index > captured)! + 1).flatMap((frame) => protocol.handle(frame));
+            const job = background(made).at(-1)![1];
+
+            const due = 1_795_426_380_000;
+            protocol.handle({ type: 'assistant', message: { id: 'm-2', content: [{ type: 'tool_use', id: 'toolu_2', name: 'ScheduleWakeup', input: {} }] } });
+
+            protocol.handle({
+                type: 'user',
+                message: { content: [{ type: 'tool_result', tool_use_id: 'toolu_2', content: '' }] },
+                tool_use_result: { scheduledFor: due + wait, clampedDelaySeconds: 60, wasClamped: false }
+            });
+
+            protocol.handle({ type: 'result', subtype: 'success' });
+            now = due + 2_000;
+            const fired = woken.flatMap((frame) => protocol.handle(frame));
+
+            expect(background(fired)).toEqual([['background.ended', job]]);
+            expect(fired.filter((event) => event.type === 'turn.wakeup')).toHaveLength(1);
+        }
     });
 
     const calls = [

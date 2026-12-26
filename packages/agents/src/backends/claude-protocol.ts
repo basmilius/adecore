@@ -451,12 +451,16 @@ export class ClaudeProtocol {
     beginPrompt(promptId: string): void {
         this.steerIds.clear();
         this.promptId = promptId;
-        this.apiError = null;
-        this.loginError = null;
-        this.refusedWindows.clear();
+        this.forgetRefusal();
         this.expireRefusedResets();
         this.lastUuid = null;
         this.replyRef = null;
+    }
+
+    private forgetRefusal(): void {
+        this.apiError = null;
+        this.loginError = null;
+        this.refusedWindows.clear();
     }
 
     handle(frame: unknown): BackendEvent[] {
@@ -1570,29 +1574,22 @@ export class ClaudeProtocol {
 
         this.turnOpen = true;
 
-        // A job fires a turn nobody prompted; a person's own prompt leaves it waiting.
-        if (this.promptId === null && this.fireCrons(this.now(), events) && this.wakeup === null) {
-            events.push({ type: 'turn.wakeup' });
-
-            return;
-        }
-
-        if (this.wakeup === null) {
-            return;
-        }
-
         const now = this.now();
+        const prompted = this.promptId !== null;
+        // A job fires a turn nobody prompted; a person's own prompt leaves it waiting.
+        const fired = !prompted && this.fireCrons(now, events);
+        const due = this.wakeup !== null && now >= this.wakeup.scheduledFor;
 
-        if (now >= this.wakeup.scheduledFor) {
+        if (due) {
             this.endWakeup(events);
-
-            // A prompt of the person's that starts after the time took the wakeup along; that turn stays theirs.
-            if (this.promptId === null) {
-                events.push({ type: 'turn.wakeup' });
-            }
-        } else {
-            this.earlyWake = this.promptId === null && now >= this.wakeup.scheduledFor - WAKEUP_EARLY_FIRE_MS;
         }
+
+        // A prompt of the person's that starts after the time took the wakeup along; that turn stays theirs.
+        if (!prompted && (fired || due)) {
+            events.push({ type: 'turn.wakeup' });
+        }
+
+        this.earlyWake = !prompted && !fired && this.wakeup !== null && now >= this.wakeup.scheduledFor - WAKEUP_EARLY_FIRE_MS;
     }
 
     private handleResult(frame: Frame, events: BackendEvent[]): void {
@@ -1627,6 +1624,8 @@ export class ClaudeProtocol {
 
             if (frame.is_error === true) {
                 events.push({ type: 'note', level: 'warning', text: 'Claude could not finish a turn in the background. Your message is still waiting.' });
+                // What refused that turn says nothing of the person's own.
+                this.forgetRefusal();
             }
 
             return;
@@ -1650,9 +1649,7 @@ export class ClaudeProtocol {
             this.refusedResets.clear();
         }
 
-        this.apiError = null;
-        this.loginError = null;
-        this.refusedWindows.clear();
+        this.forgetRefusal();
 
         // A Stop drops the wakeup in the CLI too; a turn that failed on a live process leaves it waiting.
         if (this.interrupting) {

@@ -345,6 +345,8 @@ export class ClaudeBackend implements ChatBackend {
         const promptId = input.promptId ?? randomUUID();
         this.active = true;
         this.turnPromptId = promptId;
+        // A steer the last turn left waiting may still be read in this one.
+        this.clearSteerTimer();
         this.protocol.beginPrompt(promptId);
         void this.push(this.userMessage(input, promptId));
         this.watchSilence();
@@ -758,11 +760,18 @@ export class ClaudeBackend implements ChatBackend {
 
     private dispatch(events: BackendEvent[]): void {
         for (const event of events) {
-            // Before the turn's own state, since a message sent after the watchdog already holds it.
-            if (event.type === 'turn.done' && this.silenced) {
-                this.silenced = false;
+            // Before the turn's own state, since a message sent after the watchdog already holds it. The CLI may leave the
+            // interrupted turn without a result, so the first word on a later prompt settles it too.
+            if (this.silenced && (event.type === 'turn.done' || event.type === 'turn.accepted')) {
+                const current = event.promptId !== undefined && event.promptId === this.turnPromptId;
 
-                continue;
+                if (event.type === 'turn.done' || current) {
+                    this.silenced = false;
+                }
+
+                if (event.type === 'turn.done' && !current) {
+                    continue;
+                }
             }
 
             if (event.type === 'tool.started' && event.parentRef === null) {
@@ -1103,6 +1112,7 @@ export class ClaudeBackend implements ChatBackend {
 
     private failed(error: unknown): void {
         this.releaseTurn(`Lost the connection to Claude: ${errorText(error)}`);
+        this.denyPermissions();
         this.protocol.forgetPending();
 
         try {

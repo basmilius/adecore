@@ -168,7 +168,9 @@ export class CodexBackend implements ChatBackend {
     // A turn Codex opened by itself, such as a goal turn that on a resume (Codex 0.166.0) is already running once the handshake ends.
     private selfTurnId: string | null = null;
     // A prompt that came in during that turn while the goal is active; a `turn/start` beside it would collide, so it goes out once the turn ends.
-    private heldPrompt: { nativeInput: unknown[]; promptId: string | undefined } | null = null;
+    private heldPrompt: { nativeInput: unknown[]; promptId: string | undefined; context: string | null } | null = null;
+    // The `/goal` command at work, whose turn a Stop can overtake while its goal requests still run.
+    private goalCommand: { stopped: boolean } | null = null;
     // Steers Codex answered but has not written down yet, by the id it echoes on the user message once it did.
     private readonly unechoedSteers = new Map<string, (taken: boolean) => void>();
     // Steers that came in while the turn was unnamed; false when it ended or was stopped before they could go out.
@@ -392,7 +394,6 @@ export class CodexBackend implements ChatBackend {
 
         if (this.contextPending !== null) {
             parts.push(`${this.contextPending}\n\n`);
-            this.contextPending = null;
         }
 
         if (input.preamble !== null) {
@@ -407,6 +408,20 @@ export class CodexBackend implements ChatBackend {
         }
 
         return [...textInput(parts.join('')), ...images.map((attachment) => ({ type: 'localImage', path: attachment.path }))];
+    }
+
+    /* The input with the pending context in it, which whoever sends it puts back when Codex does not take it. */
+    private takeInput(input: TurnInput): { nativeInput: unknown[]; context: string | null } {
+        const nativeInput = this.turnInput(input);
+        const context = this.contextPending;
+        this.contextPending = null;
+
+        return { nativeInput, context };
+    }
+
+    private dropHeldPrompt(): void {
+        this.contextPending ??= this.heldPrompt?.context ?? null;
+        this.heldPrompt = null;
     }
 
     sendTurn(input: TurnInput): void {
@@ -434,11 +449,11 @@ export class CodexBackend implements ChatBackend {
             return;
         }
 
-        const nativeInput = this.turnInput(input);
+        const { nativeInput, context } = this.takeInput(input);
 
         // Only a goal turn is known to collide (the 0.166.0 goal-resume capture); any other turn Codex opened itself takes the prompt as before.
         if (this.selfTurnId !== null && this.goalNow?.status === 'active') {
-            this.heldPrompt = { nativeInput, promptId: input.promptId };
+            this.heldPrompt = { nativeInput, promptId: input.promptId, context };
 
             return;
         }
@@ -471,7 +486,7 @@ export class CodexBackend implements ChatBackend {
      * `/goal` through the app-server's goal calls, as Codex's own TUI does. A new objective or a resume
      * starts the first goal turn itself, with this chat's settings, and only then makes the goal active:
      * Codex opens every later turn on its own, and one it opened before this turn would take the old
-     * settings. Every other form settles at once with a reply, no turn of the model's.
+     * settings. Every other form settles at once with a reply, no turn of the model's. A Stop ends the command where it is.
      */
     private async runGoalCommand(command: GoalCommand, input: TurnInput): Promise<void> {
         const transport = this.transport;
@@ -492,8 +507,15 @@ export class CodexBackend implements ChatBackend {
             }
         };
 
+        const run = { stopped: false };
+        this.goalCommand = run;
+
         try {
             const current = await this.readGoal(transport);
+
+            if (run.stopped) {
+                return;
+            }
 
             if (command.kind === 'show') {
                 this.reply(input.promptId, current === null ? 'No goal is set.' : goalLine(current));
@@ -504,6 +526,11 @@ export class CodexBackend implements ChatBackend {
             if (command.kind === 'clear') {
                 const result = await transport.request('thread/goal/clear', { threadId, origin: 'user' });
                 this.emit({ type: 'goal', goal: null });
+
+                if (run.stopped) {
+                    return;
+                }
+
                 this.reply(input.promptId, isRecord(result) && result.cleared === true ? 'Goal cleared.' : 'No goal to clear.');
 
                 return;
@@ -517,6 +544,11 @@ export class CodexBackend implements ChatBackend {
 
             if (command.kind === 'pause') {
                 await setGoal({ status: 'paused' });
+
+                if (run.stopped) {
+                    return;
+                }
+
                 this.reply(input.promptId, 'Goal paused. /goal resume takes it up again.');
 
                 return;
@@ -531,7 +563,11 @@ export class CodexBackend implements ChatBackend {
                 await setGoal({ objective: command.objective, status: 'paused' });
             }
 
-            const nativeInput = command.kind === 'set' ? this.turnInput({ ...input, text: command.objective }) : [];
+            if (run.stopped) {
+                return;
+            }
+
+            const nativeInput = command.kind === 'set' ? this.takeInput({ ...input, text: command.objective }).nativeInput : [];
             this.turnUnnamed = true;
             this.promptId = input.promptId ?? null;
             await transport.request('turn/start', this.turnStartParams(nativeInput));
@@ -541,10 +577,23 @@ export class CodexBackend implements ChatBackend {
             }
 
             this.acceptPrompt(input.promptId);
+
+            if (run.stopped) {
+                return;
+            }
+
             await setGoal({ status: 'active' });
+
+            if (run.stopped) {
+                await setGoal({ status: 'paused' });
+            }
         } catch (error) {
             if (this.transport === transport) {
                 this.emit({ type: 'failed', message: errorText(error) });
+            }
+        } finally {
+            if (this.goalCommand === run) {
+                this.goalCommand = null;
             }
         }
     }
@@ -605,6 +654,9 @@ export class CodexBackend implements ChatBackend {
             return false;
         }
 
+        const { nativeInput, context } = this.takeInput(input);
+        let taken = false;
+
         // Codex 0.177.1 answers a steer before it writes the message down, and a stop in between drops it; only the
         // echoed id on the user message says it was taken. No older version was checked for the id.
         const clientId = codexFrom(this.version, 177) ? (input.promptId ?? randomUUID()) : null;
@@ -614,11 +666,13 @@ export class CodexBackend implements ChatBackend {
             await transport.request('turn/steer', {
                 threadId: this.threadId,
                 expectedTurnId: turnId,
-                input: this.turnInput(input),
+                input: nativeInput,
                 ...(clientId === null ? {} : { clientUserMessageId: clientId })
             });
 
-            return echoed === null ? true : await echoed;
+            taken = echoed === null || (await echoed);
+
+            return taken;
         } catch (error) {
             if (clientId !== null) {
                 this.unechoedSteers.delete(clientId);
@@ -632,6 +686,10 @@ export class CodexBackend implements ChatBackend {
             }
 
             throw error;
+        } finally {
+            if (!taken) {
+                this.contextPending ??= context;
+            }
         }
     }
 
@@ -828,6 +886,10 @@ export class CodexBackend implements ChatBackend {
 
         if (!this.transport) {
             return;
+        }
+
+        if (this.goalCommand !== null) {
+            this.goalCommand.stopped = true;
         }
 
         // As Codex's own TUI does: paused first, so no goal turn opens after the one this stops.
@@ -1066,10 +1128,10 @@ export class CodexBackend implements ChatBackend {
             if (event.type === 'turn.done' && this.selfTurnId !== null && event.native?.turnId === this.selfTurnId) {
                 const held = this.heldPrompt;
                 this.selfTurnId = null;
-                this.heldPrompt = null;
 
                 // The chat already opened the held prompt's turn, so the goal turn's work stays in it and only its own answer ends it.
                 if (held !== null && event.state === 'done') {
+                    this.heldPrompt = null;
                     this.startTurn(held.nativeInput, held.promptId);
 
                     continue;
@@ -1077,6 +1139,7 @@ export class CodexBackend implements ChatBackend {
 
                 // A goal turn that was stopped or failed takes the held prompt with it, so a Stop sends nothing after it.
                 if (held !== null) {
+                    this.dropHeldPrompt();
                     this.emit({ ...event, ...(held.promptId === undefined ? {} : { promptId: held.promptId }) });
 
                     continue;
@@ -1177,31 +1240,38 @@ export class CodexBackend implements ChatBackend {
             this.promptId = null;
             this.nativePrompt = null;
             this.selfTurnId = null;
-            this.heldPrompt = null;
+            this.dropHeldPrompt();
         }
 
         const resetUnknown = event.type === 'turn.done' && event.limit?.kind === 'usage' && event.limit.resetsAt === undefined;
 
         if (event.type === 'image.generated' || resetUnknown || this.ordered !== null) {
             const pending = (this.ordered ?? Promise.resolve()).then(async () => {
-                if (event.type === 'image.generated') {
-                    await this.storeImage(event);
-                } else if (resetUnknown && event.type === 'turn.done') {
-                    this.host.onEvent(await this.withReset(event));
-                } else {
-                    this.host.onEvent(event);
+                try {
+                    if (event.type === 'image.generated') {
+                        await this.storeImage(event);
+                    } else if (resetUnknown && event.type === 'turn.done') {
+                        this.host.onEvent(await this.withReset(event));
+                    } else {
+                        this.host.onEvent(event);
+                    }
+                } catch (error) {
+                    // A host that cannot take the failure either would be told of that one again, without end.
+                    if (event.type === 'failed') {
+                        console.error('Reporting a Codex failure failed:', errorText(error));
+                    } else {
+                        this.fail(error);
+                    }
                 }
             });
 
             this.ordered = pending;
 
-            void pending
-                .finally(() => {
-                    if (this.ordered === pending) {
-                        this.ordered = null;
-                    }
-                })
-                .catch(() => undefined);
+            void pending.finally(() => {
+                if (this.ordered === pending) {
+                    this.ordered = null;
+                }
+            });
 
             return;
         }

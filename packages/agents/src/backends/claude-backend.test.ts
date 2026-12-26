@@ -1015,6 +1015,38 @@ describe('the Claude backend', () => {
         await run.backend.dispose();
     });
 
+    test('a steer sent into a turn is not rejected for one the turn before it left waiting', async () => {
+        const script = scripted();
+        const run = open(script.cli);
+        await run.backend.start();
+        run.backend.sendTurn(turn('start', 'p1'));
+        const rejected: string[] = [];
+
+        const steer = (id: string): void => {
+            void run.backend.steerTurn(turn(id, id)).catch(() => rejected.push(id));
+        };
+
+        steer('waiting');
+        await until(() => script.users().length === 2);
+        jest.useFakeTimers();
+        script.out({ type: 'result', subtype: 'success', user_message_uuids: ['p1'], total_cost_usd: 0 });
+        await until(() => doneTurns(run.events) === 1);
+        jest.advanceTimersByTime(28_000);
+        run.backend.sendTurn(turn('next', 'p2'));
+        steer('current');
+        jest.advanceTimersByTime(60_000);
+        await flush();
+        expect(rejected).toEqual([]);
+
+        script.out({ type: 'result', subtype: 'success', user_message_uuids: ['p2'], total_cost_usd: 0 });
+        await until(() => doneTurns(run.events) === 2);
+        jest.advanceTimersByTime(30_000);
+        await flush();
+        expect(rejected).toEqual(['waiting', 'current']);
+        jest.useRealTimers();
+        await run.backend.dispose();
+    });
+
     test('ends the CLI on dispose and reports nothing after it', async () => {
         const run = open();
         await run.backend.start();
@@ -1611,6 +1643,27 @@ describe('a turn the CLI goes silent in', () => {
         await run.backend.dispose();
     });
 
+    test('leaves the next turn its own end when the interrupted one ends without a result, or with one that names its prompt', async () => {
+        for (const late of [[], [{ type: 'result', subtype: 'error_during_execution', is_error: true, user_message_uuids: ['p1'] }]]) {
+            const clock = new ManualClock();
+            const script = scripted();
+            const run = open(script.cli, { clock });
+            await run.backend.start();
+            run.backend.sendTurn(turn('start', 'p1'));
+            await until(() => script.users().length === 1);
+            clock.advance(SILENT_TURN_MS);
+            await until(() => script.sent('interrupt').length === 1);
+
+            run.backend.sendTurn(turn('hello', 'p2'));
+            late.forEach(script.out);
+            script.out({ type: 'result', subtype: 'success', user_message_uuids: ['p2'], total_cost_usd: 0 });
+            await until(() => doneTurns(run.events) === 2);
+            clock.advance(SILENT_TURN_MS);
+            expect(run.events.filter((event) => event.type === 'turn.done')).toMatchObject([silentTurn, { promptId: 'p2', state: 'done' }]);
+            await run.backend.dispose();
+        }
+    });
+
     test('waits again from every frame, also a keep-alive, and rejects a steer it still held', async () => {
         const clock = new ManualClock();
         const script = scripted();
@@ -1699,6 +1752,31 @@ describe('the Claude backend letting go', () => {
         await until(() => events.some((event) => event.type === 'exit'));
         expect(events).toContainEqual({ type: 'exit', exitCode: 1 });
         expect(backend.running).toBe(false);
+    });
+
+    test('turns down a request whose event the host could not take', async () => {
+        const fake = inProcess(scripted().cli);
+        const events: BackendEvent[] = [];
+
+        const backend = new ClaudeBackend(
+            { ...launch, spawn: fake.spawn },
+            {
+                onEvent: (event) => {
+                    if (event.type === 'approval.requested') {
+                        throw new Error('Disk full');
+                    }
+
+                    events.push(event);
+                }
+            }
+        );
+
+        await backend.start();
+        const ask = Reflect.get(backend, 'askPermission') as (toolName: string, input: Record<string, unknown>, options: unknown) => Promise<unknown>;
+        const answer = ask.call(backend, 'Bash', { command: 'ls' }, { requestId: 'req-1', toolUseID: 'toolu_1', signal: new AbortController().signal });
+        expect(events).toEqual([{ type: 'failed', message: 'Lost the connection to Claude: Disk full', processAlive: true }]);
+        expect(await answer).toMatchObject({ behavior: 'deny' });
+        await backend.dispose();
     });
 
     test('turns down a request the CLI still waits on when the backend is disposed', async () => {

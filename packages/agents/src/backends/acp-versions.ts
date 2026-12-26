@@ -145,11 +145,11 @@ export interface AcpHeard {
 }
 
 /*
- * Turns what an agent sends over version 2 into the frames of version 1, so one reader serves both. Version 2 sends a
+ * Turns what one session sends over version 2 into the frames of version 1, so one reader serves both. Version 2 sends a
  * message whole as well as in chunks, a call's content piece by piece, a command's output under its terminal and never
  * under the call, and ends a turn with a `state_update` where version 1 answers the prompt.
  */
-export class AcpV2Session {
+class AcpV2Session {
     // The messages whose chunks came by, which the whole message then only repeats.
     private readonly streamed = new Set<string>();
     // The text of each message that came whole, since a later one of the same id may carry more of it.
@@ -367,5 +367,26 @@ export class AcpV2Session {
         }
 
         return { ...params, toolCall: { toolCallId, title, kind: 'other' } };
+    }
+}
+
+/* Every session on one connection, each read by itself: a subagent that goes idle leaves the messages of its parent open. */
+export class AcpV2Sessions {
+    private readonly sessions = new Map<string, AcpV2Session>();
+
+    update(params: unknown): AcpHeard {
+        return this.of(params).update(params);
+    }
+
+    permission(params: unknown): unknown {
+        return this.of(params).permission(params);
+    }
+
+    private of(params: unknown): AcpV2Session {
+        const sessionId = isRecord(params) ? String(params.sessionId) : '';
+        const session = this.sessions.get(sessionId) ?? new AcpV2Session();
+        this.sessions.set(sessionId, session);
+
+        return session;
     }
 }

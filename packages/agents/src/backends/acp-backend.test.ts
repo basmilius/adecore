@@ -1032,6 +1032,45 @@ test('a compact asked before a loaded session lists its commands waits for the l
     await silent.backend.dispose();
 });
 
+test('a compact goes out bare, and the context it skipped goes along with the next message', async () => {
+    const first = run();
+    await first.backend.start();
+    const resume = sessionOf(first.events);
+    await first.backend.dispose();
+
+    const texts = async (overrides: Partial<BackendLaunch>): Promise<unknown[]> => {
+        const fake = run({ commands: ['compact'], commandsLater: true }, { ...overrides, clock: new ManualClock() });
+        await fake.backend.start();
+        fake.backend.compact();
+        fake.started[0]?.runLater();
+        await fake.next('turn.done');
+        fake.backend.sendTurn(turn('hello'));
+        await fake.next('turn.done', (event) => event.promptId === 'prompt-hello');
+        await fake.backend.dispose();
+
+        return fake.sent.filter((frame) => frame.method === 'session/prompt').map((frame) => frame.params?.prompt);
+    };
+
+    expect(await texts({ resume, resumeNote: 'Linked context.' })).toEqual([
+        [{ type: 'text', text: '/compact' }],
+        [{ type: 'text', text: 'Linked context.\n\nhello' }]
+    ]);
+    expect(await texts({ instructions: 'Be brief.' })).toEqual([[{ type: 'text', text: '/compact' }], [{ type: 'text', text: 'Be brief.\n\nhello' }]]);
+});
+
+test('a Stop while a compact waits for the list of commands drops the compact', async () => {
+    const clock = new ManualClock();
+    const fake = run({ commands: ['compact'], commandsLater: true }, { clock });
+    await fake.backend.start();
+    fake.backend.compact();
+    fake.backend.interrupt({ byPerson: true });
+    fake.started[0]?.runLater();
+    clock.advance(2_000);
+    expect(fake.events.filter((event) => event.type === 'turn.done')).toEqual([{ type: 'turn.done', state: 'aborted', costUsd: 0 }]);
+    expect(fake.methods()).not.toContain('session/prompt');
+    await fake.backend.dispose();
+});
+
 test('a model switch the agent failed for another reason than a refusal is tried again at the next start', async () => {
     const fake = run({ configFailures: 1 }, { selection: { model: 'fake-large', options: {} }, modelName: 'Fake large' });
     await fake.backend.start();
@@ -1459,6 +1498,98 @@ test('a stop over version 2 ends the turn on the idle the agent answers it with'
     fake.backend.interrupt();
     expect(await fake.next('turn.done')).toMatchObject({ promptId: 'prompt-slow', state: 'aborted' });
     await fake.backend.dispose();
+});
+
+describe('over version 2, with each prompt left to the test', () => {
+    // Every `session/prompt` stays with the test, which sends what the agent would.
+    const scripted = async (spec: AcpAgentSpec = SPEC) => {
+        const agent = fakeAcpV2With();
+        let out: (frame: Record<string, unknown>) => void = () => undefined;
+
+        const fake = run({}, {}, spec, (io) => {
+            const program = agent(io);
+            out = (frame) => io.out({ jsonrpc: '2.0', ...frame });
+
+            return {
+                onLine: (line) => {
+                    if ((JSON.parse(line) as Frame).method !== 'session/prompt') {
+                        program.onLine(line);
+                    }
+                }
+            };
+        });
+
+        await fake.backend.start();
+        const root = sessionOf(fake.events);
+        const prompts = () => fake.sent.filter((frame) => frame.method === 'session/prompt');
+
+        return {
+            ...fake,
+            root,
+            answer: (index: number, fields: Record<string, unknown>) => out({ id: prompts()[index]?.id, ...fields }),
+            update: (update: Record<string, unknown>, sessionId = root) => out({ method: 'session/update', params: { sessionId, update } })
+        };
+    };
+
+    const running = { sessionUpdate: 'state_update', state: 'running' };
+    const idle = { sessionUpdate: 'state_update', state: 'idle', stopReason: 'end_turn' };
+
+    test('a refused steer waits for the next turn and leaves the running one open until the session goes idle', async () => {
+        const fake = await scripted({ ...SPEC, steer: 'prompt' });
+        fake.backend.sendTurn(turn('slow'));
+        fake.answer(0, { result: {} });
+        fake.update(running);
+        const steer = fake.backend.steerTurn!(turn('also this'));
+        fake.answer(1, { error: { code: -32000, message: 'busy' } });
+        expect(await steer).toBe(false);
+        expect(fake.events.some((event) => event.type === 'turn.done')).toBe(false);
+        fake.update(idle);
+        expect(await fake.next('turn.done')).toMatchObject({ promptId: 'prompt-slow', state: 'done' });
+        await fake.backend.dispose();
+    });
+
+    test('a refused prompt ends its turn', async () => {
+        const fake = await scripted();
+        fake.backend.sendTurn(turn('hello'));
+        fake.answer(0, { error: { code: -32000, message: 'busy' } });
+        expect(await fake.next('turn.done')).toMatchObject({ promptId: 'prompt-hello', state: 'error', error: 'session/prompt failed: busy' });
+        await fake.backend.dispose();
+    });
+
+    test('the idle of a turn the agent opened itself does not end a prompt that crossed it', async () => {
+        const fake = await scripted();
+        fake.update(running);
+        fake.update({ sessionUpdate: 'agent_message', messageId: 'own', content: [{ type: 'text', text: 'Woke up.' }] });
+        await fake.next('text.delta');
+        fake.backend.sendTurn(turn('hello'));
+        fake.update(idle);
+        fake.answer(0, { result: {} });
+        fake.update(running);
+        fake.update({ sessionUpdate: 'agent_message', messageId: 'reply', content: [{ type: 'text', text: 'Hi.' }] });
+        fake.update(idle);
+        await fake.next('turn.done');
+        expect(fake.events.filter((event) => event.type === 'text.done' || event.type === 'turn.done')).toMatchObject([
+            { type: 'text.done', text: 'Woke up.' },
+            { type: 'text.done', text: 'Hi.' },
+            { type: 'turn.done', promptId: 'prompt-hello', state: 'done' }
+        ]);
+        await fake.backend.dispose();
+    });
+
+    test('a subagent that goes idle does not have a message of its parent read twice', async () => {
+        const fake = await scripted();
+        fake.backend.sendTurn(turn('delegate'));
+        fake.answer(0, { result: {} });
+        fake.update(running);
+        fake.update({ sessionUpdate: 'subagent_update', sessionId: 'child', title: 'Look around', state: { state: 'running' } });
+        fake.update({ sessionUpdate: 'agent_message_chunk', messageId: 'm1', content: { type: 'text', text: 'one two' } });
+        fake.update(idle, 'child');
+        fake.update({ sessionUpdate: 'agent_message', messageId: 'm1', content: [{ type: 'text', text: 'one two' }] });
+        fake.update(idle);
+        await fake.next('turn.done');
+        expect(fake.events.filter((event) => event.type === 'text.done')).toEqual([{ type: 'text.done', ref: 'message-m1', text: 'one two' }]);
+        await fake.backend.dispose();
+    });
 });
 
 test('a sign-in over version 2 goes through auth/login', async () => {

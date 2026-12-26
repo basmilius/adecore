@@ -1,7 +1,7 @@
 import { isRecord } from '@adecore/utils/record';
 import { ChatError } from '../chat-error.ts';
 import { errorText } from '../error-text.ts';
-import { CodexTransport, type CodexClientInfo } from './codex-transport.ts';
+import { CodexTransport, type CodexClientInfo, type CodexDrainSeams } from './codex-transport.ts';
 import type { ProviderThreads, ThreadForkParams, ThreadItemsParams, ThreadProcess } from './threads.ts';
 
 /* One `thread/items/list` answer as far as a reader needs it: the entries newest first, and the cursor to older ones. */
@@ -12,8 +12,13 @@ export function parseThreadItemsPage(result: unknown): { entries: Record<string,
     return { entries: data, nextCursor };
 }
 
+interface AppServer {
+    client: CodexClientInfo;
+    seams: CodexDrainSeams;
+}
+
 /* An app-server started for the questions `work` asks and ended after them, for a chat whose own process may not run. */
-async function withAppServer<T>(client: CodexClientInfo, spec: ThreadProcess, work: (transport: CodexTransport) => Promise<T>): Promise<T> {
+async function withAppServer<T>({ client, seams }: AppServer, spec: ThreadProcess, work: (transport: CodexTransport) => Promise<T>): Promise<T> {
     const transport = new CodexTransport({
         command: spec.command,
         cwd: spec.cwd,
@@ -33,8 +38,8 @@ async function withAppServer<T>(client: CodexClientInfo, spec: ThreadProcess, wo
 
         return await work(transport);
     } finally {
-        transport.end();
-        transport.kill('SIGTERM');
+        // The answer does not wait for the process to end.
+        void transport.drain(seams);
     }
 }
 
@@ -43,8 +48,8 @@ async function withAppServer<T>(client: CodexClientInfo, spec: ThreadProcess, wo
  * running. The app-server reads a thread it never loaded from disk (checked against codex-cli 0.154.0),
  * so nothing has to be resumed first.
  */
-function listThreadItemsOnce(client: CodexClientInfo, spec: ThreadProcess, params: ThreadItemsParams): Promise<unknown> {
-    return withAppServer(client, spec, (transport) => transport.request('thread/items/list', params));
+function listThreadItemsOnce(server: AppServer, spec: ThreadProcess, params: ThreadItemsParams): Promise<unknown> {
+    return withAppServer(server, spec, (transport) => transport.request('thread/items/list', params));
 }
 
 async function nthTurnId(transport: CodexTransport, threadId: string, turns: number): Promise<string | null> {
@@ -73,8 +78,8 @@ async function nthTurnId(transport: CodexTransport, threadId: string, turns: num
  * Asked of a process of its own even while the chat's backend holds the thread: measured against
  * codex-cli 0.154.0, with the original answering on in its own process afterwards.
  */
-function forkThreadOnce(client: CodexClientInfo, spec: ThreadProcess, params: ThreadForkParams): Promise<string> {
-    return withAppServer(client, spec, async (transport) => {
+function forkThreadOnce(server: AppServer, spec: ThreadProcess, params: ThreadForkParams): Promise<string> {
+    return withAppServer(server, spec, async (transport) => {
         let lastTurnId: string | null = null;
 
         if (params.at !== null) {
@@ -108,9 +113,11 @@ function forkThreadOnce(client: CodexClientInfo, spec: ThreadProcess, params: Th
     });
 }
 
-export function codexThreads(client: CodexClientInfo): ProviderThreads {
+export function codexThreads(client: CodexClientInfo, seams: CodexDrainSeams = {}): ProviderThreads {
+    const server = { client, seams };
+
     return {
-        listItems: (spec, params) => listThreadItemsOnce(client, spec, params),
-        fork: (spec, params) => forkThreadOnce(client, spec, params)
+        listItems: (spec, params) => listThreadItemsOnce(server, spec, params),
+        fork: (spec, params) => forkThreadOnce(server, spec, params)
     };
 }

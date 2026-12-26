@@ -403,6 +403,33 @@ describe('code in a prompt follows CommonMark', () => {
         expect(splitSkillPrompt(text, skills).invocation).toBe('/review');
     });
 
+    test('a backtick left open ends with its paragraph, and hides no skill in a later one', () => {
+        for (const blank of ['\n\n', '\r\n  \r\n']) {
+            expect(splitSkillPrompt(`The \` key does nothing.${blank}Use $review on \`main\` please`, skills)).toEqual({
+                lead: `The \` key does nothing.${blank}Use /review on \`main\` please`,
+                invocation: '/review'
+            });
+        }
+
+        expect(splitSkillPrompt('A span `over\n$review` lines', skills).invocation).toBeNull();
+    });
+
+    test('a list item sets where its paragraphs and its code start', () => {
+        for (const text of ['- step one\n\n    then use $review', '10. step one\n\n    then use $review', '- step\n  - deeper\n\n    then use $review']) {
+            expect(splitSkillPrompt(text, skills).invocation).toBe('/review');
+        }
+
+        for (const text of [
+            '- step one\n\n      echo $review',
+            '- step one\n\nDone.\n\n    echo $review',
+            '- ```sh\n\n  echo $review\n  ```',
+            '- step one\n    ```sh\n\n    echo $review\n    ```',
+            '* * *\n\n    echo $review'
+        ]) {
+            expect(splitSkillPrompt(text, skills)).toEqual({ lead: text, invocation: null });
+        }
+    });
+
     test('an inline span closed by the same number of backticks is code', () => {
         expect(splitSkillPrompt('Use $lint and ``echo `$review` ``', skills)).toEqual({ lead: 'Use /lint and ``echo `$review` ``', invocation: '/lint' });
     });

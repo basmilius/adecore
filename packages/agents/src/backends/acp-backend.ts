@@ -42,7 +42,7 @@ import {
 } from './acp-protocol.ts';
 import { soleAgentSignIn } from './acp-sign-in.ts';
 import { AcpSubagents } from './acp-subagents.ts';
-import { acpInitialize, AcpV2Session, sessionV1, type AcpIdleResult, type AcpTurnState } from './acp-versions.ts';
+import { acpInitialize, AcpV2Sessions, sessionV1, type AcpIdleResult, type AcpTurnState } from './acp-versions.ts';
 import type {
     ApprovalDecision,
     BackendChange,
@@ -174,6 +174,10 @@ interface PromptState {
     promptId: string | undefined;
     cancelled: boolean;
     started: boolean;
+    // The agent answered a request of this turn.
+    answered: boolean;
+    // The session still ran a turn when this prompt went out, so an idle before the agent takes the prompt ends that one.
+    crosses: boolean;
     // `session/prompt` requests in flight for this turn: a steer sends one more, and only the last answer ends the turn.
     requests: number;
     // Steers waiting for the agent to take them, which it shows by answering a request of the turn.
@@ -293,7 +297,7 @@ function mcpNameClash(servers: readonly ChatMcpServer[]): [string, string] | nul
  * (new, or the chat's own resumed or loaded), sets the mode and the model, and only then takes a turn.
  * A turn is one `session/prompt` request and ends on its response, or for Copilot on its root agent's
  * `assistant.idle` while the response is still held (`foreground`). An agent that answers `initialize`
- * with version 2 has its frames turned into those of version 1 first (`AcpV2Session`), and its turn
+ * with version 2 has its frames turned into those of version 1 first (`AcpV2Sessions`), and its turn
  * ends when its session goes idle. The client advertises no file
  * system and no terminal, so the agent works with its own tools.
  */
@@ -305,7 +309,9 @@ class AcpBackend implements ChatBackend {
     private readonly protocol: AcpProtocol;
     private readonly subagents: AcpSubagents;
     // Set while the agent speaks version 2, whose frames it turns into those of version 1.
-    private v2: AcpV2Session | null = null;
+    private v2: AcpV2Sessions | null = null;
+    // Whether the session last said it runs, which only version 2 does.
+    private busy = false;
     private transport: JsonRpcTransport | null = null;
     private capabilities: AcpAgentCapabilities | null = null;
     // The launch's MCP servers whose transport the agent takes, which every session request names.
@@ -450,7 +456,8 @@ class AcpBackend implements ChatBackend {
             this.spec.kind === 'copilot' ? COPILOT_CLIENT_META : undefined
         );
 
-        this.v2 = spoken === 2 ? new AcpV2Session() : null;
+        this.v2 = spoken === 2 ? new AcpV2Sessions() : null;
+        this.busy = false;
         const floor = this.spec.minVersion;
         const version = capabilities.agent?.version;
 
@@ -922,7 +929,18 @@ class AcpBackend implements ChatBackend {
         }
 
         const prompt = this.promptBlocks(input);
-        const turn: PromptState = { promptId: input.promptId, cancelled: false, started: false, requests: 0, steers: [], tools: new Set() };
+
+        const turn: PromptState = {
+            promptId: input.promptId,
+            cancelled: false,
+            started: false,
+            answered: false,
+            crosses: this.busy,
+            requests: 0,
+            steers: [],
+            tools: new Set()
+        };
+
         this.prompt = turn;
         this.forgetWake();
         this.emit({ type: 'quiet.watch' });
@@ -941,6 +959,7 @@ class AcpBackend implements ChatBackend {
                 }
 
                 turn.requests -= 1;
+                turn.answered = true;
 
                 for (const take of turn.steers.splice(0)) {
                     take();
@@ -974,6 +993,11 @@ class AcpBackend implements ChatBackend {
                     return;
                 }
 
+                // Over version 2 a refused steer leaves the turn the agent took before it running.
+                if (this.v2 !== null && turn.answered) {
+                    return;
+                }
+
                 // A process that went has its exit tell the thread; anything else ends this turn alone.
                 if (transport.alive && this.prompt === turn && turn.requests === 0) {
                     this.closePrompt();
@@ -999,19 +1023,27 @@ class AcpBackend implements ChatBackend {
             return Promise.resolve(false);
         }
 
+        const context = this.contextPending;
         const prompt = this.promptBlocks(input);
 
         return new Promise<boolean>((resolve, reject) => {
-            turn.steers.push(() => resolve(true));
+            // Over version 2 the answer to an earlier prompt says nothing of this one.
+            if (this.v2 === null) {
+                turn.steers.push(() => resolve(true));
+            }
 
-            this.requestPrompt(transport, turn, prompt).catch((error: unknown) => {
-                // A refusal is an answer: the message waits for the next turn. Anything else leaves the outcome unknown.
-                if (error instanceof JsonRpcError) {
-                    resolve(false);
-                } else {
-                    reject(error);
+            this.requestPrompt(transport, turn, prompt).then(
+                () => resolve(true),
+                (error: unknown) => {
+                    // A refusal is an answer: the message waits for the next turn. Anything else leaves the outcome unknown.
+                    if (error instanceof JsonRpcError) {
+                        this.contextPending ??= context;
+                        resolve(false);
+                    } else {
+                        reject(error);
+                    }
                 }
-            });
+            );
         });
     }
 
@@ -1076,7 +1108,11 @@ class AcpBackend implements ChatBackend {
                 this.protocol.beginCompaction();
             }
 
+            // An agent reads a command only at the start of a prompt, so the pending context waits for the next message.
+            const context = this.contextPending;
+            this.contextPending = null;
             this.sendTurn({ text: '/compact', preamble: null, attachments: [], mentions: [], skills: [] });
+            this.contextPending = context;
 
             return;
         }
@@ -1159,6 +1195,7 @@ class AcpBackend implements ChatBackend {
 
         const turn = this.prompt;
         const idle = turn === null;
+        this.forgetCompact();
 
         if (turn !== null) {
             turn.cancelled = true;
@@ -1459,16 +1496,23 @@ class AcpBackend implements ChatBackend {
      */
     private turnState(state: AcpTurnState): void {
         const turn = this.prompt;
+        this.busy = state.state === 'running';
 
         if (state.state === 'running') {
             if (turn === null) {
                 this.woken ??= { spoken: false, tools: new Set() };
+            } else {
+                turn.started = true;
             }
 
             return;
         }
 
         if (turn !== null) {
+            if (turn.crosses && !turn.started && !turn.answered) {
+                return;
+            }
+
             this.report(state.result);
             this.closePrompt();
             this.keepDaemons();

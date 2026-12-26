@@ -678,6 +678,15 @@ export function autoAllows(mode: RuntimeMode, kind: string | null, inFolders: bo
     return kind !== null && allowed.has(kind) && (inFolders || !WRITING_KINDS.has(kind));
 }
 
+/* The hunk between two texts of the same lines, where one of them lacks the newline at its end. */
+function finalNewlineDiff(lines: readonly string[], gained: boolean): string {
+    const range = `${lines.length},1`;
+    const line = lines.at(-1)!;
+    const bare = '\\ No newline at end of file';
+
+    return [`@@ -${range} +${range} @@`, `-${line}`, ...(gained ? [bare] : []), `+${line}`, ...(gained ? [] : [bare])].join('\n') + '\n';
+}
+
 /* The trimmed hunk between two texts, as one unified diff; null when they are the same. */
 export function unifiedDiff(oldText: string, newText: string): string | null {
     const lines = (text: string): string[] => {
@@ -708,7 +717,7 @@ export function unifiedDiff(oldText: string, newText: string): string | null {
     const added = after.slice(prefix, after.length - suffix);
 
     if (removed.length === 0 && added.length === 0) {
-        return null;
+        return oldText === newText ? null : finalNewlineDiff(before, newText.endsWith('\n'));
     }
 
     const range = (count: number): string => `${count === 0 ? prefix : prefix + 1},${count}`;
@@ -791,7 +800,8 @@ function patchHunks(text: string): Array<{ path: string; diff: string }> {
 
 /* The files a diff of version 2 changes, each with its part of the patch; a file the patch leaves out has none. */
 export function patchChanges(diff: z.infer<typeof PatchSchema>): ChatFileChange[] {
-    const hunks = diff.patch?.format === 'git_patch' ? patchHunks(diff.patch.text) : [];
+    // The longest path first, since `docs/notes.md` ends with the path of a `notes.md` at the root too.
+    const hunks = diff.patch?.format === 'git_patch' ? patchHunks(diff.patch.text).sort((one, other) => other.path.length - one.path.length) : [];
 
     return validItems(PatchChangeSchema, diff.changes).map((change) => ({
         path: change.path,

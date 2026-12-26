@@ -238,6 +238,106 @@ test('a server request whose handling throws gets an internal error reply, and t
     await backend.dispose();
 });
 
+test('a host that throws on an event held behind an image hears of the failure, and of every event after it', async () => {
+    const events: BackendEvent[] = [];
+    let release: () => void = () => undefined;
+
+    const held = new Promise<void>((resolve) => {
+        release = resolve;
+    });
+
+    const fake = inProcess(fakeCodexWith({}));
+
+    const backend = new CodexBackend(
+        {
+            ...launch,
+            spawn: fake.spawn,
+            saveGeneratedImage: async () => {
+                await held;
+
+                throw new Error('No room');
+            }
+        },
+        {
+            onEvent: (event) => {
+                if (event.type === 'text.done') {
+                    throw new Error('the host choked on the text');
+                }
+
+                events.push(event);
+            }
+        },
+        { client: DEFAULT_CODEX_CLIENT }
+    );
+
+    await backend.start();
+    backend.sendTurn({ text: 'image:png', preamble: null, attachments: [], mentions: [], skills: [] });
+    await flush();
+    release();
+    await flush();
+    expect(events.some((event) => event.type === 'turn.done')).toBe(true);
+    expect(events.findLast((event) => event.type === 'failed')).toEqual({ type: 'failed', message: 'the host choked on the text', processAlive: true });
+    await backend.dispose();
+});
+
+test('a Stop ends a goal command where it is, and Codex starts no turn on the goal', async () => {
+    const run = async (stopOn: (event: BackendEvent) => boolean) => {
+        const requests: Array<{ method: string; params: Record<string, unknown> }> = [];
+        const events: BackendEvent[] = [];
+        const fake = inProcess(fakeCodexWith({ requests }));
+
+        const backend: CodexBackend = new CodexBackend(
+            { ...launch, spawn: fake.spawn },
+            {
+                onEvent: (event) => {
+                    events.push(event);
+
+                    if (sent && !stopped && stopOn(event)) {
+                        stopped = true;
+                        backend.interrupt();
+                    }
+                }
+            },
+            { client: DEFAULT_CODEX_CLIENT }
+        );
+
+        let sent = false;
+        let stopped = false;
+        await backend.start();
+        sent = true;
+        backend.sendTurn({ promptId: 'p1', text: '/goal steps:3', preamble: null, attachments: [], mentions: [], skills: [] });
+        await flush();
+        fake.started[0]?.runLater();
+        await flush();
+        await backend.dispose();
+
+        return {
+            methods: requests.map((request) => request.method),
+            goal: events.findLast((event) => event.type === 'goal')?.goal ?? null,
+            ends: events.flatMap((event) => (event.type === 'turn.done' ? [event.state] : []))
+        };
+    };
+
+    const reading = await run((event) => event.type === 'goal');
+    expect(reading.methods).not.toContain('turn/start');
+    expect(reading).toMatchObject({ goal: null, ends: ['aborted'] });
+
+    const setting = await run((event) => event.type === 'goal' && event.goal !== null);
+    expect(setting.methods).not.toContain('turn/start');
+    expect(setting).toMatchObject({ goal: { status: 'paused' }, ends: ['aborted'] });
+
+    // Once the turn started, the interrupt is Codex's to answer; no turn follows it.
+    for (const late of [
+        (event: BackendEvent) => event.type === 'turn.accepted',
+        (event: BackendEvent) => event.type === 'goal' && event.goal?.status === 'active'
+    ]) {
+        const started = await run(late);
+        expect(started.methods).toContain('turn/interrupt');
+        expect(started.goal).toMatchObject({ status: 'paused' });
+        expect(started.ends).toHaveLength(1);
+    }
+});
+
 test('a terminal left behind by its turn whose process Codex no longer lists ends stopped, while a live one keeps running', async () => {
     const fake = inProcess(fakeCodexWith({}));
     const events: BackendEvent[] = [];
