@@ -1,24 +1,7 @@
 import { describe, expect, test } from 'bun:test';
-import { UIProvider } from '@adecore/ui';
-import i18next from 'i18next';
-import type { ReactNode } from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
-import type { DatabaseClient } from '../client/types.ts';
-import { DatabaseProvider } from '../DatabaseProvider.tsx';
 import type { GridColumn } from '../grid/types.ts';
+import { render } from '../testing/markup.tsx';
 import { ValuePanel, type ValuePanelProps } from './ValuePanel.tsx';
-
-const i18n = i18next.createInstance();
-
-await i18n.init({ lng: 'en', fallbackLng: 'en', resources: {}, interpolation: { escapeValue: false } });
-
-function render(node: ReactNode): string {
-    return renderToStaticMarkup(
-        <UIProvider i18n={i18n}>
-            <DatabaseProvider client={{} as DatabaseClient}>{node}</DatabaseProvider>
-        </UIProvider>
-    );
-}
 
 function column(kind: GridColumn['kind'], extra: Partial<GridColumn> = {}): GridColumn {
     return { name: 'body', type: 'TEXT', kind, ...extra };

@@ -126,5 +126,5 @@ export function shownOfEdit(value: EditValue): Shown {
         return { kind: 'binary', hex: value.hex, length: value.hex.length / 2 };
     }
 
-    return value as Shown;
+    return value;
 }
