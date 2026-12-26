@@ -41,7 +41,7 @@ const QUANTITY = /^(-?\d+(?:\.\d+)?)\s*([^\d\s.,-][^\d]*)?$/;
 /* The schema a prop is checked against once it is given: an optional or defaulted one without its wrapper. */
 export function uiInnerSchema(schema: z.ZodType): z.ZodType {
     const def = uiSchemaDef(schema);
-    const wrapped = def.type === 'optional' || def.type === 'default' || def.type === 'nullable';
+    const wrapped = def.type === 'optional' || def.type === 'default';
 
     return wrapped && def.innerType ? uiInnerSchema(def.innerType) : schema;
 }
@@ -69,7 +69,7 @@ export function uiPropOptions(schema: z.ZodType): string[] | null {
 }
 
 /* How a prop is written with this value: quoted for text, braced for the rest. */
-export function uiWritten(key: string, value: unknown): string {
+function uiWritten(key: string, value: unknown): string {
     return typeof value === 'string' ? `${key}=${JSON.stringify(value)}` : `${key}={${JSON.stringify(value)}}`;
 }
 

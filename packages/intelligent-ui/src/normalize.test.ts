@@ -1,17 +1,9 @@
-import { afterEach, beforeEach, describe, expect, setSystemTime, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import { UI_COMPONENT_ALIASES } from './aliases.ts';
+import { block } from './block.fixture.test.ts';
 import { isUiComponent, UI_CATALOG } from './catalog.ts';
-import { compileUiBlock } from './compiler.ts';
 import type { UiViewNode } from './model.ts';
 import { evaluateUiBlock, UiState } from './runtime.ts';
-
-// A stopped clock, so a slow runner cannot spend the time budget of a UI block before it is built.
-beforeEach(() => setSystemTime(Date.now()));
-afterEach(() => setSystemTime());
-
-function block(source: string, final = true) {
-    return compileUiBlock(source, { id: 'block', final, limits: { milliseconds: 5000 } });
-}
 
 interface Reading {
     codes: string[];

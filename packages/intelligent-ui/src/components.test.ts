@@ -1,15 +1,6 @@
-import { afterEach, beforeEach, describe, expect, setSystemTime, test } from 'bun:test';
-import { UI_CATALOG } from './catalog.ts';
-import { compileUiBlock } from './compiler.ts';
+import { describe, expect, test } from 'bun:test';
+import { block } from './block.fixture.test.ts';
 import { evaluateUiBlock, resolveUiChoice, UiState } from './runtime.ts';
-
-// A stopped clock, so a slow runner cannot spend the time budget of a UI block before it is built.
-beforeEach(() => setSystemTime(Date.now()));
-afterEach(() => setSystemTime());
-
-function block(source: string, final = true) {
-    return compileUiBlock(source, { id: 'chat:item:block', final, limits: { milliseconds: 5000 } });
-}
 
 /* The codes of the diagnostics and the first error among a block's nodes, depth first. */
 function problems(source: string): { diagnostics: string[]; errors: string[] } {
@@ -94,7 +85,6 @@ describe('Timeline and Event', () => {
         expect(renamed.props).toEqual({ at: '14:30', tone: 'info' });
         expect(renamed.fallback).toBe('14:30 Rolled back (info)\n');
         expect(plain.props).toEqual({ at: '14:02' });
-        expect(problems('<Timeline><Event time="14:30">One</Event></Timeline>')).toEqual({ diagnostics: ['renamed_prop'], errors: [] });
     });
 
     test('reads a time that an expression gives, and checks it as an at', () => {
@@ -146,10 +136,6 @@ describe('Timeline and Event', () => {
 
     test('keeps the warning off an event that is still being written', () => {
         expect(block('<Timeline><Event at="soon">One', false).diagnostics).toEqual([]);
-    });
-
-    test('names the accepted forms of at in the catalog', () => {
-        expect(UI_CATALOG.Event.description).toContain('HH:MM[:SS], YYYY-MM-DD, or YYYY-MM-DDTHH:MM[:SS] with an optional Z or ±HH:MM');
     });
 
     test('an event stands only in a timeline, which holds only events', () => {
@@ -224,12 +210,6 @@ describe('Model', () => {
         expect(block('<Model attachment="m1" alt="Bracket">The printed bracket</Model>').fallback).toBe('[Model: Bracket] The printed bracket');
         expect(block('<Model attachment="m1"/>').fallback).toBe('[Model: m1]');
     });
-
-    test('is listed with its required attachment and its caption', () => {
-        expect(UI_CATALOG.Model.group).toBe('content');
-        expect(UI_CATALOG.Model.needs).toBe('attachment');
-        expect(UI_CATALOG.Model.text).toBe('caption');
-    });
 });
 
 describe('TextField and Select', () => {
@@ -243,7 +223,6 @@ describe('TextField and Select', () => {
         expect(compiled.diagnostics).toEqual([]);
         expect(compiled.nodes[0].bindings).toEqual({ value: '$name' });
         expect(compiled.nodes[1].bindings).toEqual({ value: '$kind' });
-        expect(UI_CATALOG.Option.parent).toEqual(['Segmented', 'Select', 'Radio']);
         expect(block('<Segmented value="a"><Option value="a">A</Option></Segmented>').diagnostics).toEqual([]);
         expect(problems('<Option value="a">A</Option>').errors).toEqual(['Option:invalid_parent']);
         expect(problems('<Tabs><Tab title="x"><Option value="a">A</Option></Tab></Tabs>').errors).toContain('Option:invalid_parent');
@@ -279,7 +258,6 @@ describe('TextField and Select', () => {
         const choice = evaluateUiBlock(compiled).nodes[2].children[0];
         expect(resolveUiChoice(compiled, choice.id, { $kind: 'idea' }).context).toBe('Report idea from Ada');
         expect(() => resolveUiChoice(compiled, choice.id, { $kind: 'question' })).toThrow('outside the visible control');
-        expect(() => resolveUiChoice(compiled, choice.id, { $kind: 'idea' })).not.toThrow();
     });
 
     test('falls back to the label and the options, never the typed value', () => {

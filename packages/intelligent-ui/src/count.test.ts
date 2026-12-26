@@ -1,14 +1,6 @@
-import { afterEach, beforeEach, describe, expect, setSystemTime, test } from 'bun:test';
-import { compileUiBlock } from './compiler.ts';
+import { describe, expect, test } from 'bun:test';
+import { block } from './block.fixture.test.ts';
 import { evaluateUiBlock } from './runtime.ts';
-
-// A stopped clock, so a slow runner cannot spend the time budget of a UI block before it is built.
-beforeEach(() => setSystemTime(Date.now()));
-afterEach(() => setSystemTime());
-
-function block(source: string, final = true) {
-    return compileUiBlock(source, { id: 'chat:item:block', final, limits: { milliseconds: 5000 } });
-}
 
 describe('the number of children after an Each or a Show drew them', () => {
     const ids = (count: number) => JSON.stringify(Array.from({ length: count }, (_, i) => `a${i}`));

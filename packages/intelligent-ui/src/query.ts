@@ -1,11 +1,11 @@
 import { UiBudget, UiFailure, type UiLimits } from './budget.ts';
 import { UI_CATALOG_VERSION } from './catalog.ts';
 import type { UiBlock } from './compiler.ts';
-import { copyUiValue, evaluateUiExpression, sameUiValue, type UiValue } from './expression.ts';
+import { copyUiValue, evaluateUiExpression, type UiValue } from './expression.ts';
 import { uiChildrenFallback, uiNodeFallback } from './fallback.ts';
-import { uiVisibleInputs } from './inputs.ts';
+import { submittedState, uiVisibleInputs } from './inputs.ts';
 import { type UiViewNode } from './model.ts';
-import { evaluateUiBlock, uiInputValues, UiState } from './runtime.ts';
+import { evaluateUiBlock, UiState } from './runtime.ts';
 
 export function uiValidatedState(
     block: UiBlock,
@@ -17,23 +17,7 @@ export function uiValidatedState(
         throw new UiFailure('invalid_block', 'Only completed supported blocks can resolve input.');
     }
 
-    const values = copyUiValue(input, new UiBudget(limits)) as Record<string, UiValue>;
-    const state = new UiState(block, limits);
-
-    for (const [name, value] of Object.entries(queries)) {
-        state.setQuery(name, value, block);
-    }
-
-    const allowed = uiInputValues(block, state);
-
-    for (const [key, value] of Object.entries(values)) {
-        if (!Object.hasOwn(allowed, key)) {
-            throw new UiFailure('refused_binding', 'Only declared input bindings can be submitted.');
-        }
-
-        state.set(key, value);
-    }
-
+    const { state, changed } = submittedState(block, input, queries, limits);
     const evaluated = evaluateUiBlock(block, state, limits);
 
     if (evaluated.diagnostics.some((diagnostic) => diagnostic.code === 'budget_exceeded')) {
@@ -42,10 +26,8 @@ export function uiValidatedState(
 
     const visible = uiVisibleInputs(block, evaluated.nodes, state.scope());
 
-    for (const [key, value] of Object.entries(values)) {
-        if (!sameUiValue(value, allowed[key]) && !visible.has(key)) {
-            throw new UiFailure('invalid_value', 'An input value is outside the visible control’s allowed values.');
-        }
+    if ([...changed].some((name) => !visible.has(name))) {
+        throw new UiFailure('invalid_value', 'An input value is outside the visible control’s allowed values.');
     }
 
     return state;

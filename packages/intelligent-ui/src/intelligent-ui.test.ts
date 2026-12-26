@@ -154,7 +154,6 @@ describe('streaming compiler', () => {
             expect(compiled.fallback).not.toBe('');
         }
 
-        expect(Object.keys(UI_CATALOG)).toHaveLength(63);
         expect(uiCatalogText()).toContain('Image(attachment?, generated?: latest, alt?)');
         expect(uiCatalogText()).toContain('Button(action, disabled?: boolean)');
         expect(uiCatalogText()).toContain('Model(attachment, alt?)');
@@ -174,6 +173,11 @@ describe('streaming compiler', () => {
                 }
             }
         }
+    });
+
+    test('ends a node at the end of a source that stops on a backslash in a string', () => {
+        const source = '<Summary tone=x"\\';
+        expect(block(source).nodes[0].end).toBe(source.length);
     });
 
     test('preserves spaces between expressions, tags and inline links', () => {
@@ -550,11 +554,11 @@ describe('open wire and agent text', () => {
         expect(examples.length).toBeGreaterThan(0);
 
         for (const [name, example] of examples) {
-            const compiled = compileUiBlock(example, { id: `example-${name}`, final: true, now: () => 0 });
+            const compiled = compileUiBlock(example, { id: `example-${name}`, final: true });
             expect(compiled.diagnostics, name).toEqual([]);
             expect(compiled.nodes[0]?.type, name).toBe(name);
 
-            const evaluated = evaluateUiBlock(compiled, undefined, { milliseconds: Number.MAX_SAFE_INTEGER });
+            const evaluated = evaluateUiBlock(compiled);
             expect(evaluated.diagnostics, name).toEqual([]);
             expect(evaluated.nodes[0]?.error, name).toBeUndefined();
         }

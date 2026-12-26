@@ -155,13 +155,13 @@ function joinedWords(children: readonly UiSyntaxNode[]): UiExpression {
     };
 }
 
-/* The keys besides `label` that hold a finite number in some row of a chart's data. */
+/* The keys besides `label` that hold a number in some row of a chart's data. */
 function chartSeries(data: unknown): number {
     const keys = new Set<string>();
 
     for (const row of Array.isArray(data) ? data : []) {
-        for (const [key, value] of Object.entries((row ?? {}) as Record<string, unknown>)) {
-            if (key !== 'label' && typeof value === 'number' && Number.isFinite(value)) {
+        for (const [key, value] of Object.entries(row)) {
+            if (key !== 'label' && typeof value === 'number') {
                 keys.add(key);
             }
         }
@@ -217,11 +217,6 @@ function editDistance(first: string, second: string): number {
     }
 
     return row[second.length];
-}
-
-/* Whether a child can give a Choice words: a component, an expression, or text that is more than whitespace. */
-function isLabelSource(child: UiSyntaxNode): boolean {
-    return child.type !== '$text' || child.expression !== undefined || (child.text ?? '').trim() !== '';
 }
 
 export function compileUiBlock(source: string, options: UiCompileOptions): UiBlock {
@@ -553,7 +548,7 @@ export function compileUiBlock(source: string, options: UiCompileOptions): UiBlo
             }
 
             // A Choice sends its label, so one without a label can never send; whether it closed is only known once final.
-            if (syntax.type === 'Choice' && syntax.complete && !children.some(isLabelSource)) {
+            if (syntax.type === 'Choice' && syntax.complete && !children.some((child) => child.type !== '$text' || isWords(child))) {
                 throw new UiFailure('invalid_props', 'A choice needs a visible label.');
             }
         } catch (error) {
@@ -667,10 +662,8 @@ export class UiCompiler {
         let characters = 0;
         let nodes = 0;
         let exhausted = false;
-        const now = this.options.now ?? Date.now;
         const language = this.options.fenceLanguage ?? UI_FENCE_LANGUAGE;
         const diagnostics = this.options.limits?.diagnostics ?? UI_LIMITS.diagnostics;
-        const started = UI_REPLY_LIMITS.milliseconds > 0 ? now() : 0;
 
         const nodeCount = (items: readonly UiNode[]): number => items.reduce((count, node) => count + 1 + nodeCount(node.children), 0);
 
@@ -711,7 +704,7 @@ export class UiCompiler {
             const complete = closed || update.final === true;
             characters += codeEnd - codeStart;
 
-            if (characters > UI_REPLY_LIMITS.characters || (UI_REPLY_LIMITS.milliseconds > 0 && now() - started > UI_REPLY_LIMITS.milliseconds)) {
+            if (characters > UI_REPLY_LIMITS.characters) {
                 blocks.push(rejected(start, codeStart, codeEnd, end, complete));
                 exhausted = true;
 
