@@ -6,6 +6,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { ChatHostProvider, type ChatHost, type ShellCodeBlockContext } from '../../host/host';
 import type { Referable } from '../../host/references';
+import { lendPage } from '../../page-globals.fixture.test';
 import type { Highlighter } from './highlighter';
 import { splitMarkdownBlocks } from './markdown-blocks';
 import { ReferenceLookupContext } from './reference-lookup';
@@ -289,30 +290,14 @@ const host: Partial<ChatHost> = {
 
 describe('a streaming reply in a page', () => {
     const page = createPage();
-    const fromPage = ['window', 'document', 'Node', 'Element', 'HTMLElement'] as const;
-    const names = [...fromPage, 'IS_REACT_ACT_ENVIRONMENT'] as const;
-    const previous = names.map((name) => Object.getOwnPropertyDescriptor(globalThis, name));
+    let restoreGlobals: () => void;
     let root: Root;
 
     beforeAll(() => {
-        for (const name of fromPage) {
-            Object.defineProperty(globalThis, name, { value: name === 'window' ? page.window : page.window[name], configurable: true });
-        }
-
-        Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { value: true, configurable: true });
+        restoreGlobals = lendPage(page);
     });
 
-    afterAll(() => {
-        names.forEach((name, index) => {
-            const descriptor = previous[index];
-
-            if (descriptor === undefined) {
-                Reflect.deleteProperty(globalThis, name);
-            } else {
-                Object.defineProperty(globalThis, name, descriptor);
-            }
-        });
-    });
+    afterAll(() => restoreGlobals());
 
     async function show(text: string, streaming: boolean): Promise<void> {
         await act(async () =>

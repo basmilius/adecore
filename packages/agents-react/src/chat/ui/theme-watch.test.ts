@@ -1,43 +1,28 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { createPage } from '@adecore/editor/testing';
+import { lendGlobals } from '../../page-globals.fixture.test';
 import { watchTheme } from './theme-watch';
 
 /* Frames that run only when a test says so; the page's window falls through to these globals. */
 let frames: Map<number, FrameRequestCallback>;
 let nextFrame: number;
-const NAMES = ['requestAnimationFrame', 'cancelAnimationFrame'] as const;
-let previous: (PropertyDescriptor | undefined)[];
+let restoreGlobals: () => void;
 
 beforeEach(() => {
     frames = new Map();
     nextFrame = 1;
-    previous = NAMES.map((name) => Object.getOwnPropertyDescriptor(globalThis, name));
 
-    const request = (callback: FrameRequestCallback): number => {
-        frames.set(nextFrame, callback);
+    restoreGlobals = lendGlobals({
+        requestAnimationFrame: (callback: FrameRequestCallback): number => {
+            frames.set(nextFrame, callback);
 
-        return nextFrame++;
-    };
-
-    const cancel = (handle: number): void => {
-        frames.delete(handle);
-    };
-
-    Object.defineProperty(globalThis, 'requestAnimationFrame', { value: request, configurable: true, writable: true });
-    Object.defineProperty(globalThis, 'cancelAnimationFrame', { value: cancel, configurable: true, writable: true });
-});
-
-afterEach(() => {
-    NAMES.forEach((name, index) => {
-        const descriptor = previous[index];
-
-        if (descriptor === undefined) {
-            Reflect.deleteProperty(globalThis, name);
-        } else {
-            Object.defineProperty(globalThis, name, descriptor);
-        }
+            return nextFrame++;
+        },
+        cancelAnimationFrame: (handle: number) => frames.delete(handle)
     });
 });
+
+afterEach(() => restoreGlobals());
 
 /* Lets the observer deliver its records, then runs the frames that were asked for by then. */
 async function nextPaint(): Promise<void> {

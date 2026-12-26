@@ -1,7 +1,7 @@
 import type { ProviderInfo, ProviderPlatform, ProviderSignIn } from '@adecore/agent-contracts';
-import { Button, copyText, Icon, Pill, Segmented } from '@adecore/ui';
+import { Button, CopyButton, Icon, Pill, Segmented } from '@adecore/ui';
 import clsx from 'clsx';
-import { Check, Copy, ExternalLink, SquareTerminal } from 'lucide-react';
+import { Check, ExternalLink, SquareTerminal } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { useChatHost } from '../host/host';
@@ -11,22 +11,10 @@ import { installPlatforms, installStepStates, pagePlatform, type InstallStepStat
 import { CliMark } from './parts';
 
 function CommandBlock({ command }: { command: string }) {
-    const { t } = useTranslation('agent-providers');
-    const [copied, setCopied] = useState<string | null>(null);
-
-    const copy = async (): Promise<void> => {
-        if (await copyText(command)) {
-            setCopied(command);
-        }
-    };
-
     return (
         <div className="flex min-w-0 items-center gap-2 rounded-lg border border-border bg-surface-sunken py-1 pr-1 pl-3">
             <code className="min-w-0 grow font-mono text-code break-all text-text select-text">{command}</code>
-            <Button size="xs" onClick={() => void copy()}>
-                <Icon icon={copied === command ? Check : Copy} size={12} />
-                {copied === command ? t('install.copied') : t('install.copy')}
-            </Button>
+            <CopyButton key={command} text={command} showLabel size="xs" />
         </div>
     );
 }

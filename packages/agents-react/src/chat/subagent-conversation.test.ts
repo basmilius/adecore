@@ -1,8 +1,9 @@
 import { describe, expect, test } from 'bun:test';
-import type { AgentEventType, AgentRequestType, ChatApprovalItem, ChatSubagentPayload, ChatSubagentResult } from '@adecore/agent-contracts';
+import type { AgentRequestType, ChatApprovalItem, ChatSubagentPayload, ChatSubagentResult } from '@adecore/agent-contracts';
 import type { Tolerant } from '@adecore/agent-contracts/tolerance';
 import type { ChatThreadItem } from '../chat-sink';
-import { ChatTransportError, type ChatEventMap, type ChatRequestMap, type ChatTransport, type ChatTransportStatus } from '../transport';
+import { ChatTransportError, type ChatRequestMap } from '../transport';
+import { FakeLink } from '../transport.fixture.test';
 import { mergeNewest, SubagentConversation, type SubagentConversationState } from './subagent-conversation';
 
 function note(id: string, text = id): ChatThreadItem {
@@ -10,8 +11,7 @@ function note(id: string, text = id): ChatThreadItem {
 }
 
 /* A machine that answers `chat.subagent` from a list the test grows, newest page first with offsets as cursors. */
-class FakeMachine implements ChatTransport {
-    status: ChatTransportStatus = 'open';
+class FakeMachine extends FakeLink {
     conversation: ChatThreadItem[] = [];
     readonly asked: ChatSubagentPayload[] = [];
     fail: ChatTransportError | null = null;
@@ -19,8 +19,6 @@ class FakeMachine implements ChatTransport {
     pending: ChatSubagentResult['pending'];
     // Refuses only the next request, the way a record that was just rewritten refuses one cursor.
     failNext: ChatTransportError | null = null;
-    private readonly handlers = new Map<string, Set<(payload: unknown) => void>>();
-    private readonly statusHandlers = new Set<(status: ChatTransportStatus) => void>();
 
     request<T extends AgentRequestType>(type: T, payload: ChatRequestMap[T]['payload']): Promise<ChatRequestMap[T]['result']> {
         if (type !== 'chat.subagent') {
@@ -49,34 +47,6 @@ class FakeMachine implements ChatTransport {
         };
 
         return Promise.resolve(result as ChatRequestMap[T]['result']);
-    }
-
-    on<E extends AgentEventType>(event: E, handler: (payload: ChatEventMap[E]) => void): () => void {
-        const set = this.handlers.get(event) ?? new Set();
-        set.add(handler as (payload: unknown) => void);
-        this.handlers.set(event, set);
-
-        return () => set.delete(handler as (payload: unknown) => void);
-    }
-
-    subscribeStatus(handler: (status: ChatTransportStatus) => void): () => void {
-        this.statusHandlers.add(handler);
-
-        return () => this.statusHandlers.delete(handler);
-    }
-
-    emit<E extends AgentEventType>(event: E, payload: ChatEventMap[E]): void {
-        for (const handler of this.handlers.get(event) ?? []) {
-            handler(payload);
-        }
-    }
-
-    setStatus(status: ChatTransportStatus): void {
-        this.status = status;
-
-        for (const handler of this.statusHandlers) {
-            handler(status);
-        }
     }
 }
 

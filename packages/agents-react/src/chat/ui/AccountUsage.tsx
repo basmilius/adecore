@@ -1,12 +1,9 @@
 import type { UsageLimitsProvider } from '@adecore/agent-contracts';
 import { formatPercent } from '@adecore/ui/format';
-import clsx from 'clsx';
+import { usageLevel, type UsageLevel } from '../../usage/limit-groups';
 import { WindowRings } from '../../usage/WindowRings';
 
-/* Red where a window is nearly spent, amber where it is worth knowing, as the usage bars have it. */
-function toneOf(used: number): string {
-    return used >= 0.9 ? 'text-status-error' : used >= 0.7 ? 'text-status-needs-you' : 'text-text-muted';
-}
+const TEXT_TONES: Record<UsageLevel, string> = { spent: 'text-status-error', low: 'text-status-needs-you', ok: 'text-text-muted' };
 
 /*
  * How much room an account has, at the end of a row that names it: the fullest window's percent and a ring per window,
@@ -21,7 +18,7 @@ export function AccountUsage({ entry }: { entry: UsageLimitsProvider | null }) {
 
     return (
         <span className="ml-auto flex shrink-0 items-center gap-2 pl-3 text-xs tabular-nums">
-            <span aria-hidden className={clsx(toneOf(fullest.used))}>
+            <span aria-hidden className={TEXT_TONES[usageLevel(fullest.used)]}>
                 {formatPercent(Math.round(fullest.used * 100))}
             </span>
             <WindowRings windows={entry.windows} />
