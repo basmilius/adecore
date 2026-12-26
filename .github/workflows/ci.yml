@@ -127,7 +127,7 @@ jobs:
       - name: 🧪 Test the database client, host and helper
         run: |
           bun run test:helper
-          bun test ./packages/database/src/ddl/ddl.integration.test.ts
+          bun --conditions=source test ./packages/database/src/ddl/ddl.integration.test.ts
         env:
           ADECORE_REQUIRE_DATABASE_HELPER: '1'
 
@@ -183,7 +183,7 @@ jobs:
           ADECORE_REQUIRE_DATABASE_HELPER: '1'
 
       - name: 🧪 Test DDL against SQLite, MariaDB and MySQL
-        run: bun test ./packages/database/src/ddl/ddl.integration.test.ts
+        run: bun --conditions=source test ./packages/database/src/ddl/ddl.integration.test.ts
         env:
           ADECORE_REQUIRE_DATABASE_HELPER: '1'
           ADECORE_TEST_MARIADB_URL: mysql://root:test@127.0.0.1:33061
