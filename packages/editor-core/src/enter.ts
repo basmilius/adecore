@@ -1,10 +1,11 @@
 import { editRegions } from './edit-regions.ts';
-import type { EditSource } from './edit-source.ts';
+import type { CaretEdit, EditSource } from './edit-source.ts';
 import { commentSyntax } from './languages.ts';
 import { hasHashComments, isBraced, isPhp, openers } from './lexical.ts';
 import { whitespaceOf } from './line-text.ts';
 import { hasJsx, isJsxAttributeValue } from './markup-regions.ts';
 import type { DocumentLine } from './rope.ts';
+import { escapeRegExp } from './search.ts';
 import { indentationColumn } from './structure.ts';
 import type { TypingContext } from './typing-state.ts';
 
@@ -17,14 +18,6 @@ export interface EnterOptions {
     smart: boolean;
     /* The plan may touch text away from the caret. Off when several carets could meet. */
     reach: boolean;
-}
-
-/* The text that replaces `[from, to)` and where the caret lands in it. */
-export interface EnterPlan {
-    from: number;
-    to: number;
-    text: string;
-    caret: number;
 }
 
 const plusLanguages = 'typescript javascript typescriptreact javascriptreact tsx jsx ts js mjs cjs mts cts java csharp cs kotlin scala dart swift go groovy';
@@ -50,10 +43,6 @@ const commentOpener = /(?:^|[\s([{,;=])\/\*/gm;
 
 function isIndentOnly(text: string): boolean {
     return /^[\t ]*$/.test(text);
-}
-
-function escapeForPattern(text: string): string {
-    return text.replace(/[.*+?^${}()|[\]\\/-]/g, '\\$&');
 }
 
 /*
@@ -94,7 +83,7 @@ class Enter {
         this.options = options;
     }
 
-    plan(from: number, to: number): EnterPlan {
+    plan(from: number, to: number): CaretEdit {
         const { source, options } = this;
         const index = source.lineAt(from);
 
@@ -111,7 +100,7 @@ class Enter {
     }
 
     /* The plan inside a comment or a string, or null where Enter acts as in code. */
-    private inLiteral(from: number, to: number, context: TypingContext, index: number): EnterPlan | null {
+    private inLiteral(from: number, to: number, context: TypingContext, index: number): CaretEdit | null {
         if (context.mode === 'block-comment') {
             return this.inBlockComment(from, to, context, index);
         }
@@ -154,7 +143,7 @@ class Enter {
         return lineContinues(this.source, this.options.language, index);
     }
 
-    private inCode(from: number, to: number, lineContext: TypingContext, index: number): EnterPlan {
+    private inCode(from: number, to: number, lineContext: TypingContext, index: number): CaretEdit {
         const { source, options } = this;
         const line = source.line(index);
         const before = source.slice(line.start, from);
@@ -173,7 +162,7 @@ class Enter {
         const base = context.mode === 'code' ? this.baseIndent(index) : leading;
         const start = leading.length < before.length ? base : leading;
 
-        const plain = (indent: string): EnterPlan => ({ from, to: afterWhitespace, text: newline + indent, caret: newline.length + indent.length });
+        const plain = (indent: string): CaretEdit => ({ from, to: afterWhitespace, text: newline + indent, caret: newline.length + indent.length });
 
         if (context.mode === 'code' || (isPhp(language) && context.mode === 'html')) {
             const tag = this.openTag(trimmed, index);
@@ -181,7 +170,7 @@ class Enter {
             if (tag) {
                 const inner = start + unit;
 
-                if (new RegExp(`^</${escapeForPattern(tag)}\\s*>`, 'i').test(source.slice(afterWhitespace, line.end))) {
+                if (new RegExp(`^</${escapeRegExp(tag)}\\s*>`, 'i').test(source.slice(afterWhitespace, line.end))) {
                     return { from, to: afterWhitespace, text: newline + inner + newline + start, caret: newline.length + inner.length };
                 }
 
@@ -231,7 +220,7 @@ class Enter {
         newline: string,
         base: string,
         inner: string
-    ): EnterPlan | null {
+    ): CaretEdit | null {
         const tail = rest.trimStart();
 
         if (tail === '' || /^[)\];,%<?]/.test(tail)) {
@@ -310,7 +299,7 @@ class Enter {
         return dashes ? start + ' '.repeat(dashes.length - whitespaceOf(text).length) : start;
     }
 
-    private inLineComment(from: number, context: TypingContext, index: number): EnterPlan | null {
+    private inLineComment(from: number, context: TypingContext, index: number): CaretEdit | null {
         const { source, options } = this;
         const line = source.line(index);
         const commentStart = context.commentStart;
@@ -322,7 +311,7 @@ class Enter {
             return null;
         }
 
-        const marker = new RegExp(`^${escapeForPattern(token)}${token === '//' ? '[/!]?' : token === '#' ? '#*' : ''}`).exec(
+        const marker = new RegExp(`^${escapeRegExp(token)}${token === '//' ? '[/!]?' : token === '#' ? '#*' : ''}`).exec(
             source.slice(commentStart, line.end)
         )?.[0];
 
@@ -360,7 +349,7 @@ class Enter {
         return { from, to: textStart, text, caret: text.length };
     }
 
-    private inString(from: number, context: TypingContext, index: number): EnterPlan | null {
+    private inString(from: number, context: TypingContext, index: number): CaretEdit | null {
         const { source, options } = this;
         const operator = concatenation.get(context.embedded ?? options.language.toLowerCase());
         const quote = context.quote;
@@ -470,7 +459,7 @@ class Enter {
         return false;
     }
 
-    private inBlockComment(from: number, to: number, context: TypingContext, index: number): EnterPlan | null {
+    private inBlockComment(from: number, to: number, context: TypingContext, index: number): CaretEdit | null {
         const { source, options } = this;
         const syntax = commentSyntax(options.language, source.region(index));
         const open = context.commentStart;
@@ -584,6 +573,6 @@ class Enter {
     }
 }
 
-export function planEnter(source: EditSource, from: number, to: number, options: EnterOptions): EnterPlan {
+export function planEnter(source: EditSource, from: number, to: number, options: EnterOptions): CaretEdit {
     return new Enter(source, options).plan(from, to);
 }

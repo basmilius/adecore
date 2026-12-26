@@ -2,19 +2,10 @@ import type { EditSource } from './edit-source.ts';
 import { lineContinues } from './enter.ts';
 import type { FoldingRange } from './fold-types.ts';
 import { isBlank, textStart, whitespaceOf } from './line-text.ts';
+import { indentationColumn } from './structure.ts';
 
 export function indentWidth(text: string, tabSize: number): number {
-    return visualWidth(whitespaceOf(text), tabSize);
-}
-
-export function visualWidth(text: string, tabSize: number): number {
-    let width = 0;
-
-    for (const character of text) {
-        width += character === '\t' ? tabSize - (width % tabSize) : 1;
-    }
-
-    return width;
+    return indentationColumn(whitespaceOf(text), tabSize);
 }
 
 /* The `{` brackets the offset is inside, innermost first. None in a string, a comment or markup, and an `${` of a template is no block. */
@@ -251,8 +242,6 @@ function isAttribute(source: EditSource, line: number): boolean {
     return true;
 }
 
-const NO_STRUCTURE: readonly FoldingRange[] = [];
-
 /* The offset of the bracket that is still open at the start of a line and is no block of statements. */
 function enclosingOpener(source: EditSource, line: number): number | null {
     const open = source.context(source.line(line).start).bracket;
@@ -298,7 +287,7 @@ function statementLast(source: EditSource, from: number, language: string): numb
  * The lines of the statement a line belongs to. A doc comment and the attributes right above it are part of it, a line
  * in them stands for the statement below, and a range a server or a bracket pair folds from its first line sets its end.
  */
-export function statementAt(source: EditSource, line: number, language: string, structure: readonly FoldingRange[] = NO_STRUCTURE): StatementRange {
+export function statementAt(source: EditSource, line: number, language: string, structure: readonly FoldingRange[]): StatementRange {
     let code = line;
     const doc = docCommentAt(source, code);
 

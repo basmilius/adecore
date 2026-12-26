@@ -82,8 +82,13 @@ export function lexerRules(language: string): LexerRules {
     };
 }
 
+/* JavaScript and TypeScript in every spelling, without the languages that only embed them. */
+export function isPlainScript(language: string): boolean {
+    return /^(typescript|javascript|typescriptreact|javascriptreact|tsx|jsx|ts|js|mjs|cjs|mts|cts)$/i.test(language);
+}
+
 export function isScript(language: string): boolean {
-    return /^(typescript|javascript|typescriptreact|javascriptreact|tsx|jsx|ts|js|mjs|cjs|mts|cts|vue)$/i.test(language);
+    return isPlainScript(language) || /^vue$/i.test(language);
 }
 
 export function isPhp(language: string): boolean {
@@ -104,7 +109,7 @@ export function indentsByBrackets(language: string): boolean {
 }
 
 export function hasSmartSemicolon(language: string): boolean {
-    return /^(typescript|javascript|typescriptreact|javascriptreact|tsx|jsx|ts|js|mjs|cjs|mts|cts|php)$/i.test(language);
+    return isPlainScript(language) || isPhp(language);
 }
 
 export function isWordCharacter(character: string): boolean {
@@ -133,9 +138,5 @@ export function startsExpressionAfter(character: string): boolean {
 
 /* The character that ends a statement in a language, or null where a line break does. */
 export function statementTerminator(language: string): ';' | null {
-    return /^(typescript|javascript|typescriptreact|javascriptreact|tsx|jsx|ts|js|mjs|cjs|mts|cts|php|java|c|cpp|c\+\+|csharp|cs|rust|rs|dart|zig|glsl|hlsl|scala)$/i.test(
-        language
-    )
-        ? ';'
-        : null;
+    return isPlainScript(language) || /^(php|java|c|cpp|c\+\+|csharp|cs|rust|rs|dart|zig|glsl|hlsl|scala)$/i.test(language) ? ';' : null;
 }

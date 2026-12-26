@@ -1,4 +1,5 @@
 import type { EditSource } from './edit-source.ts';
+import { openers } from './lexical.ts';
 import { whitespaceOf } from './line-text.ts';
 
 const JSX_LANGUAGES = /^(typescriptreact|javascriptreact|tsx|jsx|javascript|js|mjs|cjs)$/i;
@@ -7,7 +8,6 @@ const START_OF_NAME = /[A-Za-z_$>]/;
 const EXPRESSION_KEYWORDS = /^(return|case|yield|await|default|typeof|void|delete|in|of|else|do)$/;
 /* The characters after which an expression, and so a JSX element, may start. */
 const EXPRESSION_STARTS = '(,=:[!&|?{>~^%*+-';
-const CLOSERS: Readonly<Record<string, string>> = { '{': '}', '(': ')', '[': ']' };
 
 /*
  * The stretches of a script that are JSX elements, as offsets, outermost first. A scanner and not a
@@ -101,7 +101,7 @@ class JsxScanner {
             }
 
             if (char === '<' && expressionStart && next !== undefined && START_OF_NAME.test(next)) {
-                const end = this.element(at, true);
+                const end = this.element(at);
 
                 if (end >= 0) {
                     at = end;
@@ -112,7 +112,7 @@ class JsxScanner {
                 }
             }
 
-            const closes = CLOSERS[char];
+            const closes = openers[char];
 
             if (closes !== undefined) {
                 const end = this.code(at + 1, closes);
@@ -229,7 +229,7 @@ class JsxScanner {
     }
 
     /* An element from its `<`, recorded when no element holds it, and the offset after its closing tag; -1 when it is not one. */
-    private element(from: number, outermost: boolean): number {
+    private element(from: number): number {
         const children = this.children.length;
         const previousEnd = this.children.at(-1)?.to;
         this.depth++;
@@ -244,7 +244,7 @@ class JsxScanner {
             }
         }
 
-        if (end >= 0 && outermost && this.depth === 0) {
+        if (end >= 0 && this.depth === 0) {
             this.ranges.push({ from, to: end });
         }
 

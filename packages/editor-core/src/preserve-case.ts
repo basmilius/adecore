@@ -4,8 +4,8 @@ const lower = /\p{Ll}/u;
 
 /*
  * Gives a replacement the case of the text it replaces: the first letter follows the first letter of
- * the match, and the rest follows the tail of the match when that is all upper or all lower case and
- * the replacement's own tail is not already the other way. The platform's "Preserve case" for a replace.
+ * the match, and the rest follows the tail of the match when that is all upper or all lower case. A
+ * rest of mixed case only turns to upper case. The platform's "Preserve case" for a replace.
  */
 export function replaceWithCaseRespect(replacement: string, found: string): string {
     if (found === '' || replacement === '') {

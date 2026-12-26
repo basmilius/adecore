@@ -1,4 +1,4 @@
-import type { EditPlan, EditSource } from './edit-source.ts';
+import type { CaretEdit, EditPlan, EditSource } from './edit-source.ts';
 import { continues, planEnter } from './enter.ts';
 import { isBraced, statementTerminator } from './lexical.ts';
 import { whitespaceOf } from './line-text.ts';
@@ -10,14 +10,6 @@ interface CompleteStatementOptions {
     /* One level of indentation. */
     unit: string;
     tabSize: number;
-}
-
-/* A replacement of `[from, to)` and where the caret lands in its text. */
-interface Piece {
-    from: number;
-    to: number;
-    text: string;
-    caret: number;
 }
 
 const CONTROL = /^(?:else\s+if|elseif|if|for(?:\s+await)?|foreach|while|switch|catch|with)\b/;
@@ -36,7 +28,7 @@ const LANGUAGE_CONTROL = new Map([
 ]);
 const PYTHON_BLOCK = /^(?:async\s+)?(?:if|elif|else|for|while|def|class|try|except|finally|with|match|case)\b/;
 
-function startNewLine(source: EditSource, line: number, options: CompleteStatementOptions): Piece {
+function startNewLine(source: EditSource, line: number, options: CompleteStatementOptions): CaretEdit {
     const end = source.line(line).end;
 
     return planEnter(source, end, end, { ...options, smart: true, reach: false });
@@ -86,7 +78,7 @@ function hasBlock(source: EditSource, start: number, end: number): boolean {
     });
 }
 
-function completeBraced(source: EditSource, lineIndex: number, caret: number, options: CompleteStatementOptions): Piece {
+function completeBraced(source: EditSource, lineIndex: number, caret: number, options: CompleteStatementOptions): CaretEdit {
     const line = source.line(lineIndex);
     const end = statementEnd(source, lineIndex, caret);
 
@@ -127,12 +119,11 @@ function completeBraced(source: EditSource, lineIndex: number, caret: number, op
     const start = startsWithBrace ? line.start : firstStart;
     const written = source.slice(start, end) + inline;
     const head = (startsWithBrace ? written.trim().slice(1) : written).trim();
-    const nothing = (): Piece => startNewLine(source, lineIndex, options);
 
-    const replaceTail = (text: string, caretAt: number): Piece => ({ from: end, to: line.end, text, caret: caretAt });
+    const replaceTail = (text: string, caretAt: number): CaretEdit => ({ from: end, to: line.end, text, caret: caretAt });
 
     // A block with its closer on a line of its own and the caret on the line between.
-    const block = (opener: string, closer = '}'): Piece => {
+    const block = (opener: string, closer = '}'): CaretEdit => {
         const opened = `${inline}${opener}${tail}${newline}${body}`;
 
         return replaceTail(`${opened}${newline}${indent}${closer}`, opened.length);
@@ -204,10 +195,10 @@ function completeBraced(source: EditSource, lineIndex: number, caret: number, op
 
     const added = inline + (ends ? terminator : '');
 
-    return added === '' ? nothing() : { from: end, to: end, text: added, caret: added.length };
+    return added === '' ? startNewLine(source, lineIndex, options) : { from: end, to: end, text: added, caret: added.length };
 }
 
-function completePython(source: EditSource, lineIndex: number, caret: number, options: CompleteStatementOptions): Piece {
+function completePython(source: EditSource, lineIndex: number, caret: number, options: CompleteStatementOptions): CaretEdit {
     const line = source.line(lineIndex);
     const end = statementEnd(source, lineIndex, caret);
 
@@ -247,8 +238,8 @@ function completePython(source: EditSource, lineIndex: number, caret: number, op
 /* Where Complete Current Statement puts its edits for the carets. Every caret acts on its line, and carets on one line count once. */
 export function planCompleteStatement(source: EditSource, selections: readonly Selection[], options: CompleteStatementOptions): EditPlan {
     const complete = isBraced(options.language) ? completeBraced : /^(python|py)$/i.test(options.language) ? completePython : null;
-    const pieces = new Map<number, Piece>();
-    const byStart = new Map<number, Piece>();
+    const pieces = new Map<number, CaretEdit>();
+    const byStart = new Map<number, CaretEdit>();
 
     for (const selection of selections) {
         const line = source.lineAt(selection.head);
@@ -260,7 +251,7 @@ export function planCompleteStatement(source: EditSource, selections: readonly S
     }
 
     const ordered = [...new Set(pieces.values())].sort((left, right) => left.from - right.from);
-    const carets = new Map<Piece, number>();
+    const carets = new Map<CaretEdit, number>();
     let delta = 0;
 
     for (const piece of ordered) {
