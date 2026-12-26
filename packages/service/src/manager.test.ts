@@ -254,7 +254,8 @@ describe('taskSchedulerManager', () => {
             'schtasks.exe /Run /TN Example Worker',
             END_TREE,
             'schtasks.exe /End /TN Example Worker',
-            'schtasks.exe /Change /TN Example Worker /DISABLE'
+            'schtasks.exe /Change /TN Example Worker /DISABLE',
+            END_TREE
         ]);
     });
 
@@ -279,7 +280,7 @@ describe('taskSchedulerManager', () => {
         const call = runner.calls.find(isEndTree)!;
         const script = Buffer.from(call.split(' ').at(-1)!, 'base64').toString('utf16le');
         expect(script).toContain("Name='cmd.exe'");
-        expect(script).toContain(".Contains('Example_Worker.cmd')");
+        expect(script).toContain(".Contains('.\\Example_Worker.cmd')");
         expect(script).toContain(".Contains('title Example^ Worker && ')");
         expect(script).toContain('taskkill.exe /PID $_.ProcessId /T /F');
     });
@@ -287,6 +288,24 @@ describe('taskSchedulerManager', () => {
     test('a refused registration is an error that says why', () => {
         const runner = fakeRunner({ [CREATE]: { code: 1, stdout: '', stderr: 'ERROR: Access is denied.' } });
         expect(() => create(runner).install('<Task/>')).toThrow('schtasks /Create failed (1): ERROR: Access is denied.');
+    });
+
+    test('a refused registration keeps the definition of the task that is registered, so the next install tries again', () => {
+        const refused: CommandResult = { code: 1, stdout: '', stderr: 'ERROR: Access is denied.' };
+        const runner = fakeRunner({ [CREATE]: [ok(), refused] });
+        const manager = create(runner);
+        manager.install('<Task/>');
+        expect(() => manager.install('<Task version="2"/>')).toThrow('ERROR: Access is denied.');
+        expect(manager.read()).toBe('<Task/>');
+        expect(manager.install('<Task version="2"/>')).toBe(true);
+        expect(manager.read()).toBe('<Task version="2"/>');
+        expect(runner.calls).toEqual([CREATE, CREATE, CREATE]);
+    });
+
+    test('a refused first registration leaves no definition', () => {
+        const manager = create(fakeRunner({ [CREATE]: { code: 1, stdout: '', stderr: '' } }));
+        expect(() => manager.install('<Task/>')).toThrow();
+        expect(manager.read()).toBeNull();
     });
 
     const TASK_WITH_SCRIPT = scheduledTask({
