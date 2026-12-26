@@ -1,5 +1,5 @@
 import type { ChatSubagentItem } from '@adecore/agent-contracts';
-import { Icon, useNow, useTickingText } from '@adecore/ui';
+import { Icon, useNow } from '@adecore/ui';
 import { formatElapsedShort, formatMoment } from '@adecore/ui/format';
 import clsx from 'clsx';
 import { Bot, ChevronRight } from 'lucide-react';
@@ -13,6 +13,7 @@ import { useChats } from '../../../state/chats';
 import { useProviders } from '../../../state/providers';
 import { taskRowStateOf } from '../../subagent-list';
 import { ROW_GUTTER } from '../icons';
+import { Elapsed } from '../WorkflowAgentLine';
 
 const DOT: Record<TaskRowState, string> = {
     running: 'bg-status-running',
@@ -31,12 +32,6 @@ const STATE_TONE: Record<TaskRowState, string> = {
     failed: 'text-status-error',
     cancelled: 'text-text-faint'
 };
-
-function Elapsed({ startedAt }: { startedAt: number }) {
-    const ref = useTickingText(() => formatElapsedShort(Date.now() - startedAt));
-
-    return <span ref={ref} className="shrink-0 text-xs text-text-faint tabular-nums" />;
-}
 
 function StateLine({ state, task, line }: { state: TaskRowState; task: SubagentTask | null; line: string | undefined }) {
     const { t } = useTranslation('agent-chat');

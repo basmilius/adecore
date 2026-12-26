@@ -143,16 +143,10 @@ export function useUiQueries(
             );
 
             if (wait > 0) {
-                if (timer === null) {
-                    if (!visible || !documentVisible()) {
-                        return;
-                    }
-
-                    timer = setTimeout(() => {
-                        timer = null;
-                        void refresh();
-                    }, wait);
-                }
+                timer ??= setTimeout(() => {
+                    timer = null;
+                    void refresh();
+                }, wait);
 
                 return;
             }
@@ -262,9 +256,7 @@ export function useUiQueries(
                       }
                   });
 
-        if (element) {
-            observer?.observe(element);
-        }
+        observer?.observe(element);
 
         const focus = () => {
             void refresh();

@@ -5,7 +5,7 @@ import { useEffect, useSyncExternalStore } from 'react';
  * it drops the oldest without a word. This is the page's budget of them for maps, kept under what the
  * terminals of `@adecore/terminal` take from the same pool.
  */
-export const MAX_LIVE_MAPS = 4;
+const MAX_LIVE_MAPS = 4;
 
 type MapSlotState = 'idle' | 'granted' | 'queued';
 
@@ -89,20 +89,13 @@ export class MapSlots {
     }
 }
 
-let page: MapSlots | null = null;
+const pageSlots = new MapSlots(MAX_LIVE_MAPS);
 
-/* The one budget of the page, made on first use. */
-function pageMapSlots(): MapSlots {
-    page ??= new MapSlots(MAX_LIVE_MAPS);
-
-    return page;
-}
-
-/* A map's place in the budget while it `wanted`, which is while it is in view; gone from it otherwise and on unmount. */
-export function useMapSlot(id: string, wanted: boolean, slots: MapSlots = pageMapSlots()): { state: MapSlotState; take(): void } {
+/* A map's place in the page's budget while it `wanted`, which is while it is in view; gone from it otherwise and on unmount. */
+export function useMapSlot(id: string, wanted: boolean): { state: MapSlotState; take(): void } {
     const state = useSyncExternalStore(
-        (listener) => slots.subscribe(listener),
-        () => slots.stateOf(id),
+        (listener) => pageSlots.subscribe(listener),
+        () => pageSlots.stateOf(id),
         () => 'idle' as const
     );
 
@@ -111,10 +104,10 @@ export function useMapSlot(id: string, wanted: boolean, slots: MapSlots = pageMa
             return;
         }
 
-        slots.request(id);
+        pageSlots.request(id);
 
-        return () => slots.release(id);
-    }, [slots, id, wanted]);
+        return () => pageSlots.release(id);
+    }, [id, wanted]);
 
-    return { state, take: () => slots.take(id) };
+    return { state, take: () => pageSlots.take(id) };
 }

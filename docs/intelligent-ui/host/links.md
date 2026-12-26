@@ -56,7 +56,7 @@ With `@adecore/agents`, the optional `ChatUiHost.link(info, access, target)` res
 
 ## The page's part
 
-A link reads as plain text until the host answers. In agents-react, `useUiLinks` asks `intelligentUi.link` for visible targets whose inputs or readings changed, and checks the stored node again on every click before calling `intelligentUi.openLink`. `openLink` receives the resolution, not the agent's target, so it opens what the host checked.
+A link reads as plain text until the host answers. In agents-react, `useUiLinks` asks `intelligentUi.link` for visible targets whose inputs or readings changed, and checks the stored node again on every click before calling `intelligentUi.openLink`. `openLink` receives the resolution, not the agent's target, so it opens what the host checked. A link the host has not answered for yet, or whose check failed, carries `link-unchecked`; a failed check runs again after ten seconds.
 
 ## Open diffs
 

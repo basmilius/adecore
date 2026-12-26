@@ -1,10 +1,10 @@
 import type { ChatUiLinkReading, ChatUiQueryState } from '@adecore/agent-contracts';
 import { uiInputValues, UI_HOST_LIMITS, type UiBlock, UiState } from '@adecore/intelligent-ui';
 import { uiLinkTargets, type UiLinkTarget } from '@adecore/intelligent-ui/links';
+import { messageOf } from '@adecore/ui';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useChatHost } from '../../../host/host';
-import { errorMessage } from '../../../transport';
 import type { UiRenderContext } from './render-context';
 
 interface LinkState {
@@ -14,6 +14,9 @@ interface LinkState {
 
 // Inputs that change in a run, such as a dragged slider, check their links once the run rested.
 const LINK_SETTLE_MS = 300;
+
+// A link the host has not answered for, or whose check failed: without a code the page would say it lies outside the project.
+const UNCHECKED_LINK: ChatUiLinkReading = { state: 'plain', code: 'link-unchecked' };
 
 export function useUiLinks(
     block: UiBlock,
@@ -116,7 +119,7 @@ export function useUiLinks(
         const id = idOf(target);
 
         if (id === undefined) {
-            return { state: 'plain' };
+            return UNCHECKED_LINK;
         }
 
         if (checked[id]?.target === JSON.stringify(target)) {
@@ -131,11 +134,11 @@ export function useUiLinks(
             );
 
             if (JSON.stringify(queryValues) === JSON.stringify(firstQueries)) {
-                return frozen.links?.[id] ?? { state: 'plain' };
+                return frozen.links?.[id] ?? UNCHECKED_LINK;
             }
         }
 
-        return { state: 'plain' };
+        return UNCHECKED_LINK;
     };
 
     const open = (target: UiLinkTarget) => {
@@ -161,7 +164,7 @@ export function useUiLinks(
                     host?.openLink?.(context.scopeId, reading);
                 }
             })
-            .catch((error: unknown) => notify({ kind: 'error', title: t('blocks.openFailed'), description: errorMessage(error) }));
+            .catch((error: unknown) => notify({ kind: 'error', title: t('blocks.openFailed'), description: messageOf(error) }));
     };
 
     const hostOpenUrl = host?.openUrl;

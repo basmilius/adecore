@@ -51,18 +51,16 @@ export function MeterRenderer({ node, children }: UiRendererProps<UiProps<'Meter
     );
 }
 
-/* The most parts one bar holds, which is as many colors as the chart palette has. */
-const PARTS = 6;
-
 /*
  * One bar divided by the values of its parts, and under it what each part is and its share. A part
- * wears the next color of the chart palette, or its tone. The bar is the list a screen reader hears,
- * with every value in it; the legend repeats it for the eye.
+ * wears the next color of the chart palette, which has one for each of the six parts the catalog allows,
+ * or its tone. The bar is the list a screen reader hears, with every value in it; the legend repeats it
+ * for the eye.
  */
 export function PartsRenderer({ node }: UiRendererProps<UiProps<'Parts'>>) {
     const { t } = useTranslation('agent-chat');
     const { unit } = node.props;
-    const children = uiChildrenOf(node, 'Part').slice(0, PARTS);
+    const children = uiChildrenOf(node, 'Part');
     const total = children.reduce((sum, part) => sum + part.props.value, 0);
 
     const parts = children.map((part, index) => {

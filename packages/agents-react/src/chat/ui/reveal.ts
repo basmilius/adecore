@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useChats, type ChatsById } from '../../state/chats';
 
-/* How long a word takes to fade in. `.chat-fade` in styles.css carries the same number. */
+/* How long a word takes to fade in. `.chat-fade` in theme.css carries the same number. */
 const REVEAL_FADE_MS = 300;
 
 /* The time constant of the catch-up: after this long about two thirds of what was behind is on screen. */
@@ -78,11 +78,8 @@ interface RevealedText {
     active: boolean;
 }
 
-function liveTextOf(chatKey: string | undefined, itemId: string | undefined, fallback: string): string {
-    if (chatKey === undefined || itemId === undefined) {
-        return fallback;
-    }
-
+/* `fallback` stands for an item of a thread the store does not hold, such as a subagent's transcript. */
+function liveTextOf(chatKey: string, itemId: string, fallback: string): string {
     const item = useChats.getState().byKey[chatKey]?.items[itemId];
 
     return item?.kind === 'assistant' || item?.kind === 'thinking' ? item.text : fallback;
@@ -91,10 +88,10 @@ function liveTextOf(chatKey: string | undefined, itemId: string | undefined, fal
 /*
  * The part of a streaming text that is on screen, catching up with what arrived over time. It starts
  * at whatever was there on mount, so reopening a thread mid-reply does not replay it, and a text that
- * was already done on mount is shown whole at once. When `chatKey` and `itemId` are given, live text
- * arrives through a store subscription into a ref so the row renders only when the revealed boundary moves.
+ * was already done on mount is shown whole at once. Live text arrives through a store subscription into
+ * a ref so the row renders only when the revealed boundary moves.
  */
-export function useRevealedText(text: string, streaming: boolean, chatKey?: string, itemId?: string): RevealedText {
+export function useRevealedText(text: string, streaming: boolean, chatKey: string, itemId: string): RevealedText {
     const [active, setActive] = useState(streaming);
 
     const [initial] = useState(() => {
@@ -150,10 +147,6 @@ export function useRevealedText(text: string, streaming: boolean, chatKey?: stri
         }
 
         const syncFromStore = (state: { byKey: ChatsById }) => {
-            if (chatKey === undefined || itemId === undefined) {
-                return;
-            }
-
             const item = state.byKey[chatKey]?.items[itemId];
 
             if (item?.kind === 'assistant' || item?.kind === 'thinking') {
@@ -162,7 +155,7 @@ export function useRevealedText(text: string, streaming: boolean, chatKey?: stri
         };
 
         syncFromStore(useChats.getState());
-        const unsubscribe = chatKey !== undefined && itemId !== undefined ? useChats.subscribe(syncFromStore) : undefined;
+        const unsubscribe = useChats.subscribe(syncFromStore);
         let frame = 0;
         let previous: number | null = null;
         let grewAt = -Infinity;
@@ -194,7 +187,7 @@ export function useRevealedText(text: string, streaming: boolean, chatKey?: stri
         frame = requestAnimationFrame(tick);
 
         return () => {
-            unsubscribe?.();
+            unsubscribe();
             cancelAnimationFrame(frame);
         };
     }, [active, chatKey, itemId]);

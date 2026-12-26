@@ -4,27 +4,7 @@ import ReactMarkdown from 'react-markdown';
 import remarkBreaks from 'remark-breaks';
 import remarkGfm from 'remark-gfm';
 import { remarkHtmlAsText } from './remark-html-as-text';
-
-interface Rendered {
-    type: string;
-    children: ReactNode;
-}
-
-/* The elements react-markdown hands React, flattened, without rendering them into a DOM. */
-function elementsOf(node: ReactNode): Rendered[] {
-    if (Array.isArray(node)) {
-        return node.flatMap(elementsOf);
-    }
-
-    if (!isValidElement(node)) {
-        return [];
-    }
-
-    const element = node as ReactElement<{ children?: ReactNode }>;
-    const own = typeof element.type === 'string' ? [{ type: element.type, children: element.props.children }] : [];
-
-    return [...own, ...elementsOf(element.props.children)];
-}
+import { elementsOf } from './rendered-elements.fixture.test';
 
 function textOf(node: ReactNode): string {
     if (typeof node === 'string') {
@@ -55,14 +35,14 @@ describe('remarkHtmlAsText', () => {
 
     test('leaves a tag in inline code to the code', () => {
         const code = elementsOf(render('Look at `<span>` here')).find((element) => element.type === 'code');
-        expect(code?.children).toBe('<span>');
+        expect(code?.props.children).toBe('<span>');
     });
 
     test('puts an HTML block in a paragraph with its line breaks', () => {
         const elements = elementsOf(render('<div>\nhello\n</div>'));
         const paragraph = elements.find((element) => element.type === 'p');
         expect(paragraph).toBeDefined();
-        expect(textOf(paragraph!.children)).toBe('<div>\nhello\n</div>');
+        expect(textOf(paragraph!.props.children)).toBe('<div>\nhello\n</div>');
         expect(elements.filter((element) => element.type === 'br')).toHaveLength(2);
     });
 
@@ -71,8 +51,8 @@ describe('remarkHtmlAsText', () => {
         const cell = elementsOf(rendered).filter((element) => element.type === 'td');
 
         expect(cell).toHaveLength(1);
-        expect(elementsOf(cell[0]!.children).filter((element) => element.type === 'br')).toHaveLength(1);
-        expect(textOf(cell[0]!.children)).toBe('one\ntwo');
+        expect(elementsOf(cell[0]!.props.children).filter((element) => element.type === 'br')).toHaveLength(1);
+        expect(textOf(cell[0]!.props.children)).toBe('one\ntwo');
     });
 
     test('draws a break tag between words of a paragraph as a line break', () => {

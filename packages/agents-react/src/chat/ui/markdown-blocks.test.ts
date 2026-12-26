@@ -64,7 +64,7 @@ describe('a code fence at the top level', () => {
     test('is a block of its own, also right under a line of text, with the blank lines under it', () => {
         const text = 'Run this:\n```sh\nls\n```\n\nThen this.';
         expect(texts(text)).toEqual(['Run this:\n', '```sh\nls\n```\n\n', 'Then this.']);
-        expect(splitMarkdownBlocks(text)[1]!.fence).toEqual({ marker: '```', info: 'sh', body: 'ls', closed: true, source: '```sh\nls\n```' });
+        expect(splitMarkdownBlocks(text)[1]!.fence).toEqual({ info: 'sh', body: 'ls', closed: true, source: '```sh\nls\n```' });
     });
 
     test('ends at the line after its closing fence, whatever that line is', () => {
@@ -72,11 +72,10 @@ describe('a code fence at the top level', () => {
         expect(texts('```ts\na\n```\n```sh\nb\n```')).toEqual(['```ts\na\n```\n', '```sh\nb\n```']);
     });
 
-    test('reads its marker, info string and body the way markdown does', () => {
+    test('reads its info string and body the way markdown does', () => {
         const fence = (text: string) => splitMarkdownBlocks(text).at(-1)!.fence;
 
         expect(fence('~~~~ js  title="a b"  \nx\n~~~\n~~~~~ \n')).toEqual({
-            marker: '~~~~',
             info: 'js  title="a b"',
             body: 'x\n~~~',
             closed: true,
@@ -85,9 +84,9 @@ describe('a code fence at the top level', () => {
 
         expect(fence('  ```\n  two\n   three\n one\n\tfour\n  ```')!.body).toBe('two\n three\none\n  four');
         expect(fence('```bash\r\nprintf one\r\n\r\nprintf two\r\n```\r\n')).toMatchObject({ body: 'printf one\r\n\r\nprintf two', closed: true });
-        expect(fence('```ts\nopen\n')).toEqual({ marker: '```', info: 'ts', body: 'open', closed: false, source: '```ts\nopen\n' });
+        expect(fence('```ts\nopen\n')).toEqual({ info: 'ts', body: 'open', closed: false, source: '```ts\nopen\n' });
         expect(fence('```ts\nopen\n\n')).toMatchObject({ body: 'open\n', closed: false });
-        expect(fence('```')).toEqual({ marker: '```', info: '', body: '', closed: false, source: '```' });
+        expect(fence('```')).toEqual({ info: '', body: '', closed: false, source: '```' });
     });
 
     test('is no fence where markdown reads the line otherwise', () => {
