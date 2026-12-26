@@ -4,11 +4,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ProviderAccountMap } from '@adecore/agent-contracts';
 import type { BackendHost } from '../backends/backend.ts';
-import { ProviderRegistry } from '../providers/registry.ts';
 import { testAccounts } from '../testing/accounts.ts';
 import { codexProvider } from '../testing/providers.ts';
 import { AttachmentStore } from './attachment-store.ts';
 import { ChatCore } from './chat-core.ts';
+import { idleProviders } from './chat-session.fixture.test.ts';
 import { ChatStore } from './chat-store.ts';
 import type { ChatTitleInput } from './chat-title.ts';
 
@@ -17,29 +17,11 @@ let home: string;
 let core: ChatCore | null;
 let host: BackendHost | null;
 
-const providers = new ProviderRegistry({
-    detect: async () => ({ installed: true, version: 'test' }),
-    providers: [
-        {
-            ...codexProvider,
-            createBackend: (_launch, made) => {
-                host = made;
-
-                return {
-                    running: true,
-                    pid: null,
-                    start: async () => undefined,
-                    sendTurn: () => undefined,
-                    compact: () => undefined,
-                    interrupt: () => undefined,
-                    respondApproval: () => false,
-                    respondQuestion: () => false,
-                    stop: () => undefined,
-                    dispose: async () => undefined
-                };
-            }
-        }
-    ]
+const providers = idleProviders({
+    provider: codexProvider,
+    onLaunch: (_launch, made) => {
+        host = made;
+    }
 });
 
 beforeEach(() => {

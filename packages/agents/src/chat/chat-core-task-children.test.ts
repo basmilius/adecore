@@ -3,32 +3,12 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HOST_TASK_ORIGIN, type ChatSubagentItem } from '@adecore/agent-contracts';
-import { ProviderRegistry } from '../providers/registry.ts';
-import { claudeProvider } from '../testing/providers.ts';
 import { AttachmentStore } from './attachment-store.ts';
 import { ChatCore } from './chat-core.ts';
+import { idleProviders } from './chat-session.fixture.test.ts';
 import { ChatStore } from './chat-store.ts';
 
-const providers = new ProviderRegistry({
-    detect: async () => ({ installed: true, version: 'test' }),
-    providers: [
-        {
-            ...claudeProvider,
-            createBackend: () => ({
-                running: false,
-                pid: null,
-                start: async () => undefined,
-                sendTurn: () => undefined,
-                compact: () => undefined,
-                interrupt: () => undefined,
-                respondApproval: () => false,
-                respondQuestion: () => false,
-                stop: () => undefined,
-                dispose: async () => undefined
-            })
-        }
-    ]
-});
+const providers = idleProviders({ backend: { running: false } });
 
 function taskRow(childId = 'child'): ChatSubagentItem {
     return {

@@ -2,9 +2,9 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { readFile, readdir, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
-import type { ChatInfo } from '@adecore/agent-contracts';
 import { recordFileName } from '../record-directory.ts';
 import { AttachmentStore, extensionFor, migrateInlineAttachments } from './attachment-store.ts';
+import { info } from './chat-session.fixture.test.ts';
 import { ChatStore } from './chat-store.ts';
 
 let home = '';
@@ -96,29 +96,16 @@ describe('migrateInlineAttachments', () => {
     test('a chat store opening a record with an image inline moves it to a file and writes the record back without it', async () => {
         const chats = new ChatStore(home, { attachments: store });
 
-        const info: ChatInfo = {
-            chatId: 'old',
-            provider: 'claude',
-            cwd: '/',
-            agentSessionId: null,
-            model: null,
-            selection: { model: 'claude-sonnet-5', options: {} },
-            runtimeMode: 'full-access',
-            status: 'idle',
-            running: false,
-            activeTurnId: null,
-            slashCommands: [],
-            usage: { contextTokens: 0, contextWindow: null, costUsd: 0, turns: 0 },
-            createdAt: 0
-        };
-
         const inline = { name: 'shot.png', mediaType: 'image/png', data: Buffer.from('png bytes').toString('base64') };
         const path = join(chats.dir, recordFileName('old'));
         await mkdir(chats.dir, { recursive: true });
 
         await writeFile(
             path,
-            JSON.stringify({ info, items: [{ id: 'user-1', kind: 'user', createdAt: 1, turnId: 't1', text: 'look', attachments: [inline] }] })
+            JSON.stringify({
+                info: info({ chatId: 'old' }),
+                items: [{ id: 'user-1', kind: 'user', createdAt: 1, turnId: 't1', text: 'look', attachments: [inline] }]
+            })
         );
 
         const loaded = await chats.read('old');
@@ -127,6 +114,25 @@ describe('migrateInlineAttachments', () => {
         expect(attachment).toMatchObject({ name: 'shot.png', mime: 'image/png', size: 9 });
         expect(await readFile(String(attachment?.path), 'utf8')).toBe('png bytes');
         expect(await readFile(path, 'utf8')).not.toContain(inline.data);
+    });
+
+    test('a chat store that cannot write the file says so, rather than calling the record unreadable', async () => {
+        const chats = new ChatStore(home, { attachments: store });
+        const inline = { name: 'shot.png', mediaType: 'image/png', data: Buffer.from('png bytes').toString('base64') };
+
+        const record = JSON.stringify({
+            info: info({ chatId: 'old' }),
+            items: [{ id: 'user-1', kind: 'user', createdAt: 1, turnId: 't1', text: 'look', attachments: [inline] }]
+        });
+
+        const path = join(chats.dir, recordFileName('old'));
+        await mkdir(chats.dir, { recursive: true });
+        await writeFile(path, record);
+        await writeFile(join(home, 'attachments'), 'a file where the folder goes');
+
+        await expect(chats.read('old')).rejects.toThrow('ENOTDIR');
+        await expect(chats.unreadable('old')).rejects.toThrow('ENOTDIR');
+        expect(await readFile(path, 'utf8')).toBe(record);
     });
 
     test('a record without inline attachments is left alone', async () => {
@@ -141,7 +147,6 @@ describe('Generated image persistence', () => {
         const [first, second] = await Promise.all([store.saveGenerated('images', 'codex-id', original), store.saveGenerated('images', 'codex-id', original)]);
         expect(first).toEqual(second);
         expect(await readFile(first.path)).toEqual(Buffer.from(original.data, 'base64'));
-        const { readdir } = await import('node:fs/promises');
         expect(await readdir(store.folderOf('images'))).toEqual([basename(first.path)]);
         expect(await store.saveGenerated('images', 'codex-id', original)).toEqual(first);
         await expect(store.saveGenerated('images', 'codex-id', { ...original, data: Buffer.from('other bytes').toString('base64') })).rejects.toThrow(

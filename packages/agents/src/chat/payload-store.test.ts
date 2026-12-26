@@ -2,35 +2,11 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import {
-    CHAT_PAYLOAD_INLINE_BYTES,
-    type ChatCheckpointDiff,
-    type ChatInfo,
-    type ChatItem,
-    type ChatToolItem,
-    type ChatTurnItem
-} from '@adecore/agent-contracts';
+import { CHAT_PAYLOAD_INLINE_BYTES, type ChatCheckpointDiff, type ChatItem, type ChatToolItem, type ChatTurnItem } from '@adecore/agent-contracts';
 import { ChatLog } from './chat-log.ts';
+import { info } from './chat-session.fixture.test.ts';
 import { ChatStore } from './chat-store.ts';
 import { compactItems, PAYLOAD_PREVIEW_BYTES, previewOf } from './payload-store.ts';
-
-function info(): ChatInfo {
-    return {
-        chatId: 'chat',
-        provider: 'claude',
-        cwd: '/',
-        agentSessionId: null,
-        model: null,
-        selection: { model: 'claude-sonnet-5', options: {} },
-        runtimeMode: 'full-access',
-        status: 'idle',
-        running: false,
-        activeTurnId: null,
-        slashCommands: [],
-        usage: { contextTokens: 0, contextWindow: null, costUsd: 0, turns: 0 },
-        createdAt: 0
-    };
-}
 
 function tool(id: string, output: string | null): ChatToolItem {
     return { id, kind: 'tool', createdAt: 1, turnId: 't1', toolUseId: id, name: 'Bash', input: {}, output, state: 'done', parentToolUseId: null };

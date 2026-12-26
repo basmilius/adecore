@@ -1,31 +1,13 @@
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from 'bun:test';
-import type { ChatAssistantItem, ChatEvent, ChatInfo } from '@adecore/agent-contracts';
+import type { ChatAssistantItem, ChatEvent } from '@adecore/agent-contracts';
 import { ManualClock } from '../testing/manual-clock.ts';
-import { claudeProvider } from '../testing/providers.ts';
+import { info } from './chat-session.fixture.test.ts';
 import { ChatThread } from './thread.ts';
 import { UiReplies } from './ui-replies.ts';
 
 // A stopped clock, so a slow runner cannot spend the time budget of a UI block before it is built.
 beforeEach(() => setSystemTime(Date.now()));
 afterEach(() => setSystemTime());
-
-function info(): ChatInfo {
-    return {
-        chatId: 'chat-1',
-        provider: 'claude',
-        cwd: '/tmp',
-        agentSessionId: null,
-        model: null,
-        selection: claudeProvider.catalog.normalize(undefined),
-        runtimeMode: 'supervised',
-        status: 'idle',
-        running: false,
-        activeTurnId: null,
-        slashCommands: [],
-        usage: { contextTokens: 0, contextWindow: 200000, costUsd: 0, turns: 0 },
-        createdAt: 1
-    };
-}
 
 function reply(text: string, patch: Partial<ChatAssistantItem> = {}): ChatAssistantItem {
     return { id: 'reply-1', kind: 'assistant', createdAt: 1, turnId: 'turn-1', text, streaming: false, ...patch };

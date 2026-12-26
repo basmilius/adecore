@@ -1,24 +1,18 @@
 import { describe, expect, test } from 'bun:test';
-import { AGENT_EVENT_SCHEMAS, TOOL_OUTPUT_TAIL, type ChatEvent, type ChatInfo } from '@adecore/agent-contracts';
+import { AGENT_EVENT_SCHEMAS, TOOL_OUTPUT_TAIL, type ChatEvent } from '@adecore/agent-contracts';
 import type { BackendEvent } from '../backends/backend.ts';
+import { info as chatInfo } from './chat-session.fixture.test.ts';
 import { ThreadProjector, stripAgentFooter, summaryLine } from './projector.ts';
 import { ChatThread } from './thread.ts';
 
-const info: ChatInfo = {
-    chatId: 'c',
-    provider: 'claude',
-    cwd: '/',
-    agentSessionId: null,
-    model: null,
-    selection: { model: 'claude-sonnet-5', options: {} },
-    runtimeMode: 'full-access',
+// No context window yet, so a test sees the event that sets one.
+const info = chatInfo({
     status: 'running',
     running: true,
     activeTurnId: 'turn-1',
-    slashCommands: [],
-    usage: { contextTokens: 0, contextWindow: null, costUsd: 0, turns: 0 },
-    createdAt: 0
-};
+    cwd: '/',
+    usage: { contextTokens: 0, contextWindow: null, costUsd: 0, turns: 0 }
+});
 
 function setup(generation = 1) {
     const thread = new ChatThread(info);

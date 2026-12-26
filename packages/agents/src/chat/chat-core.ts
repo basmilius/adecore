@@ -271,7 +271,10 @@ export interface ChatCoreOptions {
     // Read when a title arrives or is requested, so changing the host's choice also reaches open chats.
     titlePolicy?: (chatId: string, provider: AgentKind) => 'native' | 'generated';
     // Where a subagent's whole conversation is read and how its growth is noticed.
-    subagents?: Partial<Pick<SubagentReaderOptions, 'claudeProjectsDir' | 'seams' | 'now'>>;
+    subagents?: Pick<SubagentReaderOptions, 'seams' | 'now'> & {
+        /* Where Claude Code keeps the projects of its default account; empty when it has none on this machine. */
+        claudeProjectsDir?: string;
+    };
     /*
      * Asked when a chat is loaded with a turn that could be resumed: true once the resume is owed,
      * and the turn stays running. False, or without it, the turn ends aborted with a note that says why.
@@ -428,7 +431,6 @@ export class ChatCore {
 
         this.subagents = new SubagentReader({
             ...options.subagents,
-            claudeProjectsDir: this.claudeProjectsDir,
             claudeProjectsDirOf: (info) => this.claudeProjectsDirOf(info),
             sourceOf: (info) => this.providers.get(info.provider).subagentSource,
             chatInfo: (chatId) => this.readChatInfo(chatId),
@@ -473,44 +475,39 @@ export class ChatCore {
      * of its own, else in that of its account. Empty for an account this machine does not have, or a chat on another CLI.
      */
     claudeProjectsDirOf(info: Pick<ChatInfo, 'account' | 'provider'>): string {
-        const runtime = this.providers.get(info.provider).claudeCode;
+        const folder = this.claudeConfigDirOf(info);
 
-        if (runtime === undefined) {
-            return '';
-        }
-
-        if (runtime.configDir !== undefined) {
-            return join(runtime.configDir, 'projects');
-        }
-
-        if (isDefaultAccountOf(info.provider, info.account)) {
+        if (folder === undefined) {
             return this.claudeProjectsDir;
         }
-
-        const folder = this.accounts?.transcriptFolder(info.provider, info.account) ?? null;
 
         return folder === null ? '' : join(folder, 'projects');
     }
 
-    /* Where a Claude Code CLI of this provider and account reads its own skills and plugins, in the order `claudeProjectsDirOf` decides it. */
+    /* Where a Claude Code CLI of this provider and account reads its own skills and plugins. */
     private skillOptionsOf(info: Pick<ChatInfo, 'account' | 'provider'>): SkillListOptions {
+        const folder = this.claudeConfigDirOf(info);
+
+        return folder ? { claudeConfigDir: folder } : {};
+    }
+
+    /* The configuration folder of Claude Code for this provider and account: undefined for the default one, null where there is none. */
+    private claudeConfigDirOf(info: Pick<ChatInfo, 'account' | 'provider'>): string | null | undefined {
         const runtime = this.providers.get(info.provider).claudeCode;
 
         if (runtime === undefined) {
-            return {};
+            return null;
         }
 
         if (runtime.configDir !== undefined) {
-            return { claudeConfigDir: runtime.configDir };
+            return runtime.configDir;
         }
 
         if (isDefaultAccountOf(info.provider, info.account)) {
-            return {};
+            return undefined;
         }
 
-        const folder = this.accounts?.transcriptFolder(info.provider, info.account) ?? null;
-
-        return folder === null ? {} : { claudeConfigDir: folder };
+        return this.accounts?.transcriptFolder(info.provider, info.account) ?? null;
     }
 
     canContinue(kind: AgentKind, from: string | undefined, to: string | undefined): boolean {
@@ -521,12 +518,12 @@ export class ChatCore {
         return this.accounts?.canContinue(kind, from, to) ?? false;
     }
 
-    /* Throws for an account a CLI of this kind cannot start under on this machine. */
     /* The account a start names, after the host had its say; with no account named, the top account of the CLI that is on. */
     openingAccount(chatId: string, kind: AgentKind, named: string | undefined): string | undefined {
         return this.hooks.openingAccount?.(chatId, kind, named) ?? named ?? this.accounts?.defaultFor?.(kind);
     }
 
+    /* Throws for an account a CLI of this kind cannot start under on this machine. */
     requireAccount(kind: AgentKind, account: string | undefined): void {
         launchEnv(this.accounts, kind, account, this.env);
     }
@@ -1107,17 +1104,13 @@ export class ChatCore {
     }
 
     private async childChat(childId: string): Promise<ChatSession> {
-        await this.loaded(childId);
+        const child = await this.loadStored(childId);
 
-        if (!this.get(childId)) {
-            if (!(await this.hasStored(childId))) {
-                throw new ChatError('chat-unsupported', 'This task runs in a terminal or has not started; its node shows what it does');
-            }
-
-            await this.create({ chatId: childId });
+        if (!child) {
+            throw new ChatError('chat-unsupported', 'This task runs in a terminal or has not started; its node shows what it does');
         }
 
-        return this.require(childId);
+        return child;
     }
 
     /*
@@ -1331,32 +1324,14 @@ export class ChatCore {
 
     /* A line from the host in a chat's thread, loading the chat when nobody has; nothing for a chat that is gone. */
     async addNote(chatId: string, level: 'info' | 'warning' | 'error', text: string, message?: ChatNoteMessage): Promise<void> {
-        await this.loaded(chatId);
-
-        if (!(await this.hasStored(chatId))) {
-            return;
-        }
-
-        if (!this.chats.has(chatId)) {
-            await this.create({ chatId });
-        }
-
-        this.chats.get(chatId)?.addNote(level, text, message);
+        const session = await this.loadStored(chatId);
+        session?.addNote(level, text, message);
     }
 
     /* The record of a request for a secret in a chat's thread, loading the chat when nobody has; nothing for a chat that is gone. */
     async addSecret(chatId: string, secret: Pick<ChatSecretItem, 'label' | 'outcome' | 'fields'>): Promise<void> {
-        await this.loaded(chatId);
-
-        if (!(await this.hasStored(chatId))) {
-            return;
-        }
-
-        if (!this.chats.has(chatId)) {
-            await this.create({ chatId });
-        }
-
-        this.chats.get(chatId)?.addSecret(secret);
+        const session = await this.loadStored(chatId);
+        session?.addSecret(secret);
     }
 
     /*
@@ -1364,17 +1339,9 @@ export class ChatCore {
      * there already, or when the id has no chat at all (a terminal), which never gets one made for it.
      */
     async deliverNote(chatId: string, delivery: NoteDelivery): Promise<boolean> {
-        await this.loaded(chatId);
+        const session = await this.loadStored(chatId);
 
-        if (!(await this.hasStored(chatId))) {
-            return false;
-        }
-
-        if (!this.chats.has(chatId)) {
-            await this.create({ chatId });
-        }
-
-        return this.require(chatId).deliverNote(delivery);
+        return session?.deliverNote(delivery) ?? false;
     }
 
     /*
@@ -1452,37 +1419,35 @@ export class ChatCore {
     }
 
     async linkUi(payload: ChatUiLinkPayload, clientId: string) {
-        await this.hooks.admitUi?.(payload.chatId, clientId);
+        const uiQueries = await this.uiQueriesFor(payload.chatId, clientId, 'resolving its UI links');
 
-        if (!this.attached.get(payload.chatId)?.has(clientId) || !this.uiQueries) {
-            throw new ChatError('refused-query', 'Attach to the chat before resolving its UI links.');
-        }
-
-        return this.uiQueries.link(this.require(payload.chatId), payload);
+        return uiQueries.link(this.require(payload.chatId), payload);
     }
 
     async diffUi(payload: ChatUiDiffPayload, clientId: string) {
-        await this.hooks.admitUi?.(payload.chatId, clientId);
+        const uiQueries = await this.uiQueriesFor(payload.chatId, clientId, 'reading its UI diffs');
 
-        if (!this.attached.get(payload.chatId)?.has(clientId) || !this.uiQueries) {
-            throw new ChatError('refused-query', 'Attach to the chat before reading its UI diffs.');
-        }
-
-        return this.uiQueries.diff(this.require(payload.chatId), payload);
+        return uiQueries.diff(this.require(payload.chatId), payload);
     }
 
     async queryUi(payload: ChatUiQueryPayload, clientId: string) {
-        await this.hooks.admitUi?.(payload.chatId, clientId);
+        const uiQueries = await this.uiQueriesFor(payload.chatId, clientId, 'reading its UI queries');
 
-        if (!this.attached.get(payload.chatId)?.has(clientId)) {
-            throw new ChatError('refused-query', 'Attach to the chat before reading its UI queries.');
+        return uiQueries.query(this.require(payload.chatId), payload);
+    }
+
+    private async uiQueriesFor(chatId: string, clientId: string, doing: string): Promise<ChatUiQueries> {
+        await this.hooks.admitUi?.(chatId, clientId);
+
+        if (!this.attached.get(chatId)?.has(clientId)) {
+            throw new ChatError('refused-query', `Attach to the chat before ${doing}.`);
         }
 
         if (!this.uiQueries) {
             throw new ChatError('refused-query', 'This host does not provide UI query sources.');
         }
 
-        return this.uiQueries.query(this.require(payload.chatId), payload);
+        return this.uiQueries;
     }
 
     async choose(payload: ChatUiChoicePayload, clientId: string): Promise<{ queued: boolean; turnId: string }> {
@@ -1536,7 +1501,7 @@ export class ChatCore {
             return found;
         }
 
-        await this.visuals.list(chatId).catch(() => []);
+        await this.visuals.list(chatId).catch((e: unknown) => console.error(`The visuals of chat ${chatId} could not be read:`, errorText(e)));
 
         return this.visuals.attachment(chatId, id);
     }
@@ -1752,9 +1717,7 @@ export class ChatCore {
         try {
             return await running;
         } finally {
-            if (this.relocations.get(chatId) === tracked) {
-                this.relocations.delete(chatId);
-            }
+            this.relocations.delete(chatId);
         }
     }
 
@@ -2058,17 +2021,8 @@ export class ChatCore {
      * Throws when the CLI will not start, so whoever owes it tries again.
      */
     async resumeRun(chatId: string, turnId: string, attempt: number): Promise<void> {
-        await this.loaded(chatId);
-
-        if (!this.chats.has(chatId)) {
-            if (!(await this.store?.has(chatId))) {
-                return;
-            }
-
-            await this.create({ chatId });
-        }
-
-        await this.chats.get(chatId)?.resume(turnId, attempt, (await this.hooks.resumeWords?.(chatId)) ?? DEFAULT_RESUME_WORDS);
+        const session = await this.loadStored(chatId);
+        await session?.resume(turnId, attempt, (await this.hooks.resumeWords?.(chatId)) ?? DEFAULT_RESUME_WORDS);
     }
 
     /*
@@ -2076,17 +2030,7 @@ export class ChatCore {
      * nobody has; a chat whose opener was stopped since that turn is left as it is.
      */
     async takeUpAfterLimit(chatId: string, turnId: string): Promise<OutboxOutcome> {
-        await this.loaded(chatId);
-
-        if (!this.chats.has(chatId)) {
-            if (!(await this.store?.has(chatId))) {
-                return;
-            }
-
-            await this.create({ chatId });
-        }
-
-        const session = this.chats.get(chatId);
+        const session = await this.loadStored(chatId);
 
         if (!session) {
             return;
@@ -2137,7 +2081,12 @@ export class ChatCore {
                 continue;
             }
 
-            const record = await this.store.read(chatId).catch(() => null);
+            const record = await this.store.read(chatId).catch((e: unknown) => {
+                console.error(`The record of chat ${chatId} could not be read:`, errorText(e));
+
+                return null;
+            });
+
             const unowed = record?.info.resumeAt !== undefined && this.limitResume?.owed(chatId) === false;
             // Commands that ran in the background went down with the host, which the chat tells its agent once loaded.
             const lostCommands = (record?.info.background?.length ?? 0) > 0;
@@ -2219,6 +2168,21 @@ export class ChatCore {
     /* Waits for a create of this chat that is under way, whatever came of it. */
     async loaded(chatId: string): Promise<void> {
         await this.creating.get(chatId)?.catch(() => undefined);
+    }
+
+    /* The chat, taken from its record when nobody has it loaded; null for an id without one, such as a terminal's. */
+    private async loadStored(chatId: string): Promise<ChatSession | null> {
+        await this.loaded(chatId);
+
+        if (!(await this.hasStored(chatId))) {
+            return null;
+        }
+
+        if (!this.chats.has(chatId)) {
+            await this.create({ chatId });
+        }
+
+        return this.require(chatId);
     }
 
     require(chatId: string): ChatSession {
@@ -2397,9 +2361,8 @@ export class ChatCore {
      * rest on connect.
      */
     private announceStatus(chatId: string, info: ChatInfo): void {
-        // A limit, the resume owed after it and subagents still at work are what a header shows of an idle chat, so they count as a change too,
-        // and so do the subagents a list names under a chat, whatever that chat does itself, and so does a request opening or settling while the chat already waits on another, a goal set, moving on or gone,
-        // and a command or monitor starting or ending, which an idle chat's row marks.
+        // An idle chat still shows its limit, resume, subagents, commands and goal, so the status alone misses a change. The request ids
+        // are here because a second request may open or settle while the chat stays at `needs-you`.
         const said = JSON.stringify([
             info.status,
             info.limit ?? null,
@@ -2496,7 +2459,7 @@ function limitHooks(hooks: NonNullable<ChatCoreOptions['limitResume']>, chatId: 
     };
 }
 
-/* The running turn of a stored chat, when it may be resumed and the resume is now owed; null otherwise. */
+/* The turn a stored chat was in when the host went down; null when none was running. */
 function interruptedTurn(record: { info: ChatInfo; items: ChatItem[] }): Extract<ChatItem, { kind: 'turn' }> | null {
     const turnId = record.info.activeTurnId;
     const turn = turnId === null ? undefined : record.items.find((item) => item.id === turnId);

@@ -2,13 +2,14 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { HOST_TASK_ORIGIN, type ChatInfo, type ChatItem, type ChatSubagentItem, type Task } from '@adecore/agent-contracts';
+import { HOST_TASK_ORIGIN, type ChatItem, type ChatSubagentItem, type Task } from '@adecore/agent-contracts';
 import { UI_FENCE_LANGUAGE } from '@adecore/intelligent-ui';
 import { ProviderRegistry } from '../providers/registry.ts';
 import { claudeProvider } from '../testing/providers.ts';
 import { AttachmentStore } from './attachment-store.ts';
 import { BookmarkStore, bookmarkFileName } from './bookmark-store.ts';
 import { ChatCore, type ChatCoreHooks } from './chat-core.ts';
+import { info } from './chat-session.fixture.test.ts';
 import type { ChatSidecar } from './chat-sidecar.ts';
 import { ChatStore } from './chat-store.ts';
 import { visualFileName, VisualStore } from './visual-store.ts';
@@ -38,24 +39,6 @@ function open(
     });
 
     return core;
-}
-
-function storedInfo(chatId: string): ChatInfo {
-    return {
-        chatId,
-        provider: 'claude',
-        cwd: home,
-        agentSessionId: null,
-        model: null,
-        selection: { model: 'claude-sonnet-5', options: {} },
-        runtimeMode: 'full-access',
-        status: 'idle',
-        running: false,
-        activeTurnId: null,
-        slashCommands: [],
-        usage: { contextTokens: 0, contextWindow: null, costUsd: 0, turns: 0 },
-        createdAt: 1
-    };
 }
 
 function taskOf(id: string, patch: Partial<Task> = {}): Task {
@@ -108,7 +91,7 @@ describe('the sidecars of ChatCore', () => {
 
     test('keep their files out of the chat list, bookmarks and visuals among them', async () => {
         open({ sidecars: [recorder([])], withStores: true });
-        await store.write('chat-1', storedInfo('chat-1'), []);
+        await store.write('chat-1', info({ chatId: 'chat-1', cwd: home }), []);
         await writeFile(join(home, 'chats', 'chat-1.notes.json'), '{}');
         await writeFile(join(home, 'chats', bookmarkFileName('chat-1')), '{}');
         await writeFile(join(home, 'chats', visualFileName('chat-1')), '{}');
@@ -119,9 +102,9 @@ describe('the sidecars of ChatCore', () => {
     test('are removed with a clear, a removal and the record of a chat nobody loaded', async () => {
         const calls: string[] = [];
         const chats = open({ sidecars: [recorder(calls)] });
-        await store.write('stored', storedInfo('stored'), []);
-        await store.write('cleared', storedInfo('cleared'), []);
-        await store.write('removed', storedInfo('removed'), []);
+        await store.write('stored', info({ chatId: 'stored', cwd: home }), []);
+        await store.write('cleared', info({ chatId: 'cleared', cwd: home }), []);
+        await store.write('removed', info({ chatId: 'removed', cwd: home }), []);
 
         expect(await chats.deleteRecord('stored')).toBe(true);
         await chats.create({ chatId: 'cleared' });
