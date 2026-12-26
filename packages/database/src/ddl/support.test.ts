@@ -1,10 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import {
-    atLeast,
     dialectOf,
-    draftOf,
     dropIndexSql,
-    dropsColumns,
     dropTableSql,
     dropViewSql,
     emptyColumn,
@@ -21,17 +18,9 @@ const mysql = dialectOf({ flavor: 'mariadb', version: '11.4.2-MariaDB' });
 const sqlite = dialectOf({ flavor: 'sqlite', version: '3.45.1' });
 
 describe('dialectOf', () => {
-    test('reads the engine and the version from what the server answered', () => {
-        expect(mysql).toEqual({ flavor: 'mariadb', engine: 'mysql', version: [11, 4, 2] });
+    test('reads the engine from what the server answered', () => {
+        expect(mysql).toEqual({ flavor: 'mariadb', engine: 'mysql' });
         expect(sqlite.engine).toBe('sqlite');
-        expect(dialectOf({ flavor: 'mysql', version: 'odd' }).version).toEqual([]);
-    });
-
-    test('compares versions part by part, and trusts one it cannot read', () => {
-        expect(atLeast(sqlite, 3, 35)).toBe(true);
-        expect(atLeast(sqlite, 3, 46)).toBe(false);
-        expect(atLeast(sqlite, 4)).toBe(false);
-        expect(atLeast(dialectOf({ flavor: 'sqlite', version: '' }), 9)).toBe(true);
     });
 });
 
@@ -164,16 +153,5 @@ describe('validateDraft', () => {
             { code: 'indexColumns', subject: 'lower' }
         ]);
         expect(validateDraft(mysql, original, { ...original, indexes: [{ ...expression, columns: ['a'] }] })).toHaveLength(1);
-    });
-
-    test('knows whether a draft drops a column', () => {
-        const draft = {
-            ...draftOf(mysql, { schema: 's', name: 't', kind: 'table', columns: [], primaryKey: [], rowKey: null, indexes: [], foreignKeys: [], ddl: null }),
-            name: 't'
-        };
-
-        const column = { ...emptyColumn('a'), originalName: 'a' };
-        expect(dropsColumns({ ...draft, columns: [column] }, draft)).toBe(true);
-        expect(dropsColumns({ ...draft, columns: [column] }, { ...draft, columns: [{ ...column, name: 'b' }] })).toBe(false);
     });
 });

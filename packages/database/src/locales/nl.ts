@@ -147,6 +147,8 @@ export default {
         newTable: 'Nieuwe tabel',
         editConnection: 'Verbinding bewerken',
         copyDdl: 'DDL kopiëren',
+        copyDdlFailed: 'Kon de DDL niet kopiëren',
+        dismiss: 'Sluiten',
         rename: {
             action: 'Hernoemen…',
             title: '"{{name}}" hernoemen',
@@ -439,6 +441,7 @@ export default {
             rows_one: '{{formatted}} rij',
             rows_other: '{{formatted}} rijen'
         },
+        schemasFailed: "Kon de schema's niet laden",
         pageFailed: 'Kon de pagina niet laden',
         exportFailed: 'Kon niet exporteren'
     },

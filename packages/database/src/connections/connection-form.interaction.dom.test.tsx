@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { useState } from 'react';
 import type { Connection } from '../client/types.ts';
 import type { DockerContainer } from '../protocol/index.ts';
-import type { Mounted } from '../testing/dom/harness.tsx';
+import type { Mounted, RecordedTransport } from '../testing/dom/harness.tsx';
 import { byText, clientOver, click, find, findAll, mount, recordTransport, waitFor } from '../testing/dom/harness.tsx';
 import { fakeDatabaseTransport } from '../testing/index.ts';
 import { ConnectionForm, type ConnectionFormProps } from './ConnectionForm.tsx';
@@ -51,13 +51,13 @@ describe('ConnectionForm in a DOM', () => {
     let values: Connection[];
     let mounted: Mounted;
     let client: ReturnType<typeof clientOver>;
-    let discoveries: number;
 
-    const open = async (start: Connection = initial): Promise<void> => {
-        const recorded = recordTransport(fakeDatabaseTransport({ databases: {}, containers }));
+    const open = async (start: Connection = initial, running: readonly DockerContainer[] = containers): Promise<RecordedTransport> => {
+        const recorded = recordTransport(fakeDatabaseTransport({ databases: {}, containers: running }));
         client = clientOver(recorded.transport);
         mounted = await mount(<Controlled start={start} onValue={(value) => values.push(value)} />, { client });
-        discoveries = recorded.of('discover').length;
+
+        return recorded;
     };
 
     beforeEach(() => {
@@ -72,8 +72,8 @@ describe('ConnectionForm in a DOM', () => {
     const latest = (): Connection => values.at(-1)!;
 
     test('lists the discovered containers in Docker mode and fills the empty fields from the one picked', async () => {
-        await open();
-        expect(discoveries).toBe(0);
+        const recorded = await open();
+        expect(recorded.of('discover')).toEqual([]);
 
         await click(byText('[role=radio]', 'Docker'));
         expect(latest().config).toMatchObject({ engine: 'mysql', tunnel: { kind: 'docker', container: '' } });
@@ -138,22 +138,18 @@ describe('ConnectionForm in a DOM', () => {
     });
 
     test('says so when no container looks like a database', async () => {
-        const recorded = recordTransport(fakeDatabaseTransport({ databases: {} }));
-        client = clientOver(recorded.transport);
-        mounted = await mount(<Controlled start={initial} onValue={(value) => values.push(value)} />, { client });
+        await open(initial, []);
         await click(byText('[role=radio]', 'Docker'));
 
         await waitFor(() => expect(document.body.textContent).toContain('No running database containers.'));
     });
 
     test('asks for the containers of the Docker context the connection names', async () => {
-        const recorded = recordTransport(fakeDatabaseTransport({ databases: {}, containers }));
-        client = clientOver(recorded.transport);
-        const start: Connection = {
+        const recorded = await open({
             ...initial,
             config: { engine: 'mysql', host: '', user: '', tunnel: { kind: 'docker', container: 'db', context: 'remote' } }
-        };
-        mounted = await mount(<Controlled start={start} onValue={(value) => values.push(value)} />, { client });
+        });
+
         expect(recorded.of('discover').map((request) => request.params)).toEqual([{ kind: 'docker', context: 'remote' }]);
     });
 
@@ -192,9 +188,7 @@ describe('ConnectionForm in a DOM', () => {
     });
 
     test('asks again for the containers when the refresh button is pressed', async () => {
-        const recorded = recordTransport(fakeDatabaseTransport({ databases: {}, containers }));
-        client = clientOver(recorded.transport);
-        mounted = await mount(<Controlled start={initial} onValue={(value) => values.push(value)} />, { client });
+        const recorded = await open();
         await click(byText('[role=radio]', 'Docker'));
         expect(recorded.of('discover')).toHaveLength(1);
 

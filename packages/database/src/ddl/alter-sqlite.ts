@@ -1,12 +1,9 @@
 import { columnSql, defaultClause } from './column.ts';
 import { createIndexSql, createTableParts, recreateIndexSql } from './create.ts';
-import { atLeast, quote, sqliteSchemaPrefix, tableName, type Dialect } from './dialect.ts';
+import { quote, sqliteSchemaPrefix, tableName, type Dialect } from './dialect.ts';
 import type { TableDiff } from './diff.ts';
 import { isAutoIndex, isSelfReference, type ColumnDraft, type TableDraft } from './draft.ts';
 import { dropIndexSql } from './statements.ts';
-
-const RENAME_COLUMN = [3, 25];
-const DROP_COLUMN = [3, 35];
 
 /* Whether `ALTER TABLE .. ADD COLUMN` takes the column; it refuses a key, a stored computed value, or a NOT NULL column with nothing to fill the rows with. */
 function addable(dialect: Dialect, column: ColumnDraft): boolean {
@@ -31,15 +28,11 @@ function needsRebuild(dialect: Dialect, original: TableDraft, diff: TableDiff): 
         return true;
     }
 
-    if (diff.keptColumns.some((kept) => kept.redefined || kept.moved || (kept.renamed && !atLeast(dialect, ...RENAME_COLUMN)))) {
+    if (diff.keptColumns.some((kept) => kept.redefined || kept.moved)) {
         return true;
     }
 
     if (diff.addedColumns.some((added) => added.placed || !addable(dialect, added.column))) {
-        return true;
-    }
-
-    if (diff.droppedColumns.length > 0 && !atLeast(dialect, ...DROP_COLUMN)) {
         return true;
     }
 
@@ -105,13 +98,8 @@ function renameColumnsSql(dialect: Dialect, target: string, names: readonly Colu
  * on to its old name and is renamed at the end, because only SQLite can carry a rename into a check,
  * a trigger, an index and the foreign keys of other tables. A new column steps aside for it.
  */
-function interimNames(dialect: Dialect, draft: TableDraft, diff: TableDiff): readonly ColumnName[] {
+function interimNames(draft: TableDraft, diff: TableDiff): readonly ColumnName[] {
     const kept = new Map(diff.keptColumns.map(({ column, original }) => [column, original.name]));
-
-    if (!atLeast(dialect, ...RENAME_COLUMN)) {
-        return draft.columns.map(({ name }) => ({ from: name, to: name }));
-    }
-
     const taken = [...kept.values()];
 
     return draft.columns.map((column) => {
@@ -150,7 +138,7 @@ function createTriggerSql(dialect: Dialect, schema: string, sql: string): string
 function rebuildSql(dialect: Dialect, schema: string, original: TableDraft, draft: TableDraft, diff: TableDiff): string[] {
     const target = tableName(dialect, schema, original.name);
     const temporary = `new_${original.name}`;
-    const names = interimNames(dialect, draft, diff);
+    const names = interimNames(draft, diff);
     const interim = withColumnNames(draft, names);
     const { table, indexes } = createTableParts(dialect, schema, interim, temporary);
     const statements = ['PRAGMA foreign_keys=OFF', 'BEGIN', table];

@@ -62,7 +62,7 @@ export function columnSpecSql(dialect: Dialect, column: ColumnDraft, { inlinePri
     }
 
     if (inlinePrimaryKey) {
-        parts.push(column.autoIncrement ? 'PRIMARY KEY AUTOINCREMENT' : 'PRIMARY KEY');
+        parts.push('PRIMARY KEY AUTOINCREMENT');
     }
 
     // MariaDB takes neither NULL nor NOT NULL after the expression of a computed column.

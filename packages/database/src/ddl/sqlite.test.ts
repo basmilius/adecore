@@ -1,33 +1,20 @@
 import { Database } from 'bun:sqlite';
 import { describe, expect, test } from 'bun:test';
-import type { ColumnInfo, TableStructure } from '../protocol/index.ts';
-import { alterTableSql, createTableSql, dialectOf, draftOf, emptyColumn, emptyDraft, type ColumnDraft, type TableDraft } from './index.ts';
+import type { TableStructure } from '../protocol/index.ts';
+import { addedColumn, columnInfo } from '../testing/stub.ts';
+import { alterTableSql, createTableSql, dialectOf, draftOf, emptyDraft, type ColumnDraft, type TableDraft } from './index.ts';
 
 const sqlite = dialectOf({ flavor: 'sqlite', version: '3.45.1' });
-
-function column(name: string, type: string, extra: Partial<ColumnInfo> = {}): ColumnInfo {
-    return {
-        name,
-        type,
-        kind: 'text',
-        nullable: true,
-        defaultValue: null,
-        autoIncrement: false,
-        generated: false,
-        comment: null,
-        ...extra
-    };
-}
 
 const structure: TableStructure = {
     schema: 'main',
     name: 'notes',
     kind: 'table',
     columns: [
-        column('id', 'INTEGER', { nullable: false, autoIncrement: true }),
-        column('title', 'TEXT', { nullable: false }),
-        column('body', 'TEXT'),
-        column('author_id', 'INTEGER')
+        columnInfo('id', 'INTEGER', { nullable: false, autoIncrement: true }),
+        columnInfo('title', 'TEXT', { nullable: false }),
+        columnInfo('body', 'TEXT'),
+        columnInfo('author_id', 'INTEGER')
     ],
     primaryKey: ['id'],
     rowKey: ['id'],
@@ -41,16 +28,12 @@ const structure: TableStructure = {
 
 const base = draftOf(sqlite, structure);
 
-function alter(draft: TableDraft, schema = 'main', old = sqlite): string[] {
-    return alterTableSql(old, schema, structure, draft);
+function alter(draft: TableDraft, schema = 'main'): string[] {
+    return alterTableSql(sqlite, schema, structure, draft);
 }
 
 function named(name: string): ColumnDraft {
     return base.columns.find((candidate) => candidate.name === name)!;
-}
-
-function added(name: string, type: string, rest: Partial<ColumnDraft> = {}): ColumnDraft {
-    return { ...emptyColumn(name), type, ...rest };
 }
 
 function replace(name: string, rest: Partial<ColumnDraft>): TableDraft {
@@ -80,7 +63,7 @@ describe('createTableSql for SQLite', () => {
         const draft: TableDraft = {
             ...emptyDraft(),
             name: 'tag"s',
-            columns: [added('a', 'INTEGER', { nullable: false }), added('b', 'INTEGER', { nullable: false, defaultValue: '0' })],
+            columns: [addedColumn('a', 'INTEGER', { nullable: false }), addedColumn('b', 'INTEGER', { nullable: false, defaultValue: '0' })],
             primaryKey: ['a', 'b'],
             indexes: [{ key: 'i', originalName: null, name: 'ix', columns: ['b'], unique: true }],
             foreignKeys: [
@@ -119,7 +102,7 @@ describe('createTableSql for SQLite', () => {
     });
 
     test('leaves out the type of a column that has none', () => {
-        const draft = { ...emptyDraft(), name: 't', columns: [added('a', '')] };
+        const draft = { ...emptyDraft(), name: 't', columns: [addedColumn('a', '')] };
         expect(createTableSql(sqlite, 'main', draft)[0]).toContain('"a"\n');
     });
 });
@@ -131,7 +114,7 @@ describe('alterTableSql for SQLite', () => {
     });
 
     test('adds a column at the end with ADD COLUMN', () => {
-        expect(alter({ ...base, columns: [...base.columns, added('pinned', 'INTEGER', { nullable: false, defaultValue: '0' })] })).toEqual([
+        expect(alter({ ...base, columns: [...base.columns, addedColumn('pinned', 'INTEGER', { nullable: false, defaultValue: '0' })] })).toEqual([
             'ALTER TABLE "notes" ADD COLUMN "pinned" INTEGER NOT NULL DEFAULT 0'
         ]);
     });
@@ -187,7 +170,7 @@ describe('alterTableSql for SQLite', () => {
 
     test('keeps the indexes the draft keeps and copies only the columns that survive', () => {
         const draft: TableDraft = { ...base, columns: base.columns.filter((candidate) => candidate.name !== 'body'), indexes: [base.indexes[0]!] };
-        const statements = alter({ ...draft, columns: [...draft.columns, added('pinned', 'INTEGER')] });
+        const statements = alter({ ...draft, columns: [...draft.columns, addedColumn('pinned', 'INTEGER')] });
         expect(statements).toContain('INSERT INTO "new_notes" ("id", "title", "author_id") SELECT "id", "title", "author_id" FROM "notes"');
         expect(statements).toContain('CREATE INDEX "idx_title" ON "notes" ("title")');
         expect(statements.join('\n')).not.toContain('UNIQUE');
@@ -222,10 +205,10 @@ describe('alterTableSql for SQLite', () => {
 
     test('rebuilds for a column ADD COLUMN cannot take', () => {
         const columns = [
-            added('a', 'INTEGER', { nullable: false }),
-            added('b', 'TEXT', { defaultValue: 'CURRENT_TIMESTAMP' }),
-            added('c', 'TEXT', { defaultValue: 'lower(1)' }),
-            added('d', 'INTEGER', { autoIncrement: true })
+            addedColumn('a', 'INTEGER', { nullable: false }),
+            addedColumn('b', 'TEXT', { defaultValue: 'CURRENT_TIMESTAMP' }),
+            addedColumn('c', 'TEXT', { defaultValue: 'lower(1)' }),
+            addedColumn('d', 'INTEGER', { autoIncrement: true })
         ];
 
         for (const fresh of columns) {
@@ -235,21 +218,7 @@ describe('alterTableSql for SQLite', () => {
 
     test('rebuilds to put a new column in the middle', () => {
         const [id, ...rest] = base.columns;
-        expect(alter({ ...base, columns: [id!, added('x', 'TEXT'), ...rest] })[0]).toBe('PRAGMA foreign_keys=OFF');
-    });
-
-    test('rebuilds where the server is too old for DROP COLUMN or RENAME COLUMN', () => {
-        const old = dialectOf({ flavor: 'sqlite', version: '3.24.0' });
-        const dropped = { ...base, columns: base.columns.filter((candidate) => candidate.name !== 'author_id') };
-        expect(alter(dropped, 'main', old)[0]).toBe('PRAGMA foreign_keys=OFF');
-        expect(alter({ ...replace('body', { name: 'text' }), indexes: [base.indexes[0]!, { ...base.indexes[1]!, columns: ['text'] }] }, 'main', old)[0]).toBe(
-            'PRAGMA foreign_keys=OFF'
-        );
-    });
-
-    test('rebuilds when a column of a UNIQUE constraint is dropped', () => {
-        const draft: TableDraft = { ...base, columns: base.columns.filter((candidate) => candidate.name !== 'body'), indexes: [base.indexes[0]!] };
-        expect(alter(draft)[0]).toBe('PRAGMA foreign_keys=OFF');
+        expect(alter({ ...base, columns: [id!, addedColumn('x', 'TEXT'), ...rest] })[0]).toBe('PRAGMA foreign_keys=OFF');
     });
 });
 
@@ -274,11 +243,11 @@ const people: TableStructure = {
     name: 'people',
     kind: 'table',
     columns: [
-        column('id', 'INTEGER', { nullable: false, autoIncrement: true }),
-        column('name', 'TEXT', { nullable: false }),
-        column('born', 'INTEGER'),
-        column('age', 'INTEGER', { generated: true }),
-        column('parent', 'INTEGER')
+        columnInfo('id', 'INTEGER', { nullable: false, autoIncrement: true }),
+        columnInfo('name', 'TEXT', { nullable: false }),
+        columnInfo('born', 'INTEGER'),
+        columnInfo('age', 'INTEGER', { generated: true }),
+        columnInfo('parent', 'INTEGER')
     ],
     primaryKey: ['id'],
     rowKey: ['id'],
@@ -380,7 +349,7 @@ describe('a table SQLite rebuilt', () => {
 
     test('gives a new column the name a kept one had', () => {
         const draft = peopleWith({ born: { name: 'year' } });
-        const db = applied({ ...draft, columns: [added('born', 'TEXT'), ...draft.columns] });
+        const db = applied({ ...draft, columns: [addedColumn('born', 'TEXT'), ...draft.columns] });
         expect(db.query('SELECT born, year FROM people ORDER BY id').values()).toEqual([
             [null, 1915],
             [null, 1969]

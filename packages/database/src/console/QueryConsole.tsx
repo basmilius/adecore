@@ -10,6 +10,7 @@ import { isCancelled, type Connection } from '../client/types.ts';
 import type { FileFormat, RowsResult, SchemaInfo, StatementResult } from '../protocol/index.ts';
 import { splitStatements, statementAt } from '../sql-split.ts';
 import { parseStoredSize } from '../stored-size.ts';
+import { useStableCallback } from '../use-stable-callback.ts';
 import { findDestructive, type DestructiveStatement } from './destructive.ts';
 import { DestructiveDialog } from './DestructiveDialog.tsx';
 import type { QueryConsoleEditorHandle, QueryConsoleEditorProps, QueryConsoleRunScope } from './editor-slot.ts';
@@ -66,7 +67,7 @@ interface PageState {
 
 const PAGE_SIZE = 500;
 
-export const RESULTS_HEIGHT_KEY = 'database:console-results';
+const RESULTS_HEIGHT_KEY = 'database:console-results';
 
 /* The results and the editor never shrink below these; the results start at half the console. */
 const MIN_RESULTS_HEIGHT = 96;
@@ -181,7 +182,10 @@ export function QueryConsole({
         min: MIN_RESULTS_HEIGHT,
         from: 'bottom',
         max: () => (resultsPane.current?.parentElement?.clientHeight ?? 0) - MIN_EDITOR_HEIGHT,
-        onSize: setResultsHeight
+        onSize: (height) => {
+            setResultsHeight(height);
+            storage?.set(RESULTS_HEIGHT_KEY, JSON.stringify(height));
+        }
     });
 
     const sql = value ?? own;
@@ -222,11 +226,17 @@ export function QueryConsole({
         [session]
     );
 
-    useEffect(() => {
-        if (resultsHeight !== null) {
-            storage?.set(RESULTS_HEIGHT_KEY, JSON.stringify(resultsHeight));
+    const notify = (next: DatabaseNotice): void => {
+        if (onNotice === undefined) {
+            setNotice(next);
+        } else {
+            onNotice(next);
         }
-    }, [storage, resultsHeight]);
+    };
+
+    const reportSchemas = useStableCallback((error: unknown): void => {
+        notify({ tone: 'error', title: t('console.schemasFailed'), description: messageOf(error) });
+    });
 
     useEffect(() => {
         if (session === null || engine !== 'mysql') {
@@ -238,18 +248,14 @@ export function QueryConsole({
         session
             .schemas({ signal: controller.signal })
             .then((list) => setSchemas(orderSchemas(list)))
-            .catch(() => undefined);
+            .catch((error: unknown) => {
+                if (!controller.signal.aborted) {
+                    reportSchemas(error);
+                }
+            });
 
         return () => controller.abort();
-    }, [engine, session]);
-
-    const notify = (next: DatabaseNotice): void => {
-        if (onNotice === undefined) {
-            setNotice(next);
-        } else {
-            onNotice(next);
-        }
-    };
+    }, [engine, session, reportSchemas]);
 
     const changeSql = (next: string): void => {
         if (value === undefined) {

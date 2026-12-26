@@ -1,42 +1,14 @@
 import type { Engine, ServerInfo } from '../protocol/index.ts';
 import { qualifiedName, quoteIdentifier } from '../sql.ts';
 
-/* The SQL a server speaks: the engine picks the quoting and the shape of a statement, the version what that server can do without a rebuild. */
+/* The SQL a server speaks: the engine picks the quoting and the shape of a statement, the flavor what MariaDB writes differently. */
 export interface Dialect {
     readonly flavor: ServerInfo['flavor'];
     readonly engine: Engine;
-    /* The numbers of the version, such as `[3, 45, 1]`; empty when the server's text holds none. */
-    readonly version: readonly number[];
 }
-
-const VERSION = /(\d+(?:\.\d+)*)/;
 
 export function dialectOf(server: ServerInfo): Dialect {
-    return {
-        flavor: server.flavor,
-        engine: server.flavor === 'sqlite' ? 'sqlite' : 'mysql',
-        version: (VERSION.exec(server.version)?.[1] ?? '')
-            .split('.')
-            .filter((part) => part !== '')
-            .map(Number)
-    };
-}
-
-/* Whether the server is at least this version. A version nobody could read counts as new enough. */
-export function atLeast(dialect: Dialect, ...wanted: number[]): boolean {
-    if (dialect.version.length === 0) {
-        return true;
-    }
-
-    for (let i = 0; i < wanted.length; i++) {
-        const have = dialect.version[i] ?? 0;
-
-        if (have !== wanted[i]) {
-            return have > wanted[i]!;
-        }
-    }
-
-    return true;
+    return { flavor: server.flavor, engine: server.flavor === 'sqlite' ? 'sqlite' : 'mysql' };
 }
 
 export function quote(dialect: Dialect, name: string): string {

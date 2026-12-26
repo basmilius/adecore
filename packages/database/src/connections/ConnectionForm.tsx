@@ -5,11 +5,13 @@ import { useState, type Ref } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Connection } from '../client/types.ts';
 import type { DockerContainer, DockerTunnel, MysqlConnectionConfig, MysqlTlsMode, SqliteConnectionConfig, SshTunnel, Engine } from '../protocol/index.ts';
+import { TLS_MODES } from '../tls-modes.ts';
 import { useStableCallback } from '../use-stable-callback.ts';
 import {
     CONNECT_MODES,
     DEFAULT_HOST,
     DEFAULT_MYSQL_PORT,
+    ENGINES,
     configProblems,
     modeOf,
     withEngine,
@@ -20,8 +22,6 @@ import {
 import { composeNameOf, containerPortOf, isMysqlContainer, publishedPortOf, withContainer } from './docker.ts';
 import { ENGINE_ICONS } from './engine-icons.ts';
 import { useDockerContainers } from './use-docker-containers.ts';
-
-const TLS_MODES: readonly MysqlTlsMode[] = ['disable', 'prefer', 'require', 'verify'];
 
 const MODE_ICONS: Record<ConnectMode, LucideIcon> = { tcp: Network, socket: Plug, ssh: Terminal, docker: Container };
 
@@ -57,10 +57,7 @@ export function ConnectionForm({ value, onValueChange, onBrowse, className, ref 
     const [touched, setTouched] = useState<Touched>(new Set());
     const config = value.config;
 
-    const options: readonly SegmentedOption<Engine>[] = [
-        { id: 'sqlite', label: t('engine.sqlite'), icon: ENGINE_ICONS.sqlite },
-        { id: 'mysql', label: t('engine.mysql'), icon: ENGINE_ICONS.mysql }
-    ];
+    const options: readonly SegmentedOption<Engine>[] = ENGINES.map((id) => ({ id, label: t(`engine.${id}`), icon: ENGINE_ICONS[id] }));
 
     const touch = (field: string): void => {
         setTouched((current) => new Set(current).add(field));
@@ -486,7 +483,6 @@ function DockerFields({ config, tunnel, onConfigChange, touched, touch }: Fields
                         label={t('connections.form.docker.container')}
                         placeholder={t('connections.form.docker.pick')}
                         items={items}
-                        truncateValue
                         disabled={items.length === 0}
                         onValueChange={pick}
                     />

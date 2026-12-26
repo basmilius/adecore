@@ -1,13 +1,23 @@
 import { describe, expect, test } from 'bun:test';
 import type { Connection } from '../client/types.ts';
 import type { MysqlConnectionConfig } from '../protocol/index.ts';
-import { configProblems, defaultConfig, isAbsolutePath, isValidConfig, modeOf, targetOf, withEngine, withMode } from './connection-config.ts';
+import {
+    configProblems,
+    defaultConfig,
+    defaultMysqlConfig,
+    isAbsolutePath,
+    isValidConfig,
+    modeOf,
+    targetOf,
+    withEngine,
+    withMode
+} from './connection-config.ts';
 
 function mysql(patch: Record<string, unknown> = {}): Connection {
     return {
         id: 'a',
         name: 'Local',
-        config: { ...(defaultConfig('mysql') as object), host: 'db.test', user: 'root', ...patch } as Connection['config']
+        config: { ...defaultMysqlConfig(), host: 'db.test', user: 'root', ...patch } as Connection['config']
     };
 }
 
@@ -84,7 +94,7 @@ describe('the way a MySQL connection connects', () => {
     });
 
     test('falls back to the local host when a mode is left with none', () => {
-        expect(withMode({ ...(defaultConfig('mysql') as MysqlConnectionConfig), host: ' ' }, 'ssh').host).toBe('127.0.0.1');
+        expect(withMode({ ...defaultMysqlConfig(), host: ' ' }, 'ssh').host).toBe('127.0.0.1');
     });
 
     test('asks a socket for its path', () => {

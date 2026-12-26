@@ -64,7 +64,7 @@ Each console runs on its own [channel](/database/api/client#createdatabaseclient
 
 ## Schema
 
-`schema` is where the statements run, and it stays selected for the session. On MySQL the toolbar has a schema picker, which a new `schema` prop resets. Without `schema`, the console stays in the connection's starting schema. SQLite uses `main`.
+`schema` is where the statements run, and it stays selected for the session. On MySQL the toolbar has a schema picker, which a new `schema` prop resets. When the schemas cannot be loaded, a notice says why and the picker stays away. Without `schema`, the console stays in the connection's starting schema. SQLite uses `main`.
 
 With `onSchemaChange`, the app owns the schema. Picking another calls `onSchemaChange` and changes nothing until the app passes the new `schema`. Use it when the app keeps the schema with something of its own, such as a file.
 

@@ -7,6 +7,8 @@ export const DEFAULT_HOST = '127.0.0.1';
 /* How a MySQL connection reaches its server. */
 export type ConnectMode = 'tcp' | 'socket' | 'ssh' | 'docker';
 
+export const ENGINES: readonly Engine[] = ['sqlite', 'mysql'];
+
 export const CONNECT_MODES: readonly ConnectMode[] = ['tcp', 'socket', 'ssh', 'docker'];
 
 /* What a field can be wrong about; the form maps each code onto a sentence. */
@@ -23,11 +25,13 @@ export type ConfigProblem =
 
 export type ConfigProblems = Partial<Record<'path' | 'host' | 'port' | 'socket' | 'sshHost' | 'sshPort' | 'container' | 'containerPort', ConfigProblem>>;
 
+export function defaultMysqlConfig(): MysqlConnectionConfig {
+    return { engine: 'mysql', host: DEFAULT_HOST, port: DEFAULT_MYSQL_PORT, user: '', password: '', tls: 'prefer', readOnly: false };
+}
+
 /* A config of this engine with every field at what a new connection starts with. */
 export function defaultConfig(engine: Engine): ConnectionConfig {
-    return engine === 'sqlite'
-        ? { engine: 'sqlite', path: '', create: false, readOnly: false }
-        : { engine: 'mysql', host: DEFAULT_HOST, port: DEFAULT_MYSQL_PORT, user: '', password: '', tls: 'prefer', readOnly: false };
+    return engine === 'sqlite' ? { engine: 'sqlite', path: '', create: false, readOnly: false } : defaultMysqlConfig();
 }
 
 /* A POSIX path, a Windows drive path or a UNC path. A relative one would resolve against the helper's working directory. */
@@ -57,7 +61,7 @@ export function modeOf(config: MysqlConnectionConfig): ConnectMode {
 }
 
 function mysqlProblems(config: MysqlConnectionConfig): ConfigProblems {
-    const problems: { -readonly [K in keyof ConfigProblems]: ConfigProblems[K] } = {};
+    const problems: ConfigProblems = {};
     const tunnel = config.tunnel;
     const mode = modeOf(config);
 

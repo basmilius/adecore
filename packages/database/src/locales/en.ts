@@ -147,6 +147,8 @@ export default {
         newTable: 'New table',
         editConnection: 'Edit connection',
         copyDdl: 'Copy DDL',
+        copyDdlFailed: 'Could not copy the DDL',
+        dismiss: 'Dismiss',
         rename: {
             action: 'Rename…',
             title: 'Rename "{{name}}"',
@@ -439,6 +441,7 @@ export default {
             rows_one: '{{formatted}} row',
             rows_other: '{{formatted}} rows'
         },
+        schemasFailed: 'Could not load schemas',
         pageFailed: 'Could not load page',
         exportFailed: 'Could not export'
     },

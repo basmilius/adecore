@@ -58,8 +58,7 @@ describe('the answer of Test connection in a ConnectionManager', () => {
         await click(row('Gone'));
         await click(byText('button', 'Test connection'));
         await waitFor(() => expect(notices()).toHaveLength(1));
-        expect(notices()[0]!.textContent).not.toContain('Connected');
-        expect(notices()[0]!.querySelector('[aria-label=Dismiss]')).not.toBeNull();
+        expect(notices()[0]!.textContent).toContain('Unknown MySQL server "nowhere.test"');
     });
 
     test('is gone once another connection is picked, and does not come back with the first', async () => {

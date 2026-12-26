@@ -10,7 +10,7 @@ export interface HistoryEntry {
     readonly rows: number | null;
 }
 
-export const HISTORY_LIMIT = 200;
+const HISTORY_LIMIT = 200;
 
 export function historyKey(connectionId: string): string {
     return `database:console-history:${connectionId}`;

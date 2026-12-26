@@ -29,7 +29,7 @@ import { SHOP_PATH, shopDatabase } from '../testing/dom/shop.ts';
 import { fakeDatabaseTransport } from '../testing/index.ts';
 import type { QueryConsoleEditorProps } from './editor-slot.ts';
 import { historyKey, parseHistory } from './history.ts';
-import { QueryConsole, RESULTS_HEIGHT_KEY } from './QueryConsole.tsx';
+import { QueryConsole } from './QueryConsole.tsx';
 
 const connection: Connection = { id: 'one', name: 'Shop', config: { engine: 'sqlite', path: SHOP_PATH } };
 
@@ -289,7 +289,7 @@ describe('the results of a QueryConsole', () => {
 
     test('keep the height a person gave them in storage', async () => {
         const storage = memoryStorage();
-        storage.set(RESULTS_HEIGHT_KEY, '240');
+        storage.set('database:console-results', '240');
         mounted = await mount(<QueryConsole connection={connection} />, { client, storage });
         await type(editor(), 'SELECT 1');
         await press(editor(), 'Enter', MOD);
@@ -298,7 +298,7 @@ describe('the results of a QueryConsole', () => {
 
     test('start at half the console from a stored height that is not one', async () => {
         const storage = memoryStorage();
-        storage.set(RESULTS_HEIGHT_KEY, '"tall"');
+        storage.set('database:console-results', '"tall"');
         mounted = await mount(<QueryConsole connection={connection} />, { client, storage });
         await type(editor(), 'SELECT 1');
         await press(editor(), 'Enter', MOD);
@@ -471,6 +471,20 @@ describe('the schema of a QueryConsole on MySQL', () => {
         expect(schemasOfRuns()).toEqual(['shop', 'archive']);
     });
 
+    test('says why the schema picker is missing when the schemas cannot be loaded', async () => {
+        const notices: DatabaseNotice[] = [];
+
+        client = clientOver(async (request) =>
+            request.method === 'schemas'
+                ? { id: request.id, ok: false, error: { code: 'query-failed', message: 'Access denied' } }
+                : recorded.transport(request)
+        );
+
+        mounted = await mount(<QueryConsole connection={server} />, { client, notices });
+        await waitFor(() => expect(notices).toEqual([{ tone: 'error', title: 'Could not load schemas', description: 'Access denied' }]));
+        expect(findAll('button[aria-label=Schema]')).toEqual([]);
+    });
+
     test('pages and exports a result in the schema it ran in, whatever is picked since', async () => {
         const rows: RowsResult = { columns: [{ name: 'id', type: 'INT', kind: 'integer' }], rows: [[1]], hasMore: true, elapsedMs: 0 };
         const files: DatabaseFiles = { save: () => Promise.resolve('/tmp/result.csv'), open: () => Promise.resolve(null) };
@@ -589,6 +603,15 @@ describe('the history of a QueryConsole', () => {
         await press(editor(), 'Enter', MOD);
 
         expect(findAll('aside li')).toHaveLength(2);
+    });
+
+    test('says so when the search finds nothing', async () => {
+        mounted = await mount(<QueryConsole connection={connection} defaultValue="SELECT 1" defaultHistoryOpen />, { client, storage: memoryStorage() });
+        await click(byText('button', 'Run'));
+        await type(find('input[aria-label="Search history"]') as HTMLInputElement, 'orders');
+
+        expect(findAll('aside li')).toEqual([]);
+        expect(find('aside').textContent).toContain('No matches');
     });
 });
 

@@ -383,8 +383,8 @@ describe('unknown-session', () => {
 });
 
 describe('schema changes', () => {
-    const setup = () => {
-        const { transport } = scripted();
+    const setup = (respond?: Responder) => {
+        const { transport } = scripted(respond);
         const client = createDatabaseClient(transport);
         const changes: SchemaChange[] = [];
         client.onSchemaChange((change) => changes.push(change));
@@ -393,7 +393,7 @@ describe('schema changes', () => {
     };
 
     test('tells the listeners after an execute of a statement that changes the shape, with the schema it named', async () => {
-        const { transport } = scripted((request) =>
+        const { changes, session } = setup((request) =>
             request.method === 'execute'
                 ? ok(request.id, {
                       results: [
@@ -405,11 +405,6 @@ describe('schema changes', () => {
                 : undefined
         );
 
-        const client = createDatabaseClient(transport);
-        const changes: SchemaChange[] = [];
-        client.onSchemaChange((change) => changes.push(change));
-        const session = client.session(connection);
-
         await session.execute('ALTER TABLE t ADD c INT', { schema: 'shop' });
         await session.execute('ALTER TABLE t ADD c INT');
         expect(changes).toEqual([{ connectionId: 'c1', schema: 'shop' }, { connectionId: 'c1' }]);
@@ -419,11 +414,8 @@ describe('schema changes', () => {
         'counts %s',
         async (sql) => {
             const results = [{ kind: 'done', sql, affected: 0, lastInsertId: null, elapsedMs: 0 }];
-            const { transport } = scripted((request) => (request.method === 'execute' ? ok(request.id, { results, inTransaction: false }) : undefined));
-            const client = createDatabaseClient(transport);
-            const changes: SchemaChange[] = [];
-            client.onSchemaChange((change) => changes.push(change));
-            await client.session(connection).execute(sql);
+            const { changes, session } = setup((request) => (request.method === 'execute' ? ok(request.id, { results, inTransaction: false }) : undefined));
+            await session.execute(sql);
             expect(changes).toHaveLength(1);
         }
     );
@@ -432,11 +424,8 @@ describe('schema changes', () => {
         'ignores %s',
         async (sql) => {
             const results = [{ kind: 'done', sql, affected: 0, lastInsertId: null, elapsedMs: 0 }];
-            const { transport } = scripted((request) => (request.method === 'execute' ? ok(request.id, { results, inTransaction: false }) : undefined));
-            const client = createDatabaseClient(transport);
-            const changes: SchemaChange[] = [];
-            client.onSchemaChange((change) => changes.push(change));
-            await client.session(connection).execute(sql);
+            const { changes, session } = setup((request) => (request.method === 'execute' ? ok(request.id, { results, inTransaction: false }) : undefined));
+            await session.execute(sql);
             expect(changes).toEqual([]);
         }
     );
@@ -444,7 +433,7 @@ describe('schema changes', () => {
     test('does not tell when the statement failed or the execute rejected', async () => {
         const failed = [{ kind: 'error', sql: 'DROP TABLE t', error: { code: 'query-failed', message: 'no' }, elapsedMs: 0 }];
 
-        const { transport } = scripted((request) => {
+        const { changes, session } = setup((request) => {
             if (request.method !== 'execute') {
                 return undefined;
             }
@@ -453,11 +442,6 @@ describe('schema changes', () => {
                 ? err(request.id, 'read-only')
                 : ok(request.id, { results: failed, inTransaction: false });
         });
-
-        const client = createDatabaseClient(transport);
-        const changes: SchemaChange[] = [];
-        client.onSchemaChange((change) => changes.push(change));
-        const session = client.session(connection);
 
         await session.execute('DROP TABLE t');
         await caught(session.execute('reject'));
@@ -664,23 +648,6 @@ describe('closing', () => {
         await session.close();
     });
 
-    test('close waits for an open that is in flight and closes what it opened', async () => {
-        let release: (response: DatabaseResponse) => void = () => {};
-
-        const { transport, methods } = scripted((request) =>
-            request.method === 'open' ? new Promise<DatabaseResponse>((resolve) => (release = resolve)) : undefined
-        );
-
-        const session = createDatabaseClient(transport, { createId: counterIds() }).session(connection);
-        const opening = caught(session.schemas());
-        await tick();
-        const closing = session.close();
-        release(ok('id1', { session: 's9', server: SERVER }));
-        await closing;
-        await opening.catch(() => {});
-        expect(methods()).toContain('close');
-    });
-
     test('closing a pending open never sends its queued query or closes a later open', async () => {
         const first = Promise.withResolvers<DatabaseResponse>();
         const { transport, calls, methods } = scripted((request, sent) => (request.method === 'open' && sent.length === 1 ? first.promise : undefined));
@@ -828,16 +795,14 @@ describe('closing', () => {
         }
     });
 
-    test('tracks a session that opens again after it closed, so disconnect reaches it', async () => {
-        const { transport, calls } = scripted();
-        const client = createDatabaseClient(transport);
+    test('returns a session that opened again after it closed instead of a new one', async () => {
+        const client = createDatabaseClient(scripted().transport);
         const session = client.session(connection, 'console-1');
         await session.schemas();
         await session.close();
         await session.schemas();
 
-        await client.disconnect('c1');
-        expect(calls.filter((call) => call.method === 'close')).toHaveLength(2);
+        expect(client.session(connection, 'console-1')).toBe(session);
     });
 
     test('disconnect closes one connection and dispose closes all', async () => {

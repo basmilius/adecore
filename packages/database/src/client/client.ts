@@ -1,11 +1,10 @@
-import type { ConnectionConfig, DatabaseMethod, DatabaseParams, DatabaseRequest, DatabaseResult, ServerInfo } from '../protocol/index.ts';
+import type { DatabaseMethod, DatabaseParams, DatabaseRequest, DatabaseResponse, DatabaseResult, ServerInfo } from '../protocol/index.ts';
 import {
     DatabaseRequestError,
     type Connection,
     type DatabaseClient,
     type DatabaseSession,
     type DatabaseTransport,
-    type ExecuteOptions,
     type RequestOptions,
     type SchemaChange
 } from './types.ts';
@@ -114,7 +113,7 @@ export function createDatabaseClient(transport: DatabaseTransport, options: Data
 
         return new Promise<DatabaseResult<M>>((resolve, reject) => {
             const onAbort = (): void => {
-                const cancel = { id: createId(), method: 'cancel', params: { request: id } } as DatabaseRequest;
+                const cancel: DatabaseRequest = { id: createId(), method: 'cancel', params: { request: id } };
                 const canceling = new Promise((done) => done(transport(cancel)));
 
                 if (settles) {
@@ -128,19 +127,14 @@ export function createDatabaseClient(transport: DatabaseTransport, options: Data
 
             signal?.addEventListener('abort', onAbort, { once: true });
 
-            new Promise((done) => done(transport(request)))
+            new Promise<DatabaseResponse>((done) => done(transport(request)))
                 .then(
                     (response) => {
-                        const { ok, result, error } = response as {
-                            ok: boolean;
-                            result?: unknown;
-                            error?: { code: never; message: string; sqlState?: string; change?: number };
-                        };
-
-                        if (ok) {
-                            resolve(result as DatabaseResult<M>);
+                        if (response.ok) {
+                            resolve(response.result as DatabaseResult<M>);
                         } else {
-                            reject(new DatabaseRequestError(error!.code, error!.message, error!.sqlState, error!.change));
+                            const { code, message, sqlState, change } = response.error;
+                            reject(new DatabaseRequestError(code, message, sqlState, change));
                         }
                     },
                     (error: unknown) => reject(new DatabaseRequestError('helper-unavailable', error instanceof Error ? error.message : String(error)))
@@ -155,7 +149,7 @@ export function createDatabaseClient(transport: DatabaseTransport, options: Data
         let opening: Promise<Opened> | null = null;
         let generation = 0;
 
-        /* A session that was closed and is used again is findable again, so `disconnect` and `dispose` reach it. */
+        /* A session that was closed and is used again is the one of its channel again, so the client makes no second one beside it. */
         const track = (): void => {
             const channels = channelsOf(connection.id);
 
@@ -304,7 +298,7 @@ export function createDatabaseClient(transport: DatabaseTransport, options: Data
             async apply(schema, table, changes, requestOptions) {
                 return (await request('apply', (id) => ({ session: id, schema, table, changes }), requestOptions, false)).affected;
             },
-            async execute(sql, executeOptions?: ExecuteOptions) {
+            async execute(sql, executeOptions) {
                 const { signal: _signal, ...rest } = executeOptions ?? {};
                 const result = await request('execute', (id) => ({ session: id, sql, ...rest }), executeOptions, false, true);
 
@@ -341,7 +335,7 @@ export function createDatabaseClient(transport: DatabaseTransport, options: Data
     };
 
     return {
-        test(config: ConnectionConfig, requestOptions?: RequestOptions) {
+        test(config, requestOptions) {
             return send('test', { connection: config }, requestOptions?.signal).then((result) => result.server);
         },
         async discover(kind, discoverOptions) {
@@ -377,26 +371,12 @@ export function createDatabaseClient(transport: DatabaseTransport, options: Data
             return created.session;
         },
         async disconnect(connectionId) {
-            const existing = new Set(live.get(connectionId)?.values());
-
-            for (const entry of held) {
-                if (entry.session.connection.id === connectionId) {
-                    existing.add(entry);
-                }
-            }
-
             live.delete(connectionId);
-            await Promise.all([...existing].map((entry) => entry.close()));
+            await Promise.all([...held].filter((entry) => entry.session.connection.id === connectionId).map((entry) => entry.close()));
         },
         async dispose() {
-            const all = new Set([...live.values()].flatMap((channels) => [...channels.values()]));
-
-            for (const entry of held) {
-                all.add(entry);
-            }
-
             live.clear();
-            await Promise.all([...all].map((entry) => entry.close()));
+            await Promise.all([...held].map((entry) => entry.close()));
         }
     };
 }

@@ -32,7 +32,7 @@ Renaming a column renames it in keys, indexes and foreign keys. Removing one tak
 The panel under the tabs shows the draft's statements, with a Copy button. A new table is one `CREATE TABLE`, plus `CREATE INDEX` statements on SQLite. An existing table gets the fewest statements:
 
 - MySQL and MariaDB get one `ALTER TABLE`, or two when clauses must run in order, such as a foreign key dropped and re-added under one name.
-- SQLite gets `ALTER TABLE` where its version supports it (adding a column, renaming a column from 3.25, dropping one from 3.35, renaming the table) and `CREATE INDEX` or `DROP INDEX`. Any other change, such as a new type, primary key, column order or foreign key, rebuilds the table as SQLite documents, step by step in the panel. A rebuild keeps what the tabs do not show: triggers, checks, collations, and the expressions and conditions of indexes.
+- SQLite gets `ALTER TABLE` where it can (adding, renaming or dropping a column, renaming the table) and `CREATE INDEX` or `DROP INDEX`. Any other change, such as a new type, primary key, column order or foreign key, rebuilds the table as SQLite documents, step by step in the panel. A rebuild keeps what the tabs do not show: triggers, checks, collations, and the expressions and conditions of indexes.
 
 The designer lists draft problems under the tabs, such as a missing name or type, duplicate columns or an incomplete foreign key. Apply is disabled, with the reason on hover, while there are problems or no changes, and on a read only connection or a view. Cmd or Ctrl+S applies.
 

@@ -1,22 +1,9 @@
 import { describe, expect, test } from 'bun:test';
-import type { ColumnInfo, TableStructure } from '../protocol/index.ts';
-import { alterTableSql, createTableSql, dialectOf, draftOf, emptyColumn, emptyDraft, type ColumnDraft, type TableDraft } from './index.ts';
+import type { TableStructure } from '../protocol/index.ts';
+import { addedColumn, columnInfo } from '../testing/stub.ts';
+import { alterTableSql, createTableSql, dialectOf, draftOf, emptyDraft, type ColumnDraft, type TableDraft } from './index.ts';
 
 const mysql = dialectOf({ flavor: 'mysql', version: '8.0.36' });
-
-function column(name: string, type: string, extra: Partial<ColumnInfo> = {}): ColumnInfo {
-    return {
-        name,
-        type,
-        kind: 'text',
-        nullable: true,
-        defaultValue: null,
-        autoIncrement: false,
-        generated: false,
-        comment: null,
-        ...extra
-    };
-}
 
 const DDL = [
     'CREATE TABLE `orders` (',
@@ -36,11 +23,11 @@ const structure: TableStructure = {
     name: 'orders',
     kind: 'table',
     columns: [
-        column('id', 'bigint', { nullable: false, autoIncrement: true }),
-        column('user_id', 'bigint'),
-        column('status', 'varchar(20)', { nullable: false, defaultValue: "'draft'", comment: "It's a status" }),
-        column('total', 'int'),
-        column('double', 'int', { generated: true })
+        columnInfo('id', 'bigint', { nullable: false, autoIncrement: true }),
+        columnInfo('user_id', 'bigint'),
+        columnInfo('status', 'varchar(20)', { nullable: false, defaultValue: "'draft'", comment: "It's a status" }),
+        columnInfo('total', 'int'),
+        columnInfo('double', 'int', { generated: true })
     ],
     primaryKey: ['id'],
     rowKey: ['id'],
@@ -76,10 +63,6 @@ function named(name: string): ColumnDraft {
     return base.columns.find((candidate) => candidate.name === name)!;
 }
 
-function added(name: string, type: string, rest: Partial<ColumnDraft> = {}): ColumnDraft {
-    return { ...emptyColumn(name), type, ...rest };
-}
-
 describe('createTableSql for MySQL', () => {
     test('writes columns, keys, an index, a foreign key and the options of a table', () => {
         expect(createTableSql(mysql, 'shop', base)).toEqual([
@@ -102,7 +85,7 @@ describe('createTableSql for MySQL', () => {
         const draft: TableDraft = {
             ...emptyDraft(),
             name: 'we`ird table',
-            columns: [added('na`me', 'int', { nullable: false })],
+            columns: [addedColumn('na`me', 'int', { nullable: false })],
             indexes: [{ key: 'one', originalName: null, name: '', columns: ['na`me'], unique: true }]
         };
 
@@ -116,12 +99,12 @@ describe('createTableSql for MySQL', () => {
             ...emptyDraft(),
             name: 't',
             columns: [
-                added('a', 'char(36)', { defaultValue: 'uuid()' }),
-                added('b', 'timestamp', { defaultValue: 'CURRENT_TIMESTAMP(3)' }),
-                added('c', 'int', { defaultValue: '-1' }),
-                added('d', 'int', { defaultValue: '(1 + 1)' }),
-                added('e', 'int', { defaultValue: "(1) + (length(')'))" }),
-                added('f', 'date', { defaultValue: 'CURRENT_DATE' })
+                addedColumn('a', 'char(36)', { defaultValue: 'uuid()' }),
+                addedColumn('b', 'timestamp', { defaultValue: 'CURRENT_TIMESTAMP(3)' }),
+                addedColumn('c', 'int', { defaultValue: '-1' }),
+                addedColumn('d', 'int', { defaultValue: '(1 + 1)' }),
+                addedColumn('e', 'int', { defaultValue: "(1) + (length(')'))" }),
+                addedColumn('f', 'date', { defaultValue: 'CURRENT_DATE' })
             ]
         };
 
@@ -145,7 +128,7 @@ describe('createTableSql for MySQL', () => {
     });
 
     test('escapes a backslash in a comment the way MySQL reads it', () => {
-        const draft = { ...emptyDraft(), name: 't', columns: [added('a', 'int', { comment: 'a\\b' })] };
+        const draft = { ...emptyDraft(), name: 't', columns: [addedColumn('a', 'int', { comment: 'a\\b' })] };
         expect(createTableSql(mysql, 'db', draft)[0]).toContain("COMMENT 'a\\\\b'");
     });
 });
@@ -156,16 +139,16 @@ describe('alterTableSql for MySQL', () => {
     });
 
     test('adds a column at the end without a position', () => {
-        expect(alter(withColumns([...base.columns, added('note', 'text')]))).toBe('ALTER TABLE `shop`.`orders`\n    ADD COLUMN `note` text NULL');
+        expect(alter(withColumns([...base.columns, addedColumn('note', 'text')]))).toBe('ALTER TABLE `shop`.`orders`\n    ADD COLUMN `note` text NULL');
     });
 
     test('adds a column in the middle after the one before it, and at the start with FIRST', () => {
         const [id, userId, ...rest] = base.columns;
 
-        expect(alter(withColumns([id!, added('note', 'text'), userId!, ...rest]))).toBe(
+        expect(alter(withColumns([id!, addedColumn('note', 'text'), userId!, ...rest]))).toBe(
             'ALTER TABLE `shop`.`orders`\n    ADD COLUMN `note` text NULL AFTER `id`'
         );
-        expect(alter(withColumns([added('note', 'text'), ...base.columns]))).toBe('ALTER TABLE `shop`.`orders`\n    ADD COLUMN `note` text NULL FIRST');
+        expect(alter(withColumns([addedColumn('note', 'text'), ...base.columns]))).toBe('ALTER TABLE `shop`.`orders`\n    ADD COLUMN `note` text NULL FIRST');
     });
 
     test('drops a column along with an index that no longer has it', () => {
@@ -220,11 +203,11 @@ describe('alterTableSql for MySQL', () => {
     test('adds a column before the one that moves behind it', () => {
         const [id, userId, status, total, double] = base.columns;
 
-        expect(alter(withColumns([id!, status!, total!, double!, added('note', 'text'), userId!]))).toBe(
+        expect(alter(withColumns([id!, status!, total!, double!, addedColumn('note', 'text'), userId!]))).toBe(
             'ALTER TABLE `shop`.`orders`\n    ADD COLUMN `note` text NULL AFTER `double`,\n    MODIFY COLUMN `user_id` bigint NULL AFTER `note`'
         );
         expect(
-            alterTableSql(mysql, 'shop', structure, withColumns([id!, status!, { ...total!, name: 'sum' }, double!, added('note', 'text'), userId!]))[1]
+            alterTableSql(mysql, 'shop', structure, withColumns([id!, status!, { ...total!, name: 'sum' }, double!, addedColumn('note', 'text'), userId!]))[1]
         ).toBe('ALTER TABLE `shop`.`orders`\n    ADD COLUMN `note` text NULL AFTER `double`,\n    MODIFY COLUMN `user_id` bigint NULL AFTER `note`');
     });
 
@@ -233,9 +216,9 @@ describe('alterTableSql for MySQL', () => {
             ...structure,
             name: 'events',
             columns: [
-                column('code', 'varchar(20)'),
-                column('seen', 'timestamp(3)', { nullable: false, defaultValue: 'CURRENT_TIMESTAMP(3)' }),
-                column('data', 'longtext')
+                columnInfo('code', 'varchar(20)'),
+                columnInfo('seen', 'timestamp(3)', { nullable: false, defaultValue: 'CURRENT_TIMESTAMP(3)' }),
+                columnInfo('data', 'longtext')
             ],
             primaryKey: [],
             indexes: [],
@@ -272,7 +255,13 @@ describe('alterTableSql for MySQL', () => {
     });
 
     test('sees another case or spacing in the values of an ENUM and not in the words of a type', () => {
-        const enumerated: TableStructure = { ...structure, columns: [column('state', "enum('Open','On hold')")], primaryKey: [], indexes: [], foreignKeys: [] };
+        const enumerated: TableStructure = {
+            ...structure,
+            columns: [columnInfo('state', "enum('Open','On hold')")],
+            primaryKey: [],
+            indexes: [],
+            foreignKeys: []
+        };
         const original = draftOf(mysql, enumerated);
         const retyped = (type: string): string[] => alterTableSql(mysql, 'shop', enumerated, { ...original, columns: [{ ...original.columns[0]!, type }] });
 

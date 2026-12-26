@@ -6,12 +6,12 @@ import type {
     FileFormat,
     DatabaseRequest,
     DatabaseResponse,
+    DatabaseResult,
     RowChange,
     RowKey,
     RowsResult,
     SchemaInfo,
     ServerInfo,
-    StatementResult,
     TableInfo,
     TableStructure,
     Value
@@ -85,10 +85,7 @@ export interface DatabaseSession {
     close(): Promise<void>;
 }
 
-export interface ExecuteResult {
-    readonly results: readonly StatementResult[];
-    readonly inTransaction: boolean;
-}
+export type ExecuteResult = DatabaseResult<'execute'>;
 
 export interface PageQuery {
     readonly schema?: string;
@@ -106,11 +103,7 @@ export interface ExportRequest {
     readonly tableName?: string;
 }
 
-export interface ExportResult {
-    readonly rows: number;
-    readonly bytes: number;
-    readonly elapsedMs: number;
-}
+export type ExportResult = DatabaseResult<'export'>;
 
 export interface ImportRequest {
     readonly path: string;
