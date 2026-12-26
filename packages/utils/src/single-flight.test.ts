@@ -1,21 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 import { SingleFlight } from './single-flight.ts';
 
-function deferred<T>() {
-    let resolve!: (value: T) => void;
-    let reject!: (error: Error) => void;
-    const promise = new Promise<T>((done, fail) => {
-        resolve = done;
-        reject = fail;
-    });
-
-    return { promise, resolve, reject };
-}
-
 describe('SingleFlight', () => {
     test('a caller that asks while the work runs shares its outcome', async () => {
         const flights = new SingleFlight<string>();
-        const gate = deferred<string>();
+        const gate = Promise.withResolvers<string>();
         let started = 0;
         const work = () => {
             started++;
@@ -68,8 +57,8 @@ describe('SingleFlight', () => {
 
     test('a forgotten key starts a new run, and the old run leaves the new one in place', async () => {
         const flights = new SingleFlight<string>();
-        const old = deferred<string>();
-        const fresh = deferred<string>();
+        const old = Promise.withResolvers<string>();
+        const fresh = Promise.withResolvers<string>();
         const first = flights.run('a', () => old.promise);
         flights.forget('a');
         const second = flights.run('a', () => fresh.promise);
@@ -90,7 +79,7 @@ describe('SingleFlight', () => {
 
     test('a failure reaches every caller and frees the key', async () => {
         const flights = new SingleFlight<string>();
-        const gate = deferred<string>();
+        const gate = Promise.withResolvers<string>();
         const first = flights.run('a', () => gate.promise);
         const second = flights.run('a', () => gate.promise);
         gate.reject(new Error('no'));
