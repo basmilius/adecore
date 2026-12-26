@@ -14,7 +14,7 @@ interface JsonRpcTransportOptions {
     spawn?: SpawnChatProcess;
     // How the agent is named in the errors this transport raises.
     label: string;
-    // The `name` of an error the agent answered with, which callers tell apart from a silence or an exit.
+    // The `name` of the {@link JsonRpcError} an error answer of the agent becomes.
     errorName?: string;
     // How long a request may go unanswered; null waits for as long as the process runs.
     requestTimeoutMs: number | null;
@@ -256,34 +256,32 @@ export class JsonRpcTransport {
             return;
         }
 
-        if (typeof frame !== 'object' || frame === null || Array.isArray(frame)) {
+        if (!isRecord(frame)) {
             return;
         }
 
-        const message = frame as JsonRpcFrame;
-
-        if (typeof message.method === 'string') {
-            this.deliver(message);
+        if (typeof frame.method === 'string') {
+            this.deliver(frame);
 
             return;
         }
 
-        const settle = typeof message.id === 'number' ? this.pending.get(message.id) : undefined;
+        const settle = typeof frame.id === 'number' ? this.pending.get(frame.id) : undefined;
 
         if (!settle) {
             return;
         }
 
-        this.pending.delete(message.id as number);
+        this.pending.delete(frame.id as number);
 
         if (settle.timer !== null) {
             clearTimeout(settle.timer);
         }
 
-        if (message.error !== undefined) {
-            settle.reject(new JsonRpcError(this.options.errorName ?? 'JsonRpcError', settle.method, message.error));
+        if (frame.error !== undefined) {
+            settle.reject(new JsonRpcError(this.options.errorName ?? 'JsonRpcError', settle.method, frame.error));
         } else {
-            settle.resolve(message.result);
+            settle.resolve(frame.result);
         }
     }
 
@@ -329,6 +327,13 @@ export class JsonRpcTransport {
         }
 
         this.pending.clear();
+    }
+}
+
+/* Answers a request from the agent for a client that advertises nothing, so the agent gets a refusal and not a silence it would wait on. */
+export function refuseRequest(transport: JsonRpcTransport, frame: JsonRpcFrame): void {
+    if (frame.id !== undefined && frame.id !== null && transport.alive) {
+        transport.respondError(frame.id as number | string, -32601, `Method not found: ${String(frame.method)}`);
     }
 }
 

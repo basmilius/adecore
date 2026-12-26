@@ -2,10 +2,10 @@ import { isRecord } from '@adecore/utils/record';
 import { parseInitialize, type AcpAgentCapabilities } from './acp-protocol.ts';
 import { JsonRpcError, type JsonRpcTransport } from './json-rpc-transport.ts';
 
-export type AcpVersion = 1 | 2;
+type AcpVersion = 1 | 2;
 
 // What `initialize` asks for. An agent answers with the newest version it speaks, which may be the older one.
-export const ACP_NEWEST_VERSION: AcpVersion = 2;
+const ACP_NEWEST_VERSION: AcpVersion = 2;
 
 /* How a client names itself in `initialize`. */
 export interface AcpClientName {
@@ -14,7 +14,7 @@ export interface AcpClientName {
     version: string;
 }
 
-export interface AcpHandshake {
+interface AcpHandshake {
     version: AcpVersion;
     capabilities: AcpAgentCapabilities;
 }
@@ -23,7 +23,7 @@ export interface AcpHandshake {
  * The `initialize` of one version. The one for version 2 carries the keys of version 1 beside its own (`clientInfo`
  * beside `info`, `clientCapabilities` beside `capabilities`), so an agent that speaks only version 1 reads what it knows.
  */
-export function initializeParams(version: AcpVersion, client: AcpClientName, meta?: Record<string, unknown>): Record<string, unknown> {
+function initializeParams(version: AcpVersion, client: AcpClientName, meta?: Record<string, unknown>): Record<string, unknown> {
     const extra = meta === undefined ? {} : { _meta: meta };
 
     // A sign-in a person runs in a terminal is one the host can offer, so the agent is asked to list those too.
@@ -137,7 +137,7 @@ export interface AcpIdleResult {
     error?: unknown;
 }
 
-export interface AcpHeard {
+interface AcpHeard {
     sessionId: string | null;
     // The update as version 1 would have sent it: none, one, or one per tool call it changes.
     updates: unknown[];

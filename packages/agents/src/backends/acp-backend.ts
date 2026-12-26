@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { attachmentImageMime, type AgentKind, type ChatAttachment, type ModelSelection, type RuntimeMode } from '@adecore/agent-contracts';
 import { isWithin } from '@adecore/utils/path';
 import { isRecord } from '@adecore/utils/record';
-import { systemClock } from '../clock.ts';
+import { systemClock, type Clock } from '../clock.ts';
 import { errorText } from '../error-text.ts';
 import { MODE_ORDER } from '../modes.ts';
 import { certainlyWithin, strayPath } from './acp-paths.ts';
@@ -31,6 +31,7 @@ import {
     sessionUpdateOf,
     WRITING_KINDS,
     type AcpAgentCapabilities,
+    type AcpAnswer,
     type AcpAuthMethod,
     type AcpModeMap,
     type AcpPermission,
@@ -239,6 +240,16 @@ function opensWake(event: BackendEvent): boolean {
     }
 }
 
+function trackCalls(running: Set<string>, events: readonly BackendEvent[]): void {
+    for (const event of events) {
+        if (event.type === 'tool.started') {
+            running.add(event.ref);
+        } else if (event.type === 'tool.done') {
+            running.delete(event.ref);
+        }
+    }
+}
+
 /* What a prompt carries of files, in bytes. A file over its limit stays a path or a link the agent opens with its own tools. */
 export const ACP_PROMPT_LIMITS = {
     // The text of one mentioned file, and of every mentioned file of a prompt together.
@@ -386,14 +397,22 @@ class AcpBackend implements ChatBackend {
             this.launch.now
         );
 
+        this.nameMcpTools(protocol);
+
+        return protocol;
+    }
+
+    private nameMcpTools(protocol: AcpProtocol): void {
         if (this.spec.mcpToolPrefix !== undefined) {
             protocol.nameMcpTools(
                 this.spec.mcpToolPrefix,
                 this.mcpServers.map((server) => server.name)
             );
         }
+    }
 
-        return protocol;
+    private get clock(): Clock {
+        return this.launch.clock ?? systemClock;
     }
 
     get running(): boolean {
@@ -469,14 +488,7 @@ class AcpBackend implements ChatBackend {
         this.capabilities = capabilities;
         this.spec.onAuth?.(capabilities.auth);
         this.mcpServers = this.reachableMcpServers(capabilities);
-
-        if (this.spec.mcpToolPrefix !== undefined) {
-            this.protocol.nameMcpTools(
-                this.spec.mcpToolPrefix,
-                this.mcpServers.map((server) => server.name)
-            );
-        }
-
+        this.nameMcpTools(this.protocol);
         const info = await this.openSession(transport, capabilities);
         // A copy, since a host that fills its catalog from `onSession` keeps what the session offered when it opened.
         const session = structuredClone(info);
@@ -1078,7 +1090,7 @@ class AcpBackend implements ChatBackend {
     /* ACP has no call to fold the context, so an agent that lists a `compact` command gets it as a prompt. */
     compact(): void {
         if (this.transport && !this.commandsListed) {
-            this.compactHeld ??= (this.launch.clock ?? systemClock).setTimeout(() => this.releaseCompact(), COMMANDS_WAIT_MS);
+            this.compactHeld ??= this.clock.setTimeout(() => this.releaseCompact(), COMMANDS_WAIT_MS);
 
             return;
         }
@@ -1097,7 +1109,7 @@ class AcpBackend implements ChatBackend {
 
     private forgetCompact(): void {
         if (this.compactHeld !== null) {
-            (this.launch.clock ?? systemClock).clearTimeout(this.compactHeld);
+            this.clock.clearTimeout(this.compactHeld);
             this.compactHeld = null;
         }
     }
@@ -1201,7 +1213,7 @@ class AcpBackend implements ChatBackend {
             turn.cancelled = true;
 
             if (stop.byPerson === true) {
-                this.stopDeadline ??= (this.launch.clock ?? systemClock).setTimeout(() => this.endUnstopped(transport, turn), STOP_DEADLINE_MS);
+                this.stopDeadline ??= this.clock.setTimeout(() => this.endUnstopped(transport, turn), STOP_DEADLINE_MS);
             }
         }
 
@@ -1228,7 +1240,7 @@ class AcpBackend implements ChatBackend {
         this.prompt = null;
 
         if (this.stopDeadline !== null) {
-            (this.launch.clock ?? systemClock).clearTimeout(this.stopDeadline);
+            this.clock.clearTimeout(this.stopDeadline);
             this.stopDeadline = null;
         }
     }
@@ -1244,14 +1256,7 @@ class AcpBackend implements ChatBackend {
             return;
         }
 
-        this.transport = null;
-        this.closePrompt();
-        this.released.clear();
-        this.daemons.clear();
-        this.forgetWake();
-        this.forgetCompact();
-        this.cancelRequests();
-        this.subagents.clear();
+        this.letGo();
 
         this.emit({
             type: 'note',
@@ -1266,29 +1271,15 @@ class AcpBackend implements ChatBackend {
     }
 
     respondApproval(requestId: string, decision: ApprovalDecision): boolean {
-        const answer = this.answer(requestId, decision);
-
-        if (!answer) {
-            return false;
-        }
-
-        if (!this.respond(requestId, answer.rpcId, answer.result)) {
-            return false;
-        }
-
-        this.emitAll(answer.events);
-
-        return true;
+        return this.deliver(requestId, this.answer(requestId, decision));
     }
 
     respondQuestion(requestId: string, answers: Record<string, string>): boolean {
-        const answer = this.protocol.answerQuestion(requestId, answers);
+        return this.deliver(requestId, this.protocol.answerQuestion(requestId, answers));
+    }
 
-        if (!answer) {
-            return false;
-        }
-
-        if (!this.respond(requestId, answer.rpcId, answer.result)) {
+    private deliver(requestId: string, answer: AcpAnswer | null): boolean {
+        if (!answer || !this.respond(requestId, answer.rpcId, answer.result)) {
             return false;
         }
 
@@ -1546,7 +1537,7 @@ class AcpBackend implements ChatBackend {
     }
 
     /* The answer to a permission request, of the chat's own session or of a subagent's. */
-    private answer(requestId: string, decision: ApprovalDecision): { rpcId: number | string; result: unknown; events: BackendEvent[] } | null {
+    private answer(requestId: string, decision: ApprovalDecision): AcpAnswer | null {
         return this.subagents.answer(requestId, decision) ?? this.protocol.answer(requestId, decision);
     }
 
@@ -1687,14 +1678,7 @@ class AcpBackend implements ChatBackend {
             return;
         }
 
-        for (const event of events) {
-            if (event.type === 'tool.started') {
-                woken.tools.add(event.ref);
-            } else if (event.type === 'tool.done') {
-                woken.tools.delete(event.ref);
-            }
-        }
-
+        trackCalls(woken.tools, events);
         this.hearQuiet();
     }
 
@@ -1713,10 +1697,9 @@ class AcpBackend implements ChatBackend {
     }
 
     private endWakeSoon(): void {
-        const clock = this.launch.clock ?? systemClock;
         this.clearWakeEnd();
 
-        this.wakeEnd = clock.setTimeout(() => {
+        this.wakeEnd = this.clock.setTimeout(() => {
             this.wakeEnd = null;
 
             if (this.prompt === null && this.woken !== null) {
@@ -1738,13 +1721,7 @@ class AcpBackend implements ChatBackend {
             return;
         }
 
-        for (const event of events) {
-            if (event.type === 'tool.started') {
-                turn.tools.add(event.ref);
-            } else if (event.type === 'tool.done') {
-                turn.tools.delete(event.ref);
-            }
-        }
+        trackCalls(turn.tools, events);
 
         if (turn.tools.size === 0 && !this.protocol.asking) {
             this.emit({ type: 'quiet.watch' });
@@ -1753,7 +1730,7 @@ class AcpBackend implements ChatBackend {
 
     private clearWakeEnd(): void {
         if (this.wakeEnd !== null) {
-            (this.launch.clock ?? systemClock).clearTimeout(this.wakeEnd);
+            this.clock.clearTimeout(this.wakeEnd);
             this.wakeEnd = null;
         }
     }
@@ -1832,11 +1809,8 @@ class AcpBackend implements ChatBackend {
         }
     }
 
-    private handleExit(transport: JsonRpcTransport, exitCode: number | null, stderr: string | null, signal: string | null): void {
-        if (this.transport !== transport) {
-            return;
-        }
-
+    /* Drops the process and everything that only counted while it ran. */
+    private letGo(): void {
         this.transport = null;
         this.closePrompt();
         this.released.clear();
@@ -1846,6 +1820,14 @@ class AcpBackend implements ChatBackend {
         this.forgetCompact();
         this.cancelRequests();
         this.subagents.clear();
+    }
+
+    private handleExit(transport: JsonRpcTransport, exitCode: number | null, stderr: string | null, signal: string | null): void {
+        if (this.transport !== transport) {
+            return;
+        }
+
+        this.letGo();
 
         if (this.resuming) {
             return;

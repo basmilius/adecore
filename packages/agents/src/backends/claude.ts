@@ -1,9 +1,8 @@
 import type { ModelSelection, ProviderCapabilities, RuntimeMode } from '@adecore/agent-contracts';
+import type { EffortLevel, PermissionMode } from '@anthropic-ai/claude-agent-sdk';
+import { effortLevel } from './limits-probe.ts';
 
-// Effort values the CLI takes on its flag; anything else is asked for in the prompt instead.
-const FLAG_EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max']);
-
-const PERMISSION_MODE: Record<RuntimeMode, string | null> = {
+const PERMISSION_MODE: Record<RuntimeMode, PermissionMode | null> = {
     supervised: null,
     'auto-accept-edits': 'acceptEdits',
     auto: 'auto',
@@ -23,10 +22,9 @@ export function claudeModel(selection: ModelSelection): string {
     return `${selection.model}${selection.options.contextWindow === '1m' ? '[1m]' : ''}`;
 }
 
-export function claudeEffort(selection: ModelSelection): string | null {
-    const effort = selection.options.effort;
-
-    return typeof effort === 'string' && FLAG_EFFORTS.has(effort) ? effort : null;
+/* The effort the CLI takes on its flag; null for any other, which is asked for in the prompt instead. */
+export function claudeEffort(selection: ModelSelection): EffortLevel | null {
+    return effortLevel(selection.options.effort) ?? null;
 }
 
 /*
@@ -58,7 +56,7 @@ export type ClaudeSettings = {
 };
 
 /* The CLI's permission mode for a runtime mode; null for supervised, which is the CLI's default. */
-export function claudePermissionMode(mode: RuntimeMode): string | null {
+export function claudePermissionMode(mode: RuntimeMode): PermissionMode | null {
     return PERMISSION_MODE[mode];
 }
 

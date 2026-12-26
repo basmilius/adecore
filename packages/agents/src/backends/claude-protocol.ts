@@ -11,6 +11,7 @@ import {
     type ChatWorkflowPhase
 } from '@adecore/agent-contracts';
 import { isRecord } from '@adecore/utils/record';
+import type { ElicitationResult, PermissionResult, PermissionUpdate } from '@anthropic-ai/claude-agent-sdk';
 import { num, str } from '../fields.ts';
 import type { ApprovalDecision, BackendEvent } from './backend.ts';
 import { claudeRuntimeMode } from './claude.ts';
@@ -183,7 +184,6 @@ function parseWorkflowProgress(entries: unknown[]): Pick<ChatWorkflow, 'phases' 
     return { phases: [...phases.values()].sort(byIndex), agents: [...agents.values()].sort(byIndex) };
 }
 
-// The CLI's AskUserQuestion input, as far as the person needs to see it.
 // The CLI hands a deny message to the model as the tool's error result, so a bare reason reads as a failure of the tool.
 function denyMessage(reason: string | undefined): string {
     if (reason === undefined || reason.trim() === '') {
@@ -193,6 +193,7 @@ function denyMessage(reason: string | undefined): string {
     return `The user declined this tool call and said:\n${reason}`;
 }
 
+// The CLI's AskUserQuestion input, as far as the person needs to see it.
 function parseQuestions(input: unknown): ChatQuestion[] {
     if (!isRecord(input) || !Array.isArray(input.questions)) {
         return [];
@@ -211,13 +212,12 @@ function parseQuestions(input: unknown): ChatQuestion[] {
 
 // What the CLI waits for on stdin, kept until `chat.approve` or `chat.answer` names the request.
 type Pending =
-    | { type: 'approval'; toolUseId: string | null; input: unknown; suggestions: unknown[] }
+    | { type: 'approval'; toolUseId: string | null; input: unknown; suggestions: PermissionUpdate[] }
     | { type: 'question'; toolUseId: string | null; input: unknown }
     | { type: 'elicitation' };
 
-function controlResponse(requestId: string, response: Frame): Frame {
-    return { type: 'control_response', response: { subtype: 'success', request_id: requestId, response } };
-}
+/* What a request is answered with; the SDK writes the `control_response` around it. */
+export type ClaudeAnswer = PermissionResult | ElicitationResult;
 
 /* A form that asks for no fields is a yes or no, which is all an approval card can answer; MCP reads a missing mode as a form. */
 function isConfirmation(request: Frame): boolean {
@@ -367,9 +367,6 @@ export class ClaudeProtocol {
     // Sparse refusals can omit a reset; cached metadata alone must never classify a later 429.
     private readonly refusedResets = new Map<string, number>();
 
-    // The task each `stop_task` request named, so an error answer finds it again.
-    private readonly stopRequests = new Map<string, string>();
-
     private readonly steerIds = new Set<string>();
     // The goal this process works toward, which `--resume` takes up from the transcript; a model answer since it was
     // set or last checked is what lets a turn that ends normally count as its check passing.
@@ -495,10 +492,6 @@ export class ClaudeProtocol {
                 this.handleControlRequest(frame, events);
 
                 break;
-            case 'control_response':
-                this.handleControlResponse(frame, events);
-
-                break;
             case 'control_cancel_request': {
                 const requestId = str(frame.request_id);
 
@@ -550,13 +543,13 @@ export class ClaudeProtocol {
         return events;
     }
 
-    approvalResponse(requestId: string, decision: ApprovalDecision, message?: string): unknown | null {
+    approvalResponse(requestId: string, decision: ApprovalDecision, message?: string): ClaudeAnswer | null {
         const pending = this.pending.get(requestId);
 
         if (pending?.type === 'elicitation') {
             this.pending.delete(requestId);
 
-            return controlResponse(requestId, decision === 'deny' ? { action: 'decline' } : { action: 'accept', content: {} });
+            return decision === 'deny' ? { action: 'decline' } : { action: 'accept', content: {} };
         }
 
         if (pending?.type !== 'approval') {
@@ -566,21 +559,18 @@ export class ClaudeProtocol {
         this.pending.delete(requestId);
         const toolUseID = pending.toolUseId ?? undefined;
 
-        const response =
-            decision === 'deny'
-                ? { behavior: 'deny', message: denyMessage(message), toolUseID }
-                : {
-                      behavior: 'allow',
-                      updatedInput: pending.input,
-                      toolUseID,
-                      // The CLI's own suggestion of a rule; sending it back is what makes "always" stick.
-                      ...(decision === 'allow-always' && pending.suggestions.length > 0 ? { updatedPermissions: pending.suggestions } : {})
-                  };
-
-        return controlResponse(requestId, response);
+        return decision === 'deny'
+            ? { behavior: 'deny', message: denyMessage(message), toolUseID }
+            : {
+                  behavior: 'allow',
+                  updatedInput: pending.input as Record<string, unknown>,
+                  toolUseID,
+                  // The CLI's own suggestion of a rule; sending it back is what makes "always" stick.
+                  ...(decision === 'allow-always' && pending.suggestions.length > 0 ? { updatedPermissions: pending.suggestions } : {})
+              };
     }
 
-    questionResponse(requestId: string, answers: Record<string, string>): unknown | null {
+    questionResponse(requestId: string, answers: Record<string, string>): ClaudeAnswer | null {
         const pending = this.pending.get(requestId);
 
         if (pending?.type !== 'question') {
@@ -601,17 +591,10 @@ export class ClaudeProtocol {
 
         const input = isRecord(pending.input) ? pending.input : {};
 
-        return {
-            type: 'control_response',
-            response: {
-                subtype: 'success',
-                request_id: requestId,
-                response: { behavior: 'allow', updatedInput: { ...input, answers: byText }, toolUseID: pending.toolUseId ?? undefined }
-            }
-        };
+        return { behavior: 'allow', updatedInput: { ...input, answers: byText }, toolUseID: pending.toolUseId ?? undefined };
     }
 
-    declineResponse(requestId: string, message: string): unknown | null {
+    declineResponse(requestId: string, message: string): ClaudeAnswer | null {
         const pending = this.pending.get(requestId);
 
         if (pending === undefined) {
@@ -622,10 +605,10 @@ export class ClaudeProtocol {
 
         // Nobody answered the MCP server's question, which MCP calls a cancel; a decline would say the person refused.
         if (pending.type === 'elicitation') {
-            return controlResponse(requestId, { action: 'cancel' });
+            return { action: 'cancel' };
         }
 
-        return controlResponse(requestId, { behavior: 'deny', message, toolUseID: pending.toolUseId ?? undefined });
+        return { behavior: 'deny', message, toolUseID: pending.toolUseId ?? undefined };
     }
 
     forgetPending(): void {
@@ -915,7 +898,7 @@ export class ClaudeProtocol {
         this.foregroundShells.delete(taskId);
         this.backgroundAgents.delete(taskId);
         this.endBackground(taskId, events);
-        this.endWorkflow(taskId, null, status === 'completed', events);
+        this.endWorkflow(taskId, status === 'completed', events);
 
         if (waiting !== undefined) {
             this.waitingAgents.delete(taskId);
@@ -1051,10 +1034,10 @@ export class ClaudeProtocol {
     }
 
     /*
-     * A workflow that ended, told by either its notification or the task's own status, whichever comes
-     * first: the stream of a workflow run was not seen live, and both are what every other task sends.
+     * A workflow that ended by the task's own status; `settleTask` takes its notification. Whichever comes first
+     * ends it: the stream of a workflow run was not seen live, and both are what every other task sends.
      */
-    private endWorkflow(taskId: string, summary: string | null, ok: boolean, events: BackendEvent[]): void {
+    private endWorkflow(taskId: string, ok: boolean, events: BackendEvent[]): void {
         const ref = this.workflows.get(taskId);
 
         if (ref === undefined) {
@@ -1062,31 +1045,7 @@ export class ClaudeProtocol {
         }
 
         this.workflows.delete(taskId);
-        events.push({ type: 'task.done', ref, taskId, summary, ok });
-    }
-
-    stopTaskRequest(taskId: string): unknown {
-        const requestId = `stop-task-${taskId}-${Date.now()}`;
-        this.stopRequests.set(requestId, taskId);
-
-        return { type: 'control_request', request_id: requestId, request: { subtype: 'stop_task', task_id: taskId } };
-    }
-
-    /* Only a refused `stop_task` matters; every other answer is the CLI saying it took the request. */
-    private handleControlResponse(frame: Frame, events: BackendEvent[]): void {
-        const response = isRecord(frame.response) ? frame.response : null;
-        const requestId = str(response?.request_id);
-        const taskId = requestId === null ? undefined : this.stopRequests.get(requestId);
-
-        if (response === null || requestId === null || taskId === undefined) {
-            return;
-        }
-
-        this.stopRequests.delete(requestId);
-
-        if (response.subtype === 'error') {
-            events.push({ type: 'stop.refused', taskId, message: str(response.error) ?? 'The CLI refused to stop it' });
-        }
+        events.push({ type: 'task.done', ref, taskId, summary: null, ok });
     }
 
     private handleStreamEvent(frame: Frame, events: BackendEvent[]): void {

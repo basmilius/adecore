@@ -92,7 +92,7 @@ const GROK_OWN_ANSWER = 'Other';
  */
 const INTERACTION_PREFIX = 'interaction_';
 
-const SessionNotificationSchema = z.looseObject({ sessionId: z.string(), update: z.looseObject({ sessionUpdate: z.string() }) });
+export const SessionNotificationSchema = z.looseObject({ sessionId: z.string(), update: z.looseObject({ sessionUpdate: z.string() }) });
 
 /* Grok's own notifications beside `session/update`, in the same shape (Grok CLI 1.0.70). */
 export const GROK_SESSION_NOTIFICATION = '_x.ai/session_notification';
@@ -503,7 +503,7 @@ function thoughtOption(options: ConfigOption[]): ConfigOption | null {
     );
 }
 
-export type AcpSessionState = Omit<AcpSessionInfo, 'sessionId' | 'agent'>;
+type AcpSessionState = Omit<AcpSessionInfo, 'sessionId' | 'agent'>;
 
 /* What a response or an update that carries the session's config options says of them; undefined when it carries none. */
 export function configStateOf(result: unknown): AcpSessionState | undefined {
@@ -740,7 +740,7 @@ const WHOLE_DIFF_CHARS = 8 * 1024;
 // The unchanged lines a piece keeps on each side, as a unified diff has them.
 const PIECE_CONTEXT_LINES = 3;
 
-// An agent repeats the content of a call with its updates, and each one makes the row again.
+// A row is made again on an update without content of its own, such as a change of status, from the same diffs.
 const knownPieces = new WeakMap<Diff, EditPiece[]>();
 
 /* Lines with their endings, so joining them gives the text back. */
@@ -893,8 +893,10 @@ function rawField(raw: unknown, ...keys: string[]): string | null {
             return value.join(' ');
         }
 
-        if (filledStr(value) !== null) {
-            return value as string;
+        const text = filledStr(value);
+
+        if (text !== null) {
+            return text;
         }
     }
 
@@ -1077,7 +1079,6 @@ function exitedOnError(tool: Pick<ToolState, 'kind' | 'rawOutput'>): boolean {
 export interface AcpPermissionRequest {
     // The ACP tool kind (`execute`, `edit`, `fetch`, ...), or null when the agent names none.
     kind: string | null;
-    title: string | null;
     // The MCP server whose tool the call runs, where the agent marks it (`mcpServerOf`); null for any other call.
     mcpServer: string | null;
     // Every file the call names, as the agent wrote the paths; empty where it names none. One it names in a way that
@@ -1176,7 +1177,6 @@ function mcpServerOf(tool: Pick<ToolState, 'kind' | 'mcp'>, servers: readonly st
 /* A permission request as the backend acts on it: the event it raises, and the tool kind a runtime mode may answer it by. */
 export interface AcpPermission {
     requestId: string;
-    rpcId: number | string;
     kind: string | null;
     request: AcpPermissionRequest;
     // Whether the agent offers to allow this one call, which is all an answer nobody gave may pick: an `allow_always`
@@ -1187,7 +1187,13 @@ export interface AcpPermission {
 
 export interface AcpQuestion {
     requestId: string;
+    events: BackendEvent[];
+}
+
+/* What a permission request or a question is answered with: the result the agent gets, and the events it leaves in the thread. */
+export interface AcpAnswer {
     rpcId: number | string;
+    result: unknown;
     events: BackendEvent[];
 }
 
@@ -1637,13 +1643,12 @@ export class AcpProtocol {
 
         const asked: AcpPermissionRequest = {
             kind: tool.kind,
-            title: tool.title === '' ? null : tool.title,
             mcpServer: mcpServerOf(tool, mcpServers),
             paths: pathsOf(tool),
             workingFolders: workingFoldersOf(tool.rawInput)
         };
 
-        return { requestId, rpcId, kind: tool.kind, request: asked, allowsOnce: options.some((option) => option.kind === 'allow_once'), events };
+        return { requestId, kind: tool.kind, request: asked, allowsOnce: options.some((option) => option.kind === 'allow_once'), events };
     }
 
     /*
@@ -1651,7 +1656,7 @@ export class AcpProtocol {
      * A decision the agent offered no option for falls to the narrower one, and a refusal with no reject option
      * at all is a cancelled outcome. A refusal draws the call's row again without its diff.
      */
-    answer(requestId: string, decision: ApprovalDecision): { rpcId: number | string; result: unknown; events: BackendEvent[] } | null {
+    answer(requestId: string, decision: ApprovalDecision): AcpAnswer | null {
         const pending = this.permissions.get(requestId);
 
         if (!pending) {
@@ -1750,11 +1755,11 @@ export class AcpProtocol {
         this.questions.set(requestId, pending);
         const questions = pending.shape === 'grok' ? pending.questions : [pending.question];
 
-        return { requestId, rpcId, events: [...this.closeText(), ...this.closeThought(), { type: 'question.requested', requestId, questions }] };
+        return { requestId, events: [...this.closeText(), ...this.closeThought(), { type: 'question.requested', requestId, questions }] };
     }
 
     /* The answer to a question in the agent's own shape, from the card's answers keyed by question id. */
-    answerQuestion(requestId: string, answers: Record<string, string>): { rpcId: number | string; result: unknown; events: BackendEvent[] } | null {
+    answerQuestion(requestId: string, answers: Record<string, string>): AcpAnswer | null {
         const pending = this.questions.get(requestId);
 
         if (!pending) {

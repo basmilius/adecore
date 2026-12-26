@@ -30,7 +30,7 @@ export interface ClaudeProbeSeams {
     readonly onEffortCaps?: (sources: ClaudeEffortCapSource[]) => void;
 }
 
-function effortLevel(value: unknown): ClaudeEffortLevel | undefined {
+export function effortLevel(value: unknown): ClaudeEffortLevel | undefined {
     return CLAUDE_EFFORT_LEVELS.find((level) => level === value);
 }
 
@@ -61,7 +61,7 @@ function capSourceOf(settings: unknown): ClaudeEffortCapSource | null {
  * The caps of every layer in an answer to `get_settings`. `effective` is a merge in which the later layer wins
  * (Claude Code 2.1.322), while the CLI clamps to the lowest, so `sources` decides; a CLI without it gives `effective`.
  */
-export function readEffortCaps(answer: unknown): ClaudeEffortCapSource[] {
+function readEffortCaps(answer: unknown): ClaudeEffortCapSource[] {
     if (!isRecord(answer)) {
         return [];
     }
@@ -73,10 +73,6 @@ export function readEffortCaps(answer: unknown): ClaudeEffortCapSource[] {
 
 function failure(message: string): ProbeResult {
     return { unavailable: { reason: 'failed', message } };
-}
-
-function timeoutOf<T>(work: Promise<T>, ms: number, what: string): Promise<T> {
-    return withTimeout(work, ms, `${what} did not answer in time`);
 }
 
 /*
@@ -125,7 +121,7 @@ export async function probeClaude(command: readonly string[], env: Record<string
                     continue;
                 }
 
-                if (typeof frame !== 'object' || frame === null) {
+                if (!isRecord(frame)) {
                     continue;
                 }
 
@@ -166,7 +162,7 @@ export async function probeClaude(command: readonly string[], env: Record<string
     };
 
     try {
-        return await timeoutOf(read(), PROBE_TIMEOUT_MS, 'Claude Code');
+        return await withTimeout(read(), PROBE_TIMEOUT_MS, 'Claude Code did not answer in time');
     } catch (error) {
         return failure(errorText(error));
     } finally {
