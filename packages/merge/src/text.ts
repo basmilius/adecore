@@ -19,17 +19,7 @@ export function shapeOf(text: string): TextShape {
 
 /* The lines of a file, without the empty one a trailing newline would leave behind. */
 export function splitLines(text: string): string[] {
-    if (text === '') {
-        return [];
-    }
-
-    const lines = text.split(/\r\n|\n/);
-
-    if (lines[lines.length - 1] === '') {
-        lines.pop();
-    }
-
-    return lines;
+    return rawLines(text.replaceAll('\r\n', '\n'));
 }
 
 /* The lines of a file split on `\n` alone, so a `\r` stays part of its line. */
