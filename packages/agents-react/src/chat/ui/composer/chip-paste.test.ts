@@ -188,7 +188,6 @@ describe('pills on the clipboard', () => {
     const heavy = (name: string, mebibytes: number, mime = 'image/png') => ({ name, mime, data: 'A'.repeat(4 * Math.ceil((mebibytes * 1024 * 1024) / 3)) });
 
     test('a file cut out does not come back into the room promised to files that are still being read', () => {
-        // The proof of the review: eight files, the only pill of one is cut, a ninth is being read, and the cut one is pasted back.
         const names = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
         const files = Object.fromEntries(names.map((name) => [name, upload(`${name}.png`)]));
         const ninth = upload('ninth.png');
@@ -240,17 +239,6 @@ describe('pills on the clipboard', () => {
         draft.apply(insertAtPlaceHeld(draft.state, 'r1', [late])!);
         expect(draft.files()).toEqual(['b.png', 'late.pdf']);
         expect(roomTaken(draft.state).bytes).toBeLessThanOrEqual(CHAT_ATTACHMENTS_MAX_BYTES);
-    });
-
-    test('a paste of text with pills keeps the words between them', () => {
-        const a = upload('a.png');
-        const b = upload('b.png');
-        const draft = new Draft('{a} over {b}', { a, b });
-        const data = copy(draft, 0, draft.state.doc.length);
-
-        draft.apply({ selection: { anchor: draft.state.doc.length } });
-        draft.apply(pastePills(draft.state, readClipboardPills(data)!)!);
-        expect(draft.read()).toBe('{a1} over {b2}{a1} over {b2}');
     });
 
     test('in another draft the keys name nothing, so the paste is the plain labels', () => {

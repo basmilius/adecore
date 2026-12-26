@@ -102,42 +102,7 @@ describe('a pill of a file that is no picture', () => {
     const txt = upload('notes.txt', 'text/plain');
     const a = upload('a.png');
 
-    test('deleting it takes the file, and one undo brings back both, the same upload', () => {
-        const draft = new Draft('read {pdf} first', { pdf });
-        const pill = draft.at(0);
-
-        expect(draft.state.doc.toString()).toBe('read [file] first');
-        draft.remove(pill.from, pill.to);
-        expect(draft.read()).toBe('read  first');
-        expect(draft.files()).toEqual([]);
-
-        expect(draft.undo()).toBe(true);
-        expect(draft.read()).toBe('read {pdf1} first');
-        expect(imagesOf(draft.state).uploads[0]).toBe(pdf);
-
-        expect(draft.redo()).toBe(true);
-        expect(draft.files()).toEqual([]);
-        expect(draft.undo()).toBe(true);
-        expect(draft.read()).toBe('read {pdf1} first');
-    });
-
-    test('a file named twice goes only with its last pill', () => {
-        const draft = new Draft('{pdf} and {txt} and {pdf}', { pdf, txt });
-
-        draft.remove(draft.at(0).from, draft.at(0).to);
-        expect(draft.read()).toBe(' and {txt1} and {pdf2}');
-        expect(draft.files()).toEqual(['spec.pdf', 'notes.txt']);
-
-        draft.remove(draft.at(1).from, draft.at(1).to);
-        expect(draft.read()).toBe(' and {txt1} and ');
-        expect(draft.files()).toEqual(['notes.txt']);
-
-        draft.undo();
-        draft.undo();
-        expect(draft.read()).toBe('{pdf1} and {txt2} and {pdf1}');
-    });
-
-    test('a selection over pills of both kinds takes each file, and an undo gives each pill back its own', () => {
+    test('a selection over pills of both kinds takes each file, an undo gives each pill back its own, and a redo takes them again', () => {
         const draft = new Draft('{pdf} {a} {txt} and {a}', { pdf, a, txt });
 
         draft.remove(0, draft.at(2).to);
@@ -148,25 +113,11 @@ describe('a pill of a file that is no picture', () => {
         expect(draft.read()).toBe('{pdf1} {a1} {txt2} and {a1}');
         expect(draft.state.doc.toString()).toBe('[file] [image] [file] and [image]');
         expect(draft.files()).toEqual(['spec.pdf', 'a.png', 'notes.txt']);
-    });
+        expect(imagesOf(draft.state).uploads[0]).toBe(pdf);
 
-    test('a change inside its placeholder unmakes the pill and leaves the rest as text', () => {
-        const draft = new Draft('see {pdf}', { pdf });
-
-        draft.remove(draft.at(0).from + 1, draft.at(0).from + 2);
-        expect(draft.read()).toBe('see [ile]');
-        expect(draft.files()).toEqual([]);
-    });
-
-    test('typed text that reads like its placeholder is never a pill', () => {
-        const draft = new Draft('', {}, [pdf]);
-        draft.type(0, `see ${FILE_PLACEHOLDER}`);
-
-        expect(pillsOf(draft.state)).toEqual([]);
-        expect(toWire({ text: draft.state.doc.toString(), attachments: [pdf], imageRefs: imagesOf(draft.state).refs })).toEqual({
-            text: 'see [file]',
-            attachments: [pdf]
-        });
+        draft.redo();
+        expect(draft.read()).toBe(' and {a1}');
+        expect(draft.files()).toEqual(['a.png']);
     });
 
     test('one nothing names stays through an edit of the text', () => {

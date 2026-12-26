@@ -1,30 +1,22 @@
 import { expect, test } from 'bun:test';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-
-const frame = 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))';
+import { frame, specifier, withFixturePage } from './browser-page.fixture.test';
 
 test('real Markdown links, timeline menus and shell slots retain their source context', async () => {
-    const directory = await mkdtemp(join(tmpdir(), 'adecore-markdown-host-'));
-    let view: InstanceType<typeof Bun.WebView> | null = null;
-    let server: ReturnType<typeof Bun.serve> | null = null;
+    const theme = await readFile(join(import.meta.dir, '../../../../ui/src/theme.css'), 'utf8');
 
-    const resolve = (name: string) => JSON.stringify(Bun.resolveSync(name, import.meta.dir));
-
-    try {
-        const entry = join(directory, 'entry.tsx');
-
-        await writeFile(
-            entry,
-            `
-            import React from ${resolve('react')};
-            import { createRoot } from ${resolve('react-dom/client')};
-            import i18next from ${resolve('i18next')};
-            import { UIProvider, ContextMenu } from ${resolve('@adecore/ui')};
-            import { ChatHostProvider, ChatScopeContext } from ${resolve('@adecore/agents-react')};
-            import { Markdown, MessageMarkdown, FileLinkContext, TimelineMenuPopup, AssistantRow, ReplyContext } from ${resolve('@adecore/agents-react/chat/ui')};
-            import { readTimelineTarget, EMPTY_TARGET } from ${resolve('@adecore/agents-react/chat')};
+    const entry = `
+            import React from ${specifier('react')};
+            import { createRoot } from ${specifier('react-dom/client')};
+            import i18next from ${specifier('i18next')};
+            import { UIProvider, ContextMenu } from ${specifier('@adecore/ui')};
+            import { ChatHostProvider, ChatScopeContext } from ${specifier('@adecore/agents-react')};
+            import { Markdown, MessageMarkdown, FileLinkContext } from ${specifier('@adecore/agents-react/chat/ui')};
+            import { TimelineMenuPopup } from ${specifier('./TimelineMenu')};
+            import { AssistantRow } from ${specifier('./rows/MessageRows')};
+            import { ReplyContext } from ${specifier('./reply-context')};
+            import { readTimelineTarget, EMPTY_TARGET } from ${specifier('../logic/timeline-target')};
             await i18next.init({lng:'en',resources:{en:{'agent-chat':{timeline:{menu:{openInPreview:'Open in preview'}},common:{action:{copy:'Copy',selectAll:'Select all'}}}}}});
             window.opens=[]; window.targets=[]; window.shell=[]; window.clicks=[];
             const code='  printf "héllo"  ';
@@ -71,46 +63,11 @@ test('real Markdown links, timeline menus and shell slots retain their source co
                 </FileLinkContext.Provider></ChatScopeContext.Provider>;
             }
             createRoot(document.getElementById('root')).render(<UIProvider i18n={i18next}><ChatHostProvider host={host}><Fixture/></ChatHostProvider></UIProvider>);
-        `
-        );
+        `;
 
-        const build = await Bun.build({
-            entrypoints: [entry],
-            target: 'browser',
-            conditions: ['source'],
-            plugins: [
-                {
-                    name: 'fixture-react',
-                    setup(builder) {
-                        builder.onResolve({ filter: /^react(\/.*)?$/ }, ({ path }) => ({ path: Bun.resolveSync(path, import.meta.dir) }));
-                    }
-                }
-            ]
-        });
+    const html = `<!doctype html><style>${theme}body{margin:16px}svg{width:14px;height:14px}.invisible{visibility:hidden}</style><div id="root"></div><script>window.errors=[];window.addEventListener('error',event=>errors.push(event.message));window.addEventListener('unhandledrejection',event=>errors.push(String(event.reason)));</script><script type="module" src="/entry.js"></script>`;
 
-        if (!build.success) {
-            throw new AggregateError(build.logs, 'Could not bundle the Markdown host fixture');
-        }
-
-        const script = await build.outputs[0]!.text();
-        const theme = await readFile(join(import.meta.dir, '../../../../ui/src/theme.css'), 'utf8');
-
-        server = Bun.serve({
-            hostname: '127.0.0.1',
-            port: 0,
-            fetch(request) {
-                return new URL(request.url).pathname === '/entry.js'
-                    ? new Response(script, { headers: { 'Content-Type': 'text/javascript' } })
-                    : new Response(
-                          `<!doctype html><style>${theme}body{margin:16px}svg{width:14px;height:14px}.invisible{visibility:hidden}</style><div id="root"></div><script>window.errors=[];window.addEventListener('error',event=>errors.push(event.message));window.addEventListener('unhandledrejection',event=>errors.push(String(event.reason)));</script><script type="module" src="/entry.js"></script>`,
-                          { headers: { 'Content-Type': 'text/html' } }
-                      );
-            }
-        });
-
-        view = new Bun.WebView({ backend: { type: 'chrome', url: false }, headless: true, dataStore: { directory: join(directory, 'profile') } });
-        const browser = view;
-
+    await withFixturePage({ name: 'markdown-host', entry, html }, async (browser) => {
         const waitFor = async (expression: string): Promise<void> => {
             const deadline = Date.now() + 2000;
 
@@ -136,18 +93,16 @@ test('real Markdown links, timeline menus and shell slots retain their source co
             await browser.evaluate<unknown>(frame);
         };
 
-        await browser.navigate(`http://127.0.0.1:${server.port}`);
-        await browser.resize(900, 700);
         await waitFor('document.querySelectorAll("[data-file-path]").length===4');
         const expected = { cwd: '/original-cwd', scopeId: 'machine-a', ref: { path: 'src/a file.ts', line: 12, column: 4, endLine: 16, directory: false } };
         await click('[data-file-path]');
         await click('[data-file-path]:nth-of-type(2)');
         expect(await browser.evaluate<unknown>('window.opens')).toEqual([expected, expected]);
         await click('[data-file-path]', 'right');
-        await waitFor('document.querySelector("[role=menuitem]:last-child")!==null');
+        await waitFor('document.querySelector("[role=menuitem]")!==null');
         await browser.evaluate<unknown>('window.changeMachine()');
         await browser.evaluate<unknown>(frame);
-        await click('[role=menuitem]:last-child');
+        await click('[role=menuitem]');
         expect(await browser.evaluate<unknown>('window.opens.at(-1)')).toEqual(expected);
         await click('[data-file-path]');
 
@@ -159,10 +114,10 @@ test('real Markdown links, timeline menus and shell slots retain their source co
         });
 
         await click('span[data-file-path="src/"]', 'right');
-        await waitFor('document.querySelector("[role=menuitem]:last-child")!==null');
+        await waitFor('document.querySelector("[role=menuitem]")!==null');
         await browser.evaluate<unknown>('window.changeCwd("/child-cwd")');
         await browser.evaluate<unknown>(frame);
-        await click('[role=menuitem]:last-child');
+        await click('[role=menuitem]');
 
         expect(await browser.evaluate<unknown>('window.opens.at(-1)')).toEqual({
             cwd: '/other-cwd',
@@ -192,9 +147,5 @@ test('real Markdown links, timeline menus and shell slots retain their source co
         await browser.evaluate<unknown>(frame);
         await waitFor('document.querySelector("[data-shell-action]")===null');
         expect(await browser.evaluate<unknown>('window.errors')).toEqual([]);
-    } finally {
-        view?.close();
-        await server?.stop(true);
-        await rm(directory, { recursive: true, force: true });
-    }
+    });
 });
