@@ -352,6 +352,31 @@ describe('Insert Live Template', () => {
         ).toEqual(['ritar']);
     });
 
+    test('replaces the whole typed start of a key that holds more than word characters', async () => {
+        for (const [key, typed] of [
+            ['ng-for', 'a.ng-f'],
+            ['ng-for', 'a.ng-for'],
+            ['html:5', 'a.html:'],
+            ['#region', 'a.#reg']
+        ] as const) {
+            const { press, editor, language } = await setup(`${typed}|`, { builtins: false, live: [template(key, { body: 'BODY' }), template('zz')] });
+
+            press('j', INSERT_CHORD);
+
+            expect(
+                language.popups
+                    .slot('completion')
+                    .get()
+                    ?.rows.map((row) => row.label)
+            ).toEqual([key]);
+
+            await language.completion.accept(false, 0);
+            await settle();
+
+            expect(editor.getText()).toBe('a.BODY');
+        }
+    });
+
     test('tells the person when nothing applies', async () => {
         const { press, notifications } = await setup('|', { languageId: 'plaintext' });
 

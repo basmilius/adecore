@@ -211,6 +211,23 @@ describe('edit locations', () => {
         expect(project.edits.places.map((place) => place.selections.at(-1)!.end.line)[0]).toBe(9);
     });
 
+    test('moves the places once when the host brings the first editor up to date later', async () => {
+        const { project, first } = await editing();
+        const second = new FakeEditorEngine().mount({} as HTMLElement, { text: lines.join('\n'), theme: 'light' });
+        open.push(new EditorLanguage(project, second, uri, 'typescript', new ManualTimers()));
+        const edited = lines.toSpliced(8, 0, 'new').join('\n');
+        second.focus();
+
+        second.type(edited);
+        await settle();
+        const placed = project.edits.places;
+        first.setText(edited);
+        await settle();
+
+        expect(placed).toHaveLength(1);
+        expect(project.edits.places).toEqual(placed);
+    });
+
     test('opens the file of an edit in another editor on its primary caret', async () => {
         const { first, second, secondLanguage, visits } = await editing();
 

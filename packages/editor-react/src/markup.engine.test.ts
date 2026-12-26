@@ -62,6 +62,24 @@ describe('Emmet abbreviations', () => {
         expect(shown()).toBe('<body>\n    <ul>\n        <li></li>\n        <li>|</li>\n    </ul>\n</body>');
     });
 
+    test('goes through numbered fields by their number, each one once', async () => {
+        const { press, editor } = await setup('p{${2:b} ${1:a} ${1}}|');
+        const selected = (): string => editor.textInRange(editor.getSelection());
+        press('Tab');
+        expect(editor.getText()).toBe('<p>b a a</p>');
+        expect(selected()).toBe('a');
+        press('Tab');
+        expect(selected()).toBe('b');
+    });
+
+    test('Tab in the only field expands the abbreviation typed there', async () => {
+        const { press, type, shown } = await setup('div|');
+        press('Tab');
+        await type('p');
+        press('Tab');
+        expect(shown()).toBe('<div><p>|</p></div>');
+    });
+
     test('expands lipsum into its sentence', async () => {
         const { press, editor } = await setup('div>p>lipsum|');
         press('Tab');
@@ -134,6 +152,12 @@ describe('closing tags', () => {
             await type(typed);
             expect(editor.getText()).not.toMatch(/<\/(br|img|a)>/);
         }
+    });
+
+    test('a component of Vue named as a void element gets its end tag', async () => {
+        const { type, shown } = await setup('<template>|</template>', 'vue');
+        await type('<Link>');
+        expect(shown()).toBe('<template><Link>|</Link></template>');
     });
 
     test('</ writes the end tag of the innermost open element', async () => {

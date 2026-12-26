@@ -75,6 +75,12 @@ describe('splitDocTags', () => {
 
         expect(splitDocTags(text)).toEqual({ markdown: text, tags: [] });
     });
+
+    test('takes no tag from a fenced example', () => {
+        const text = '```ts\nuse(\n\n@Component\n\n)\n```';
+
+        expect(splitDocTags(text)).toEqual({ markdown: text, tags: [] });
+    });
 });
 
 describe('the Baseline status of a CSS property', () => {
@@ -136,9 +142,30 @@ describe('hoverSectionsOf', () => {
             }
         ]);
     });
+
+    test('leaves an example in the prose after a leading signature', () => {
+        const [section] = hoverSectionsOf(splitSignatures('```ts\nfunction share(): number\n```\n---\nShare.\n\n```ts\nshare()\n```'));
+
+        expect(section!.signatures).toEqual([{ language: 'ts', code: 'function share(): number' }]);
+        expect(section!.markdown).toBe('Share.\n\n```ts\nshare()\n```');
+    });
+
+    test('does not split at a rule inside a fenced example', () => {
+        const markdown = 'Reads front matter:\n\n*@example*\n```yaml\n---\ntitle: a\n---\n```\n\nDone.';
+        const sections = hoverSectionsOf({ signatures: [], markdown: `${markdown}\n\n---\n\nMore.` });
+
+        expect(sections.map((section) => section.markdown)).toEqual([markdown, 'More.']);
+    });
 });
 
 describe('docblockMarkdown', () => {
+    test('leaves the tags in a code span or a fence as they are', () => {
+        const raw = 'Write `{@link Foo}`.\n\n```tsx\n<code>{value}</code>\n```';
+
+        expect(docblockMarkdown(raw, 'ts')).toBe(raw);
+        expect(docblockMarkdown('<code>a `b` c</code> and {@link Foo the `Foo`}', 'ts')).toBe('`a `b` c` and the `Foo`');
+    });
+
     test("turns an example in <code> into a block in the symbol's language and inline tags into code", () => {
         const raw =
             "Used within {@see Foo::bar()} and {@see\nBaz::qux()}, or {@link Model the model}.\n\n<code>\nclass Post extends Model {\n    #[Alias('user_id')]\n}\n</code>\n\nThen <code>a &lt; b</code>.";

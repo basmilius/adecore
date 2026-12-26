@@ -8,7 +8,7 @@ import { isShortcut } from './shortcut-keys.ts';
 import { indentSnippet } from './snippet-indent.ts';
 import { positionInInsertion } from './snippet-session.ts';
 import type { SnippetFeature } from './snippet-session.ts';
-import { parseSnippet } from './snippet.ts';
+import { parseSnippet, tabOrder } from './snippet.ts';
 
 /* Each is on unless false. */
 export interface MarkupSettings {
@@ -228,7 +228,9 @@ export class MarkupFeature {
             return false;
         }
         if (parsed.stops.length > 0) {
-            snippets.begin(range.start, parsed.text, parsed.stops, parsed.fields);
+            // The end of the text is no place of its own, so Tab in the last field still expands an abbreviation typed there.
+            const stops = tabOrder(parsed).filter((stop) => parsed.stops.some((written) => written.index === stop.index));
+            snippets.begin(range.start, parsed.text, stops, parsed.fields);
         } else {
             editor.setCaret(positionInInsertion(range.start, parsed.text, parsed.text.length));
         }

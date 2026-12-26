@@ -67,9 +67,14 @@ export function markupSyntaxOf(languageId: string): MarkupSyntax | null {
     }
 }
 
+/* Whether the name is one of these HTML elements. Vue tells its components from them by case: `Link` is not `link` there. */
+function isHtmlElement(name: string, elements: ReadonlySet<string>, syntax: MarkupSyntax): boolean {
+    return syntax !== 'xml' && elements.has(syntax === 'vue' ? name : name.toLowerCase());
+}
+
 /* Whether an element of this name has no end tag, which only HTML has. */
 export function isVoidElement(name: string, syntax: MarkupSyntax): boolean {
-    return syntax !== 'xml' && VOID_ELEMENTS.has(name.toLowerCase());
+    return isHtmlElement(name, VOID_ELEMENTS, syntax);
 }
 
 class Stop {
@@ -180,7 +185,7 @@ class MarkupScanner {
         if (selfClosing || isVoidElement(name, this.syntax)) {
             return end;
         }
-        if (this.syntax !== 'xml' && RAW_ELEMENTS.has(name.toLowerCase())) {
+        if (isHtmlElement(name, RAW_ELEMENTS, this.syntax)) {
             return this.rawContent({ from: at, to: end }, name, nameFrom, nameTo);
         }
         this.open.push({ name, nameFrom, nameTo, tag: { from: at, to: end } });
@@ -359,7 +364,8 @@ export function removeTagEdits(text: string, element: EnclosingElement, unit: st
         line += breakLengthAt(text, line);
     }
 
-    edits.push(close);
+    // Tags on adjacent lines share a line break, and the start tag may have taken it already.
+    edits.push({ ...close, from: Math.max(close.from, open.to) });
 
     return edits;
 }

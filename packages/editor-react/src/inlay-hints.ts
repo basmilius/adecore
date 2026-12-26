@@ -104,7 +104,10 @@ function editsFit(editor: Editor, edits: readonly TextEdit[]): boolean {
 
     const before = (left: EditorPosition, right: EditorPosition): boolean => comparePositions(left, right) <= 0;
 
-    const ordered = [...edits].sort((left, right) => (before(left.range.start, right.range.start) ? -1 : 1));
+    // By end where two start together, so an insertion comes before the replacement it stands in front of.
+    const ordered = [...edits].sort(
+        (left, right) => comparePositions(left.range.start, right.range.start) || comparePositions(left.range.end, right.range.end)
+    );
 
     return ordered.every((edit, index) => {
         const next = ordered[index + 1];
@@ -438,7 +441,7 @@ export class InlayHintsFeature {
         if (this.resolvable(entry) && (click.clicks === 2 || actionOf(entry.hint, click) !== null)) {
             // The server may still add edits, which would make this the first press of a double click.
             void this.resolve(entry).then(() => {
-                if (press === this.pressCount) {
+                if (press === this.pressCount && entry.epoch === this.epoch) {
                     this.press(entry, click);
                 }
             });

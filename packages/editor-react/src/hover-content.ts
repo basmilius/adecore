@@ -1,5 +1,5 @@
 import type { Hover, Location, LocationLink, MarkedString, NavigationResult } from '@adecore/lsp';
-import { dedent } from './doc-comment-model.ts';
+import { dedent, replaceOutsideCode } from './doc-comment-model.ts';
 
 export interface SignatureBlock {
     readonly language: string;
@@ -104,13 +104,18 @@ const BLOCK_TAGS = new Set(['example']);
 export function splitDocTags(markdown: string): { readonly markdown: string; readonly tags: readonly DocTag[] } {
     const tags: DocTag[] = [];
     const kept: string[] = [];
+    let fenced = false;
 
     for (const paragraph of markdown.split(/\n{2,}/)) {
         const lines = paragraph.split('\n');
+        const code = fenced;
+
+        fenced = lines.reduce((open, line) => (line.trimStart().startsWith('```') ? !open : open), fenced);
+
         const matches = lines.map((line) => TAG_LINE.exec(line.trim()));
         const names = matches.map((match) => (match === null ? null : (match[1] ?? match[2] ?? match[3])!));
 
-        if (paragraph.trim() === '' || names.some((name) => name === null || BLOCK_TAGS.has(name))) {
+        if (code || paragraph.trim() === '' || names.some((name) => name === null || BLOCK_TAGS.has(name))) {
             kept.push(paragraph);
 
             continue;
@@ -163,6 +168,7 @@ function takeBaseline(markdown: string): { baseline: Baseline | null; rest: stri
 }
 
 const RULE = /^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/m;
+const FENCED = /(^[ \t]*```[^`\n]*\n[\s\S]*?^[ \t]*```)/m;
 const TITLE = /^(?:__(.+)__|\*\*(.+)\*\*)\s*(?:\n|$)/;
 const ANY_FENCE = /```([\w+#.-]*)[^\n]*\n([\s\S]*?)\n```[ \t]*(?:\n|$)/;
 
@@ -189,13 +195,13 @@ function decodeEntities(text: string): string {
  * the name in code. Servers pass both on as they are, and markdown would show the tags as text.
  */
 export function docblockMarkdown(markdown: string, language: string): string {
-    return markdown
-        .replace(HTML_CODE, (_match, _tag: string, body: string) => {
-            const code = decodeEntities(body);
+    const blocks = replaceOutsideCode(markdown, HTML_CODE, (_tag, body) => {
+        const code = decodeEntities(body!);
 
-            return code.includes('\n') ? `\n\n\`\`\`${language}\n${dedent(code)}\n\`\`\`\n\n` : `\`${code.trim()}\``;
-        })
-        .replace(INLINE_TAG, (_match, _tag: string, target: string, label: string | undefined) => (label === undefined ? `\`${target}\`` : label))
+        return code.includes('\n') ? `\n\n\`\`\`${language}\n${dedent(code)}\n\`\`\`\n\n` : `\`${code.trim()}\``;
+    });
+
+    return replaceOutsideCode(blocks, INLINE_TAG, (_tag, target, label) => label ?? `\`${target}\``)
         .replace(/\n{3,}/g, '\n\n')
         .trim();
 }
@@ -239,8 +245,8 @@ function sectionOf(chunk: string, leading: readonly SignatureBlock[]): HoverSect
     }
 
     const signatures = [...leading];
-    // A section's own snippet is its first block; one further down after the prose, such as an example, stays prose.
-    const fence = ANY_FENCE.exec(rest);
+    // A section without a leading signature has its own snippet as its first block; any other block, such as an example, stays prose.
+    const fence = leading.length === 0 ? ANY_FENCE.exec(rest) : null;
 
     if (fence !== null && !/@example/.test(rest.slice(0, fence.index))) {
         signatures.push({ language: fence[1] || 'text', code: fence[2]! });
@@ -259,9 +265,22 @@ function sectionOf(chunk: string, leading: readonly SignatureBlock[]): HoverSect
     };
 }
 
+/* The markdown cut at its rules; a line in a fenced block that looks like one is code. */
+function splitAtRules(markdown: string): string[] {
+    const chunks = [''];
+
+    markdown.split(FENCED).forEach((part, index) => {
+        const [head = '', ...tail] = index % 2 === 1 ? [part] : part.split(RULE);
+
+        chunks.push(chunks.pop()! + head, ...tail);
+    });
+
+    return chunks;
+}
+
 /* The symbols of a hover apart, split where a server draws a rule between them, each described once. */
 export function hoverSectionsOf(text: HoverText): HoverSection[] {
-    const chunks = text.markdown === '' ? [''] : text.markdown.split(RULE);
+    const chunks = splitAtRules(text.markdown);
     const sections = chunks.map((chunk, index) => sectionOf(chunk, index === 0 ? text.signatures : []));
     const seen = new Set<string>();
 

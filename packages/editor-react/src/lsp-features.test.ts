@@ -148,6 +148,11 @@ describe('document colors', () => {
         });
         language.colors.configure({ enabled: false });
         expect(editor.inlayHints).toEqual([]);
+
+        language.colors.configure({ enabled: true });
+        language.colors.configure({ enabled: false });
+        await settle();
+        expect(editor.inlayHints).toEqual([]);
     });
 });
 

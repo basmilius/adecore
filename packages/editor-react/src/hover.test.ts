@@ -183,6 +183,37 @@ describe('the reference count', () => {
         expect(asked()).toBe(0);
     });
 
+    test('arrives on a card the pointer moved into, before or after it was asked for', async () => {
+        for (const wait of [50, 500]) {
+            const { editor, hover, timers, asked, language } = await counted();
+            editor.hover({ line: 0, character: 10 });
+            timers.advance(300);
+            await settle();
+            timers.advance(wait);
+            editor.hover(null);
+            hover.holdCard(true);
+            timers.advance(500);
+            await settle();
+
+            expect(asked()).toBe(1);
+            expect(language.popups.slot('hover').get()?.info?.references).toBe(1);
+        }
+    });
+
+    test('is asked for when the pointer leaves the name and comes back while the card is up', async () => {
+        const { editor, timers, language } = await counted();
+        editor.hover({ line: 0, character: 10 });
+        timers.advance(300);
+        await settle();
+        editor.hover(null);
+        timers.advance(100);
+        editor.hover({ line: 0, character: 11 });
+        timers.advance(500);
+        await settle();
+
+        expect(language.popups.slot('hover').get()?.info?.references).toBe(1);
+    });
+
     test('is asked for once per name until the text changes', async () => {
         const { editor, timers, asked, language } = await counted();
 

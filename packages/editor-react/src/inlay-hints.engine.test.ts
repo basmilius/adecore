@@ -216,6 +216,44 @@ describe('interactive inlay hints in the real editor', () => {
         expect(editor.getText()).toBe('run(a, b)\nsecond line');
     });
 
+    test('inserts an edit in front of a replacement that starts at the same place', async () => {
+        const { pills, pressHint, editor } = await setup([
+            {
+                position: at(4),
+                label: 'name:',
+                textEdits: [
+                    { range: { start: at(4), end: at(4) }, newText: 'name: ' },
+                    { range: { start: at(4), end: at(5) }, newText: 'c' }
+                ]
+            }
+        ]);
+
+        pressHint(pills()[0]!);
+        pressHint(pills()[0]!);
+        await settle();
+
+        expect(editor.getText()).toBe('run(name: c, b)\nsecond line');
+    });
+
+    test('runs no command when the text changed while the resolve was out', async () => {
+        let finish = (): void => undefined;
+
+        const { part, pressHint, type, timers, calls } = await setup(
+            [{ position: at(4), label: [label('name:', { command: { title: 'Run', command: 'run' } })] }],
+            { resolve: (hint) => new Promise<InlayHint>((resolve) => (finish = () => resolve(hint))) }
+        );
+
+        pressHint(part(0, 0));
+        type('x');
+        finish();
+        await settle();
+        timers.advance(1000);
+        await settle();
+
+        expect(calls(RESOLVE)).toHaveLength(1);
+        expect(calls(COMMAND)).toHaveLength(0);
+    });
+
     test('leaves the text alone when the edits no longer fit it', async () => {
         const { pills, pressHint, editor, service } = await setup([
             { position: at(4), label: 'name:', textEdits: [{ range: { start: at(40), end: at(40) }, newText: 'name: ' }] }

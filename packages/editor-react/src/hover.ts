@@ -307,7 +307,7 @@ export class HoverFeature {
         this.present(position, problems, info, problems[0]?.diagnostic.range ?? range);
 
         if (info !== null && this.referenceCount) {
-            this.scheduleCount(position, request, controller.signal);
+            this.scheduleCount(position, controller.signal);
         }
     }
 
@@ -324,43 +324,46 @@ export class HoverFeature {
         });
     }
 
-    /* The references of the symbol are counted once the card has stayed up a while, or at once when the text has not changed since they were. */
-    private scheduleCount(position: EditorPosition, request: number, signal: AbortSignal): void {
+    /*
+     * The references of the symbol are counted once the card has stayed up a while, or at once when the text has not
+     * changed since they were. The signal is the card's own: a pointer that goes into the card must not end the count.
+     */
+    private scheduleCount(position: EditorPosition, signal: AbortSignal): void {
         const key = `${position.line}:${this.wordStart(position)}`;
         const known = this.counts.get(key);
 
         if (known !== undefined) {
-            this.showCount(known, request);
+            this.showCount(known);
 
             return;
         }
 
         this.timers.clear(this.countTimer);
-        this.countTimer = this.timers.set(() => void this.count(position, key, request, signal), COUNT_DELAY_MS);
+        this.countTimer = this.timers.set(() => void this.count(position, key, signal), COUNT_DELAY_MS);
     }
 
     /* How many places use the symbol, which can take a while in a large project and so arrives after the card does. */
-    private async count(position: EditorPosition, key: string, request: number, signal: AbortSignal): Promise<void> {
+    private async count(position: EditorPosition, key: string, signal: AbortSignal): Promise<void> {
         const { service } = this.language.project;
 
-        if (request !== this.request || !this.referenceCount || !service.supports('textDocument/references', this.language.uri)) {
+        if (signal.aborted || !this.referenceCount || !service.supports('textDocument/references', this.language.uri)) {
             return;
         }
 
         const found = await service.references(this.language.uri, position, false, { signal }).catch(() => null);
 
-        if (found === null) {
+        if (found === null || signal.aborted) {
             return;
         }
 
         this.counts.set(key, found.length);
-        this.showCount(found.length, request);
+        this.showCount(found.length);
     }
 
-    private showCount(count: number, request: number): void {
+    private showCount(count: number): void {
         const shown = this.language.popups.slot('hover').get();
 
-        if (request === this.request && shown?.info != null) {
+        if (shown?.info != null) {
             this.language.popups.slot('hover').set({ ...shown, info: { ...shown.info, references: count } });
         }
     }
