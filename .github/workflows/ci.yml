@@ -123,7 +123,7 @@ jobs:
         run: |
           mkdir -p packages/database-win32-x64/bin
           cp packages/database/helper/target/release/adecore-database.exe packages/database-win32-x64/bin/
-          bun -e "import { helperPath } from './packages/database/src/host/index.ts'; const path = helperPath(); console.log(path); if (!path?.includes('database-win32-x64')) { process.exit(1); }"
+          bun --conditions=source -e "import { helperPath } from './packages/database/src/host/index.ts'; const path = helperPath(); console.log(path); if (!path?.includes('database-win32-x64')) { process.exit(1); }"
       - name: 🧪 Test the database client, host and helper
         run: |
           bun run test:helper
