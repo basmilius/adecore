@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test';
 import { act } from 'react';
-import type { Root } from 'react-dom/client';
+import { testPage } from './render.fixture.test.tsx';
 import { ScrollArea } from './ScrollArea.tsx';
 import { SCROLLBAR_LINGER_MS } from './useOverlayScrollbars.tsx';
 
@@ -18,13 +18,10 @@ function sized(element: Element, box: Partial<Box>): void {
 }
 
 describe('a scroll area in a window', () => {
-    let container: HTMLDivElement;
-    let root: Root;
+    const { container, render } = testPage();
 
     const mount = async (axis: 'y' | 'both', box: Box) => {
-        const { createRoot } = await import('react-dom/client');
-        root = createRoot(container);
-        await act(async () => root.render(<ScrollArea axis={axis}>content</ScrollArea>));
+        await render(<ScrollArea axis={axis}>content</ScrollArea>);
 
         const viewport = container.querySelector<HTMLElement>('.ade-scroll-viewport')!;
         const vertical = container.querySelector<HTMLElement>('[data-orientation=vertical]')!;
@@ -51,13 +48,9 @@ describe('a scroll area in a window', () => {
 
     beforeEach(() => {
         jest.useFakeTimers();
-        container = document.createElement('div');
-        document.body.append(container);
     });
 
-    afterEach(async () => {
-        await act(async () => root.unmount());
-        container.remove();
+    afterEach(() => {
         jest.useRealTimers();
     });
 

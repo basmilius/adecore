@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import i18next from 'i18next';
 import { act, useState } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
 import { CommandPalette, UIProvider } from '../index.ts';
+import { testPage, type } from '../render.fixture.test.tsx';
 
 interface Item {
     label: string;
@@ -31,10 +31,6 @@ const SIZES: Record<string, (element: HTMLElement) => number> = {
     clientWidth: () => 576
 };
 
-const i18n = i18next.createInstance();
-
-await i18n.init({ lng: 'en', resources: {}, interpolation: { escapeValue: false } });
-
 function Palette({ onPick }: { onPick(item: string): void }) {
     const [query, setQuery] = useState('');
 
@@ -55,14 +51,8 @@ function Palette({ onPick }: { onPick(item: string): void }) {
     );
 }
 
-function type(input: HTMLInputElement, value: string): void {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
-    input.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: value }));
-}
-
 describe('a virtual command palette', () => {
-    let container: HTMLDivElement;
-    let root: Root;
+    const { render } = testPage();
     let saved: Map<string, PropertyDescriptor | undefined>;
 
     beforeEach(() => {
@@ -76,16 +66,9 @@ describe('a virtual command palette', () => {
                 }
             });
         }
-
-        container = document.createElement('div');
-        document.body.append(container);
-        root = createRoot(container);
     });
 
-    afterEach(async () => {
-        await act(async () => root.unmount());
-        container.remove();
-
+    afterEach(() => {
         for (const [name, descriptor] of saved) {
             if (descriptor === undefined) {
                 delete (HTMLElement.prototype as unknown as Record<string, unknown>)[name];
@@ -98,12 +81,10 @@ describe('a virtual command palette', () => {
     test('bounds mounted options, preserves accessible totals and picks a result after filtering into another group', async () => {
         const picked: string[] = [];
 
-        await act(async () =>
-            root.render(
-                <UIProvider i18n={i18n}>
-                    <Palette onPick={(item) => picked.push(item)} />
-                </UIProvider>
-            )
+        await render(
+            <UIProvider i18n={i18next}>
+                <Palette onPick={(item) => picked.push(item)} />
+            </UIProvider>
         );
 
         const options = [...document.querySelectorAll('[role="option"]')];

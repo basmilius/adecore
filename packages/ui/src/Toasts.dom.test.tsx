@@ -1,28 +1,15 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import { act } from 'react';
-import type { Root } from 'react-dom/client';
+import { testPage } from './render.fixture.test.tsx';
 import { createToastStore } from './toast-store.ts';
 import { Toasts } from './Toasts.tsx';
 
 describe('the toast stack', () => {
-    let container: HTMLDivElement;
-    let root: Root;
-
-    beforeEach(() => {
-        container = document.createElement('div');
-        document.body.append(container);
-    });
-
-    afterEach(async () => {
-        await act(async () => root.unmount());
-        container.remove();
-    });
+    const { container, render } = testPage();
 
     test('draws a toast shown after it mounted, and the next one too', async () => {
         const store = createToastStore();
-        const { createRoot } = await import('react-dom/client');
-        root = createRoot(container);
-        await act(async () => root.render(<Toasts store={store} />));
+        await render(<Toasts store={store} />);
         expect(container.textContent).toBe('');
 
         await act(async () => store.getState().show({ id: 'first', kind: 'error', title: 'Push failed' }));
@@ -34,9 +21,7 @@ describe('the toast stack', () => {
 
     test('lets a person select the title and the description, but not the buttons', async () => {
         const store = createToastStore();
-        const { createRoot } = await import('react-dom/client');
-        root = createRoot(container);
-        await act(async () => root.render(<Toasts store={store} />));
+        await render(<Toasts store={store} />);
         await act(async () =>
             store
                 .getState()
@@ -51,9 +36,7 @@ describe('the toast stack', () => {
 
     test('fills a bar while work is in progress, and drops it with the outcome', async () => {
         const store = createToastStore();
-        const { createRoot } = await import('react-dom/client');
-        root = createRoot(container);
-        await act(async () => root.render(<Toasts store={store} />));
+        await render(<Toasts store={store} />);
 
         await act(async () => store.getState().show({ id: 'sync', kind: 'progress', title: 'Syncing', progress: 41 / 120 }));
         expect(container.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('34');
@@ -67,9 +50,7 @@ describe('the toast stack', () => {
 
     test('stops the countdown while the pointer or the focus is on the stack', async () => {
         const store = createToastStore();
-        const { createRoot } = await import('react-dom/client');
-        root = createRoot(container);
-        await act(async () => root.render(<Toasts store={store} />));
+        await render(<Toasts store={store} />);
         await act(async () => store.getState().show({ id: 'deleted', kind: 'deleted', title: 'Deleted view', action: { label: 'Undo', run: () => {} } }));
 
         const stack = container.querySelector('[role="status"]') as HTMLElement;
@@ -94,9 +75,7 @@ describe('the toast stack', () => {
 
     test('runs on once the toast that had the focus is dismissed, unless the pointer is still on the stack', async () => {
         const store = createToastStore();
-        const { createRoot } = await import('react-dom/client');
-        root = createRoot(container);
-        await act(async () => root.render(<Toasts store={store} />));
+        await render(<Toasts store={store} />);
 
         await act(async () => {
             for (const id of ['first', 'second', 'third']) {

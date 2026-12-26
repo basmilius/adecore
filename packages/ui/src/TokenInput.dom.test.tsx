@@ -1,6 +1,6 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { beforeEach, describe, expect, test } from 'bun:test';
 import { act } from 'react';
-import type { Root } from 'react-dom/client';
+import { testPage } from './render.fixture.test.tsx';
 import { TokenInput, type TokenInputToken } from './TokenInput.tsx';
 
 const TOKENS: TokenInputToken[] = [
@@ -9,27 +9,21 @@ const TOKENS: TokenInputToken[] = [
 ];
 
 describe('a token input', () => {
-    let container: HTMLDivElement;
-    let root: Root;
+    const { container, render, unmount } = testPage();
     let commits: string[];
     let removed: string[];
 
     const mount = async (value: string, state: { disabled?: boolean; readOnly?: boolean } = {}): Promise<HTMLInputElement> => {
-        const { createRoot } = await import('react-dom/client');
-        root = createRoot(container);
-
-        await act(async () =>
-            root.render(
-                <TokenInput
-                    {...state}
-                    label="To"
-                    tokens={TOKENS}
-                    value={value}
-                    onValueChange={() => {}}
-                    onCommit={(text) => commits.push(text)}
-                    onRemove={(key) => removed.push(key)}
-                />
-            )
+        await render(
+            <TokenInput
+                {...state}
+                label="To"
+                tokens={TOKENS}
+                value={value}
+                onValueChange={() => {}}
+                onCommit={(text) => commits.push(text)}
+                onRemove={(key) => removed.push(key)}
+            />
         );
 
         return container.querySelector('input')!;
@@ -45,13 +39,6 @@ describe('a token input', () => {
     beforeEach(() => {
         commits = [];
         removed = [];
-        container = document.createElement('div');
-        document.body.append(container);
-    });
-
-    afterEach(async () => {
-        await act(async () => root.unmount());
-        container.remove();
     });
 
     test('hands over its text on Enter, a comma and a semicolon, and keeps the key out of the text', async () => {
@@ -75,7 +62,7 @@ describe('a token input', () => {
         await press(empty, 'Backspace');
         expect(removed).toEqual(['jan@example.com']);
 
-        await act(async () => root.unmount());
+        await unmount();
         const typed = await mount('ki');
         expect(await press(typed, 'Backspace')).toBe(false);
         expect(removed).toEqual(['jan@example.com']);

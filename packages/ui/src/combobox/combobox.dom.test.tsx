@@ -1,12 +1,8 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import i18next from 'i18next';
 import { act, useState, type ComponentProps, type ReactNode } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
 import { Combobox, CommandPalette, UIProvider } from '../index.ts';
-
-const i18n = i18next.createInstance();
-
-await i18n.init({ lng: 'en', resources: {}, interpolation: { escapeValue: false } });
+import { testPage, type } from '../render.fixture.test.tsx';
 
 const FRUITS = ['Apple', 'Apricot', 'Banana'];
 
@@ -91,34 +87,15 @@ function key(target: Element, name: string): void {
     target.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }));
 }
 
-function type(input: HTMLInputElement, text: string): void {
-    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
-    setter.call(input, text);
-    // A typed key carries an `inputType`; Base UI reads input without one as autofill and leaves the popup shut.
-    input.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
-}
-
 function highlighted(): string[] {
     return [...document.querySelectorAll('[role="option"][data-highlighted]')].map((row) => row.textContent ?? '');
 }
 
 describe('a combobox and a command palette', () => {
-    let container: HTMLDivElement;
-    let root: Root;
-
-    beforeEach(() => {
-        container = document.createElement('div');
-        document.body.append(container);
-        root = createRoot(container);
-    });
-
-    afterEach(async () => {
-        await act(async () => root.unmount());
-        container.remove();
-    });
+    const { render } = testPage();
 
     const mount = async (node: ReactNode): Promise<void> => {
-        await act(async () => root.render(<UIProvider i18n={i18n}>{node}</UIProvider>));
+        await render(<UIProvider i18n={i18next}>{node}</UIProvider>);
     };
 
     test('suggests what matches the text, and Enter takes the highlighted row while the caret stays in the field', async () => {

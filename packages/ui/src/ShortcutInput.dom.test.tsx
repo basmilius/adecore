@@ -1,15 +1,14 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { act, type ReactNode } from 'react';
-import type { Root } from 'react-dom/client';
 import { isApplePlatform } from './platform.ts';
+import { testPage } from './render.fixture.test.tsx';
 import { shortcut, type Shortcut } from './shortcut.ts';
 import { ShortcutInput, type ShortcutInputProps } from './ShortcutInput.tsx';
 
 const PALETTE = shortcut('Mod+K');
 
 describe('a shortcut input under the keyboard', () => {
-    let container: HTMLDivElement;
-    let root: Root;
+    const { container, render, unmount } = testPage();
     let changes: Shortcut[];
     let recording: boolean[];
     let seenByPage: string[];
@@ -19,9 +18,7 @@ describe('a shortcut input under the keyboard', () => {
     };
 
     const mount = async (props: Partial<ShortcutInputProps> = {}): Promise<HTMLButtonElement> => {
-        const { createRoot } = await import('react-dom/client');
-        root = createRoot(container);
-        await act(async () => root.render(wrap(props)));
+        await render(wrap(props));
 
         return container.querySelector('button')!;
     };
@@ -61,15 +58,11 @@ describe('a shortcut input under the keyboard', () => {
         changes = [];
         recording = [];
         seenByPage = [];
-        container = document.createElement('div');
-        document.body.append(container);
         window.addEventListener('keydown', listen);
     });
 
-    afterEach(async () => {
+    afterEach(() => {
         window.removeEventListener('keydown', listen);
-        await act(async () => root.unmount());
-        container.remove();
     });
 
     test('waits for a key once it is pressed, and says so', async () => {
@@ -88,8 +81,7 @@ describe('a shortcut input under the keyboard', () => {
         expect(status()).toBe('');
         expect(recording).toEqual([true, false]);
 
-        const root2 = root;
-        await act(async () => root2.render(wrap({ value: changes[0]! })));
+        await render(wrap({ value: changes[0]! }));
         expect(button.querySelectorAll('kbd')).toHaveLength(3);
     });
 
@@ -189,10 +181,7 @@ describe('a shortcut input under the keyboard', () => {
     test('reports the end of recording when it goes away while recording', async () => {
         const button = await mount();
         await start(button);
-        const mounted = root;
-        await act(async () => mounted.unmount());
+        await unmount();
         expect(recording).toEqual([true, false]);
-        const { createRoot } = await import('react-dom/client');
-        root = createRoot(container);
     });
 });
