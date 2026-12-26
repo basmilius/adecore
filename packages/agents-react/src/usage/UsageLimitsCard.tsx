@@ -1,6 +1,7 @@
 import { useNow, PreviewCard } from '@adecore/ui';
 import { useState, type ReactElement } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useUsage } from '../state/usage';
 import { useLimitGroups, useUsageLimits } from './limits';
 import { AccountLimitsList } from './LimitsList';
 
@@ -10,11 +11,12 @@ const MINUTE_MS = 60_000;
 function CardBody({ folded, onFoldedChange }: { folded: ReadonlySet<string>; onFoldedChange: (folded: ReadonlySet<string>) => void }) {
     const { t } = useTranslation('agent-usage');
     const limits = useUsageLimits();
+    const failed = useUsage((s) => s.limitsFailed);
     const groups = useLimitGroups(limits);
     const now = useNow(MINUTE_MS);
 
     if (limits === null) {
-        return <p className="px-1.5 py-1 text-xs text-text-faint">{t('limits.loading')}</p>;
+        return <p className="px-1.5 py-1 text-xs text-text-faint">{failed ? t('limits.unreachable') : t('limits.loading')}</p>;
     }
 
     if (groups.length === 0) {

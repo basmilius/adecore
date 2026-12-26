@@ -1,7 +1,7 @@
 import type { UsageLimitsSnapshot, UsageProvider } from '@adecore/agent-contracts';
 import { Button, Icon, SectionLabel, Segmented, Tooltip, useNow } from '@adecore/ui';
 import { ListRestart, LogIn } from 'lucide-react';
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AccountDot } from '../agents/AccountDot';
 import { useChatHost } from '../host/host';
@@ -13,7 +13,7 @@ import { ChartLogo } from './ChartLogo';
 import { PROVIDER_LABELS } from './format';
 import { accountNote, hasSeveralAccounts, isSignedOut, showsWindows, type LimitAccount } from './limit-groups';
 import { LimitProvenance } from './LimitProvenance';
-import { useLimitGroups, useUsageLimits } from './limits';
+import { useAnswering, useLimitGroups, useUsageLimits } from './limits';
 import { WindowBar } from './LimitsList';
 
 const MINUTE_MS = 60_000;
@@ -157,11 +157,7 @@ function LimitsRefresh({ limits }: { limits: UsageLimitsSnapshot | null }) {
     const [failure, setFailure] = useState<{ snapshot: UsageLimitsSnapshot | null } | null>(null);
     const pending = useRef(false);
     const alive = useRef(true);
-    const answering = useSyncExternalStore(
-        (changed) => scope.transport.subscribeStatus(changed),
-        () => scope.transport.status === 'open',
-        () => false
-    );
+    const answering = useAnswering(scope.transport);
 
     useEffect(() => {
         alive.current = true;

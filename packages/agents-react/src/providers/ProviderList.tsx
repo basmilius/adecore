@@ -56,11 +56,11 @@ interface ProviderListProps {
     current: Picked | null;
     canAddAccount(kind: AgentKind): boolean;
     /* Whether the list ends in a row that opens the host's page to add a provider. */
-    canAddProvider?: boolean;
+    canAddProvider: boolean;
     onPick(picked: Picked): void;
 }
 
-export function ProviderList({ groups, current, canAddAccount, canAddProvider = false, onPick }: ProviderListProps) {
+export function ProviderList({ groups, current, canAddAccount, canAddProvider, onPick }: ProviderListProps) {
     const { t } = useTranslation('agent-providers');
 
     const picksCli = (kind: AgentKind): boolean => (current?.kind === 'cli' || current?.kind === 'install') && current.cli === kind;

@@ -1,9 +1,10 @@
 import type { UsageTotals } from '@adecore/agent-contracts';
 import { totalTokensOf } from '@adecore/agent-contracts';
+import { formatNumber, formatTokens } from '@adecore/ui/format';
 import { useTranslation } from 'react-i18next';
 import type { UsageMetric } from '../state/usage';
 import { ChartLogo } from './ChartLogo';
-import { formatCount, formatTokens, PROVIDER_LABELS } from './format';
+import { PROVIDER_LABELS } from './format';
 import { useMoney } from './money';
 import type { ProviderTotal } from './summary';
 
@@ -29,8 +30,8 @@ export function UsageSummary({ metric, costUsd, totals, sessions, providers }: U
                 <p className="text-4xl font-semibold tabular-nums">{metric === 'cost' ? money(costUsd) : formatTokens(totalTokensOf(totals))}</p>
                 {/* A subscription is not billed per call, so the label spells out that these are API rates. */}
                 <p className="mt-1 text-xs text-text-muted">
-                    {t('summary.sessions', { count: sessions, sessions: formatCount(sessions) })} ·{' '}
-                    {t('summary.calls', { count: totals.calls, calls: formatCount(totals.calls) })} · {t('summary.apiRates')}
+                    {t('summary.sessions', { count: sessions, sessions: formatNumber(sessions) })} ·{' '}
+                    {t('summary.calls', { count: totals.calls, calls: formatNumber(totals.calls) })} · {t('summary.apiRates')}
                 </p>
             </div>
             <div className="flex flex-col gap-2">

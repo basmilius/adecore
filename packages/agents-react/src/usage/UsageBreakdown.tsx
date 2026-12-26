@@ -1,6 +1,7 @@
 import type { UsageModel, UsageProject, UsageProvider, UsageSummaryResult } from '@adecore/agent-contracts';
 import { USAGE_PROVIDERS, totalTokensOf } from '@adecore/agent-contracts';
 import { EmptyState, Icon, SectionLabel, Segmented, Tooltip } from '@adecore/ui';
+import { formatNumber, formatTokens } from '@adecore/ui/format';
 import clsx from 'clsx';
 import { CircleHelp, Folder, Info } from 'lucide-react';
 import { useState } from 'react';
@@ -10,7 +11,7 @@ import { useHostProjectLook } from '../host/host-hooks';
 import { useChatScope } from '../scope';
 import type { UsageMetric } from '../state/usage';
 import { ChartLogo } from './ChartLogo';
-import { formatCount, formatTokens, PROVIDER_COLORS, PROVIDER_LABELS, shortPath, slotLabel } from './format';
+import { PROVIDER_COLORS, PROVIDER_LABELS, shortPath, slotLabel } from './format';
 import { useMoney } from './money';
 import { deriveDays } from './summary';
 
@@ -81,7 +82,7 @@ function ModelRows({ models, metric, total }: { models: readonly UsageModel[]; m
                             </span>
                         </Tooltip>
                     )}
-                    <span className="ml-auto w-16 text-right tabular-nums text-text-muted">{formatCount(model.totals.calls)}</span>
+                    <span className="ml-auto w-16 text-right tabular-nums text-text-muted">{formatNumber(model.totals.calls)}</span>
                     <span className="w-16 text-right tabular-nums text-text-muted">{formatTokens(model.totals.input)}</span>
                     <span className="w-16 text-right tabular-nums text-text-muted">{formatTokens(model.totals.output)}</span>
                     <span className="w-24 text-right tabular-nums text-text-muted">

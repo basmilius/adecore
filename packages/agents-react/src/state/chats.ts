@@ -547,30 +547,9 @@ function joinedByStatus(
 }
 
 /*
- * The models the CLI of this provider reported running in the chats this client holds of the host.
+ * The models the CLI of a provider reported running in the chats this client holds of the host.
  * A model it ran is proof the CLI offers it, whatever the version says. Outside a scope there is none.
  */
-export function useReportedModels(provider: AgentKind): ReadonlySet<string> {
-    const scope = useContext(ChatScopeContext);
-    const owns = scope?.owns;
-
-    const select = joinedByStatus(owns, (statuses, owned) => {
-        const names = new Set<string>();
-
-        for (const [key, state] of Object.entries(statuses)) {
-            if (owned(key) && state.info.provider === provider && state.info.model !== null) {
-                names.add(state.info.model);
-            }
-        }
-
-        return names;
-    });
-
-    const joined = useChats(select);
-
-    return new Set(joined === '' ? [] : joined.split('\n'));
-}
-
 export function useReportedModelsByProvider(): (provider: AgentKind) => ReadonlySet<string> {
     const scope = useContext(ChatScopeContext);
     const owns = scope?.owns;

@@ -7,7 +7,7 @@ import { useTranslation } from 'react-i18next';
 import { useChatHost } from '../host/host';
 import { useChatScope } from '../scope';
 import { saveAccount } from './account-actions';
-import { draftsOf, emptyDraft, variablesChanged, variablesOf, variablesProblem, type VariableDraft } from './variables';
+import { draftsOf, emptyDraft, keepsValue, variablesChanged, variablesOf, variablesProblem, type VariableDraft } from './variables';
 
 interface AccountVariablesProps {
     id: string;
@@ -54,7 +54,7 @@ export function AccountVariables({ id, account, secretsAvailable }: AccountVaria
             title={t('account.variables.title')}
             description={t('account.variables.description')}
             action={
-                <Button variant="secondary" size="sm" onClick={() => setDrafts((current) => [...current, emptyDraft(false)])}>
+                <Button variant="secondary" size="sm" onClick={() => setDrafts((current) => [...current, emptyDraft()])}>
                     <Icon icon={Plus} size={14} />
                     {t('account.variables.add')}
                 </Button>
@@ -64,7 +64,6 @@ export function AccountVariables({ id, account, secretsAvailable }: AccountVaria
             {drafts.length === 0 && <SettingsRow muted label={t('account.variables.none')} />}
             {drafts.map((draft, index) => {
                 const name = draft.name.trim() || String(index + 1);
-                const kept = draft.value === '' && draft.sensitive && draft.kept === draft.name.trim();
                 const lockLabel = draft.sensitive ? t('account.variables.unlock', { name }) : t('account.variables.lock', { name });
                 // Off a keychain a value can only be made plain, never secret.
                 const lockDisabled = !secretsAvailable && !draft.sensitive;
@@ -90,7 +89,7 @@ export function AccountVariables({ id, account, secretsAvailable }: AccountVaria
                             spellCheck={false}
                             autoComplete="off"
                             aria-label={t('account.variables.value', { name })}
-                            placeholder={kept ? t('account.variables.kept') : undefined}
+                            placeholder={keepsValue(draft) ? t('account.variables.kept') : undefined}
                             onChange={(event) => update(draft.key, { value: event.target.value })}
                         />
                         <Tooltip label={lockDisabled ? t('account.variables.noKeychain') : lockLabel}>

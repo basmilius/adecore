@@ -1,10 +1,11 @@
 import type { AgentKind, ProviderAccount, ProviderAccountMap } from '@adecore/agent-contracts';
+import { messageOf } from '@adecore/ui';
 import i18next from 'i18next';
 import { accountFor, readChatPreferences, rememberChatAccount } from '../chat/preferences';
 import type { ChatHost } from '../host/host';
 import type { ChatScope } from '../scope';
 import { providerAccountsOf, useProviderAccountsStore } from '../state/provider-accounts';
-import { errorMessage, type ChatTransport } from '../transport';
+import type { ChatTransport } from '../transport';
 
 function words(key: string, values?: Record<string, string>): string {
     return i18next.t(`agent-providers:${key}`, values ?? {});
@@ -42,7 +43,7 @@ async function saveAccounts(scope: ChatScope, host: Pick<ChatHost, 'notify'>, ac
 
         return true;
     } catch (e) {
-        host.notify({ id: `providers-save-${scope.id}`, kind: 'error', title: words('account.saveFailed'), description: errorMessage(e) });
+        host.notify({ id: `providers-save-${scope.id}`, kind: 'error', title: words('account.saveFailed'), description: messageOf(e) });
 
         return false;
     }
@@ -109,20 +110,16 @@ export async function reorderAccounts(scope: ChatScope, host: Pick<ChatHost, 'no
             store.set(scope.id, before);
         }
 
-        host.notify({ id: `providers-reorder-${scope.id}`, kind: 'error', title: words('account.reorderFailed'), description: errorMessage(e) });
+        host.notify({ id: `providers-reorder-${scope.id}`, kind: 'error', title: words('account.reorderFailed'), description: messageOf(e) });
     }
 }
 
-/* Turns the sharing of the default account's setup on or off for one account. Answers false when the host refused, which a toast then says. */
-export async function shareAccountConfig(scope: ChatScope, host: Pick<ChatHost, 'notify'>, id: string, shared: boolean): Promise<boolean> {
+/* Turns the sharing of the default account's setup on or off for one account; a toast says why the host refused. */
+export async function shareAccountConfig(scope: ChatScope, host: Pick<ChatHost, 'notify'>, id: string, shared: boolean): Promise<void> {
     try {
         useProviderAccountsStore.getState().set(scope.id, await linkTo(scope).request('accounts.shareConfig', { id, shared }));
-
-        return true;
     } catch (e) {
-        host.notify({ id: `providers-share-${scope.id}`, kind: 'error', title: words('account.shareConfigFailed'), description: errorMessage(e) });
-
-        return false;
+        host.notify({ id: `providers-share-${scope.id}`, kind: 'error', title: words('account.shareConfigFailed'), description: messageOf(e) });
     }
 }
 

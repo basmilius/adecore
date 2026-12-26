@@ -1,16 +1,17 @@
 import { USAGE_PROVIDERS, type UsageAccount } from '@adecore/agent-contracts';
 import { Button, CloseButton, Dialog, EmptyState, FormError, IconButton, ScrollArea, Segmented, Select, Skeleton } from '@adecore/ui';
-import { formatClock } from '@adecore/ui/format';
+import { formatClock, formatDay, formatNumber, formatTokens } from '@adecore/ui/format';
 import { ChartNoAxesColumn, RefreshCw } from 'lucide-react';
-import { useCallback, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AccountDot } from '../agents/AccountDot';
 import { useChatHost } from '../host/host';
 import { useChatScope } from '../scope';
-import { useProvidersStore } from '../state/providers';
+import { useProviders } from '../state/providers';
 import { askedKey, summaryPayload, USAGE_PERIODS, useUsage, useUsageStore, type UsageMetric, type UsagePeriod } from '../state/usage';
 import { whenOpen, type ChatTransport } from '../transport';
-import { formatCount, formatDate, formatRateDate, formatTokens, PROVIDER_LABELS } from './format';
+import { formatRateDate, PROVIDER_LABELS } from './format';
+import { useAnswering } from './limits';
 import { useMoney } from './money';
 import { deriveUsage, labelEveryFor } from './summary';
 import { UsageBreakdown } from './UsageBreakdown';
@@ -27,13 +28,6 @@ const ALL_ACCOUNTS = '*';
 /* Over the whole popup rather than the body under the header, so an empty state stands in the middle of the dialog. */
 const DIALOG_CENTER = 'pointer-events-none absolute inset-0';
 
-function useAnswering(transport: ChatTransport): boolean {
-    return useSyncExternalStore(
-        (onChange: () => void) => transport.subscribeStatus(onChange),
-        () => transport.status === 'open'
-    );
-}
-
 /*
  * Which agent CLIs the host has, under an empty usage page: no usage is what a host without any
  * agent looks like too, and the way to fix that is the agent settings.
@@ -41,11 +35,10 @@ function useAnswering(transport: ChatTransport): boolean {
 function HostAgents() {
     const host = useChatHost();
     const { t } = useTranslation('agent-usage');
-    const { id } = useChatScope();
-    const row = useProvidersStore((s) => s.byScope[id]);
-    const installed = (row?.providers ?? []).filter((provider) => provider.installed);
+    const { providers, loaded } = useProviders((row) => row);
+    const installed = providers.filter((provider) => provider.installed);
 
-    if (!row?.loaded) {
+    if (!loaded) {
         return null;
     }
 
@@ -131,7 +124,7 @@ function Provenance({ shown }: { shown: boolean }) {
     }
 
     const prices =
-        summary.pricing.fetchedAt === null ? t('provenance.bundledPrices') : t('provenance.fetchedPrices', { date: formatDate(summary.pricing.fetchedAt) });
+        summary.pricing.fetchedAt === null ? t('provenance.bundledPrices') : t('provenance.fetchedPrices', { date: formatDay(summary.pricing.fetchedAt) });
 
     // The rate is named only when it is being used, so a page in dollars says nothing about euros.
     const rate =
@@ -139,7 +132,7 @@ function Provenance({ shown }: { shown: boolean }) {
 
     return (
         <p className="mt-auto text-center text-xs text-text-muted">
-            {t('provenance.scanned', { count: summary.scan.files, time: formatClock(summary.scan.at), files: formatCount(summary.scan.files) })} · {prices}
+            {t('provenance.scanned', { count: summary.scan.files, time: formatClock(summary.scan.at), files: formatNumber(summary.scan.files) })} · {prices}
             {rate !== null && ` · ${rate}`}
         </p>
     );
