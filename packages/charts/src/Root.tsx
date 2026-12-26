@@ -16,17 +16,18 @@ import {
     type Ref
 } from 'react';
 import { useTranslation } from 'react-i18next';
-import { readValue, warnMissingKey, warnOnce, xOf } from './access.ts';
+import { readValue, warnOnce, xOf } from './access.ts';
 import { LABEL_GAP as X_AXIS_GAP } from './axes.tsx';
 import { bandLayout, GROUP_GAP } from './band.ts';
 import { seriesColor } from './color.ts';
 import { ChartContext, GroupContext, type ChartContextValue } from './context.ts';
 import { containingIndex, keyIndexOf, moveIndex, nearestIndex, snapIndex } from './cursor.ts';
 import { useAlignedAxes } from './group-axes.ts';
-import { COLUMNS, ROWS } from './plane.ts';
+import { COLUMNS, crisp, ROWS } from './plane.ts';
 import { movePoint, nearestPoint, type PlacedPoint } from './points.ts';
-import { bucketStepOf, continuousXScale, extentOf, pointXScale, stackSeries, tickCount, yScaleOf } from './scale.ts';
-import { createChartStore } from './store.ts';
+import { useKeyCheck } from './register.ts';
+import { bucketStepOf, continuousXScale, decimalsOf, extentOf, pointXScale, stackSeries, tickCount, yScaleOf } from './scale.ts';
+import { createChartStore, type SeriesEntry } from './store.ts';
 import { formatTime, timeLabelOf } from './time-format.ts';
 import type { ChartAccessor, ChartMargin, ChartNote, ChartRows, ChartX, ChartXInput, ChartXOptions, ChartXScale, ChartYOptions, ChartYScale } from './types.ts';
 
@@ -78,7 +79,7 @@ export interface ChartRootProps<Row> {
     readonly onActiveXChange?: (x: ChartX | null) => void;
     /*
      * Room around the plot. `top` (8) is for something drawn over it, at least 24 with value labels over columns; `bottom`
-     * is 4; `left` and `right` are 6 on a continuous scale without buckets, so the dot at the end of a line keeps its edge.
+     * is 4 under an x axis; `left` and `right` are 6 on a continuous scale without buckets, so the dot at the end of a line keeps its edge.
      */
     readonly margin?: ChartMargin;
     /* The surface the chart stands on, such as `raised` in a dialog, which the halo around its labels and the ring of a point take. */
@@ -176,7 +177,7 @@ export function ChartRoot<Row>({
     const allMarkers = useSyncExternalStore(store.subscribe, store.markers, store.markers);
     const allBands = useSyncExternalStore(store.subscribe, store.bands, store.bands);
     const rules = useSyncExternalStore(store.subscribe, store.rules, store.rules);
-    const formats = useSyncExternalStore(store.subscribe, store.formats, store.formats);
+    const xTitle = useSyncExternalStore(store.subscribe, store.xTitle, store.xTitle);
     const chartGroup = useContext(GroupContext);
     const sharedCursor = chartGroup?.cursor ?? null;
     const [ownX, setOwnX] = useState<ChartX | null>(null);
@@ -460,7 +461,7 @@ export function ChartRoot<Row>({
     const xValueOf = (index: number): string => {
         const text = formatX(xs[index]!);
 
-        return points && formats.xTitle !== undefined ? `${formats.xTitle} ${text}` : text;
+        return points && xTitle !== undefined ? `${xTitle} ${text}` : text;
     };
 
     const notesAt = (index: number): ChartNote[] => {
@@ -566,9 +567,7 @@ export function ChartRoot<Row>({
         return [...parts, ...notesAt(index).map((note) => (note.detail === null ? note.label : `${note.label}, ${note.detail}`))].join(', ');
     };
 
-    useEffect(() => {
-        warnMissingKey(x, data, 'Chart.Root');
-    }, [x, data]);
+    useKeyCheck(x, data, 'Chart.Root');
 
     const indexAtPointer = (e: MouseEvent<Element>): number => {
         const box = e.currentTarget.getBoundingClientRect();
@@ -695,13 +694,10 @@ export function ChartRoot<Row>({
         plane,
         valueRoom,
         y: scaleY,
-        yStep,
         series,
         stacked,
         colors,
         slots,
-        markers,
-        bands,
         groupKeys,
         groupLabels,
         activeIndex,
@@ -731,7 +727,7 @@ export function ChartRoot<Row>({
         setActiveX,
         formatX,
         formatY,
-        valueFormat: format ?? null,
+        formatTick: format ?? ((value) => formatRounded(value, decimalsOf(yStep))),
         notesAt,
         points,
         keys,
@@ -742,10 +738,8 @@ export function ChartRoot<Row>({
         dimmedGroups,
         groupColorOf,
         pointColor,
-        xValueOf,
-        xTitle: formats.xTitle ?? null,
+        xTitle: xTitle ?? null,
         readable,
-        byKeyboard: announce,
         keyIndex,
         halo: surface === 'raised' ? 'var(--surface-raised)' : 'var(--surface)'
     };
@@ -854,14 +848,15 @@ export function ChartRoot<Row>({
                                     }
                                 }}
                             >
-                                {layout !== null &&
-                                    highlighted.map((index) => <rect key={index} {...bucketBox(index, false)} className="fill-surface-hover" />)}
+                                {highlighted.map((index) => (
+                                    <rect key={index} {...bucketBox(index, false)} className="fill-surface-hover" />
+                                ))}
                                 {children}
                                 <g ref={setRulesSlot} tabIndex={-1} />
                                 {continuous !== null && !points && activeIndex >= 0 && cursor !== 'none' && (
                                     <Crosshair context={context} dots={cursor === 'full'} />
                                 )}
-                                {points && <Guides context={context} />}
+                                {points && <Guides context={context} placing={placing} />}
                                 {pressable &&
                                     points &&
                                     positions.map((position, index) =>
@@ -940,7 +935,7 @@ export function ChartRoot<Row>({
 /* The line at the cursor and a dot where it crosses each line and area. */
 function Crosshair({ context, dots }: { context: ChartContextValue; dots: boolean }) {
     const { activeIndex, centerOf, plot, series, stacked, colors, pixelOfY } = context;
-    const left = Math.round(centerOf(activeIndex)) + 0.5;
+    const left = crisp(centerOf(activeIndex));
 
     return (
         <g className="pointer-events-none">
@@ -968,16 +963,14 @@ function Crosshair({ context, dots }: { context: ChartContextValue; dots: boolea
 const HALO = { strokeWidth: 4, strokeLinejoin: 'round', paintOrder: 'stroke' } as const;
 
 /* Dashed guides from the point under the cursor and every picked point to both axes, with their values on the axes. */
-function Guides({ context }: { context: ChartContextValue }) {
-    const { activeIndex, positions, selected, plot, xs, formatX, formatY, series, data } = context;
+function Guides({ context, placing }: { context: ChartContextValue; placing: SeriesEntry | undefined }) {
+    const { activeIndex, positions, selected, plot, xs, formatX, formatY } = context;
 
     const shown = [...new Set([activeIndex, ...selected.flatMap((picked, index) => (picked ? [index] : []))])].filter(
         (index) => index >= 0 && positions[index] != null
     );
 
-    const placing = [...series.values()].find((entry) => entry.kind === 'point' || entry.kind === 'line');
-
-    if (shown.length === 0 || placing === undefined || data.length === 0) {
+    if (shown.length === 0 || placing === undefined) {
         return null;
     }
 

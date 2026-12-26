@@ -1,14 +1,7 @@
 import { expect, test } from 'bun:test';
-import { UIProvider } from '@adecore/ui';
-import i18next from 'i18next';
-import { type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { wrap } from './charts.fixture.test.tsx';
 import { Heatmap } from './index.ts';
-import { CHARTS_NAMESPACE, CHARTS_RESOURCES } from './locales.ts';
-
-const i18n = i18next.createInstance();
-
-await i18n.init({ lng: 'en', fallbackLng: 'en', resources: { en: { [CHARTS_NAMESPACE]: CHARTS_RESOURCES.en! } }, interpolation: { escapeValue: false } });
 
 const ROWS = [
     { key: 'mon', label: 'Monday', short: 'Mon' },
@@ -25,10 +18,6 @@ const VALUES = [
     [0, 1, 100],
     [null, 50, 4]
 ];
-
-function wrap(node: ReactNode): ReactNode {
-    return <UIProvider i18n={i18n}>{node}</UIProvider>;
-}
 
 const heatmap = <Heatmap rows={ROWS} columns={COLUMNS} values={VALUES} label="Events per weekday and hour" valueLabel="Events" />;
 

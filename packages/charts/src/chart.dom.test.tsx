@@ -1,15 +1,9 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
-import { UIProvider } from '@adecore/ui';
-import i18next from 'i18next';
 import { act, type ReactNode } from 'react';
 import type { Root } from 'react-dom/client';
 import * as bands from './band.ts';
+import { stubLayout, wrap } from './charts.fixture.test.tsx';
 import { Chart, SeriesLegend, type ChartX } from './index.ts';
-import { CHARTS_NAMESPACE, CHARTS_RESOURCES } from './locales.ts';
-
-const i18n = i18next.createInstance();
-
-await i18n.init({ lng: 'en', fallbackLng: 'en', resources: { en: { [CHARTS_NAMESPACE]: CHARTS_RESOURCES.en! } }, interpolation: { escapeValue: false } });
 
 interface Score {
     readonly key: string;
@@ -24,10 +18,6 @@ const SCORES: Score[] = [
     { key: 'b-low', model: 'Beta', effort: 'low', score: 31 },
     { key: 'b-mid', model: 'Beta', effort: 'mid', score: 38 }
 ];
-
-function wrap(node: ReactNode): ReactNode {
-    return <UIProvider i18n={i18n}>{node}</UIProvider>;
-}
 
 describe('a mounted chart', () => {
     let container: HTMLDivElement;
@@ -51,27 +41,6 @@ describe('a mounted chart', () => {
         });
 
         return container.querySelector<SVGSVGElement>('svg[role="group"]')!;
-    };
-
-    // The DOM of the tests lays nothing out: every box is 600px wide, and a label 7px per character.
-    const stubLayout = (): (() => void) => {
-        const width = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth');
-        const measure = SVGTextElement.prototype.getComputedTextLength;
-        Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => 600 });
-
-        SVGTextElement.prototype.getComputedTextLength = function (this: SVGTextElement) {
-            return (this.textContent?.length ?? 0) * 7;
-        };
-
-        return () => {
-            if (width === undefined) {
-                Reflect.deleteProperty(HTMLElement.prototype, 'clientWidth');
-            } else {
-                Object.defineProperty(HTMLElement.prototype, 'clientWidth', width);
-            }
-
-            SVGTextElement.prototype.getComputedTextLength = measure;
-        };
     };
 
     const columns = (): SVGRectElement[] => [...container.querySelectorAll<SVGRectElement>('rect[style]')];
@@ -602,7 +571,6 @@ describe('a mounted chart', () => {
         expect(all.filter((name) => name === 'stroke-border-strong')).toHaveLength(1);
         expect(all.filter((name) => name === 'stroke-border-soft').length).toBeGreaterThan(1);
         expect(await grid('ground')).toEqual(['stroke-border-strong']);
-        await mount(<Chart.Root data={SCORES} x="key" label="Scores" />);
     });
 
     test('on a raised surface the halo around labels takes that surface', async () => {
@@ -826,7 +794,6 @@ describe('a mounted chart', () => {
         expect(await marks('full', 'linear')).toEqual([0, 1, 1]);
         expect(await marks('line', 'linear')).toEqual([0, 1, 0]);
         expect(await marks('none', 'linear')).toEqual([0, 0, 0]);
-        await mount(<Chart.Root data={SCORES} x="key" label="Scores" />);
     });
 
     test('the label under a column dims with it and stands out while it is picked', async () => {

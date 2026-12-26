@@ -52,7 +52,7 @@ const MIN_BAND = 4;
 export function ChartRule({ value, label, tone = 'muted', dashed = false, className, ref }: ChartRuleProps) {
     const chart = useChartContext('Chart.Rule');
     const id = useId();
-    useRegistration(chart.store, 'rule', id, { value, label });
+    useRegistration(chart.store.setRule, id, { value, label });
     const pixel = chart.pixelOfY(value);
     const target = chart.elements.rules;
 
@@ -64,7 +64,7 @@ export function ChartRule({ value, label, tone = 'muted', dashed = false, classN
     const written = chart.plane.ruleLabel(chart.plot, pixel);
 
     return createPortal(
-        <g ref={ref} className={clsx('pointer-events-none', className)} style={{ color: colorOf(tone)! }} aria-hidden>
+        <g ref={ref} className={clsx('pointer-events-none', className)} style={{ color: colorOf(tone) }} aria-hidden>
             <line x1={line.x1} x2={line.x2} y1={line.y1} y2={line.y2} stroke="currentColor" strokeDasharray={dashed ? '4 4' : undefined} />
             <text
                 x={written.x}
@@ -87,9 +87,9 @@ export function ChartRule({ value, label, tone = 'muted', dashed = false, classN
 export function ChartMarker({ at, label, detail, tone = 'muted', className, ref }: ChartMarkerProps) {
     const chart = useChartContext('Chart.Marker');
     const id = useId();
-    const color = colorOf(tone)!;
+    const color = colorOf(tone);
     const x = xOf(at);
-    useRegistration(chart.store, 'marker', id, { at: x, label, detail: detail ?? null, color });
+    useRegistration(chart.store.setMarker, id, { at: x, label, detail: detail ?? null, color });
     const pixel = chart.pixelOfX(x);
 
     // A moment outside the axis, such as a deploy before the first bucket, has no place on the plot.
@@ -97,7 +97,7 @@ export function ChartMarker({ at, label, detail, tone = 'muted', className, ref 
         return null;
     }
 
-    const left = Math.round(pixel) + 0.5;
+    const left = crisp(pixel);
 
     return (
         <g ref={ref} className={clsx('pointer-events-none', className)} style={{ color }} aria-hidden>
@@ -111,11 +111,11 @@ export function ChartMarker({ at, label, detail, tone = 'muted', className, ref 
 export function ChartBand({ from, to, label, detail, tone = 'muted', className, ref }: ChartBandProps) {
     const chart = useChartContext('Chart.Band');
     const id = useId();
-    const color = colorOf(tone)!;
+    const color = colorOf(tone);
     const start = xOf(from);
     const end = xOf(to);
     const pattern = `chart-band-${id.replace(/[^\w-]/g, '')}`;
-    useRegistration(chart.store, 'band', id, { from: start, to: end, label, detail: detail ?? null, color });
+    useRegistration(chart.store.setBand, id, { from: start, to: end, label, detail: detail ?? null, color });
     const { plot, band, continuous } = chart;
     let left: number | null = null;
     let right: number | null = null;

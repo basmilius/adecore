@@ -138,7 +138,7 @@ export function yScaleOf(
         include === null ? data : [Math.min(data?.[0] ?? Infinity, include[0]), Math.max(data?.[1] ?? -Infinity, include[1])];
 
     if (kind === 'log') {
-        const low = options.min ?? Math.max(extent?.[0] ?? 1, Number.MIN_VALUE);
+        const low = options.min ?? extent?.[0] ?? 1;
         const high = options.max ?? Math.max(extent?.[1] ?? 10, low * 10);
         const scale = scaleLog().domain([low, high]).range(range);
 

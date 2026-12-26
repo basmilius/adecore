@@ -1,14 +1,8 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
-import { UIProvider } from '@adecore/ui';
-import i18next from 'i18next';
 import { act, type ReactNode } from 'react';
 import type { Root } from 'react-dom/client';
+import { stubLayout, wrap } from './charts.fixture.test.tsx';
 import { Chart } from './index.ts';
-import { CHARTS_NAMESPACE, CHARTS_RESOURCES } from './locales.ts';
-
-const i18n = i18next.createInstance();
-
-await i18n.init({ lng: 'en', fallbackLng: 'en', resources: { en: { [CHARTS_NAMESPACE]: CHARTS_RESOURCES.en! } }, interpolation: { escapeValue: false } });
 
 interface Folder {
     readonly path: string;
@@ -22,10 +16,6 @@ const FOLDERS: Folder[] = [
     { path: 'docs', code: 30, tests: 0 },
     { path: 'scripts', code: 10, tests: 5 }
 ];
-
-function wrap(node: ReactNode): ReactNode {
-    return <UIProvider i18n={i18n}>{node}</UIProvider>;
-}
 
 describe('a mounted horizontal chart', () => {
     let container: HTMLDivElement;
@@ -41,27 +31,6 @@ describe('a mounted horizontal chart', () => {
         });
 
         return container.querySelector<SVGSVGElement>('svg[role="group"]')!;
-    };
-
-    // The DOM of the tests lays nothing out: every box is 600px wide, and a label 7px per character.
-    const stubLayout = (): (() => void) => {
-        const width = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth');
-        const measure = SVGTextElement.prototype.getComputedTextLength;
-        Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => 600 });
-
-        SVGTextElement.prototype.getComputedTextLength = function (this: SVGTextElement) {
-            return (this.textContent?.length ?? 0) * 7;
-        };
-
-        return () => {
-            if (width === undefined) {
-                Reflect.deleteProperty(HTMLElement.prototype, 'clientWidth');
-            } else {
-                Object.defineProperty(HTMLElement.prototype, 'clientWidth', width);
-            }
-
-            SVGTextElement.prototype.getComputedTextLength = measure;
-        };
     };
 
     const bars = (): SVGRectElement[] => [...container.querySelectorAll<SVGRectElement>('rect[style]')];

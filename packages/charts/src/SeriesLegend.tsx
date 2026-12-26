@@ -65,9 +65,7 @@ export function SeriesLegend<Item extends SeriesLegendItem>({
     const off = new Set(hidden);
     const shown = matchingItems(items, query).filter((item) => groups === undefined || groups.some((group) => group.key === item.group));
 
-    const sections =
-        groups === undefined ? [{ key: '', label: null as string | null }] : groups.map((group) => ({ key: group.key, label: group.label as string | null }));
-
+    const sections = groups === undefined ? [{ key: '', label: null }] : groups;
     const searchLabel = search === undefined ? t('legend.search') : search;
 
     const setQuery = (next: string): void => {

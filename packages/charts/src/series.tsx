@@ -133,19 +133,7 @@ function useSeriesValues<Row>(part: string, value: ChartAccessor<Row, number | n
     return [chart, id, (chart.data as Row[]).map((row, index) => numberOf(readValue(value, row, index)))];
 }
 
-function LinePath({
-    points,
-    curve,
-    dashed,
-    dots,
-    width = 2
-}: {
-    points: readonly Point[];
-    curve: ChartCurve;
-    dashed: boolean;
-    dots: boolean;
-    width?: 0 | 1 | 2;
-}) {
+function LinePath({ points, curve, dashed, dots, width }: { points: readonly Point[]; curve: ChartCurve; dashed: boolean; dots: boolean; width: 0 | 1 | 2 }) {
     if (width === 0) {
         return null;
     }
@@ -182,7 +170,7 @@ function LinePath({
 /* The colors of a series per row when its tone is a function of the row, and its one color otherwise. */
 function tonesOf<Row>(chart: ChartContextValue, tone: ChartBarTone<Row> | undefined): [string | null, string[] | null] {
     const rows = chart.data as Row[];
-    const rowColors = typeof tone === 'function' ? rows.map((row, index) => colorOf(tone(row, index))!) : null;
+    const rowColors = typeof tone === 'function' ? rows.map((row, index) => colorOf(tone(row, index))) : null;
 
     return [typeof tone === 'function' ? (rowColors?.[0] ?? null) : colorOf(tone), rowColors];
 }
@@ -192,7 +180,7 @@ export function ChartLine<Row>({ value, label, tone, icon, curve = 'linear', das
     const [chart, id, values] = useSeriesValues('Chart.Line', value);
     const [color, rowColors] = tonesOf(chart, tone);
 
-    useRegistration(chart.store, 'series', id, {
+    useRegistration(chart.store.setSeries, id, {
         kind: 'line',
         label,
         color,
@@ -251,7 +239,7 @@ export function ChartPoint<Row>({ value, label, tone, icon, className, ref }: Ch
     const [chart, id, values] = useSeriesValues('Chart.Point', value);
     const [color, rowColors] = tonesOf(chart, tone);
 
-    useRegistration(chart.store, 'series', id, {
+    useRegistration(chart.store.setSeries, id, {
         kind: 'point',
         label,
         color,
@@ -314,7 +302,7 @@ export function ChartArea<Row>({
     const flat = stack || fillKind === 'flat';
     const gradient = `chart-area-${id.replace(/[^\w-]/g, '')}`;
 
-    useRegistration(chart.store, 'series', id, {
+    useRegistration(chart.store.setSeries, id, {
         kind: 'area',
         label,
         color: colorOf(tone),
@@ -428,7 +416,7 @@ export function ChartBar<Row>({
         return side.length === 0 ? 0 : Math.max(...side.map(widthOf)) + LABEL_INSET + 2;
     };
 
-    useRegistration(chart.store, 'series', id, {
+    useRegistration(chart.store.setSeries, id, {
         kind: 'bar',
         label,
         color,
