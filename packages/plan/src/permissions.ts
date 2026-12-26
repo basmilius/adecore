@@ -19,20 +19,6 @@ const ALLOWED: PlanVerdict = { ok: true };
 const PERSON_OPS: ReadonlySet<PlanOp['op']> = new Set(['set', 'note', 'unlock']);
 const AGENT_OPS: ReadonlySet<PlanOp['op']> = new Set(['set', 'note', 'add', 'edit', 'move', 'remove', 'meta']);
 
-function someStep(items: readonly PlanItem[], predicate: (step: PlanStep) => boolean): boolean {
-    for (const item of items) {
-        if (item.type === 'step') {
-            if (predicate(item) || (item.steps !== undefined && someStep(item.steps, predicate))) {
-                return true;
-            }
-        } else if (item.type === 'section' && someStep(item.items, predicate)) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
 function stepFor(plan: Plan, id: string, leaf: boolean): PlanStep | PlanRefusal {
     const location = locateItem(plan, id);
 
@@ -79,11 +65,11 @@ function hasUnverifiedState(step: PlanStep): boolean {
 }
 
 export function mayRequirePerson(plan: Plan, step: PlanStep, name = step.id): PlanVerdict {
-    if (someStep([step], hasUnverifiedState)) {
+    if (allSteps([step]).some(hasUnverifiedState)) {
         return refuse('person-only', `Only a person checks "${name}", so every mark on it and its sub-steps must come from a person`);
     }
 
-    return someStep(step.steps ?? [], (child) => effectiveChecks(plan, child) !== 'person') ? personOnlyChildren(name) : ALLOWED;
+    return allSteps(step.steps ?? []).some((child) => effectiveChecks(plan, child) !== 'person') ? personOnlyChildren(name) : ALLOWED;
 }
 
 interface ProgressChange {
@@ -280,7 +266,7 @@ export function canApply(op: PlanOp, actor: PlanActor, plan: Plan): PlanVerdict 
                 return refuse('set-by-person', `A person checked "${op.id}" or a step under it, so it stays`);
             }
 
-            if (someStep([location.item], (step) => effectiveChecks(plan, step) === 'person')) {
+            if (allSteps([location.item]).some((step) => effectiveChecks(plan, step) === 'person')) {
                 return refuse('person-only', `Only a person checks "${op.id}" or a step under it, so it stays`);
             }
 
@@ -305,7 +291,7 @@ export function canApply(op: PlanOp, actor: PlanActor, plan: Plan): PlanVerdict 
                 op.checks !== undefined &&
                 op.checks !== 'person' &&
                 plan.meta.checks === 'person' &&
-                someStep(plan.items, (step) => step.checks === undefined && !step.unlocked)
+                allSteps(plan.items).some((step) => step.checks === undefined && !step.unlocked)
             ) {
                 return refuse('person-only', 'Only a person checks the steps of this plan, and that stays so');
             }

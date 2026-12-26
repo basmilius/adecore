@@ -1,23 +1,9 @@
 import type { PlanDraft, PlanDraftItem, PlanDraftSection, PlanDraftStep, PlanDraftText } from './apply.ts';
-import type { Plan, PlanItem, PlanStep, PlanStepState } from './protocol.ts';
+import { PlanStepStateSchema, type Plan, type PlanItem, type PlanStep, type PlanStepState } from './protocol.ts';
 import { oneLine, PLAN_STATE_MARKERS } from './text.ts';
-import { refuse, stepState, type PlanRefusal } from './tree.ts';
+import { flattenItems, refuse, stepState, type PlanRefusal } from './tree.ts';
 
 const INDENT = '    ';
-
-const MARKER_STATES: Record<string, PlanStepState | undefined> = {
-    ' ': undefined,
-    x: 'done',
-    X: 'done',
-    '~': 'active',
-    '!': 'failed',
-    '-': 'skipped',
-    '?': 'blocked',
-    w: 'warning',
-    W: 'warning',
-    i: 'info',
-    I: 'info'
-};
 
 /* What the reader takes for a heading, a rule, a list item or a quote at the start of a line, and the escape itself. */
 const MARKUP = /^(#{1,6}\s|(-{3,}|\*{3,}|_{3,})$|[-*+]\s|>|\\)/;
@@ -217,7 +203,7 @@ export function parsePlanMarkdown(markdown: string): { ok: true; draft: PlanDraf
     let proseIndent = 0;
     let blanks = 0;
 
-    const container = (): PlanDraftItem[] => (section ? section.items : draft.items) as PlanDraftItem[];
+    const container = (): PlanDraftItem[] => (section ? section.items : draft.items);
 
     const popTo = (indent: number): void => {
         while ((stack.at(-1)?.indent ?? -1) >= indent) {
@@ -287,9 +273,10 @@ export function parsePlanMarkdown(markdown: string): { ok: true; draft: PlanDraf
 
         if (item) {
             text = null;
-            const marker = item[1];
+            const marker = item[1] ?? ' ';
+            const state = PlanStepStateSchema.options.find((option) => PLAN_STATE_MARKERS[option] === `[${marker.toLowerCase()}]`);
 
-            if (marker !== undefined && !(marker in MARKER_STATES)) {
+            if (state === undefined) {
                 return invalid(`"[${marker}]" is not a step marker`);
             }
 
@@ -299,8 +286,7 @@ export function parsePlanMarkdown(markdown: string): { ok: true; draft: PlanDraf
                 return invalid('a step needs a title');
             }
 
-            const state = marker === undefined ? undefined : MARKER_STATES[marker];
-            const step: PlanDraftStep = { type: 'step', title, ...(state ? { state } : {}) };
+            const step: PlanDraftStep = { type: 'step', title, ...(state === 'open' ? {} : { state }) };
             popTo(indent);
             const parent = stack.at(-1)?.step;
 
@@ -364,18 +350,11 @@ export function parsePlanMarkdown(markdown: string): { ok: true; draft: PlanDraf
     }
 
     // A parent's state follows from its children, so a marker on it says nothing.
-    const clearParents = (items: readonly PlanDraftItem[]): void => {
-        for (const entry of items) {
-            if (entry.type === 'section') {
-                clearParents(entry.items);
-            } else if (entry.type === 'step' && entry.steps) {
-                delete entry.state;
-                clearParents(entry.steps);
-            }
+    for (const entry of flattenItems(draft.items)) {
+        if (entry.type === 'step' && entry.steps) {
+            delete entry.state;
         }
-    };
-
-    clearParents(draft.items);
+    }
 
     return { ok: true, draft };
 }
