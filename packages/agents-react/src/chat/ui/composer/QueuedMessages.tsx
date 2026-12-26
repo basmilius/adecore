@@ -1,10 +1,10 @@
 import type { ChatQueuedMessage } from '@adecore/agent-contracts';
-import { ButtonGroup, ContextMenu, copyText, Icon, IconButton } from '@adecore/ui';
+import { ButtonGroup, ContextMenu, copyText, Icon, IconButton, messageOf } from '@adecore/ui';
 import clsx from 'clsx';
 import { Clock, Copy, FastForward, Pencil, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useChatHost } from '../../../host/host';
-import { errorCode, errorMessage } from '../../../transport';
+import { errorCode } from '../../../transport';
 import { useChatActions } from '../../actions';
 import { backgroundTaskName, type ChatThreadBackgroundTask } from '../../activity';
 import { useStopTask } from '../../stop-task';
@@ -38,7 +38,7 @@ export function QueuedMessages({ chatId, queue, paused, held, takingBack, editin
         if (errorCode(error) === 'request-not-found') {
             host.notify({ kind: 'error', title: t('composer.queue.alreadySent') });
         } else {
-            host.notify({ kind: 'error', title, description: errorMessage(error) });
+            host.notify({ kind: 'error', title, description: messageOf(error) });
         }
     };
 

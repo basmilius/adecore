@@ -22,7 +22,7 @@ interface UiPrintedEntry {
 }
 
 /* What a prop takes, as the catalog prints it: `text`, `number`, `boolean`, `list`, `scalar`, `tone` or the values of an enum. */
-export function uiPropType(schema: z.ZodType): string {
+function uiPropType(schema: z.ZodType): string {
     const inner = uiInnerSchema(schema);
     const def = uiSchemaDef(inner);
     const options = uiPropOptions(inner);

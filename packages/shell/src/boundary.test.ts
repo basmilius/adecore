@@ -3,9 +3,9 @@ import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { testNamesNoApp } from '../../../scripts/app-names.ts';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
-const ROOT = join(HERE, '..');
 
 function sources(): { path: string; text: string }[] {
     return [...new Glob('**/*.ts').scanSync(HERE)]
@@ -19,11 +19,5 @@ describe('the boundary of the package', () => {
         expect(importing.map(({ path }) => path)).toEqual([]);
     });
 
-    test('the code and the readme never name an app that uses the package', () => {
-        const naming = [...sources(), { path: 'README.md', text: readFileSync(join(ROOT, 'README.md'), 'utf8') }]
-            .filter(({ path, text }) => path !== 'boundary.test.ts' && /ruimte|aftermotion|solvidi|command[ -]center/i.test(text))
-            .map(({ path }) => path);
-
-        expect(naming).toEqual([]);
-    });
+    testNamesNoApp(import.meta.url);
 });

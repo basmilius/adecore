@@ -70,7 +70,7 @@ function stillShows(draft: ChatDraft, shown: ChatDraft): boolean {
  * A sent prompt as the box takes it, beside what it held before the walk. With its files read back, its
  * labels are pills on them again; without, or when they would not fit, its labels read as words.
  */
-export function recalledDraft(
+function recalledDraft(
     before: ChatDraft,
     prompt: SentPrompt,
     uploads: ChatAttachmentUpload[] | null,

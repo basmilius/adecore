@@ -1,7 +1,7 @@
+import { messageOf } from '@adecore/ui';
 import { useRef, useState, type MouseEvent } from 'react';
 import { create } from 'zustand';
 import { type PromptDraft } from '../../../host/prompts';
-import { errorMessage } from '../../../transport';
 import { emptyPromptDraft } from './prompts';
 
 /*
@@ -91,7 +91,7 @@ export function usePromptSession<T>({ prompts, idOf, pick, disabled }: PromptSes
 
             return 'sent';
         } catch (cause) {
-            setErrors((current) => ({ ...current, [id]: errorMessage(cause) }));
+            setErrors((current) => ({ ...current, [id]: messageOf(cause) }));
 
             return 'failed';
         } finally {

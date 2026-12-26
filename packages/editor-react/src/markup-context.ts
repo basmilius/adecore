@@ -42,7 +42,7 @@ interface EnclosingElement {
 }
 
 /* Above this a document is not read on a keystroke; the features then do nothing in it. */
-export const MAX_MARKUP_SCAN = 1_000_000;
+const MAX_MARKUP_SCAN = 1_000_000;
 
 const VOID_ELEMENTS = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
 const RAW_ELEMENTS = new Set(['script', 'style', 'textarea', 'title']);

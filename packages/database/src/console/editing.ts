@@ -7,7 +7,7 @@ export interface TextEdit {
     readonly selectionEnd: number;
 }
 
-export const INDENT = '    ';
+const INDENT = '    ';
 
 export function applyEdit(value: string, edit: TextEdit): string {
     return value.slice(0, edit.from) + edit.insert + value.slice(edit.to);

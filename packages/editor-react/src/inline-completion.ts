@@ -43,7 +43,7 @@ export interface InlineSuggestionSource {
     accepted?(suggestion: InlineSuggestion): void;
 }
 
-export function itemsOf(result: InlineCompletionResult): InlineCompletionItem[] {
+function itemsOf(result: InlineCompletionResult): InlineCompletionItem[] {
     if (result === null) {
         return [];
     }

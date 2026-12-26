@@ -1,5 +1,3 @@
-import { $ } from 'bun';
-import { rm } from 'node:fs/promises';
+import { buildDist } from '../../../scripts/build-dist.ts';
 
-await rm('dist', { recursive: true, force: true });
-await $`tsc -p tsconfig.build.json`;
+await buildDist();

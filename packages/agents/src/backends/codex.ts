@@ -98,7 +98,7 @@ export function codexThreadOptions(runtimeMode: RuntimeMode, version: string | n
 }
 
 /* True for the granular policy full access sends: elicitations on, every other kind off. */
-export function isFullAccessGranular(approvalPolicy: unknown): boolean {
+function isFullAccessGranular(approvalPolicy: unknown): boolean {
     const flags = isRecord(approvalPolicy) && isRecord(approvalPolicy.granular) ? approvalPolicy.granular : null;
 
     return flags?.mcp_elicitations === true && Object.keys(flags).every((key) => key === 'mcp_elicitations' || flags[key] !== true);

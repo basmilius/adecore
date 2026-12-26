@@ -1,6 +1,7 @@
+import { isRecord } from '@adecore/utils/record';
 import { PROTOCOL_VERSION, type DatabaseError, type DatabaseErrorCode, type DatabaseRequest, type DatabaseResponse } from '../protocol/index.ts';
 import type { DatabaseHost, DatabaseHostOptions, HelperProcess } from './types.ts';
-import { isDict, parseRequest } from './validate.ts';
+import { parseRequest } from './validate.ts';
 
 const DEFAULT_READY_TIMEOUT_MS = 10000;
 
@@ -72,7 +73,7 @@ function normalize(id: string, message: Record<string, unknown>): DatabaseRespon
 
     const error = message.error;
 
-    if (message.ok === false && isDict(error) && typeof error.code === 'string' && typeof error.message === 'string') {
+    if (message.ok === false && isRecord(error) && typeof error.code === 'string' && typeof error.message === 'string') {
         return { id, ok: false, error: error as unknown as DatabaseError };
     }
 
@@ -124,7 +125,7 @@ export function createDatabaseHost(options: DatabaseHostOptions): DatabaseHost {
     const onHandshake = (run: Run, line: string): void => {
         const message = parseLine(line);
 
-        if (!isDict(message) || message.event !== 'ready') {
+        if (!isRecord(message) || message.event !== 'ready') {
             abort(run, 'The helper did not start with a ready line.');
 
             return;
@@ -144,7 +145,7 @@ export function createDatabaseHost(options: DatabaseHostOptions): DatabaseHost {
     const onResponse = (run: Run, line: string): void => {
         const message = parseLine(line);
 
-        if (!isDict(message) || typeof message.id !== 'string') {
+        if (!isRecord(message) || typeof message.id !== 'string') {
             return;
         }
 

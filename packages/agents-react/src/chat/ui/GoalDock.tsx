@@ -1,5 +1,5 @@
 import type { ChatGoalAction, ProviderCapabilities } from '@adecore/agent-contracts';
-import { Button, Icon, Pill, Tooltip } from '@adecore/ui';
+import { Button, Icon, messageOf, Pill, Tooltip } from '@adecore/ui';
 import { formatTokens, useFormatLocale } from '@adecore/ui/format';
 import clsx from 'clsx';
 import type { TFunction } from 'i18next';
@@ -10,7 +10,6 @@ import type { ChatThreadInfo } from '../../chat-sink';
 import { useChatHost } from '../../host/host';
 import { useChatScope } from '../../scope';
 import { useChats } from '../../state/chats';
-import { errorMessage } from '../../transport';
 import { useChatActions } from '../actions';
 import { goalView, knownGoalStatus } from '../logic/goal';
 
@@ -61,7 +60,7 @@ export function GoalDock({ chatId, info, goals }: { chatId: string; info: ChatTh
 
         actions
             .goal(chatId, action)
-            .catch((e: unknown) => host.notify({ kind: 'error', title: t('goal.failed'), description: errorMessage(e) }))
+            .catch((e: unknown) => host.notify({ kind: 'error', title: t('goal.failed'), description: messageOf(e) }))
             .finally(() => setChanging(false));
     };
 
