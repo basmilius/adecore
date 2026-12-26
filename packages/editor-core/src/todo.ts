@@ -27,7 +27,26 @@ interface TodoSource {
     context(line: number, column: number): TypingContext;
 }
 
-const CLOSERS: Partial<Record<TypingContext['mode'], string>> = { 'block-comment': '*/', 'html-comment': '-->' };
+/* What ends the comment a context is in, `null` where its line does, or undefined outside a comment. */
+function commentCloser(context: TypingContext): string | null | undefined {
+    switch (context.mode) {
+        case 'line-comment':
+            return null;
+
+        case 'block-comment':
+            return '*/';
+
+        case 'html-comment':
+            return '-->';
+
+        // The markup around the tags of a PHP file.
+        case 'html':
+            return context.markup === 'comment' ? '-->' : undefined;
+
+        default:
+            return undefined;
+    }
+}
 
 function escape(word: string): string {
     return word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -57,14 +76,13 @@ function todosOnLine(source: TodoSource, index: number, pattern: RegExp, words: 
     pattern.lastIndex = 0;
 
     for (let found = pattern.exec(line.text); found !== null; found = pattern.exec(line.text)) {
-        const context = source.context(index, found.index);
-        const closer = CLOSERS[context.mode];
+        const closer = commentCloser(source.context(index, found.index));
 
-        if (context.mode !== 'line-comment' && closer === undefined) {
+        if (closer === undefined) {
             continue;
         }
 
-        const close = closer === undefined ? -1 : line.text.indexOf(closer, found.index + found[0].length);
+        const close = closer === null ? -1 : line.text.indexOf(closer, found.index + found[0].length);
         const end = close === -1 ? line.text.length : close;
         const word = words.find((candidate) => candidate.trim().toLowerCase() === found[0].toLowerCase()) ?? found[0];
         result.push({ from: line.start + found.index, to: line.start + end, line: index, word: word.trim() });

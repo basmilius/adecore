@@ -1,10 +1,11 @@
 import type { EditPlan, EditSource } from './edit-source.ts';
 import type { FoldingRange } from './fold-types.ts';
 import { isBraced } from './lexical.ts';
-import { indentText, isBlank, whitespaceOf } from './line-text.ts';
+import { indentText, isBlank, textStart, whitespaceOf } from './line-text.ts';
 import { mapOffset } from './offsets.ts';
-import { DECLARATION, declarationBody, METHOD, NOT_METHODS, indentWidth, statementAt, visualWidth } from './statements.ts';
+import { DECLARATION, declarationBody, METHOD, NOT_METHODS, indentWidth, startsInString, statementAt, visualWidth } from './statements.ts';
 import type { Selection, TextEdit } from './types.ts';
+import type { TypingContext } from './typing-state.ts';
 
 interface MoveStatementOptions {
     language: string;
@@ -49,6 +50,8 @@ interface Rearrangement {
 }
 
 const INDENTED = /^(python|py|yaml|yml)$/i;
+/* The block of a `switch` starts with a label, so a statement does not enter it from above. */
+const SWITCH = /^switch\b/;
 const CONTROL = /^(?:if|else|elseif|for|foreach|while|do|try|catch|finally|switch|with)\b/;
 
 /* How a language moves a statement: by brackets, by indentation, or as plain lines when it has neither. */
@@ -270,25 +273,34 @@ class Planner {
         return swapWith(neighbor.last);
     }
 
-    /* The line a block statement opens on, when it has a block to enter. */
+    /* The line the block of a control statement opens on, when the statement above it can enter that block. */
     private headerEnd(neighbor: LineRange & { code: number }): number | null {
         const { source } = this;
 
-        if (neighbor.last <= neighbor.code) {
+        if (neighbor.last <= neighbor.code || SWITCH.test(trimmed(source, neighbor.code))) {
             return null;
         }
 
-        if (opensBlock(source, neighbor.code)) {
-            return neighbor.code;
+        const line = opensBlock(source, neighbor.code) ? neighbor.code : neighbor.code + 1;
+
+        if (line !== neighbor.code && trimmed(source, line) !== '{') {
+            return null;
         }
 
-        return neighbor.code + 1 <= neighbor.last && trimmed(source, neighbor.code + 1) === '{' ? neighbor.code + 1 : null;
+        const info = source.line(line);
+
+        return this.isControlBlock(neighbor.code, source.context(info.start + info.text.trimEnd().length).bracket) ? line : null;
+    }
+
+    /* Whether a brace opens the block of the control statement on line `code`, or a bare block, and no function, class or literal. */
+    private isControlBlock(code: number, brace: TypingContext['bracket']): boolean {
+        // The lexer takes a bare block for an object, so only the braces behind a header go by its flag.
+        return trimmed(this.source, code) === '{' || (isControlHeader(this.source, code) && brace?.block === true);
     }
 
     private leaveDown(unit: LineRange, closer: number): Rearrangement | null {
         const { source } = this;
-        const info = source.line(closer);
-        const opener = source.context(info.start + info.text.length - info.text.trimStart().length).bracket;
+        const opener = source.context(textStart(source.line(closer))).bracket;
 
         if (opener === undefined) {
             return null;
@@ -348,7 +360,11 @@ class Planner {
             return null;
         }
 
-        if (neighbor.first < previous && startsWithBrace(source, previous)) {
+        if (
+            neighbor.first < previous &&
+            startsWithBrace(source, previous) &&
+            this.isControlBlock(neighbor.code, source.context(textStart(source.line(previous))).bracket)
+        ) {
             const shift = this.indentOf(previous) + this.unitWidth - this.indentOf(unit.first);
 
             return { region: { first: previous, last: unit.last }, order: [...slots(own, shift), ...slots([previous])] };
@@ -483,7 +499,7 @@ function apply(source: EditSource, selections: readonly Selection[], moves: read
         for (const [index, slot] of order.entries()) {
             const info = source.line(slot.line);
             const target = source.line(region.first + index);
-            const text = shifted(info.text, slot.shift, options);
+            const text = startsInString(source, slot.line) ? info.text : shifted(info.text, slot.shift, options);
             const ending = source.slice(target.end, target.next);
             parts.push(text, ending);
             placed.push({ line: slot.line, offset: at, length: text.length + ending.length, text: text.length, indent: whitespaceOf(text).length });

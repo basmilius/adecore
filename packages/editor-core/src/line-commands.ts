@@ -49,8 +49,14 @@ interface Join {
     caret: number;
 }
 
-/* The comment a line ends in, as its start and the marker it opens with. */
-function endComment(source: EditSource, options: LineCommandOptions, line: number): { start: number; marker: string } | null {
+interface EndComment {
+    start: number;
+    /* What it opens with. */
+    marker: string;
+}
+
+/* The comment a line ends in. */
+function endComment(source: EditSource, options: LineCommandOptions, line: number): EndComment | null {
     const bounds = source.line(line);
     const syntax = commentSyntax(options.language, source.region(line));
     const context = source.context(bounds.end);
@@ -62,7 +68,7 @@ function endComment(source: EditSource, options: LineCommandOptions, line: numbe
     return { start: context.commentStart, marker: syntax.line };
 }
 
-function joinAfter(source: EditSource, options: LineCommandOptions, index: number): Join | null {
+function joinAfter(source: EditSource, options: LineCommandOptions, index: number): Join {
     const left = source.line(index);
     const next = skipWhitespace(source, left.end);
     const trimmedEnd = left.start + left.text.trimEnd().length;
@@ -90,62 +96,71 @@ function joinAfter(source: EditSource, options: LineCommandOptions, index: numbe
     return { from: trimmedEnd, to: next, text: spacingBetween(source.slice(left.start, trimmedEnd), content), caret: 0 };
 }
 
+interface JoinRange {
+    first: number;
+    last: number;
+}
+
+/* The lines each selection joins, in document order. A caret reaches to the next line with text on it. */
+function joinRanges(source: EditSource, selections: readonly Selection[]): JoinRange[] {
+    const ranges: JoinRange[] = [];
+
+    for (const { from, to } of selections.map(rangeOf).sort((left, right) => left.from - right.from)) {
+        const first = source.lineAt(from);
+        let last = source.lineAt(from === to ? skipWhitespace(source, source.line(first).end) : to);
+
+        if (from !== to && last > first && source.line(last).start === to) {
+            last--;
+        }
+
+        const previous = ranges.at(-1);
+
+        if (previous && first <= previous.last) {
+            previous.last = Math.max(previous.last, last);
+        } else {
+            ranges.push({ first, last });
+        }
+    }
+
+    return ranges;
+}
+
 /*
  * Joins each line with the next, or the lines of a selection into one. The break and the whitespace
  * around it become a space, a `//` comment line joined to another loses its second marker and the
  * end of line comment of a line that code follows becomes a block comment.
  */
 export function planJoinLines(source: EditSource, selections: readonly Selection[], options: LineCommandOptions): EditPlan | null {
-    interface Range {
-        first: number;
-        count: number;
-    }
-
-    const ranges: Range[] = [];
-
-    for (const selection of selections) {
-        const { from, to } = rangeOf(selection);
-        const first = source.lineAt(from);
-        let last = from === to ? first + 1 : source.lineAt(to);
-
-        if (from !== to && last > first && source.line(last).start === to) {
-            last--;
-        }
-
-        if (last >= source.lineCount) {
-            continue;
-        }
-
-        const previous = ranges.at(-1);
-
-        if (previous && first <= previous.first + previous.count) {
-            previous.count = Math.max(previous.count, last - previous.first);
-        } else {
-            ranges.push({ first, count: last - first });
-        }
-    }
-
     const edits: TextEdit[] = [];
     const carets: { at: number; extra: number }[] = [];
 
-    for (const range of ranges) {
+    for (const range of joinRanges(source, selections)) {
         let line = range.first;
+        // The comment that runs on over the comment lines joined to it.
+        let running: EndComment | null = null;
 
-        for (let done = 0; done < range.count && line < source.lineCount - 1; done++) {
+        while (line < range.last) {
             const join = joinAfter(source, options, line);
+            const nextStart = skipWhitespace(source, source.line(line).end);
+            const next = source.lineAt(nextStart);
 
-            if (!join) {
+            if (next > range.last) {
+                // Only blank lines of the selection are left, and the text below it is not part of the join.
+                edits.push({ from: join.from, to: source.line(range.last).end, text: '' });
+                carets.push({ at: join.from, extra: 0 });
+
                 break;
             }
 
-            const comment = endComment(source, options, line);
-            const nextStart = skipWhitespace(source, source.line(line).end);
-            const nextLine = source.line(source.lineAt(nextStart));
+            const own = endComment(source, options, line);
+            const comment: EndComment | null = own && (running ?? own);
+            const goesOn: boolean = comment !== null && source.slice(nextStart, source.line(next).end).startsWith(comment.marker.trimEnd());
+            running = goesOn ? comment : null;
 
             const converts =
                 comment !== null &&
-                !isBlank(source.slice(source.line(line).start, comment.start)) &&
-                !source.slice(nextStart, nextLine.end).startsWith(comment.marker.trimEnd()) &&
+                !goesOn &&
+                !isBlank(source.slice(source.line(source.lineAt(comment.start)).start, comment.start)) &&
                 commentSyntax(options.language, source.region(line)).block?.open === '/*';
 
             if (converts) {
@@ -156,7 +171,7 @@ export function planJoinLines(source: EditSource, selections: readonly Selection
                     const closing = (body.startsWith(' ') && !body.endsWith(' ') ? ' ' : '') + '*/';
                     edits.push({ from: join.from, to: join.to, text: closing + join.text });
                     carets.push({ at: join.from, extra: closing.length });
-                    line = source.lineAt(nextStart);
+                    line = next;
 
                     continue;
                 }
@@ -164,7 +179,7 @@ export function planJoinLines(source: EditSource, selections: readonly Selection
 
             edits.push({ from: join.from, to: join.to, text: join.text });
             carets.push({ at: join.from, extra: join.caret });
-            line = source.lineAt(nextStart);
+            line = next;
         }
     }
 
@@ -230,35 +245,54 @@ function convertCase(text: string, lower: boolean, inString: boolean): string {
  * several carets one answer goes for all of them.
  */
 export function planToggleCase(source: EditSource, selections: readonly Selection[]): EditPlan | null {
-    const targets = selections.map((selection) => {
+    const targets: { from: number; to: number; selections: number[] }[] = [];
+
+    const ranges = selections.map((selection, index) => {
         const { from, to } = rangeOf(selection);
 
-        return from === to ? { ...wordAround(source, from), word: true } : { from, to, word: false };
+        return { ...(from === to ? wordAround(source, from) : { from, to }), index };
     });
 
-    const texts = targets.map((target) => source.slice(target.from, target.to));
-    const lower = texts.some((text) => text !== text.toLowerCase());
-    const edits: TextEdit[] = [];
-    const result: Selection[] = [];
-    let delta = 0;
+    for (const { from, to, index } of ranges.sort((left, right) => left.from - right.from)) {
+        const previous = targets.at(-1);
 
-    for (const [index, target] of targets.entries()) {
-        const { mode } = source.context(target.from);
-        const converted = convertCase(texts[index]!, lower, mode === 'quote' || mode === 'template');
-
-        if (converted !== texts[index]) {
-            edits.push({ from: target.from, to: target.to, text: converted });
+        // The word at a caret can hold another caret or a part of a selection.
+        if (previous && from < previous.to) {
+            previous.to = Math.max(previous.to, to);
+            previous.selections.push(index);
+        } else {
+            targets.push({ from, to, selections: [index] });
         }
-
-        const selection = selections[index]!;
-        const start = target.from + delta;
-        const end = start + converted.length;
-        result.push(target.word || selection.anchor <= selection.head ? { anchor: start, head: end } : { anchor: end, head: start });
-        delta += converted.length - texts[index]!.length;
     }
 
     if (targets.every((target) => target.from === target.to)) {
         return null;
+    }
+
+    const texts = targets.map((target) => source.slice(target.from, target.to));
+    const lower = texts.some((text) => text !== text.toLowerCase());
+    const edits: TextEdit[] = [];
+    const result = [...selections];
+    let delta = 0;
+
+    for (const [index, target] of targets.entries()) {
+        const { mode } = source.context(target.from);
+        const text = texts[index]!;
+        const converted = convertCase(text, lower, mode === 'quote' || mode === 'template');
+
+        if (converted !== text) {
+            edits.push({ from: target.from, to: target.to, text: converted });
+        }
+
+        const start = target.from + delta;
+        const end = start + converted.length;
+
+        for (const position of target.selections) {
+            const { anchor, head } = selections[position]!;
+            result[position] = anchor <= head ? { anchor: start, head: end } : { anchor: end, head: start };
+        }
+
+        delta += converted.length - text.length;
     }
 
     return { edits, selections: result };

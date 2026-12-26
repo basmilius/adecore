@@ -81,6 +81,25 @@ describe('join lines', () => {
         run('joinLines', '«a\n  b\n»c', 'a b\n¦c');
     });
 
+    it('stops at the last line of a selection when there are blank lines in it', () => {
+        run('joinLines', '«a\n\nb»\nc', 'a b¦\nc');
+        run('joinLines', '«a\nb\n\n»c', 'a b\n¦c');
+        run('joinLines', '«a\n\n»b', 'a\n¦b');
+    });
+
+    it('joins once for carets that reach the same line, in any order', () => {
+        const join = (text: string, offsets: number[]): string => {
+            const model = new DocumentModel(text);
+            model.setSelections(offsets.map((offset) => ({ anchor: offset, head: offset })));
+            model.execute('joinLines', { language: 'typescript' });
+
+            return model.getText();
+        };
+
+        expect(join('a\n\n\nb', [0, 3])).toBe('a b');
+        expect(join('a\nb\nc\nd\ne\nf', [8, 0])).toBe('a b\nc\nd\ne f');
+    });
+
     it('drops the second marker of comment lines it joins', () => {
         run('joinLines', '// a¦\n// b', '// a¦ b');
         run('joinLines', '    // a¦\n    //b\n    // c', '    // a¦ b\n    // c');
@@ -91,6 +110,8 @@ describe('join lines', () => {
         run('joinLines', 'x = 1; // note¦\ny = 2;', 'x = 1; /* note */¦ y = 2;');
         run('joinLines', 'x = 1; //note¦\ny = 2;', 'x = 1; /*note*/¦ y = 2;');
         run('joinLines', 'x = 1; // a */ b¦\ny = 2;', 'x = 1; // a */ b¦ y = 2;');
+        run('joinLines', '«x; // a\n// b\ny();»', 'x; /* a b */ y();¦');
+        run('joinLines', '«x; // a\n// b\n\n// c\ny(); // d\nz();»', 'x; /* a b c */ y(); /* d */ z();¦');
     });
 
     it('does nothing on the last line', () => {
@@ -129,6 +150,35 @@ describe('toggle case', () => {
 
         model.execute('toggleCase');
         expect(model.getText()).toBe('ab cd');
+    });
+
+    it('keeps every selection on its text when the length changes, whatever their order', () => {
+        const model = new DocumentModel('straße xß');
+
+        model.setSelections([
+            { anchor: 8, head: 8 },
+            { anchor: 0, head: 0 }
+        ]);
+
+        model.execute('toggleCase');
+        expect(model.getText()).toBe('STRASSE XSS');
+        expect(model.getSelections()).toEqual([
+            { anchor: 8, head: 11 },
+            { anchor: 0, head: 7 }
+        ]);
+    });
+
+    it('converts a word once when it holds a caret and a selection', () => {
+        const model = new DocumentModel('foobar x');
+
+        model.setSelections([
+            { anchor: 1, head: 1 },
+            { anchor: 3, head: 5 }
+        ]);
+
+        model.execute('toggleCase');
+        expect(model.getText()).toBe('FOOBAR x');
+        expect(model.getSelections()).toEqual([{ anchor: 0, head: 6 }]);
     });
 
     it('leaves the escapes of a string as they are', () => {

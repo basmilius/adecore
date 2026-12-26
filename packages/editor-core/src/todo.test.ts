@@ -27,6 +27,7 @@ describe('findTodos', () => {
         expect(marked('# TODO python\nx = "# TODO"', 'python')).toEqual(['TODO python']);
         expect(marked('SELECT 1; -- FIXME sql', 'sql')).toEqual(['FIXME sql']);
         expect(marked('<!-- TODO html --> <p>TODO</p>', 'html')).toEqual(['TODO html ']);
+        expect(marked('<!-- TODO markup --> <p>TODO</p>\n<?php // TODO code', 'php')).toEqual(['TODO markup ', 'TODO code']);
     });
 
     it('takes a second word in the same comment as part of the first', () => {

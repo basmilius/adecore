@@ -1,7 +1,7 @@
 import type { EditSource } from './edit-source.ts';
 import { isPhp, isScript, isWordCharacter } from './lexical.ts';
 import { whitespaceOf } from './line-text.ts';
-import { enclosingBraces } from './statements.ts';
+import { enclosingBraces, startsInString } from './statements.ts';
 import { placeAt } from './text-places.ts';
 import { skipTriviaBack } from './trivia.ts';
 import type { OffsetRange } from './types.ts';
@@ -34,6 +34,7 @@ interface Block {
 
 const SCAN_LIMIT = 2_000_000;
 const LOOPS = new Set(['for', 'foreach']);
+const LEXICAL_DECLARATION = /^(?:const|let|type|declare|(?:await\s+)?using)\b/;
 
 function wordBefore(source: EditSource, end: number): { text: string; from: number } | null {
     const to = skipTriviaBack(source, end);
@@ -54,6 +55,30 @@ function skipSpaces(source: EditSource, at: number): number {
     }
 
     return next;
+}
+
+/* The start of the next token at or after `at`, past the whitespace and the comments before it. */
+function skipTrivia(source: EditSource, at: number): number {
+    for (let next = skipSpaces(source, at); ; next = skipSpaces(source, next)) {
+        const char = source.charAt(next);
+        const inside = char === '/' || char === '#' ? source.context(next + (char === '/' ? 2 : 1)) : undefined;
+
+        if (inside?.commentStart !== next) {
+            return next;
+        }
+
+        const lineEnd = source.line(source.lineAt(next)).end;
+
+        if (inside.mode === 'line-comment') {
+            next = lineEnd;
+
+            continue;
+        }
+
+        const end = source.line(source.lineCount - 1).end;
+        const close = source.slice(next + 2, end).indexOf('*/');
+        next = close < 0 ? end : next + 2 + close + 2;
+    }
 }
 
 function wordAt(source: EditSource, at: number): string {
@@ -88,7 +113,6 @@ function headerOf(source: EditSource, open: number): Header | null {
 
     if (last === ')') {
         const paren = source.context(before - 1).bracket;
-        // The lexer flags the parenthesis of `foreach` and `elseif` as plain, so the word decides.
         const keyword = paren === undefined ? null : wordBefore(source, paren.at);
 
         if (keyword === null) {
@@ -148,7 +172,7 @@ function blockEndingAt(source: EditSource, end: number): Block | null {
 
 /* The closer of the block after an optional parenthesis, starting at `at`. */
 function blockAfter(source: EditSource, at: number, parenthesis: boolean): number | null {
-    let next = skipSpaces(source, at);
+    let next = skipTrivia(source, at);
 
     if (parenthesis) {
         const close = source.charAt(next) === '(' ? closerOf(source, next) : null;
@@ -157,31 +181,30 @@ function blockAfter(source: EditSource, at: number, parenthesis: boolean): numbe
             return null;
         }
 
-        next = skipSpaces(source, close + 1);
+        next = skipTrivia(source, close + 1);
     }
 
     return source.charAt(next) === '{' ? closerOf(source, next) : null;
 }
 
-/* The end of an `if` statement whose first block closes at `close`, past its `else if` and `else` clauses. */
-function ifEnd(source: EditSource, close: number): number {
+/* The end of an `if` statement whose first block closes at `close`, past its `else if` and `else` clauses. Null when one of them has no block. */
+function ifEnd(source: EditSource, close: number): number | null {
     let end = close + 1;
 
     for (;;) {
-        const at = skipSpaces(source, end);
+        const at = skipTrivia(source, end);
         const word = wordAt(source, at);
-        let next: number | null = null;
 
-        if (word === 'elseif') {
-            next = blockAfter(source, at + word.length, true);
-        } else if (word === 'else') {
-            const after = skipSpaces(source, at + word.length);
-
-            next = wordAt(source, after) === 'if' ? blockAfter(source, after + 2, true) : blockAfter(source, at + word.length, false);
+        if (word !== 'else' && word !== 'elseif') {
+            return end;
         }
 
+        const after = skipTrivia(source, at + word.length);
+        const nested = word === 'else' && wordAt(source, after) === 'if';
+        const next = blockAfter(source, nested ? after + 2 : after, nested || word === 'elseif');
+
         if (next === null) {
-            return end;
+            return null;
         }
 
         end = next + 1;
@@ -198,14 +221,14 @@ function tryClauses(source: EditSource, close: number): Clause[] {
     const clauses: Clause[] = [{ word: 'try', close }];
 
     for (;;) {
-        const at = skipSpaces(source, clauses.at(-1)!.close + 1);
+        const at = skipTrivia(source, clauses.at(-1)!.close + 1);
         const word = wordAt(source, at);
 
         if (word !== 'catch' && word !== 'finally') {
             return clauses;
         }
 
-        const closer = blockAfter(source, at + word.length, source.charAt(skipSpaces(source, at + word.length)) === '(');
+        const closer = blockAfter(source, at + word.length, source.charAt(skipTrivia(source, at + word.length)) === '(');
 
         if (closer === null) {
             return clauses;
@@ -217,13 +240,13 @@ function tryClauses(source: EditSource, close: number): Clause[] {
 
 /* The end of a `do` statement whose block closes at `close`, with its `while` condition. */
 function doEnd(source: EditSource, close: number): number {
-    const at = skipSpaces(source, close + 1);
+    const at = skipTrivia(source, close + 1);
 
     if (wordAt(source, at) !== 'while') {
         return close + 1;
     }
 
-    const paren = skipSpaces(source, at + 5);
+    const paren = skipTrivia(source, at + 5);
     const closer = source.charAt(paren) === '(' ? closerOf(source, paren) : null;
 
     if (closer === null) {
@@ -278,7 +301,7 @@ function unwrapEdits(source: EditSource, indentUnit: string, start: number, open
     for (let index = source.lineAt(open) + 1; index < source.lineAt(close); index++) {
         const line = source.line(index);
 
-        if (line.text.trim() === '') {
+        if (line.text.trim() === '' || startsInString(source, index)) {
             continue;
         }
 
@@ -310,6 +333,55 @@ function unwrapEdits(source: EditSource, indentUnit: string, start: number, open
     edits.push({ from, to: end, text: '' });
 
     return edits;
+}
+
+/* Whether the statement at `start` is the body of `else`, `do` or a header such as `for (...)` that has no braces. */
+function isBracelessBody(source: EditSource, start: number): boolean {
+    const before = skipTriviaBack(source, start);
+    const { word } = source.context(before);
+
+    if (word === 'else' || word === 'do') {
+        return true;
+    }
+
+    const paren = word === 'control-close' ? source.context(before - 1).bracket : undefined;
+
+    // The lexer flags the call in `promise.catch(...)` too, and no `catch` goes without braces.
+    return paren !== undefined && wordBefore(source, paren.at)?.text !== 'catch';
+}
+
+/* Whether the body between two braces is one plain statement on one line, which can do without them. When in doubt it is not. */
+function isSingleStatement(source: EditSource, open: number, close: number): boolean {
+    const body = source.slice(open + 1, close).trimEnd();
+
+    return /^\s*[^;{}\n\r]+;$/.test(body) && !LEXICAL_DECLARATION.test(body.trimStart()) && source.context(open + body.length).mode === 'code';
+}
+
+/* The edits that put `header` in place of what stands before the braces, and drop what follows them. */
+function keepBraces(start: number, header: string, open: number, close: number, end: number): TextEdit[] {
+    const edits: TextEdit[] = [{ from: start, to: open, text: header }];
+
+    if (end > close + 1) {
+        edits.push({ from: close + 1, to: end, text: '' });
+    }
+
+    return edits;
+}
+
+/* The edits that unwrap a statement. Where only one statement can stand, a body with more in it keeps its braces. */
+function unwrapStatement(source: EditSource, indentUnit: string, start: number, open: number, close: number, end: number): TextEdit[] {
+    return isBracelessBody(source, start) && !isSingleStatement(source, open, close)
+        ? keepBraces(start, '', open, close, end)
+        : unwrapEdits(source, indentUnit, start, open, close, end);
+}
+
+/* The edits that unwrap an `if`, whose body stays under the `else` when the `if` follows one. */
+function unwrapIf(source: EditSource, indentUnit: string, { start, elseStart }: Header, open: number, close: number, end: number): TextEdit[] {
+    if (elseStart !== undefined && source.slice(open + 1, close).trim() === '') {
+        return [{ from: skipTriviaBack(source, elseStart), to: end, text: '' }];
+    }
+
+    return elseStart === start ? keepBraces(start, 'else ', open, close, end) : unwrapStatement(source, indentUnit, start, open, close, end);
 }
 
 /* The `if` statement an `else` block belongs to, and the block right before the `else`. */
@@ -364,7 +436,7 @@ function targetsOf(source: EditSource, header: Header, open: number, indentUnit:
         case 'if': {
             const end = ifEnd(source, close);
 
-            return [{ kind: 'if', range: { from: header.start, to: end }, edits: unwrapEdits(source, indentUnit, header.start, open, close, end) }];
+            return end === null ? [] : [{ kind: 'if', range: { from: header.start, to: end }, edits: unwrapIf(source, indentUnit, header, open, close, end) }];
         }
 
         case 'else': {
@@ -377,7 +449,7 @@ function targetsOf(source: EditSource, header: Header, open: number, indentUnit:
             const range = { from: chain.start, to: close + 1 };
 
             return [
-                { kind: 'else', range, edits: unwrapEdits(source, indentUnit, chain.start, open, close, close + 1) },
+                { kind: 'else', range, edits: unwrapStatement(source, indentUnit, chain.start, open, close, close + 1) },
                 { kind: 'removeElse', range, edits: [{ from: chain.previous.close + 1, to: close + 1, text: '' }] }
             ];
         }
@@ -388,20 +460,20 @@ function targetsOf(source: EditSource, header: Header, open: number, indentUnit:
                 {
                     kind: header.word,
                     range: { from: header.start, to: close + 1 },
-                    edits: unwrapEdits(source, indentUnit, header.start, open, close, close + 1)
+                    edits: unwrapStatement(source, indentUnit, header.start, open, close, close + 1)
                 }
             ];
 
         case 'do': {
             const end = doEnd(source, close);
 
-            return [{ kind: 'do', range: { from: header.start, to: end }, edits: unwrapEdits(source, indentUnit, header.start, open, close, end) }];
+            return [{ kind: 'do', range: { from: header.start, to: end }, edits: unwrapStatement(source, indentUnit, header.start, open, close, end) }];
         }
 
         case 'try': {
             const end = tryClauses(source, close).at(-1)!.close + 1;
 
-            return [{ kind: 'try', range: { from: header.start, to: end }, edits: unwrapEdits(source, indentUnit, header.start, open, close, end) }];
+            return [{ kind: 'try', range: { from: header.start, to: end }, edits: unwrapStatement(source, indentUnit, header.start, open, close, end) }];
         }
 
         case 'catch':
