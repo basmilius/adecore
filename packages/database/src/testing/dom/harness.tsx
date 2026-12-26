@@ -1,5 +1,4 @@
 import { UIProvider, isApplePlatform } from '@adecore/ui';
-import i18next from 'i18next';
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { DatabaseAction, DatabaseFiles, DatabaseNotice } from '../../actions.ts';
@@ -8,6 +7,7 @@ import { createDatabaseClient } from '../../client/index.ts';
 import type { DatabaseClient, DatabaseTransport } from '../../client/types.ts';
 import { DatabaseProvider } from '../../DatabaseProvider.tsx';
 import type { DatabaseMethod, DatabaseParams, DatabaseRequest, DatabaseResponse, DatabaseResult, StatementResult } from '../../protocol/index.ts';
+import { createI18n } from '../stub.ts';
 
 /* A transport that remembers what it was asked and lets a test answer a method itself, which the fake database cannot for `execute`. */
 export interface RecordedTransport {
@@ -17,7 +17,7 @@ export interface RecordedTransport {
     executed(): string[];
     respond<M extends DatabaseMethod>(method: M, answer: ((params: DatabaseParams<M>) => DatabaseResult<M>) | null): void;
     /* Answers every `execute` with these results; by default the inner transport, which only reads. */
-    onExecute(answer: ((sql: string) => readonly StatementResult[]) | null): void;
+    onExecute(answer: (sql: string) => readonly StatementResult[]): void;
 }
 
 export function recordTransport(inner: DatabaseTransport): RecordedTransport {
@@ -49,7 +49,7 @@ export function recordTransport(inner: DatabaseTransport): RecordedTransport {
         of: <M extends DatabaseMethod>(method: M) => requests.filter((request) => request.method === method) as DatabaseRequest<M>[],
         executed: () => requests.flatMap((request) => (request.method === 'execute' ? [request.params.sql] : [])),
         respond,
-        onExecute: (answer) => respond('execute', answer === null ? null : ({ sql }) => ({ results: [...answer(sql)], inTransaction: false }))
+        onExecute: (answer) => respond('execute', ({ sql }) => ({ results: [...answer(sql)], inTransaction: false }))
     };
 }
 
@@ -71,14 +71,6 @@ export interface Mounted {
     readonly container: HTMLElement;
     unmount(): Promise<void>;
     rerender(node: ReactNode): Promise<void>;
-}
-
-/* An i18next with no words of its own: `UIProvider` and `DatabaseProvider` add theirs. */
-export async function createI18n() {
-    const i18n = i18next.createInstance();
-    await i18n.init({ lng: 'en', fallbackLng: 'en', resources: {}, interpolation: { escapeValue: false } });
-
-    return i18n;
 }
 
 export function clientOver(transport: DatabaseTransport): DatabaseClient {
@@ -177,11 +169,7 @@ export async function waitFor<T>(check: () => T, timeoutMs = 2000): Promise<T> {
     }
 }
 
-function everywhere(): HTMLElement {
-    return document.body;
-}
-
-export function find(selector: string, within: ParentNode = everywhere()): HTMLElement {
+export function find(selector: string, within: ParentNode = document.body): HTMLElement {
     const found = [...within.querySelectorAll<HTMLElement>(selector)];
 
     if (found.length !== 1) {
@@ -191,7 +179,7 @@ export function find(selector: string, within: ParentNode = everywhere()): HTMLE
     return found[0]!;
 }
 
-export function findAll(selector: string, within: ParentNode = everywhere()): HTMLElement[] {
+export function findAll(selector: string, within: ParentNode = document.body): HTMLElement[] {
     return [...within.querySelectorAll<HTMLElement>(selector)];
 }
 
@@ -199,20 +187,20 @@ function textOf(element: Element): string {
     return (element.textContent ?? '').replace(/\s+/g, ' ').trim();
 }
 
-export function byText(selector: string, text: string | RegExp, within: ParentNode = everywhere()): HTMLElement {
+export function byText(selector: string, text: string | RegExp): HTMLElement {
     const matches = (element: Element): boolean => (typeof text === 'string' ? textOf(element) === text : text.test(textOf(element)));
 
-    const found = findAll(selector, within).filter(matches);
+    const found = findAll(selector).filter(matches);
 
     if (found.length !== 1) {
-        throw new Error(`Expected one "${selector}" with text ${String(text)} and found ${found.length}: ${findAll(selector, within).map(textOf).join(' | ')}`);
+        throw new Error(`Expected one "${selector}" with text ${String(text)} and found ${found.length}: ${findAll(selector).map(textOf).join(' | ')}`);
     }
 
     return found[0]!;
 }
 
-export function byLabel(label: string, within: ParentNode = everywhere()): HTMLElement {
-    return find(`[aria-label="${label}"]`, within);
+export function byLabel(label: string): HTMLElement {
+    return find(`[aria-label="${label}"]`);
 }
 
 export function focus(element: HTMLElement): Promise<void> {

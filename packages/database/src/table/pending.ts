@@ -55,10 +55,6 @@ export function addInsertWith(pending: PendingChanges, values: Readonly<Record<s
     };
 }
 
-export function addInsert(pending: PendingChanges): PendingChanges {
-    return addInsertWith(pending, {});
-}
-
 export function setInsertValue(pending: PendingChanges, id: number, column: string, value: EditValue): PendingChanges {
     return {
         ...pending,

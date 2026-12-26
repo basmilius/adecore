@@ -40,8 +40,8 @@ export interface TableToolbarProps {
     readOnlyReason: string | null;
     hasSelection: boolean;
     canRevertSelection: boolean;
-    /* The record view replaces the grid with the focused row as a list of fields. */
-    recordViewOpen?: boolean;
+    /* The record view shows the focused row as a list of fields beside the grid. */
+    recordViewOpen: boolean;
     transfer?: TransferMenu;
     pendingCount: number;
     submitting: boolean;
@@ -58,7 +58,7 @@ export interface TableToolbarProps {
     onDeleteRows(): void;
     onCloneRows(): void;
     onRevertRows(): void;
-    onToggleRecordView?(): void;
+    onToggleRecordView(): void;
     onPageSizeChange(size: number): void;
     onFirstPage(): void;
     /* Counts the rows first when they are not counted yet. */
@@ -75,7 +75,7 @@ export function TableToolbar({
     readOnlyReason,
     hasSelection,
     canRevertSelection,
-    recordViewOpen = false,
+    recordViewOpen,
     transfer,
     pendingCount,
     submitting,
@@ -137,16 +137,14 @@ export function TableToolbar({
                     aria-disabled={readOnly || submitting || undefined}
                     onClick={() => !readOnly && !submitting && onAddRow()}
                 />
-                {onToggleRecordView !== undefined && (
-                    <IconButton
-                        icon={PanelRight}
-                        size="sm"
-                        label={t('table.recordView')}
-                        aria-pressed={recordViewOpen}
-                        active={recordViewOpen}
-                        onClick={onToggleRecordView}
-                    />
-                )}
+                <IconButton
+                    icon={PanelRight}
+                    size="sm"
+                    label={t('table.recordView')}
+                    aria-pressed={recordViewOpen}
+                    active={recordViewOpen}
+                    onClick={onToggleRecordView}
+                />
                 <Menu.Root>
                     <IconButton icon={Ellipsis} size="sm" label={t('table.more')} render={<Menu.Trigger />} />
                     <Menu.Popup align="end">
@@ -175,12 +173,10 @@ export function TableToolbar({
                             {!bounds.exact && <Menu.Hint>{t('table.lastPageCounts')}</Menu.Hint>}
                         </Menu.Item>
                         <Menu.Separator />
-                        {onToggleRecordView !== undefined && (
-                            <Menu.CheckboxItem checked={recordViewOpen} onCheckedChange={onToggleRecordView}>
-                                <Icon icon={TableProperties} size={14} />
-                                {t('table.recordView')}
-                            </Menu.CheckboxItem>
-                        )}
+                        <Menu.CheckboxItem checked={recordViewOpen} onCheckedChange={onToggleRecordView}>
+                            <Icon icon={TableProperties} size={14} />
+                            {t('table.recordView')}
+                        </Menu.CheckboxItem>
                         <Menu.Separator />
                         {readOnly && <Menu.Label>{readOnlyReason}</Menu.Label>}
                         <Menu.Item disabled={readOnly || !hasSelection} onClick={onCloneRows}>

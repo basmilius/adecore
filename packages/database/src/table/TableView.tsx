@@ -39,6 +39,7 @@ import {
     chipsFromQuery,
     chipsToOrderBy,
     chipsToWhere,
+    FOCUS_SHORTCUT,
     shorten,
     sortsOf,
     toggleSort,
@@ -133,7 +134,6 @@ function transferText(found: TransferNotice, t: TFunction<'database'>): string {
 
 const MENU_VALUE_LENGTH = 40;
 
-const FOCUS_COMMAND = shortcut('Mod+F');
 const DUPLICATE_ROWS = shortcut('Mod+D');
 
 /*
@@ -326,12 +326,6 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
 
         insertedBefore.current = pending.inserts.length;
     }, [pending.inserts.length]);
-
-    useEffect(() => {
-        if (recordWidth !== null) {
-            storage?.set(RECORD_WIDTH_KEY, JSON.stringify(recordWidth));
-        }
-    }, [storage, recordWidth]);
 
     const discardPending = (): void => {
         setPending(emptyPending);
@@ -702,7 +696,7 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
         if (
             !event.nativeEvent.isComposing &&
             event.currentTarget.contains(event.target as Node) &&
-            matchesShortcut(FOCUS_COMMAND, event.nativeEvent, isApplePlatform())
+            matchesShortcut(FOCUS_SHORTCUT, event.nativeEvent, isApplePlatform())
         ) {
             event.preventDefault();
             command.current?.focus();
@@ -781,7 +775,10 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
                     <ValueDock
                         open={recordOpen}
                         width={recordWidth ?? RECORD_WIDTH}
-                        onWidthChange={setRecordWidth}
+                        onWidthChange={(width) => {
+                            setRecordWidth(width);
+                            storage?.set(RECORD_WIDTH_KEY, JSON.stringify(width));
+                        }}
                         panel={
                             <RecordView
                                 label={t('table.recordFields', { table })}

@@ -263,8 +263,6 @@ export function RecordView({
         }
     };
 
-    const cellOf = (column: number): FocusedCell | null => (row === undefined ? null : { rowKey: row.key, column });
-
     return (
         <div ref={ref} className={clsx('flex min-h-0 min-w-0 flex-1 flex-col bg-surface', className)}>
             <div className="flex h-10 shrink-0 items-center gap-1 border-b border-border px-2">
@@ -308,8 +306,8 @@ export function RecordView({
                         const active = editing !== null && editing.rowKey === row.key && editing.column === position ? editing : null;
                         const editableField = canEdit(row, position);
                         const preview = isPreview(cell);
-                        const cellKey = cellOf(position);
-                        const followable = cellKey !== null && onFollow !== undefined && (canFollow?.(cellKey) ?? true);
+                        const cellKey: FocusedCell = { rowKey: row.key, column: position };
+                        const followable = onFollow !== undefined && (canFollow?.(cellKey) ?? true);
                         const nullable = column.nullable !== false;
                         const placeholder = cell === null ? 'NULL' : typeof cell === 'object' && cell.kind === 'default' ? 'DEFAULT' : undefined;
                         const expandable = enumType === null && opensUp(cell, column.kind);
@@ -326,7 +324,7 @@ export function RecordView({
                                         'flex flex-col gap-1 border-l-2 border-transparent px-3 py-1.5 data-[focused]:border-accent data-[focused]:bg-accent-soft/40',
                                         row.edited?.has(position) && 'bg-accent/10'
                                     )}
-                                    onFocusCapture={() => cellKey !== null && onFocusedCellChange?.(cellKey)}
+                                    onFocusCapture={() => onFocusedCellChange?.(cellKey)}
                                 >
                                     <span className="flex min-w-0 items-center gap-2">
                                         <span className={clsx(CODE_TEXT, 'min-w-0 truncate text-text')}>{column.name}</span>

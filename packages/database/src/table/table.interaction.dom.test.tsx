@@ -206,15 +206,9 @@ describe('the record view beside a table', () => {
 
     test('edits a field into the pending changes of the grid', async () => {
         const input = field('name');
-
-        await perform(() => {
-            input.focus();
-            const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
-            setter.call(input, 'Augusta');
-            input.dispatchEvent(new Event('input', { bubbles: true }));
-        });
-
-        await perform(() => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })));
+        await focus(input);
+        await type(input, 'Augusta');
+        await press(input, 'Enter');
         await waitFor(() => expect(byText('button', /Submit/).textContent).toContain('1'));
         expect(findAll('[role=gridcell]').some((cell) => cell.textContent === 'Augusta')).toBe(true);
     });
@@ -468,6 +462,14 @@ describe('exports and imports of a TableView', () => {
         await exportAs(/JSON/);
         await perform(() => dialogs[1]!.resolve('/tmp/customers.json'));
         await waitFor(() => expect(recorded.of('export').map((request) => request.params.format)).toEqual(['json']));
+    });
+
+    test('tell why the dialog that picks a file to import did not open', async () => {
+        const notices: DatabaseNotice[] = [];
+        await show(recorded.transport, { save: () => Promise.resolve(null), open: () => Promise.reject(new Error('no window')) }, notices);
+        await click(byLabel('More actions'));
+        await click(byText('[role=menuitem]', 'Import from file'));
+        await waitFor(() => expect(notices).toEqual([{ tone: 'error', title: 'Could not read the file', description: 'no window' }]));
     });
 
     test('say nothing about a file whose reading ended because the view closed', async () => {

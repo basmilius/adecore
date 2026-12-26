@@ -1,5 +1,5 @@
 import type { DatabaseAction } from '../actions.ts';
-import { useDatabaseAction, useDatabaseClient, useDatabaseFiles, useDatabaseStorage, useNumberNotation } from '../client-context.ts';
+import { useDatabaseAction } from '../client-context.ts';
 import type { Connection } from '../client/types.ts';
 import { DatabaseProvider } from '../DatabaseProvider.tsx';
 import { TableDesigner } from '../designer/TableDesigner.tsx';
@@ -16,11 +16,7 @@ interface DesignerTabProps {
 
 /* The designer answers a save with `edit-table`; in its own tab that is the same tab, not another one. Everything else goes on to the workbench. */
 export function DesignerTab({ connection, tab, onTableChange, onDirtyChange }: DesignerTabProps) {
-    const client = useDatabaseClient();
-    const storage = useDatabaseStorage();
-    const files = useDatabaseFiles();
     const outer = useDatabaseAction();
-    const numberNotation = useNumberNotation();
 
     const onAction = useStableCallback((action: DatabaseAction): void => {
         if (action.kind === 'edit-table' && action.ref.connectionId === tab.connectionId && action.ref.schema === tab.schema) {
@@ -31,7 +27,7 @@ export function DesignerTab({ connection, tab, onTableChange, onDirtyChange }: D
     });
 
     return (
-        <DatabaseProvider client={client} storage={storage} files={files} numberNotation={numberNotation} onAction={onAction}>
+        <DatabaseProvider onAction={onAction}>
             <TableDesigner connection={connection} schema={tab.schema} table={tab.table} onDirtyChange={onDirtyChange} className="h-full" />
         </DatabaseProvider>
     );

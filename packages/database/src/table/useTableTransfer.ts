@@ -133,15 +133,14 @@ export function useTableTransfer({ client, session, files, schema, table, struct
         }
 
         void (async () => {
-            const path = await files.open({ formats: ['csv', 'tsv'] });
-
-            if (path === null) {
-                return;
-            }
-
-            const format = formatOfPath(path);
-
             try {
+                const path = await files.open({ formats: ['csv', 'tsv'] });
+
+                if (path === null) {
+                    return;
+                }
+
+                const format = formatOfPath(path);
                 const read = await sample(path, format, true);
                 setImportDraft({ path, format, header: true, sample: read, mapping: matchColumns(read.columns, tableColumns, true), busy: false, error: null });
             } catch (error) {

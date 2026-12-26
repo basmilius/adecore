@@ -26,7 +26,7 @@ export interface FakeTable {
     /* `table` when left out. A view cannot be edited. */
     readonly kind?: TableKind;
     readonly columns: readonly ColumnInfo[];
-    /* Also the row key. A table without one is read only. */
+    /* Also the row key. Without one, a unique index over columns that cannot be null is the row key; a table with neither is read only. */
     readonly primaryKey?: readonly string[];
     readonly rows: readonly (readonly Value[])[];
     readonly indexes?: readonly IndexInfo[];
