@@ -274,6 +274,21 @@ describe('readingOrder', () => {
         expect(readingOrder(elements).at(-1)).toBe('Client -> Daemon');
     });
 
+    test.each(['rect', 'diamond', 'ellipse'] as const)('an arrow that ends just short of a labeled %s still points at it', (kind) => {
+        const shape = (id: string, x: number): DrawingElement => ({ ...base, kind, id, x, y: 0, w: 200, h: 100 });
+        const shapes = [shape('box-a', 0), text('label-a', 'Client', 60, 38), shape('box-b', 400), text('label-b', 'Daemon', 460, 38)];
+
+        expect(readingOrder([...shapes, line('arrow', [203, 50], [397, 50])])).toEqual(['Client', 'Daemon', 'Client -> Daemon']);
+        expect(readingOrder([...shapes, line('arrow', [250, 50], [397, 50])])).toEqual(['Client', 'Daemon']);
+    });
+
+    test('an arrow names the box it touches, not a smaller one within reach', () => {
+        const wide: DrawingElement = { ...base, kind: 'rect', id: 'wide', x: 0, y: 0, w: 400, h: 100 };
+        const elements = [wide, text('label-a', 'Client', 160, 38), text('b', 'Daemon', 440, 38), line('arrow', [400, 50], [440, 50])];
+
+        expect(readingOrder(elements)).toEqual(['Client', 'Daemon', 'Client -> Daemon']);
+    });
+
     test('an arrow reaches a rotated box and the text inside its rotated bounds', () => {
         const box: DrawingElement = { ...base, kind: 'rect', id: 'rotated', x: 0, y: 0, w: 200, h: 40, angle: Math.PI / 2 };
         const source: DrawingElement = { ...text('source', 'Source', 90, 70), w: 20, h: 20 };
