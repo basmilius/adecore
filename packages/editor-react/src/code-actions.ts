@@ -86,7 +86,7 @@ export class CodeActionsFeature {
     /* While a list is being asked for, the lightbulb waits: both are the same request and the newer one would cancel the older. */
     private asking = false;
 
-    private readonly resolved = new Map<ActionEntry, CodeAction>();
+    private readonly resolved = new WeakMap<ActionEntry, CodeAction>();
 
     constructor(language: LanguageContext, peers: CodeActionsPeers, timers: Timers = realTimers) {
         this.language = language;
@@ -162,13 +162,24 @@ export class CodeActionsFeature {
     }
 
     async organizeImports(): Promise<void> {
+        if (!this.supported) {
+            this.tell('error', this.say('unavailable'));
+
+            return;
+        }
+
         const { editor } = this.language;
         const everything = { start: { line: 0, character: 0 }, end: editor.positionAt(Number.MAX_SAFE_INTEGER) };
         const entries = await this.request(everything, INVOKED, { only: ['source.organizeImports'] });
-        const entry = entries?.find((candidate) => candidate.action.kind?.startsWith('source.organizeImports') === true);
+
+        if (entries === null) {
+            return;
+        }
+
+        const entry = entries.find((candidate) => candidate.action.kind?.startsWith('source.organizeImports') === true);
 
         if (entry === undefined) {
-            this.tell('success', this.say(entries === null ? 'unavailable' : 'organized'));
+            this.tell('success', this.say('organized'));
 
             return;
         }
@@ -394,8 +405,8 @@ export class CodeActionsFeature {
                     throw new ActionRefused((error as Error).message);
                 }
 
-                // An action the server cannot resolve is still tried as it is, unless the text moved under it.
-                if (error instanceof StaleResultError) {
+                // An action the server cannot resolve is still tried for its command, unless the text moved under it or the resolve was canceled.
+                if (error instanceof StaleResultError || signal?.aborted === true || action.command === undefined) {
                     throw error;
                 }
             }

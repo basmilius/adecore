@@ -86,6 +86,94 @@ test('a pause in typing over a complete list asks for nothing', async () => {
     dispose();
 });
 
+test('an incomplete list is asked for again only after a keystroke, and keeps the chosen row', async () => {
+    const { service, editor, timers, language, dispose } = await open('f', []);
+    service.respond('textDocument/completion', () => ({ isIncomplete: true, items: [{ label: 'foobar' }, { label: 'food' }, { label: 'fool' }] }));
+    const requests = () => service.calls.filter((call) => call.method === 'textDocument/completion').map((call) => call.params);
+
+    const activeRow = () => {
+        const view = language.popups.slot('completion').get()!;
+
+        return view.rows[view.active]!.label;
+    };
+
+    language.completion.invoke();
+    timers.advance(1);
+    await settle();
+    language.completion.move(1);
+    const chosen = activeRow();
+
+    for (let pause = 0; pause < 5; pause++) {
+        timers.advance(80);
+        await settle();
+    }
+
+    expect(requests()).toHaveLength(1);
+    expect(activeRow()).toBe(chosen);
+
+    editor.type('fo');
+    timers.advance(80);
+    await settle();
+    timers.advance(1_000);
+    await settle();
+
+    expect(requests()).toHaveLength(2);
+    expect(requests()[1]).toMatchObject({ context: { triggerKind: 3 } });
+    expect(activeRow()).toBe(chosen);
+
+    dispose();
+});
+
+test('only the answer to Ctrl+Space itself is taken at once or reported empty, never one to what is typed after it', async () => {
+    for (const items of [[{ label: 'foobar' }], []]) {
+        const { service, editor, timers, language, notifications, dispose } = await open('f', []);
+        service.respond('textDocument/completion', () => ({ isIncomplete: true, items: [{ label: 'foobar' }, { label: 'food' }] }));
+        language.completion.invoke();
+        timers.advance(1);
+        await settle();
+        service.respond('textDocument/completion', () => ({ isIncomplete: false, items }));
+        editor.type('fo');
+        timers.advance(80);
+        await settle();
+
+        expect(editor.getText()).toBe('fo');
+        expect(notifications).toEqual([]);
+
+        dispose();
+    }
+});
+
+test('an answer to a letter typed before Ctrl+Space was answered is not taken at once', async () => {
+    const { editor, timers, language, dispose } = await open('f', [{ label: 'foobar' }]);
+    language.completion.invoke();
+    editor.type('fo');
+    timers.advance(80);
+    await settle();
+
+    expect(editor.getText()).toBe('fo');
+    expect(language.completion.isOpen).toBe(true);
+
+    dispose();
+});
+
+test('a commit character leaves the call off when the edit runs past the caret', async () => {
+    const range = { start: { line: 0, character: 0 }, end: { line: 0, character: 3 } };
+    const { editor, timers, language, dispose } = await open('log', [
+        { label: 'log', kind: 2, insertTextFormat: 2, textEdit: { range, newText: 'log(${1:a})$0' } },
+        { label: 'logger' }
+    ]);
+
+    editor.moveCaret({ line: 0, character: 2 });
+    language.completion.invoke();
+    timers.advance(1);
+    await settle();
+    await language.completion.accept(false, 0, '.');
+
+    expect(editor.getText()).toBe('log.');
+
+    dispose();
+});
+
 test('only a resolve the server calls stale asks for the list again, and every resolve can be aborted', async () => {
     const { service, editor, timers, language, dispose } = await open('p', [{ label: 'print' }, { label: 'private' }]);
     let stale = true;

@@ -220,8 +220,15 @@ export class CodeVisionFeature {
         queueMicrotask(() => {
             this.publishing = false;
 
-            if (!this.disposed) {
-                this.language.editor.setCodeVision(this.rows());
+            if (this.disposed) {
+                return;
+            }
+
+            const rows = this.rows();
+
+            // After an edit the lines are those of the old text, so rows wait for the new symbols; taking all of them away needs no lines.
+            if (!this.edited || rows.length === 0) {
+                this.language.editor.setCodeVision(rows);
             }
         });
     }

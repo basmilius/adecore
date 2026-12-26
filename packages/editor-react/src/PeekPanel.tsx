@@ -157,13 +157,15 @@ function PlaceText({ place, html }: { place: PeekPlace; html: string | undefined
     const { name } = place;
 
     if (html !== undefined) {
+        const mark = name === null ? null : columnsOf(place.text, name);
+
         return (
-            <span className="relative min-w-0 truncate whitespace-pre">
-                {name !== null && (
+            <span className="relative min-w-0 truncate [tab-size:4] whitespace-pre">
+                {mark !== null && (
                     <span
                         aria-hidden
                         className="absolute inset-y-0 rounded-sm bg-(--editor-occurrence)"
-                        style={{ left: `${name.start}ch`, width: `${name.end - name.start}ch` }}
+                        style={{ left: `${mark.start}ch`, width: `${mark.end - mark.start}ch` }}
                     />
                 )}
                 <span className="relative" dangerouslySetInnerHTML={{ __html: html }} />

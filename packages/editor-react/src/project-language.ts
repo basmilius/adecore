@@ -206,7 +206,7 @@ export class ProjectLanguage<Service extends LanguageService = LanguageService> 
 
         const path = fileUriToPath(uri);
 
-        return path !== null && this.folder !== '' ? relativeTo(path, this.folder) : path;
+        return path === null ? null : relativeTo(path, this.folder);
     }
 
     /* Makes an edit of a language server: an open document takes it as one undo step and any other file gets an unsaved draft. */
@@ -368,9 +368,9 @@ export class ProjectLanguage<Service extends LanguageService = LanguageService> 
         return this.snippetQueue.acquire();
     }
 
-    /* Whether the editor is the first to hold the document, the one whose changes stand for the document's. */
-    holdsFirst(uri: string, editor: Editor): boolean {
-        return this.holders.get(uri)?.editors[0] === editor;
+    /* The editors that hold the document besides this one. */
+    otherEditors(uri: string, editor: Editor): readonly Editor[] {
+        return this.holders.get(uri)?.editors.filter((other) => other !== editor) ?? [];
     }
 
     /* The editors that hold a document, one per uri in the order the documents were first opened. */

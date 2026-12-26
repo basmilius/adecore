@@ -109,6 +109,28 @@ test('the places are drawn in the colors of their syntax with the name marked, a
     });
 });
 
+test('marks a name after a tab where the tab ends', async () => {
+    await inPage(async (page, root) => {
+        const container = page.document.createElement('div');
+        page.document.body.append(container);
+        const view: PeekView = {
+            kind: 'references',
+            container,
+            files: [{ uri: 'file:///work/src/a.ts', places: [place('0:0', 1, 'a\t= bar()', { start: 4, end: 7 })] }],
+            active: '0:0',
+            collapsed: [],
+            count: 1,
+            preview: null
+        };
+        const rendering = { theme: 'light', highlight: async (code: string) => highlighted(code) };
+
+        await act(async () => root.render(createElement(RenderingContext.Provider, { value: rendering }, createElement(PeekPanel, { language, view }))));
+        await act(async () => undefined);
+
+        expect(container.querySelector('button[data-active] [aria-hidden]')?.getAttribute('style')).toBe('left:6ch;width:3ch');
+    });
+});
+
 test('keeps the plain line when the highlighter fails or answers another number of lines', async () => {
     await inPage(async (page, root) => {
         const container = page.document.createElement('div');

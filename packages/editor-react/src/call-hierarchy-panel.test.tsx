@@ -125,6 +125,15 @@ test('the tree names its rows, levels and open state, and the editor points at t
         expect(items[1]!.textContent).toContain('×3');
         expect(editor.inputPopup).toEqual({ controls: tree.id, activeDescendant: items[1]!.id });
 
+        // Two quick presses on the chevron open and close the row, and never go to its symbol.
+        await act(async () => {
+            for (const type of ['click', 'click', 'dblclick']) {
+                items[1]!.querySelector('[aria-hidden]')!.dispatchEvent(new page.window.Event(type, { bubbles: true }));
+            }
+        });
+
+        expect(calls).toEqual(['toggle r0.0', 'toggle r0.0']);
+
         await act(async () => root.render(createElement(CallHierarchyPanel, { language, view: view('r0.1', 'outgoing') })));
 
         expect(editor.inputPopup!.activeDescendant).toBe(page.document.querySelectorAll('[role="treeitem"]')[2]!.id);

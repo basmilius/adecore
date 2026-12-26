@@ -33,11 +33,10 @@ interface LineProps {
     ref?: Ref<HTMLDivElement>;
     children: ReactNode;
     onClick(): void;
-    onDoubleClick?(): void;
 }
 
 /* One line of the tree. Status lines are treeitems too, so the level of a symbol's calls is read the same way, but nothing selects them. */
-function Line({ row, id, active, expanded, position, size, ref, children, onClick, onDoubleClick }: LineProps) {
+function Line({ row, id, active, expanded, position, size, ref, children, onClick }: LineProps) {
     return (
         <div
             ref={ref}
@@ -53,7 +52,6 @@ function Line({ row, id, active, expanded, position, size, ref, children, onClic
             className="flex h-[22px] w-full cursor-default items-center gap-1.5 pr-3 text-left font-mono text-code hover:bg-surface-hover data-[active=true]:bg-accent-soft"
             style={{ paddingLeft: BASE_INDENT + (row.level - 1) * INDENT }}
             onClick={onClick}
-            onDoubleClick={onDoubleClick}
         >
             {children}
         </div>
@@ -76,7 +74,6 @@ function SymbolRow({ language, row, active, id, ref }: { language: EditorLanguag
             position={row.position}
             size={row.size}
             onClick={() => (active ? tool.go(row.id) : tool.select(row.id))}
-            onDoubleClick={() => tool.go(row.id)}
         >
             <span
                 aria-hidden

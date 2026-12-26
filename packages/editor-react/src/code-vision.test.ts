@@ -342,6 +342,31 @@ describe('authors', () => {
         expect(wordsOf(editor)).toEqual([['Ada +1 *']]);
     });
 
+    test('wait for the new symbols when blame arrives between an edit and the next answer', async () => {
+        const { service, editor, language, timers } = await setup(['alpha']);
+        language.codeVision.configure({ usages: false, authors: true });
+        language.codeVision.setBlame(ready([0]));
+        await settle();
+        service.respond('textDocument/documentSymbol', () => [functionSymbol('alpha', 1)]);
+        editor.type('// one\nfunction alpha() {}');
+        language.codeVision.setBlame(ready([1]));
+        await settle();
+
+        expect(wordsOf(editor)).toEqual([['Ada']]);
+
+        timers.advance(600);
+        await settle();
+
+        expect(wordsOf(editor)).toEqual([['Bob']]);
+        expect(editor.codeVision[0]!.line).toBe(1);
+
+        editor.type('// two\n// one\nfunction alpha() {}');
+        language.codeVision.configure({ usages: false, authors: false });
+        await settle();
+
+        expect(editor.codeVision).toEqual([]);
+    });
+
     test('say several authors with the people icon, the one with most lines first', async () => {
         const text = 'function alpha() {\n    one();\n    two();\n}';
         const { editor, language } = await setup(['alpha'], { text, end: 3 });
