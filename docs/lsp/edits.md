@@ -80,6 +80,7 @@ The planner follows these rules:
 - A text edit's version must equal the source's `version`. The planner refuses a version on a file that is not `open`, and does not check legacy `changes` or files the plan creates.
 - It refuses an operation outside `operations`.
 - It refuses a create or rename onto an existing target unless the operation says `overwrite` or `ignoreIfExists` (`overwrite` wins). It always refuses a rename of something missing.
+- It plans a rename that only changes letter case without `overwrite`, since a disk that ignores case answers for the new name with the file itself. The host refuses it when the two names are different files.
 - It refuses a delete of something missing unless the operation says `ignoreIfNotExists`.
 - Deleting a folder needs `recursive`. Without `isFolder`, so does deleting anything that exists and is not a text file.
 - It refuses edits to a URI after the plan deleted or moved it away. It reads edits to a moved file from the old place (`readUri`). Edits to a created file become its `text`.

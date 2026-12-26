@@ -1,6 +1,7 @@
 import { ErrorCodes, LspError } from './connection.ts';
 import { applyTextEdits, documentChangesOf } from './edits.ts';
 import type { TextEdit, WorkspaceEdit } from './protocol.ts';
+import { fileUriToPath } from './uris.ts';
 
 type DocumentChange = NonNullable<WorkspaceEdit['documentChanges']>[number];
 
@@ -111,6 +112,11 @@ function isUnder(uri: string, folder: string): boolean {
     return uri.startsWith(folder.endsWith('/') ? folder : `${folder}/`);
 }
 
+/* Whether two URIs name one path apart from the case of its letters. */
+function isCaseVariant(left: string, right: string): boolean {
+    return (fileUriToPath(left) ?? left).toLowerCase() === (fileUriToPath(right) ?? right).toLowerCase();
+}
+
 function ancestorsOf(uri: string): string[] {
     const found: string[] = [];
     let end = uri.lastIndexOf('/');
@@ -136,6 +142,8 @@ function ancestorsOf(uri: string): string[] {
  * - A create over a file that is there is refused, unless it says `overwrite` (planned as an overwrite) or
  *   `ignoreIfExists` (left out). A rename onto a target that is there works the same way; a rename of
  *   something that is not there is always refused. Without `source.exists`, that is left to the host.
+ *   So is a rename that only changes letter case, planned without overwrite whatever its options say, since
+ *   the source cannot tell another file from the same one: the host refuses it when both are there.
  * - A delete of something that is not there is refused unless it says `ignoreIfNotExists`. The plan cannot tell
  *   whether a folder is empty, so deleting a folder, or anything that exists and is no text file when the source
  *   cannot say which, needs `recursive`.
@@ -328,7 +336,8 @@ export async function planWorkspaceOperations(edit: WorkspaceEdit, source: Works
             }
 
             const target = await lookup(newUri);
-            const taken = target?.kind === 'maybe' ? null : target;
+            // A disk that ignores case answers a new case of the name with the file that moves, so the host decides whether it is another file.
+            const taken = target?.kind === 'maybe' || isCaseVariant(oldUri, newUri) ? null : target;
             const overwrite = change.options?.overwrite === true;
 
             if (taken !== null && !overwrite) {

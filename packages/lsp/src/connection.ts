@@ -51,6 +51,7 @@ export class JsonRpcConnection {
     readonly timeoutMs: number;
     private nextId = 0;
     private closed = false;
+    private failure?: Error;
     private sendQueue: Promise<void> = Promise.resolve();
     private readonly pending = new Map<RequestId, PendingRequest>();
     private readonly incoming = new Map<RequestId, AbortController>();
@@ -79,7 +80,7 @@ export class JsonRpcConnection {
 
     request<T = unknown>(method: string, params?: unknown, options: RequestOptions = {}): Promise<T> {
         if (this.closed) {
-            return Promise.reject(new LspError('LSP connection is closed'));
+            return Promise.reject(this.closedError());
         }
 
         if (options.signal?.aborted) {
@@ -198,7 +199,7 @@ export class JsonRpcConnection {
         this.closes.add(listener);
 
         if (this.closed) {
-            listener();
+            listener(this.failure);
         }
 
         return {
@@ -225,10 +226,14 @@ export class JsonRpcConnection {
         await this.transport.close();
     }
 
+    private closedError(): LspError {
+        return new LspError(this.failure === undefined ? 'LSP connection is closed' : `LSP connection is closed: ${this.failure.message}`);
+    }
+
     private send(message: RpcMessage): Promise<void> {
         const sent = this.sendQueue.then(async () => {
             if (this.closed) {
-                throw new LspError('LSP connection is closed');
+                throw this.closedError();
             }
 
             await this.transport.send(message);
@@ -285,12 +290,9 @@ export class JsonRpcConnection {
                     this.incoming.get(id)?.abort();
                 }
             } else {
+                // Every listener hears it before the next message, since a response in the same chunk disposes the progress listener of its request.
                 for (const listener of this.notifications.get(message.method) ?? []) {
-                    try {
-                        await listener(message.params);
-                    } catch (error) {
-                        this.reportError(error);
-                    }
+                    void this.deliver(listener, message.params);
                 }
             }
         } else if ('id' in message && message.id !== null) {
@@ -303,6 +305,14 @@ export class JsonRpcConnection {
             }
         } else {
             throw new LspError('Invalid JSON-RPC response', ErrorCodes.InvalidRequest);
+        }
+    }
+
+    private async deliver(listener: NotificationHandler, params: unknown): Promise<void> {
+        try {
+            await listener(params);
+        } catch (error) {
+            this.reportError(error);
         }
     }
 
@@ -341,6 +351,7 @@ export class JsonRpcConnection {
         }
 
         this.closed = true;
+        this.failure = error;
 
         for (const id of [...this.pending.keys()]) {
             this.settle(id, undefined, error ?? new LspError('LSP connection closed'));

@@ -120,13 +120,17 @@ export class ContentLengthDecoder {
 
     /* Every complete message in what has arrived so far. Throws on a frame it cannot read, after which the stream is no use. */
     accept(chunk: Uint8Array): unknown[] {
+        return [...this.read(chunk)];
+    }
+
+    /* Like `accept`, one message at a time, so the messages before a frame it cannot read come out ahead of the error. */
+    *read(chunk: Uint8Array): Generator<unknown, void, undefined> {
         if (chunk.length === 0) {
-            return [];
+            return;
         }
 
         this.chunks.push(chunk);
         this.size += chunk.length;
-        const messages: unknown[] = [];
 
         while (true) {
             if (this.length === null) {
@@ -166,21 +170,19 @@ export class ContentLengthDecoder {
             }
 
             const buffer = concat(this.chunks, this.size);
-            messages.push(JSON.parse(this.utf8.decode(buffer.subarray(0, this.length))));
+            const message: unknown = JSON.parse(this.utf8.decode(buffer.subarray(0, this.length)));
             this.size = buffer.length - this.length;
             this.length = null;
 
             // An empty subarray would pin the entire message and force a copy on the next read.
-            if (this.size === 0) {
-                this.chunks = [];
+            this.chunks = this.size === 0 ? [] : [buffer.subarray(buffer.length - this.size)];
 
+            yield message;
+
+            if (this.size === 0) {
                 break;
             }
-
-            this.chunks = [buffer.subarray(buffer.length - this.size)];
         }
-
-        return messages;
     }
 }
 
@@ -212,7 +214,7 @@ export function createStreamTransport(stream: ByteStream, options: { maxMessageB
 
     stream.onData((chunk) => {
         try {
-            for (const message of decoder.accept(chunk)) {
+            for (const message of decoder.read(chunk)) {
                 events.receive(message);
             }
         } catch (error) {
