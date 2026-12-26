@@ -318,7 +318,8 @@ export function QueryConsole({
             history.record({ sql: target, at: Date.now(), connection: connection.name, ...outcome });
 
         try {
-            if (mode === 'manual' && !inTransaction) {
+            // The session says it rather than what is drawn: the server may have lost it, and the transaction with it, since the last run.
+            if (mode === 'manual' && !session.inTransaction) {
                 const active = await session.transaction('begin', { signal: controller.signal });
 
                 if (generation.current === mine) {
@@ -342,6 +343,8 @@ export function QueryConsole({
             if (generation.current !== mine) {
                 return;
             }
+
+            setInTransaction(session.inTransaction);
 
             if (controller.signal.aborted || isCancelled(error)) {
                 setRun({ status: 'cancelled' });
@@ -383,10 +386,17 @@ export function QueryConsole({
 
             return true;
         } catch (error) {
+            const here = generation.current === mine;
+
+            if (here) {
+                setInTransaction(session.inTransaction);
+            }
+
+            // Work was lost, so it is told on the next connection too, by the name of its own.
             notify({
                 tone: 'error',
                 title: t(action === 'commit' ? 'console.transaction.commitFailed' : 'console.transaction.rollbackFailed'),
-                description: messageOf(error)
+                description: here || connection === undefined ? messageOf(error) : `${connection.name}: ${messageOf(error)}`
             });
 
             return false;
@@ -398,11 +408,15 @@ export function QueryConsole({
     };
 
     const settleAndGoAuto = async (action: 'commit' | 'rollback'): Promise<void> => {
+        const mine = generation.current;
+
         if (await settle(action)) {
             setMode('auto');
         }
 
-        setEndingManual(false);
+        if (generation.current === mine) {
+            setEndingManual(false);
+        }
     };
 
     const changeMode = (next: TransactionMode): void => {
@@ -436,6 +450,10 @@ export function QueryConsole({
             }
         } finally {
             setPaging(false);
+
+            if (generation.current === mine) {
+                setInTransaction(session.inTransaction);
+            }
         }
     };
 

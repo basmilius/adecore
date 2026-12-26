@@ -173,6 +173,36 @@ describe('QueryConsole in a DOM', () => {
         expect(recorded.of('transaction').map((request) => request.params.action)).toEqual(['begin', 'commit']);
     });
 
+    test('with auto-commit off begins a new transaction after the server lost the session', async () => {
+        await mounted.unmount();
+        await client.dispose();
+        recorded.respond('execute', ({ sql }) => ({ results: [done(sql)], inTransaction: true }));
+        let lost = false;
+
+        client = clientOver(async (request) => {
+            if (request.method === 'execute' && lost) {
+                lost = false;
+
+                return { id: request.id, ok: false, error: { code: 'unknown-session', message: 'gone' } };
+            }
+
+            return recorded.transport(request);
+        });
+
+        mounted = await mount(<QueryConsole connection={connection} defaultValue="UPDATE t SET a = 1 WHERE b = 2" />, { client, storage });
+        await click(find('[role=switch][aria-label=Auto-commit]'));
+        await click(byText('button', 'Run'));
+        expect(document.body.textContent).toContain('Transaction open');
+
+        lost = true;
+        await click(byText('button', 'Run'));
+        expect(document.body.textContent).not.toContain('Transaction open');
+
+        await click(byText('button', 'Run'));
+        const methods = recorded.requests.map((request) => request.method).filter((method) => method === 'transaction' || method === 'execute');
+        expect(methods).toEqual(['transaction', 'execute', 'transaction', 'execute']);
+    });
+
     test('a canceled run shows what ran before the cancel and the transaction it left open', async () => {
         await mounted.unmount();
         await client.dispose();
@@ -537,6 +567,27 @@ describe('a QueryConsole whose connection changes', () => {
         await run();
         const methods = recorded.requests.map((request) => request.method).filter((method) => method === 'transaction' || method === 'execute');
         expect(methods).toEqual(['transaction', 'execute', 'transaction', 'execute']);
+    });
+
+    test('says which connection a commit failed on once another one is shown', async () => {
+        const notices: DatabaseNotice[] = [];
+        let fail = (): void => {};
+
+        client = clientOver((request) =>
+            request.method === 'transaction' && request.params.action === 'commit'
+                ? new Promise((resolve) => (fail = () => resolve({ id: request.id, ok: false, error: { code: 'query-failed', message: 'Deadlock' } })))
+                : recorded.transport(request)
+        );
+
+        mounted = await mount(<QueryConsole connection={connection} defaultValue="UPDATE t SET a = 1 WHERE b = 2" />, { client, notices });
+        await click(find('[role=switch][aria-label=Auto-commit]'));
+        await run();
+        await click(byText('button', 'Commit'));
+        await mounted.rerender(<QueryConsole connection={other} />);
+        fail();
+        await settle();
+
+        expect(notices.map(({ description }) => description)).toEqual(['Shop: Deadlock']);
     });
 
     test('drops the answer of a run that was still under way on the last one, and keeps it in that history', async () => {

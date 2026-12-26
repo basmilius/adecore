@@ -36,7 +36,7 @@ A channel is a second key beside the connection id, with its own connection and 
 
 ## DatabaseSession
 
-One open connection. `session.connection` is its `Connection`.
+One open connection. `session.connection` is its `Connection`, and `session.inTransaction` says whether a transaction is open on the server. It turns `false` when the server loses the session.
 
 ```ts
 const session = client.session(connection);

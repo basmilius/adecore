@@ -294,6 +294,27 @@ describe('requests', () => {
 });
 
 describe('unknown-session', () => {
+    test.each(['execute', 'page'] as const)('takes the open transaction along when %s finds the session gone', async (method) => {
+        let gone = false;
+        const { transport } = scripted((request) => {
+            if (request.method === method && gone) {
+                gone = false;
+
+                return err(request.id, 'unknown-session');
+            }
+
+            return undefined;
+        });
+        const session = createDatabaseClient(transport).session(connection);
+        expect(session.inTransaction).toBe(false);
+        await session.transaction('begin');
+        expect(session.inTransaction).toBe(true);
+
+        gone = true;
+        await (method === 'execute' ? session.execute('SELECT 1') : session.page('SELECT 1', { offset: 0, limit: 1 })).catch(() => {});
+        expect(session.inTransaction).toBe(false);
+    });
+
     test.each(['schemas', 'tables', 'structure', 'rows', 'count', 'cell', 'page'] as const)('opens again and retries %s once', async (method) => {
         let first = true;
 

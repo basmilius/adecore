@@ -58,6 +58,7 @@ export function stubSession(connection: Connection): DatabaseSession {
 
     return {
         connection,
+        inTransaction: false,
         server: pending,
         schemas: pending,
         tables: pending,

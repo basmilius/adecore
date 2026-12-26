@@ -63,6 +63,8 @@ export interface ExecuteOptions extends RequestOptions {
  */
 export interface DatabaseSession {
     readonly connection: Connection;
+    /* Whether a transaction is open on the server, as its last answer said. False once the server lost the session, which took the transaction along. */
+    readonly inTransaction: boolean;
     server(options?: RequestOptions): Promise<ServerInfo>;
     schemas(options?: RequestOptions): Promise<readonly SchemaInfo[]>;
     tables(schema: string, options?: RequestOptions): Promise<readonly TableInfo[]>;

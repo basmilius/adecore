@@ -148,6 +148,8 @@ export function createDatabaseClient(transport: DatabaseTransport, options: Data
         let opened: Opened | null = null;
         let opening: Promise<Opened> | null = null;
         let generation = 0;
+        /* The session on the server that holds an open transaction, which no session opened after it has. */
+        let transacting: Opened | null = null;
 
         /* A session that was closed and is used again is the one of its channel again, so the client makes no second one beside it. */
         const track = (): void => {
@@ -183,6 +185,12 @@ export function createDatabaseClient(transport: DatabaseTransport, options: Data
                 });
 
             return opening;
+        };
+
+        const noteTransaction = (started: number, active: boolean): void => {
+            if (generation === started) {
+                transacting = active ? opened : null;
+            }
         };
 
         /* Reads are safe to send twice, so they open again and retry once; a write is not, so it only drops the session. */
@@ -261,6 +269,9 @@ export function createDatabaseClient(transport: DatabaseTransport, options: Data
             get connection() {
                 return connection;
             },
+            get inTransaction() {
+                return transacting !== null && transacting === opened;
+            },
             async server(requestOptions) {
                 if (requestOptions?.signal?.aborted) {
                     throw cancelledError();
@@ -300,7 +311,9 @@ export function createDatabaseClient(transport: DatabaseTransport, options: Data
             },
             async execute(sql, executeOptions) {
                 const { signal: _signal, ...rest } = executeOptions ?? {};
+                const started = generation;
                 const result = await request('execute', (id) => ({ session: id, sql, ...rest }), executeOptions, false, true);
+                noteTransaction(started, result.inTransaction);
 
                 if (result.results.some((item) => item.kind !== 'error' && changesSchema(item.sql))) {
                     notifySchemaChange({ connectionId: connection.id, ...(rest.schema === undefined ? {} : { schema: rest.schema }) });
@@ -312,7 +325,11 @@ export function createDatabaseClient(transport: DatabaseTransport, options: Data
                 return request('page', (id) => ({ session: id, sql, ...query }), requestOptions, true);
             },
             async transaction(action, requestOptions) {
-                return (await request('transaction', (id) => ({ session: id, action }), requestOptions, false)).active;
+                const started = generation;
+                const { active } = await request('transaction', (id) => ({ session: id, action }), requestOptions, false);
+                noteTransaction(started, active);
+
+                return active;
             },
             export(exportRequest, requestOptions) {
                 return request('export', (id) => ({ session: id, ...exportRequest }), requestOptions, false);
