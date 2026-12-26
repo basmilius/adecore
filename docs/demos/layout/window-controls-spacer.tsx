@@ -25,7 +25,13 @@ export default function WindowControlsSpacerDemo() {
     // An app sets its source before the first render; the demo does so before its own, and puts the page's back after.
     const [previous] = useState(() => setWindowControlsSource(source));
 
-    useEffect(() => () => void setWindowControlsSource(previous), [previous]);
+    useEffect(
+        () => () => {
+            setWindowControlsSource(previous);
+            show('controls');
+        },
+        [previous]
+    );
 
     return (
         <div className="flex w-full max-w-md flex-col gap-3">

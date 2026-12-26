@@ -15,7 +15,7 @@ export default function ColorSwatchDemo() {
     return (
         <div className="flex items-center gap-2" role="radiogroup" aria-label="Label color">
             <Tooltip label="No color">
-                <ColorSwatch role="radio" aria-checked={picked === null} aria-label="No color" onClick={() => setPicked(null)} />
+                <ColorSwatch role="radio" aria-checked={picked === null} aria-label="No color" picked={picked === null} onClick={() => setPicked(null)} />
             </Tooltip>
             {COLORS.map(({ name, color }) => (
                 <Tooltip key={name} label={name}>

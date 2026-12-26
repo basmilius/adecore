@@ -11,6 +11,8 @@ const OPTIONS = { text: SAMPLE, language: 'typescript', theme: 'demo' } as const
 const SELECTED = '    for (const line of lines) {\n        total += line.price * line.quantity;\n    }\n';
 const PROPOSAL = '    total = lines.reduce((sum, line) => sum + line.price * line.quantity, 0);\n';
 
+const NO_CONTAINERS: ReadonlyMap<string, HTMLElement> = new Map();
+
 /* A proposed change to lines 6 to 8, drawn in a row under them until a person decides. */
 export default function ChangeReviewDemo() {
     const [rows, setRows] = useState<RowHost | null>(null);
@@ -28,14 +30,19 @@ export default function ChangeReviewDemo() {
     }, []);
     const { host, editor } = useEditor(OPTIONS, setup);
 
-    useSyncExternalStore(rows === null ? noSubscription : (listener) => rows.subscribe(listener), rows === null ? zero : () => rows.getVersion(), zero);
+    const containers = useSyncExternalStore(
+        rows === null ? noSubscription : (listener) => rows.subscribe(listener),
+        rows === null ? noContainers : () => rows.getContainers(),
+        noContainers
+    );
+
     useEffect(() => {
         if (decided !== null) {
             rows?.clear();
         }
     }, [decided, rows]);
 
-    const container = rows?.container('proposal');
+    const container = containers.get('proposal');
 
     return (
         <>
@@ -75,6 +82,6 @@ function noSubscription(): () => void {
     return () => {};
 }
 
-function zero(): number {
-    return 0;
+function noContainers(): ReadonlyMap<string, HTMLElement> {
+    return NO_CONTAINERS;
 }
