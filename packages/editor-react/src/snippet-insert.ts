@@ -2,21 +2,13 @@ import type { Editor, EditorContentChange, EditorPosition, EditorRange } from '@
 import { fileUriToPath } from '@adecore/lsp';
 import type { LanguageContext } from './language-context.ts';
 import { lineTextOf, textBeforeOf } from './line-text.ts';
-import { comparePositions, shiftPosition } from './positions.ts';
 import { wordRangeAt } from './rename-model.ts';
 import { jobTable } from './snippet-field-transforms.ts';
 import { indentSnippet } from './snippet-indent.ts';
+import { InsertionLimitError, MAX_INSERTED_CHARACTERS, MAX_INSERTED_RANGES, notifyRefusal, rangeCountOf, refusalOf, startsAfter } from './snippet-insertion.ts';
 import { positionInInsertion, type SnippetFeature } from './snippet-session.ts';
-import { SnippetTransformError } from './snippet-transform-client.ts';
-import { MAX_TRANSFORM_JOBS, MAX_TRANSFORM_WORK } from './snippet-transform-protocol.ts';
-import { SnippetTransformQueueError } from './snippet-transform-queue.ts';
 import { createSnippetResolver } from './snippet-variables.ts';
 import { compileSnippet, tabOrder, type ParsedSnippet, type SnippetTemplate } from './snippet.ts';
-
-/* The same limits as an inserted completion item. */
-const MAX_CHARACTERS = 2_000_000;
-const MAX_RANGES = 1_000;
-const TOAST_ID = 'language-completion';
 
 /* What inserting a snippet asks of the session it starts or joins. */
 export type InsertingSnippets = Pick<SnippetFeature, 'applyEdits' | 'beginInstances' | 'isActive' | 'token' | 'transformVariables'>;
@@ -27,8 +19,6 @@ export interface SnippetPlacement {
     /* The value of `TM_SELECTED_TEXT` at this placement; empty without it. */
     readonly selectedText?: string;
 }
-
-class LimitError extends Error {}
 
 interface Draft {
     readonly placement: SnippetPlacement;
@@ -63,13 +53,6 @@ export function dedentLines(text: string, base?: string): string {
               /(\r\n|\r|\n)([^\r\n]*)/g,
               (_match, lineBreak: string, line: string) => lineBreak + line.slice(Math.min(removed, /^[\t ]*/.exec(line)![0].length))
           );
-}
-
-function sizeOf(parsed: ParsedSnippet): number {
-    return (
-        (parsed.transforms?.length ?? 0) +
-        (parsed.fields?.reduce((count, field) => count + field.ranges.length + (field.linked?.length ?? 0), 1) ?? parsed.stops.length)
-    );
 }
 
 /*
@@ -135,10 +118,10 @@ export async function insertSnippet(
 
         for (const { parsed } of drafts) {
             characters += parsed.text.length;
-            ranges += sizeOf(parsed);
+            ranges += (parsed.transforms?.length ?? 0) + rangeCountOf(parsed);
 
-            if (parsed.limited === true || characters > MAX_CHARACTERS || ranges > MAX_RANGES) {
-                throw new LimitError();
+            if (parsed.limited === true || characters > MAX_INSERTED_CHARACTERS || ranges > MAX_INSERTED_RANGES) {
+                throw new InsertionLimitError();
             }
         }
 
@@ -150,23 +133,16 @@ export async function insertSnippet(
 
         const changes = drafts.map((draft): EditorContentChange => ({ range: draft.placement.range, text: draft.parsed.text }));
 
-        if (changes.reduce((total, change) => total + change.text.length, 0) > MAX_CHARACTERS) {
-            throw new LimitError();
+        if (changes.reduce((total, change) => total + change.text.length, 0) > MAX_INSERTED_CHARACTERS) {
+            throw new InsertionLimitError();
         }
 
-        // Insertions before one another move it, so each start is mapped through the changes in front of it.
-        const starts = changes.map((change) =>
-            changes
-                .filter((other) => other !== change && comparePositions(other.range.end, change.range.start) <= 0)
-                .sort((left, right) => comparePositions(right.range.start, left.range.start))
-                .reduce((place, other) => shiftPosition(place, other), change.range.start)
-        );
+        const starts = startsAfter(changes, changes);
 
         if (!(continuing ? snippets.applyEdits(changes, token) : editor.applyEdits(changes))) {
             return false;
         }
 
-        off();
         place(language, snippets, drafts, starts, continuing && snippets.isActive && snippets.token === token);
         editor.focus();
 
@@ -179,26 +155,13 @@ export async function insertSnippet(
         }
 
         if (current()) {
-            project.host.notify?.({ id: TOAST_ID, kind: 'error', title: project.i18n.t(`editor:language.completion.${refusal}`) });
+            notifyRefusal(project, refusal);
         }
 
         return false;
     } finally {
         off();
     }
-}
-
-/* The words for an insertion that was refused; null for any other error. */
-function refusalOf(error: unknown): 'tooLarge' | 'transformBusy' | 'transformFailed' | null {
-    if (error instanceof LimitError || (error instanceof SnippetTransformError && error.kind === 'range')) {
-        return 'tooLarge';
-    }
-
-    if (error instanceof SnippetTransformQueueError) {
-        return 'transformBusy';
-    }
-
-    return error instanceof SnippetTransformError ? 'transformFailed' : null;
 }
 
 /* Runs the transforms of variables through the worker, once for all placements, and renders them again with the answers. */
@@ -219,10 +182,6 @@ async function transformVariables(
         return;
     }
 
-    if (jobs.length > MAX_TRANSFORM_JOBS || jobs.reduce((sum, job) => sum + job.value.length, 0) > MAX_TRANSFORM_WORK) {
-        throw new LimitError();
-    }
-
     const values = await snippets.transformVariables(jobs, current);
 
     if (values === null || !current()) {
@@ -239,7 +198,7 @@ async function transformVariables(
         const parsed = indentSnippet(raw, textBeforeOf(editor, draft.placement.range.start));
 
         if (parsed.limited === true) {
-            throw new LimitError();
+            throw new InsertionLimitError();
         }
 
         draft.raw = raw;

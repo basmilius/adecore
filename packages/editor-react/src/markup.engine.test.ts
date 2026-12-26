@@ -3,13 +3,8 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { mountEditor } from '@adecore/editor/testing';
 import { EditorLanguage } from './editor-language.ts';
 import { ProjectLanguage } from './project-language.ts';
-import { FakeLanguageService, ManualTimers } from './testing.ts';
-
-async function settle(): Promise<void> {
-    for (let i = 0; i < 4; i++) {
-        await new Promise<void>((resolve) => setImmediate(resolve));
-    }
-}
+import { shownWithCaret } from './test-support.ts';
+import { FakeLanguageService, ManualTimers, settle } from './testing.ts';
 
 const open: EditorLanguage[] = [];
 
@@ -43,12 +38,7 @@ async function setup(marked: string, languageId = 'html') {
             await settle();
         }
     };
-    /* The text with a `|` at the caret. */
-    const shown = (): string => {
-        const at = mounted.editor.offsetAt(mounted.editor.getCaret());
-        const current = mounted.editor.getText();
-        return current.slice(0, at) + '|' + current.slice(at);
-    };
+    const shown = () => shownWithCaret(mounted.editor);
     const undo = (): boolean => mounted.press('z', { ctrlKey: true });
     return { ...mounted, type, language, shown, undo };
 }
@@ -87,10 +77,13 @@ describe('Emmet abbreviations', () => {
     });
 
     test('leaves Tab its own meaning inside a tag, a comment and outside markup', async () => {
-        for (const marked of ['<div class|></div>', '<!-- div| -->']) {
+        for (const [marked, indented] of [
+            ['<div class|></div>', '<div class  |></div>'],
+            ['<!-- div| -->', '<!-- div    | -->']
+        ] as const) {
             const { press, shown } = await setup(marked);
             press('Tab');
-            expect(shown()).not.toContain('<div></div>');
+            expect(shown()).toBe(indented);
         }
         const script = await setup('div|', 'typescript');
         script.press('Tab');
@@ -143,7 +136,7 @@ describe('closing tags', () => {
         await type('<div class="a">');
         expect(shown()).toBe('<section>\n    <div class="a">|</div>\n</section>');
         undo();
-        expect(shown()).not.toContain('</div>');
+        expect(shown()).toBe('<section>\n    <div class="a"|\n</section>');
     });
 
     test('adds nothing after a void element, a self-closing tag, a > in a value or in text', async () => {

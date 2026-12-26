@@ -6,14 +6,9 @@ import * as model from './completion-model.ts';
 import { EditorLanguage } from './editor-language.ts';
 import type { EditorNotification } from './host-types.ts';
 import { ProjectLanguage } from './project-language.ts';
-import { FakeLanguageService, ManualTimers } from './testing.ts';
+import { FakeLanguageService, ManualTimers, settle } from './testing.ts';
 
 const uri = 'file:///work/src/example.ts';
-
-// The fake language service has no I/O; one event-loop turn drains its promise chains.
-async function settle(): Promise<void> {
-    await new Promise<void>((resolve) => setImmediate(resolve));
-}
 
 async function open(text: string, items: readonly CompletionItem[]) {
     const service = new FakeLanguageService();
@@ -50,6 +45,29 @@ test('a failed accept is told to the person and never rejects', async () => {
     expect(notifications.map((notification) => notification.title)).toEqual(['Could not insert suggestion: The engine broke']);
 
     applyEdits.mockRestore();
+    dispose();
+});
+
+test('a failed request is told to the person who asked for the list, not to one who types', async () => {
+    const { service, editor, timers, language, notifications, dispose } = await open('', []);
+
+    service.respond('textDocument/completion', () => {
+        throw new Error('The server broke');
+    });
+
+    editor.type('p');
+    timers.advance(80);
+    await settle();
+
+    expect(notifications).toEqual([]);
+
+    language.completion.invoke();
+    timers.advance(1);
+    await settle();
+
+    expect(notifications.map((notification) => notification.title)).toEqual(['Could not look up suggestions: The server broke']);
+    expect(language.completion.isOpen).toBe(false);
+
     dispose();
 });
 
@@ -230,15 +248,19 @@ test('a character that ends a word drops the list the letter before it asked for
     dispose();
 });
 
-/* An editor of a document no server answers for, or one whose server answers `items`. */
-async function openWith(text: string, items: readonly CompletionItem[] | null) {
-    const context = await open(text, items ?? []);
-
-    if (items === null) {
-        context.service.providers.delete('textDocument/completion');
-    }
+/* An editor of a document no server answers for. */
+async function openUnserved(text: string) {
+    const context = await open(text, []);
+    context.service.providers.delete('textDocument/completion');
 
     return context;
+}
+
+function labels(language: EditorLanguage): string[] | undefined {
+    return language.popups
+        .slot('completion')
+        .get()
+        ?.rows.map((row) => row.label);
 }
 
 function local(label: string, accepted: string[], extra: Partial<CompletionItem> = {}) {
@@ -252,19 +274,14 @@ function local(label: string, accepted: string[], extra: Partial<CompletionItem>
 
 test('the rows of a source show in a document no server answers for, and accepting one runs the source', async () => {
     const accepted: string[] = [];
-    const { editor, timers, language, service, dispose } = await openWith('', null);
+    const { editor, timers, language, service, dispose } = await openUnserved('');
     const off = language.completion.addSource({ items: () => [local('log', accepted), local('logger', accepted)] });
     editor.type('l');
     timers.advance(80);
     await settle();
 
     expect(language.completion.isOpen).toBe(true);
-    expect(
-        language.popups
-            .slot('completion')
-            .get()
-            ?.rows.map((row) => row.label)
-    ).toEqual(['log', 'logger']);
+    expect(labels(language)).toEqual(['log', 'logger']);
 
     await language.completion.accept(false, 1);
 
@@ -291,12 +308,7 @@ test('the rows of a source merge with the rows of the server and sort after rows
     timers.advance(80);
     await settle();
 
-    expect(
-        language.popups
-            .slot('completion')
-            .get()
-            ?.rows.map((row) => row.label)
-    ).toEqual(['logging', 'lookups', 'loggers']);
+    expect(labels(language)).toEqual(['logging', 'lookups', 'loggers']);
 
     dispose();
 });
@@ -348,19 +360,14 @@ test('a request the server fails still leaves the rows of a source', async () =>
     timers.advance(80);
     await settle();
 
-    expect(
-        language.popups
-            .slot('completion')
-            .get()
-            ?.rows.map((row) => row.label)
-    ).toEqual(['logger']);
+    expect(labels(language)).toEqual(['logger']);
 
     dispose();
 });
 
 test('a source is asked with the caret and whether the list was asked for', async () => {
     const requests: unknown[] = [];
-    const { editor, timers, language, dispose } = await openWith('', null);
+    const { editor, timers, language, dispose } = await openUnserved('');
     language.completion.addSource({
         items: (request) => {
             requests.push(request);
@@ -390,31 +397,16 @@ test('showItems opens the list with only the given rows, which narrow as a perso
     const row = (label: string) => local(label, accepted, { textEdit: { range: { start: at, end: at }, newText: label } });
     language.completion.showItems([row('foo'), row('bar'), row('food')], at);
 
-    expect(
-        language.popups
-            .slot('completion')
-            .get()
-            ?.rows.map((entry) => entry.label)
-    ).toEqual(['bar', 'foo', 'food']);
+    expect(labels(language)).toEqual(['bar', 'foo', 'food']);
 
     editor.type('x f');
 
-    expect(
-        language.popups
-            .slot('completion')
-            .get()
-            ?.rows.map((entry) => entry.label)
-    ).toEqual(['foo', 'food']);
+    expect(labels(language)).toEqual(['foo', 'food']);
 
     editor.type('x fo');
     editor.type('x foo');
 
-    expect(
-        language.popups
-            .slot('completion')
-            .get()
-            ?.rows.map((entry) => entry.label)
-    ).toEqual(['foo', 'food']);
+    expect(labels(language)).toEqual(['foo', 'food']);
     expect(service.calls.filter((call) => call.method === 'textDocument/completion')).toEqual([]);
 
     await language.completion.accept(false);

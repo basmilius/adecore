@@ -3,14 +3,7 @@ import { describe, expect, test } from 'bun:test';
 import type { Diagnostic } from '@adecore/lsp';
 import { codeLabelOf, markerOf, neighborProblem, problemsAt, type Problem } from './diagnostics-model.ts';
 import { shiftPosition, shiftRange } from './positions.ts';
-
-function at(line: number, character: number) {
-    return { line, character };
-}
-
-function range(line: number, start: number, end: number) {
-    return { start: at(line, start), end: at(line, end) };
-}
+import { at, range } from './test-support.ts';
 
 function problem(diagnostic: Diagnostic): Problem {
     return { diagnostic, server: 'typescript' };

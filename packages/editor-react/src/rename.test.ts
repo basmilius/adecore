@@ -4,18 +4,11 @@ import { FakeEditorEngine } from '@adecore/editor/fake';
 import { EditorLanguage } from './editor-language.ts';
 import type { EditorNotification, LanguageHost, RenameSuggestionsRequest } from './host-types.ts';
 import { ProjectLanguage } from './project-language.ts';
+import { at, range } from './test-support.ts';
 import { FakeLanguageService, keyOf, settle } from './testing.ts';
 
 const uri = 'file:///work/app/src/a.ts';
 const otherUri = 'file:///work/app/src/b.ts';
-
-function at(line: number, character: number) {
-    return { line, character };
-}
-
-function range(line: number, start: number, end: number) {
-    return { start: at(line, start), end: at(line, end) };
-}
 
 const opened: { language: EditorLanguage; project: ProjectLanguage }[] = [];
 

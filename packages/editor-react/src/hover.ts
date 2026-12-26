@@ -1,9 +1,12 @@
 import type { EditorHover, EditorPosition, EditorRange } from '@adecore/editor';
+import { StaleResultError } from '@adecore/lsp';
 import { type Problem } from './diagnostics-model.ts';
-import { hoverTextOf, isEmptyHover, locationsOf, type HoverText } from './hover-content.ts';
+import { messageOf } from './error-message.ts';
+import { hoverTextOf, isEmptyHover, type HoverText } from './hover-content.ts';
 import { KEY_PRIORITY } from './key-priority.ts';
 import type { LanguageContext } from './language-context.ts';
 import { lineTextOf } from './line-text.ts';
+import { uniqueLocations } from './navigation.ts';
 import type { HoverInfo } from './popups.ts';
 import { rangeHolds } from './positions.ts';
 import { wordRangeAt } from './rename-model.ts';
@@ -237,22 +240,35 @@ export class HoverFeature {
         }, HIDE_DELAY_MS);
     }
 
-    /* What the servers say at a position: the hover text and the definition, each of which may be missing without the other. */
-    private async ask(position: EditorHover['position'], signal: AbortSignal): Promise<{ info: HoverInfo | null; range: EditorRange | null }> {
+    /*
+     * What the servers say at a position: the hover text and the definition, each of which may be missing without the other.
+     * `failure` says why the hover request failed.
+     */
+    private async ask(
+        position: EditorHover['position'],
+        signal: AbortSignal
+    ): Promise<{ info: HoverInfo | null; range: EditorRange | null; failure?: string }> {
         const { service } = this.language.project;
         const { uri } = this.language;
+        let failure: string | undefined;
 
         if (!service.supports('textDocument/hover', uri)) {
             return { info: null, range: null };
         }
 
         const [hover, definition] = await Promise.all([
-            service.hover(uri, position, { signal }).catch(() => null),
+            service.hover(uri, position, { signal }).catch((error: unknown) => {
+                if (!(error instanceof StaleResultError)) {
+                    failure = messageOf(error);
+                }
+
+                return null;
+            }),
             service.supports('textDocument/definition', uri) ? service.definition(uri, position, { signal }).catch(() => null) : null
         ]);
 
         if (hover === null) {
-            return { info: null, range: null };
+            return { info: null, range: null, failure };
         }
 
         const text = hoverTextOf(hover);
@@ -268,7 +284,7 @@ export class HoverFeature {
         return {
             info: {
                 text,
-                definition: locationsOf(definition)[0] ?? null,
+                definition: uniqueLocations(definition)[0] ?? null,
                 word: word === null ? '' : line.slice(word.start.character, word.end.character),
                 references: null
             },
@@ -281,7 +297,7 @@ export class HoverFeature {
         this.lookup?.abort();
         const controller = new AbortController();
         this.lookup = controller;
-        const { info, range } = await this.ask(position, controller.signal);
+        const { info, range, failure } = await this.ask(position, controller.signal);
 
         if (request !== this.request) {
             return;
@@ -297,7 +313,9 @@ export class HoverFeature {
             }
 
             if (pinned) {
-                this.language.project.host.notify?.({ id: TOAST_ID, kind: 'error', title: this.language.project.i18n.t('editor:language.hover.none') });
+                const { host, i18n } = this.language.project;
+                const title = failure === undefined ? i18n.t('editor:language.hover.none') : i18n.t('editor:language.hover.failed', { message: failure });
+                host.notify?.({ id: TOAST_ID, kind: 'error', title });
             }
 
             return;

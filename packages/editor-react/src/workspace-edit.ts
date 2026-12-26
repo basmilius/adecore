@@ -63,16 +63,6 @@ export function textEntriesOf(edit: WorkspaceEdit): Map<string, TextEdit[][]> {
     return entries;
 }
 
-/* The text edits of an edit per document, as the entries a document has in it; null when it deletes a file. */
-export function entriesOf(edit: WorkspaceEdit): Map<string, TextEdit[][]> | null {
-    return (edit.documentChanges ?? []).some((change) => 'kind' in change && change.kind === 'delete') ? null : textEntriesOf(edit);
-}
-
-/* The files an edit moves, which a preview of lines cannot show. */
-export function renamesOf(edit: WorkspaceEdit): RenameFile[] {
-    return (edit.documentChanges ?? []).filter((change): change is RenameFile => 'kind' in change && change.kind === 'rename');
-}
-
 /* Every file an edit makes, moves or deletes, in the order it says. */
 export function resourceOperationsOf(edit: WorkspaceEdit): ResourceOperationView[] {
     const operations: ResourceOperationView[] = [];

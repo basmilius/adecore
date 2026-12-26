@@ -1,10 +1,7 @@
 import './test-setup.ts';
 import { describe, expect, test } from 'bun:test';
 import { definitionSnippetOf, distinguishingFolders, highlightedLinesOf, peekFilesOf, snippetOf, visualColumnOf } from './peek-model.ts';
-
-function at(line: number, character: number) {
-    return { line, character };
-}
+import { at } from './test-support.ts';
 
 function place(uri: string, line: number) {
     return { uri, range: { start: at(line, 2), end: at(line, 6) } };

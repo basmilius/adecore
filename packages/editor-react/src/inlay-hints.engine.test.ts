@@ -4,18 +4,12 @@ import { mountEditor, pointer, type MountedEditor } from '@adecore/editor/testin
 import type { InlayHint, InlayHintLabelPart } from '@adecore/lsp';
 import { EditorLanguage } from './editor-language.ts';
 import { ProjectLanguage } from './project-language.ts';
-import { FakeLanguageService, ManualTimers, type LanguageCall } from './testing.ts';
+import { FakeLanguageService, ManualTimers, type LanguageCall, settle } from './testing.ts';
 
 const uri = 'file:///work/src/hints.ts';
 const HINTS = 'textDocument/inlayHint';
 const RESOLVE = 'inlayHint/resolve';
 const COMMAND = 'workspace/executeCommand';
-
-async function settle(): Promise<void> {
-    for (let i = 0; i < 6; i++) {
-        await new Promise<void>((resolve) => setImmediate(resolve));
-    }
-}
 
 const open: EditorLanguage[] = [];
 

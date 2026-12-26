@@ -1,24 +1,14 @@
 import './test-setup.ts';
-import { afterEach, describe, expect, test } from 'bun:test';
-import { FakeEditorEngine } from '@adecore/editor/fake';
+import { describe, expect, test } from 'bun:test';
 import type { DocumentSymbolResult } from '@adecore/lsp';
-import { EditorLanguage } from './editor-language.ts';
-import { ProjectLanguage } from './project-language.ts';
-import { FakeLanguageService, ManualTimers, settle } from './testing.ts';
+import { mountLanguage } from './test-support.ts';
+import { FakeLanguageService, settle } from './testing.ts';
 
 const uri = 'file:///work/src/a.ts';
 
 function range(start: number, end: number) {
     return { start: { line: start, character: 0 }, end: { line: end, character: 1 } };
 }
-
-const open: Array<{ dispose(): void }> = [];
-
-afterEach(() => {
-    for (const item of open.splice(0).reverse()) {
-        item.dispose();
-    }
-});
 
 async function setup(answer: (() => unknown) | null) {
     const service = new FakeLanguageService();
@@ -27,12 +17,7 @@ async function setup(answer: (() => unknown) | null) {
         service.respond('textDocument/documentSymbol', answer);
     }
 
-    const timers = new ManualTimers();
-    const project = new ProjectLanguage(service);
-    const editor = new FakeEditorEngine().mount({} as HTMLElement, { text: 'function a() {\n}\n', theme: 'light' });
-    const language = new EditorLanguage(project, editor, uri, 'typescript', timers);
-    open.push(project, language);
-    await language.document.ready;
+    const { editor, timers, language } = await mountLanguage(service, { text: 'function a() {\n}\n', uri });
     await settle();
 
     const asked = () => service.calls.filter((call) => call.method === 'textDocument/documentSymbol').length;

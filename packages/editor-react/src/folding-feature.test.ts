@@ -1,9 +1,7 @@
 import './test-setup.ts';
-import { afterEach, describe, expect, test } from 'bun:test';
-import { FakeEditorEngine } from '@adecore/editor/fake';
-import { EditorLanguage } from './editor-language.ts';
-import { ProjectLanguage } from './project-language.ts';
-import { FakeLanguageService, ManualTimers, settle } from './testing.ts';
+import { describe, expect, test } from 'bun:test';
+import { mountLanguage } from './test-support.ts';
+import { FakeLanguageService, settle } from './testing.ts';
 
 const uri = 'file:///work/src/a.ts';
 
@@ -13,23 +11,10 @@ function range(start: number, end: number) {
 
 const SYMBOL = { name: 'a', kind: 12, range: range(0, 3), selectionRange: range(0, 0) };
 
-const open: Array<{ dispose(): void }> = [];
-
-afterEach(() => {
-    for (const item of open.splice(0).reverse()) {
-        item.dispose();
-    }
-});
-
 async function setup(configure: (service: FakeLanguageService) => void) {
     const service = new FakeLanguageService();
     configure(service);
-    const timers = new ManualTimers();
-    const project = new ProjectLanguage(service);
-    const editor = new FakeEditorEngine().mount({} as HTMLElement, { text: 'function a() {\n}\n', theme: 'light' });
-    const language = new EditorLanguage(project, editor, uri, 'typescript', timers);
-    open.push(project, language);
-    await language.document.ready;
+    const { editor, timers, language } = await mountLanguage(service, { text: 'function a() {\n}\n', uri });
     await settle();
 
     return { service, editor, language, timers };

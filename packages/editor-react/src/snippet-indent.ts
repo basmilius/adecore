@@ -3,7 +3,7 @@ import { MAX_SNIPPET_TEXT, type ParsedSnippet, type SnippetRange } from './snipp
 
 /* Indentation edits map the offsets once, including child projections in copied parents. */
 export function indentSnippet(parsed: ParsedSnippet, before: string): ParsedSnippet {
-    const prefix = /^[\t ]*/.exec(before)?.[0] ?? '';
+    const prefix = /^[\t ]*/.exec(before)![0];
 
     if (prefix === '' || !parsed.text.includes('\n')) {
         return parsed;

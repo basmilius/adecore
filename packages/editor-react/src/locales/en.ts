@@ -7,7 +7,8 @@ export default {
             references_one: '{{formatted}} reference',
             references_other: '{{formatted}} references',
             line: 'Line {{line}}',
-            none: 'No information here'
+            none: 'No information here',
+            failed: 'Could not look up information: {{message}}'
         },
         inlay: {
             failed: 'Could not run hint action: {{message}}'
@@ -160,6 +161,9 @@ export default {
             latest: 'Latest change',
             showCommit: 'Show commit'
         },
+        signature: {
+            failed: 'Could not look up parameters: {{message}}'
+        },
         symbols: {
             unavailable: 'Symbols unavailable in this file',
             failed: 'Could not read symbols: {{message}}',
@@ -208,6 +212,7 @@ export default {
             replace: 'Replace',
             details: 'Details',
             none: 'No suggestions',
+            requestFailed: 'Could not look up suggestions: {{message}}',
             transformBusy: 'The snippet is not ready yet. Try again.',
             transformFailed: 'Could not fill in the snippet',
             failed: 'Could not insert suggestion: {{message}}'

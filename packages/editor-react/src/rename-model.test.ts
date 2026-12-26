@@ -1,14 +1,7 @@
 import './test-setup.ts';
 import { describe, expect, test } from 'bun:test';
 import { renameKindOf, renamePreviewOf, renameRowsOf, renameTargetOf, wordRangeAt } from './rename-model.ts';
-
-function at(line: number, character: number) {
-    return { line, character };
-}
-
-function range(line: number, start: number, end: number) {
-    return { start: at(line, start), end: at(line, end) };
-}
+import { at, range } from './test-support.ts';
 
 describe('the word to rename', () => {
     test('is the identifier the caret is in or at the end of', () => {

@@ -362,7 +362,6 @@ export class CallHierarchyFeature {
             return;
         }
 
-        const { i18n } = this.language.project;
         const { editor } = this.language;
         const { direction, epoch } = this;
         const options = { signal: this.controller.signal, parallel: true };
@@ -380,7 +379,7 @@ export class CallHierarchyFeature {
             }
 
             this.patch(id, { load: 'loaded', children: children.map((child) => child.id), shown: Math.min(children.length, CALL_LEVEL_LIMIT) });
-            editor.announce(i18n.t(`editor:language.callHierarchy.announce.${direction}`, { count: children.length, name: node.item.name }));
+            editor.announce(this.say(`announce.${direction}`, { count: children.length, name: node.item.name }));
         } catch (error) {
             if (epoch !== this.epoch) {
                 return;
@@ -450,7 +449,7 @@ export class CallHierarchyFeature {
             .map((suffix) => (id.endsWith(suffix) ? id.slice(0, -suffix.length) : null))
             .find((found) => found !== null);
 
-        if (owner !== undefined && owner !== null) {
+        if (owner !== undefined) {
             return owner === ancestor || this.hasAncestor(owner, ancestor);
         }
 

@@ -1,29 +1,14 @@
 import './test-setup.ts';
-import { afterEach, describe, expect, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import { FakeEditorEngine } from '@adecore/editor/fake';
 import { EditorLanguage } from './editor-language.ts';
 import type { Place } from './navigation-history.ts';
 import { ProjectLanguage } from './project-language.ts';
+import { at, disposeAfterTest, range } from './test-support.ts';
 import { FakeLanguageService, ManualTimers, keyOf, settle } from './testing.ts';
 
 const uri = 'file:///work/app/src/a.ts';
 const other = 'file:///work/app/src/b.ts';
-
-function at(line: number, character: number) {
-    return { line, character };
-}
-
-function range(line: number, start: number, end: number) {
-    return { start: at(line, start), end: at(line, end) };
-}
-
-const open: Array<{ dispose(): void }> = [];
-
-afterEach(() => {
-    for (const owner of open.splice(0).reverse()) {
-        owner.dispose();
-    }
-});
 
 async function setup() {
     const service = new FakeLanguageService();
@@ -34,7 +19,7 @@ async function setup() {
     const engine = new FakeEditorEngine();
     const editor = engine.mount({} as HTMLElement, { text: 'one\ntwo\nthree\nlet value = 1;', theme: 'light' });
     const language = new EditorLanguage(project, editor, uri, 'typescript', new ManualTimers());
-    open.push(project, language);
+    disposeAfterTest(project, language);
     await language.document.ready;
 
     return { engine, editor, language, project, visits, answer: (value: unknown) => (answer = value) };
@@ -74,7 +59,7 @@ describe('back and forward', () => {
 
         const secondEditor = engine.mount({} as HTMLElement, { text: '\n\n\n\n\nlet target = 1;\n', theme: 'light' });
         const second = new EditorLanguage(project, secondEditor, other, 'typescript', new ManualTimers());
-        open.push(second);
+        disposeAfterTest(second);
         await second.document.ready;
         // A file opens on a line only; the column of the jump arrives with its editor.
         secondEditor.moveCaret(at(5, 0));
@@ -151,7 +136,7 @@ describe('edit locations', () => {
         const second = engine.mount({} as HTMLElement, { text: lines.join('\n'), theme: 'light' });
         const firstLanguage = new EditorLanguage(project, first, uri, 'typescript', new ManualTimers());
         const secondLanguage = new EditorLanguage(project, second, other, 'typescript', new ManualTimers());
-        open.push(project, firstLanguage, secondLanguage);
+        disposeAfterTest(project, firstLanguage, secondLanguage);
         first.focus();
         second.focus();
 
@@ -198,7 +183,7 @@ describe('edit locations', () => {
         const { first, project } = await editing();
         const second = new FakeEditorEngine().mount({} as HTMLElement, { text: lines.join('\n'), theme: 'light' });
         const secondLanguage = new EditorLanguage(project, second, uri, 'typescript', new ManualTimers());
-        open.push(secondLanguage);
+        disposeAfterTest(secondLanguage);
         second.focus();
 
         first.type(withLine(8, 'a'));
@@ -214,7 +199,7 @@ describe('edit locations', () => {
     test('moves the places once when the host brings the first editor up to date later', async () => {
         const { project, first } = await editing();
         const second = new FakeEditorEngine().mount({} as HTMLElement, { text: lines.join('\n'), theme: 'light' });
-        open.push(new EditorLanguage(project, second, uri, 'typescript', new ManualTimers()));
+        disposeAfterTest(new EditorLanguage(project, second, uri, 'typescript', new ManualTimers()));
         const edited = lines.toSpliced(8, 0, 'new').join('\n');
         second.focus();
 

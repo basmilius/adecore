@@ -6,7 +6,7 @@ import { CALL_LEVEL_LIMIT } from './call-hierarchy-model.ts';
 import { EditorLanguage } from './editor-language.ts';
 import type { HoverView, SignatureView } from './popups.ts';
 import { ProjectLanguage } from './project-language.ts';
-import { FakeLanguageService, ManualTimers } from './testing.ts';
+import { FakeLanguageService, ManualTimers, settle } from './testing.ts';
 
 const uri = 'file:///work/src/run.ts';
 const other = 'file:///work/src/other.ts';
@@ -18,12 +18,6 @@ function at(line: number) {
 
 function item(name: string, itemUri = uri, line = 0): CallHierarchyItem {
     return { name, kind: 12, uri: itemUri, range: at(line), selectionRange: at(line) };
-}
-
-async function settle(): Promise<void> {
-    for (let i = 0; i < 4; i++) {
-        await new Promise<void>((resolve) => setImmediate(resolve));
-    }
 }
 
 const languages: EditorLanguage[] = [];

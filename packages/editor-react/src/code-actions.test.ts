@@ -6,17 +6,10 @@ import { EditorLanguage } from './editor-language.ts';
 import type { EditorNotification } from './host-types.ts';
 import type { ProjectFiles } from './host-types.ts';
 import { ProjectLanguage } from './project-language.ts';
+import { at, range } from './test-support.ts';
 import { FakeLanguageService, ManualTimers, keyOf, settle, type LanguageCall } from './testing.ts';
 
 const uri = 'file:///work/app/src/a.ts';
-
-function at(line: number, character: number) {
-    return { line, character };
-}
-
-function range(line: number, start: number, end: number) {
-    return { start: at(line, start), end: at(line, end) };
-}
 
 const FIX = {
     title: "Change spelling to 'salaryMin'",

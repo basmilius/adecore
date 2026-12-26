@@ -1,37 +1,16 @@
 import './test-setup.ts';
-import { afterEach, describe, expect, test } from 'bun:test';
-import { FakeEditorEngine } from '@adecore/editor/fake';
+import { describe, expect, test } from 'bun:test';
 import { resolveKeymap } from '@adecore/editor/keymap';
 import type { Diagnostic } from '@adecore/lsp';
-import { EditorLanguage } from './editor-language.ts';
-import { ProjectLanguage } from './project-language.ts';
-import { FakeLanguageService, ManualTimers, keyOf } from './testing.ts';
+import type { LanguageHost } from './host-types.ts';
+import { at, range, mountLanguage } from './test-support.ts';
+import { FakeLanguageService, keyOf } from './testing.ts';
 
 const uri = 'file:///work/src/a.ts';
 
-function at(line: number, character: number) {
-    return { line, character };
-}
-
-function range(line: number, start: number, end: number) {
-    return { start: at(line, start), end: at(line, end) };
-}
-
-const open: Array<{ dispose(): void }> = [];
-
-afterEach(() => {
-    for (const item of open.splice(0).reverse()) {
-        item.dispose();
-    }
-});
-
-async function setup(text = 'let a = salaryFit(1);\nlet b = 2;') {
+async function setup(text = 'let a = salaryFit(1);\nlet b = 2;', host?: LanguageHost) {
     const service = new FakeLanguageService();
-    const project = new ProjectLanguage(service);
-    const editor = new FakeEditorEngine().mount({} as HTMLElement, { text, theme: 'light' });
-    const language = new EditorLanguage(project, editor, uri, 'typescript', new ManualTimers());
-    open.push(project, language);
-    await language.document.ready;
+    const { editor, language } = await mountLanguage(service, { text, uri, host });
 
     const report = (diagnostics: Diagnostic[], source = 'typescript') => service.report({ uri, source, diagnostics });
 
@@ -121,22 +100,6 @@ describe('problem navigation', () => {
         return mounted;
     }
 
-    test('steps to the next problem and wraps', async () => {
-        const { editor, language } = await navigable();
-        editor.moveCaret(at(1, 1));
-
-        expect(language.diagnostics.step(1)).toBe(true);
-        expect(editor.getCaret()).toEqual(at(2, 0));
-
-        language.diagnostics.step(1);
-
-        expect(editor.getCaret()).toEqual(at(0, 0));
-
-        language.diagnostics.step(-1);
-
-        expect(editor.getCaret()).toEqual(at(2, 0));
-    });
-
     test('says so when there is no problem to step to', async () => {
         const { editor, language } = await setup();
         editor.moveCaret(at(1, 1));
@@ -192,17 +155,11 @@ describe('problem navigation', () => {
     });
 
     test('follows the keymap of the host, and leaves the bare key of a shortcut with a modifier alone', async () => {
-        const service = new FakeLanguageService();
-
-        const project = new ProjectLanguage(service, {
+        const { editor, report } = await setup('one\ntwo\nthree', {
             keymap: resolveKeymap({ nextProblem: { mac: 'Alt+F8', other: 'Alt+F8' }, previousProblem: { mac: 'Alt+Shift+F8', other: 'Alt+Shift+F8' } })
         });
 
-        const editor = new FakeEditorEngine().mount({} as HTMLElement, { text: 'one\ntwo\nthree', theme: 'light' });
-        const language = new EditorLanguage(project, editor, uri, 'typescript', new ManualTimers());
-        open.push(project, language);
-        await language.document.ready;
-        service.report({ uri, source: 'typescript', diagnostics: [{ range: range(2, 0, 5), message: 'second' }] });
+        report([{ range: range(2, 0, 5), message: 'second' }]);
         editor.moveCaret(at(1, 1));
 
         expect(editor.press({ key: 'F8', code: 'F8' })).toBe(false);

@@ -6,12 +6,8 @@ import { EditorLanguage } from './editor-language.ts';
 import { LanguagePopups } from './LanguagePopups.tsx';
 import type { HoverView } from './popups.ts';
 import { ProjectLanguage } from './project-language.ts';
-import { inPage } from './test-support.ts';
+import { inPage, at } from './test-support.ts';
 import { FakeLanguageService, ManualTimers } from './testing.ts';
-
-function at(line: number, character: number) {
-    return { line, character };
-}
 
 class NamedLanguage extends EditorLanguage {
     readonly label = 'named';

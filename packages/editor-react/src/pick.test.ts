@@ -1,31 +1,16 @@
 import './test-setup.ts';
-import { afterEach, describe, expect, test } from 'bun:test';
-import { FakeEditorEngine } from '@adecore/editor/fake';
-import { EditorLanguage } from './editor-language.ts';
+import { describe, expect, test } from 'bun:test';
 import type { PickSpec } from './pick.ts';
 import type { PickPreview } from './popups.ts';
-import { ProjectLanguage } from './project-language.ts';
-import { FakeLanguageService, ManualTimers, settle } from './testing.ts';
+import { mountLanguage } from './test-support.ts';
+import { FakeLanguageService, settle } from './testing.ts';
 
 const uri = 'file:///work/app/src/a.ts';
 const anchor = { line: 1, character: 2 };
 const IDS = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l'];
 
-const open: Array<{ dispose(): void }> = [];
-
-afterEach(() => {
-    for (const owner of open.splice(0).reverse()) {
-        owner.dispose();
-    }
-});
-
 async function setup() {
-    const project = new ProjectLanguage(new FakeLanguageService());
-    const editor = new FakeEditorEngine().mount({} as HTMLElement, { text: 'one\ntwo\nthree', theme: 'light' });
-    const timers = new ManualTimers();
-    const language = new EditorLanguage(project, editor, uri, 'typescript', timers);
-    open.push(project, language);
-    await language.document.ready;
+    const { editor, timers, language } = await mountLanguage(new FakeLanguageService(), { text: 'one\ntwo\nthree', uri });
     const accepted: string[] = [];
 
     const openPick = (spec: Partial<PickSpec> = {}) =>

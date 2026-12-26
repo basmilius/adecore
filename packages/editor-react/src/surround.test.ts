@@ -6,17 +6,12 @@ import type { EditorNotification } from './host-types.ts';
 import { ProjectLanguage } from './project-language.ts';
 import { type LiveTemplate } from './template-types.ts';
 import { TemplateRegistry } from './templates.ts';
-import { FakeLanguageService, ManualTimers } from './testing.ts';
-
-async function settle(): Promise<void> {
-    for (let i = 0; i < 6; i++) {
-        await new Promise<void>((resolve) => setImmediate(resolve));
-    }
-}
+import { shownWithCaret } from './test-support.ts';
+import { FakeLanguageService, ManualTimers, settle } from './testing.ts';
 
 /* Surround With off macOS; Ctrl and Alt together would type a character on some layouts, so a test presses the chord on the code of its key. */
-const SURROUND_CHORD = { ctrlKey: true, altKey: true, code: 'KeyT' } as never;
-const TEMPLATE_CHORD = { ctrlKey: true, altKey: true, code: 'KeyJ' } as never;
+const SURROUND_CHORD = { ctrlKey: true, altKey: true, code: 'KeyT' };
+const TEMPLATE_CHORD = { ctrlKey: true, altKey: true, code: 'KeyJ' };
 
 const open: Array<{ dispose(): void }> = [];
 
@@ -92,12 +87,7 @@ async function setup(marked: string, options: Options = {}) {
         await settle();
     };
 
-    const shown = (): string => {
-        const at = mounted.editor.offsetAt(mounted.editor.getCaret());
-        const current = mounted.editor.getText();
-
-        return `${current.slice(0, at)}|${current.slice(at)}`;
-    };
+    const shown = () => shownWithCaret(mounted.editor);
 
     return { ...mounted, language, timers, notifications, rows, labels, choose, shown, configured: () => configured };
 }

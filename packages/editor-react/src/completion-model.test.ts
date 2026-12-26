@@ -1,5 +1,6 @@
 import './test-setup.ts';
 import { describe, expect, test } from 'bun:test';
+import type { EditorRange } from '@adecore/editor';
 import type { CompletionItem } from '@adecore/lsp';
 import {
     completionDocsOf,
@@ -15,13 +16,9 @@ import {
     qualifierOf,
     qualifiersOf,
     rankCompletions,
-    rowWindow,
-    snippetToText
+    rowWindow
 } from './completion-model.ts';
-
-function at(line: number, character: number) {
-    return { line, character };
-}
+import { at } from './test-support.ts';
 
 function item(label: string, extra: Partial<CompletionItem> = {}): CompletionItem {
     return { label, ...extra };
@@ -103,19 +100,18 @@ describe('rankCompletions', () => {
             item('findLast', { sortText: '2' }),
             item('fill', { sortText: '1' }),
             item('Filter', { sortText: '0' }),
-            item('filter', { sortText: '3' }),
-            item('floor', { preselect: true })
+            item('filter', { sortText: '3', preselect: true }),
+            item('floor')
         ];
 
         const ranked = rankCompletions(items, () => 'fil').map((entry) => entry.item.label);
 
-        expect(ranked).toEqual(['fill', 'filter', 'Filter', 'findLast']);
+        expect(ranked).toEqual(['filter', 'fill', 'Filter', 'findLast']);
     });
 });
 
 describe('prefixFor', () => {
-    const text = (range: { start: { line: number; character: number }; end: { line: number; character: number } }) =>
-        'thisArg.fil'.slice(range.start.character, range.end.character);
+    const text = (range: EditorRange) => 'thisArg.fil'.slice(range.start.character, range.end.character);
 
     test("uses the start of the item's own range when the caret is in it", () => {
         const withRange = item('filter', { textEdit: { range: { start: at(0, 8), end: at(0, 11) }, newText: 'filter' } });
@@ -249,7 +245,7 @@ describe('insertionOf', () => {
 describe('mirroredInsertions', () => {
     const lines = ['fo + 1', 'xfo + 2', 'fo;', 'fo + fo'];
 
-    const text = (range: { start: { line: number; character: number }; end: { line: number; character: number } }): string =>
+    const text = (range: EditorRange): string =>
         lines[range.start.line]!.slice(range.start.character, range.end.line === range.start.line ? range.end.character : undefined);
 
     const caret = (line: number, character: number) => ({ start: at(line, character), end: at(line, character) });
@@ -275,19 +271,11 @@ describe('mirroredInsertions', () => {
         const replacing = { range: { start: at(0, 0), end: at(0, 5) }, text: 'foo', stops: [] };
         const rows = ['fo + 1', 'fo + 2', 'fo;'];
 
-        const read = (range: { start: { line: number; character: number }; end: { line: number; character: number } }): string =>
-            rows[range.start.line]!.slice(range.start.character, range.end.character);
+        const read = (range: EditorRange): string => rows[range.start.line]!.slice(range.start.character, range.end.character);
 
         const edits = mirroredInsertions([caret(1, 2), caret(2, 2), caret(0, 2)], caret(0, 2), at(0, 2), read, replacing);
 
         expect(edits).toEqual([{ range: { start: at(1, 0), end: at(1, 5) }, text: 'foo' }]);
-    });
-});
-
-describe('snippetToText', () => {
-    test('drops tab stops, keeps placeholders and choices, and undoes escapes', () => {
-        expect(snippetToText('for (const ${1:item} of ${2|items,list|}) {\n\t$0\n}')).toBe('for (const item of items) {\n\t\n}');
-        expect(snippetToText('cost: \\$5 \\} $TM_FILENAME ${name}')).toBe('cost: $5 }  name');
     });
 });
 

@@ -4,17 +4,11 @@ import { FakeEditorEngine, type FakeEditor } from '@adecore/editor/fake';
 import type { ProviderOptions, TextEdit } from '@adecore/lsp';
 import { EditorLanguage } from './editor-language.ts';
 import { ProjectLanguage } from './project-language.ts';
-import { FakeLanguageService, ManualTimers, type LanguageCall } from './testing.ts';
+import { FakeLanguageService, ManualTimers, type LanguageCall, settle } from './testing.ts';
 
 const uri = 'file:///work/src/format.ts';
 const METHOD = 'textDocument/onTypeFormatting';
 const TRIGGERS: ProviderOptions = { firstTriggerCharacter: '}', moreTriggerCharacter: [';', '\n'] };
-
-async function settle(): Promise<void> {
-    for (let i = 0; i < 4; i++) {
-        await new Promise<void>((resolve) => setImmediate(resolve));
-    }
-}
 
 const open: EditorLanguage[] = [];
 
@@ -28,7 +22,6 @@ interface Setup {
     service: FakeLanguageService;
     editor: FakeEditor;
     language: EditorLanguage;
-    questions: LanguageCall[];
 }
 
 async function setup(
@@ -54,7 +47,7 @@ async function setup(
     await language.document.ready;
     open.push(language);
 
-    return { service, editor, language, questions: service.calls.filter((call) => call.method === METHOD) };
+    return { service, editor, language };
 }
 
 function asked(service: FakeLanguageService): LanguageCall[] {

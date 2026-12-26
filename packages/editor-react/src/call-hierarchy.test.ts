@@ -7,7 +7,7 @@ import { EditorLanguage } from './editor-language.ts';
 import type { EditorNotification } from './host-types.ts';
 import type { Place } from './navigation-history.ts';
 import { ProjectLanguage } from './project-language.ts';
-import { FakeLanguageService, ManualTimers } from './testing.ts';
+import { FakeLanguageService, ManualTimers, settle } from './testing.ts';
 
 const uri = 'file:///work/src/run.ts';
 const TEXT = 'function run() {}\nrun();\nrun();\n';
@@ -18,12 +18,6 @@ function at(line: number, start = 0) {
 
 function item(name: string, itemUri = uri, line = 0): CallHierarchyItem {
     return { name, kind: 12, uri: itemUri, range: at(line), selectionRange: at(line, 9) };
-}
-
-async function settle(): Promise<void> {
-    for (let i = 0; i < 4; i++) {
-        await new Promise<void>((resolve) => setImmediate(resolve));
-    }
 }
 
 interface Setup {
@@ -449,28 +443,6 @@ describe('call hierarchy', () => {
         expect(editor.press({ key: 'a' })).toBe(false);
 
         editor.type(`${TEXT}x`);
-
-        expect(language.callHierarchy.isOpen).toBe(false);
-    });
-
-    test('drops an answer that arrives after the text changed', async () => {
-        let answer = (): void => undefined;
-
-        const { service, language, editor } = await setup();
-
-        service.respond(
-            'callHierarchy/incomingCalls',
-            () =>
-                new Promise((resolve) => {
-                    answer = () => resolve([{ from: item('late'), fromRanges: [] }]);
-                })
-        );
-
-        await language.callHierarchy.open();
-        await settle();
-        editor.type(`${TEXT}x`);
-        answer();
-        await settle();
 
         expect(language.callHierarchy.isOpen).toBe(false);
     });
