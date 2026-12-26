@@ -426,6 +426,8 @@ function defineSuite(label: string, open: () => Promise<Target>, close: (target:
 
         test.skipIf(!mysql)('a changed column keeps its collation, its clock and its check, and a new one goes before the one moved behind it', async () => {
             const { dialect, schema, session } = target;
+            // MySQL refuses to rename a column a check names; MariaDB keeps that check inside the column.
+            const dayName = label === 'MySQL' ? 'day' : 'date';
 
             await run([
                 [
@@ -445,7 +447,7 @@ function defineSuite(label: string, open: () => Promise<Target>, close: (target:
                 ...original,
                 columns: [
                     id!,
-                    { ...day!, name: 'date' },
+                    { ...day!, name: dayName },
                     column('added', 'date', { defaultValue: 'CURRENT_DATE' }),
                     { ...code!, comment: 'Short' },
                     { ...seen!, name: 'touched', type: 'timestamp', defaultValue: 'CURRENT_TIMESTAMP' }
@@ -455,11 +457,11 @@ function defineSuite(label: string, open: () => Promise<Target>, close: (target:
             await run(alterTableSql(dialect, schema, before, next));
             const after = await read('events');
             const kept = draftOf(dialect, after);
-            expect(kept.columns.map((candidate) => candidate.name)).toEqual(['id', 'date', 'added', 'code', 'touched']);
+            expect(kept.columns.map((candidate) => candidate.name)).toEqual(['id', dayName, 'added', 'code', 'touched']);
             expect(kept.columns[3]!.carried.collation).toBe('CHARACTER SET latin1 COLLATE latin1_bin');
             expect(kept.columns[4]!.carried.updatesClock).toBe(true);
 
-            const refused = await session.execute("INSERT INTO `events` (`id`, `date`) VALUES (1, '1999-01-01')", { schema });
+            const refused = await session.execute(`INSERT INTO \`events\` (\`id\`, \`${dayName}\`) VALUES (1, '1999-01-01')`, { schema });
             expect(refused.results[0]?.kind).toBe('error');
         });
 
