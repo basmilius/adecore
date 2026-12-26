@@ -798,16 +798,45 @@ function patchHunks(text: string): Array<{ path: string; diff: string }> {
     });
 }
 
+/*
+ * The folders the paths of a patch may be relative to, the likeliest first: the one that fits the most files, then the
+ * highest. One file alone cannot tell, since `docs/notes.md` also ends with the path of a `notes.md` at the root.
+ */
+function patchRoots(paths: readonly string[], hunks: readonly { path: string }[]): string[] {
+    const fits = new Map<string, number>();
+
+    for (const path of paths) {
+        for (const hunk of hunks) {
+            if (path === hunk.path || path.endsWith(`/${hunk.path}`)) {
+                const root = path.slice(0, path.length - hunk.path.length);
+                fits.set(root, (fits.get(root) ?? 0) + 1);
+            }
+        }
+    }
+
+    return [...fits].sort(([one, oneFits], [other, otherFits]) => otherFits - oneFits || one.length - other.length).map(([root]) => root);
+}
+
 /* The files a diff of version 2 changes, each with its part of the patch; a file the patch leaves out has none. */
 export function patchChanges(diff: z.infer<typeof PatchSchema>): ChatFileChange[] {
-    // The longest path first, since `docs/notes.md` ends with the path of a `notes.md` at the root too.
-    const hunks = diff.patch?.format === 'git_patch' ? patchHunks(diff.patch.text).sort((one, other) => other.path.length - one.path.length) : [];
+    const hunks = diff.patch?.format === 'git_patch' ? patchHunks(diff.patch.text) : [];
+    const diffs = new Map(hunks.map((hunk) => [hunk.path, hunk.diff]));
+    const changes = validItems(PatchChangeSchema, diff.changes);
 
-    return validItems(PatchChangeSchema, diff.changes).map((change) => ({
-        path: change.path,
-        kind: change.operation === 'add' || change.operation === 'copy' ? 'add' : change.operation === 'delete' ? 'delete' : 'update',
-        diff: hunks.find((hunk) => change.path === hunk.path || change.path.endsWith(`/${hunk.path}`))?.diff ?? ''
-    }));
+    const roots = patchRoots(
+        changes.map((change) => change.path),
+        hunks
+    );
+
+    return changes.map((change) => {
+        const root = roots.find((candidate) => change.path.startsWith(candidate) && diffs.has(change.path.slice(candidate.length)));
+
+        return {
+            path: change.path,
+            kind: change.operation === 'add' || change.operation === 'copy' ? 'add' : change.operation === 'delete' ? 'delete' : 'update',
+            diff: root === undefined ? '' : diffs.get(change.path.slice(root.length))!
+        };
+    });
 }
 
 /*

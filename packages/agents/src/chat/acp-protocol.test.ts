@@ -678,19 +678,16 @@ describe('tool rows', () => {
         expect(unifiedDiff('', '\n')).toBe('@@ -0,0 +1,1 @@\n+\n');
     });
 
-    test('a file of a patch gets its own part, also beside a file of the same name at the root', () => {
+    test.each(['/repo', '/work/docs', ''])('a file of a patch gets its own part, also beside a file of the same name at the root %s', (root) => {
         const section = (path: string, text: string) => `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1,1 +1,1 @@\n-old\n+${text}\n`;
 
         const changes = patchChanges({
             type: 'diff',
-            changes: ['/repo/README.md', '/repo/docs/README.md'].map((path) => ({ operation: 'modify', path })),
+            changes: ['README.md', 'docs/README.md'].map((path) => ({ operation: 'modify', path: root === '' ? path : `${root}/${path}` })),
             patch: { format: 'git_patch', text: section('README.md', 'root') + section('docs/README.md', 'nested') }
         });
 
-        expect(changes.map((change) => [change.path, change.diff])).toEqual([
-            ['/repo/README.md', '@@ -1,1 +1,1 @@\n-old\n+root\n'],
-            ['/repo/docs/README.md', '@@ -1,1 +1,1 @@\n-old\n+nested\n']
-        ]);
+        expect(changes.map((change) => change.diff)).toEqual(['@@ -1,1 +1,1 @@\n-old\n+root\n', '@@ -1,1 +1,1 @@\n-old\n+nested\n']);
     });
 });
 
