@@ -357,6 +357,54 @@ describe('a table SQLite rebuilt', () => {
     });
 });
 
+test('a rebuild keeps what the keys of a table say beyond their columns', () => {
+    const ddl = [
+        'CREATE TABLE members (',
+        '    team TEXT,',
+        '    email TEXT,',
+        '    code TEXT UNIQUE ON CONFLICT IGNORE,',
+        '    note TEXT,',
+        '    PRIMARY KEY (team COLLATE NOCASE, code DESC),',
+        '    CONSTRAINT one UNIQUE (email),',
+        '    UNIQUE ("email" COLLATE NOCASE) ON CONFLICT REPLACE',
+        ')'
+    ].join('\n');
+    const members: TableStructure = {
+        ...structure,
+        name: 'members',
+        columns: ['team', 'email', 'code', 'note'].map((name) => columnInfo(name, 'TEXT')),
+        primaryKey: ['team', 'code'],
+        rowKey: ['team', 'code'],
+        indexes: [
+            { name: 'sqlite_autoindex_members_1', columns: ['code'], unique: true, primary: false },
+            { name: 'sqlite_autoindex_members_2', columns: ['team', 'code'], unique: true, primary: true },
+            { name: 'sqlite_autoindex_members_3', columns: ['email'], unique: true, primary: false },
+            { name: 'sqlite_autoindex_members_4', columns: ['email'], unique: true, primary: false }
+        ],
+        ddl
+    };
+    const original = draftOf(sqlite, members);
+    const draft: TableDraft = {
+        ...original,
+        columns: original.columns.map((column) =>
+            column.name === 'note' ? { ...column, type: 'BLOB' } : column.name === 'email' ? { ...column, name: 'mail' } : column
+        ),
+        indexes: original.indexes.map((index) => ({ ...index, columns: index.columns.map((name) => (name === 'email' ? 'mail' : name)) }))
+    };
+    const db = new Database(':memory:', { strict: true });
+
+    for (const statement of [ddl, ...alterTableSql(sqlite, 'main', members, draft)]) {
+        db.run(statement);
+    }
+
+    expect(sqlIn(db, 'members')).toContain('PRIMARY KEY ("team" COLLATE NOCASE, "code" DESC)');
+    expect(sqlIn(db, 'members')).toContain('UNIQUE ("code") ON CONFLICT IGNORE');
+    db.run("INSERT INTO members VALUES ('a', 'ada@x', 'one', NULL), ('a', 'ADA@X', 'two', NULL), ('b', 'bob@x', 'two', NULL)");
+    expect(db.query('SELECT team, mail, code FROM members').values()).toEqual([['a', 'ADA@X', 'two']]);
+    expect(() => db.run("INSERT INTO members VALUES ('A', 'eve@x', 'two', NULL)")).not.toThrow();
+    expect(db.query('SELECT count(*) FROM members').values()).toEqual([[1]]);
+});
+
 describe('when SQLite checks a foreign key', () => {
     const reference = (referencedTable: string, referencedColumns = ['id']): TableStructure['foreignKeys'][number] => ({
         name: null,

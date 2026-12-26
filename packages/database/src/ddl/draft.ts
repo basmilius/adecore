@@ -5,12 +5,15 @@ import {
     columnClausesOf,
     declaresAutoIncrement,
     foreignKeyTimingsOf,
+    keysOf,
     NO_CLAUSES,
     NO_OPTIONS,
     optionsOf,
     tableChecksOf,
     type CarriedClauses,
     type ForeignKeyTiming,
+    type KeyClauses,
+    type KeyDefinition,
     type TableOptions
 } from './parse.ts';
 
@@ -48,6 +51,8 @@ export interface IndexDraft {
     readonly unique: boolean;
     /* The statement it was made with, where the server keeps one. */
     readonly sql?: string;
+    /* For the index behind an SQLite `UNIQUE`, which has no statement of its own. */
+    readonly clauses?: KeyClauses;
 }
 
 export interface ForeignKeyDraft {
@@ -75,6 +80,7 @@ export interface TableDraft {
     readonly columns: readonly ColumnDraft[];
     /* Names of columns of the draft, in key order. Here and in the lists below, a column whose name is taken goes by its `key`. */
     readonly primaryKey: readonly string[];
+    readonly primaryKeyClauses?: KeyClauses;
     /* Without the primary key, which has its own field. */
     readonly indexes: readonly IndexDraft[];
     readonly foreignKeys: readonly ForeignKeyDraft[];
@@ -170,10 +176,18 @@ function takeTiming(timings: ForeignKeyTiming[], foreignKey: ForeignKeyInfo): st
     return at < 0 ? undefined : timings.splice(at, 1)[0]!.clause;
 }
 
+/* Takes the key an index is behind out of the list, since two may hold the same columns in another collation. */
+function takeKey(keys: KeyDefinition[], columns: readonly string[]): KeyDefinition | undefined {
+    const at = keys.findIndex((key) => !key.primary && sameNames(key.columns, columns));
+
+    return at < 0 ? undefined : keys.splice(at, 1)[0];
+}
+
 export function draftOf({ engine }: Dialect, structure: TableStructure): TableDraft {
     const { ddl } = structure;
     const clauses = columnClausesOf(ddl, engine);
     const timings = foreignKeyTimingsOf(ddl, engine);
+    const keys = engine === 'sqlite' ? keysOf(ddl) : [];
     const countsUp = engine === 'mysql' || ddl === null || declaresAutoIncrement(ddl);
 
     return {
@@ -194,6 +208,7 @@ export function draftOf({ engine }: Dialect, structure: TableStructure): TableDr
             carried: clauses.get(column.name)?.carried ?? NO_CLAUSES
         })),
         primaryKey: structure.primaryKey,
+        primaryKeyClauses: keys.find((key) => key.primary),
         indexes: structure.indexes
             .filter((index) => !index.primary)
             .map((index) => ({
@@ -202,7 +217,8 @@ export function draftOf({ engine }: Dialect, structure: TableStructure): TableDr
                 name: index.name,
                 columns: index.columns,
                 unique: index.unique,
-                sql: index.sql
+                sql: index.sql,
+                clauses: isAutoIndex(index.name) ? takeKey(keys, index.columns) : undefined
             })),
         foreignKeys: structure.foreignKeys.map((foreignKey, at) => ({
             ...foreignKeyDraftOf(foreignKey, at),

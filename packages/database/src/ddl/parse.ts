@@ -164,6 +164,64 @@ export function tableChecksOf(ddl: string | null, engine: Engine): string[] {
     return items.filter((item) => /^(?:CONSTRAINT\s+(?:\w+|"+)\s+)?CHECK\s*\(/i.test(outlineOf(item, engine)));
 }
 
+/* What a `UNIQUE` or `PRIMARY KEY` of an SQLite table says beyond its columns. */
+export interface KeyClauses {
+    /* What follows a column, such as `COLLATE NOCASE`, by its name in lower case. */
+    readonly terms: ReadonlyMap<string, string>;
+    /* `ON CONFLICT REPLACE`; empty without one. */
+    readonly conflict: string;
+}
+
+export interface KeyDefinition extends KeyClauses {
+    readonly primary: boolean;
+    /* In lower case. */
+    readonly columns: readonly string[];
+}
+
+const TABLE_KEY = /^(?:CONSTRAINT\s+(?:\w+|"+)\s+)?(UNIQUE|PRIMARY\s+KEY)\s*\(/i;
+const COLUMN_KEY = /\b(?:(UNIQUE)|PRIMARY\s+KEY(?:\s+(?:ASC|DESC))?)\b(\s+ON\s+CONFLICT\s+\w+)?/gi;
+const CONFLICT = /\bON\s+CONFLICT\s+\w+/i;
+
+/* The keys an SQLite table declares, in the order in which it makes an index for each. */
+export function keysOf(ddl: string | null): KeyDefinition[] {
+    const keys = (definitionOf(ddl, 'sqlite')?.items ?? []).flatMap((item): KeyDefinition[] => {
+        const outline = outlineOf(item, 'sqlite');
+        const kind = TABLE_KEY.exec(outline)?.[1];
+
+        if (kind === undefined) {
+            const name = leadingName(item).toLowerCase();
+
+            return [...outline.matchAll(COLUMN_KEY)].map((match) => ({
+                primary: match[1] === undefined,
+                columns: [name],
+                terms: new Map(),
+                conflict: (match[2] ?? '').trim()
+            }));
+        }
+
+        const { items, tail } = definitionOf(item, 'sqlite')!;
+        const terms = items.map((term) => [leadingName(term).toLowerCase(), term.slice(writtenName(term).length).trim()] as const);
+
+        return [
+            {
+                primary: kind.toUpperCase() !== 'UNIQUE',
+                columns: terms.map(([name]) => name),
+                terms: new Map(terms),
+                conflict: CONFLICT.exec(tail)?.[0] ?? ''
+            }
+        ];
+    });
+
+    const made = new Set<string>();
+
+    // SQLite makes no second index for a key that says the same as another.
+    return keys.filter(({ columns, terms }) => {
+        const same = JSON.stringify(columns.map((name) => [name, (terms.get(name) ?? '').toLowerCase()]));
+
+        return !made.has(same) && made.add(same);
+    });
+}
+
 export interface ForeignKeyTiming {
     readonly columns: readonly string[];
     readonly referencedTable: string;

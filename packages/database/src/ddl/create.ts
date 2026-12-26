@@ -2,7 +2,7 @@ import { sqlLiteral } from '../sql.ts';
 import { columnSql } from './column.ts';
 import { columnList, quote, sqliteSchemaPrefix, tableName, type Dialect } from './dialect.ts';
 import { isAutoIndex, type ForeignKeyDraft, type IndexDraft, type TableDraft } from './draft.ts';
-import { indexConditionOf, indexTargetOf, type TableOptions } from './parse.ts';
+import { indexConditionOf, indexTargetOf, type KeyClauses, type TableOptions } from './parse.ts';
 
 const INDENT = '    ';
 
@@ -78,6 +78,13 @@ export function recreateIndexSql(dialect: Dialect, schema: string, table: string
     return index.sql === undefined ? createIndexSql(dialect, schema, table, index) : `${createIndexHead(dialect, schema, index)} ${indexTargetOf(index.sql)}`;
 }
 
+/* A key of an SQLite table with what it said beyond its columns, or two values that differ only in case would no longer be the same. */
+function keySql(dialect: Dialect, word: 'PRIMARY KEY' | 'UNIQUE', columns: readonly string[], clauses?: KeyClauses): string {
+    const terms = columns.map((name) => `${quote(dialect, name)} ${clauses?.terms.get(name.toLowerCase()) ?? ''}`.trimEnd());
+
+    return `${word} (${terms.join(', ')}) ${clauses?.conflict ?? ''}`.trimEnd();
+}
+
 interface CreateParts {
     readonly table: string;
     /* SQLite creates its indexes after the table, where MySQL declares them inside it. */
@@ -97,7 +104,7 @@ export function createTableParts(dialect: Dialect, schema: string, draft: TableD
     const lines = draft.columns.map((column) => columnSql(dialect, column, { inlinePrimaryKey: column.name === autoColumn }));
 
     if (draft.primaryKey.length > 0 && autoColumn === undefined) {
-        lines.push(`PRIMARY KEY (${columnList(dialect, draft.primaryKey)})`);
+        lines.push(keySql(dialect, 'PRIMARY KEY', draft.primaryKey, draft.primaryKeyClauses));
     }
 
     const separate: IndexDraft[] = [];
@@ -106,7 +113,7 @@ export function createTableParts(dialect: Dialect, schema: string, draft: TableD
         if (!sqlite) {
             lines.push(inlineIndexSql(dialect, index));
         } else if (isAutoIndex(index.name) && index.unique) {
-            lines.push(`UNIQUE (${columnList(dialect, index.columns)})`);
+            lines.push(keySql(dialect, 'UNIQUE', index.columns, index.clauses));
         } else if (!isAutoIndex(index.name)) {
             separate.push(index);
         }
