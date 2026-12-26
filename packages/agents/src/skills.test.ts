@@ -52,6 +52,27 @@ describe('parseFrontmatter', () => {
         expect(parseFrontmatter('---\ndescription: |\n  one\n  two\n---\n').description).toBe('one\ntwo');
     });
 
+    test('reads a block scalar over blank lines, under any header, with its quotes', () => {
+        const description = (header: string, ...lines: string[]): string | undefined =>
+            parseFrontmatter(['---', `description: ${header}`, ...lines, 'license: MIT', '---', ''].join('\n')).description;
+
+        expect(description('|', '  one', '', '  two')).toBe('one\n\ntwo');
+        expect(description('>-', '  one', '  more', '', '  two')).toBe('one more\ntwo');
+        expect(description('>+', '  one', '')).toBe('one');
+        expect(description('|2-', '  one', '    two')).toBe('one\n  two');
+        expect(description('> # folded', '  Use for:', '    - a', '    - b', '  and more')).toBe('Use for:\n  - a\n  - b\nand more');
+        expect(description('>-', '  "Foo" does it, or "bar"')).toBe('"Foo" does it, or "bar"');
+        expect(parseFrontmatter('---\ndescription: |\n\n  one\nlicense: MIT\n---\n')).toEqual({ description: 'one', license: 'MIT' });
+    });
+
+    test('reads a value that goes on over indented lines and undoes the escapes of its quotes', () => {
+        const fields = parseFrontmatter(
+            ['---', 'plain: one', '  two', "single: 'it''s'", 'double: "a \\"b\\"', '  \\u00e9\\U0001F600 C:\\\\d"', "bare: 'a' or 'b'", '---'].join('\n')
+        );
+
+        expect(fields).toEqual({ plain: 'one two', single: "it's", double: 'a "b" é😀 C:\\d', bare: "'a' or 'b'" });
+    });
+
     test('a file without front matter has no fields', () => {
         expect(parseFrontmatter('# Title\n')).toEqual({});
     });
@@ -298,6 +319,16 @@ describe('SkillIndex', () => {
         index.forget('claude', project);
         expect((await index.list('claude', project)).map((skill) => skill.name)).toContain('fresh');
         await rm(join(project, '.claude', 'skills', 'fresh'), { recursive: true });
+    });
+
+    test('never keeps a scan that was still running when its folder was forgotten', async () => {
+        const index = new SkillIndex({ home });
+        const running = index.list('claude', project);
+        index.forget('claude', project);
+        await running;
+        await writeSkill(join(project, '.claude', 'skills'), 'meanwhile', '---\nname: meanwhile\ndescription: New.\n---\n');
+        expect((await index.list('claude', project)).map((skill) => skill.name)).toContain('meanwhile');
+        await rm(join(project, '.claude', 'skills', 'meanwhile'), { recursive: true });
     });
 
     test('scans the configuration folder a call names apart from the default one', async () => {

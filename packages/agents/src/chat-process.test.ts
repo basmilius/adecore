@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, jest, test } from 'bun:test';
-import { ChatChild, killProcessTree, LineSplitter, readStreamLines, StreamTail, type ChatSpawnOptions } from './chat-process.ts';
+import { join } from 'node:path';
+import { ChatChild, killProcessTree, LineSplitter, readStreamLines, spawnChatProcess, StreamTail, type ChatSpawnOptions } from './chat-process.ts';
 
 /* A process that only records what it is told, and exits when the test says so. */
 function fakeChild(onExit: (exitCode: number | null, stderr: string | null) => void = () => undefined) {
@@ -46,6 +47,20 @@ function fakeChild(onExit: (exitCode: number | null, stderr: string | null) => v
 
 afterEach(() => {
     jest.useRealTimers();
+});
+
+describe('spawnChatProcess', () => {
+    test('says whether the folder, the command or the right to run it is missing', () => {
+        const start = (command: string, cwd: string) => () => spawnChatProcess({ command: [command], cwd, env: {}, onExit: () => undefined });
+
+        const missing = join(import.meta.dir, 'missing');
+        expect(start(process.execPath, missing)).toThrow(`Could not start ${process.execPath}: the folder ${missing} does not exist`);
+        expect(start(missing, import.meta.dir)).toThrow(`Could not start ${missing}: no such executable`);
+
+        if (process.platform !== 'win32') {
+            expect(start(import.meta.path, import.meta.dir)).toThrow(`Could not start ${import.meta.path}: the system refused to run it`);
+        }
+    });
 });
 
 describe('ChatChild', () => {

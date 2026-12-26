@@ -70,15 +70,75 @@ interface SkillRootOptions {
 
 const NAME = /^[A-Za-z][A-Za-z0-9_:-]*$/;
 
-function unquote(value: string): string {
-    const quoted = /^(['"])([\s\S]*)\1$/.exec(value);
+// The header of a block scalar: its style, then a chomping sign and an indentation digit in either order.
+const BLOCK_HEADER = /^([|>])[+-]?([1-9])?[+-]?(?:[ \t]+#.*)?$/;
 
-    return quoted ? quoted[2]! : value;
+const SINGLE_QUOTED = /^'((?:[^']|'')*)'$/;
+const DOUBLE_QUOTED = /^"((?:[^"\\]|\\[\s\S])*)"$/;
+const ESCAPE = /\\(?:x([0-9A-Fa-f]{2})|u([0-9A-Fa-f]{4})|U(00(?:0[0-9A-Fa-f]|10)[0-9A-Fa-f]{4})|([nrt"\\/ ]))/g;
+const ESCAPED_BREAKS: Record<string, string> = { n: '\n', r: '\r', t: '\t' };
+
+/* An inline value without its quotes, and with the escapes of that quote style undone. */
+function unquote(value: string): string {
+    const single = SINGLE_QUOTED.exec(value);
+
+    if (single) {
+        return single[1]!.replaceAll("''", "'");
+    }
+
+    const double = DOUBLE_QUOTED.exec(value);
+
+    if (double) {
+        return double[1]!.replace(ESCAPE, (_escape, short?: string, medium?: string, long?: string, character?: string) => {
+            const hex = short ?? medium ?? long;
+
+            return hex === undefined ? (ESCAPED_BREAKS[character!] ?? character!) : String.fromCodePoint(Number.parseInt(hex, 16));
+        });
+    }
+
+    return value;
+}
+
+/* Folds lines the way YAML does: a break becomes a space, blank lines stay as breaks, and a line indented further keeps the breaks around it. */
+function foldLines(lines: readonly string[]): string {
+    let text = '';
+    let blank = 0;
+    let previous = '';
+
+    for (const line of lines) {
+        if (line === '') {
+            blank++;
+            continue;
+        }
+
+        if (/^\s/.test(line) || /^\s/.test(previous)) {
+            text += '\n'.repeat(blank + 1);
+        } else {
+            text += blank === 0 ? ' ' : '\n'.repeat(blank);
+        }
+
+        text += line;
+        previous = line;
+        blank = 0;
+    }
+
+    return text;
+}
+
+function blockScalar(lines: readonly string[], folded: boolean, indentation: number | null): string {
+    const indentOf = (line: string): number => line.search(/\S|$/);
+
+    const first = lines.find((line) => line !== '');
+    const indent = indentation ?? (first === undefined ? 0 : indentOf(first));
+    const text = lines.map((line) => line.slice(Math.min(indent, indentOf(line))));
+
+    return folded ? foldLines(text) : text.join('\n');
 }
 
 /*
  * The `key: value` pairs of a SKILL.md front matter. Enough YAML for what a skill file holds: flat
  * keys, quoted or bare values, and the block scalars (`>-`, `|`) a long description is written as.
+ * Blank space around a value is dropped, whatever the header of a block scalar says about it.
  */
 export function parseFrontmatter(text: string): Record<string, string> {
     const match = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text);
@@ -97,21 +157,18 @@ export function parseFrontmatter(text: string): Record<string, string> {
             continue;
         }
 
-        let value = pair[2]!.trim();
+        const inline = pair[2]!.trim();
+        const below: string[] = [];
 
-        if (value === '' || value === '>' || value === '>-' || value === '|' || value === '|-') {
-            // A block scalar puts the value on the indented lines under it; `|` keeps the newlines.
-            const keepNewlines = value.startsWith('|');
-            const parts: string[] = [];
-
-            while (i + 1 < lines.length && /^[ \t]+\S/.test(lines[i + 1]!)) {
-                parts.push(lines[++i]!.trim());
-            }
-
-            value = parts.join(keepNewlines ? '\n' : ' ');
+        while (i + 1 < lines.length && /^(?:[ \t]|$)/.test(lines[i + 1]!)) {
+            below.push(lines[++i]!.trimEnd());
         }
 
-        fields[pair[1]!] = unquote(value);
+        const header = BLOCK_HEADER.exec(inline);
+
+        fields[pair[1]!] = header
+            ? blockScalar(below, header[1] === '>', header[2] === undefined ? null : Number(header[2])).trim()
+            : unquote(foldLines([inline, ...below.map((line) => line.trim())]).trim());
     }
 
     return fields;
@@ -423,7 +480,8 @@ export interface SkillListOptions {
 /* The skills of one CLI in one folder, scanned at most once per half minute. There is no watcher. */
 export class SkillIndex {
     private readonly options: SkillRootOptions;
-    private readonly cache = new Map<string, { at: number; skills: ChatSkill[] }>();
+    // A scan is cached from its start, so one that `forget` dropped halfway never comes back.
+    private readonly cache = new Map<string, { at: number; skills: Promise<ChatSkill[]> }>();
 
     constructor(options: SkillRootOptions = {}) {
         this.options = options;
@@ -438,10 +496,18 @@ export class SkillIndex {
         }
 
         const claudeConfigDir = options.claudeConfigDir ?? this.options.claudeConfigDir;
-        const skills = await discoverSkills(kind, cwd, { ...this.options, claudeConfigDir });
-        this.cache.set(key, { at: Date.now(), skills });
+        const scan = { at: Date.now(), skills: discoverSkills(kind, cwd, { ...this.options, claudeConfigDir }) };
+        this.cache.set(key, scan);
 
-        return skills;
+        try {
+            return await scan.skills;
+        } catch (e) {
+            if (this.cache.get(key) === scan) {
+                this.cache.delete(key);
+            }
+
+            throw e;
+        }
     }
 
     /* Drops the scan of one CLI in one folder, so the next look reads the disk again. */
