@@ -148,8 +148,8 @@ export function createDatabaseClient(transport: DatabaseTransport, options: Data
         let opened: Opened | null = null;
         let opening: Promise<Opened> | null = null;
         let generation = 0;
-        /* The id of the session on the server that holds an open transaction, which no session opened after it has. */
-        let transacting: string | null = null;
+        /* The session on the server that holds an open transaction. Never compared by id, since a helper that started again hands out the same ones. */
+        let transacting: Opened | null = null;
 
         /* A session that was closed and is used again is the one of its channel again, so the client makes no second one beside it. */
         const track = (): void => {
@@ -187,19 +187,17 @@ export function createDatabaseClient(transport: DatabaseTransport, options: Data
             return opening;
         };
 
-        /* By the session that answered: another may be open by now, after a read found that one gone. */
-        const noteTransaction = (answered: string, active: boolean): void => {
-            if (active) {
-                transacting = answered;
-            } else if (transacting === answered) {
-                transacting = null;
+        /* A late answer of a session that is gone says nothing of the one opened since. */
+        const noteTransaction = (answered: Opened | null, active: boolean): void => {
+            if (answered !== null && answered === opened) {
+                transacting = active ? answered : null;
             }
         };
 
         /* Reads are safe to send twice, so they open again and retry once; a write is not, so it only drops the session. */
         const request = async <M extends DatabaseMethod>(
             method: M,
-            build: (session: string) => DatabaseParams<M>,
+            build: (session: string, current: Opened) => DatabaseParams<M>,
             requestOptions: RequestOptions | undefined,
             retryableRead: boolean,
             settles = false
@@ -218,7 +216,7 @@ export function createDatabaseClient(transport: DatabaseTransport, options: Data
                     throw cancelledError();
                 }
 
-                const params = build(current.session);
+                const params = build(current.session, current);
 
                 try {
                     const result = await send(method, params, signal, settles);
@@ -275,7 +273,7 @@ export function createDatabaseClient(transport: DatabaseTransport, options: Data
                 return connection;
             },
             get inTransaction() {
-                return opened !== null && transacting === opened.session;
+                return opened !== null && transacting === opened;
             },
             async server(requestOptions) {
                 if (requestOptions?.signal?.aborted) {
@@ -316,17 +314,17 @@ export function createDatabaseClient(transport: DatabaseTransport, options: Data
             },
             async execute(sql, executeOptions) {
                 const { signal: _signal, needsTransaction, ...rest } = executeOptions ?? {};
-                let used = '';
+                let used: Opened | null = null;
 
-                const paramsOf = (id: string): DatabaseParams<'execute'> => {
-                    if (needsTransaction && transacting !== id) {
+                const paramsOf = (id: string, current: Opened): DatabaseParams<'execute'> => {
+                    if (needsTransaction && transacting !== current) {
                         throw new DatabaseRequestError(
                             'unknown-session',
                             'The server lost the session and the transaction that was open in it, so nothing ran.'
                         );
                     }
 
-                    used = id;
+                    used = current;
 
                     return { session: id, sql, ...rest };
                 };
@@ -344,8 +342,15 @@ export function createDatabaseClient(transport: DatabaseTransport, options: Data
                 return request('page', (id) => ({ session: id, sql, ...query }), requestOptions, true);
             },
             async transaction(action, requestOptions) {
-                let used = '';
-                const { active } = await request('transaction', (id) => ({ session: (used = id), action }), requestOptions, false);
+                let used: Opened | null = null;
+
+                const paramsOf = (id: string, current: Opened): DatabaseParams<'transaction'> => {
+                    used = current;
+
+                    return { session: id, action };
+                };
+
+                const { active } = await request('transaction', paramsOf, requestOptions, false);
                 noteTransaction(used, active);
 
                 return active;
