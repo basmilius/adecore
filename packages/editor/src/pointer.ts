@@ -34,8 +34,8 @@ export interface PointerHost {
     scrolled(): void;
 }
 
-/* What a drag selects by: characters, or the words or lines the press started on. `drop` is no selection at all: the press was on a selection, and a drag carries its text. */
-type DragUnit = 'character' | 'word' | 'line' | 'drop';
+/* What a drag selects by: characters, or the words or lines the press started on. */
+type DragUnit = 'character' | 'word' | 'line';
 
 /* A press on a selection: it waits for the pointer to move this far before it carries the text, and without that it is a click. */
 interface Carry {
@@ -94,10 +94,6 @@ export class PointerSelection {
         this.host = host;
     }
 
-    get dragging(): boolean {
-        return this.drag !== undefined;
-    }
-
     /* A press in the text, or on a line number, which selects the line and drags by lines. */
     start(event: PointerEvent, area: 'text' | 'gutter' = 'text'): void {
         const { model, viewport } = this.host;
@@ -134,8 +130,6 @@ export class PointerSelection {
         const selected = count === 1 && area === 'text' && !event.shiftKey && !event.altKey ? this.host.selectionAt(event.clientX, event.clientY) : null;
 
         if (selected !== null) {
-            this.drag.unit = 'drop';
-
             this.drag.carry = {
                 from: Math.min(selected.anchor, selected.head),
                 to: Math.max(selected.anchor, selected.head),
@@ -188,7 +182,6 @@ export class PointerSelection {
 
         this.drag.unit = unit;
         this.drag.saved = saved;
-        this.drag.selections = base;
         this.host.model.setSelections([...base, { anchor: saved.from, head: saved.to }]);
     }
 
@@ -251,8 +244,8 @@ export class PointerSelection {
     }
 
     /* The pointer went up, or was taken away: a selection that was carried lands, and one that was only pressed gives way to a caret. */
-    end(event?: PointerEvent): void {
-        if (this.drag !== undefined && event !== undefined && event.pointerId !== this.drag.id) {
+    end(event: PointerEvent): void {
+        if (this.drag !== undefined && event.pointerId !== this.drag.id) {
             return;
         }
 
@@ -272,13 +265,13 @@ export class PointerSelection {
 
         this.host.setDropCaret(null);
 
-        if (event?.type === 'pointercancel') {
+        if (event.type === 'pointercancel') {
             return;
         }
 
         if (!carry.active) {
             this.host.model.setSelections([{ anchor: carry.pressOffset, head: carry.pressOffset }]);
-        } else if (carry.target !== null && event !== undefined) {
+        } else if (carry.target !== null) {
             this.host.drop(carry.from, carry.to, carry.target, this.host.copyHeld(event));
         }
     }

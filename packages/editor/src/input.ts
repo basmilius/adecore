@@ -1,33 +1,5 @@
 import type { Selection, TextEdit } from '@adecore/editor-core';
 
-/* The one stretch two texts differ in, found from both ends and never inside a surrogate pair. */
-export function findChange(before: string, after: string): TextEdit {
-    let from = 0;
-
-    while (from < before.length && from < after.length && before[from] === after[from]) {
-        from++;
-    }
-
-    if (from > 0 && /[\uDC00-\uDFFF]/.test(before[from] ?? '') && /[\uD800-\uDBFF]/.test(before[from - 1]!)) {
-        from--;
-    }
-
-    let endBefore = before.length;
-    let endAfter = after.length;
-
-    while (endBefore > from && endAfter > from && before[endBefore - 1] === after[endAfter - 1]) {
-        endBefore--;
-        endAfter--;
-    }
-
-    if (endBefore < before.length && /[\uDC00-\uDFFF]/.test(before[endBefore] ?? '') && /[\uD800-\uDBFF]/.test(before[endBefore - 1] ?? '')) {
-        endBefore++;
-        endAfter++;
-    }
-
-    return { from, to: endBefore, text: after.slice(from, endAfter) };
-}
-
 /* One replacement per selection, with the carets after what each inserted. */
 export function replacementEdits(selections: readonly Selection[], text: string): { edits: TextEdit[]; selections: Selection[] } {
     const sorted = selections

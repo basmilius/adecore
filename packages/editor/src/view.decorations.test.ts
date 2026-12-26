@@ -91,7 +91,7 @@ describe('inlays and widgets', () => {
 
     test('draws a widget row above a line', () => {
         const { host, view } = mount('a\nb');
-        view.setBlockWidgets('test', [{ id: 'w', at: 2, placement: 'above', text: 'hello', height: 30 }]);
+        view.setBlockWidgets('test', [{ id: 'w', at: 2, placement: 'above', height: 30, render: (container) => (container.textContent = 'hello') }]);
         expect(host.querySelector('.se-block')!.textContent).toBe('hello');
         expect(view.layout.rows.map((row) => row.key)).toEqual(['line:0', 'block:w', 'line:1']);
     });
@@ -267,6 +267,13 @@ describe('the notice', () => {
 describe('change marks', () => {
     const text = Array.from({ length: 30 }, (_, i) => `line ${i + 1}`).join('\n');
 
+    const marked = (host: HTMLElement): string[] =>
+        [...host.querySelectorAll('.se-line-number')].flatMap((item) => {
+            const mark = item.querySelector('.se-change');
+
+            return mark ? [`${item.textContent}:${mark.className.replace('se-change se-change-', '')}`] : [];
+        });
+
     test('draw a bar in the gutter beside each marked line and a triangle for a removal', () => {
         const { host, view } = mount(text);
 
@@ -277,13 +284,7 @@ describe('change marks', () => {
             { kind: 'deleted', startLine: 2, endLine: 2 }
         ]);
 
-        const marked = [...host.querySelectorAll('.se-line-number')].flatMap((item) => {
-            const mark = item.querySelector('.se-change');
-
-            return mark ? [`${item.textContent}:${mark.className.replace('se-change se-change-', '')}`] : [];
-        });
-
-        expect(marked).toEqual(['2:added', '3:added', '5:modified', '8:deleted']);
+        expect(marked(host)).toEqual(['2:added', '3:added', '5:modified', '8:deleted']);
     });
 
     test('give way to the bar of a highlight that draws the gutter as a review, and keep the scroll ticks', () => {
@@ -313,59 +314,20 @@ describe('change marks', () => {
         const { host, model, view } = mount(text);
         view.setChangeMarks([{ kind: 'modified', startLine: 5, endLine: 5 }]);
         model.applyEdits([{ from: 0, to: 0, text: 'new\nnew\n' }]);
-        const marked = [...host.querySelectorAll('.se-line-number')].filter((item) => item.querySelector('.se-change')).map((item) => item.textContent);
-        expect(marked).toEqual(['7']);
-    });
-
-    test('layers draw together, the later layer wins a shared line and clearing one leaves the other', () => {
-        const { host, view } = mount(text);
-
-        const marked = (): string[] =>
-            [...host.querySelectorAll('.se-line-number')].flatMap((item) => {
-                const mark = item.querySelector('.se-change');
-
-                return mark ? [`${item.textContent}:${mark.className.replace('se-change se-change-', '')}`] : [];
-            });
-
-        view.setChangeMarks([{ kind: 'added', startLine: 2, endLine: 3 }]);
-        view.setChangeMarks([{ kind: 'modified', startLine: 3, endLine: 4 }], 'patch');
-        expect(marked()).toEqual(['2:added', '3:modified', '4:modified']);
-        view.setChangeMarks([], 'patch');
-        expect(marked()).toEqual(['2:added', '3:added']);
+        expect(marked(host)).toEqual(['7:modified']);
     });
 
     test('let the later layer win a shared line for every kind, in the gutter and in the scroll track', () => {
         const { host, view } = mount(text);
-
-        const marked = (): string[] =>
-            [...host.querySelectorAll('.se-line-number')].flatMap((item) => {
-                const mark = item.querySelector('.se-change');
-
-                return mark ? [`${item.textContent}:${mark.className.replace('se-change se-change-', '')}`] : [];
-            });
-
         const ticks = (): string[] => [...new Set([...host.querySelectorAll('.se-tick')].map((tick) => tick.className.replace('se-tick se-tick-', '')))];
-
         view.setChangeMarks([{ kind: 'added', startLine: 2, endLine: 3 }]);
         view.setChangeMarks([{ kind: 'deleted', startLine: 3, endLine: 3 }], 'patch');
-        expect(marked()).toEqual(['2:added', '3:deleted']);
+        expect(marked(host)).toEqual(['2:added', '3:deleted']);
         view.setChangeMarks([], 'patch');
         view.setChangeMarks([{ kind: 'added', startLine: 10, endLine: 12 }], 'base');
         view.setChangeMarks([{ kind: 'modified', startLine: 10, endLine: 12 }], 'patch');
-        expect(marked()).toEqual(['2:added', '3:added', '10:modified', '11:modified', '12:modified']);
+        expect(marked(host)).toEqual(['2:added', '3:added', '10:modified', '11:modified', '12:modified']);
         expect(ticks()).toEqual(['added', 'modified']);
-    });
-
-    test('keep a removal below an added line of the same layer', () => {
-        const { host, view } = mount(text);
-
-        view.setChangeMarks([
-            { kind: 'added', startLine: 4, endLine: 4 },
-            { kind: 'deleted', startLine: 4, endLine: 4 }
-        ]);
-
-        const marked = [...host.querySelectorAll('.se-line-number')].flatMap((item) => (item.querySelector('.se-change-added') ? [item.textContent] : []));
-        expect(marked).toEqual(['4']);
     });
 
     test('and the find matches are ticks in the scroll track', () => {
@@ -438,14 +400,14 @@ describe('attribution marks', () => {
         const seen: (string | null)[] = [];
         view.onAttributionHover((hover) => seen.push(hover === null ? null : `${hover.id}:${hover.rect.top}-${hover.rect.bottom}:${hover.rect.right}`));
         view.setAttributionMarks([{ id: 'a', startLine: 2, endLine: 3, color: '--agent-1' }]);
-        gutterEdge('pointermove', 1, 2);
-        gutterEdge('pointermove', 1, 4);
-        gutterEdge('pointermove', 2, 2);
-        gutterEdge('pointermove', 2, 20);
+        gutterEdge(1, 2);
+        gutterEdge(1, 4);
+        gutterEdge(2, 2);
+        gutterEdge(2, 20);
         view.gutterElement.dispatchEvent(new (window as unknown as { Event: typeof Event }).Event('pointerleave'));
         expect(seen).toEqual(['a:20-40:64', 'a:40-60:64', null]);
-        gutterEdge('pointermove', 1, 6);
-        gutterEdge('pointermove', 1, 7);
+        gutterEdge(1, 6);
+        gutterEdge(1, 7);
         expect(seen).toEqual(['a:20-40:64', 'a:40-60:64', null, 'a:20-40:64', null]);
     });
 
@@ -454,7 +416,7 @@ describe('attribution marks', () => {
         const seen: (string | null)[] = [];
         view.onAttributionHover((hover) => seen.push(hover?.id ?? null));
         view.setAttributionMarks([{ id: 'a', startLine: 2, endLine: 3, color: '--agent-1' }]);
-        gutterEdge('pointermove', 1, 2);
+        gutterEdge(1, 2);
         view.setAttributionMarks([]);
         expect(seen).toEqual(['a', null]);
     });
@@ -474,9 +436,9 @@ describe('change mark hover', () => {
             ],
             'git'
         );
-        gutterEdge('pointermove', 0, 2);
+        gutterEdge(0, 2);
         expect(seen.at(-1)).toMatchObject({ layer: 'git', line: 1, mark: { kind: 'modified', startLine: 1, endLine: 1 } });
-        gutterEdge('pointermove', 1, 2);
+        gutterEdge(1, 2);
         expect(seen.at(-1)).toMatchObject({ line: 2, mark: { startLine: 2, endLine: 3 } });
         view.setChangeMarks([{ kind: 'added', startLine: 2, endLine: 2 }], 'review');
         expect(seen.at(-1)).toMatchObject({ layer: 'review', mark: { kind: 'added' } });
@@ -507,7 +469,7 @@ describe('change mark hover', () => {
         const seen: (EditorChangeMarkHover | null)[] = [];
         view.onChangeMarkHover((hover) => seen.push(hover));
         view.setChangeMarks([{ kind: 'added', startLine: 2, endLine: 3 }]);
-        gutterEdge('pointermove', 1, 2);
+        gutterEdge(1, 2);
         expect(seen.at(-1)?.line).toBe(2);
         const viewport = host.querySelector<HTMLElement>('.se-viewport')!;
         viewport.scrollTop = 20;
@@ -515,9 +477,7 @@ describe('change mark hover', () => {
         expect(seen.at(-1)).toMatchObject({ line: 3, rect: { top: 20, bottom: 40 } });
         model.applyEdits([{ from: 0, to: 0, text: 'inserted\n' }]);
         expect(seen.at(-1)?.mark).toMatchObject({ startLine: 3, endLine: 4 });
-        const touch = new (window as unknown as { Event: typeof Event }).Event('pointermove');
-        Object.assign(touch, { clientX: 62, clientY: 25, pointerType: 'touch' });
-        view.gutterElement.dispatchEvent(touch);
+        pointer(window, view.gutterElement, 'pointermove', 62, 25, { pointerType: 'touch' });
         expect(seen.at(-1)).toBeNull();
     });
 
@@ -527,7 +487,7 @@ describe('change mark hover', () => {
         view.onChangeMarkHover((hover) => seen.push(hover));
         view.setChangeMarks([{ kind: 'modified', startLine: 2, endLine: 2 }]);
         view.setAttributionMarks([{ id: 'agent', startLine: 2, endLine: 2, color: '--agent-1' }]);
-        gutterEdge('pointermove', 1, 2);
+        gutterEdge(1, 2);
         expect(seen.at(-1)?.mark.kind).toBe('modified');
         view.setLineHighlights([{ startLine: 2, endLine: 2, color: '--agent-1', bar: 'solid' }]);
         expect(seen.at(-1)).toBeNull();
@@ -567,8 +527,7 @@ function hoverable(text: string) {
     return {
         ...mounted,
         /* A pointer move in the gutter, `fromEdge` pixels left of the text and `line` rows down, zero-based. */
-        gutterEdge: (type: 'pointermove', line: number, fromEdge: number) =>
-            pointer(mounted.window, mounted.view.gutterElement, type, 64 - fromEdge, line * 20 + 5)
+        gutterEdge: (line: number, fromEdge: number) => pointer(mounted.window, mounted.view.gutterElement, 'pointermove', 64 - fromEdge, line * 20 + 5)
     };
 }
 

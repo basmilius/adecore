@@ -1,6 +1,6 @@
 import type { Selection } from '@adecore/editor-core';
 import { stopCount, xOfStop } from './geometry-stops.ts';
-import { type EditorLayout, TEXT_PADDING } from './layout.ts';
+import type { EditorLayout } from './layout.ts';
 
 export interface ContentPoint {
     x: number;
@@ -9,7 +9,7 @@ export interface ContentPoint {
 
 /* The cell of a monospaced grid an x falls in, which stands in for the visual column since a tab is a whole number of cells. */
 function cellAt(layout: EditorLayout, x: number): number {
-    return Math.max(0, Math.round((x - TEXT_PADDING) / layout.metrics.charWidth));
+    return Math.max(0, Math.round(x / layout.metrics.charWidth));
 }
 
 /*
@@ -39,9 +39,9 @@ export function columnSelections(layout: EditorLayout, from: ContentPoint, to: C
         const geometry = layout.geometry(row);
         const endX = geometry.rowStarts.length > 1 ? geometry.rowEnds[0]! : xOfStop(geometry, stopCount(geometry) - 1);
 
-        const offsetAt = (cell: number): number => layout.offsetAtX(geometry, 0, TEXT_PADDING + cell * charWidth).offset;
+        const offsetAt = (cell: number): number => layout.offsetAtX(geometry, 0, cell * charWidth).offset;
 
-        if (cellAt(layout, endX + TEXT_PADDING) < left) {
+        if (cellAt(layout, endX) < left) {
             if (left === right) {
                 const end = document.getLine(line).end;
                 result.push({ anchor: end, head: end });

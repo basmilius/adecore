@@ -61,7 +61,7 @@ describe('rendering', () => {
         const everything = Object.keys(BIDI_CONTROLS).join('x');
         const { page } = mountEditor({ text: everything });
         const labels = [...page.host.querySelectorAll('.se-bidi')].map((sign) => sign.textContent);
-        expect(labels).toEqual(Object.values(BIDI_CONTROLS).map((control) => control.label));
+        expect(labels).toEqual(Object.values(BIDI_CONTROLS));
         expect(RAW.test(page.host.querySelector('.se-line')!.textContent!)).toBe(false);
         expect(Object.keys(BIDI_CONTROLS)).toHaveLength(12);
     });

@@ -452,13 +452,11 @@ test('release rejects an active multi-page job and prevents its later client cal
     const host = setup();
     const queue = new FindSearchQueue(host.options);
     const betweenPages = deferred<void>();
-    let currentAfterRelease = true;
 
     const result = queue
-        .request(async (client, isCurrent) => {
+        .request(async (client) => {
             await client.search({ revision: 0, text: 'word' }, query);
             await betweenPages.promise;
-            currentAfterRelease = isCurrent();
             await client.search({ revision: 0, text: 'word' }, query);
 
             return 1;
@@ -472,7 +470,6 @@ test('release rejects an active multi-page job and prevents its later client cal
     expect(await result).toBe('superseded');
     betweenPages.resolve();
     await flush();
-    expect(currentAfterRelease).toBe(false);
     expect(host.searches).toHaveLength(1);
     queue.dispose();
 });

@@ -1,5 +1,5 @@
 import type { DocumentChange, Position } from '@adecore/editor-core';
-import { BIDI_COLUMNS, bidiControl, visibleBidi } from './bidi.ts';
+import { BIDI_COLUMNS, isBidiControl, visibleBidi } from './bidi.ts';
 import { offsetOfStop, rowOfStop, stopAtOffset, stopCount, xOfStop } from './geometry-stops.ts';
 import { lineChangeMapper } from './layout-changes.ts';
 import type { Affinity, Inlay, LayoutMetrics, LineGeometry } from './line-geometry.ts';
@@ -33,15 +33,14 @@ interface LayoutDocument {
 }
 
 /* The side of a swatch in pixels, without its gaps. */
-export const SWATCH_SIZE = 12;
+const SWATCH_SIZE = 12;
 
 /* A row of the host's own DOM above or below a line, as tall as the host makes it. */
 export interface BlockWidget {
     id: string;
     at: number;
     placement: 'above' | 'below';
-    text?: string;
-    render?: (container: HTMLElement) => void;
+    render: (container: HTMLElement) => void;
     height?: number;
     /* Drawn again in the element it already has when this changes, which `render` alone never is. */
     revision?: number;
@@ -59,8 +58,6 @@ export interface BlockReplacement {
     render: (container: HTMLElement) => void;
     /* The height until the row has been measured. */
     height?: number;
-    /* Drawn again in the element it already has when this changes, which `render` alone never is. */
-    revision?: number;
     /* What assistive technology calls the row. */
     label?: string;
     /* Whether vertical caret movement may stop in the row's lines instead of stepping over the row. */
@@ -116,7 +113,6 @@ export interface LayoutRect {
     height: number;
 }
 
-export const TEXT_PADDING = 0;
 const BOTTOM_PADDING = 8;
 export const RIGHT_PADDING = 16;
 /* The room the platform keeps past the widest line, in columns of a space. */
@@ -166,7 +162,7 @@ function characterWidth(metrics: LayoutMetrics, text: string, x: number): number
         return metrics.charWidth;
     }
 
-    return bidiControl(text) !== null ? BIDI_COLUMNS * metrics.charWidth : metrics.measureText(text);
+    return isBidiControl(text) ? BIDI_COLUMNS * metrics.charWidth : metrics.measureText(text);
 }
 
 /* Where the continuation rows of a wrapped line start, kept to half the row so a deep indent never leaves no room for text. */
@@ -188,10 +184,9 @@ export function wrapIndent(text: string, metrics: LayoutMetrics, limit: number):
  * The stops at which a wrapped line starts a new visual line, after the space a word ends in when
  * there is one on the visual line and in the middle of a word when there is not.
  */
-function wrapRows(text: string, offsets: readonly number[] | null, metrics: LayoutMetrics, limit: number): { breaks: number[]; triggers: number[] } {
+function wrapRows(text: string, offsets: readonly number[] | null, metrics: LayoutMetrics, limit: number): number[] {
     const indent = wrapIndent(text, metrics, limit);
     const breaks: number[] = [];
-    const triggers: number[] = [];
     const count = offsets === null ? text.length : offsets.length - 1;
     let rowStart = 0;
     let opportunity = -1;
@@ -205,7 +200,6 @@ function wrapRows(text: string, offsets: readonly number[] | null, metrics: Layo
         if (index > rowStart && x + width > limit && !isSpace(character)) {
             const target = opportunity > rowStart ? opportunity : index;
             breaks.push(target);
-            triggers.push(index);
             rowStart = target;
             opportunity = -1;
             x = indent;
@@ -223,13 +217,7 @@ function wrapRows(text: string, offsets: readonly number[] | null, metrics: Layo
         index++;
     }
 
-    triggers.push(count);
-
-    return { breaks, triggers };
-}
-
-export function wrapStops(text: string, offsets: readonly number[], metrics: LayoutMetrics, limit: number): number[] {
-    return wrapRows(text, offsets, metrics, limit).breaks;
+    return breaks;
 }
 
 export function scanDenseLine(
@@ -240,8 +228,7 @@ export function scanDenseLine(
 ): LineGeometry {
     const text = line.text;
     const offsets = characterOffsets(text);
-    const wrapped = limit === null ? { breaks: [], triggers: [offsets.length - 1] } : wrapRows(text, offsets, metrics, limit);
-    const breakStops = wrapped.breaks;
+    const breakStops = limit === null ? [] : wrapRows(text, offsets, metrics, limit);
     const indent = limit === null ? 0 : wrapIndent(text, metrics, limit);
 
     const geometry: LineGeometry = {
@@ -255,7 +242,6 @@ export function scanDenseLine(
         rowOf: [],
         rowStarts: [0],
         rowEnds: [],
-        rowTriggers: wrapped.triggers,
         runs: [],
         inlays: [],
         subRows: breakStops.length + 1,
@@ -318,7 +304,7 @@ export function scanDenseLine(
         const character = text.slice(offset, offsets[stop + 1]!);
         const width = characterWidth(metrics, character, x);
 
-        if (character === '\t' || bidiControl(character) !== null) {
+        if (character === '\t' || isBidiControl(character)) {
             flushRun(offset);
         } else if (runStart < 0) {
             runStart = offset;
@@ -345,8 +331,7 @@ export function scanLine(
     lineInlays: readonly Inlay[]
 ): LineGeometry {
     if (limit !== null && line.text.length > GRAPHEME_LIMIT && lineInlays.length === 0 && /^[\x20-\x7e]*$/.test(line.text)) {
-        const wrapped = wrapRows(line.text, null, metrics, limit);
-        const geometry = uniformGeometry(line, metrics, wrapped.breaks, wrapped.triggers, wrapIndent(line.text, metrics, limit));
+        const geometry = uniformGeometry(line, metrics, wrapRows(line.text, null, metrics, limit), wrapIndent(line.text, metrics, limit));
 
         if (geometry !== null) {
             return geometry;
@@ -447,7 +432,7 @@ export class EditorLayout {
     rows: LayoutRow[] = [];
     height = 0;
     lineHeightsVersion = 0;
-    /* The widest line measured since the text last changed, and the room past it; what a horizontal scroll bar needs. */
+    /* The widest line still in the geometry cache, taken again by `configure` and raised by each line measured after it, and the room past it; what a horizontal scroll bar needs. */
     width = 0;
     private lineRows: number[] = [];
     /* The rows of widgets and replacements by key, which their measured heights come in by. */
@@ -1029,7 +1014,7 @@ export class EditorLayout {
         const row = this.rowForLine(line);
 
         if (row.kind !== 'text') {
-            return TEXT_PADDING;
+            return 0;
         }
 
         const geometry = this.geometry(row);
@@ -1039,7 +1024,7 @@ export class EditorLayout {
             stop++;
         }
 
-        return TEXT_PADDING + xOfStop(geometry, Math.min(stop, stopCount(geometry) - 1));
+        return xOfStop(geometry, Math.min(stop, stopCount(geometry) - 1));
     }
 
     rowForLine(line: number): LayoutRow {
@@ -1109,19 +1094,13 @@ export class EditorLayout {
         return stopAtOffset(geometry, Math.max(0, offset - geometry.start));
     }
 
-    xAt(geometry: LineGeometry, offset: number, affinity: Affinity = 'after'): number {
-        return TEXT_PADDING + xOfStop(geometry, this.stopOf(geometry, offset), affinity);
-    }
-
     /*
      * The offset nearest an x on one visual line of a laid out line. `rowEnd` is set when that is the
      * offset a wrap starts the next visual line at, which the caret may be drawn at the end of this one for.
      */
     offsetAtX(geometry: LineGeometry, subRow: number, x: number): { offset: number; rowEnd: boolean } {
-        const local = x - TEXT_PADDING;
-
         for (const box of geometry.inlays) {
-            if (box.subRow === subRow && local >= box.x && local <= box.x + box.width) {
+            if (box.subRow === subRow && x >= box.x && x <= box.x + box.width) {
                 return { offset: box.inlay.at, rowEnd: false };
             }
         }
@@ -1130,12 +1109,12 @@ export class EditorLayout {
         const last = subRow + 1 < geometry.rowStarts.length ? geometry.rowStarts[subRow + 1]! : stopCount(geometry) - 1;
         const wrapped = subRow + 1 < geometry.rowStarts.length;
         let best = first;
-        let distance = Math.abs(local - xOfStop(geometry, first));
+        let distance = Math.abs(x - xOfStop(geometry, first));
 
         // The stop that starts the next visual line stands in for the end of this one.
         for (let stop = first + 1; stop <= last; stop++) {
             const edge = stop === last && wrapped ? geometry.rowEnds[subRow]! : xOfStop(geometry, stop);
-            const candidate = Math.abs(local - edge);
+            const candidate = Math.abs(x - edge);
 
             if (candidate < distance) {
                 distance = candidate;
@@ -1152,7 +1131,7 @@ export class EditorLayout {
         const row = this.rowForLine(position.line);
 
         if (row.kind !== 'text') {
-            return { x: TEXT_PADDING, y: row.top, width: 1, height: Math.min(row.height, this.metrics.lineHeight) };
+            return { x: 0, y: row.top, width: 1, height: Math.min(row.height, this.metrics.lineHeight) };
         }
 
         const geometry = this.geometry(row);
@@ -1161,7 +1140,7 @@ export class EditorLayout {
 
         if (rowEnd && subRow > 0 && geometry.rowStarts[subRow] === stop) {
             return {
-                x: TEXT_PADDING + geometry.rowEnds[subRow - 1]!,
+                x: geometry.rowEnds[subRow - 1]!,
                 y: row.top + (subRow - 1) * this.metrics.lineHeight,
                 width: 1,
                 height: this.metrics.lineHeight
@@ -1169,7 +1148,7 @@ export class EditorLayout {
         }
 
         return {
-            x: TEXT_PADDING + xOfStop(geometry, stop, affinity),
+            x: xOfStop(geometry, stop, affinity),
             y: row.top + subRow * this.metrics.lineHeight,
             width: 1,
             height: this.metrics.lineHeight
@@ -1271,7 +1250,7 @@ export class EditorLayout {
                 const endX = stop < rowEnd || last ? xOfStop(geometry, stop) : geometry.rowEnds[subRow]!;
 
                 result.push({
-                    x: TEXT_PADDING + startX,
+                    x: startX,
                     y: row.top + subRow * lineHeight,
                     width: Math.max(1, endX - startX + (newline ? this.metrics.charWidth : 0)),
                     height: lineHeight

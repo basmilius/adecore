@@ -18,7 +18,7 @@ function verify(text: string, charWidth: number, limit: number): void {
     expect(compact.after).toHaveLength(0);
     expect(compact.rowOf).toHaveLength(0);
 
-    for (const key of ['start', 'end', 'next', 'text', 'rowStarts', 'rowEnds', 'rowTriggers', 'runs', 'inlays', 'subRows', 'width'] as const) {
+    for (const key of ['start', 'end', 'next', 'text', 'rowStarts', 'rowEnds', 'runs', 'inlays', 'subRows', 'width'] as const) {
         expect(compact[key]).toEqual(dense[key]);
     }
 
@@ -82,7 +82,6 @@ test('compact geometry retains caret, hit testing, navigation and selection acro
         const dense = scanDenseLine(model.getLine(0), metrics(7.8), 213, []);
         expect(compact.uniform).toBeDefined();
         expect(compact.rowStarts).toEqual(dense.rowStarts);
-        expect(compact.rowTriggers).toEqual(dense.rowTriggers);
 
         for (let sample = 0; sample < 12; sample++) {
             const offset = random(model.getLength());
