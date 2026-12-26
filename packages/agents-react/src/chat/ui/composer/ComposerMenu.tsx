@@ -53,7 +53,7 @@ function CommandMenu({ menus }: { menus: Menus }) {
     return (
         <div id={menus.listId} role="listbox" aria-label={t('composer.menu.commands')} className="border-b border-border px-1.5 py-1.5">
             {menus.commands.map((command, index) => (
-                <MenuOption key={command.name} menus={menus} index={index} className="items-center" onPick={() => menus.pickCommand(command, index)}>
+                <MenuOption key={command.name} menus={menus} index={index} className="items-center" onPick={() => menus.pickCommand(command)}>
                     <Icon icon={command.skill ? Zap : SquareSlash} size={12} className={clsx('shrink-0', command.skill ? 'text-skill' : 'text-text-faint')} />
                     <span className="font-mono text-text">/{command.name}</span>
                     <span className="text-text-faint">{command.hint}</span>
@@ -115,7 +115,7 @@ function MentionMenu({ menus, query }: { menus: Menus; query: string }) {
     return (
         <div className="border-b border-border px-1.5 py-1.5">
             {mentionCount > 0 && (
-                <div id={listId} role="listbox" aria-label={t('composer.mentions.files')}>
+                <div id={listId} role="listbox" aria-label={t('composer.menu.mentions')}>
                     {modelMatches.length > 0 && (
                         <div role="group" aria-labelledby={modelsLabelId}>
                             <Menu.Label id={modelsLabelId}>{t('composer.mentions.models')}</Menu.Label>

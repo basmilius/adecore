@@ -82,11 +82,14 @@ export function QuoteButton({
 
         document.addEventListener('pointerdown', press, true);
         document.addEventListener('pointerup', release, true);
+        // A pan or a native drag ends the press without a pointerup.
+        document.addEventListener('pointercancel', release, true);
         document.addEventListener('selectionchange', change);
 
         return () => {
             document.removeEventListener('pointerdown', press, true);
             document.removeEventListener('pointerup', release, true);
+            document.removeEventListener('pointercancel', release, true);
             document.removeEventListener('selectionchange', change);
         };
     }, [thread, frame, taker]);

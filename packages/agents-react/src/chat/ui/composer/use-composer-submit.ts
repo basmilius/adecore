@@ -186,10 +186,19 @@ export function useComposerSubmit({
         const { commandQuery } = menus;
 
         // With the menu closed, or passed over with a modifier, only a command typed in full is one.
-        const chosen = picks && menus.commandMenuOpen ? menus.commands[menus.activeIndex] : menus.commands.find((command) => command.name === commandQuery);
+        const chosen =
+            (picks && menus.commandMenuOpen
+                ? menus.commands[menus.activeIndex]
+                : menus.commands.find((command) => command.name.toLowerCase() === commandQuery)) ?? menus.typedExpanding;
 
         if (chosen?.local && controls.runCommand(chosen.name)) {
             box.clear();
+
+            return;
+        }
+
+        if (chosen?.expand) {
+            menus.expandInto(chosen);
 
             return;
         }

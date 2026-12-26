@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import { createPage } from '@adecore/editor/testing';
 import { Activity, act, Profiler } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -7,7 +7,7 @@ import { ChatHostProvider, type ChatHost, type CommandLook, type ToolLook } from
 import { ChatScopeContext, type ChatScope } from '../../scope';
 import { useChats } from '../../state/chats';
 import { ManualResizeObserver, nameOf, renderTracker, type Fiber } from '../render-harness.fixture.test';
-import { jumpToTimelineItem, timelineAtEnd } from '../timeline-scroll';
+import { jumpToTimelineItem, jumpToTimelineTurn, timelineAtEnd } from '../timeline-scroll';
 import { Timeline } from './Timeline';
 
 const scope: ChatScope = {
@@ -458,6 +458,46 @@ test('loading an older page keeps the reader on the same message', async () => {
         { items: items.slice(20) }
     );
 });
+
+for (const [what, jump] of [
+    ['a message', () => jumpToTimelineItem(KEY, 'reply-3')],
+    ['a turn', () => jumpToTimelineTurn(KEY, 'turn-old', 'prompt')]
+] as const) {
+    test(`a jump to ${what} on a page that fails to load says so and is over`, async () => {
+        const items: ChatThreadItem[] = Array.from({ length: 20 }, (_, index) => ({
+            id: `reply-${index + 20}`,
+            kind: 'assistant',
+            turnId: null,
+            createdAt: index + 21,
+            text: `Reply ${index + 20}`,
+            streaming: false
+        }));
+
+        const toasts: unknown[] = [];
+        const load = spyOn(scope.chats, 'loadEarlier').mockImplementation(() => Promise.reject(new Error('No answer')));
+
+        try {
+            await mounted(
+                { rowHeights: Array(21).fill(56), composerHeight: 0, clampScroll: true },
+                null,
+                async () => {
+                    await act(async () => useChats.getState().reset(KEY, infoOf(null), items, { history: { start: 20, cursor: 'g:20' }, pending: [] }));
+                    // The thread itself asks for the page near its top as well.
+                    load.mockClear();
+                    await act(async () => void jump());
+                    expect(load).toHaveBeenCalledTimes(1);
+                    expect(toasts).toEqual([{ kind: 'error', title: 'Could not load earlier messages', description: 'No answer' }]);
+
+                    await act(async () => useChats.getState().apply(KEY, { type: 'item', item: { ...items[0]!, id: 'reply-40', createdAt: 41 } }));
+                    expect(load).toHaveBeenCalledTimes(1);
+                },
+                { items, host: { notify: (toast) => void toasts.push(toast) } }
+            );
+        } finally {
+            load.mockRestore();
+        }
+    });
+}
 
 test('the strip follows a message coming out from under the composer while the reader scrolls inside a long reply', async () => {
     // The second message is in the virtualizer's range the whole time, so only the scroll itself can tell the strip.

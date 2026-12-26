@@ -121,7 +121,7 @@ export function ModelPicker({
         }
 
         if (entry.kind === 'legacy') {
-            setLegacyOpen(true);
+            setLegacyOpen((now) => !now);
             inputRef.current?.focus();
 
             return;
@@ -239,6 +239,7 @@ export function ModelPicker({
                                 <button
                                     key="legacy"
                                     data-active={i === index}
+                                    aria-expanded={legacyOpen}
                                     className="cursor-row flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-text-faint"
                                     onMouseEnter={() => setIndex(i)}
                                     onClick={() => choose(entry)}

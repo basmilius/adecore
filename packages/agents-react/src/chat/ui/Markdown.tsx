@@ -30,6 +30,8 @@ type ShellFence = Pick<ShellCodeBlockContext, 'language' | 'code'> & { closed: b
 
 const ShellCodeBlockReplyContext = createContext<ShellCodeBlockReply | null>(null);
 const BlockCodeContext = createContext(false);
+/* Whether the block is the last of a reply that is still being written. */
+const GrowingBlockContext = createContext(false);
 
 interface MarkdownNode {
     type: string;
@@ -83,6 +85,38 @@ function remarkShellCodeBlocks() {
                     'data-shell-closed': shell.closed
                 }
             };
+        }
+    };
+}
+
+/* A fence without its closing line. The last line may stand in a list or a quote, so its indentation and quote marks do not count. */
+function isOpenFence(source: string): boolean {
+    const opening = /^[ \t]*(`{3,}|~{3,})/.exec(source)?.[1];
+
+    if (opening === undefined) {
+        return false;
+    }
+
+    const lineFeed = source.lastIndexOf('\n');
+    const closing = lineFeed === -1 ? undefined : /^[ \t>]*(`{3,}|~{3,})[ \t]*$/.exec(source.slice(lineFeed + 1))?.[1];
+
+    return closing === undefined || closing[0] !== opening[0] || closing.length < opening.length;
+}
+
+/* Marks the fence a block ends in while nothing closed it, however deep in a list or a quote it stands. */
+function remarkOpenFence() {
+    return (tree: MarkdownNode, file: { value: unknown }) => {
+        let last: MarkdownNode | undefined = tree;
+
+        while (last?.children !== undefined) {
+            last = last.children.at(-1);
+        }
+
+        const start = last?.position?.start.offset;
+        const end = last?.position?.end.offset;
+
+        if (last?.type === 'code' && start !== undefined && end !== undefined && isOpenFence(String(file.value).slice(start, end))) {
+            last.data = { ...last.data, hProperties: { ...last.data?.hProperties, 'data-fence-open': true } };
         }
     };
 }
@@ -212,6 +246,11 @@ function localImagePath(src: string, cwd: string | null): string | null {
 
     const target = hrefPath(src);
 
+    // Another host on the web, or on Windows a share of another computer, which reading would contact.
+    if (/^[/\\]{2}/.test(target)) {
+        return null;
+    }
+
     if (target.startsWith('/')) {
         return target;
     }
@@ -315,6 +354,7 @@ const replyComponents = {
 function ReplyCode({ className, children, node }: { className?: string; children?: ReactNode } & ExtraProps) {
     const reply = useContext(ShellCodeBlockReplyContext);
     const block = useContext(BlockCodeContext);
+    const growing = useContext(GrowingBlockContext);
     const { renderCodeFence, renderShellCodeBlock } = useChatHost();
     const properties = node?.properties;
     const language = properties?.['data-shell-language'];
@@ -330,7 +370,8 @@ function ReplyCode({ className, children, node }: { className?: string; children
     if (block) {
         const lang = languageOf(className);
         const body = text.replace(/\n$/, '');
-        const drawn = renderCodeFence?.(lang, body);
+        // As in `ReplyFence`: the host never draws a body that is still being written.
+        const drawn = growing && properties?.['data-fence-open'] === true ? null : renderCodeFence?.(lang, body);
 
         if (drawn !== undefined && drawn !== null) {
             return drawn;
@@ -449,7 +490,7 @@ function ChipSpan({ children, node: _node, 'data-chip': chip, 'data-value': valu
 
 // Module constants, so a render never hands react-markdown a fresh array and makes it parse again.
 const PLUGINS = [remarkChatGfm, remarkLineBreakTags];
-const REPLY_PLUGINS = [remarkChatGfm, remarkLineBreakTags, remarkShellCodeBlocks];
+const REPLY_PLUGINS = [remarkChatGfm, remarkLineBreakTags, remarkShellCodeBlocks, remarkOpenFence];
 const PLUGINS_WITH_BREAKS = [remarkChatGfm, remarkLineBreakTags, remarkBreaks];
 const MESSAGE_PLUGINS = [remarkChatGfm, remarkHtmlAsText, remarkBreaks];
 const FADE_PLUGINS = [rehypeFadeWords];
@@ -580,7 +621,10 @@ export const ReplyMarkdown = memo(function ReplyMarkdown({
                             open={streaming && !block.fence.closed}
                         />
                     ) : (
-                        <ReplyBlock key={index} text={block.text} fade={streaming || faded} open={streaming && block.openFence} />
+                        // A context for the same reason as above: a block that stops growing is not parsed again.
+                        <GrowingBlockContext.Provider key={index} value={streaming && index === blocks.length - 1}>
+                            <ReplyBlock text={block.text} fade={streaming || faded} open={streaming && block.openFence} />
+                        </GrowingBlockContext.Provider>
                     )
                 )}
             </ShellCodeBlockReplyContext.Provider>

@@ -556,7 +556,7 @@ export interface ChatHost {
     /* A tool call the host draws itself, under its line; null leaves it to the thread. */
     renderToolResult?(tool: { name: string; input: unknown; output: string | null; state: string }, chatId: string | undefined): ReactNode;
 
-    /* Beside a message's own actions. */
+    /* Beside a message's own actions, which like them show once the reply is whole. */
     renderMessageActions?(message: { chatId: string; id: string; kind: 'user' | 'assistant'; text: string }): ReactNode;
 
     /* A fenced block the host draws itself, by its language; null leaves it to the code block. */
@@ -830,12 +830,17 @@ function isBundle(value: unknown): value is Record<string, unknown> {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/* Copies a getter as a getter, so one such as `code.custom` is read again by whoever reads it. */
+function overlaid(before: Record<string, unknown>, value: Record<string, unknown>): unknown {
+    return Object.defineProperties({}, { ...Object.getOwnPropertyDescriptors(before), ...Object.getOwnPropertyDescriptors(value) });
+}
+
 function layered(parent: ChatHost, layer: ChatHostLayer): ChatHost {
     const merged: Record<string, unknown> = { ...parent };
 
     for (const [member, value] of Object.entries(layer)) {
         const before = merged[member];
-        merged[member] = isBundle(before) && isBundle(value) ? { ...before, ...value } : value;
+        merged[member] = isBundle(before) && isBundle(value) ? overlaid(before, value) : value;
     }
 
     return merged as unknown as ChatHost;

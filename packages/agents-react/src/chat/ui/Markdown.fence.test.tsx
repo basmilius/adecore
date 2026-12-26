@@ -193,6 +193,26 @@ describe('a fence the host draws', () => {
         expect(asked).toEqual([]);
         expect(html).toContain('chat-code');
     });
+
+    test.each([
+        ['a list item', '- Proposed:\n\n  ```card\n  00'],
+        ['a block quote', '> ```card\n> 00\n'],
+        ['a block quote in a list item', '- > ```card\n  > 00']
+    ])('is not asked for one in %s until it closed or the reply stopped', (_, text) => {
+        expect(renderWithCards(text, true).asked).toEqual([]);
+        expect(renderWithCards(text, false).asked).toEqual(['card:00']);
+    });
+
+    test('keeps the ones that closed above one that is still open in the same list', () => {
+        const { html, asked } = renderWithCards('- One\n  ```card\n  0001\n  ```\n- Two\n  ```card\n  00', true);
+
+        expect(asked).toEqual(['card:0001']);
+        expect(html).toContain('<aside data-card="0001"></aside>');
+    });
+
+    test('draws one in a quote as soon as it closed, while the reply goes on', () => {
+        expect(renderWithCards('> ```card\n> 0002\n> ```', true).asked).toEqual(['card:0002']);
+    });
 });
 
 const ROADMAP: Referable = { id: 'view-roadmap', name: 'Roadmap', kind: 'chat', group: 'views' };

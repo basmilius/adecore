@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, jest, setSystemTime, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, jest, setSystemTime, test } from 'bun:test';
 import type {
     ChatQuestionItem,
     ChatQueuedMessage,
@@ -659,6 +659,32 @@ describe('# references', () => {
         });
     });
 
+    describe('a reference that is read late', () => {
+        let answer: (content: string) => void = () => undefined;
+        const read = () => new Promise<string>((resolve) => (answer = resolve));
+        const tickets: Referables = { items: [{ id: 'ticket', name: 'Ticket 12', kind: 'note', group: 'views', read }], chatsOnly: false };
+        const host: Partial<ChatHost> = { useReferables: () => tickets };
+
+        test('takes the place of its name in what was typed on', async () => {
+            const composer = await mount({ host });
+            await composer.type('see #tick');
+            await composer.press('Enter');
+            await composer.type('typed on');
+            await act(async () => answer('costs $& more'));
+            expect(composer.text()).toBe('see costs $& more typed on');
+        });
+
+        test('leaves a box alone that was sent meanwhile', async () => {
+            const composer = await mount({ host });
+            await composer.type('see #tick');
+            await composer.press('Enter');
+            await composer.press('Enter');
+            expect(composer.sent).toHaveLength(1);
+            await act(async () => answer('content'));
+            expect(composer.text()).toBe('');
+        });
+    });
+
     test('a pick whose name is typed away is no longer sent', async () => {
         const composer = await mount({ host: { useReferables: () => referables } });
         await composer.type('#Ske');
@@ -894,6 +920,33 @@ describe('keys over an open picker', () => {
             expect(picked.sent.map((entry) => entry.text)).toEqual(['/deploy']);
         });
 
+        describe('where one name starts another', () => {
+            const slashCommands = ['review', 'review-pr'];
+
+            test.each(['a click', 'Tab'])('Enter sends the command %s picked', async (how) => {
+                const composer = await mount({ info: infoOf({ slashCommands } as Partial<ChatThreadInfo>) });
+                // The list names the composer's own commands first, so the picked one stands lower than it will once its name is written.
+                await composer.type('/');
+                const rows = [...composer.page.host.querySelectorAll('[role="option"]')];
+                const index = rows.findIndex((option) => option.querySelector('.font-mono')?.textContent === '/review');
+                expect(index).toBeGreaterThan(0);
+
+                if (how === 'Tab') {
+                    for (let i = 0; i < index; i++) {
+                        await composer.press('ArrowDown');
+                    }
+
+                    await composer.press('Tab');
+                } else {
+                    await composer.click(rows[index]!);
+                }
+
+                expect(composer.text().trim()).toBe('/review');
+                await composer.press('Enter');
+                expect(composer.sent.map((entry) => entry.text.trim())).toEqual(['/review']);
+            });
+        });
+
         test('a command typed in full still runs with the list closed', async () => {
             const cleared: string[] = [];
             const composer = await mount({ actions: { clear: async (chatId: string) => void cleared.push(chatId) } });
@@ -1014,6 +1067,77 @@ describe('skills and commands', () => {
             [CHAT, false],
             [CHAT, true]
         ]);
+    });
+
+    test('a command with a capital in its name is found once that letter is typed', async () => {
+        const composer = await mount({
+            skills: [{ name: 'fixIssue', description: '' }] as ChatSkill[],
+            info: infoOf({ slashCommands: ['fixIssue'] } as Partial<ChatThreadInfo>)
+        });
+        await settle();
+        await composer.type('/fixIssue');
+        await composer.press('Enter');
+        expect(composer.text()).toBe('$fixIssue ');
+        expect(composer.sent).toEqual([]);
+    });
+
+    describe("the host's own commands", () => {
+        const asked: string[] = [];
+        let answer: (text: string) => void = () => undefined;
+
+        const host: Partial<ChatHost> = {
+            useExpandingCommands: () => [
+                {
+                    name: 'tpl',
+                    hint: '',
+                    expand: (args) => {
+                        asked.push(args);
+
+                        return new Promise((resolve) => (answer = resolve));
+                    }
+                }
+            ]
+        };
+
+        beforeEach(() => {
+            asked.length = 0;
+        });
+
+        test.each([
+            ['/tp', {}, ''],
+            ['/tpl', { metaKey: true }, ''],
+            ['/tpl some args', {}, 'some args'],
+            ['/tpl one\ntwo', {}, 'one\ntwo']
+        ])('Enter on %p turns it into the prompt instead of sending it', async (text, modifiers, args) => {
+            const composer = await mount({ host });
+            await composer.type(text);
+            await composer.press('Enter', modifiers);
+            expect(asked).toEqual([args]);
+            await act(async () => answer('Expanded prompt'));
+            expect(composer.text()).toBe('Expanded prompt');
+            expect(composer.sent).toEqual([]);
+
+            await composer.press('Enter');
+            expect(composer.sent.map((entry) => entry.text)).toEqual(['Expanded prompt']);
+        });
+
+        test('a late expansion keeps what was typed after the command', async () => {
+            const composer = await mount({ host });
+            await composer.type('/tpl');
+            await composer.press('Tab');
+            await composer.type(' and more');
+            await act(async () => answer('Expanded'));
+            expect(composer.text()).toBe('Expanded and more');
+        });
+
+        test('a late expansion leaves a box alone that no longer holds the command', async () => {
+            const composer = await mount({ host });
+            await composer.type('/tpl');
+            await composer.press('Tab');
+            await act(async () => composer.view().dispatch({ changes: { from: 0, to: 4, insert: 'Other' }, userEvent: 'input.type' }));
+            await act(async () => answer('Expanded'));
+            expect(composer.text()).toBe('Other');
+        });
     });
 
     test('a command of the CLI goes out as text', async () => {
@@ -1182,6 +1306,34 @@ describe('drafts and history', () => {
         expect(composer.text()).toBe('Second prompt');
         await composer.press('Escape');
         expect(composer.text()).toBe('');
+    });
+
+    describe('what comes in while a prompt is recalled', () => {
+        const items = [
+            { id: 'one', kind: 'user', turnId: 'turn-1', createdAt: 1, text: 'First prompt' },
+            { id: 'two', kind: 'user', turnId: 'turn-2', createdAt: 2, text: 'Old\r\nprompt' }
+        ] as ChatThreadItem[];
+
+        test('a message the host refused stays in the box after Escape', async () => {
+            let answer: (taken: boolean) => void = () => undefined;
+            const composer = await mount({ items, onSend: () => new Promise<boolean>((resolve) => (answer = resolve)) });
+            await composer.type('message A');
+            await composer.press('Enter');
+            await composer.press('ArrowUp');
+            expect(composer.text()).toBe('Old\nprompt');
+
+            await act(async () => answer(false));
+            await settle();
+            await composer.press('Escape');
+            expect(composer.text()).toBe('message A\n\nOld\nprompt');
+        });
+
+        test('Escape still puts the box back when nothing came in, whatever line ends the prompt has', async () => {
+            const composer = await mount({ items });
+            await composer.press('ArrowUp');
+            await composer.press('Escape');
+            expect(composer.text()).toBe('');
+        });
     });
 
     test('a prompt that is recalled goes out with the skills, chats and references it was sent with', async () => {
@@ -1733,6 +1885,24 @@ describe('the queue', () => {
         const composer = await mount({ info: queued });
         await composer.click(composer.byLabel('Send now')!);
         expect(composer.calls).toEqual([['sendNow', CHAT, 'queued']]);
+    });
+
+    test.each([
+        ['Send now', 'sendNow', 'not-connected', { kind: 'error', title: 'Could not send message', description: 'No link' }],
+        ['Remove', 'unqueue', 'not-connected', { kind: 'error', title: 'Could not remove message', description: 'No link' }],
+        ['Remove', 'unqueue', 'request-not-found', { kind: 'error', title: 'Already sent' }]
+    ])('%s says so when %s fails as %s', async (label, action, code, toast) => {
+        const toasts: unknown[] = [];
+
+        const composer = await mount({
+            info: queued,
+            actions: { [action]: async () => Promise.reject(new ChatTransportError(code, 'No link')) },
+            host: { notify: (said) => void toasts.push(said) }
+        });
+
+        await composer.click(composer.byLabel(label)!);
+        await settle();
+        expect(toasts).toEqual([toast]);
     });
 
     test('Edit takes a queued message back into the draft, above what was typed', async () => {

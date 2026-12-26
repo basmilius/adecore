@@ -34,9 +34,10 @@ export default function UnifiedDiff(props: UnifiedDiffProps) {
     const legacyAllowed = legacyMode && legacyDiffBudget(oldText, newText, change.diff);
     const rawAllowed = hasHunks || legacyDiffBudget('', '', change.diff);
     const omitted = <DiffOmitted path={change.path} />;
+    const unavailable = <DiffUnavailable path={change.path} />;
 
     const fallback = legacyAllowed ? (
-        <DiffFallbackBoundary fallback={omitted} resetKeys={[change.path, change.diff, oldText, newText, diffStyle]}>
+        <DiffFallbackBoundary fallback={unavailable} resetKeys={[change.path, change.diff, oldText, newText, diffStyle]}>
             <LazyBoundary fallback={<div className="px-3 py-2 text-xs text-text-faint">{t('work.loadingDiff')}</div>}>
                 <LegacyUnifiedDiff {...props} />
             </LazyBoundary>
@@ -56,8 +57,6 @@ export default function UnifiedDiff(props: UnifiedDiffProps) {
     if (legacyMode) {
         return fallback;
     }
-
-    const unavailable = <DiffUnavailable path={change.path} />;
 
     return (
         <DiffFallbackBoundary fallback={unavailable} resetKeys={[change.path, change.diff, oldText, newText, ignoreWhitespace, diffStyle, loadEngine]}>
