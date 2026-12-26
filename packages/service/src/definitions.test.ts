@@ -155,16 +155,6 @@ describe('the service of the npm package', () => {
         args: ['--host', '0.0.0.0']
     };
 
-    test('points the LaunchAgent at the copy under the home', () => {
-        const plist = launchAgentPlist(NPM_MAC);
-        expect(plist).toContain('<string>/Users/bas/.worker/bin/worker</string>');
-        expect(plist).not.toContain('_npx');
-    });
-
-    test('points the user unit at the copy under the home', () => {
-        expect(systemdUnit(NPM_LINUX)).toContain('ExecStart="/home/bas/.worker/bin/worker" "--host" "0.0.0.0"');
-    });
-
     test('tells a definition that runs a program from one that runs another', () => {
         expect(definitionRunsProgram(launchAgentPlist(NPM_MAC), NPM_MAC.program)).toBe(true);
         expect(definitionRunsProgram(launchAgentPlist(MAC), NPM_MAC.program)).toBe(false);

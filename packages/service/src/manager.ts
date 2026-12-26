@@ -163,10 +163,9 @@ export function systemdManager(options: SystemdOptions): ServiceManager {
         isInstalled: () => options.files.read(path) !== null,
         read: () => options.files.read(path),
         install(definition) {
-            const previous = options.files.read(path);
+            const previous = writeDefinition(options.files, path, definition);
 
             if (previous !== definition) {
-                options.files.write(path, definition);
                 reload();
             }
 
