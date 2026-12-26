@@ -353,7 +353,7 @@ export class CodexBackend implements ChatBackend {
                 const items = [{ type: 'message', role: 'developer', content: [{ type: 'input_text', text: instructions }] }];
                 await transport.request('thread/inject_items', { threadId, items });
             } catch (error) {
-                if (!(error instanceof Error) || error.name !== 'CodexRpcError') {
+                if (!(error instanceof JsonRpcError)) {
                     throw error;
                 }
 
@@ -498,15 +498,6 @@ export class CodexBackend implements ChatBackend {
         }
 
         const threadId = this.threadId;
-
-        const setGoal = async (params: Record<string, unknown>): Promise<void> => {
-            const result = await transport.request('thread/goal/set', { threadId, origin: 'user', ...params });
-
-            if (this.transport === transport) {
-                this.emit({ type: 'goal', goal: codexGoal(isRecord(result) ? result.goal : null) });
-            }
-        };
-
         const run = { stopped: false };
         this.goalCommand = run;
 
@@ -543,7 +534,7 @@ export class CodexBackend implements ChatBackend {
             }
 
             if (command.kind === 'pause') {
-                await setGoal({ status: 'paused' });
+                await this.setGoal(transport, { status: 'paused' });
 
                 if (run.stopped) {
                     return;
@@ -560,7 +551,7 @@ export class CodexBackend implements ChatBackend {
                     await transport.request('thread/goal/clear', { threadId, origin: 'user' });
                 }
 
-                await setGoal({ objective: command.objective, status: 'paused' });
+                await this.setGoal(transport, { objective: command.objective, status: 'paused' });
             }
 
             if (run.stopped) {
@@ -582,10 +573,10 @@ export class CodexBackend implements ChatBackend {
                 return;
             }
 
-            await setGoal({ status: 'active' });
+            await this.setGoal(transport, { status: 'active' });
 
             if (run.stopped) {
-                await setGoal({ status: 'paused' });
+                await this.setGoal(transport, { status: 'paused' });
             }
         } catch (error) {
             if (this.transport === transport) {
@@ -625,11 +616,11 @@ export class CodexBackend implements ChatBackend {
             return;
         }
 
-        const result = await transport.request('thread/goal/set', {
-            threadId: this.threadId,
-            status: action === 'pause' ? 'paused' : 'active',
-            origin: 'user'
-        });
+        await this.setGoal(transport, { status: action === 'pause' ? 'paused' : 'active' });
+    }
+
+    private async setGoal(transport: CodexTransport, params: { status: 'active' | 'paused'; objective?: string }): Promise<void> {
+        const result = await transport.request('thread/goal/set', { threadId: this.threadId, origin: 'user', ...params });
 
         if (this.transport === transport) {
             this.emit({ type: 'goal', goal: codexGoal(isRecord(result) ? result.goal : null) });
@@ -678,7 +669,7 @@ export class CodexBackend implements ChatBackend {
                 this.unechoedSteers.delete(clientId);
             }
 
-            const rejected = error instanceof Error && error.name === 'CodexRpcError';
+            const rejected = error instanceof JsonRpcError;
 
             // A compact or review turn takes no steer (codex 0.162: "cannot steer a compact turn"); the message waits for the next turn.
             if (rejected && /no active turn|not.*active|turn.*mismatch|expected.*turn|method not found|cannot steer|not steerable/i.test(error.message)) {
@@ -882,9 +873,10 @@ export class CodexBackend implements ChatBackend {
     }
 
     interrupt(): void {
+        const transport = this.transport;
         const turnId = this.protocol.turnId;
 
-        if (!this.transport) {
+        if (!transport) {
             return;
         }
 
@@ -894,7 +886,7 @@ export class CodexBackend implements ChatBackend {
 
         // As Codex's own TUI does: paused first, so no goal turn opens after the one this stops.
         if (this.goalNow?.status === 'active') {
-            void this.transport.request('thread/goal/set', { threadId: this.threadId, status: 'paused', origin: 'user' }).catch(() => undefined);
+            void transport.request('thread/goal/set', { threadId: this.threadId, status: 'paused', origin: 'user' }).catch(() => undefined);
         }
 
         if (!turnId) {
@@ -908,19 +900,28 @@ export class CodexBackend implements ChatBackend {
             return;
         }
 
-        void this.transport.request('turn/interrupt', { threadId: this.threadId, turnId }).catch(() => {
-            // A turn that already ended has nothing to interrupt.
+        void transport.request('turn/interrupt', { threadId: this.threadId, turnId }).catch((error: unknown) => {
+            this.logRefusedStop(transport, 'the turn', error);
         });
     }
 
     stopTask(taskId: string): void {
-        if (!this.transport) {
+        const transport = this.transport;
+
+        if (!transport) {
             return;
         }
 
-        void this.transport.request('thread/backgroundTerminals/terminate', { threadId: this.threadId, processId: taskId }).catch(() => {
-            // A process that already ended has nothing to terminate; its item says so on its own.
+        void transport.request('thread/backgroundTerminals/terminate', { threadId: this.threadId, processId: taskId }).catch((error: unknown) => {
+            this.logRefusedStop(transport, `background terminal ${taskId}`, error);
         });
+    }
+
+    /* Only logged, since Codex also refuses to stop what already ended. A transport that closed meanwhile reports its own exit. */
+    private logRefusedStop(transport: CodexTransport, what: string, error: unknown): void {
+        if (this.transport === transport) {
+            console.warn(`Codex did not stop ${what}:`, errorText(error));
+        }
     }
 
     stopSubagents(threadIds?: readonly string[]): readonly string[] {

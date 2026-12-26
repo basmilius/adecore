@@ -32,9 +32,9 @@ describe('buildUserMessage', () => {
     test('an attachment without text carries the note alone', () => {
         const frame = buildUserMessage({ text: '  ', attachments: [png] });
 
-        expect((frame.message as { content: Array<{ text: string }> }).content).toEqual([
+        expect((frame.message as { content: unknown[] }).content).toEqual([
             { type: 'text', text: 'Attached files:\n- /home/x/.ruimte/attachments/chat-1/a1.png (shot.png)' }
-        ] as never);
+        ]);
     });
 
     test('a valid label numbers every image path in attachment order, keeping file names on one line', () => {

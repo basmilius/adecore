@@ -1,13 +1,14 @@
 import { isRecord } from '@adecore/utils/record';
 import { ChatError } from '../chat-error.ts';
 import { errorText } from '../error-text.ts';
+import { filledStr, str } from '../fields.ts';
 import { CodexTransport, type CodexClientInfo, type CodexDrainSeams } from './codex-transport.ts';
 import type { ProviderThreads, ThreadForkParams, ThreadItemsParams, ThreadProcess } from './threads.ts';
 
 /* One `thread/items/list` answer as far as a reader needs it: the entries newest first, and the cursor to older ones. */
 export function parseThreadItemsPage(result: unknown): { entries: Record<string, unknown>[]; nextCursor: string | null } {
     const data = isRecord(result) && Array.isArray(result.data) ? result.data.filter(isRecord) : [];
-    const nextCursor = isRecord(result) && typeof result.nextCursor === 'string' && result.nextCursor !== '' ? result.nextCursor : null;
+    const nextCursor = isRecord(result) ? filledStr(result.nextCursor) : null;
 
     return { entries: data, nextCursor };
 }
@@ -63,7 +64,7 @@ async function nthTurnId(transport: CodexTransport, threadId: string, turns: num
 
         for (const turn of page.entries) {
             if (++seen === turns) {
-                return typeof turn.id === 'string' ? turn.id : null;
+                return str(turn.id);
             }
         }
 

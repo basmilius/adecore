@@ -21,7 +21,7 @@ export interface AcpPromptScript {
 }
 
 /* A session as `tee-cli.ts` recorded it, `dir` being `in` for what went to the agent. */
-export interface AcpRecording {
+interface AcpRecording {
     frames: ReadonlyArray<{ dir: string; frame: Frame }>;
 }
 
@@ -32,7 +32,7 @@ export interface AcpTimedFrame {
     frame: Frame;
 }
 
-export interface AcpRecordingPlayer {
+interface AcpRecordingPlayer {
     cli: FakeCli;
     // Every frame the client sent, in order.
     received: Frame[];
@@ -40,19 +40,36 @@ export interface AcpRecordingPlayer {
     playTo(at: number): Promise<void>;
 }
 
-async function settle(): Promise<void> {
+/* When the agent sent the first frame that matches, in milliseconds into the recording. */
+export function timeOf(frames: readonly AcpTimedFrame[], match: (frame: Frame) => boolean): number {
+    return frames.find((entry) => entry.dir !== 'in' && match(entry.frame))!.t;
+}
+
+export function isPromptAnswer(frame: Frame): boolean {
+    return frame.method === undefined && (frame.result as Frame | undefined)?.stopReason !== undefined;
+}
+
+export function isUsage(frame: Frame): boolean {
+    return ((frame.params as Frame | undefined)?.update as Frame | undefined)?.sessionUpdate === 'usage_update';
+}
+
+export async function settle(): Promise<void> {
     for (let i = 0; i < 8; i++) {
         await new Promise<void>((resolve) => setImmediate(resolve));
     }
 }
 
 /*
- * An ACP agent that sends the frames of a recording on a manual clock. A frame goes out at its time, and not before the
+ * An agent that sends the frames of a recording on a manual clock. A frame goes out at its time, and not before the
  * client sent every frame it sent before that one in the recording: a request or notification matched by its method,
  * an answer by its id. A reply goes out under the id the client gave its request. A request the recording does not hold
- * is answered with `answers[method]`, or `{}`.
+ * is answered by `answers` when that is a function, else with `answers[method]`, or `{}`.
  */
-export function playAcpRecording(frames: readonly AcpTimedFrame[], clock: ManualClock, answers: Readonly<Record<string, unknown>> = {}): AcpRecordingPlayer {
+export function playAcpRecording(
+    frames: readonly AcpTimedFrame[],
+    clock: ManualClock,
+    answers: Readonly<Record<string, unknown>> | ((request: Frame, io: FakeIo) => void) = {}
+): AcpRecordingPlayer {
     const startedAt = clock.now();
     const queue = [...frames];
     const seen = new Set<AcpTimedFrame>();
@@ -104,7 +121,13 @@ export function playAcpRecording(frames: readonly AcpTimedFrame[], clock: Manual
                     return;
                 }
 
-                if (frame.method !== undefined && frame.id !== undefined) {
+                if (frame.method === undefined || frame.id === undefined) {
+                    return;
+                }
+
+                if (typeof answers === 'function') {
+                    answers(frame, processIo);
+                } else {
                     processIo.out({ jsonrpc: '2.0', id: frame.id, result: answers[String(frame.method)] ?? {} });
                 }
             }
@@ -131,7 +154,7 @@ export function playAcpRecording(frames: readonly AcpTimedFrame[], clock: Manual
 }
 
 /* The agent's answer to the first request of `method` in a recording. */
-export function recordedAnswer(frames: readonly AcpTimedFrame[], method: string): unknown {
+export function recordedAnswer(frames: AcpRecording['frames'], method: string): unknown {
     const request = frames.find((entry) => entry.dir === 'in' && entry.frame.method === method);
 
     return frames.find((entry) => entry.dir !== 'in' && entry.frame.method === undefined && entry.frame.id === request?.frame.id)?.frame.result;
@@ -295,11 +318,10 @@ export function recordedCapture(recording: AcpRecording): AcpCapture {
     const frames = recording.frames;
     const sentByClient = (entry: { dir: string }): boolean => entry.dir === 'in';
     const answerTo = (id: unknown) => frames.find((entry) => !sentByClient(entry) && entry.frame.method === undefined && entry.frame.id === id)?.frame;
-    const requestOf = (method: string) => frames.find((entry) => sentByClient(entry) && entry.frame.method === method)?.frame;
     const promptAt = frames.findIndex((entry) => sentByClient(entry) && entry.frame.method === 'session/prompt');
     const promptId = frames[promptAt]?.frame.id;
     const responseAt = frames.findIndex((entry) => !sentByClient(entry) && entry.frame.method === undefined && entry.frame.id === promptId);
-    const sessionNew = answerTo(requestOf('session/new')?.id)?.result as Frame;
+    const sessionNew = recordedAnswer(frames, 'session/new') as Frame;
 
     if (promptAt === -1 || responseAt === -1) {
         throw new Error('The recording holds no prompt with its response');
@@ -323,7 +345,7 @@ export function recordedCapture(recording: AcpRecording): AcpCapture {
 
     return {
         sessionId: String(sessionNew.sessionId),
-        initialize: answerTo(requestOf('initialize')?.id)?.result,
+        initialize: recordedAnswer(frames, 'initialize'),
         sessionNew,
         commands: [],
         setConfigOption: {},

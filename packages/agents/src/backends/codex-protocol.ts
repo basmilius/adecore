@@ -74,10 +74,10 @@ export function unwrapCommand(command: string): string {
         return command;
     }
 
-    const inner = match[1]!;
+    const inner = match[1];
     const quoted = /^(["'])([\s\S]*)\1$/.exec(inner);
 
-    return quoted ? quoted[2]! : inner;
+    return quoted ? quoted[2] : inner;
 }
 
 function textOf(content: unknown): string {
@@ -942,9 +942,11 @@ export class CodexProtocol {
               )
             : [];
 
-        const amendment = Array.isArray(params.proposedExecpolicyAmendment)
+        const amendmentWords = Array.isArray(params.proposedExecpolicyAmendment)
             ? params.proposedExecpolicyAmendment.filter((word): word is string => typeof word === 'string')
-            : null;
+            : [];
+
+        const amendment = amendmentWords.length > 0 ? amendmentWords : null;
 
         // The person must see what they are approving, so a file change repeats its diffs here.
         const input =
@@ -957,7 +959,7 @@ export class CodexProtocol {
             type: 'approval',
             rpcId,
             kind,
-            amendment: amendment && amendment.length > 0 ? amendment : null,
+            amendment,
             decisions
         });
 
@@ -968,9 +970,9 @@ export class CodexProtocol {
             toolName: kind === 'command' ? 'Bash' : 'ApplyPatch',
             input,
             description: this.requestDescription(params, str(params.reason)),
-            canAllowAlways: (amendment !== null && amendment.length > 0) || decisions.includes('acceptForSession'),
+            canAllowAlways: amendment !== null || decisions.includes('acceptForSession'),
             ...(this.isChildRequest(params) ? { background: true } : {}),
-            ...(amendment && amendment.length > 0
+            ...(amendment !== null
                 ? {
                       allowAlways: {
                           label: 'Allow this command prefix',
