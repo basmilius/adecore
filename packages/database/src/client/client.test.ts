@@ -293,6 +293,59 @@ describe('requests', () => {
     });
 });
 
+describe('a commit under way', () => {
+    const committing = async () => {
+        const commit = Promise.withResolvers<DatabaseResponse>();
+        let id = '';
+        const { transport, methods } = scripted((request) => {
+            if (request.method === 'transaction' && request.params.action === 'commit') {
+                id = request.id;
+
+                return commit.promise;
+            }
+
+            return undefined;
+        });
+        const session = createDatabaseClient(transport).session(connection);
+        await session.transaction('begin');
+        const controller = new AbortController();
+        const ending = session.transaction('commit', { signal: controller.signal });
+        await Bun.sleep(0);
+
+        return { session, methods, ending, controller, answer: () => commit.resolve(ok(id, { active: false })) };
+    };
+
+    test('ends the transaction although it was aborted, once the server answers that it went through', async () => {
+        const { session, methods, ending, controller, answer } = await committing();
+        controller.abort();
+        answer();
+        expect(await ending).toBe(false);
+        expect(session.inTransaction).toBe(false);
+        expect(methods()).toContain('cancel');
+    });
+
+    test('holds a run that needs the transaction, which then sends nothing', async () => {
+        const { session, methods, ending, answer } = await committing();
+        const update = caught(session.execute('UPDATE t SET a = 1', { needsTransaction: true }));
+        await Bun.sleep(0);
+        answer();
+        await ending;
+        expect(await update).toMatchObject({ code: 'unknown-session' });
+        expect(methods()).not.toContain('execute');
+    });
+
+    test('takes a run that waits for it along when the session closes', async () => {
+        const { session, methods, answer } = await committing();
+        const waiting = caught(session.execute('SELECT 1'));
+        await session.close();
+        answer();
+        expect(await waiting).toMatchObject({ code: 'cancelled' });
+        expect(methods()).not.toContain('execute');
+        await session.execute('SELECT 1');
+        expect(methods().at(-1)).toBe('execute');
+    });
+});
+
 describe('unknown-session', () => {
     test('an answer of the session that went says nothing of the one opened since, where a run that needs the transaction sends nothing', async () => {
         const page = Promise.withResolvers<DatabaseResponse>();
@@ -345,29 +398,6 @@ describe('unknown-session', () => {
         expect(session.inTransaction).toBe(false);
         expect(await caught(session.execute('UPDATE t SET a = 1', { needsTransaction: true }))).toMatchObject({ code: 'unknown-session' });
         expect(methods()).not.toContain('execute');
-    });
-
-    test('a late begin of the session that went leaves the transaction of the one opened since open', async () => {
-        const page = Promise.withResolvers<DatabaseResponse>();
-        const begin = Promise.withResolvers<DatabaseResponse>();
-        const ids: Record<string, string> = {};
-        const { transport } = scripted((request) => {
-            const first = ids[request.method] === undefined;
-            ids[request.method] ??= request.id;
-
-            return !first ? undefined : request.method === 'page' ? page.promise : request.method === 'transaction' ? begin.promise : undefined;
-        });
-        const session = createDatabaseClient(transport).session(connection);
-        const paging = session.page('SELECT 1', { offset: 0, limit: 1 });
-        const beginning = session.transaction('begin');
-        await Bun.sleep(0);
-        page.resolve(err(ids.page!, 'unknown-session'));
-        await paging;
-        await session.transaction('begin');
-        begin.resolve(ok(ids.transaction!, { active: true }));
-        await beginning;
-
-        expect(session.inTransaction).toBe(true);
     });
 
     test.each(['execute', 'page'] as const)('takes the open transaction along when %s finds the session gone', async (method) => {

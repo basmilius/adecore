@@ -148,8 +148,10 @@ export function createDatabaseClient(transport: DatabaseTransport, options: Data
         let opened: Opened | null = null;
         let opening: Promise<Opened> | null = null;
         let generation = 0;
-        /* The session on the server that holds an open transaction. Never compared by id, since a helper that started again hands out the same ones. */
+        /* The session on the server that holds an open transaction. Compared by the object, since a transport may hand out an id again. */
         let transacting: Opened | null = null;
+        /* Settles once every request that may open or end a transaction has its answer. */
+        let settled: Promise<unknown> = Promise.resolve();
 
         /* A session that was closed and is used again is the one of its channel again, so the client makes no second one beside it. */
         const track = (): void => {
@@ -243,6 +245,24 @@ export function createDatabaseClient(transport: DatabaseTransport, options: Data
             }
         };
 
+        /* One at a time and in order, so what needs the transaction is checked after the answer that may have ended it. */
+        const inOrder = <T>(run: () => Promise<T>, signal: AbortSignal | undefined): Promise<T> => {
+            const before = settled;
+            const started = generation;
+
+            const turn = raceAbort(before, signal).then(() => {
+                if (generation !== started) {
+                    throw cancelledError();
+                }
+
+                return run();
+            });
+
+            settled = Promise.allSettled([before, turn]);
+
+            return turn;
+        };
+
         const close = async (): Promise<void> => {
             const channels = live.get(connection.id);
 
@@ -257,6 +277,7 @@ export function createDatabaseClient(transport: DatabaseTransport, options: Data
             held.delete(created);
             // Detach before waiting. A caller may already be opening this channel again when the old reply lands.
             generation++;
+            settled = Promise.resolve();
             const pending = opening;
             const ready = opened;
             opening = null;
@@ -329,8 +350,12 @@ export function createDatabaseClient(transport: DatabaseTransport, options: Data
                     return { session: id, sql, ...rest };
                 };
 
-                const result = await request('execute', paramsOf, executeOptions, false, true);
-                noteTransaction(used, result.inTransaction);
+                const result = await inOrder(async () => {
+                    const answer = await request('execute', paramsOf, executeOptions, false, true);
+                    noteTransaction(used, answer.inTransaction);
+
+                    return answer;
+                }, executeOptions?.signal);
 
                 if (result.results.some((item) => item.kind !== 'error' && changesSchema(item.sql))) {
                     notifySchemaChange({ connectionId: connection.id, ...(rest.schema === undefined ? {} : { schema: rest.schema }) });
@@ -350,10 +375,13 @@ export function createDatabaseClient(transport: DatabaseTransport, options: Data
                     return { session: id, action };
                 };
 
-                const { active } = await request('transaction', paramsOf, requestOptions, false);
-                noteTransaction(used, active);
+                return inOrder(async () => {
+                    // An abort waits for the answer, since a commit that made it to the server ended the transaction.
+                    const { active } = await request('transaction', paramsOf, requestOptions, false, true);
+                    noteTransaction(used, active);
 
-                return active;
+                    return active;
+                }, requestOptions?.signal);
             },
             export(exportRequest, requestOptions) {
                 return request('export', (id) => ({ session: id, ...exportRequest }), requestOptions, false);
