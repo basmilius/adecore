@@ -83,7 +83,8 @@ export default {
     },
     empty: {
         noTranscripts: 'No Claude or Codex chats found on this machine yet.',
-        noUsage: 'No usage yet.'
+        noUsage: 'No usage yet.',
+        failed: 'Could not read usage. Scan again.'
     },
     agents: {
         none: 'No agent CLI installed.',

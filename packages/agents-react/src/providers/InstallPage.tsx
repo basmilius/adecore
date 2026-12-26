@@ -14,16 +14,16 @@ function CommandBlock({ command }: { command: string }) {
     const { t } = useTranslation('agent-providers');
     const [copied, setCopied] = useState<string | null>(null);
 
+    const copy = async (): Promise<void> => {
+        if (await copyText(command)) {
+            setCopied(command);
+        }
+    };
+
     return (
         <div className="flex min-w-0 items-center gap-2 rounded-lg border border-border bg-surface-sunken py-1 pr-1 pl-3">
             <code className="min-w-0 grow font-mono text-code break-all text-text select-text">{command}</code>
-            <Button
-                size="xs"
-                onClick={() => {
-                    copyText(command);
-                    setCopied(command);
-                }}
-            >
+            <Button size="xs" onClick={() => void copy()}>
                 <Icon icon={copied === command ? Check : Copy} size={12} />
                 {copied === command ? t('install.copied') : t('install.copy')}
             </Button>

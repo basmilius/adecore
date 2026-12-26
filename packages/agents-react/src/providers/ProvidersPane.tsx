@@ -53,19 +53,22 @@ export function ProvidersPane({ target = null, detailOf, defaults = true, instal
 
     const loginOf = (kind: AgentKind) => accountLoginOf(accounts, kind);
 
-    // What was picked may be gone since (an account removed elsewhere); the first CLI stands in for it.
-    const pickedEntry = picked?.kind === 'account' ? (Object.hasOwn(accounts?.accounts ?? {}, picked.id) ? picked.id : null) : null;
+    const hasCli = (kind: string): boolean => !loaded || installed.some((provider) => provider.kind === kind);
 
-    // A CLI taken off the host since it was picked makes way too, so the detail never stays empty.
+    // What was picked may be gone since, an account or the CLI it stands on; the first CLI stands in for it, so the detail never stays empty.
     const keeps = (entry: Picked): boolean => {
         switch (entry.kind) {
-            case 'account':
-                return pickedEntry !== null;
+            case 'account': {
+                const account = accounts?.accounts[entry.id];
+
+                return account !== undefined && hasCli(account.kind);
+            }
             case 'catalog':
                 return addPage !== undefined;
             case 'cli':
-                return !loaded || installed.some((provider) => provider.kind === entry.cli);
-            default:
+            case 'add':
+                return hasCli(entry.cli);
+            case 'install':
                 return true;
         }
     };

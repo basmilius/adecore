@@ -18,6 +18,23 @@ function linkTo(scope: ChatScope): ChatTransport {
     return scope.transport;
 }
 
+const turns = new Map<string, Promise<unknown>>();
+
+/*
+ * One change of a host's accounts at a time. The host replaces its whole map with the one it gets, so a map built
+ * before the answer to the change ahead of it would undo that change.
+ */
+function inTurn<T>(scopeId: string, change: () => Promise<T>): Promise<T> {
+    const turn = (turns.get(scopeId) ?? Promise.resolve()).then(change, change);
+    turns.set(scopeId, turn);
+
+    return turn;
+}
+
+function accountsOn(scopeId: string): ProviderAccountMap {
+    return providerAccountsOf(scopeId).accounts?.accounts ?? {};
+}
+
 /* The whole map, as `accounts.save` takes it. Answers false when the host refused, which a toast then says. */
 async function saveAccounts(scope: ChatScope, host: Pick<ChatHost, 'notify'>, accounts: ProviderAccountMap): Promise<boolean> {
     try {
@@ -31,11 +48,19 @@ async function saveAccounts(scope: ChatScope, host: Pick<ChatHost, 'notify'>, ac
     }
 }
 
-/* One account changed and every other one as the host last said. */
-export function saveAccount(scope: ChatScope, host: Pick<ChatHost, 'notify'>, id: string, account: ProviderAccount): Promise<boolean> {
-    const current = providerAccountsOf(scope.id).accounts?.accounts ?? {};
+/* One account changed from what the host last said of it, and every other one as it is there. An account removed meanwhile stays removed. */
+export function saveAccount(
+    scope: ChatScope,
+    host: Pick<ChatHost, 'notify'>,
+    id: string,
+    change: (account: ProviderAccount) => ProviderAccount
+): Promise<boolean> {
+    return inTurn(scope.id, async () => {
+        const current = accountsOn(scope.id);
+        const account = current[id];
 
-    return saveAccounts(scope, host, { ...current, [id]: account });
+        return account !== undefined && (await saveAccounts(scope, host, { ...current, [id]: change(account) }));
+    });
 }
 
 /*
@@ -43,9 +68,13 @@ export function saveAccount(scope: ChatScope, host: Pick<ChatHost, 'notify'>, id
  * the CLI's default account, since no chat started from it yet.
  */
 export async function removeAccount(scope: ChatScope, host: Pick<ChatHost, 'notify'>, id: string, kind: AgentKind): Promise<void> {
-    const { [id]: _gone, ...rest } = providerAccountsOf(scope.id).accounts?.accounts ?? {};
+    const removed = await inTurn(scope.id, () => {
+        const { [id]: _gone, ...rest } = accountsOn(scope.id);
 
-    if (!(await saveAccounts(scope, host, rest))) {
+        return saveAccounts(scope, host, rest);
+    });
+
+    if (!removed) {
         throw new Error(words('account.saveFailed'));
     }
 
@@ -98,15 +127,19 @@ export async function shareAccountConfig(scope: ChatScope, host: Pick<ChatHost, 
 }
 
 /* An account in a folder the host makes for it; answers its id. Throws what the host said, for the form to show. */
-export async function createAccount(scope: ChatScope, kind: AgentKind, label: string, color: string): Promise<string> {
-    const { id, ...accounts } = await linkTo(scope).request('accounts.create', { kind, label, color });
-    useProviderAccountsStore.getState().set(scope.id, accounts);
+export function createAccount(scope: ChatScope, kind: AgentKind, label: string, color: string): Promise<string> {
+    return inTurn(scope.id, async () => {
+        const { id, ...accounts } = await linkTo(scope).request('accounts.create', { kind, label, color });
+        useProviderAccountsStore.getState().set(scope.id, accounts);
 
-    return id;
+        return id;
+    });
 }
 
 /* An account in a folder that is already on the host. Throws what the host said, for the form to show. */
-export async function linkAccount(scope: ChatScope, id: string, account: ProviderAccount): Promise<void> {
-    const current = providerAccountsOf(scope.id).accounts?.accounts ?? {};
-    useProviderAccountsStore.getState().set(scope.id, await linkTo(scope).request('accounts.save', { accounts: { ...current, [id]: account } }));
+export function linkAccount(scope: ChatScope, id: string, account: ProviderAccount): Promise<void> {
+    return inTurn(scope.id, async () => {
+        const accounts = { ...accountsOn(scope.id), [id]: account };
+        useProviderAccountsStore.getState().set(scope.id, await linkTo(scope).request('accounts.save', { accounts }));
+    });
 }

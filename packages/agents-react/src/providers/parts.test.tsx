@@ -16,10 +16,11 @@ describe('CliMark', () => {
         expect(grok).toContain('text-chart-grok');
         expect(grok).toContain('aria-label="Grok"');
         expect(renderToStaticMarkup(createElement(CliMark, { kind: 'anthropic-claude-api' }))).toContain('text-chart-claude-api');
+        expect(renderToStaticMarkup(createElement(CliMark, { kind: 'antigravity' }))).toContain('text-chart-antigravity');
     });
 
     test('a CLI this version has no mark for falls back to a muted bot', () => {
-        const markup = renderToStaticMarkup(createElement(CliMark, { kind: 'antigravity' }));
+        const markup = renderToStaticMarkup(createElement(CliMark, { kind: 'mystery' }));
         expect(markup).toContain('text-text-muted');
         expect(markup).toContain('lucide-bot');
         expect(markup).not.toContain('text-chart-');

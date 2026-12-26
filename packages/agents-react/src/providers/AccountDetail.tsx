@@ -78,9 +78,10 @@ export function AccountDetail({ provider, entry, login, canOpenLogin, loginBlock
     const sharesConfig = account.shareConfig === true;
     const showShareConfig = canShareConfig && !isDefault && sharedConfigKinds?.includes(provider.kind) === true;
 
-    const showFolder = (): void => {
-        copyText(folder);
-        host.notify({ kind: 'success', title: t('account.folderCopied'), description: folder });
+    const showFolder = async (): Promise<void> => {
+        if (await copyText(folder)) {
+            host.notify({ kind: 'success', title: t('account.folderCopied'), description: folder });
+        }
     };
 
     const trouble = status !== null && TROUBLE.has(status.state) && status.message ? status.message : null;
@@ -121,7 +122,7 @@ export function AccountDetail({ provider, entry, login, canOpenLogin, loginBlock
                 }
                 actions={
                     folder !== '' && (
-                        <Button variant="secondary" onClick={showFolder}>
+                        <Button variant="secondary" onClick={() => void showFolder()}>
                             {t('account.showFolder')}
                         </Button>
                     )
@@ -135,10 +136,9 @@ export function AccountDetail({ provider, entry, login, canOpenLogin, loginBlock
                         <Switch
                             checked={account.enabled !== false}
                             label={t('account.enabled.label')}
-                            onCheckedChange={(checked) => {
-                                const { enabled: _enabled, ...rest } = account;
-                                void saveAccount(scope, host, id, checked ? rest : { ...rest, enabled: false });
-                            }}
+                            onCheckedChange={(checked) =>
+                                void saveAccount(scope, host, id, ({ enabled: _enabled, ...rest }) => (checked ? rest : { ...rest, enabled: false }))
+                            }
                         />
                     }
                 />
@@ -149,7 +149,7 @@ export function AccountDetail({ provider, entry, login, canOpenLogin, loginBlock
                             key={name}
                             value={name}
                             label={t('account.name')}
-                            onSave={(label) => void saveAccount(scope, host, id, { ...account, label })}
+                            onSave={(label) => void saveAccount(scope, host, id, (current) => ({ ...current, label }))}
                         />
                     }
                 />
@@ -159,7 +159,7 @@ export function AccountDetail({ provider, entry, login, canOpenLogin, loginBlock
                         <AccountColors
                             value={account.color}
                             label={t('account.color')}
-                            onChange={(color) => void saveAccount(scope, host, id, { ...account, color })}
+                            onChange={(color) => void saveAccount(scope, host, id, (current) => ({ ...current, color }))}
                         />
                     }
                 />

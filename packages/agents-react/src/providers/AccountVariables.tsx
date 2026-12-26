@@ -35,11 +35,15 @@ export function AccountVariables({ id, account, secretsAvailable }: AccountVaria
 
     const save = async (): Promise<void> => {
         const env = variablesOf(drafts);
-        const { env: _env, ...rest } = account;
         setSaving(true);
 
         try {
-            await saveAccount(scope, host, id, env.length === 0 ? rest : { ...rest, env });
+            const saved = await saveAccount(scope, host, id, ({ env: _env, ...rest }) => (env.length === 0 ? rest : { ...rest, env }));
+
+            if (saved) {
+                // The host never hands a secret back, so a new value for one it kept answers the same variables and remounts nothing.
+                setDrafts(draftsOf(account.env));
+            }
         } finally {
             setSaving(false);
         }

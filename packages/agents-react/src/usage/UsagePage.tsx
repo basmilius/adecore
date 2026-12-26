@@ -61,10 +61,13 @@ function HostAgents() {
     );
 }
 
+/* The question each host was asked last. Outside the page, since a page that closes leaves its request for the next one to meet. */
+const lastAsked = new Map<string, string>();
+
 /*
  * Asks the host on screen for the period that is up, keeps the answer under the key of the question
- * it answers, and tells the host to keep scanning while the page is here. A late answer to the period
- * before this one never lands, because the key it carries is no longer the one being shown.
+ * it answers, and tells the host to keep scanning while the page is here. Answers can cross, so one to
+ * a question before the last, or its failure, is dropped.
  */
 function useSummary(scopeId: string, transport: ChatTransport, period: UsagePeriod, account: string | null): () => void {
     useEffect(() => {
@@ -80,12 +83,21 @@ function useSummary(scopeId: string, transport: ChatTransport, period: UsagePeri
     const load = useCallback((): void => {
         const payload = summaryPayload(period, account);
         const asked = askedKey(payload);
+        lastAsked.set(scopeId, asked);
         useUsageStore.getState().setLoading(scopeId, true);
 
         transport
             .request('usage.summary', payload)
-            .then((summary) => useUsageStore.getState().receive(scopeId, asked, summary))
-            .catch(() => useUsageStore.getState().fail(scopeId));
+            .then((summary) => {
+                if (lastAsked.get(scopeId) === asked) {
+                    useUsageStore.getState().receive(scopeId, asked, summary);
+                }
+            })
+            .catch(() => {
+                if (lastAsked.get(scopeId) === asked) {
+                    useUsageStore.getState().fail(scopeId);
+                }
+            });
     }, [transport, scopeId, period, account]);
 
     useEffect(() => {
@@ -103,14 +115,15 @@ function useSummary(scopeId: string, transport: ChatTransport, period: UsagePeri
     return load;
 }
 
-function Provenance() {
+/* `shown` says whether numbers stand above it; without them a failure is told in their place. */
+function Provenance({ shown }: { shown: boolean }) {
     const { t } = useTranslation('agent-usage');
     const summary = useUsage((s) => s.summary);
     const currency = useUsage((s) => s.currency);
     const failed = useUsage((s) => s.failed);
 
     if (failed) {
-        return <FormError className="mt-auto text-center">{t('provenance.failed')}</FormError>;
+        return shown ? <FormError className="mt-auto text-center">{t('provenance.failed')}</FormError> : null;
     }
 
     if (summary === null) {
@@ -202,6 +215,7 @@ export function UsagePage({ pickers, notice }: UsagePageProps) {
     const summary = useUsage((s) => s.summary);
     const asked = useUsage((s) => s.asked);
     const loading = useUsage((s) => s.loading);
+    const failed = useUsage((s) => s.failed);
     // Per host, since account ids are a host's own.
     const [account, setAccount] = useState<string | null>(null);
     const reload = useSummary(scope.id, scope.transport, period, account);
@@ -243,8 +257,13 @@ export function UsagePage({ pickers, notice }: UsagePageProps) {
                         {t('empty.noTranscripts')}
                     </EmptyState>
                 )}
-                {/* The skeleton is the wait for an answer; without a link there is no answer on the way. */}
-                {shown === null && answering && <LoadingBody />}
+                {/* The skeleton is the wait for an answer; without a link, or once it failed, there is no answer on the way. */}
+                {shown === null && answering && (loading || !failed) && <LoadingBody />}
+                {shown === null && answering && !loading && failed && (
+                    <EmptyState className={DIALOG_CENTER} icon={ChartNoAxesColumn}>
+                        {t('empty.failed')}
+                    </EmptyState>
+                )}
                 {shown === null && !answering && (
                     <EmptyState className={DIALOG_CENTER} icon={ChartNoAxesColumn} action={<HostAgents />}>
                         {t('empty.noUsage')}
@@ -268,7 +287,7 @@ export function UsagePage({ pickers, notice }: UsagePageProps) {
                     </>
                 )}
                 {/* Last in a column that fills the dialog, so it sits at the bottom even under a short page. */}
-                <Provenance />
+                <Provenance shown={shown !== null} />
             </ScrollArea>
         </div>
     );
