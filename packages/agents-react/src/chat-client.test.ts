@@ -427,6 +427,7 @@ describe('ChatClient', () => {
         transport.setStatus('open');
         await flush();
         expect(transport.of('chat.attach').at(-1)?.payload).toEqual({ chatId: 'a', historyLimit: 90, since: 6, create: {} });
+        expect(transport.of('chat.attach')).toHaveLength(3);
         expect(sink.resets).toHaveLength(2);
     });
 

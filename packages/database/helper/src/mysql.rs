@@ -921,16 +921,18 @@ impl MysqlEngine {
     }
 
     async fn read_foreign_keys(&mut self, schema: &str, table: &str) -> Result<Vec<ForeignKeyInfo>> {
+        // MariaDB opens every table on the server unless each view gets the schema and table as plain values. A join on
+        // those columns as well makes its optimizer lose them again, so the two views join on the constraint name alone.
         let rows: Vec<Row> = self
             .connection
             .exec(
                 "SELECT k.CONSTRAINT_NAME, k.COLUMN_NAME, k.REFERENCED_TABLE_SCHEMA, k.REFERENCED_TABLE_NAME, k.REFERENCED_COLUMN_NAME, r.UPDATE_RULE, r.DELETE_RULE \
                  FROM information_schema.KEY_COLUMN_USAGE k \
                  JOIN information_schema.REFERENTIAL_CONSTRAINTS r \
-                   ON r.CONSTRAINT_SCHEMA = k.CONSTRAINT_SCHEMA AND r.CONSTRAINT_NAME = k.CONSTRAINT_NAME AND r.TABLE_NAME = k.TABLE_NAME \
-                 WHERE k.TABLE_SCHEMA = ? AND k.TABLE_NAME = ? AND k.REFERENCED_TABLE_NAME IS NOT NULL \
+                   ON r.CONSTRAINT_NAME = k.CONSTRAINT_NAME \
+                 WHERE k.TABLE_SCHEMA = ? AND k.TABLE_NAME = ? AND r.CONSTRAINT_SCHEMA = ? AND r.TABLE_NAME = ? AND k.REFERENCED_TABLE_NAME IS NOT NULL \
                  ORDER BY k.CONSTRAINT_NAME, k.ORDINAL_POSITION",
-                (schema, table),
+                (schema, table, schema, table),
             )
             .await?;
 

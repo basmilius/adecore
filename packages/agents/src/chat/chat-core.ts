@@ -922,7 +922,9 @@ export class ChatCore {
 
     /*
      * With `since` a client that was here a moment ago gets only what came after it, when the log still
-     * holds all of that; otherwise the whole thread, or its newest page with `historyLimit`.
+     * holds all of that; otherwise the whole thread, or its newest page with `historyLimit`. A client that
+     * takes pages gets one too when it missed more than `COMPACT_ABOVE_BYTES`: a link may refuse a frame that
+     * holds it all, and the client would then come back with the same `since` for good.
      */
     attach(chatId: string, clientId: string, historyLimit?: number, since?: number): ChatAttachResult {
         const session = this.require(chatId);
@@ -939,7 +941,7 @@ export class ChatCore {
         clients.add(clientId);
         this.cancelUnload(chatId);
         const log = this.logs.get(chatId)!;
-        const events = since === undefined ? null : log.after(since);
+        const events = since === undefined ? null : log.after(since, historyLimit === undefined ? undefined : COMPACT_ABOVE_BYTES);
 
         if (events !== null) {
             return { info: session.info, items: [], events: [...events, ...session.uiPreviews], seq: log.seq };

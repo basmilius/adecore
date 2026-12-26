@@ -44,6 +44,10 @@ export function parseLog(raw: string): ChatLogLine[] {
     return lines;
 }
 
+function total(sizes: readonly number[]): number {
+    return sizes.reduce((sum, size) => sum + size, 0);
+}
+
 interface ChatLogState {
     // The last seq anything on disk accounts for, the snapshot or the log.
     seq: number;
@@ -59,6 +63,8 @@ interface ChatLogState {
 export class ChatLog {
     private readonly path: string | null;
     private lines: ChatLogLine[];
+    // What each of `lines` takes in the file, newline included. Beside them, since a line is written as it is.
+    private sizes: number[];
     private bytes: number;
     // Every event after this seq is in `lines`; anything at or before it only the snapshot still has.
     private base: number;
@@ -71,7 +77,8 @@ export class ChatLog {
     constructor(path: string | null, state: ChatLogState = { seq: 0, resetSeq: 0, lines: [] }) {
         this.path = path;
         this.lines = state.lines;
-        this.bytes = state.lines.reduce((sum, line) => sum + Buffer.byteLength(JSON.stringify(line)) + 1, 0);
+        this.sizes = state.lines.map((line) => Buffer.byteLength(JSON.stringify(line)) + 1);
+        this.bytes = total(this.sizes);
         this.seqValue = Math.max(state.seq, state.lines.at(-1)?.seq ?? 0);
         this.resetSeqValue = state.resetSeq;
         const first = state.lines[0];
@@ -84,6 +91,8 @@ export class ChatLog {
                 this.lines = state.lines.slice(i);
             }
         }
+
+        this.sizes = this.sizes.slice(state.lines.length - this.lines.length);
     }
 
     get seq(): number {
@@ -114,8 +123,10 @@ export class ChatLog {
         }
 
         const text = `${JSON.stringify(line)}\n`;
+        const size = Buffer.byteLength(text);
         this.lines.push(line);
-        this.bytes += Buffer.byteLength(text);
+        this.sizes.push(size);
+        this.bytes += size;
 
         if (this.path !== null) {
             try {
@@ -134,14 +145,25 @@ export class ChatLog {
     /*
      * What came after `since`, when all of it is still here: null for a seq from before a reset (the
      * thread it built on is gone), from before the lines held (folded into the snapshot) or from a
-     * stream this chat never reached.
+     * stream this chat never reached, and for more than `maxBytes` of lines.
      */
-    after(since: number): ChatEvent[] | null {
+    after(since: number, maxBytes = Infinity): ChatEvent[] | null {
         if (since < this.resetSeqValue || since < this.base || since > this.seqValue) {
             return null;
         }
 
-        return this.lines.slice(this.indexAfter(since)).map((line) => line.event);
+        const first = this.indexAfter(since);
+        let bytes = 0;
+
+        for (let i = first; i < this.sizes.length; i++) {
+            bytes += this.sizes[i]!;
+
+            if (bytes > maxBytes) {
+                return null;
+            }
+        }
+
+        return this.lines.slice(first).map((line) => line.event);
     }
 
     private indexAfter(seq: number): number {
@@ -174,8 +196,10 @@ export class ChatLog {
 
         this.lines = this.lines.filter((line) => line.seq > seq);
         this.base = seq;
-        const text = this.lines.map((line) => `${JSON.stringify(line)}\n`).join('');
-        this.bytes = Buffer.byteLength(text);
+        const texts = this.lines.map((line) => `${JSON.stringify(line)}\n`);
+        const text = texts.join('');
+        this.sizes = texts.map((written) => Buffer.byteLength(written));
+        this.bytes = total(this.sizes);
 
         if (this.path === null) {
             return;

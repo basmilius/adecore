@@ -134,6 +134,36 @@ describe('ChatLog', () => {
         expect(log.size).toBe((await readFile(path)).byteLength);
     });
 
+    test('answers up to the bytes asked for, also after a reload and a fold', async () => {
+        const log = new ChatLog(path);
+        log.append(delta('before'), 1);
+        const from = log.size;
+        log.append(delta('日本語'), 1);
+        log.append(delta('c'), 1);
+        const missed = log.size - from;
+        log.close();
+        const reloaded = new ChatLog(null, { seq: 3, resetSeq: 0, lines: parseLog(await readFile(path, 'utf8')) });
+
+        for (const held of [log, reloaded]) {
+            expect(held.after(1, missed)).toEqual([delta('日本語'), delta('c')]);
+            expect(held.after(1, missed - 1)).toBeNull();
+            held.compact(1);
+            expect(held.after(1, missed)).toHaveLength(2);
+            expect(held.after(1, missed - 1)).toBeNull();
+            held.append(delta('d'), 1);
+            expect(held.after(1, held.size)).toHaveLength(3);
+            expect(held.after(1, held.size - 1)).toBeNull();
+            expect(held.after(1)).toHaveLength(3);
+            held.close();
+        }
+    });
+
+    test('a line in front of a hole in the log does not count for what came after it', () => {
+        const lines = [1, 3, 4].map((seq) => ({ seq, at: 1, event: delta(seq === 1 ? 'x'.repeat(1000) : 'y') }));
+        const log = new ChatLog(null, { seq: 4, resetSeq: 0, lines });
+        expect(log.after(2, 500)).toHaveLength(2);
+    });
+
     test('picks up where the files left it', () => {
         const lines = [3, 4].map((seq) => ({ seq, at: 1, event: delta(String(seq)) }));
         const log = new ChatLog(path, { seq: 2, resetSeq: 1, lines });
