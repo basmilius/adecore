@@ -243,6 +243,7 @@ async function searchFiles(cwd: string, call: Extract<FileCall, { name: 'search_
     const start = await checkedPath(cwd, call.path, signal);
     const filter = call.glob || null;
     const matches: Array<{ path: string; line: number; text: string }> = [];
+    // They hold for what the search finds, never for the start itself: a folder named outright is searched, as `read_file` reads an ignored file.
     const startRules = await readIgnores(cwd, '.', signal);
     const parts = start.path.split('/');
     for (let depth = 1; depth < parts.length; depth++) {

@@ -332,6 +332,16 @@ describe('Api coding tools', () => {
         expect(JSON.parse(result.output).matches.map((match: { path: string }) => match.path)).toEqual(['pkg/src/a.ts']);
     });
 
+    test('an ignored folder is searched when the search starts there', async () => {
+        await mkdir(join(project, 'gen'));
+        await writeFile(join(project, '.gitignore'), 'gen/\n');
+        await writeFile(join(project, 'gen/a.ts'), 'needle');
+        const search = async (path: string) =>
+            JSON.parse((await executeApiTool(project, { type: 'tool.call', id: 'search', name: 'search_files', path, query: 'needle' })).output).matches;
+        expect(await search('.')).toEqual([]);
+        expect(await search('gen')).toMatchObject([{ path: 'gen/a.ts' }]);
+    });
+
     test('rejects ambiguous or stale edits without changing the file', async () => {
         await writeFile(join(project, 'edit.txt'), 'same\nsame\n');
         for (const oldText of ['same', 'missing']) {
