@@ -4,7 +4,8 @@ import { dirname, isAbsolute, join, matchesGlob, relative } from 'node:path';
 import { climbsOut } from '@adecore/utils/path';
 import type { ApiToolCall, ApiToolResult } from './api-tools.ts';
 
-const MAX_OUTPUT_BYTES = 6000;
+/* The most one tool answers the model with. */
+export const MAX_OUTPUT_BYTES = 6000;
 const MAX_FILE_BYTES = 256 * 1024;
 const VISIBLE_DOTFILES = new Set(['.gitignore', '.gitattributes', '.editorconfig']);
 const PROTECTED_NAMES = /^(?:credentials?(?:\..*)?|secrets?(?:\..*)?|auth\.json|id_(?:rsa|dsa|ecdsa|ed25519)(?:\.pub)?|.*\.(?:pem|key|p12|pfx|keystore))$/i;
@@ -167,9 +168,6 @@ async function listFiles(cwd: string, path: string, signal?: AbortSignal): Promi
 }
 
 async function readFile(cwd: string, path: string, offset: number, limit = 100, signal?: AbortSignal): Promise<string> {
-    if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
-        throw new Error('Use a nonnegative line offset and a line limit from 1 through 100.');
-    }
     const checked = await checkedPath(cwd, path, signal);
     const snapshot = await readSnapshot(checked, signal);
     const text = withLineFeeds(withoutByteOrderMark(snapshot.text));
@@ -195,7 +193,7 @@ async function readFile(cwd: string, path: string, offset: number, limit = 100, 
         end--;
     }
     if (end === offset && offset < lines.length) {
-        throw new Error('This line exceeds the 6000-byte tool output limit.');
+        throw new Error(`This line exceeds the ${MAX_OUTPUT_BYTES}-byte tool output limit.`);
     }
     signal?.throwIfAborted();
     return result();
@@ -327,9 +325,6 @@ async function searchFiles(cwd: string, call: Extract<FileCall, { name: 'search_
 
 async function writeFile(cwd: string, call: Extract<FileCall, { name: 'write_file' }>, signal?: AbortSignal): Promise<ApiToolResult> {
     const bytes = Buffer.from(call.content);
-    if (bytes.length > MAX_FILE_BYTES) {
-        throw new Error('New text files are limited to 256 KiB.');
-    }
     textFromBytes(bytes);
     const checked = await checkedPath(cwd, call.path, signal, true);
     // O_EXCL makes an intervening file or symlink a refusal, never an overwrite.
@@ -368,9 +363,6 @@ function lineBreakIn(text: string): string | undefined {
 }
 
 async function editFile(cwd: string, call: Extract<FileCall, { name: 'edit_file' }>, signal?: AbortSignal): Promise<ApiToolResult> {
-    if (!call.oldText) {
-        throw new Error('An edit must name nonempty text to replace exactly once.');
-    }
     const checked = await checkedPath(cwd, call.path, signal);
     const snapshot = await readSnapshot(checked, signal);
     const { text } = snapshot;
@@ -380,8 +372,7 @@ async function editFile(cwd: string, call: Extract<FileCall, { name: 'edit_file'
     if (index < 0 || shown.indexOf(wanted, index + 1) >= 0) {
         return {
             output: 'Edit rejected: oldText must match exactly once. No file was changed. Read the file again and copy a short unique passage exactly, preserving heading markers, spaces, and real line breaks. Then submit a corrected Edit.',
-            failed: true,
-            recoverable: true
+            failed: true
         };
     }
     const start = offsetInFile(text, shown, index);

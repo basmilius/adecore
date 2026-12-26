@@ -2,19 +2,14 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { AgentKind, ChatInfo, ChatItem } from '@adecore/agent-contracts';
-import type { AgentEvent } from '../events.ts';
+import type { ChatItem } from '@adecore/agent-contracts';
 import { createAcpProvider, type AcpProviderSpec } from '../providers/acp-provider.ts';
 import { createAntigravityProvider } from '../providers/acp-vendors.ts';
 import { ModelCatalog } from '../providers/catalog.ts';
-import type { ChatProvider } from '../providers/provider.ts';
-import { ProviderRegistry } from '../providers/registry.ts';
-import { fakeAcpCapture, type AcpCapture } from '../testing/fake-acp-capture.ts';
+import { fakeAcpCapture } from '../testing/fake-acp-capture.ts';
 import { fakeAcpWith } from '../testing/fake-acp.ts';
-import { inProcess, type FakeCli } from '../testing/fake-cli.ts';
-import { AttachmentStore } from './attachment-store.ts';
-import { ChatCore } from './chat-core.ts';
-import { ChatStore } from './chat-store.ts';
+import { watchAcp } from './acp-watch.fixture.test.ts';
+import type { ChatCore } from './chat-core.ts';
 import copilotCapture from './fixtures/copilot-1.0.101-denied.json';
 import grokCapture from './fixtures/grok-1.0.62-denied.json';
 
@@ -54,7 +49,7 @@ function open(kind: keyof typeof AGENTS, options: Partial<AcpProviderSpec> = {})
     });
 
     const provider = createAcpProvider({
-        kind: kind as AgentKind,
+        kind,
         name: agent.name,
         command: agent.command,
         catalog,
@@ -65,7 +60,8 @@ function open(kind: keyof typeof AGENTS, options: Partial<AcpProviderSpec> = {})
     });
 
     const answers: unknown[] = [];
-    const { chats, info, items, until } = watch(provider, fakeAcpCapture(agent.capture as AcpCapture, answers), agent.version);
+    const { chats, info, items, until } = watchAcp({ home, provider, agent: fakeAcpCapture(agent.capture, answers), version: agent.version });
+    core = chats;
     const chatId = `${kind}-${++opened}`;
 
     const run = async (): Promise<void> => {
@@ -80,41 +76,6 @@ function open(kind: keyof typeof AGENTS, options: Partial<AcpProviderSpec> = {})
     return { run, answers, info, items };
 }
 
-/* A chat core on one provider and a fake agent, with what it shows of its chats. */
-function watch(provider: ChatProvider, agent: FakeCli, version: string) {
-    const fake = inProcess(agent);
-    const providers = new ProviderRegistry({ detect: async () => ({ installed: true, version }), providers: [provider] });
-    const chats = new ChatCore({ providers, store: new ChatStore(home), attachments: new AttachmentStore(home), env: { HOME: home }, spawn: fake.spawn });
-    core = chats;
-    let info: ChatInfo | null = null;
-    const items = new Map<string, ChatItem>();
-    const waiters: Array<() => void> = [];
-
-    chats.observe((event: AgentEvent) => {
-        if (event.event === 'chat.event') {
-            const chatEvent = event.payload.event;
-
-            if (chatEvent.type === 'info') {
-                info = chatEvent.info;
-            } else if (chatEvent.type === 'item') {
-                items.set(chatEvent.item.id, chatEvent.item);
-            }
-        }
-
-        for (const wake of waiters.splice(0)) {
-            wake();
-        }
-    });
-
-    const until = async (done: () => boolean): Promise<void> => {
-        while (!done()) {
-            await new Promise<void>((resolve) => waiters.push(resolve));
-        }
-    };
-
-    return { chats, info: () => info, items: () => [...items.values()], until };
-}
-
 function tools(items: ChatItem[]) {
     return items.flatMap((item) => (item.kind === 'tool' ? [{ name: item.name, state: item.state, changes: item.changes }] : []));
 }
@@ -124,7 +85,7 @@ test('a Grok turn that ends on a denied call ends as done, with the text it stre
     await chat.run();
     expect(chat.answers).toEqual([{ outcome: { outcome: 'selected', optionId: 'reject-once' } }]);
     const items = chat.items();
-    expect(items.filter((item) => item.kind === 'turn').map((item) => (item.kind === 'turn' ? item.state : null))).toEqual(['done']);
+    expect(items.filter((item) => item.kind === 'turn').map((item) => item.state)).toEqual(['done']);
     expect(items.flatMap((item) => (item.kind === 'assistant' ? [item.text] : []))).toEqual(['Ik maak `probe.txt` aan.']);
     expect(items.flatMap((item) => (item.kind === 'approval' ? [item.decision] : []))).toEqual(['deny']);
     expect(tools(items)).toEqual([{ name: 'Change', state: 'error', changes: undefined }]);
@@ -135,7 +96,7 @@ test('a call Copilot was denied shows as a failed call without its diff, and its
     await chat.run();
     expect(chat.answers).toEqual([{ outcome: { outcome: 'selected', optionId: 'reject_once' } }]);
     const items = chat.items();
-    expect(items.filter((item) => item.kind === 'turn').map((item) => (item.kind === 'turn' ? item.state : null))).toEqual(['done']);
+    expect(items.filter((item) => item.kind === 'turn').map((item) => item.state)).toEqual(['done']);
     expect(items.flatMap((item) => (item.kind === 'assistant' ? [item.text] : []))).toEqual(['I will create probe.txt in the current folder.']);
     expect(tools(items)).toEqual([{ name: 'Change', state: 'error', changes: undefined }]);
 });
@@ -152,11 +113,14 @@ test("leaves naming the chat to the host and takes Grok's own session titles onl
 });
 
 test('an Antigravity chat on a machine where no browser opens asks for a sign-in with `agy acp --login`', async () => {
-    const { chats, items, until } = watch(
-        createAntigravityProvider(),
-        fakeAcpWith({ authMethod: 'oauth-personal', noBrowser: true, version: '1.5.15' }),
-        '1.5.15'
-    );
+    const { chats, items, until } = watchAcp({
+        home,
+        provider: createAntigravityProvider(),
+        agent: fakeAcpWith({ authMethod: 'oauth-personal', noBrowser: true, version: '1.5.15' }),
+        version: '1.5.15'
+    });
+
+    core = chats;
     await chats.create({ chatId: 'antigravity-1', cwd: home, provider: 'antigravity', runtimeMode: 'supervised' });
     await chats.send('antigravity-1', 'hello');
     await until(() => items().some((item) => item.kind === 'note' && item.level === 'error'));

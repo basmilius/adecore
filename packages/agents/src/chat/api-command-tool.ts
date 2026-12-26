@@ -3,6 +3,8 @@ import { constants } from 'node:os';
 import { Readable } from 'node:stream';
 import { clipText } from '@adecore/agent-contracts';
 import { cancellableTimeout } from '@adecore/utils/async';
+import { killProcessTree } from '../chat-process.ts';
+import { MAX_OUTPUT_BYTES } from './api-file-tools.ts';
 import type { ApiToolResult } from './api-tools.ts';
 
 interface ApiCommandProcess {
@@ -17,7 +19,7 @@ export interface ApiCommandDependencies {
     scheduleTimeout(callback: () => void, milliseconds: number): () => void;
 }
 
-function commandProcess(child: ChildProcess, killGroup: () => void): ApiCommandProcess {
+function commandProcess(child: ChildProcess): ApiCommandProcess {
     const exited = new Promise<number>((resolve, reject) => {
         child.once('error', reject);
         child.once('exit', (code, signal) => {
@@ -34,43 +36,28 @@ function commandProcess(child: ChildProcess, killGroup: () => void): ApiCommandP
         stdout: web(child.stdout),
         stderr: web(child.stderr),
         exited,
-        killGroup
+        killGroup: () => {
+            if (child.pid !== undefined) {
+                killProcessTree(child.pid, 'SIGKILL');
+            }
+        }
     };
 }
 
 function spawnShell(cwd: string, command: string, env: Record<string, string | undefined>): ApiCommandProcess {
     // Approval permits a local shell command; cwd is not an operating system sandbox.
-    const child = spawn('/bin/sh', ['-c', command], { cwd, env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
-
-    return commandProcess(child, () => {
-        if (child.pid === undefined) {
-            return;
-        }
-
-        try {
-            process.kill(-child.pid, 'SIGKILL');
-        } catch {
-            // The process group may already be gone.
-        }
-    });
+    return commandProcess(spawn('/bin/sh', ['-c', command], { cwd, env, stdio: ['ignore', 'pipe', 'pipe'], detached: true }));
 }
 
 function spawnPowerShell(cwd: string, command: string, env: Record<string, string | undefined>): ApiCommandProcess {
-    const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command], {
-        cwd,
-        env,
-        stdio: ['ignore', 'pipe', 'pipe'],
-        windowsHide: true
-    });
-
-    return commandProcess(child, () => {
-        if (child.pid === undefined) {
-            return;
-        }
-
-        const killer = spawn('taskkill.exe', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
-        killer.once('error', () => undefined);
-    });
+    return commandProcess(
+        spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command], {
+            cwd,
+            env,
+            stdio: ['ignore', 'pipe', 'pipe'],
+            windowsHide: true
+        })
+    );
 }
 
 const defaults: ApiCommandDependencies = {
@@ -165,10 +152,6 @@ export async function executeApiCommand(
     };
 
     try {
-        if (signal?.aborted) {
-            stop();
-        }
-
         const draining = Promise.all(readers.map(drain));
 
         const completed = child.exited.then(async (code) => {
@@ -194,7 +177,7 @@ export async function executeApiCommand(
                 ...(timedOut ? { note: 'Command stopped after 30 seconds; output is partial.' } : truncated ? { note: 'Output was truncated.' } : {})
             });
 
-        while (Buffer.byteLength(serialized()) > 6000) {
+        while (Buffer.byteLength(serialized()) > MAX_OUTPUT_BYTES) {
             truncated = true;
             output = clipText(output, Math.floor(output.length * 0.9));
         }

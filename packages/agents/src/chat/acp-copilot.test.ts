@@ -3,16 +3,12 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ChatEventSchema, type ChatInfo, type ChatItem } from '@adecore/agent-contracts';
-import type { AgentEvent } from '../events.ts';
 import { createAcpProvider } from '../providers/acp-provider.ts';
 import { ModelCatalog } from '../providers/catalog.ts';
-import { ProviderRegistry } from '../providers/registry.ts';
 import { fakeAcpCapture, type AcpCapture, type AcpPromptScript } from '../testing/fake-acp-capture.ts';
-import { inProcess } from '../testing/fake-cli.ts';
 import { UsageScanner } from '../usage/scanner.ts';
-import { AttachmentStore } from './attachment-store.ts';
-import { ChatCore } from './chat-core.ts';
-import { ChatStore } from './chat-store.ts';
+import { watchAcp } from './acp-watch.fixture.test.ts';
+import type { ChatCore } from './chat-core.ts';
 import capture from './fixtures/copilot-1.0.101-turn.json';
 import heldPrompt from './fixtures/copilot-1.0.110-held-prompt.json';
 import wake from './fixtures/copilot-1.0.112-wake.json';
@@ -56,59 +52,37 @@ const INSTRUCTIONS = 'You work in a workspace of projects and views, and a shell
 
 function open(provider: ReturnType<typeof copilot>, scenario: AcpCapture = capture) {
     const received: Array<Record<string, unknown>> = [];
-    const fake = inProcess(fakeAcpCapture(scenario, [], received));
-    const providers = new ProviderRegistry({ detect: async () => ({ installed: true, version: '1.0.101' }), providers: [provider] });
-
-    const chats = new ChatCore({
-        providers,
-        store: new ChatStore(home),
-        attachments: new AttachmentStore(home),
-        env: { HOME: home },
-        spawn: fake.spawn,
-        instructions: INSTRUCTIONS
-    });
-
-    core = chats;
-    let info: ChatInfo | null = null;
-    const items = new Map<string, ChatItem>();
     // What a client would refuse, and so never see: an info it refuses leaves it showing the turn as running.
     const refused: string[] = [];
     // Every info and item in the order a client read them.
     const log: Array<ChatInfo | ChatItem> = [];
-    const waiters: Array<() => void> = [];
 
-    chats.observe((event: AgentEvent) => {
-        if (event.event === 'chat.event') {
-            const chatEvent = event.payload.event;
-            const parsed = ChatEventSchema.safeParse(chatEvent);
+    const watched = watchAcp({
+        home,
+        provider,
+        agent: fakeAcpCapture(scenario, [], received),
+        version: '1.0.101',
+        instructions: INSTRUCTIONS,
+        onEvent: (event) => {
+            const parsed = ChatEventSchema.safeParse(event);
 
             if (!parsed.success) {
                 refused.push(parsed.error.issues.map((issue) => issue.path.join('.')).join(', '));
             }
 
-            if (chatEvent.type === 'info') {
-                info = chatEvent.info;
-                log.push(chatEvent.info);
-            } else if (chatEvent.type === 'item') {
-                items.set(chatEvent.item.id, chatEvent.item);
-                log.push(chatEvent.item);
+            if (event.type === 'info') {
+                log.push(event.info);
+            } else if (event.type === 'item') {
+                log.push(event.item);
             }
-        }
-
-        for (const wake of waiters.splice(0)) {
-            wake();
         }
     });
 
-    const until = async (done: () => boolean): Promise<void> => {
-        while (!done()) {
-            await new Promise<void>((resolve) => waiters.push(resolve));
-        }
-    };
+    core = watched.chats;
 
-    const turns = () => [...items.values()].filter((item) => item.kind === 'turn');
+    const turns = () => watched.items().filter((item) => item.kind === 'turn');
 
-    return { chats, fake, until, turns, refused, received, log, info: () => info, items: () => [...items.values()] };
+    return { ...watched, turns, refused, received, log };
 }
 
 // A scenario that was not recorded, played over the recorded handshake.
@@ -118,11 +92,6 @@ function derived(scenario: { prompts: AcpPromptScript[] }): AcpCapture {
 
 function texts(chat: ReturnType<typeof open>): string[] {
     return chat.items().flatMap((item) => (item.kind === 'assistant' ? [item.text] : []));
-}
-
-// Where in what a client read the first entry that passes, -1 for none.
-function firstIn(chat: ReturnType<typeof open>, passes: (entry: ChatInfo | ChatItem) => boolean): number {
-    return chat.log.findIndex(passes);
 }
 
 function isInfo(entry: ChatInfo | ChatItem): entry is ChatInfo {
@@ -138,7 +107,7 @@ test("opts into Copilot's foreground events, ends its turn on the root idle whil
 
     await chat.until(
         () =>
-            chat.turns().filter((turn) => turn.kind === 'turn' && turn.state === 'done').length === 2 &&
+            chat.turns().filter((turn) => turn.state === 'done').length === 2 &&
             chat.info()?.activeTurnId === null &&
             (chat.info()?.background ?? []).length === 0
     );
@@ -154,8 +123,10 @@ test("opts into Copilot's foreground events, ends its turn on the root idle whil
     expect(chat.turns()).toHaveLength(2);
     expect(texts(chat)).toEqual(['ok', 'two']);
 
-    const shell = firstIn(chat, (entry) => isInfo(entry) && (entry.background ?? []).some((task) => task.kind === 'shell' && task.command === 'sleep 120'));
-    const firstDone = firstIn(chat, (entry) => !isInfo(entry) && entry.kind === 'turn' && entry.state === 'done');
+    const shell = chat.log.findIndex(
+        (entry) => isInfo(entry) && (entry.background ?? []).some((task) => task.kind === 'shell' && task.command === 'sleep 120')
+    );
+    const firstDone = chat.log.findIndex((entry) => !isInfo(entry) && entry.kind === 'turn' && entry.state === 'done');
     expect(shell).toBeGreaterThan(-1);
     expect(shell).toBeLessThan(firstDone);
 });
@@ -164,15 +135,13 @@ test("shows Copilot's reply to a wake once, in a turn of its own that ends on it
     const chat = open(copilot(), derived(wake));
     await chat.chats.create({ chatId: 'copilot', cwd: home, provider: 'copilot' });
     await chat.chats.send('copilot', 'Start a background agent and tell me when it is done.');
-    await chat.until(
-        () => chat.turns().filter((turn) => turn.kind === 'turn' && turn.state === 'done').length === 2 && (chat.info()?.background ?? []).length === 0
-    );
+    await chat.until(() => chat.turns().filter((turn) => turn.state === 'done').length === 2 && (chat.info()?.background ?? []).length === 0);
     expect(chat.refused).toEqual([]);
     expect(texts(chat)).toEqual(['Agents are still working.', 'Agent 1 finished']);
-    expect(chat.turns().map((turn) => (turn.kind === 'turn' ? (turn.origin ?? 'user') : null))).toEqual(['user', 'agent']);
+    expect(chat.turns().map((turn) => turn.origin ?? 'user')).toEqual(['user', 'agent']);
 
-    const wakeDone = firstIn(chat, (entry) => !isInfo(entry) && entry.kind === 'turn' && entry.origin === 'agent' && entry.state === 'done');
-    const held = firstIn(chat, (entry) => isInfo(entry) && (entry.background ?? []).length > 0);
+    const wakeDone = chat.log.findIndex((entry) => !isInfo(entry) && entry.kind === 'turn' && entry.origin === 'agent' && entry.state === 'done');
+    const held = chat.log.findIndex((entry) => isInfo(entry) && (entry.background ?? []).length > 0);
     const answered = chat.log.findLastIndex((entry) => isInfo(entry) && (entry.background ?? []).length === 0);
     expect(held).toBeGreaterThan(-1);
     expect(wakeDone).toBeLessThan(answered);
@@ -185,9 +154,9 @@ test('ends a Copilot turn on its response in what a client reads, and sends the 
     await chat.chats.send('copilot', 'Reply with the single word ok.');
     const queued = await chat.chats.send('copilot', 'And once more.');
     expect(queued.queued).toBe(true);
-    await chat.until(() => chat.turns().filter((turn) => turn.kind === 'turn' && turn.state === 'done').length === 2 && chat.info()?.activeTurnId === null);
+    await chat.until(() => chat.turns().filter((turn) => turn.state === 'done').length === 2 && chat.info()?.activeTurnId === null);
     expect(chat.refused).toEqual([]);
-    expect(chat.items().flatMap((item) => (item.kind === 'assistant' ? [item.text] : []))).toEqual(['ok', 'ok']);
+    expect(texts(chat)).toEqual(['ok', 'ok']);
     expect(chat.info()).toMatchObject({ status: 'idle', usage: { contextTokens: 19780, contextWindow: 128000, turns: 2 } });
     // Copilot's title is the start of the prompt, instructions and all, which names nothing.
     expect(chat.info()?.suggestedTitle).toBeUndefined();
@@ -199,7 +168,7 @@ test("adopts Copilot's models and reasoning effort from a chat's session, its ef
     const chat = open(provider);
     await chat.chats.create({ chatId: 'copilot', cwd: home, provider: 'copilot' });
     await chat.chats.send('copilot', 'Reply with the single word ok.');
-    await chat.until(() => chat.turns().some((turn) => turn.kind === 'turn' && turn.state === 'done'));
+    await chat.until(() => chat.turns().some((turn) => turn.state === 'done'));
     expect(provider.catalog.defaultModel).toBe('claude-sonnet-4.6');
     expect(provider.catalog.list().map((model) => [model.slug, model.name])).toEqual([
         ['auto', 'Auto'],
@@ -229,7 +198,7 @@ test("logs a Copilot turn's tokens with their kinds apart, for the usage page", 
     const chat = open(copilot({ usageLog: folder }));
     await chat.chats.create({ chatId: 'copilot', cwd: home, provider: 'copilot' });
     await chat.chats.send('copilot', 'Reply with the single word ok.');
-    await chat.until(() => chat.turns().some((turn) => turn.kind === 'turn' && turn.state === 'done'));
+    await chat.until(() => chat.turns().some((turn) => turn.state === 'done'));
     const scanner = new UsageScanner(join(home, 'scan'), [{ provider: 'copilot', path: folder }]);
     await scanner.scan();
 
