@@ -1,4 +1,5 @@
 import type { ChatSkill } from '@adecore/agent-contracts';
+import { messageOf } from '@adecore/ui';
 import { ensureSyntaxTree, syntaxTree } from '@codemirror/language';
 import type { EditorState } from '@codemirror/state';
 import { useEffect, useId, useState, type Dispatch, type RefObject, type SetStateAction } from 'react';
@@ -62,7 +63,7 @@ export interface ComposerCommand {
 }
 
 /* A row of the `$` menu; `host` is set for a skill of the host's own, which shows its title under its mark. */
-export interface SkillMatch {
+interface SkillMatch {
     name: string;
     description: string;
     host: HostSkill | null;
@@ -140,12 +141,13 @@ export function usePromptMenus<D extends PromptDraft>({
 }: PromptMenusInput<D>) {
     const { t } = useTranslation('agent-chat');
     const scope = useChatScope();
-    const { searchFiles } = useChatHost();
+    const { notify, searchFiles } = useChatHost();
     const [menuIndex, setMenuIndex] = useState(0);
     const [mention, setMention] = useState<MentionQuery | null>(null);
     const [referenceQuery, setReferenceQuery] = useState<MentionQuery | null>(null);
     const [skillQuery, setSkillQuery] = useState<MentionQuery | null>(null);
     const [searched, setSearched] = useState<MentionSearch>(NO_MENTION_SEARCH);
+    const [searchFailed, setSearchFailed] = useState(false);
     // The commands follow from the text alone, so closing them has to be remembered until the text or the caret moves.
     const [commandsDismissed, setCommandsDismissed] = useState(false);
     const providers = useProviders((row) => row.providers);
@@ -167,14 +169,18 @@ export function usePromptMenus<D extends PromptDraft>({
                 return;
             }
 
-            searchFiles(scope.id, cwd, mention.query, MENTION_RESULTS)
-                .then((files) => {
-                    if (!stale) {
-                        setSearched({ query: mention.query, files });
-                        setMenuIndex(0);
-                    }
-                })
-                .catch(() => undefined);
+            const settle = (files: string[], failed: boolean): void => {
+                if (!stale) {
+                    setSearched({ query: mention.query, files });
+                    setSearchFailed(failed);
+                    setMenuIndex(0);
+                }
+            };
+
+            searchFiles(scope.id, cwd, mention.query, MENTION_RESULTS).then(
+                (files) => settle(files, false),
+                () => settle([], true)
+            );
         };
 
         // A bare `@` is not a keystroke in a query. It opens the list of what is there, at once.
@@ -223,7 +229,8 @@ export function usePromptMenus<D extends PromptDraft>({
             .expand?.(args)
             .then((expanded) =>
                 setDraft((current) => (current.text.startsWith(text) ? { ...current, text: expanded + current.text.slice(text.length) } : current))
-            );
+            )
+            .catch((e: unknown) => notify({ kind: 'error', title: t('composer.notice.expandFailed', { name: command.name }), description: messageOf(e) }));
     };
 
     const commandsOf = (query: string): ComposerCommand[] => {
@@ -370,15 +377,18 @@ export function usePromptMenus<D extends PromptDraft>({
             requestAnimationFrame(() => reading && inputRef.current?.setCaret(result.caret));
 
             // The name holds the place of the content, so what is typed meanwhile stays and a box that was sent takes nothing.
-            void item.read().then((content) => {
-                reading = false;
+            void item
+                .read()
+                .then((content) => {
+                    reading = false;
 
-                setDraft((current) => {
-                    const at = current.text.startsWith(token, start) ? start : current.text.indexOf(token);
+                    setDraft((current) => {
+                        const at = current.text.startsWith(token, start) ? start : current.text.indexOf(token);
 
-                    return at === -1 ? current : { ...current, text: current.text.slice(0, at) + content + current.text.slice(at + token.length) };
-                });
-            });
+                        return at === -1 ? current : { ...current, text: current.text.slice(0, at) + content + current.text.slice(at + token.length) };
+                    });
+                })
+                .catch((e: unknown) => notify({ kind: 'error', title: t('attachments.unreadable', { name: item.name }), description: messageOf(e) }));
 
             return;
         }
@@ -492,6 +502,7 @@ export function usePromptMenus<D extends PromptDraft>({
         mentionMenuOpen,
         mentionCount,
         files,
+        searchFailed: cwd !== null && searchFailed,
         modelMatches,
         accountMatches,
         namedLook,

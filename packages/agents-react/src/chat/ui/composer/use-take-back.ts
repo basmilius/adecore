@@ -1,9 +1,10 @@
 import type { ChatAttachmentUpload, ChatQueuedMessage } from '@adecore/agent-contracts';
+import { messageOf } from '@adecore/ui';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useChatHost } from '../../../host/host';
 import { useChatScope } from '../../../scope';
-import { errorCode, errorMessage } from '../../../transport';
+import { errorCode } from '../../../transport';
 import { useChatActions } from '../../actions';
 import { readStoredAttachments } from '../../attachments';
 import { failedSendOutcome } from '../../composer-send';
@@ -24,16 +25,20 @@ export function useQueuedFiles(chatId: string): (message: ChatQueuedMessage) => 
     const host = useChatHost();
     const scope = useChatScope();
 
-    return async (message) => {
-        const stored = message.attachments ?? [];
+    return (message) => readStoredAttachments((attachment) => host.attachments.read(scope.id, chatId, attachment.id), message.attachments ?? []);
+}
 
-        if (stored.length === 0) {
-            return [];
-        }
-
-        const files = host.attachments;
-
-        return readStoredAttachments((attachment) => files.read(scope.id, chatId, attachment.id), stored);
+/* A queued message as a draft; its labels become pills of its own files again. */
+export function queuedDraft(message: ChatQueuedMessage, uploads: ChatAttachmentUpload[]): ChatDraft {
+    return {
+        ...fromWire(message.text, uploads),
+        mentions: message.mentions ?? [],
+        skills: message.skills ?? [],
+        chats: message.chats ?? [],
+        attachments: uploads,
+        quote: '',
+        quoteSource: null,
+        references: message.references ?? []
     };
 }
 
@@ -55,7 +60,7 @@ export function useTakeBack({ chatId, draft: { latest }, setNotice, onTaken }: T
         }
 
         const failed = (e: unknown): void => {
-            host.notify({ kind: 'error', title: t('composer.queue.editFailed'), description: errorMessage(e) });
+            host.notify({ kind: 'error', title: t('composer.queue.editFailed'), description: messageOf(e) });
         };
 
         setTakingBack(message.id);
@@ -71,15 +76,7 @@ export function useTakeBack({ chatId, draft: { latest }, setNotice, onTaken }: T
                 return;
             }
 
-            // The labels of the message become pills of its own files again, whatever the draft already names.
-            const taken: Omit<ChatDraft, 'quote' | 'quoteSource'> = {
-                ...fromWire(message.text, uploads),
-                mentions: message.mentions ?? [],
-                skills: message.skills ?? [],
-                chats: message.chats ?? [],
-                attachments: uploads,
-                references: message.references ?? []
-            };
+            const taken = queuedDraft(message, uploads);
 
             // A file that would not fit is refused here, while the message still holds it on the machine.
             const wouldReject = takeBackIntoDraft(latest.current, taken).rejected[0];
@@ -99,7 +96,7 @@ export function useTakeBack({ chatId, draft: { latest }, setNotice, onTaken }: T
                     // The request went out and no answer came back, so the machine may have let go of the message and of its
                     // files with it. This copy may be the only one left: it waits beside the box, where a person sees whether
                     // the queue still holds the message before putting it back.
-                    returnMessage(scope.keyOf(chatId), { ...taken, quote: '', quoteSource: null }, 'maybe-queued');
+                    returnMessage(scope.keyOf(chatId), taken, 'maybe-queued');
                 } else {
                     failed(e);
                 }
@@ -110,7 +107,7 @@ export function useTakeBack({ chatId, draft: { latest }, setNotice, onTaken }: T
             // It left the queue, so from here it must not be lost. It goes through the chat rather than this composer, which
             // may be gone by now, and joins the draft the composer on screen holds: a person asked for it there. Should it
             // no longer fit, it waits beside the box whole.
-            returnMessage(scope.keyOf(chatId), { ...taken, quote: '', quoteSource: null }, 'taken', true);
+            returnMessage(scope.keyOf(chatId), taken, 'taken', true);
             onTaken();
         } finally {
             setTakingBack(null);

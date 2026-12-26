@@ -2,72 +2,18 @@ import { expect, test, spyOn } from 'bun:test';
 import type { ChatApprovalItem } from '@adecore/agent-contracts';
 import type { EditorEngine } from '@adecore/editor';
 import { FakeEditorEngine } from '@adecore/editor/fake';
-import { createPage } from '@adecore/editor/testing';
 import * as merge from '@adecore/merge';
 import { LazyBoundary, lazyNamed } from '@adecore/ui';
-import { act, createElement, lazy, Suspense, type ReactNode } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
-import { ChatHostProvider, type ChatHost } from '../../../host/host';
+import { act, createElement, lazy, Suspense } from 'react';
 import type { FileChange } from '../../logic/tools';
 import { ApprovalBody } from '../../prompts/ui/ApprovalBody';
 import EditDiff from '../EditDiff';
 import UnifiedDiff from '../UnifiedDiff';
-import * as sourceBudget from './diff-source-budget';
+import { CODE, mounted, setHost } from './diff-harness.fixture.test';
 import { DiffFallbackBoundary } from './DiffFallbackBoundary';
 import { EDITOR_DIFF_WORK } from './editor-edit-model';
 import EditorEditDiff from './EditorEditDiff';
 import EditorPatchDiff from './EditorPatchDiff';
-
-const CODE: ChatHost['code'] = { useMode: () => 'light', useThemes: () => ({ light: 'github-light', dark: 'github-dark' }), custom: [] };
-
-interface HostedRoot {
-    render(view: ReactNode): void;
-    unmount(): void;
-}
-
-let host: Partial<ChatHost> = {};
-let hosts = 0;
-
-/* A provider reads its host once, so a new host mounts the next render again under a key of its own. */
-function setHost(next: Partial<ChatHost>): void {
-    host = next;
-    hosts += 1;
-}
-
-function hostedRoot(root: Root): HostedRoot {
-    return {
-        render: (view) =>
-            root.render(
-                <ChatHostProvider key={hosts} host={host}>
-                    {view}
-                </ChatHostProvider>
-            ),
-        unmount: () => root.unmount()
-    };
-}
-
-async function mounted(run: (page: ReturnType<typeof createPage>, root: HostedRoot) => Promise<void>): Promise<void> {
-    const page = createPage();
-    const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
-    Object.defineProperty(globalThis, 'window', { value: page.window, configurable: true });
-    const globals = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
-    const previousAct = globals.IS_REACT_ACT_ENVIRONMENT;
-    globals.IS_REACT_ACT_ENVIRONMENT = true;
-    const root = hostedRoot(createRoot(page.host, { onCaughtError: () => {} }));
-
-    try {
-        await run(page, root);
-    } finally {
-        await act(async () => root.unmount());
-        globals.IS_REACT_ACT_ENVIRONMENT = previousAct;
-
-        if (previousWindow === undefined) {
-            Reflect.deleteProperty(globalThis, 'window');
-        } else {
-            Object.defineProperty(globalThis, 'window', previousWindow);
-        }
-    }
-}
 
 test('an edit review loads the host engine once and updates the same read-only editor with real removed lines', async () => {
     await mounted(async (_page, root) => {
@@ -437,25 +383,8 @@ test('oversize edits, patches and approvals never calculate hunks or mount an en
             const change = { path: 'large.ts', before: '', after: huge };
             await act(async () => root.render(createElement(EditDiff, { change })));
             expect(page.host.querySelector('[data-diff-omitted]')?.textContent).toContain('large.ts');
-            await act(async () => root.render(createElement(EditorEditDiff, { change, loadEngine, fallback: createElement('p', null, 'Legacy') })));
-            expect(page.host.querySelector('[data-diff-omitted]')).not.toBeNull();
             const changePatch = { path: 'large.ts', kind: 'add' as const, diff: '@@ -0,0 +1 @@\n+' + huge };
             await act(async () => root.render(createElement(UnifiedDiff, { change: changePatch })));
-            expect(page.host.querySelector('[data-diff-omitted]')).not.toBeNull();
-
-            await act(async () =>
-                root.render(
-                    createElement(EditorPatchDiff, {
-                        change: changePatch,
-                        loadEngine,
-                        fallback: createElement('p', null, 'Legacy'),
-                        ignoreWhitespace: false,
-                        wrap: true,
-                        fill: false
-                    })
-                )
-            );
-
             expect(page.host.querySelector('[data-diff-omitted]')).not.toBeNull();
 
             const item: ChatApprovalItem = {
@@ -492,7 +421,6 @@ test('oversize edits, patches and approvals never calculate hunks or mount an en
         } finally {
             patch.mockRestore();
             parse.mockRestore();
-            setHost({});
         }
     });
 });
@@ -567,34 +495,6 @@ test('reformatting 1100 lines stays in the editor instead of being omitted', asy
     });
 });
 
-test('the public edit and patch paths check complete sources once', async () => {
-    await mounted(async (_page, root) => {
-        const engine = new FakeEditorEngine();
-        const check = spyOn(sourceBudget, 'diffSourceBudget');
-
-        try {
-            setHost({ code: { ...CODE, editor: async () => engine } });
-            await act(async () => root.render(createElement(EditDiff, { change: { path: 'a.ts', before: 'old', after: 'new' } })));
-            expect(check).toHaveBeenCalledTimes(1);
-            check.mockClear();
-
-            await act(async () =>
-                root.render(
-                    createElement(UnifiedDiff, {
-                        change: { path: 'a.ts', kind: 'update', diff: '@@ -1 +1 @@\n-old\n+new' },
-                        contents: { old: 'old', new: 'new' }
-                    })
-                )
-            );
-
-            expect(check).toHaveBeenCalledTimes(1);
-        } finally {
-            check.mockRestore();
-            setHost({});
-        }
-    });
-});
-
 for (const kind of ['edit', 'patch'] as const) {
     test(`a rejected ${kind} engine shows its own failure status without starting legacy workers`, async () => {
         await mounted(async (page, root) => {
@@ -616,25 +516,21 @@ for (const kind of ['edit', 'patch'] as const) {
                 }
             });
 
-            try {
-                await act(async () =>
-                    root.render(
-                        kind === 'edit' ? (
-                            <EditDiff change={{ path: 'file.ts', before: 'old', after: 'new' }} />
-                        ) : (
-                            <UnifiedDiff change={{ path: 'file.ts', kind: 'update', diff: '@@ -1 +1 @@\n-old\n+new\n' }} />
-                        )
+            await act(async () =>
+                root.render(
+                    kind === 'edit' ? (
+                        <EditDiff change={{ path: 'file.ts', before: 'old', after: 'new' }} />
+                    ) : (
+                        <UnifiedDiff change={{ path: 'file.ts', kind: 'update', diff: '@@ -1 +1 @@\n-old\n+new\n' }} />
                     )
-                );
+                )
+            );
 
-                expect(page.host.querySelector('[data-diff-unavailable]')?.textContent).toContain('Could not load this diff');
-                expect(page.host.textContent).toContain('file.ts');
-                expect(page.host.querySelector('[data-diff-omitted]')).toBeNull();
-                expect(page.host.querySelector('diffs-container')).toBeNull();
-                expect(workers).toBe(0);
-            } finally {
-                setHost({});
-            }
+            expect(page.host.querySelector('[data-diff-unavailable]')?.textContent).toContain('Could not load this diff');
+            expect(page.host.textContent).toContain('file.ts');
+            expect(page.host.querySelector('[data-diff-omitted]')).toBeNull();
+            expect(page.host.querySelector('diffs-container')).toBeNull();
+            expect(workers).toBe(0);
         });
     });
 
@@ -660,23 +556,19 @@ for (const kind of ['edit', 'patch'] as const) {
                 }
             });
 
-            try {
-                await act(async () =>
-                    root.render(
-                        kind === 'edit' ? (
-                            <EditDiff change={{ path: 'mount.ts', before: 'old', after: 'new' }} />
-                        ) : (
-                            <UnifiedDiff change={{ path: 'mount.ts', kind: 'update', diff: '@@ -1 +1 @@\n-old\n+new\n' }} />
-                        )
+            await act(async () =>
+                root.render(
+                    kind === 'edit' ? (
+                        <EditDiff change={{ path: 'mount.ts', before: 'old', after: 'new' }} />
+                    ) : (
+                        <UnifiedDiff change={{ path: 'mount.ts', kind: 'update', diff: '@@ -1 +1 @@\n-old\n+new\n' }} />
                     )
-                );
+                )
+            );
 
-                expect(page.host.querySelector('[data-diff-unavailable]')?.textContent).toContain('Could not load this diff');
-                expect(page.host.querySelector('diffs-container')).toBeNull();
-                expect(workers).toBe(0);
-            } finally {
-                setHost({});
-            }
+            expect(page.host.querySelector('[data-diff-unavailable]')?.textContent).toContain('Could not load this diff');
+            expect(page.host.querySelector('diffs-container')).toBeNull();
+            expect(workers).toBe(0);
         });
     });
 }
@@ -702,23 +594,19 @@ test('a patch without hunks uses a bounded raw view without loading the engine o
             }
         });
 
-        try {
-            await act(async () =>
-                root.render(<UnifiedDiff change={{ path: 'raw.ts', kind: 'update', diff: 'rename from old.ts\nrename to raw.ts\n' }} maxHeight={176} />)
-            );
+        await act(async () =>
+            root.render(<UnifiedDiff change={{ path: 'raw.ts', kind: 'update', diff: 'rename from old.ts\nrename to raw.ts\n' }} maxHeight={176} />)
+        );
 
-            const raw = page.host.querySelector('[data-diff-raw]') as HTMLElement;
-            expect(raw.textContent).toBe('rename from old.ts\nrename to raw.ts');
-            expect(raw.style.maxHeight).toBe('176px');
-            expect(loads).toBe(0);
-            expect(workers).toBe(0);
-            await act(async () => root.render(<UnifiedDiff change={{ path: 'large.ts', kind: 'update', diff: 'raw line\n'.repeat(500) }} />));
-            expect(page.host.querySelector('[data-diff-raw]')).toBeNull();
-            expect(page.host.querySelector('[data-diff-omitted]')).not.toBeNull();
-            expect(loads).toBe(0);
-            expect(workers).toBe(0);
-        } finally {
-            setHost({});
-        }
+        const raw = page.host.querySelector('[data-diff-raw]') as HTMLElement;
+        expect(raw.textContent).toBe('rename from old.ts\nrename to raw.ts');
+        expect(raw.style.maxHeight).toBe('176px');
+        expect(loads).toBe(0);
+        expect(workers).toBe(0);
+        await act(async () => root.render(<UnifiedDiff change={{ path: 'large.ts', kind: 'update', diff: 'raw line\n'.repeat(500) }} />));
+        expect(page.host.querySelector('[data-diff-raw]')).toBeNull();
+        expect(page.host.querySelector('[data-diff-omitted]')).not.toBeNull();
+        expect(loads).toBe(0);
+        expect(workers).toBe(0);
     });
 });

@@ -179,8 +179,10 @@ function MentionMenu({ menus, query }: { menus: Menus; query: string }) {
                     )}
                 </div>
             )}
-            {mentionCount === 0 && (
-                <div className="px-2 py-1 text-xs text-text-faint">{query ? t('composer.mentions.noMatch') : t('composer.mentions.empty')}</div>
+            {(menus.searchFailed || mentionCount === 0) && (
+                <div className="px-2 py-1 text-xs text-text-faint">
+                    {menus.searchFailed ? t('composer.mentions.failed') : query ? t('composer.mentions.noMatch') : t('composer.mentions.empty')}
+                </div>
             )}
         </div>
     );

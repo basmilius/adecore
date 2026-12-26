@@ -41,7 +41,7 @@ export default function EditDiff({ change, allowEditor = true, maxHeight }: { ch
     return (
         <DiffFallbackBoundary fallback={unavailable} resetKeys={[change.path, change.before, change.after, loadEngine]}>
             <LazyBoundary fallback={<div className="px-3 py-2 text-xs text-text-faint">{t('work.loadingDiff')}</div>}>
-                <EditorEditDiff change={change} loadEngine={loadEngine!} fallback={unavailable} maxHeight={maxHeight} sourceChecked />
+                <EditorEditDiff change={change} loadEngine={loadEngine} fallback={unavailable} maxHeight={maxHeight} />
             </LazyBoundary>
         </DiffFallbackBoundary>
     );

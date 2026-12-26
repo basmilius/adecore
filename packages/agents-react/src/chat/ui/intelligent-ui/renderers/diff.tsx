@@ -2,6 +2,7 @@ import type { UiProps } from '@adecore/intelligent-ui';
 import { Button, LazyBoundary, lazyNamed, Spinner } from '@adecore/ui';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { uiLinkAction } from '../link-action';
 import { uiReasonText } from '../node-text';
 import { uiClipPatch } from '../patch-clip';
 import type { UiDiff, UiLinkTarget, UiRenderContext, UiRendererProps } from '../render-context';
@@ -52,8 +53,7 @@ function OpenDiff({
     const { t } = useTranslation('agent-chat');
     const { patch, clipped } = uiClipPatch(diff.patch, UI_DIFF_LINES);
     const partial = clipped || diff.truncated;
-    const { openLink } = context;
-    const openable = openLink !== undefined && context.link?.(target).state === 'chip';
+    const { open } = uiLinkAction(t, target, context);
 
     return (
         <figure aria-label={t('blocks.diff.label', { path: target.path })} className="flex min-w-0 flex-col gap-2 rounded-xl bg-ui-tile p-2">
@@ -78,8 +78,8 @@ function OpenDiff({
             {partial && (
                 <div className="flex flex-wrap items-center gap-2 px-1 pb-0.5 text-2xs text-text-muted">
                     <span>{t('blocks.diff.partial')}</span>
-                    {openable && (
-                        <Button size="xs" variant="secondary" onClick={() => openLink(target)}>
+                    {open !== null && (
+                        <Button size="xs" variant="secondary" onClick={open}>
                             {t('blocks.diff.showAll')}
                         </Button>
                     )}

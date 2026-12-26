@@ -2,12 +2,11 @@ import { expect, test } from 'bun:test';
 import type { ChatToolItem } from '@adecore/agent-contracts';
 import type { EditorEngine } from '@adecore/editor';
 import { FakeEditorEngine } from '@adecore/editor/fake';
-import { createPage } from '@adecore/editor/testing';
-import { act, StrictMode, type ReactNode } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
-import { ChatHostProvider, type ChatHost } from '../../../host/host';
+import type { createPage } from '@adecore/editor/testing';
+import { act, StrictMode } from 'react';
 import { ChatScopeContext, type ChatScope } from '../../../scope';
 import { ChangedFilesRow } from '../rows/WorkRows';
+import { CODE, mounted, setHost } from './diff-harness.fixture.test';
 import { DiffStack, ReviewStackView } from './DiffStack';
 import { reviewEntries, type ReviewEntry } from './review-plan';
 import { useReviewStack } from './use-review-stack';
@@ -15,62 +14,6 @@ import { useReviewStack } from './use-review-stack';
 import '../EditDiff';
 import '../UnifiedDiff';
 import './EditorEditDiff';
-
-const CODE: ChatHost['code'] = { useMode: () => 'light', useThemes: () => ({ light: 'github-light', dark: 'github-dark' }), custom: [] };
-
-interface HostedRoot {
-    render(view: ReactNode): void;
-    unmount(): void;
-}
-
-let host: Partial<ChatHost> = {};
-let hosts = 0;
-
-/* A provider reads its host once, so a new host mounts the next render again under a key of its own. */
-function setHost(next: Partial<ChatHost>): void {
-    host = next;
-    hosts += 1;
-}
-
-function hostedRoot(root: Root): HostedRoot {
-    return {
-        render: (view) =>
-            root.render(
-                <ChatHostProvider key={hosts} host={host}>
-                    {view}
-                </ChatHostProvider>
-            ),
-        unmount: () => root.unmount()
-    };
-}
-
-async function mounted(run: (page: ReturnType<typeof createPage>, root: HostedRoot) => Promise<void>) {
-    const page = createPage();
-    const names = ['window', 'HTMLElement', 'customElements', 'requestAnimationFrame', 'cancelAnimationFrame', 'IS_REACT_ACT_ENVIRONMENT'] as const;
-    const previous = names.map((name) => Object.getOwnPropertyDescriptor(globalThis, name));
-    Object.defineProperty(globalThis, 'window', { value: page.window, configurable: true });
-    Object.defineProperty(globalThis, 'HTMLElement', { value: page.window.HTMLElement, configurable: true });
-    Object.defineProperty(globalThis, 'customElements', { value: page.window.customElements, configurable: true });
-    Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { value: true, configurable: true });
-    const root = hostedRoot(createRoot(page.host));
-
-    try {
-        await run(page, root);
-    } finally {
-        await act(async () => root.unmount());
-        setHost({});
-
-        names.forEach((name, index) => {
-            const descriptor = previous[index];
-
-            if (descriptor === undefined) {
-                Reflect.deleteProperty(globalThis, name);
-            } else {
-                Object.defineProperty(globalThis, name, descriptor);
-            }
-        });
-    }
-}
 
 function frames(page: ReturnType<typeof createPage>) {
     const pending = new Map<number, FrameRequestCallback>();

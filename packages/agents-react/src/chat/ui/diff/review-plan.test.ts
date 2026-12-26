@@ -41,17 +41,19 @@ test('promoting a deferred review gives it the first slot without exceeding the 
 });
 
 test('row and character estimates bound combined reviews without computing diffs', () => {
-    const entries = reviewEntries(
-        [],
-        [
-            { path: 'a.txt', before: 'one\ntwo', after: 'one\nthree' },
-            { path: 'b.txt', before: 'one', after: 'two' }
-        ]
-    );
+    const twice = (text: string) =>
+        reviewEntries(
+            [],
+            ['a.txt', 'b.txt'].map((path) => ({ path, before: '', after: text }))
+        );
 
-    expect(reviewSize(entries[0]!)).toEqual({ rows: 4, characters: 16 });
-    expect([...planReview(entries, null, { editors: 3, rows: 5, characters: 100 }).values()]).toEqual(['editor', 'deferred']);
-    expect([...planReview(entries, null, { editors: 3, rows: 100, characters: 20 }).values()]).toEqual(['editor', 'deferred']);
+    const edit = reviewEntries([], [{ path: 'a.txt', before: 'one\ntwo', after: 'one\nthree' }]);
+
+    expect(reviewSize(edit[0]!)).toEqual({ rows: 4, characters: 16 });
+    expect([...planReview(twice('x\n'.repeat(900)), null).values()]).toEqual(['editor', 'editor']);
+    expect([...planReview(twice('x\n'.repeat(1100)), null).values()]).toEqual(['editor', 'deferred']);
+    expect([...planReview(twice('x'.repeat(900000)), null).values()]).toEqual(['editor', 'editor']);
+    expect([...planReview(twice('x'.repeat(1100000)), null).values()]).toEqual(['editor', 'deferred']);
     const patch = reviewEntries([{ path: 'a.txt', kind: 'update', diff: '@@ -1 +1 @@\n-old\n+new' }], []);
     expect(reviewSize(patch[0]!).rows).toBe(3);
 });

@@ -1,17 +1,17 @@
 import type { ChatAttachmentUpload, ChatQueuedMessage } from '@adecore/agent-contracts';
+import { messageOf } from '@adecore/ui';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ChatSendExtras } from '../../../chat-client';
 import { useChatHost } from '../../../host/host';
 import { useHostCanEditQueued } from '../../../host/host-hooks';
 import { useChatScope } from '../../../scope';
-import { errorMessage } from '../../../transport';
 import { useChatActions } from '../../actions';
 import { failedSendOutcome } from '../../composer-send';
 import { fromWire } from '../../image-refs';
 import { returnMessage } from '../../returned-messages';
 import type { ComposerDraft } from './use-composer-draft';
-import { useQueuedFiles } from './use-take-back';
+import { queuedDraft, useQueuedFiles } from './use-take-back';
 
 interface QueueEditInput {
     chatId: string;
@@ -57,26 +57,13 @@ export function useQueueEdit({ chatId, draft: { editing, queuedStamp, openQueued
             try {
                 uploads = await readFiles(message);
             } catch (e) {
-                host.notify({ kind: 'error', title: t('composer.queue.editFailed'), description: errorMessage(e) });
+                host.notify({ kind: 'error', title: t('composer.queue.editFailed'), description: messageOf(e) });
 
                 return;
             }
 
             // Another draft in the box: a file still being read for the one before does not land in this message.
-            const opened = openQueued(
-                message.id,
-                {
-                    ...fromWire(message.text, uploads),
-                    mentions: message.mentions ?? [],
-                    skills: message.skills ?? [],
-                    chats: message.chats ?? [],
-                    attachments: uploads,
-                    quote: '',
-                    quoteSource: null,
-                    references: message.references ?? []
-                },
-                stamp
-            );
+            const opened = openQueued(message.id, queuedDraft(message, uploads), stamp);
 
             if (opened) {
                 onStarted();
@@ -151,7 +138,7 @@ export function useQueueEdit({ chatId, draft: { editing, queuedStamp, openQueued
             // Only a refusal is a change that was not saved. Without an answer it may have been, and the line beside the
             // box says so: a toast that it failed would say the opposite at the same moment.
             if (!unsure) {
-                host.notify({ kind: 'error', title: t('composer.queue.editFailed'), description: errorMessage(e) });
+                host.notify({ kind: 'error', title: t('composer.queue.editFailed'), description: messageOf(e) });
             }
 
             keep(unsure ? 'unknown' : 'no');

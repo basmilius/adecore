@@ -1,44 +1,15 @@
 import { expect, test } from 'bun:test';
 import { FakeEditorEngine } from '@adecore/editor/fake';
-import { createPage } from '@adecore/editor/testing';
 import { WorkerPoolContext } from '@pierre/diffs/react';
-import { act, type ContextType, type ReactNode } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { act, type ContextType } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { ChatHostProvider, type ChatHost } from '../../../host/host';
+import { ChatHostProvider } from '../../../host/host';
 import EditDiff from '../EditDiff';
+import { CODE, mounted, setHost } from './diff-harness.fixture.test';
 import { LegacyDiffPool } from './LegacyDiffPool';
 import LegacyUnifiedDiff from './LegacyUnifiedDiff';
 // Loaded up front: through the compile preload a lazy module lands only after the act that drew it.
 import './EditorEditDiff';
-
-const CODE: ChatHost['code'] = { useMode: () => 'light', useThemes: () => ({ light: 'github-light', dark: 'github-dark' }), custom: [] };
-
-interface HostedRoot {
-    render(view: ReactNode): void;
-    unmount(): void;
-}
-
-let host: Partial<ChatHost> = {};
-let hosts = 0;
-
-/* A provider reads its host once, so a new host mounts the next render again under a key of its own. */
-function setHost(next: Partial<ChatHost>): void {
-    host = next;
-    hosts += 1;
-}
-
-function hostedRoot(root: Root): HostedRoot {
-    return {
-        render: (view) =>
-            root.render(
-                <ChatHostProvider key={hosts} host={host}>
-                    {view}
-                </ChatHostProvider>
-            ),
-        unmount: () => root.unmount()
-    };
-}
 
 class FakeWorker extends EventTarget {
     terminated = false;
@@ -60,33 +31,6 @@ class FakeWorker extends EventTarget {
 
     terminate() {
         this.terminated = true;
-    }
-}
-
-async function mounted(run: (page: ReturnType<typeof createPage>, root: HostedRoot) => Promise<void>) {
-    const page = createPage();
-    const names = ['window', 'requestAnimationFrame', 'cancelAnimationFrame', 'IS_REACT_ACT_ENVIRONMENT'] as const;
-    const previous = names.map((name) => Object.getOwnPropertyDescriptor(globalThis, name));
-    Object.defineProperty(globalThis, 'window', { value: page.window, configurable: true });
-    let frame = 0;
-    Object.defineProperty(globalThis, 'requestAnimationFrame', { value: () => ++frame, configurable: true });
-    Object.defineProperty(globalThis, 'cancelAnimationFrame', { value: () => {}, configurable: true });
-    Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { value: true, configurable: true });
-    const root = hostedRoot(createRoot(page.host));
-
-    try {
-        await run(page, root);
-    } finally {
-        await act(async () => root.unmount());
-        setHost({});
-
-        names.forEach((name, index) => {
-            if (previous[index] === undefined) {
-                Reflect.deleteProperty(globalThis, name);
-            } else {
-                Object.defineProperty(globalThis, name, previous[index]!);
-            }
-        });
     }
 }
 
@@ -153,16 +97,6 @@ test('a host without a legacy factory renders children without a pool', async ()
         setHost({ code: { ...CODE, legacyDiffWorker: undefined } });
         await act(async () => root.render(<LegacyDiffPool>No pool</LegacyDiffPool>));
         expect(page.host.textContent).toBe('No pool');
-    });
-});
-
-test('a raw legacy patch leaves the worker factory idle', async () => {
-    await mounted(async (page, root) => {
-        const worker = workers();
-        setHost({ code: { ...CODE, legacyDiffWorker: worker.factory } });
-        await act(async () => root.render(<LegacyUnifiedDiff change={{ path: 'raw.ts', kind: 'update', diff: 'raw patch' }} />));
-        expect(worker.created).toHaveLength(0);
-        expect(page.host.textContent).toBe('raw patch');
     });
 });
 

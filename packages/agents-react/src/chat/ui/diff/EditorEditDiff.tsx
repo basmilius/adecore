@@ -7,7 +7,6 @@ import { useTranslation } from 'react-i18next';
 import { useHostCodeMode, useHostCodeThemes } from '../../../host/host-hooks';
 import { diffTexts, type FileChange } from '../../logic/tools';
 import { useDiffSourceTokens } from '../use-diff-source-tokens';
-import { diffSourceBudget } from './diff-source-budget';
 import { DiffOmitted } from './DiffOmitted';
 import { canRenderEditorDiff, EDITOR_DIFF_LIMITS, EDITOR_DIFF_WORK } from './editor-edit-model';
 import { useReviewSettled } from './review-settle';
@@ -152,25 +151,15 @@ export default function EditorEditDiff({
     change,
     loadEngine,
     fallback,
-    maxHeight,
-    sourceChecked = false
+    maxHeight
 }: {
     change: FileChange;
-    sourceChecked?: boolean;
     loadEngine: EngineLoader;
     fallback: ReactNode;
     maxHeight?: number;
 }) {
     const { before, after } = diffTexts(change);
-
-    const document =
-        sourceChecked || diffSourceBudget(before, after)
-            ? diffDocument(patchOf(before, after, 3, { maxWork: EDITOR_DIFF_WORK }), { old: before, new: after })
-            : undefined;
-
-    if (document === undefined) {
-        return <DiffOmitted path={change.path} />;
-    }
+    const document = diffDocument(patchOf(before, after, 3, { maxWork: EDITOR_DIFF_WORK }), { old: before, new: after });
 
     return (
         <EditorDocumentDiff

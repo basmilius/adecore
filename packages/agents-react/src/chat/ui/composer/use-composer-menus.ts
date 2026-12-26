@@ -8,8 +8,6 @@ import type { ComposerInputHandle } from '../ComposerInput';
 import type { ComposerDraft } from './use-composer-draft';
 import { usePromptMenus, type PromptMenus } from './use-prompt-menus';
 
-export type { ComposerCommand } from './use-prompt-menus';
-
 // Commands the composer handles itself; the CLI's own ones are sent through as text.
 const LOCAL_COMMANDS = ['model', 'compact', 'clear'];
 

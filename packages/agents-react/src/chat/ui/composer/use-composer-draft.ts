@@ -37,7 +37,7 @@ import { removeFile } from './insert';
  * message that comes back reads it there and then: it joins a box that is quiet, and waits beside one
  * that is not, since what is under way was meant for the draft as it stands.
  */
-export interface ComposerBusy {
+interface ComposerBusy {
     /* A send waits for files that are still being read. */
     sendWaits: boolean;
     /* A queued message is open in the box, which is then that message and no draft. */
@@ -47,7 +47,7 @@ export interface ComposerBusy {
 }
 
 /* A queued message open in the box, and the chat's own draft that waits under it. */
-export interface QueuedEditing {
+interface QueuedEditing {
     messageId: string;
     before: ChatDraft;
 }
