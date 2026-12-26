@@ -1,4 +1,4 @@
-import type { ChatBackgroundTask, ChatItem } from '@adecore/agent-contracts';
+import { clipText, type ChatBackgroundTask, type ChatItem } from '@adecore/agent-contracts';
 import { commandLabel, type BackgroundWork } from './background-work.ts';
 
 const NOTE_PREFIX = 'lost:';
@@ -90,7 +90,7 @@ function turnName(turnId: string | null, items: readonly ChatItem[]): string | n
 function shortened(text: string): string {
     const line = text.trim().replace(/\s+/g, ' ');
 
-    return line.length <= TURN_NAME_LENGTH ? line : `${line.slice(0, TURN_NAME_LENGTH - 3)}...`;
+    return line.length <= TURN_NAME_LENGTH ? line : `${clipText(line, TURN_NAME_LENGTH - 3)}...`;
 }
 
 function quoted(text: string): string {

@@ -175,7 +175,9 @@ export class ChatThread {
 
                 break;
             case 'reset':
-                this.reset(event.info);
+                // The info whole and no patch on the old one, since a log drops the fields the reset set to undefined.
+                this.info = event.info;
+                this.reset({});
 
                 for (const item of event.items) {
                     this.upsert(item);

@@ -199,7 +199,14 @@ export class ChatUiQueries {
                     const links: Record<string, ChatUiLinkReading> = Object.create(null);
 
                     if (this.host.link) {
-                        const targets = uiLinkTargets(block, {}, values);
+                        let targets: Record<string, UiLinkTarget> = {};
+
+                        try {
+                            targets = uiLinkTargets(block, {}, values);
+                        } catch {
+                            // What the queries read may take the block past its evaluation budget; it is frozen without links then.
+                        }
+
                         const access = await this.access(session, current);
 
                         for (const [id, target] of Object.entries(targets).slice(0, UI_HOST_LIMITS.links)) {

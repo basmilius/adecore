@@ -1,3 +1,4 @@
+import { clipText } from '@adecore/agent-contracts';
 import { isRecord } from '@adecore/utils/record';
 import { ChatChild, MAX_LINE_LENGTH, readStreamLines, type SpawnChatProcess } from '../chat-process.ts';
 import { errorText } from '../error-text.ts';
@@ -52,7 +53,7 @@ export function rpcErrorText(error: unknown): string {
         return message;
     }
 
-    return `${message}: ${reason.length > MAX_REASON_LENGTH ? `${reason.slice(0, MAX_REASON_LENGTH)}…` : reason}`;
+    return `${message}: ${reason.length > MAX_REASON_LENGTH ? `${clipText(reason, MAX_REASON_LENGTH)}…` : reason}`;
 }
 
 export class JsonRpcError extends Error {

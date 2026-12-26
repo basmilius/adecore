@@ -209,6 +209,38 @@ describe('stored UI queries', () => {
     });
 });
 
+test('a block its readings take past the budget is frozen without links, and so is every block after it', async () => {
+    const r = rig();
+    const rows = {
+        args: z.object({}).strict(),
+        result: z.array(z.number()),
+        authorize: async () => {},
+        read: async () => Array.from({ length: 90 }, (_, i) => i)
+    };
+
+    const queries = new ChatUiQueries({
+        capture: async () => ({}),
+        sources: { rows },
+        link: async (_info, _access, target) => ({ state: 'chip', target })
+    });
+
+    const compiled = (id: string, source: string) => ({
+        ...compileUiBlock(source, { id, final: true, querySchemas: { rows: rows.args } }),
+        revision: 'rev'
+    });
+
+    const nested = '$rows = @Query("rows", {})\n<Each items={$rows} as="row"><Each items={$rows} as="cell"><Text>{cell}</Text></Each></Each>';
+    const file = compiled('file', '<File path="readme.md"/>');
+    const item: ChatAssistantItem = { ...r.item, ui: [compiled('nested', nested), file] };
+    r.session.thread.upsert(item);
+    queries.observe(r.session, item, true);
+    await queries.whenFrozen(r.session, 'reply');
+
+    const { blocks } = (r.session.thread.get('reply') as ChatAssistantItem).uiQueries!;
+    expect(blocks.nested).toMatchObject({ readings: { $rows: { state: 'fresh' } }, links: {} });
+    expect(blocks.file).toMatchObject({ links: { [file.nodes[0]!.id]: { state: 'chip' } } });
+});
+
 test('a frozen read id survives cache loss and schema defaults after restart', async () => {
     const r = rig();
     r.queries.observe(r.session, r.item, true);

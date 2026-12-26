@@ -234,6 +234,22 @@ describe('a Claude subagent', () => {
         expect(await reader.readAll('chat-1', CHILD_CALL)).toEqual(collected);
     });
 
+    test('two clients that read it at once each get every line once', async () => {
+        chats.set('chat-1', claudeChat([row(CHILD_CALL)]));
+        const reader = makeReader();
+        await reader.read('chat-1', CHILD_CALL);
+        await appendFile(
+            join(subagentsDir(), CHILD_FILE),
+            line({ type: 'assistant', uuid: 'late', message: { id: 'msg_late', role: 'assistant', content: [{ type: 'text', text: 'Late line' }] } })
+        );
+
+        const pages = await Promise.all([reader.read('chat-1', CHILD_CALL), reader.read('chat-1', CHILD_CALL)]);
+
+        for (const page of pages) {
+            expect(page.items.filter((item) => item.kind === 'assistant' && item.text === 'Late line')).toHaveLength(1);
+        }
+    });
+
     test('a client holding it hears once per burst of lines, and one watch serves every transcript in the folder', async () => {
         chats.set('chat-1', claudeChat([row(CHILD_CALL)]));
         const reader = makeReader();

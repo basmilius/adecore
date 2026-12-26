@@ -1,4 +1,4 @@
-import type { ChatBackgroundTask } from '@adecore/agent-contracts';
+import { clipText, type ChatBackgroundTask } from '@adecore/agent-contracts';
 
 // A command can run to hundreds of characters, and the note only has to point at it.
 const LABEL_LENGTH = 60;
@@ -7,7 +7,7 @@ const LABEL_LENGTH = 60;
 export function shortLabel(task: ChatBackgroundTask): string {
     const label = (task.description || task.command || task.id).split('\n', 1)[0]!.trim();
 
-    return label.length > LABEL_LENGTH ? `${label.slice(0, LABEL_LENGTH - 1)}…` : label;
+    return label.length > LABEL_LENGTH ? `${clipText(label, LABEL_LENGTH - 1)}…` : label;
 }
 
 function listed(names: readonly string[]): string {

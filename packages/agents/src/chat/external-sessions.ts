@@ -51,6 +51,15 @@ function records(head: string): Array<Record<string, unknown>> {
     });
 }
 
+/* The records in the head of a transcript; none for a file that went since its folder was read, or that cannot be read. */
+async function headRecords(path: string, fs: SessionFs): Promise<Array<Record<string, unknown>>> {
+    try {
+        return records(await fs.readHead(path, HEAD_BYTES));
+    } catch {
+        return [];
+    }
+}
+
 const CLAUDE_BOOKKEEPING = new Set(['summary', 'file-history-snapshot', 'queue-operation']);
 
 function claudePrompt(entry: Record<string, unknown>): string | null {
@@ -82,9 +91,7 @@ export async function listClaudeSessions({ projectsDir, folder, fs }: { projects
     const sessions: ExternalSession[] = [];
 
     for (const { name, mtimeMs } of newest) {
-        const prompt = records(await fs.readHead(join(dir, name), HEAD_BYTES))
-            .map(claudePrompt)
-            .find((said) => said !== null);
+        const prompt = (await headRecords(join(dir, name), fs)).map(claudePrompt).find((said) => said !== null);
 
         if (prompt !== undefined && prompt !== null) {
             sessions.push({ provider: 'claude', sessionId: name.slice(0, -'.jsonl'.length), title: titleOf(prompt), updatedAt: mtimeMs, cwd: folder });
@@ -183,7 +190,7 @@ export async function listCodexSessions({
     const sessions: ExternalSession[] = [];
 
     for (const path of await rolloutFiles(sessionsDir, fs, maxFiles)) {
-        const entries = records(await fs.readHead(path, HEAD_BYTES));
+        const entries = await headRecords(path, fs);
         const meta = entries[0];
 
         const payload =
