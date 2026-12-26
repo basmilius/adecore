@@ -308,7 +308,7 @@ function ColumnAxis({
     const inward = (x: number): number => Math.min(Math.max(x, widest / 2 - chart.leftAxis), chart.width - widest / 2);
 
     let placed: { key: string; x: number; text: string; end?: boolean; index?: number }[];
-    const buckets = align === 'bucket' && chart.xScale === 'time' && !chart.points ? chart.bucketAt(0) : null;
+    const buckets = align === 'bucket' && chart.xScale === 'time' && !chart.points ? chart.bucketAt(chart.placedRows[0] ?? 0) : null;
 
     if (continuous !== null && xs.length === 0) {
         placed = [];
@@ -318,11 +318,13 @@ function ColumnAxis({
         const label = timeLabelOf(span, (buckets.width / Math.max(1, plot.width)) * span);
         const every = thin ? Math.max(1, Math.ceil((widest + BAND_LABEL_GAP) / buckets.width)) : 1;
 
-        placed = xs.flatMap((key, index) =>
-            index % every !== 0
-                ? []
-                : [{ key: String(key), x: inward(chart.centerOf(index)), text: format !== undefined ? format(key) : formatTime(key as number, label) }]
-        );
+        placed = chart.placedRows
+            .filter((_, i) => i % every === 0)
+            .map((index) => {
+                const key = xs[index]!;
+
+                return { key: String(key), x: inward(chart.centerOf(index)), text: format !== undefined ? format(key) : formatTime(key as number, label) };
+            });
     } else if (continuous !== null) {
         const values = continuous.ticks(ticks ?? tickCount(plot.width, widest + 3 * LABEL_GAP));
         const step = values.length > 1 ? values[1]! - values[0]! : continuous.domain[1] - continuous.domain[0];
@@ -363,7 +365,7 @@ function ColumnAxis({
 
     // Only an axis with a label per bucket leaves a bucket unnamed; round ticks of a continuous one name no bucket.
     const named = (band !== null && band.bucket > 0) || buckets !== null;
-    const thinned = named ? placed.length < xs.length : null;
+    const thinned = named ? placed.length < chart.placedRows.length : null;
     const reported = useRef<boolean | null>(null);
 
     useEffect(() => {

@@ -201,6 +201,45 @@ describe('a mounted horizontal chart', () => {
         expect(total.getAttribute('text-anchor')).toBe('start');
     });
 
+    test('the total of a stack with parts below zero stands past its longer pile', async () => {
+        await mount(
+            <Chart.Root data={[{ path: 'docs', added: 5, removed: -3 }]} x="path" orientation="horizontal" label="Lines per folder">
+                <Chart.Bars stack>
+                    <Chart.Bar value="added" label="Added" valueLabels />
+                    <Chart.Bar value="removed" label="Removed" valueLabels />
+                </Chart.Bars>
+            </Chart.Root>
+        );
+
+        const [x, , width] = box(bars()[0]!);
+        expect(texts()).toEqual(['2']);
+        expect(Number(container.querySelector('text')!.getAttribute('x'))).toBe(x! + width! + 6);
+    });
+
+    test('a negative value stands left of its bar, inside the plot', async () => {
+        await mount(
+            <Chart.Root
+                data={[
+                    { path: 'docs', change: -100 },
+                    { path: 'scripts', change: 20 }
+                ]}
+                x="path"
+                orientation="horizontal"
+                label="Lines per folder"
+            >
+                <Chart.XAxis />
+                <Chart.Bar value="change" label="Change" valueLabels />
+            </Chart.Root>
+        );
+
+        const label = [...container.querySelectorAll('text')].find((text) => text.textContent === '-100')!;
+        const end = Number(label.getAttribute('x'));
+        expect(label.getAttribute('text-anchor')).toBe('end');
+        expect(end).toBe(box(bars()[0]!)[0]! - 6);
+        // Four characters of 7px.
+        expect(end - 28).toBeGreaterThanOrEqual(0);
+    });
+
     test('a rule is a line down through the rows, named above the plot', async () => {
         await mount(
             <Chart.Root data={FOLDERS} x="path" orientation="horizontal" y={{ max: 60 }} label="Lines per folder">

@@ -32,8 +32,8 @@ export interface ChartContextValue {
     readonly horizontal: boolean;
     /* What the orientation changes for the parts that draw lines, labels and annotations; `horizontal` stays for the ones that lay out bars and axes. */
     readonly plane: ChartPlane;
-    /* The room right of the plot of a horizontal chart that its value labels take. */
-    readonly valueRoom: number;
+    /* The room left and right of the plot of a horizontal chart that its value labels take. */
+    readonly valueRoom: { readonly start: number; readonly end: number };
     readonly height: number;
     /* In the coordinates of the plot's own svg, which scrolls apart from the y axes. */
     readonly plot: ChartRect;
@@ -86,6 +86,8 @@ export interface ChartContextValue {
     readonly rowLabels: readonly string[] | null;
     /* Where each point stands, null for a gap. */
     readonly positions: readonly (readonly [number, number] | null)[];
+    /* The indexes of the rows with a place on the plot, which leaves out a row without an x on a continuous axis. */
+    readonly placedRows: readonly number[];
     /* The series of a point chart, in the order they first appear, each with its rows in the order of the data. */
     readonly pointGroups: readonly { readonly key: string; readonly indexes: readonly number[] }[];
     readonly dimmedGroups: ReadonlySet<string>;

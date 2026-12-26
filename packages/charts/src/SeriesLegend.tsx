@@ -63,7 +63,7 @@ export function SeriesLegend<Item extends SeriesLegendItem>({
     const [ownQuery, setOwnQuery] = useState('');
     const query = queryProp ?? ownQuery;
     const off = new Set(hidden);
-    const shown = matchingItems(items, query);
+    const shown = matchingItems(items, query).filter((item) => groups === undefined || groups.some((group) => group.key === item.group));
 
     const sections =
         groups === undefined ? [{ key: '', label: null as string | null }] : groups.map((group) => ({ key: group.key, label: group.label as string | null }));

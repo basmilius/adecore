@@ -27,7 +27,7 @@ Each row of `data` is one bucket. `x` names its position, as a key of the row or
 - `time`: a moment, as a `Date` or in milliseconds. Each row is a bucket that starts at its x and lasts one `step`. Without a `step`, the chart takes the smallest distance between two rows.
 - `linear`: a number.
 
-Columns need `band` or `time`. Rows that are samples, not buckets, take `step={0}`, and the cursor snaps to the nearest sample. `xOptions` (`{ min, max }`, a `ChartXOptions`) fixes the ends of a time or linear axis, so a live window does not stretch while the first samples arrive. Leave rows outside those ends out of `data`, or they draw past the axis.
+Columns need `band` or `time`. Rows that are samples, not buckets, take `step={0}`, and the cursor snaps to the nearest sample. `xOptions` (`{ min, max }`, a `ChartXOptions`) fixes the ends of a time or linear axis, so a live window does not stretch while the first samples arrive. Leave rows outside those ends out of `data`, or they draw past the axis. On a `log` axis `xOptions` only widens the range, to whole decades.
 
 The value axis is `linear` or `log` (`yScale`). It covers every series, stacked ones at their top. A linear axis starts at zero and rounds its ends out to a tick. `y` takes:
 
@@ -45,7 +45,7 @@ The width follows the container. `height` covers the plot and the x axis.
 | `label` | `string` | | Required. The name a screen reader reads, and the caption of the table. |
 | `xScale` | `'band' \| 'time' \| 'linear'` | `'band'` | |
 | `step` | `number` | | Bucket length on a time scale, in milliseconds. Set it when rows may be missing and for columns. `0` for samples. |
-| `xOptions` | `ChartXOptions` | | The ends of a time or linear x axis. |
+| `xOptions` | `ChartXOptions` | | The ends of a time or linear x axis, and the values a log axis covers at least. |
 | `yScale` | `'linear' \| 'log'` | `'linear'` | |
 | `y` | `ChartYOptions` | `{}` | `min`, `max`, `include`, `integer`, `step` and `headroom`. |
 | `height` | `number` | `200` | Pixels. |

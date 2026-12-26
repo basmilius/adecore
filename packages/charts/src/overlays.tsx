@@ -106,8 +106,8 @@ function bucketOf<Row>(chart: ChartContextValue, index: number): ChartBucket<Row
 function rowPlace(chart: ChartContextValue, placement: ChartTooltipPlacement, card: { width: number; height: number }): CSSProperties {
     const { activeIndex, plot, leftAxis, box, height } = chart;
     const row = chart.bucketAt(activeIndex) ?? { left: plot.top, width: 0 };
-    const plotLeft = leftAxis + plot.left;
-    const plotRight = leftAxis + plot.right + chart.valueRoom;
+    const plotLeft = leftAxis + plot.left - chart.valueRoom.start;
+    const plotRight = leftAxis + plot.right + chart.valueRoom.end;
 
     if (placement !== 'cursor') {
         const [vertical, horizontal] = placement.split('-') as ['top' | 'bottom', 'left' | 'right'];
@@ -129,7 +129,7 @@ function rowPlace(chart: ChartContextValue, placement: ChartTooltipPlacement, ca
         return pixel === null ? [] : [pixel];
     });
 
-    const end = leftAxis + Math.max(plot.left, ...ends) + chart.valueRoom + OFFSET;
+    const end = leftAxis + Math.max(plot.left, ...ends) + chart.valueRoom.end + OFFSET;
 
     if (end + card.width <= box - EDGE) {
         const center = row.left + row.width / 2;
@@ -263,8 +263,8 @@ export function ChartTooltip<Row>({ total = false, format, children, placement =
                             <span className="ml-auto pl-3 tabular-nums">{write(sum)}</span>
                         </p>
                     )}
-                    {bucket.notes.map((note) => (
-                        <div key={`${note.kind}:${note.label}`} className="border-t border-border-soft pt-1">
+                    {bucket.notes.map((note, index) => (
+                        <div key={index} className="border-t border-border-soft pt-1">
                             <p className="flex items-center gap-2 text-text">
                                 <NoteSwatch note={note} />
                                 {note.label}
@@ -335,26 +335,24 @@ export function ChartTable({ toggle = true, open, defaultOpen = false, onOpenCha
 
     const rows: { key: string; group: string | null; label: string; cells: readonly string[] }[] =
         data?.rows.map((row) => ({ ...row, group: null })) ??
-        chart.xs.flatMap((key, index) =>
-            // A point without a position is a gap, which the chart does not draw either.
-            chart.points && chart.positions[index] === null
-                ? []
-                : [
-                      {
-                          key: chart.keys?.[index] ?? String(key),
-                          group: chart.groupLabels?.[index] ?? null,
-                          label: chart.rowLabels?.[index] ?? chart.formatX(key),
-                          cells: [
-                              ...(xColumn ? [Number.isFinite(key) ? chart.formatX(key) : ''] : []),
-                              ...chart.readable.map(([, entry]) => {
-                                  const value = entry.values[index];
+        // A row without a place is a gap, which the chart does not draw either.
+        chart.placedRows.map((index) => {
+            const key = chart.xs[index]!;
 
-                                  return value === null || value === undefined ? '' : chart.formatY(value);
-                              })
-                          ]
-                      }
-                  ]
-        );
+            return {
+                key: chart.keys?.[index] ?? String(key),
+                group: chart.groupLabels?.[index] ?? null,
+                label: chart.rowLabels?.[index] ?? chart.formatX(key),
+                cells: [
+                    ...(xColumn ? [chart.formatX(key)] : []),
+                    ...chart.readable.map(([, entry]) => {
+                        const value = entry.values[index];
+
+                        return value === null || value === undefined ? '' : chart.formatY(value);
+                    })
+                ]
+            };
+        });
 
     const classes = tableClasses(shown);
 

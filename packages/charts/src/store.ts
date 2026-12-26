@@ -19,8 +19,9 @@ export interface SeriesEntry {
     readonly valueLabels: boolean;
     /* What a column dims to when it is out of focus, which the labels under it follow; columns only. */
     readonly dimOpacity?: number;
-    /* The room its value labels take past the end of the longest bar of a horizontal chart; 0 without them. */
+    /* The room its value labels take right of the longest bar of a horizontal chart, and left of the longest negative one. */
     readonly endRoom?: number;
+    readonly startRoom?: number;
 }
 
 export interface RuleEntry {

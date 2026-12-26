@@ -213,7 +213,8 @@ export interface ContinuousXScale {
 }
 
 /* The smallest distance between two rows, so a row that is missing does not make every bucket twice as long; 0 for one row. */
-export function bucketStepOf(xs: readonly number[]): number {
+export function bucketStepOf(rows: readonly number[]): number {
+    const xs = rows.filter(Number.isFinite);
     let step = Infinity;
 
     for (let i = 1; i < xs.length; i++) {
@@ -261,9 +262,9 @@ export function thinTicks(ticks: readonly number[], count: number): number[] {
     return ticks.filter((_, i) => i % stride === 0);
 }
 
-/* A log axis in decades, ticking on each decade as far as they fit. */
-function logXScale(values: readonly number[], range: [number, number]): ContinuousXScale {
-    const { low, high } = decadesOf(values);
+/* A log axis in decades that covers the values and the ends the caller fixed, ticking on each decade as far as they fit. */
+function logXScale(values: readonly number[], range: [number, number], options: ChartXOptions): ContinuousXScale {
+    const { low, high } = decadesOf([...values, options.min ?? 0, options.max ?? 0]);
     const decades = Array.from({ length: high - low + 1 }, (_, i) => 10 ** (low + i));
 
     const scale = scaleLog()
@@ -281,13 +282,11 @@ function logXScale(values: readonly number[], range: [number, number]): Continuo
 /* The x axis of a point chart: it covers every point, rounded out to a tick, or the ends the caller fixed. */
 export function pointXScale(kind: 'time' | 'linear' | 'log', xs: readonly number[], range: [number, number], options: ChartXOptions = {}): ContinuousXScale {
     if (kind === 'log') {
-        const bounds = finiteBounds(xs, true);
-
-        return logXScale([...(bounds ?? []), options.min ?? 0, options.max ?? 0], range);
+        return logXScale(xs, range, options);
     }
 
     if (kind === 'time') {
-        return continuousXScale('time', xs, range);
+        return continuousXScale('time', xs, range, 0, options);
     }
 
     const bounds = finiteBounds(xs);
@@ -315,7 +314,7 @@ export function continuousXScale(
     options: ChartXOptions = {}
 ): ContinuousXScale {
     if (kind === 'log') {
-        return logXScale(xs, range);
+        return logXScale(xs, range, options);
     }
 
     const bounds = finiteBounds(xs);

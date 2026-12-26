@@ -498,6 +498,76 @@ describe('a mounted chart', () => {
         expect(changes).toEqual([500]);
     });
 
+    describe('a bucket without an x', () => {
+        const samples = [0, 1000, null, 3000, 4000].map((at, index) => ({ at, load: index + 1 }));
+
+        test.each(['time', 'linear'] as const)('breaks the line and the area on a %s axis', async (xScale) => {
+            await mount(
+                <Chart.Root data={samples} x="at" xScale={xScale} step={0} label="Load">
+                    <Chart.Line value="load" label="Load" />
+                    <Chart.Area value="load" label="Area" />
+                </Chart.Root>
+            );
+
+            const paths = [...container.querySelectorAll('g > path')].map((path) => path.getAttribute('d')!);
+            expect(paths).toHaveLength(3);
+            expect(paths.every((path) => !path.includes('NaN') && path.split('M').length === 3)).toBe(true);
+        });
+
+        test('is passed over by the pointer and the keyboard', async () => {
+            const changes: (ChartX | null)[] = [];
+
+            const plot = await mount(
+                <Chart.Root data={samples} x="at" xScale="time" step={0} label="Load" onActiveXChange={(x) => changes.push(x)}>
+                    <Chart.Line value="load" label="Load" />
+                </Chart.Root>
+            );
+
+            for (const clientX of [10, 150, 290, 450, 590]) {
+                await act(async () => {
+                    plot.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX, clientY: 50 }));
+                });
+            }
+
+            expect(changes).toEqual([0, 1000, 3000, 4000]);
+
+            changes.length = 0;
+            await press(plot, 'Home');
+            await press(plot, 'ArrowRight');
+            await press(plot, 'ArrowRight');
+
+            expect(changes).toEqual([0, 1000, 3000]);
+            expect(live()).toEndWith('Load 4');
+        });
+
+        test('leaves the length of a bucket, its columns and its labels to the other rows', async () => {
+            const hours = [null, 0, null, 1, 2].map((hour) => ({ at: hour === null ? null : hour * 3_600_000, count: 1 }));
+            const thinned: boolean[] = [];
+
+            await mount(
+                <Chart.Root data={hours} x="at" xScale="time" label="Per hour">
+                    <Chart.Bar value="count" label="Count" />
+                    <Chart.XAxis align="bucket" onThinnedChange={(next) => thinned.push(next)} />
+                </Chart.Root>
+            );
+
+            expect(columns().map((column) => Math.floor(Number(column.getAttribute('x')) / 200))).toEqual([0, 1, 2]);
+            expect(container.querySelectorAll('svg[role="group"] text')).toHaveLength(3);
+            expect(thinned.at(-1)).toBe(false);
+        });
+
+        test('stays out of the table of values', async () => {
+            await mount(
+                <Chart.Root data={samples} x="at" xScale="time" label="Load">
+                    <Chart.Line value="load" label="Load" />
+                    <Chart.Table />
+                </Chart.Root>
+            );
+
+            expect([...container.querySelectorAll('tbody td')].map((cell) => cell.textContent)).toEqual(['1', '2', '4', '5']);
+        });
+    });
+
     test('a line takes its width, and an area a flat fill with no line over it', async () => {
         await mount(
             <Chart.Root data={SCORES} x="key" label="Scores">
@@ -633,6 +703,44 @@ describe('a mounted chart', () => {
         expect(card.textContent).not.toContain('Deploy 1.0');
         expect(card.querySelectorAll('.border-dashed')).toHaveLength(1);
         expect(live()).toBe('12:00 AM, Count 1, Deploy 1.1, Collector down, Data may be missing.');
+    });
+
+    test('a band with its ends turned around names the buckets it covers', async () => {
+        const hours = [0, 1, 2, 3].map((hour) => ({ at: hour * 3_600_000, count: hour + 1 }));
+
+        const plot = await mount(
+            <Chart.Root data={hours} x="at" xScale="time" step={3_600_000} label="Per hour">
+                <Chart.Bar value="count" label="Count" />
+                <Chart.Band from={2.5 * 3_600_000} to={3_600_000} label="Gap" />
+            </Chart.Root>
+        );
+
+        await press(plot, 'Home');
+        expect(live()).toBe('12:00 AM, Count 1');
+        await press(plot, 'ArrowRight');
+        expect(live()).toBe('01:00 AM, Count 2, Gap');
+    });
+
+    test('two markers with one label in a bucket each get a line in the tooltip', async () => {
+        const errors = spyOn(console, 'error').mockImplementation(() => {});
+
+        try {
+            const plot = await mount(
+                <Chart.Root data={[0, 1].map((hour) => ({ at: hour * 3_600_000, count: hour + 1 }))} x="at" xScale="time" label="Per hour">
+                    <Chart.Bar value="count" label="Count" />
+                    <Chart.Marker at={600_000} label="Deploy" />
+                    <Chart.Marker at={1_200_000} label="Deploy" />
+                    <Chart.Tooltip />
+                </Chart.Root>
+            );
+
+            await press(plot, 'Home');
+
+            expect(container.querySelectorAll('.absolute .border-dashed')).toHaveLength(2);
+            expect(errors).not.toHaveBeenCalled();
+        } finally {
+            errors.mockRestore();
+        }
     });
 
     test('a column reads by its row label and the format of the root, apart from what its axes write', async () => {
@@ -1070,6 +1178,35 @@ describe('a mounted chart', () => {
         expect(container.querySelectorAll('rect.fill-surface-hover')).toHaveLength(2);
     });
 
+    test.each([
+        ['band', undefined],
+        ['time', 3_600_000]
+    ] as const)('in a group the pointer on a %s scale takes over a bucket the keyboard holds in another chart', async (xScale, step) => {
+        const hours = [0, 1, 2, 3].map((hour) => ({ at: hour * 3_600_000, count: hour + 1 }));
+
+        const plot = await mount(
+            <Chart.Group>
+                {['First', 'Second'].map((label) => (
+                    <Chart.Root key={label} data={hours} x="at" xScale={xScale} step={step} label={label}>
+                        <Chart.Bar value="count" label="Count" />
+                        <Chart.Tooltip />
+                    </Chart.Root>
+                ))}
+            </Chart.Group>
+        );
+
+        const tooltips = (): number[] => [...container.querySelectorAll('.inset-0')].map((slot) => slot.childElementCount);
+
+        await press(plot, 'Home');
+        expect(tooltips()).toEqual([1, 0]);
+
+        await act(async () => {
+            container.querySelectorAll('svg[role="group"]')[1]!.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 10, clientY: 50 }));
+        });
+
+        expect(tooltips()).toEqual([0, 1]);
+    });
+
     test('a controlled cursor hears that the pointer left', async () => {
         const changes: unknown[] = [];
 
@@ -1279,6 +1416,24 @@ describe('a mounted chart', () => {
         });
 
         expect([...container.querySelectorAll('button[aria-pressed]')].map((entry) => entry.getAttribute('aria-label'))).toEqual(['Gamma']);
+    });
+
+    test('the series legend says nothing matches when only an item outside its groups does', async () => {
+        await mount(
+            <SeriesLegend
+                label="Models"
+                items={[
+                    { key: 'a', label: 'Alpha', group: 'north' },
+                    { key: 'z', label: 'Zeta' }
+                ]}
+                groups={[{ key: 'north', label: 'North' }]}
+                hidden={[]}
+                onHiddenChange={() => {}}
+                query="zeta"
+            />
+        );
+
+        expect(container.querySelector('[role="group"]')!.textContent).toBe('Nothing matches.');
     });
 
     test('a selected bucket is pressed, and Escape clears the cursor', async () => {
