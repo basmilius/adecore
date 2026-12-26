@@ -1,5 +1,5 @@
 import { readFile, stat } from 'node:fs/promises';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 
 export interface KnownProject {
     projectId: string;
@@ -23,7 +23,8 @@ async function mainCheckoutOf(gitPath: string): Promise<string | null> {
     const gitDir = match?.[1]?.trim();
     const at = gitDir?.indexOf('/.git/worktrees/') ?? -1;
 
-    return gitDir !== undefined && at > 0 ? gitDir.slice(0, at) : null;
+    // Git writes a path relative to the worktree under `worktree.useRelativePaths`.
+    return gitDir !== undefined && at > 0 ? resolve(dirname(gitPath), gitDir.slice(0, at)) : null;
 }
 
 /*
