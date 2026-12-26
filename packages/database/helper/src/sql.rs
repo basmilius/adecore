@@ -177,6 +177,39 @@ pub fn statement_verb(statement: &str, dialect: Dialect) -> String {
 
 const EXPORT_KEYWORDS: [&str; 9] = ["SELECT", "WITH", "SHOW", "PRAGMA", "EXPLAIN", "DESCRIBE", "DESC", "VALUES", "TABLE"];
 
+/// The pragmas that take an argument to read something. Any other argument is a value to set.
+const PRAGMAS_WITH_ARGUMENT: [&str; 10] = [
+    "FOREIGN_KEY_CHECK",
+    "FOREIGN_KEY_LIST",
+    "INDEX_INFO",
+    "INDEX_LIST",
+    "INDEX_XINFO",
+    "INTEGRITY_CHECK",
+    "QUICK_CHECK",
+    "TABLE_INFO",
+    "TABLE_LIST",
+    "TABLE_XINFO",
+];
+
+/// The pragmas that do something without an argument.
+const ACTING_PRAGMAS: [&str; 4] = ["INCREMENTAL_VACUUM", "OPTIMIZE", "SHRINK_MEMORY", "WAL_CHECKPOINT"];
+
+/// Whether a `PRAGMA` only reads. One whose name does not show, such as a quoted one, counts as writing.
+fn pragma_reads(statement: &str, dialect: Dialect) -> bool {
+    let argument = statement.find(['=', '(']);
+    let words = top_level_words(&statement[..argument.unwrap_or(statement.len())], dialect);
+
+    let Some(name) = words.iter().skip(1).last() else {
+        return false;
+    };
+
+    if argument.is_some() {
+        PRAGMAS_WITH_ARGUMENT.contains(&name.as_str())
+    } else {
+        !ACTING_PRAGMAS.contains(&name.as_str())
+    }
+}
+
 /// The statement that yields every row of an export source, and the table name its INSERT statements use.
 pub fn export_query(dialect: Dialect, source: &ExportSource, table_name: Option<&str>) -> Result<(String, String)> {
     let (sql, default_name) = match source {
@@ -186,7 +219,16 @@ pub fn export_query(dialect: Dialect, source: &ExportSource, table_name: Option<
             r#where,
             order_by,
         } => (select_sql(dialect, schema, table, fragment(r#where), fragment(order_by)), table.as_str()),
-        ExportSource::Query { sql, .. } => (single_statement(sql, dialect, &EXPORT_KEYWORDS, "An export")?, "result"),
+        ExportSource::Query { sql, .. } => {
+            let statement = single_statement(sql, dialect, &EXPORT_KEYWORDS, "An export")?;
+
+            // Refused before it is prepared, which already runs some of them.
+            if first_keyword(&statement, dialect) == "PRAGMA" && !pragma_reads(&statement, dialect) {
+                return Err(DatabaseError::unsupported("An export takes a PRAGMA that only reads."));
+            }
+
+            (statement, "result")
+        }
     };
 
     let name = table_name.filter(|name| !name.is_empty()).unwrap_or(default_name);

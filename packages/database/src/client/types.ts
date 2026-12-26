@@ -50,7 +50,7 @@ export interface RowsQuery {
 }
 
 export interface ExecuteOptions extends RequestOptions {
-    /* Sends nothing and fails with `unknown-session` unless the session still holds the transaction that was begun in it. */
+    /* Runs nothing and fails with `no-transaction` unless the session still holds the transaction that was begun in it. */
     readonly needsTransaction?: boolean;
     readonly schema?: string;
     readonly limit?: number;

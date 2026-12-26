@@ -332,10 +332,11 @@ const PARAMS: { readonly [M in DatabaseMethod]: (input: unknown) => void } = {
         params.changes.forEach((change, i) => rowChange(change, `params.changes[${i}]`));
     },
     execute: (input) => {
-        const params = shape(input, 'params', ['session', 'sql'], ['schema', 'limit', 'cellLimit', 'maxBytes']);
+        const params = shape(input, 'params', ['session', 'sql'], ['schema', 'limit', 'cellLimit', 'maxBytes', 'needsTransaction']);
         filledText(params.session, 'params.session');
         filledText(params.sql, 'params.sql');
         optional(params, 'schema', 'params', filledText);
+        optional(params, 'needsTransaction', 'params', flag);
         rowLimit(params);
         cellLimit(params);
         maxBytes(params);

@@ -223,6 +223,14 @@ describe('QueryConsole in a DOM', () => {
                 return new Promise((resolve) => (answerBegin = () => resolve({ id: request.id, ok: true, result: { active: true } })));
             }
 
+            if (request.method === 'execute' && request.params.needsTransaction) {
+                return Promise.resolve({
+                    id: request.id,
+                    ok: false,
+                    error: { code: 'no-transaction', message: 'No transaction is open in the session, so nothing ran.', inTransaction: false }
+                });
+            }
+
             return recorded.transport(request);
         });
 

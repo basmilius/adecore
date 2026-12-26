@@ -62,6 +62,23 @@ describe.skipIf(!available)('the page, the host and the helper together', () => 
         expect((await session.execute('SELECT 1')).inTransaction).toBe(false);
     });
 
+    test('a write that needs the transaction never runs outside it, whatever ended it', async () => {
+        const session = client.session(shop, 'guarded');
+        const write = (id: number) => session.execute(`INSERT INTO guarded VALUES (${id})`, { needsTransaction: true });
+        await session.execute('CREATE TABLE guarded (id INTEGER PRIMARY KEY ON CONFLICT ROLLBACK); INSERT INTO guarded VALUES (1)');
+
+        // Sent together, so the client has no answer yet when the write goes out.
+        const [, inside, , after] = await Promise.allSettled([session.transaction('begin'), write(2), session.transaction('commit'), write(3)]);
+        expect(inside.status).toBe('fulfilled');
+        expect(after).toMatchObject({ status: 'rejected', reason: { code: 'no-transaction' } });
+
+        await session.transaction('begin');
+        await expect(session.apply('main', 'guarded', [{ kind: 'insert', values: { id: 1 } }])).rejects.toMatchObject({ code: 'query-failed' });
+        expect(session.inTransaction).toBe(false);
+        await expect(write(4)).rejects.toMatchObject({ code: 'no-transaction' });
+        expect((await session.rows('main', 'guarded', { offset: 0, limit: 9 })).rows).toEqual([[1], [2]]);
+    });
+
     test('a page of a statement continues where the first page of the console stopped', async () => {
         const session = client.session(shop);
         const total = await session.count('main', 'customers');

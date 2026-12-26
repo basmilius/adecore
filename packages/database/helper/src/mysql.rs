@@ -617,7 +617,7 @@ impl MysqlEngine {
         self.connection.last_ok_packet().is_some_and(|packet| packet.status_flags().contains(flag))
     }
 
-    async fn in_transaction(&mut self) -> bool {
+    pub async fn in_transaction(&mut self) -> bool {
         self.has_status(StatusFlags::SERVER_STATUS_IN_TRANS).await
     }
 
@@ -1071,6 +1071,10 @@ impl MysqlEngine {
     }
 
     pub async fn execute(&mut self, params: ExecuteParams, cancelled: Arc<AtomicBool>) -> Result<ExecuteResult> {
+        if params.needs_transaction && !self.in_transaction().await {
+            return Err(DatabaseError::no_transaction());
+        }
+
         let limit = resolve_limit(params.limit, DEFAULT_EXECUTE_LIMIT)?;
         let cell_limit = resolve_cell_limit(params.cell_limit, DEFAULT_EXECUTE_CELL_LIMIT)?;
         // One budget for the whole script, since all of its results travel in one response.

@@ -1159,3 +1159,83 @@ async fn sql_file_restrictions_keep_vacuum_and_memory_databases_available() {
         assert_eq!(result["results"][0]["kind"], "error");
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_row_the_table_ignores_is_not_told_as_inserted() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut client = Client::new();
+    let mut db = scenario_db(&mut client, &directory).await;
+    db.script("CREATE TABLE t (id INTEGER UNIQUE ON CONFLICT IGNORE); INSERT INTO t VALUES (1)")
+        .await;
+
+    let insert = |id: i64| json!({ "kind": "insert", "values": { "id": id } });
+    let error = db.error("apply", json!({ "table": "t", "changes": [insert(2), insert(1)] })).await;
+
+    assert_eq!(error["code"], "conflict", "{error}");
+    assert_eq!(error["change"], 1);
+    assert_eq!(db.count("t").await, 1);
+
+    let path = directory.path().join("rows.csv");
+    std::fs::write(&path, "1\n2\n3\n").unwrap();
+
+    let imported = db
+        .ok(
+            "import",
+            json!({ "table": "t", "path": path.to_str().unwrap(), "format": "csv", "header": false, "columns": ["id"] }),
+        )
+        .await;
+
+    assert_eq!(imported["rows"], 2);
+    assert_eq!(db.count("t").await, 3);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_row_of_a_view_goes_through_its_trigger() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut client = Client::new();
+    let mut db = scenario_db(&mut client, &directory).await;
+    db.script("CREATE TABLE t (id INTEGER); CREATE VIEW v AS SELECT id FROM t; CREATE TRIGGER v_insert INSTEAD OF INSERT ON v BEGIN INSERT INTO t VALUES (NEW.id); END")
+        .await;
+
+    db.ok("apply", json!({ "table": "v", "changes": [{ "kind": "insert", "values": { "id": 1 } }] }))
+        .await;
+
+    assert_eq!(db.count("t").await, 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_export_sets_no_pragma() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut client = Client::new();
+    let mut db = scenario_db(&mut client, &directory).await;
+    db.script("CREATE TABLE t (a INTEGER)").await;
+    let path = directory.path().join("out.csv");
+
+    for sql in [
+        "PRAGMA foreign_keys = OFF",
+        "PRAGMA main.user_version(5)",
+        "PRAGMA /* = */ user_version = 5",
+        "PRAGMA optimize",
+    ] {
+        let error = db
+            .error(
+                "export",
+                json!({ "source": { "kind": "query", "sql": sql }, "format": "csv", "path": path.to_str().unwrap() }),
+            )
+            .await;
+
+        assert_eq!(error["code"], "unsupported", "{sql}: {error}");
+        assert!(error["message"].as_str().unwrap().contains("PRAGMA"), "{sql}: {error}");
+    }
+
+    let state = db.script("PRAGMA foreign_keys; PRAGMA user_version").await;
+
+    assert_eq!(state["results"][0]["rows"], json!([[1]]));
+    assert_eq!(state["results"][1]["rows"], json!([[0]]));
+
+    db.ok(
+        "export",
+        json!({ "source": { "kind": "query", "sql": "PRAGMA main.table_info(t)" }, "format": "csv", "path": path.to_str().unwrap() }),
+    )
+    .await;
+}

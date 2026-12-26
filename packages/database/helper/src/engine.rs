@@ -62,6 +62,13 @@ impl Canceller {
 }
 
 impl Engine {
+    pub async fn in_transaction(&mut self) -> bool {
+        match self {
+            Engine::Sqlite(engine) => engine.in_transaction(),
+            Engine::Mysql(engine) => engine.in_transaction().await,
+        }
+    }
+
     pub async fn schemas(&mut self) -> Result<SchemasResult> {
         match self {
             Engine::Sqlite(engine) => engine.schemas().await,

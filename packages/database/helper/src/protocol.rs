@@ -448,6 +448,10 @@ pub struct ExecuteParams {
     pub limit: Option<i64>,
     pub cell_limit: Option<i64>,
     pub max_bytes: Option<i64>,
+
+    /// Runs nothing unless a transaction is open.
+    #[serde(default)]
+    pub needs_transaction: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]

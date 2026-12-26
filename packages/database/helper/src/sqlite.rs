@@ -116,6 +116,10 @@ impl SqliteEngine {
         ))
     }
 
+    pub fn in_transaction(&self) -> bool {
+        !lock(&self.connection).is_autocommit()
+    }
+
     pub fn interrupt_handle(&self) -> Arc<InterruptHandle> {
         self.interrupt.clone()
     }
@@ -299,9 +303,13 @@ fn table_structure(connection: &Connection, schema: &str, table: &str) -> Result
     primary.sort_by_key(|(order, _)| *order);
     let primary_key: Vec<String> = primary.into_iter().map(|(_, name)| name).collect();
 
+    let (indexes, unique_candidates) = read_indexes(connection, &quoted_schema, &quoted_table)?;
+
+    // SQLite makes an index for an `INTEGER PRIMARY KEY DESC`, the one integer key that is not the rowid.
     let rowid_alias = kind == TableKind::Table
         && !without_rowid
         && primary_key.len() == 1
+        && !indexes.iter().any(|index| index.primary)
         && raw_columns
             .iter()
             .any(|column| column.pk_order > 0 && column.declared.eq_ignore_ascii_case("INTEGER"));
@@ -326,7 +334,6 @@ fn table_structure(connection: &Connection, schema: &str, table: &str) -> Result
         })
         .collect();
 
-    let (indexes, unique_candidates) = read_indexes(connection, &quoted_schema, &quoted_table)?;
     let candidate_refs: Vec<&[String]> = unique_candidates.iter().map(Vec::as_slice).collect();
 
     let row_key = if kind == TableKind::View {
@@ -736,6 +743,11 @@ fn apply_changes(connection: &Connection, read_only: bool, params: &ApplyParams,
                 return Err(conflict(index, changed));
             }
 
+            // SQLite counts no rows for a view, whose trigger does the work.
+            if !statement.expects_one_row && changed == 0 && structure.kind == TableKind::Table {
+                return Err(DatabaseError::new(ErrorCode::Conflict, "The table ignored the new row, so it was not inserted.").with_change(index));
+            }
+
             affected += changed;
         }
 
@@ -744,6 +756,10 @@ fn apply_changes(connection: &Connection, read_only: bool, params: &ApplyParams,
 }
 
 fn execute_script(connection: &Connection, params: &ExecuteParams, cancelled: &AtomicBool) -> Result<ExecuteResult> {
+    if params.needs_transaction && connection.is_autocommit() {
+        return Err(DatabaseError::no_transaction());
+    }
+
     let limit = resolve_limit(params.limit, DEFAULT_EXECUTE_LIMIT)?;
     let cell_limit = resolve_cell_limit(params.cell_limit, DEFAULT_EXECUTE_CELL_LIMIT)?;
     // One budget for the whole script, since all of its results travel in one response.
@@ -897,7 +913,7 @@ fn import_file(connection: &Connection, read_only: bool, params: &ImportParams, 
     let mut reader = ImportReader::open(params, plan)?;
 
     let rows = in_savepoint(connection, "adecore_import", || {
-        insert_batches(connection, params, &names, &mut reader, cancelled)
+        insert_batches(connection, params, &names, structure.kind, &mut reader, cancelled)
     })?;
 
     Ok(ImportResult {
@@ -906,7 +922,14 @@ fn import_file(connection: &Connection, read_only: bool, params: &ImportParams, 
     })
 }
 
-fn insert_batches(connection: &Connection, params: &ImportParams, names: &[String], reader: &mut ImportReader, cancelled: &AtomicBool) -> Result<u64> {
+fn insert_batches(
+    connection: &Connection,
+    params: &ImportParams,
+    names: &[String],
+    kind: TableKind,
+    reader: &mut ImportReader,
+    cancelled: &AtomicBool,
+) -> Result<u64> {
     let mut total = 0;
 
     loop {
@@ -920,15 +943,17 @@ fn insert_batches(connection: &Connection, params: &ImportParams, names: &[Strin
             return Err(DatabaseError::cancelled());
         }
 
-        if let Err(error) = insert_rows(connection, params, names, &batch) {
-            return Err(locate_failure(connection, params, names, &batch, error));
-        }
+        let inserted = match insert_rows(connection, params, names, &batch) {
+            Ok(inserted) => inserted,
+            Err(error) => return Err(locate_failure(connection, params, names, &batch, error)),
+        };
 
-        total += batch.len() as u64;
+        // A table may ignore a row that conflicts. SQLite counts no rows for a view, whose trigger does the work.
+        total += if kind == TableKind::View { batch.len() } else { inserted } as u64;
     }
 }
 
-fn insert_rows(connection: &Connection, params: &ImportParams, names: &[String], rows: &[ImportRow]) -> Result<()> {
+fn insert_rows(connection: &Connection, params: &ImportParams, names: &[String], rows: &[ImportRow]) -> Result<usize> {
     let sql = insert_sql(DIALECT, &params.schema, &params.table, names, rows.len());
 
     let values: Vec<SqlValue> = rows
@@ -937,9 +962,7 @@ fn insert_rows(connection: &Connection, params: &ImportParams, names: &[String],
         .map(|value| value.clone().map_or(SqlValue::Null, SqlValue::Text))
         .collect();
 
-    connection.prepare_cached(&sql)?.execute(params_from_iter(values))?;
-
-    Ok(())
+    Ok(connection.prepare_cached(&sql)?.execute(params_from_iter(values))?)
 }
 
 /// A failed batch inserted nothing, so inserting its rows one at a time shows which line the database turns down. That takes

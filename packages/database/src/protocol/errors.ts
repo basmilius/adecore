@@ -17,6 +17,8 @@ export type DatabaseErrorCode =
     | 'no-row-key'
     /* An update or a delete matched no row or more than one, so the transaction was rolled back. */
     | 'conflict'
+    /* An `execute` asked for an open transaction and the session has none, so nothing ran. */
+    | 'no-transaction'
     | 'cancelled'
     | 'unsupported'
     | 'file-failed'
@@ -32,4 +34,9 @@ export interface DatabaseError {
     readonly sqlState?: string;
     /* For `conflict`: which change of the request it was, counted from zero. */
     readonly change?: number;
+    /*
+     * Whether a transaction is still open in the session the request ran on. A failed write can take it
+     * along: `ON CONFLICT ROLLBACK` or a cancel in SQLite, a deadlock in MySQL.
+     */
+    readonly inTransaction?: boolean;
 }

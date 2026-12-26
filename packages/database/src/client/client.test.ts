@@ -1,5 +1,5 @@
 import { describe, expect, spyOn, test } from 'bun:test';
-import type { ConnectionConfig, DatabaseRequest, DatabaseResponse } from '../protocol/index.ts';
+import { PROTOCOL_VERSION, type ConnectionConfig, type DatabaseRequest, type DatabaseResponse } from '../protocol/index.ts';
 import { createDatabaseClient } from './client.ts';
 import { DatabaseRequestError, type Connection, type DatabaseTransport, type SchemaChange } from './types.ts';
 
@@ -7,7 +7,7 @@ const config: ConnectionConfig = { engine: 'sqlite', path: '/tmp/a.db' };
 const connection: Connection = { id: 'c1', name: 'Shop', config };
 const SERVER = { flavor: 'sqlite', version: '3.50.4' } as const;
 
-type Responder = (request: DatabaseRequest, calls: DatabaseRequest[]) => DatabaseResponse | Promise<DatabaseResponse> | undefined;
+type Responder = (request: DatabaseRequest, calls: DatabaseRequest[]) => DatabaseResponse | undefined | Promise<DatabaseResponse | undefined>;
 
 function ok(id: string, result: unknown): DatabaseResponse {
     return { id, ok: true, result } as DatabaseResponse;
@@ -24,7 +24,7 @@ function scripted(respond: Responder = () => undefined) {
 
     const transport: DatabaseTransport = async (request) => {
         calls.push(request);
-        const custom = respond(request, calls);
+        const custom = await respond(request, calls);
 
         if (custom !== undefined) {
             return custom;
@@ -32,7 +32,7 @@ function scripted(respond: Responder = () => undefined) {
 
         switch (request.method) {
             case 'open':
-                return ok(request.id, { session: `s${++opens}`, server: SERVER });
+                return ok(request.id, { session: `s${++opens}`, server: SERVER, protocol: PROTOCOL_VERSION });
             case 'close':
                 return ok(request.id, null);
             case 'schemas':
@@ -294,17 +294,17 @@ describe('requests', () => {
 });
 
 describe('a commit under way', () => {
-    const committing = async () => {
+    const committing = async (respond: Responder = () => undefined) => {
         const commit = Promise.withResolvers<DatabaseResponse>();
         let id = '';
-        const { transport, methods } = scripted((request) => {
+        const { transport, methods, calls } = scripted((request, sent) => {
             if (request.method === 'transaction' && request.params.action === 'commit') {
                 id = request.id;
 
                 return commit.promise;
             }
 
-            return undefined;
+            return respond(request, sent);
         });
         const session = createDatabaseClient(transport).session(connection);
         await session.transaction('begin');
@@ -312,7 +312,7 @@ describe('a commit under way', () => {
         const ending = session.transaction('commit', { signal: controller.signal });
         await Bun.sleep(0);
 
-        return { session, methods, ending, controller, answer: () => commit.resolve(ok(id, { active: false })) };
+        return { session, methods, calls, ending, controller, answer: () => commit.resolve(ok(id, { active: false })) };
     };
 
     test('ends the transaction although it was aborted, once the server answers that it went through', async () => {
@@ -324,30 +324,108 @@ describe('a commit under way', () => {
         expect(methods()).toContain('cancel');
     });
 
-    test('holds a run that needs the transaction, which then sends nothing', async () => {
-        const { session, methods, ending, answer } = await committing();
+    test('leaves it to the helper whether a run that needs the transaction still has it', async () => {
+        const { session, calls, ending, answer } = await committing((request) =>
+            request.method === 'execute' ? err(request.id, 'no-transaction', 'gone', { inTransaction: false }) : undefined
+        );
         const update = caught(session.execute('UPDATE t SET a = 1', { needsTransaction: true }));
         await Bun.sleep(0);
+
+        expect(calls.at(-1)).toMatchObject({ method: 'execute', params: { needsTransaction: true } });
+        expect(await update).toMatchObject({ code: 'no-transaction' });
         answer();
         await ending;
-        expect(await update).toMatchObject({ code: 'unknown-session' });
-        expect(methods()).not.toContain('execute');
+        expect(session.inTransaction).toBe(false);
     });
 
-    test('takes a run that waits for it along when the session closes', async () => {
-        const { session, methods, answer } = await committing();
-        const waiting = caught(session.execute('SELECT 1'));
-        await session.close();
+    test.each(['rejects', 'is refused'])('a cancel that %s ends the wait, and the late answer still ends the transaction', async (how) => {
+        const { session, ending, controller, answer } = await committing((request) => {
+            if (request.method !== 'cancel') {
+                return undefined;
+            }
+
+            if (how === 'rejects') {
+                throw new Error('no channel');
+            }
+
+            return err(request.id, 'helper-unavailable');
+        });
+        controller.abort();
+
+        expect(await caught(ending)).toMatchObject({ code: 'cancelled' });
+        expect(session.inTransaction).toBe(true);
         answer();
-        expect(await waiting).toMatchObject({ code: 'cancelled' });
-        expect(methods()).not.toContain('execute');
-        await session.execute('SELECT 1');
-        expect(methods().at(-1)).toBe('execute');
+        await Bun.sleep(0);
+        expect(session.inTransaction).toBe(false);
+    });
+});
+
+describe('what a transaction needs', () => {
+    test('requests that wait for the same open are sent in order, with a signal or without', async () => {
+        const { transport, methods } = scripted();
+        const session = createDatabaseClient(transport).session(connection);
+        const { signal } = new AbortController();
+
+        await Promise.all([
+            session.transaction('begin', { signal }),
+            session.apply('main', 't', []),
+            session.execute('UPDATE t SET a = 1', { signal }),
+            session.transaction('commit')
+        ]);
+
+        expect(methods()).toEqual(['open', 'transaction', 'apply', 'execute', 'transaction']);
+    });
+
+    test.each([false, true])('a write that fails tells whether it took the transaction along, also after an abort (%p)', async (aborts) => {
+        const late = Promise.withResolvers<void>();
+        const { transport } = scripted(async (request) => {
+            if (request.method !== 'apply') {
+                return undefined;
+            }
+
+            await late.promise;
+
+            return err(request.id, 'query-failed', 'UNIQUE', { inTransaction: false });
+        });
+        const session = createDatabaseClient(transport).session(connection);
+        await session.transaction('begin');
+        const controller = new AbortController();
+        const writing = caught(session.apply('main', 't', [], { signal: controller.signal }));
+        await Bun.sleep(0);
+
+        if (aborts) {
+            controller.abort();
+        }
+
+        late.resolve();
+        expect((await writing).code).toBe(aborts ? 'cancelled' : 'query-failed');
+        await Bun.sleep(0);
+        expect(session.inTransaction).toBe(false);
+    });
+
+    test('a helper that exits takes the transaction along', async () => {
+        const { transport, methods } = scripted((request) => (request.method === 'apply' ? err(request.id, 'helper-exited') : undefined));
+        const session = createDatabaseClient(transport).session(connection);
+        await session.transaction('begin');
+        expect((await caught(session.apply('main', 't', []))).code).toBe('helper-exited');
+        expect(session.inTransaction).toBe(false);
+        await session.schemas();
+        expect(methods()).toEqual(['open', 'transaction', 'apply', 'open', 'schemas']);
+    });
+
+    test('a host from before the helper checked it is not sent what it would refuse', async () => {
+        const { transport, calls } = scripted((request) => (request.method === 'open' ? ok(request.id, { session: 'old', server: SERVER }) : undefined));
+        const session = createDatabaseClient(transport).session(connection);
+
+        expect(await caught(session.execute('UPDATE t SET a = 1', { needsTransaction: true }))).toMatchObject({ code: 'no-transaction' });
+        await session.transaction('begin');
+        await session.execute('UPDATE t SET a = 1', { needsTransaction: true });
+        expect(calls.filter((call) => call.method === 'execute').map((call) => call.params)).toEqual([{ session: 'old', sql: 'UPDATE t SET a = 1' }]);
     });
 });
 
 describe('unknown-session', () => {
-    test('an answer of the session that went says nothing of the one opened since, where a run that needs the transaction sends nothing', async () => {
+    test('an answer of the session that went says nothing of the one opened since', async () => {
         const page = Promise.withResolvers<DatabaseResponse>();
         const begin = Promise.withResolvers<DatabaseResponse>();
         const ids: Record<string, string> = {};
@@ -367,17 +445,14 @@ describe('unknown-session', () => {
         await beginning;
 
         expect(session.inTransaction).toBe(false);
-        expect(await caught(session.execute('UPDATE t SET a = 1', { needsTransaction: true }))).toMatchObject({ code: 'unknown-session' });
-        expect(methods()).not.toContain('execute');
-
+        expect(methods().filter((method) => method === 'open')).toHaveLength(2);
         await session.transaction('begin');
-        await session.execute('UPDATE t SET a = 1', { needsTransaction: true });
-        expect(methods().filter((method) => method === 'open' || method === 'execute')).toEqual(['open', 'open', 'execute']);
+        expect(session.inTransaction).toBe(true);
     });
 
     test('a session of a helper that started again has no transaction, although it got the id of the one before it', async () => {
         let gone = false;
-        const { transport, methods } = scripted((request) => {
+        const { transport } = scripted((request) => {
             if (request.method === 'open') {
                 return ok(request.id, { session: 's1', server: SERVER });
             }
@@ -396,8 +471,6 @@ describe('unknown-session', () => {
         await session.schemas();
 
         expect(session.inTransaction).toBe(false);
-        expect(await caught(session.execute('UPDATE t SET a = 1', { needsTransaction: true }))).toMatchObject({ code: 'unknown-session' });
-        expect(methods()).not.toContain('execute');
     });
 
     test.each(['execute', 'page'] as const)('takes the open transaction along when %s finds the session gone', async (method) => {
@@ -880,6 +953,17 @@ describe('closing', () => {
         expect(await pending).toEqual(result);
         expect(changes).toEqual([{ connectionId: connection.id, schema: 'shop' }]);
         expect(methods()).toEqual(['open', 'execute', 'close']);
+    });
+
+    test('disconnect right after a write takes the write along, before it is sent', async () => {
+        const { transport, calls, methods } = scripted();
+        const client = createDatabaseClient(transport);
+        const writing = caught(client.session(connection).execute('INSERT INTO t VALUES (1)'));
+        await client.disconnect(connection.id);
+
+        expect((await writing).code).toBe('cancelled');
+        expect(methods()).toEqual(['open', 'close']);
+        expect(calls.at(-1)!.params).toEqual({ session: 's1' });
     });
 
     test('a canceled server lookup never opens a session', async () => {

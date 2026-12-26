@@ -368,7 +368,7 @@ export function createDatabaseHost(options: DatabaseHostOptions): DatabaseHost {
         const session = crypto.randomUUID();
         sessions.set(session, { owner, helperId });
 
-        return { id: request.id, ok: true, result: { ...response.result, session } } as DatabaseResponse;
+        return { id: request.id, ok: true, result: { ...response.result, session, protocol: PROTOCOL_VERSION } } as DatabaseResponse;
     };
 
     const route = async (request: DatabaseRequest, owner: string, entry: Entry): Promise<DatabaseResponse> => {

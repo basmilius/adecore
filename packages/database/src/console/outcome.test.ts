@@ -37,6 +37,22 @@ describe('isExportable', () => {
         }
     });
 
+    test('takes a PRAGMA that reads and none that sets or does something', () => {
+        for (const sql of ['PRAGMA foreign_keys', 'PRAGMA main.table_info(t)', 'PRAGMA index_list = t', 'PRAGMA foreign_key_check']) {
+            expect(isExportable(sql, 'sqlite')).toBe(true);
+        }
+
+        for (const sql of [
+            'PRAGMA journal_mode = DELETE',
+            'PRAGMA main.user_version(5)',
+            'PRAGMA /* = */ user_version = 5',
+            'PRAGMA "user_version" = 5',
+            'PRAGMA optimize'
+        ]) {
+            expect(isExportable(sql, 'sqlite')).toBe(false);
+        }
+    });
+
     test('is false for a write that returns rows, also behind a WITH', () => {
         expect(isExportable('INSERT INTO t(x) VALUES (1) RETURNING *', 'sqlite')).toBe(false);
         expect(isExportable('WITH a AS (SELECT 1 AS x) INSERT INTO t(x) SELECT x FROM a RETURNING *', 'sqlite')).toBe(false);

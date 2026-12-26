@@ -323,6 +323,7 @@ pub async fn drives_transactions(db: &mut Db<'_>) {
         .await;
 
     assert_eq!(conflict["code"], "conflict");
+    assert_eq!(conflict["inTransaction"], true);
     assert_eq!(db.count("items").await, 7, "a failed apply undoes only itself");
 
     let selected = db.ok("execute", json!({ "sql": "SELECT nope" })).await;
@@ -335,8 +336,15 @@ pub async fn drives_transactions(db: &mut Db<'_>) {
     assert_eq!(db.ok("transaction", json!({ "action": "rollback" })).await, json!({ "active": false }));
     assert_eq!(db.ok("transaction", json!({ "action": "commit" })).await, json!({ "active": false }));
 
+    let guarded = json!({ "sql": "INSERT INTO items VALUES (20, 'k')", "needsTransaction": true });
+    let refused = db.error("execute", guarded.clone()).await;
+
+    assert_eq!(refused["code"], "no-transaction", "{refused}");
+    assert_eq!(refused["inTransaction"], false);
+    assert_eq!(db.count("items").await, 5, "a write that needs a transaction does not run without one");
+
     db.ok("transaction", json!({ "action": "begin" })).await;
-    db.script("INSERT INTO items VALUES (20, 'k')").await;
+    db.ok("execute", guarded).await;
 
     assert_eq!(db.ok("transaction", json!({ "action": "commit" })).await, json!({ "active": false }));
     assert_eq!(db.count("items").await, 6);
