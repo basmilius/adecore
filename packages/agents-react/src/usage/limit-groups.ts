@@ -131,6 +131,13 @@ export function ringWindows(windows: readonly UsageWindow[]): readonly UsageWind
     return windows.filter((window) => fullest.includes(window));
 }
 
+export type UsageLevel = 'spent' | 'low' | 'ok';
+
+/* Decides the color of a window's use wherever it is drawn: red where it is nearly spent, amber where it is worth knowing. */
+export function usageLevel(used: number): UsageLevel {
+    return used >= 0.9 ? 'spent' : used >= 0.7 ? 'low' : 'ok';
+}
+
 /* The bar as words for whoever cannot see the mark: how much is used and how that stands against an even pace. */
 export function paceText(window: UsageWindow, now: number): string {
     const percent = Math.round(window.used * 100);

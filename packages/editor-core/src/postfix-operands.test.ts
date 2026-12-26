@@ -36,6 +36,14 @@ describe('postfixOperands', () => {
         expect(operands('a ?? b ?? c.|')).toEqual(['c', 'b ?? c', 'a ?? b ?? c!']);
     });
 
+    it.each(['b.d', 'b?.d()', '!b', 'b!', 'b.default', 'new B()', '--b'])('takes a ternary whole with %s in the middle', (middle) => {
+        expect(operands(`a ? ${middle} : c.|`)).toEqual(['c', `a ? ${middle} : c!`]);
+    });
+
+    it('takes no case label for the middle of a ternary', () => {
+        expect(operands('switch (a ? 1 : 2) {\n    case b.d: c.|\n}')).toEqual(['c']);
+    });
+
     it('stops at what is not part of the expression', () => {
         expect(operands('x = a.|')).toEqual(['a']);
         expect(operands('return a.|')).toEqual(['a']);
@@ -82,6 +90,7 @@ describe('postfixOperands', () => {
         expect(operands("<?php\n's'.$v.|", 'php')).toEqual(['$v', "'s'.$v!"]);
         expect(operands('<?php\n(int) $a.|', 'php')).toEqual(['$a', '(int) $a!']);
         expect(operands('<?php\n@$a.|', 'php')).toEqual(['$a', '@$a!']);
+        expect(operands('<?php\n$a ? $b->c : $d.|', 'php')).toEqual(['$d', '$a ? $b->c : $d!']);
         expect(operands('<?php\n$x = $a.|', 'php')).toEqual(['$a']);
     });
 

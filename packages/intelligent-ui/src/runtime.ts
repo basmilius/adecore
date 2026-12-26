@@ -1,124 +1,27 @@
 import { uiActionProp, uiActionTarget, uiLocalState } from './actions.ts';
-import { UiBudget, UiFailure, type UiLimits } from './budget.ts';
+import { safeKey, UiBudget, UiFailure, type UiLimits } from './budget.ts';
 import { isUiComponent, UI_CATALOG, UI_CATALOG_VERSION } from './catalog.ts';
 import type { UiBlock, UiNode } from './compiler.ts';
 import { unreadableEventTime } from './event-warning.ts';
-import { copyUiValue, evaluateUiExpression, sameUiValue, type UiExpression, type UiValue } from './expression.ts';
-import { uiCompiledNodes, uiVisibleInputs } from './inputs.ts';
+import { copyUiValue, type UiValue } from './expression.ts';
+import { submittedState, uiCompiledNodes, uiInputValues, uiVisibleInputs } from './inputs.ts';
+import { evaluateInScope } from './interpreter.ts';
 import type { UiBinding, UiEvaluation, UiViewNode } from './model.ts';
 import { normalizeUiProps, uiPropsMessage } from './normalize.ts';
+import { UiState } from './state.ts';
 import { uiDiagnostic } from './syntax.ts';
 
+export { uiInputValues } from './inputs.ts';
 export type { UiBinding, UiEvaluation, UiViewNode } from './model.ts';
+export { UiState } from './state.ts';
 
-export class UiState {
-    private id = '';
-    private defaults: Record<string, UiValue> = Object.create(null);
-    private values: Record<string, UiValue> = Object.create(null);
-    private queries: Record<string, UiValue> = Object.create(null);
-    private querySignatures: Record<string, string> = Object.create(null);
-    private readonly listeners = new Set<() => void>();
-    private revision = 0;
-    private readonly limits: Partial<UiLimits>;
-
-    constructor(block: UiBlock, limits: Partial<UiLimits> = {}) {
-        this.limits = limits;
-        this.sync(block);
-    }
-
-    sync(block: UiBlock): void {
-        const defaults = copyUiValue(block.defaults, new UiBudget(this.limits)) as Record<string, UiValue>;
-
-        if (this.id !== block.id) {
-            this.values = Object.create(null);
-            this.queries = Object.create(null);
-        }
-
-        for (const [name, value] of Object.entries(defaults)) {
-            if (this.id !== block.id || !Object.hasOwn(this.defaults, name) || !sameUiValue(this.defaults[name], value)) {
-                this.values[name] = value;
-            }
-        }
-
-        for (const name of Object.keys(this.values)) {
-            if (!Object.hasOwn(defaults, name)) {
-                delete this.values[name];
-            }
-        }
-
-        for (const name of Object.keys(this.queries)) {
-            if (!Object.hasOwn(block.queries, name) || this.querySignatures[name] !== JSON.stringify(block.queries[name])) {
-                delete this.queries[name];
-            }
-        }
-
-        this.querySignatures = Object.create(null);
-
-        for (const [name, query] of Object.entries(block.queries)) {
-            this.querySignatures[name] = JSON.stringify(query);
-        }
-
-        this.id = block.id;
-        this.defaults = defaults;
-    }
-
-    snapshot(): number {
-        return this.revision;
-    }
-
-    subscribe(listener: () => void): () => void {
-        this.listeners.add(listener);
-
-        return () => this.listeners.delete(listener);
-    }
-
-    scope(): Readonly<Record<string, UiValue>> {
-        return copyUiValue({ ...this.values, ...this.queries }, new UiBudget(this.limits)) as Record<string, UiValue>;
-    }
-
-    set(name: string, value: unknown): void {
-        if (!Object.hasOwn(this.defaults, name)) {
-            throw new UiFailure('refused_binding', 'Only declared local state can be changed.');
-        }
-
-        const next = copyUiValue(value, new UiBudget(this.limits));
-        const initial = this.defaults[name];
-
-        if (Array.isArray(next) !== Array.isArray(initial) || typeof next !== typeof initial || (next === null) !== (initial === null)) {
-            throw new UiFailure('invalid_value', 'The state type cannot change.');
-        }
-
-        this.values[name] = next;
-        this.changed();
-    }
-
-    setQuery(name: string, value: unknown, block: UiBlock): void {
-        if (block.id !== this.id || !Object.hasOwn(block.queries, name) || this.querySignatures[name] !== JSON.stringify(block.queries[name])) {
-            throw new UiFailure('refused_query', 'The query must belong to this block.');
-        }
-
-        this.queries[name] = copyUiValue(value, new UiBudget(this.limits));
-        this.changed();
-    }
-
-    run(action: UiExpression): void {
-        const target = uiActionTarget(action, (name) => Object.hasOwn(this.defaults, name));
-
-        if (target === null) {
-            this.values = copyUiValue(this.defaults, new UiBudget(this.limits)) as Record<string, UiValue>;
-            this.changed();
-        } else if (action.kind === 'call' && action.name === 'Set') {
-            this.set(target, evaluateUiExpression(action.args[1], this.scope(), new UiBudget(this.limits)));
-        } else {
-            this.set(target, this.defaults[target]);
-        }
-    }
-
-    private changed(): void {
-        this.revision += 1;
-
-        for (const listener of this.listeners) {
-            listener();
+/* Runs a person's change; one the state cannot hold leaves it as it was. */
+function attempt(change: () => void): void {
+    try {
+        change();
+    } catch (error) {
+        if (!(error instanceof UiFailure)) {
+            throw error;
         }
     }
 }
@@ -175,7 +78,7 @@ export function evaluateUiBlock(block: UiBlock, state = new UiState(block), limi
 
             for (const [key, expression] of Object.entries(node.expressions)) {
                 if (key !== actionProp) {
-                    props[key] = evaluateUiExpression(expression, variables, budget);
+                    props[key] = evaluateInScope(expression, variables, budget);
                 }
             }
 
@@ -228,7 +131,7 @@ export function evaluateUiBlock(block: UiBlock, state = new UiState(block), limi
 
             if (node.type === 'Each') {
                 const items = props.items as UiValue[];
-                const name = props.as as string;
+                const name = safeKey(props.as as string);
                 const expanded: UiViewNode[] = [];
                 // Reserve all iterations before allocating children, including nested Each blocks.
                 budget.iteration(items.length);
@@ -263,7 +166,7 @@ export function evaluateUiBlock(block: UiBlock, state = new UiState(block), limi
                         const changed = entry.schema.safeParse({ ...props, [key]: value });
 
                         if (changed.success) {
-                            state.set(name, value);
+                            attempt(() => state.set(name, value));
                         }
                     }
                 };
@@ -280,14 +183,7 @@ export function evaluateUiBlock(block: UiBlock, state = new UiState(block), limi
                         return;
                     }
 
-                    try {
-                        state.run(action);
-                    } catch (error) {
-                        // An action that cannot apply to the current state leaves it as it was.
-                        if (!(error instanceof UiFailure)) {
-                            throw error;
-                        }
-                    }
+                    attempt(() => state.run(action));
                 };
             }
 
@@ -328,11 +224,7 @@ export function evaluateUiBlock(block: UiBlock, state = new UiState(block), limi
         }
     };
 
-    try {
-        result.nodes = children(block.nodes, scope, 0, '');
-    } catch (error) {
-        result.diagnostics = [uiDiagnostic(error, block.start, block.end)];
-    }
+    result.nodes = children(block.nodes, scope, 0, '');
 
     return result;
 }
@@ -341,47 +233,6 @@ export interface UiChoiceSelection {
     label: string;
     context: string;
     values: Record<string, UiValue>;
-}
-
-export function uiInputValues(block: UiBlock, state: UiState): Record<string, UiValue> {
-    const scope = state.scope();
-    const values: Record<string, UiValue> = Object.create(null);
-    const local = uiLocalState(block);
-
-    const actionTarget = (action: UiExpression): string | null => {
-        try {
-            return uiActionTarget(action, local);
-        } catch {
-            return null;
-        }
-    };
-
-    const visit = (nodes: readonly UiNode[]) => {
-        for (const node of nodes) {
-            if (isUiComponent(node.type) && !node.error && node.complete) {
-                const entry = UI_CATALOG[node.type];
-
-                for (const [prop, name] of Object.entries(node.bindings)) {
-                    if ('binding' in entry && entry.binding === prop && local(name)) {
-                        values[name] = scope[name];
-                    }
-                }
-
-                const actionProp = uiActionProp(node.type);
-                const target = actionProp && node.expressions[actionProp] ? actionTarget(node.expressions[actionProp]) : null;
-
-                if (target !== null) {
-                    values[target] = scope[target];
-                }
-            }
-
-            visit(node.children);
-        }
-    };
-
-    visit(block.nodes);
-
-    return values;
 }
 
 function hasError(nodes: readonly UiViewNode[]): boolean {
@@ -416,27 +267,7 @@ export function resolveUiChoice(
         throw new UiFailure('refused_choice', 'Only a completed supported block can send a choice.');
     }
 
-    const values = copyUiValue(input, new UiBudget(limits)) as Record<string, UiValue>;
-    const state = new UiState(block, limits);
-
-    for (const [name, value] of Object.entries(queries)) {
-        state.setQuery(name, value, block);
-    }
-
-    const allowed = uiInputValues(block, state);
-    const changed = new Set<string>();
-
-    for (const [name, value] of Object.entries(values)) {
-        if (!Object.hasOwn(allowed, name)) {
-            throw new UiFailure('refused_binding', 'Only declared input bindings can be submitted.');
-        }
-
-        if (!sameUiValue(value, allowed[name])) {
-            state.set(name, value);
-            changed.add(name);
-        }
-    }
-
+    const { state, changed } = submittedState(block, input, queries, limits);
     const evaluated = evaluateUiBlock(block, state, limits);
 
     if (evaluated.diagnostics.some((diagnostic) => diagnostic.code === 'budget_exceeded')) {

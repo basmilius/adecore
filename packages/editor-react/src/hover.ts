@@ -1,9 +1,12 @@
 import type { EditorHover, EditorPosition, EditorRange } from '@adecore/editor';
+import { StaleResultError } from '@adecore/lsp';
 import { type Problem } from './diagnostics-model.ts';
-import { hoverTextOf, isEmptyHover, locationsOf, type HoverText } from './hover-content.ts';
+import { messageOf } from './error-message.ts';
+import { hoverTextOf, isEmptyHover, type HoverText } from './hover-content.ts';
 import { KEY_PRIORITY } from './key-priority.ts';
 import type { LanguageContext } from './language-context.ts';
 import { lineTextOf } from './line-text.ts';
+import { uniqueLocations } from './navigation.ts';
 import type { HoverInfo } from './popups.ts';
 import { rangeHolds } from './positions.ts';
 import { wordRangeAt } from './rename-model.ts';
@@ -237,22 +240,35 @@ export class HoverFeature {
         }, HIDE_DELAY_MS);
     }
 
-    /* What the servers say at a position: the hover text and the definition, each of which may be missing without the other. */
-    private async ask(position: EditorHover['position'], signal: AbortSignal): Promise<{ info: HoverInfo | null; range: EditorRange | null }> {
+    /*
+     * What the servers say at a position: the hover text and the definition, each of which may be missing without the other.
+     * `failure` says why the hover request failed.
+     */
+    private async ask(
+        position: EditorHover['position'],
+        signal: AbortSignal
+    ): Promise<{ info: HoverInfo | null; range: EditorRange | null; failure?: string }> {
         const { service } = this.language.project;
         const { uri } = this.language;
+        let failure: string | undefined;
 
         if (!service.supports('textDocument/hover', uri)) {
             return { info: null, range: null };
         }
 
         const [hover, definition] = await Promise.all([
-            service.hover(uri, position, { signal }).catch(() => null),
+            service.hover(uri, position, { signal }).catch((error: unknown) => {
+                if (!(error instanceof StaleResultError)) {
+                    failure = messageOf(error);
+                }
+
+                return null;
+            }),
             service.supports('textDocument/definition', uri) ? service.definition(uri, position, { signal }).catch(() => null) : null
         ]);
 
         if (hover === null) {
-            return { info: null, range: null };
+            return { info: null, range: null, failure };
         }
 
         const text = hoverTextOf(hover);
@@ -268,7 +284,7 @@ export class HoverFeature {
         return {
             info: {
                 text,
-                definition: locationsOf(definition)[0] ?? null,
+                definition: uniqueLocations(definition)[0] ?? null,
                 word: word === null ? '' : line.slice(word.start.character, word.end.character),
                 references: null
             },
@@ -281,7 +297,7 @@ export class HoverFeature {
         this.lookup?.abort();
         const controller = new AbortController();
         this.lookup = controller;
-        const { info, range } = await this.ask(position, controller.signal);
+        const { info, range, failure } = await this.ask(position, controller.signal);
 
         if (request !== this.request) {
             return;
@@ -297,7 +313,9 @@ export class HoverFeature {
             }
 
             if (pinned) {
-                this.language.project.host.notify?.({ id: TOAST_ID, kind: 'error', title: this.language.project.i18n.t('editor:language.hover.none') });
+                const { host, i18n } = this.language.project;
+                const title = failure === undefined ? i18n.t('editor:language.hover.none') : i18n.t('editor:language.hover.failed', { message: failure });
+                host.notify?.({ id: TOAST_ID, kind: 'error', title });
             }
 
             return;
@@ -307,7 +325,7 @@ export class HoverFeature {
         this.present(position, problems, info, problems[0]?.diagnostic.range ?? range);
 
         if (info !== null && this.referenceCount) {
-            this.scheduleCount(position, request, controller.signal);
+            this.scheduleCount(position, controller.signal);
         }
     }
 
@@ -324,43 +342,46 @@ export class HoverFeature {
         });
     }
 
-    /* The references of the symbol are counted once the card has stayed up a while, or at once when the text has not changed since they were. */
-    private scheduleCount(position: EditorPosition, request: number, signal: AbortSignal): void {
+    /*
+     * The references of the symbol are counted once the card has stayed up a while, or at once when the text has not
+     * changed since they were. The signal is the card's own: a pointer that goes into the card must not end the count.
+     */
+    private scheduleCount(position: EditorPosition, signal: AbortSignal): void {
         const key = `${position.line}:${this.wordStart(position)}`;
         const known = this.counts.get(key);
 
         if (known !== undefined) {
-            this.showCount(known, request);
+            this.showCount(known);
 
             return;
         }
 
         this.timers.clear(this.countTimer);
-        this.countTimer = this.timers.set(() => void this.count(position, key, request, signal), COUNT_DELAY_MS);
+        this.countTimer = this.timers.set(() => void this.count(position, key, signal), COUNT_DELAY_MS);
     }
 
     /* How many places use the symbol, which can take a while in a large project and so arrives after the card does. */
-    private async count(position: EditorPosition, key: string, request: number, signal: AbortSignal): Promise<void> {
+    private async count(position: EditorPosition, key: string, signal: AbortSignal): Promise<void> {
         const { service } = this.language.project;
 
-        if (request !== this.request || !this.referenceCount || !service.supports('textDocument/references', this.language.uri)) {
+        if (signal.aborted || !this.referenceCount || !service.supports('textDocument/references', this.language.uri)) {
             return;
         }
 
         const found = await service.references(this.language.uri, position, false, { signal }).catch(() => null);
 
-        if (found === null) {
+        if (found === null || signal.aborted) {
             return;
         }
 
         this.counts.set(key, found.length);
-        this.showCount(found.length, request);
+        this.showCount(found.length);
     }
 
-    private showCount(count: number, request: number): void {
+    private showCount(count: number): void {
         const shown = this.language.popups.slot('hover').get();
 
-        if (request === this.request && shown?.info != null) {
+        if (shown?.info != null) {
             this.language.popups.slot('hover').set({ ...shown, info: { ...shown.info, references: count } });
         }
     }

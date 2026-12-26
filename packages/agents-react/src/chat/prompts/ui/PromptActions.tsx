@@ -2,21 +2,14 @@ import { Button, Icon } from '@adecore/ui';
 import { ArrowUp, CircleCheck } from 'lucide-react';
 import type { ButtonHTMLAttributes } from 'react';
 import { useTranslation } from 'react-i18next';
+import type { ApprovalButtonSpec } from '../logic/subjects';
 
 /* The one button Mod+Enter presses and ArrowDown from the heading lands on, when the body has nothing to choose. */
 export function PromptPrimary(props: ButtonHTMLAttributes<HTMLButtonElement>) {
     return <Button variant="inverse" size="sm" data-prompt-primary {...props} />;
 }
 
-interface ApprovalButton {
-    id: string;
-    label: string;
-    description?: string;
-    /* The Allow: drawn last, filled, and the one that says it is sending. */
-    primary: boolean;
-    lasting?: boolean;
-    onPress(): void;
-}
+type ApprovalButton = Omit<ApprovalButtonSpec, 'action'> & { onPress(): void };
 
 /* The buttons of a permission request, in the order a chat draws them: the quieter ones first, Allow last. */
 export function ApprovalActions({

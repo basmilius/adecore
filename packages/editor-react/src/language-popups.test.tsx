@@ -6,12 +6,8 @@ import { EditorLanguage } from './editor-language.ts';
 import { LanguagePopups } from './LanguagePopups.tsx';
 import type { HoverView } from './popups.ts';
 import { ProjectLanguage } from './project-language.ts';
-import { inPage } from './test-support.ts';
+import { inPage, at, range } from './test-support.ts';
 import { FakeLanguageService, ManualTimers } from './testing.ts';
-
-function at(line: number, character: number) {
-    return { line, character };
-}
 
 class NamedLanguage extends EditorLanguage {
     readonly label = 'named';
@@ -53,6 +49,39 @@ test('the hover card carries the sections of the app at its foot, and the layer 
         await act(async () => language.popups.slot('hover').set(null));
 
         expect(page.document.querySelector('[data-testid="footer"]')).toBeNull();
+
+        await act(async () => {
+            language.dispose();
+            project.dispose();
+        });
+    });
+});
+
+test('a hover card keeps its scroll position, and the card of the next problem starts at its top', async () => {
+    await inPage(async (page, root) => {
+        const service = new FakeLanguageService();
+        const project = new ProjectLanguage(service);
+        const editor = new FakeEditorEngine().mount(page.host, { text: 'one\ntwo', theme: 'light' });
+        const language = new NamedLanguage(project, editor, 'file:///work/a.ts', 'typescript', new ManualTimers());
+        service.report({
+            uri: 'file:///work/a.ts',
+            source: 'typescript',
+            diagnostics: [0, 1].map((line) => ({ range: range(line, 0, 3), message: `problem ${line}` }))
+        });
+        const card = () => page.document.querySelector('.ade-scroll-viewport')!;
+
+        await act(async () => root.render(createElement(LanguagePopups<NamedLanguage>, { language })));
+        await act(async () => language.diagnostics.goToFirst());
+        card().scrollTop = 40;
+        await act(async () => editor.scroll());
+
+        expect(card().textContent).toContain('problem 0');
+        expect(card().scrollTop).toBe(40);
+
+        await act(async () => language.diagnostics.step(1));
+
+        expect(card().textContent).toContain('problem 1');
+        expect(card().scrollTop || 0).toBe(0);
 
         await act(async () => {
             language.dispose();

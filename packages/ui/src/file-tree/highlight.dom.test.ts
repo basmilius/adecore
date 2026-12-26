@@ -15,13 +15,6 @@ describe('marking the matches in the rows of a tree', () => {
         expect(range!.toString()).toBe('tBut');
     });
 
-    test('skips the copies of a name that are kept for truncation', () => {
-        const row = rowOf('<span data-truncate-content="visible">readme.md</span><span data-truncate-content="overflow">readme.md</span>');
-        const ranges = rangesOfMatches([row], 'README');
-        expect(ranges).toHaveLength(1);
-        expect(ranges[0]!.startContainer.parentElement!.dataset.truncateContent).toBe('visible');
-    });
-
     test('ends a match at the end of a part without spilling into the next', () => {
         const row = rowOf('<span>src</span><span>/index.ts</span>');
         const [range] = rangesOfMatches([row], 'src');

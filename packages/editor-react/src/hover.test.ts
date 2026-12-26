@@ -1,72 +1,22 @@
 import './test-setup.ts';
-import { afterEach, describe, expect, test } from 'bun:test';
-import { FakeEditorEngine } from '@adecore/editor/fake';
+import { describe, expect, test } from 'bun:test';
 import type { Diagnostic } from '@adecore/lsp';
-import { EditorLanguage } from './editor-language.ts';
 import type { EditorNotification } from './host-types.ts';
-import { ProjectLanguage } from './project-language.ts';
-import { FakeLanguageService, ManualTimers, keyOf, settle } from './testing.ts';
-
-const uri = 'file:///work/src/total.ts';
-
-async function hoverFor(referenceCount: boolean | undefined) {
-    const service = new FakeLanguageService();
-    service.respond('textDocument/hover', () => ({ contents: { kind: 'markdown', value: '```ts\nconst total: number\n```' } }));
-    service.respond('textDocument/references', () => [{ uri, range: { start: { line: 0, character: 6 }, end: { line: 0, character: 11 } } }]);
-    const project = new ProjectLanguage(service);
-    const editor = new FakeEditorEngine().mount({} as HTMLElement, { text: 'const total = 1;', theme: 'light' });
-    const timers = new ManualTimers();
-    const language = new EditorLanguage(project, editor, uri, 'typescript', timers);
-    await language.document.ready;
-
-    if (referenceCount !== undefined) {
-        language.hover.configure({ referenceCount });
-    }
-
-    editor.hover({ line: 0, character: 8 });
-    timers.advance(300);
-    await settle();
-    timers.advance(500);
-    await settle();
-    const references = service.calls.filter((call) => call.method === 'textDocument/references').length;
-    const shown = language.popups.slot('hover').get()?.info?.references ?? null;
-    language.dispose();
-    project.dispose();
-
-    return { references, shown };
-}
-
-test('a card that stays up counts the references of its symbol unless the host turned that off', async () => {
-    expect(await hoverFor(undefined)).toEqual({ references: 1, shown: 1 });
-    expect(await hoverFor(true)).toEqual({ references: 1, shown: 1 });
-    expect(await hoverFor(false)).toEqual({ references: 0, shown: null });
-});
+import { range, mountLanguage } from './test-support.ts';
+import { FakeLanguageService, keyOf, settle } from './testing.ts';
 
 const fileUri = 'file:///work/src/a.ts';
 const SIGNATURE = '```typescript\nfunction salaryFit(): number\n```';
-
-function range(line: number, start: number, end: number) {
-    return { start: { line, character: start }, end: { line, character: end } };
-}
-
-const open: Array<{ dispose(): void }> = [];
-
-afterEach(() => {
-    for (const item of open.splice(0).reverse()) {
-        item.dispose();
-    }
-});
 
 async function setup(configure: (service: FakeLanguageService) => void = () => undefined) {
     const service = new FakeLanguageService();
     configure(service);
     const notifications: EditorNotification[] = [];
-    const project = new ProjectLanguage(service, { notify: (notification) => notifications.push(notification) });
-    const editor = new FakeEditorEngine().mount({} as HTMLElement, { text: 'let a = salaryFit(1);\nlet b = 2;', theme: 'light' });
-    const timers = new ManualTimers();
-    const language = new EditorLanguage(project, editor, fileUri, 'typescript', timers);
-    open.push(project, language);
-    await language.document.ready;
+    const { editor, timers, language } = await mountLanguage(service, {
+        text: 'let a = salaryFit(1);\nlet b = 2;',
+        uri: fileUri,
+        host: { notify: (notification) => notifications.push(notification) }
+    });
 
     const report = (diagnostics: Diagnostic[]) => service.report({ uri: fileUri, source: 'typescript', diagnostics });
 
@@ -183,6 +133,37 @@ describe('the reference count', () => {
         expect(asked()).toBe(0);
     });
 
+    test('arrives on a card the pointer moved into, before or after it was asked for', async () => {
+        for (const wait of [50, 500]) {
+            const { editor, hover, timers, asked, language } = await counted();
+            editor.hover({ line: 0, character: 10 });
+            timers.advance(300);
+            await settle();
+            timers.advance(wait);
+            editor.hover(null);
+            hover.holdCard(true);
+            timers.advance(500);
+            await settle();
+
+            expect(asked()).toBe(1);
+            expect(language.popups.slot('hover').get()?.info?.references).toBe(1);
+        }
+    });
+
+    test('is asked for when the pointer leaves the name and comes back while the card is up', async () => {
+        const { editor, timers, language } = await counted();
+        editor.hover({ line: 0, character: 10 });
+        timers.advance(300);
+        await settle();
+        editor.hover(null);
+        timers.advance(100);
+        editor.hover({ line: 0, character: 11 });
+        timers.advance(500);
+        await settle();
+
+        expect(language.popups.slot('hover').get()?.info?.references).toBe(1);
+    });
+
     test('is asked for once per name until the text changes', async () => {
         const { editor, timers, asked, language } = await counted();
 
@@ -209,6 +190,19 @@ describe('the reference count', () => {
         await rest(10);
 
         expect(asked()).toBe(2);
+    });
+
+    test.each([true, false])('follows the setting of the host (%p)', async (referenceCount) => {
+        const { editor, hover, timers, asked, language } = await counted();
+        hover.configure({ referenceCount });
+        editor.hover({ line: 0, character: 10 });
+        timers.advance(300);
+        await settle();
+        timers.advance(500);
+        await settle();
+
+        expect(asked()).toBe(referenceCount ? 1 : 0);
+        expect(language.popups.slot('hover').get()?.info?.references).toBe(referenceCount ? 1 : null);
     });
 });
 
@@ -256,7 +250,26 @@ describe('quick info', () => {
         await settle();
 
         expect(language.popups.slot('hover').get()).toBeNull();
-        expect(notifications.map((notification) => notification.id)).toEqual(['language-hover']);
+        expect(notifications).toEqual([{ id: 'language-hover', kind: 'error', title: 'No information here' }]);
+    });
+
+    test('tells the host why the server failed, and stays silent about it under the pointer', async () => {
+        const { language, editor, timers, notifications } = await setup((service) => {
+            service.respond('textDocument/hover', () => {
+                throw new Error('The server broke');
+            });
+        });
+
+        editor.hover({ line: 0, character: 10 });
+        timers.advance(300);
+        await settle();
+
+        expect(notifications).toEqual([]);
+
+        editor.press(keyOf(language.shortcuts.quickInfo));
+        await settle();
+
+        expect(notifications).toEqual([{ id: 'language-hover', kind: 'error', title: 'Could not look up information: The server broke' }]);
     });
 });
 

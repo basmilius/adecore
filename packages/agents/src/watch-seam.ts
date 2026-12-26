@@ -1,4 +1,5 @@
 import { watch } from 'node:fs';
+import { cancellableTimeout } from '@adecore/utils/async';
 
 /* The part of an `fs.watch` handle the watchers use. */
 export interface DirectoryWatcher {
@@ -26,11 +27,7 @@ export function supportsRecursive(platform: NodeJS.Platform): boolean {
 
 export const SYSTEM_WATCH: WatchSeams = {
     watch: (path, options, listener) => watch(path, options, listener),
-    schedule: (callback, ms) => {
-        const timer = setTimeout(callback, ms);
-
-        return () => clearTimeout(timer);
-    }
+    schedule: (callback, ms) => cancellableTimeout(ms, callback)
 };
 
 /* One run after a burst of changes: every nudge puts it off again, and a stop drops the one waiting. */

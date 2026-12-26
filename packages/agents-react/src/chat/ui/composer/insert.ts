@@ -78,10 +78,6 @@ function clamped(state: EditorState, place: TextPlace | number | null | undefine
  * any other file alike. One step of the history, so one undo takes the pills and the files together.
  */
 export function insertFiles(state: EditorState, uploads: readonly ChatAttachmentUpload[], at?: TextPlace | number | null): TransactionSpec {
-    if (uploads.length === 0) {
-        return { effects: addImages.of({ uploads, refs: [] }), userEvent: 'input.paste' };
-    }
-
     const place = clamped(state, at);
     const placeholders = uploads.map(placeholderOf);
     const { insert, starts } = pillText(state, place, placeholders);

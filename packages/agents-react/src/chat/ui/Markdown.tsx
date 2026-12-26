@@ -30,6 +30,8 @@ type ShellFence = Pick<ShellCodeBlockContext, 'language' | 'code'> & { closed: b
 
 const ShellCodeBlockReplyContext = createContext<ShellCodeBlockReply | null>(null);
 const BlockCodeContext = createContext(false);
+/* Whether the block is the last of a reply that is still being written. */
+const GrowingBlockContext = createContext(false);
 
 interface MarkdownNode {
     type: string;
@@ -83,6 +85,38 @@ function remarkShellCodeBlocks() {
                     'data-shell-closed': shell.closed
                 }
             };
+        }
+    };
+}
+
+/* A fence without its closing line. The last line may stand in a list or a quote, so its indentation and quote marks do not count. */
+function isOpenFence(source: string): boolean {
+    const opening = /^[ \t]*(`{3,}|~{3,})/.exec(source)?.[1];
+
+    if (opening === undefined) {
+        return false;
+    }
+
+    const lineFeed = source.lastIndexOf('\n');
+    const closing = lineFeed === -1 ? undefined : /^[ \t>]*(`{3,}|~{3,})[ \t]*$/.exec(source.slice(lineFeed + 1))?.[1];
+
+    return closing === undefined || closing[0] !== opening[0] || closing.length < opening.length;
+}
+
+/* Marks the fence a block ends in while nothing closed it, however deep in a list or a quote it stands. */
+function remarkOpenFence() {
+    return (tree: MarkdownNode, file: { value: unknown }) => {
+        let last: MarkdownNode | undefined = tree;
+
+        while (last?.children !== undefined) {
+            last = last.children.at(-1);
+        }
+
+        const start = last?.position?.start.offset;
+        const end = last?.position?.end.offset;
+
+        if (last?.type === 'code' && start !== undefined && end !== undefined && isOpenFence(String(file.value).slice(start, end))) {
+            last.data = { ...last.data, hProperties: { ...last.data?.hProperties, 'data-fence-open': true } };
         }
     };
 }
@@ -212,6 +246,11 @@ function localImagePath(src: string, cwd: string | null): string | null {
 
     const target = hrefPath(src);
 
+    // Another host on the web, or on Windows a share of another computer, which reading would contact.
+    if (/^[/\\]{2}/.test(target)) {
+        return null;
+    }
+
     if (target.startsWith('/')) {
         return target;
     }
@@ -240,16 +279,32 @@ function PlainImage({ src, alt }: { src?: string; alt?: string }) {
     return <DisplayImage src={src} alt={alt} />;
 }
 
+/*
+ * A fenced block as the host draws it, else a diagram or a code block. The host gets a fence only once
+ * it closed, so it never draws a body that is still being written.
+ */
+function FencedCode({ lang, code, open = false, shell = null }: { lang: string; code: string; open?: boolean; shell?: ShellFence | null }) {
+    const reply = useContext(ShellCodeBlockReplyContext);
+    const { renderCodeFence, renderShellCodeBlock } = useChatHost();
+    const drawn = open ? null : renderCodeFence?.(lang, code);
+
+    if (drawn !== undefined && drawn !== null) {
+        return drawn;
+    }
+
+    if (lang === 'mermaid') {
+        return <MermaidDiagram code={code} />;
+    }
+
+    return <CodeBlock code={code} lang={lang} actions={shellCodeBlockActions(reply, shell, renderShellCodeBlock)} />;
+}
+
 function MarkdownCode({ className, children, plain = false }: { className?: string; children?: ReactNode; plain?: boolean }) {
     const block = useContext(BlockCodeContext);
-    const { renderCodeFence } = useChatHost();
     const text = String(children ?? '');
 
     if (block) {
-        const lang = languageOf(className);
-        const code = text.replace(/\n$/, '');
-
-        return renderCodeFence?.(lang, code) ?? (lang === 'mermaid' ? <MermaidDiagram code={code} /> : <CodeBlock code={code} lang={lang} />);
+        return <FencedCode lang={languageOf(className)} code={text.replace(/\n$/, '')} />;
     }
 
     return plain ? <PlainCode text={text} /> : <InlineCode text={text} />;
@@ -260,9 +315,7 @@ const components = {
         return <BlockCodeContext.Provider value={true}>{children}</BlockCodeContext.Provider>;
     },
     code: MarkdownCode,
-    a({ href, children }: { href?: string; children?: ReactNode }) {
-        return <MarkdownLink href={href}>{children}</MarkdownLink>;
-    },
+    a: MarkdownLink,
     img: MarkdownImage,
     table({ children }: { children?: ReactNode }) {
         // A table wider than the column scrolls on its own instead of pushing the thread sideways.
@@ -313,9 +366,8 @@ const replyComponents = {
 };
 
 function ReplyCode({ className, children, node }: { className?: string; children?: ReactNode } & ExtraProps) {
-    const reply = useContext(ShellCodeBlockReplyContext);
     const block = useContext(BlockCodeContext);
-    const { renderCodeFence, renderShellCodeBlock } = useChatHost();
+    const growing = useContext(GrowingBlockContext);
     const properties = node?.properties;
     const language = properties?.['data-shell-language'];
     const code = properties?.['data-shell-code'];
@@ -328,19 +380,9 @@ function ReplyCode({ className, children, node }: { className?: string; children
     const text = String(children ?? '');
 
     if (block) {
-        const lang = languageOf(className);
-        const body = text.replace(/\n$/, '');
-        const drawn = renderCodeFence?.(lang, body);
+        const open = growing && properties?.['data-fence-open'] === true;
 
-        if (drawn !== undefined && drawn !== null) {
-            return drawn;
-        }
-
-        if (lang === 'mermaid') {
-            return <MermaidDiagram code={body} />;
-        }
-
-        return <CodeBlock code={body} lang={lang} actions={shellCodeBlockActions(reply, shell, renderShellCodeBlock)} />;
+        return <FencedCode lang={languageOf(className)} code={text.replace(/\n$/, '')} open={open} shell={shell} />;
     }
 
     return <InlineCode text={text} />;
@@ -447,9 +489,8 @@ function ChipSpan({ children, node: _node, 'data-chip': chip, 'data-value': valu
     );
 }
 
-// Module constants, so a render never hands react-markdown a fresh array and makes it parse again.
 const PLUGINS = [remarkChatGfm, remarkLineBreakTags];
-const REPLY_PLUGINS = [remarkChatGfm, remarkLineBreakTags, remarkShellCodeBlocks];
+const REPLY_PLUGINS = [remarkChatGfm, remarkLineBreakTags, remarkShellCodeBlocks, remarkOpenFence];
 const PLUGINS_WITH_BREAKS = [remarkChatGfm, remarkLineBreakTags, remarkBreaks];
 const MESSAGE_PLUGINS = [remarkChatGfm, remarkHtmlAsText, remarkBreaks];
 const FADE_PLUGINS = [rehypeFadeWords];
@@ -512,24 +553,12 @@ const ReplyBlock = memo(function ReplyBlock({ text, fade, open }: { text: string
  */
 const ReplyFence = memo(function ReplyFence({ info, body, source, open }: { info: string; body: string; source: string; open: boolean }) {
     const reply = useContext(ShellCodeBlockReplyContext);
-    const { renderCodeFence, renderShellCodeBlock } = useChatHost();
     // The class markdown gives the code, read back the way a parsed fence's is.
     const lang = languageOf(`language-${info.split(/[ \t]/, 1)[0]}`);
-    const shell = reply === null ? null : shellFence(source);
-    // The host gets a fence only once it closed, so it never draws a body that is still being written.
-    const drawn = open ? null : renderCodeFence?.(lang, body);
-
-    if (drawn !== undefined && drawn !== null) {
-        return drawn;
-    }
 
     return (
         <CodeStreamingContext.Provider value={open}>
-            {lang === 'mermaid' ? (
-                <MermaidDiagram code={body} />
-            ) : (
-                <CodeBlock code={body} lang={lang} actions={shellCodeBlockActions(reply, shell, renderShellCodeBlock)} />
-            )}
+            <FencedCode lang={lang} code={body} open={open} shell={reply === null ? null : shellFence(source)} />
         </CodeStreamingContext.Provider>
     );
 });
@@ -580,7 +609,10 @@ export const ReplyMarkdown = memo(function ReplyMarkdown({
                             open={streaming && !block.fence.closed}
                         />
                     ) : (
-                        <ReplyBlock key={index} text={block.text} fade={streaming || faded} open={streaming && block.openFence} />
+                        // A context for the same reason as above: a block that stops growing is not parsed again.
+                        <GrowingBlockContext.Provider key={index} value={streaming && index === blocks.length - 1}>
+                            <ReplyBlock text={block.text} fade={streaming || faded} open={streaming && block.openFence} />
+                        </GrowingBlockContext.Provider>
                     )
                 )}
             </ShellCodeBlockReplyContext.Provider>

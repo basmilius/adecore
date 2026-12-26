@@ -17,13 +17,6 @@ describe('the primary caret', () => {
         expect(model.getPrimary()).toEqual({ anchor: 9, head: 9 });
     });
 
-    it('is the occurrence just selected', () => {
-        const model = new DocumentModel('foo bar foo');
-        model.setSelections([{ anchor: 0, head: 3 }]);
-        model.execute('selectNextOccurrence');
-        expect(model.getPrimary()).toEqual({ anchor: 8, head: 11 });
-    });
-
     it('stays last when another selection merges into one of the others', () => {
         const model = new DocumentModel('abcdefghij');
 

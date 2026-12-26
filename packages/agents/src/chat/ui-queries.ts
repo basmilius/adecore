@@ -17,6 +17,7 @@ import { UiLinkResolutionSchema, uiLinkTargets, type UiLinkTarget } from '@adeco
 import { uiQueryArguments, uiQueryFallback, uiValidatedState } from '@adecore/intelligent-ui/query';
 import type { z } from 'zod';
 import { ChatError } from '../chat-error.ts';
+import { errorText } from '../error-text.ts';
 import type { ChatSession } from './chat-session.ts';
 
 export interface ChatUiSource {
@@ -124,10 +125,28 @@ const READ_TIMEOUT_MS = 8_000;
 // A changed input reads at once, but a query never reads more often than this across its inputs.
 const INPUT_READ_MS = 250;
 
+function granted(access: unknown): unknown {
+    if (access === null) {
+        throw new UiQueryError('refused-query', 'access-unavailable', 'The writer’s original access is unavailable.');
+    }
+
+    return access;
+}
+
+/* Names a query of one version of a block, whatever its inputs. */
+function queryIdentity(session: ChatSession, item: ChatAssistantItem, block: UiBlock, name: string): string {
+    return JSON.stringify([session.id, item.id, block.id, block.revision, name]);
+}
+
+/* Names a query together with the inputs it is read with. */
+function readingKey(session: ChatSession, item: ChatAssistantItem, block: UiBlock, name: string, args: Record<string, UiValue>): string {
+    return JSON.stringify([queryIdentity(session, item, block, name), args]);
+}
+
 export class ChatUiQueries {
     readonly schemas: Record<string, z.ZodType>;
     private readonly captures = new Map<string, Promise<unknown>>();
-    private readonly freezing = new Map<string, Promise<void>>();
+    private readonly freezing = new Set<string>();
     private readonly cache = new Map<string, CachedReading>();
     // The read id of the newest reading per cache key, which a remount or a second client is answered with.
     private readonly latest = new Map<string, string>();
@@ -164,7 +183,9 @@ export class ChatUiQueries {
             return;
         }
 
-        const frozen = capture
+        this.freezing.add(key);
+
+        void capture
             .then(async () => {
                 for (const block of (item.ui ?? []).slice(0, 16)) {
                     const current = session.thread.get(item.id);
@@ -199,7 +220,14 @@ export class ChatUiQueries {
                     const links: Record<string, ChatUiLinkReading> = Object.create(null);
 
                     if (this.host.link) {
-                        const targets = uiLinkTargets(block, {}, values);
+                        let targets: Record<string, UiLinkTarget> = {};
+
+                        try {
+                            targets = uiLinkTargets(block, {}, values);
+                        } catch {
+                            // What the queries read may take the block past its evaluation budget; it is frozen without links then.
+                        }
+
                         const access = await this.access(session, current);
 
                         for (const [id, target] of Object.entries(targets).slice(0, UI_HOST_LIMITS.links)) {
@@ -258,15 +286,8 @@ export class ChatUiQueries {
                     session.updateUiQueries(item.id, { ...latest.uiQueries, blocks });
                 }
             })
-            .catch(() => {})
+            .catch((error) => console.error(`Freezing the UI of reply ${item.id} in chat ${session.id} failed:`, errorText(error)))
             .finally(() => this.freezing.delete(key));
-
-        this.freezing.set(key, frozen);
-    }
-
-    /* Settles once the reply's readings and links are frozen, or at once where nothing is being frozen. */
-    async whenFrozen(session: ChatSession, itemId: string): Promise<void> {
-        await this.freezing.get(`${session.id}:${itemId}`);
     }
 
     /* The writer's access for a reply, captured once; null where it was denied or is unavailable. */
@@ -350,18 +371,13 @@ export class ChatUiQueries {
             ({ source, block, item } = this.stored(session, payload));
             args = uiQueryArguments(block, payload.query, payload.values, {}, this.heldValues(session, item, block));
             args = source.args.parse(args) as Record<string, UiValue>;
-            authorAccess = await this.access(session, item);
-
-            if (authorAccess === null) {
-                throw new UiQueryError('refused-query', 'access-unavailable', 'The writer’s original access is unavailable.');
-            }
-
+            authorAccess = granted(await this.access(session, item));
             await source.authorize(session.info, authorAccess, args);
         } catch (error) {
             return { state: 'refused', readAt: Date.now(), ...this.failure(error) };
         }
 
-        const key = JSON.stringify([session.id, item.id, block.id, block.revision, payload.query, args]);
+        const key = readingKey(session, item, block, payload.query, args);
         const cached = this.cache.get(this.latest.get(key) ?? '');
 
         if (cached && Date.now() - cached.reading.readAt < UI_HOST_LIMITS.refreshMilliseconds) {
@@ -374,7 +390,7 @@ export class ChatUiQueries {
             return pending;
         }
 
-        const identity = JSON.stringify([session.id, item.id, block.id, block.revision, payload.query]);
+        const identity = queryIdentity(session, item, block, payload.query);
         const now = Date.now();
 
         if (
@@ -470,12 +486,7 @@ export class ChatUiQueries {
             return values;
         }
 
-        const access = await this.access(session, item);
-
-        if (access === null) {
-            throw new UiQueryError('refused-query', 'access-unavailable', 'The writer’s original access is unavailable.');
-        }
-
+        const access = granted(await this.access(session, item));
         const frozen = item.uiQueries?.blocks[block.id];
 
         const readIdOf = (name: string): string | undefined =>
@@ -489,7 +500,7 @@ export class ChatUiQueries {
             const cached = readId === undefined ? undefined : this.cache.get(readId);
 
             const reading =
-                cached?.identity === JSON.stringify([session.id, item.id, block.id, block.revision, name])
+                cached?.identity === queryIdentity(session, item, block, name)
                     ? cached.reading
                     : frozen?.revision === block.revision
                       ? frozen?.readings[name]
@@ -505,7 +516,7 @@ export class ChatUiQueries {
             const args = source.args.parse(uiQueryArguments(block, name, payload.values, {}, seen)) as Record<string, UiValue>;
             await source.authorize(session.info, access, args);
             const readId = readIdOf(name);
-            const key = JSON.stringify([session.id, item.id, block.id, block.revision, name, args]);
+            const key = readingKey(session, item, block, name, args);
             const cached = readId === undefined ? undefined : this.cache.get(readId);
             const snapshot = frozen?.revision === block.revision ? frozen?.readings[name] : undefined;
 
@@ -535,17 +546,7 @@ export class ChatUiQueries {
             }
 
             const { item, block } = this.storedBlock(session, payload);
-
-            if (!item.uiQueries) {
-                throw new UiQueryError('refused-query', 'access-unavailable', 'The writer’s original access is unavailable.');
-            }
-
-            const access = await this.access(session, item);
-
-            if (access === null) {
-                throw new UiQueryError('refused-query', 'access-unavailable', 'The writer’s original access is unavailable.');
-            }
-
+            const access = granted(item.uiQueries ? await this.access(session, item) : null);
             const queries = await this.choiceValues(session, payload);
             const target = uiLinkTargets(block, payload.values, queries)[payload.nodeId];
 
@@ -567,12 +568,7 @@ export class ChatUiQueries {
             }
 
             const { item, block } = this.storedBlock(session, payload);
-            const access = item.uiQueries ? await this.access(session, item) : null;
-
-            if (access === null) {
-                throw new UiQueryError('refused-query', 'access-unavailable', 'The writer’s original access is unavailable.');
-            }
-
+            const access = granted(item.uiQueries ? await this.access(session, item) : null);
             const queries = await this.choiceValues(session, payload);
             const request = openDiffRequest(block, payload.nodeId, payload.values, queries);
 
@@ -620,7 +616,7 @@ export class ChatUiQueries {
         const values: Record<string, unknown> = Object.create(null);
 
         for (const name of Object.keys(block.queries)) {
-            const readId = this.newest.get(JSON.stringify([session.id, item.id, block.id, block.revision, name]));
+            const readId = this.newest.get(queryIdentity(session, item, block, name));
 
             const reading =
                 (readId === undefined ? undefined : this.cache.get(readId)?.reading) ??

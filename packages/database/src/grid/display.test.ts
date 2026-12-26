@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { setFormatSource, type FormatSource } from '@adecore/ui/format';
 import { fakeFormatSource } from '@adecore/ui/testing';
-import { BINARY_PREVIEW_BYTES, cellView, copyTextOf, DISPLAY_LIMIT, isPreview, numeralText, shownOfEdit } from './display.ts';
+import { BINARY_PREVIEW_BYTES, cellView, columnNotation, copyTextOf, DISPLAY_LIMIT, isPreview, numeralText, shownOfEdit } from './display.ts';
 
 const source = fakeFormatSource();
 
@@ -44,6 +44,13 @@ describe('number notation', () => {
         expect(cellView(Number.POSITIVE_INFINITY, 'float', 'region').text).toBe('Infinity');
         expect(cellView('1234', 'text', 'region').text).toBe('1234');
         expect(cellView(null, 'integer', 'region').text).toBe('NULL');
+    });
+
+    test('only a separate id in a name keeps a number exact, not a word that ends in it', () => {
+        const notationOf = (name: string): string => columnNotation({ name, type: 'int', kind: 'integer' }, 'region');
+
+        expect(['id', 'ID', 'PERSON_ID', 'personId', 'personID', 'Person ID'].map(notationOf)).toEqual(Array(6).fill('database'));
+        expect(['paid', 'AMOUNT_PAID', 'TOTAL PAID', 'VOID'].map(notationOf)).toEqual(Array(4).fill('region'));
     });
 
     test('copying keeps the server text in either notation', () => {

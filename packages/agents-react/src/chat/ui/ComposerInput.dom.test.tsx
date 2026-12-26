@@ -107,7 +107,7 @@ describe('a draft with the line ends of another machine', () => {
 
     test('a message that comes back with a pill after such a line end opens in the editor', async () => {
         const { input, set, draft } = await mount('');
-        // The proof of the review: this once put the caret at 10 in a document of nine characters.
+        // A caret counted over the text as given would stand at 10 in a document of nine characters.
         const back = fromWire('a\r\n[Image #1]', [a]);
 
         await set(back.text, { attachments: [a], refs: back.imageRefs });

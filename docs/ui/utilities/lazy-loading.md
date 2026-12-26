@@ -3,7 +3,7 @@
 Components loaded on first use, and a prefetcher that loads them ahead of that once the app is idle.
 
 ```tsx
-import { LazyBoundary, lazyDialog, lazyNamed, onLazyOpenError, prefetcher } from '@adecore/ui';
+import { LazyBoundary, lazyDialog, lazyNamed, onLazyOpenError, prefetcher, renewFailedOpens } from '@adecore/ui';
 ```
 
 <Demo src="utilities/lazy-loading" />
@@ -50,7 +50,15 @@ The prefetcher does nothing while the browser asks to save data. A failed prefet
 
 ## A failed open
 
-A module that fails to load for a render is loaded a second time at once. If that fails too, the nearest error boundary shows the error. Under an [`ErrorBoundary`](/ui/status/error-boundary), its retry button loads the module again, and so does the next time the component mounts. Under a boundary of your own, the component stays failed until the page reloads.
+A module that fails to load for a render is loaded a second time at once. If that fails too, the nearest error boundary shows the error. Under an [`ErrorBoundary`](/ui/status/error-boundary), its retry button loads the module again, and so does the next time the component mounts. A boundary of your own does the same once it calls `renewFailedOpens(error)` with the error it caught. Without that call the component stays failed until the page reloads.
+
+```tsx
+componentDidCatch(error: unknown): void {
+    renewFailedOpens(error);
+}
+```
+
+Call it in `componentDidCatch`, never while rendering: React draws a failed component once more before the boundary has its error, and would load the module forever.
 
 Vite asks for a style sheet only once per page. A module whose style sheet failed to load therefore gets no second load, and needs a reload.
 

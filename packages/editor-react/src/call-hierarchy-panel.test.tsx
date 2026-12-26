@@ -1,51 +1,13 @@
 import './test-setup.ts';
 import { expect, test } from 'bun:test';
 import { FakeEditor } from '@adecore/editor/fake';
-import { createPage } from '@adecore/editor/testing';
 import { act, createElement } from 'react';
-import { createRoot } from 'react-dom/client';
 import type { CallRow } from './call-hierarchy-model.ts';
 import { CallHierarchyPanel } from './CallHierarchyPanel.tsx';
 import type { EditorLanguage } from './editor-language.ts';
 import type { CallHierarchyView } from './popups.ts';
 import { ProjectLanguage } from './project-language.ts';
-
-async function inPage(run: (page: ReturnType<typeof createPage>, root: ReturnType<typeof createRoot>) => Promise<void>): Promise<void> {
-    const page = createPage();
-    // The page has no layout, so nothing scrolls.
-    (page.window.HTMLElement.prototype as unknown as { scrollIntoView: () => void }).scrollIntoView = () => undefined;
-    const names = ['window', 'document', 'Element', 'HTMLElement', 'Node', 'getComputedStyle'] as const;
-    const previous = names.map((name) => Object.getOwnPropertyDescriptor(globalThis, name));
-
-    for (const name of names) {
-        Object.defineProperty(globalThis, name, {
-            value: name === 'document' ? page.document : (page.window as never as Record<string, unknown>)[name === 'window' ? 'window' : name],
-            configurable: true
-        });
-    }
-
-    const globals = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
-    const previousAct = globals.IS_REACT_ACT_ENVIRONMENT;
-    globals.IS_REACT_ACT_ENVIRONMENT = true;
-    const root = createRoot(page.host);
-
-    try {
-        await run(page, root);
-    } finally {
-        await act(async () => root.unmount());
-        globals.IS_REACT_ACT_ENVIRONMENT = previousAct;
-
-        for (const [index, name] of names.entries()) {
-            const descriptor = previous[index];
-
-            if (descriptor === undefined) {
-                Reflect.deleteProperty(globalThis, name);
-            } else {
-                Object.defineProperty(globalThis, name, descriptor);
-            }
-        }
-    }
-}
+import { inPage } from './test-support.ts';
 
 function node(id: string, level: number, name: string, extra: Partial<Extract<CallRow, { kind: 'node' }>> = {}): CallRow {
     const range = { start: { line: 3, character: 0 }, end: { line: 3, character: 4 } };
@@ -124,6 +86,15 @@ test('the tree names its rows, levels and open state, and the editor points at t
         expect(items[1]!.textContent).toContain('a.ts:4');
         expect(items[1]!.textContent).toContain('×3');
         expect(editor.inputPopup).toEqual({ controls: tree.id, activeDescendant: items[1]!.id });
+
+        // Two quick presses on the chevron open and close the row, and never go to its symbol.
+        await act(async () => {
+            for (const type of ['click', 'click', 'dblclick']) {
+                items[1]!.querySelector('[aria-hidden]')!.dispatchEvent(new page.window.Event(type, { bubbles: true }));
+            }
+        });
+
+        expect(calls).toEqual(['toggle r0.0', 'toggle r0.0']);
 
         await act(async () => root.render(createElement(CallHierarchyPanel, { language, view: view('r0.1', 'outgoing') })));
 

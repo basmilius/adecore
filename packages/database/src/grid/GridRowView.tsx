@@ -125,7 +125,7 @@ export const GridRowView = memo(function GridRowView({ row, index, selected, foc
                 style={{ width: widths[position] }}
                 onPointerDown={(event) => actions.pressCell(event, cellPosition, isEditing)}
                 onPointerEnter={() => actions.dragTo(cellPosition)}
-                onDoubleClick={() => actions.beginEdit(cellPosition)}
+                onDoubleClick={() => !isEditing && actions.beginEdit(cellPosition)}
                 onContextMenu={() => actions.openCellMenu(cellPosition)}
             >
                 {pinned && !ranged && <span aria-hidden className={clsx('pointer-events-none absolute inset-0', tint, edited && 'bg-accent/10')} />}
@@ -135,6 +135,7 @@ export const GridRowView = memo(function GridRowView({ row, index, selected, foc
                         autoOpen
                         type={enumType}
                         value={typeof cell === 'string' ? cell : null}
+                        emptyText={view.text}
                         nullable={column.nullable !== false}
                         label={column.name}
                         onDone={actions.finishPick}

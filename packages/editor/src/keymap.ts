@@ -1,7 +1,7 @@
 import type { EditorCommand } from '@adecore/editor-core';
 import { chordOf, KEYMAP, KEYMAP_IDS, type Keymap, type KeymapId, parseChord, typesInsteadOfChord } from './keymap-table.ts';
 import type { KeyChord } from './keymap-table.ts';
-import { layoutMark } from './layout-marks.ts';
+import { BASE_PUNCTUATION, layoutMark } from './layout-marks.ts';
 import type { EditorViewCommand } from './types.ts';
 
 export interface KeyLike {
@@ -114,17 +114,7 @@ const ACTIONS: Partial<Record<KeymapId, KeyAction>> = {
     resetFontSize: view('resetFontSize')
 };
 
-const PUNCTUATION_CODES: Readonly<Record<string, string>> = {
-    ',': 'Comma',
-    '.': 'Period',
-    '/': 'Slash',
-    ';': 'Semicolon',
-    "'": 'Quote',
-    '`': 'Backquote',
-    '\\': 'Backslash',
-    '[': 'BracketLeft',
-    ']': 'BracketRight'
-};
+const PUNCTUATION_CODES: Readonly<Record<string, string>> = Object.fromEntries(Object.entries(BASE_PUNCTUATION).map(([code, mark]) => [mark, code]));
 
 /* The fold keys sit on the minus and the equals key, which Shift and Option turn into other characters. */
 const FOLD_CODES: Readonly<Record<string, readonly string[]>> = { '-': ['Minus', 'NumpadSubtract'], '=': ['Equal', 'NumpadAdd'] };

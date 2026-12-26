@@ -9,6 +9,7 @@ import { waitsOnTheHost } from '../../state/chats';
 import { lookKey, lookRunOf, sentMessageOf } from './command-looks';
 import { isImageGeneration } from './generated-image';
 import { handbackReportOf } from './handback';
+import { sameItems } from './same-items';
 import { switchesSelection } from './selection-switch';
 import { toolEntry, toolSentenceKey } from './tool-catalog';
 import { hasFileChanges, isFileChange } from './tools';
@@ -120,7 +121,7 @@ export function summarizeGroup(tools: ChatToolItem[], looks?: readonly CommandLo
 
     // Counts the files rather than the calls: three edits to one file are one file edited.
     if (tools.every((tool) => isFileChange(tool.name)) && failed.length < tools.length) {
-        const paths = new Set(tools.filter((tool) => !failedFileChange(tool)).map(editedPath));
+        const paths = new Set(tools.filter((tool) => !failedFileChange(tool)).flatMap(editedPaths));
 
         return i18next.t('agent-chat:group.edited', { count: paths.size });
     }
@@ -137,8 +138,15 @@ function failedFileChange(tool: ChatToolItem): boolean {
     return isFileChange(tool.name) && tool.state === 'error';
 }
 
-function editedPath(tool: ChatToolItem): string {
-    return (tool.input as { file_path?: string })?.file_path ?? tool.id;
+/* The files a call changed; a patch names them in its changes alone, and a call that names none counts as one file. */
+function editedPaths(tool: ChatToolItem): string[] {
+    const path = (tool.input as { file_path?: string })?.file_path;
+
+    if (path !== undefined) {
+        return [path];
+    }
+
+    return tool.changes === undefined || tool.changes.length === 0 ? [tool.id] : tool.changes.map((change) => change.path);
 }
 
 /*
@@ -178,7 +186,7 @@ export function summarizeTurn(tools: readonly ChatToolItem[], looks?: readonly C
         } else if (failedFileChange(tool)) {
             other += 1;
         } else if (isFileChange(tool.name)) {
-            edited.add(editedPath(tool));
+            editedPaths(tool).forEach((path) => edited.add(path));
             add('agent-chat:group.edited', (count) => i18next.t('agent-chat:group.edited', { count }), edited.size);
         } else if (toolEntry(tool.name)?.grouped === true) {
             const key = toolSentenceKey(tool.name);
@@ -458,7 +466,7 @@ function rowsForItems(items: ChatThreadItem[], options: TimelineOptions, childre
                         level: item.level,
                         text: item.text,
                         ...(item.from === undefined ? {} : { from: item.from }),
-                        ...(item.said === undefined ? {} : { said: item.said }),
+                        ...(item.said === undefined ? {} : { said: item.said, createdAt: item.createdAt }),
                         ...(item.stops === undefined ? {} : { stops: item.stops }),
                         ...(item.signIn === undefined ? {} : { signIn: item.signIn }),
                         ...((item.mcpServers ?? []).length === 0 ? {} : { stays: true })
@@ -575,10 +583,9 @@ function trailingRows(rows: readonly TimelineRow[]): Set<TimelineRow> {
 }
 
 /*
- * The rows of a running turn with its latest thought over the call it led to, so what the model
- * found does not scroll away behind the next tool line. Nothing while no finished call stands between
- * the thought's own row and that call, since the thought still shows there, or when a newer thought
- * came after the call.
+ * The rows of a running turn with its latest thought over the running image generation it led to, the
+ * only call drawn outside a tool group. Nothing while no finished call stands between the thought's
+ * own row and that image, since the thought still shows there, or when a newer thought came after it.
  */
 function withLiveThought(rows: TimelineRow[], items: readonly ChatThreadItem[]): TimelineRow[] {
     const thoughtAt = items.findLastIndex((item) => item.kind === 'thinking' && parentOf(item) === null);
@@ -589,8 +596,7 @@ function withLiveThought(rows: TimelineRow[], items: readonly ChatThreadItem[]):
     }
 
     const after = new Set(items.slice(thoughtAt + 1).map((item) => item.id));
-    const grouped = new Set(rows.flatMap((row) => (row.kind === 'work-group' ? row.tools.map((tool) => tool.id) : [])));
-    const index = rows.findIndex((row) => row.kind === 'work-live' && after.has(row.tool.id) && !grouped.has(row.tool.id));
+    const index = rows.findIndex((row) => row.kind === 'work-live' && isImageRow(row) && after.has(row.tool.id));
     const call = rows[index];
     const shownAt = rows.findIndex((row) => row.kind === 'thinking' && row.id === thought.id);
     const inSight = shownAt !== -1 && shownAt < index && !rows.slice(shownAt + 1, index).some((row) => row.kind === 'work' || row.kind === 'work-group');
@@ -661,6 +667,21 @@ function opensUnderItsMessages(turn: ChatThreadTurn, rows: readonly TimelineRow[
     return from.every((id) => senders.has(id));
 }
 
+function openingRows(turnId: string, turn: ChatThreadTurn | undefined, previousSelection: ModelSelection | null, underMessages: boolean): TimelineRow[] {
+    const rows: TimelineRow[] = [];
+
+    if (turn?.selection !== undefined && previousSelection !== null && switchesSelection(previousSelection, turn.selection)) {
+        rows.push({ kind: 'selection-switch', id: `switch-${turnId}`, from: previousSelection, to: turn.selection });
+    }
+
+    if (turn?.origin === 'agent' && !underMessages) {
+        // The agent started this one itself, so there is no message of the person to show above it.
+        rows.push({ kind: 'turn-start', id: `start-${turnId}`, turn, label: agentTurnLabel(turn) });
+    }
+
+    return rows;
+}
+
 function deriveActiveChunk(
     turnId: string,
     turn: ChatThreadTurn | undefined,
@@ -671,16 +692,8 @@ function deriveActiveChunk(
     options: TimelineOptions,
     children: Map<string, ChatThreadItem[]>
 ): TimelineRow[] {
-    const rows: TimelineRow[] = [];
+    const rows = openingRows(turnId, turn, previousSelection, underMessages);
     const conversation = chunkItems.filter((item) => item.kind !== 'turn');
-
-    if (turn?.selection !== undefined && previousSelection !== null && switchesSelection(previousSelection, turn.selection)) {
-        rows.push({ kind: 'selection-switch', id: `switch-${turnId}`, from: previousSelection, to: turn.selection });
-    }
-
-    if (turn?.origin === 'agent' && !underMessages) {
-        rows.push({ kind: 'turn-start', id: `start-${turnId}`, turn, label: agentTurnLabel(turn) });
-    }
 
     // Without its call, a thought has nothing to stand over and stays where it was thought.
     const live = shownRows(rowsForItems(conversation, options, children), options);
@@ -703,19 +716,10 @@ function deriveSettledTurn(
     underMessages: boolean,
     options: TimelineOptions,
     children: Map<string, ChatThreadItem[]>,
-    trace?: TurnTrace
+    trace: TurnTrace
 ): TimelineRow[] {
-    const rows: TimelineRow[] = [];
+    const rows = openingRows(turnId, turn, previousSelection, underMessages);
     const conversation = chunkItems.filter((item) => item.kind !== 'turn');
-
-    if (turn.selection !== undefined && previousSelection !== null && switchesSelection(previousSelection, turn.selection)) {
-        rows.push({ kind: 'selection-switch', id: `switch-${turnId}`, from: previousSelection, to: turn.selection });
-    }
-
-    if (turn.origin === 'agent' && !underMessages) {
-        // The agent started this one itself, so there is no message of the person to show above it.
-        rows.push({ kind: 'turn-start', id: `start-${turnId}`, turn, label: agentTurnLabel(turn) });
-    }
 
     // Steering, by a person or a message of another node, splits the conversation inside a turn. Earlier responses keep their place above it.
     const lastInput = conversation.findLastIndex((item) => item.kind === 'user' || (item.kind === 'note' && item.message !== undefined));
@@ -748,13 +752,12 @@ function deriveSettledTurn(
         (row.kind === 'workflow' && row.tool.state === 'running');
 
     const hidden = work.filter((row) => !visible(row));
-    const folded = hidden.length;
     // With the tool lines left out, a turn that only ran tools has nothing behind its fold to open.
     const expandable = shownRows(hidden, options).length > 0;
     const expanded = expandable && options.expandedTurns.has(turnId);
     const shows = (row: TimelineRow): boolean => visible(row) || (expanded && !(options.hideTools === true && isToolLine(row)));
 
-    if (folded > 0) {
+    if (hidden.length > 0) {
         const tools = rest.filter(
             (item): item is ChatToolItem => item.kind === 'tool' && parentOf(item) === null && handbackReportOf(item) === null && !isImageGeneration(item)
         );
@@ -765,7 +768,7 @@ function deriveSettledTurn(
             turn,
             label: turnLabel(turn, chunkItems),
             work: summarizeTurn(tools, options.commandLooks, options.toolLooks),
-            hiddenCount: folded,
+            hiddenCount: hidden.length,
             expanded,
             expandable
         });
@@ -790,41 +793,7 @@ function deriveSettledTurn(
 
 /* The whole thread as rows; items without a turn (older records) are shown as they are. */
 export function deriveTimelineRows(items: ChatThreadItem[], options: TimelineOptions): TimelineRow[] {
-    const rows: TimelineRow[] = [];
-    const children = groupChildren(items);
-    let selection: ModelSelection | null = null;
-
-    for (const chunk of chunksByTurn(items)) {
-        if (chunk.turnId === null) {
-            rows.push(...shownRows(rowsForItems(chunk.items, options, children), options));
-
-            continue;
-        }
-
-        const turnId = chunk.turnId;
-        const turn = chunk.items.find((item): item is ChatThreadTurn => item.kind === 'turn');
-        const previousSelection = selection;
-        const switches = turn?.selection !== undefined && previousSelection !== null && switchesSelection(previousSelection, turn.selection);
-
-        // A turn without a selection (older ones, or one the CLI started on its own) compares the next with the one before it.
-        if (turn?.selection !== undefined) {
-            selection = turn.selection;
-        }
-
-        // A turn a message opened needs no line of its own when that message stands right above it.
-        const underMessages = !switches && turn?.origin === 'agent' && opensUnderItsMessages(turn, rows);
-        const active = turnId === options.activeTurnId || turn?.state === 'running';
-
-        if (!turn || active) {
-            rows.push(...deriveActiveChunk(turnId, turn, chunk.items, previousSelection, underMessages, active, options, children));
-
-            continue;
-        }
-
-        rows.push(...deriveSettledTurn(turnId, turn, chunk.items, previousSelection, underMessages, options, children));
-    }
-
-    return rows;
+    return createTimelineDeriver()(items, options);
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -893,7 +862,6 @@ export function createRowKeeper(): (rows: TimelineRow[]) => TimelineRow[] {
 interface CachedTurn {
     items: readonly ChatThreadItem[];
     previousSelection: ModelSelection | null;
-    hasSelection: boolean;
     underMessages: boolean;
     expandedTurn: boolean;
     forked: boolean;
@@ -906,24 +874,6 @@ interface CachedTurn {
     subagentStates: ReadonlyArray<{ id: string; expanded: boolean }>;
     subagentChildren: ReadonlyArray<{ toolUseId: string; items: readonly ChatThreadItem[] }>;
     rows: TimelineRow[];
-}
-
-function sameItems(left: readonly ChatThreadItem[], right: readonly ChatThreadItem[]): boolean {
-    if (left === right) {
-        return true;
-    }
-
-    if (left.length !== right.length) {
-        return false;
-    }
-
-    for (let i = 0; i < left.length; i++) {
-        if (left[i] !== right[i]) {
-            return false;
-        }
-    }
-
-    return true;
 }
 
 function cachedTurnMatches(
@@ -939,7 +889,6 @@ function cachedTurnMatches(
     locale: string
 ): boolean {
     if (
-        cached.hasSelection !== hasSelection ||
         (hasSelection && !sameValue(cached.previousSelection, previousSelection)) ||
         cached.underMessages !== underMessages ||
         cached.expandedTurn !== options.expandedTurns.has(turnId) ||
@@ -1022,10 +971,12 @@ export function createTimelineDeriver(): (items: ChatThreadItem[], options: Time
             const previousSelection = selection;
             const switches = turn?.selection !== undefined && previousSelection !== null && switchesSelection(previousSelection, turn.selection);
 
+            // A turn without a selection (older ones, or one the CLI started on its own) compares the next with the one before it.
             if (turn?.selection !== undefined) {
                 selection = turn.selection;
             }
 
+            // A turn a message opened needs no line of its own when that message stands right above it.
             const underMessages = !switches && turn?.origin === 'agent' && opensUnderItsMessages(turn, rows);
             const active = turnId === options.activeTurnId || turn?.state === 'running';
 
@@ -1067,7 +1018,6 @@ export function createTimelineDeriver(): (items: ChatThreadItem[], options: Time
             turnCache.set(turnId, {
                 items: chunk.items,
                 previousSelection: hasSelection ? previousSelection : null,
-                hasSelection,
                 underMessages,
                 expandedTurn: options.expandedTurns.has(turnId),
                 forked: options.forkedTurns?.has(turnId) === true,
@@ -1093,7 +1043,7 @@ export function createTimelineDeriver(): (items: ChatThreadItem[], options: Time
 
         uncachedById = nextUncached;
 
-        if (rows.length === previousRows.length && rows.every((row, index) => row === previousRows[index])) {
+        if (sameItems(rows, previousRows)) {
             return previousRows;
         }
 

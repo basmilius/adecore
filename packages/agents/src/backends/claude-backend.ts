@@ -3,18 +3,16 @@ import { EventEmitter } from 'node:events';
 import { Readable, Writable } from 'node:stream';
 import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
 import type { ModelSelection, RuntimeMode } from '@adecore/agent-contracts';
+import { unrefTimeout } from '@adecore/utils/async';
 import { asError } from '@adecore/utils/errors';
-import { isRecord } from '@adecore/utils/record';
 import type {
     CanUseTool,
-    EffortLevel,
     ElicitationRequest,
     ElicitationResult,
     HookInput,
     HookJSONOutput,
     McpServerConfig,
     Options,
-    PermissionMode,
     PermissionResult,
     Query,
     SDKMessage,
@@ -38,7 +36,7 @@ import type {
     ChatMcpServer,
     TurnInput
 } from './backend.ts';
-import { ClaudeProtocol } from './claude-protocol.ts';
+import { ClaudeProtocol, type ClaudeAnswer } from './claude-protocol.ts';
 import { claudeEffort, claudeEnv, claudeModel, claudePermissionMode, claudeSettings, promptPrefix } from './claude.ts';
 import { cliMcpHeaders } from './cli-mcp.ts';
 import { buildUserMessage, lastSkillToken } from './input.ts';
@@ -49,13 +47,6 @@ const EXIT_DRAIN_MS = 500;
 // The SDK has `getTaskOutput` at runtime but not in its `Query` type, so it is read through this; an SDK without it refuses.
 interface TaskOutputReader {
     getTaskOutput?(taskId: string): Promise<{ output: string; total_bytes: number; truncated: boolean }>;
-}
-
-function settleAfter(ms: number): Promise<void> {
-    return new Promise((resolve) => {
-        const timer = setTimeout(resolve, ms);
-        timer.unref?.();
-    });
 }
 
 // Claude may echo a steer only once a slow tool returns, so a running turn sets no deadline; after the turn ended, a message
@@ -223,33 +214,12 @@ function mcpConfig(server: ChatMcpServer): McpServerConfig {
     return server.transport === 'sse' ? { type: 'sse', url: server.url, ...headers } : { type: 'http', url: server.url, ...headers };
 }
 
-/* The answer inside the `control_response` the protocol built; the SDK writes the envelope itself. */
-function permissionResult(frame: unknown): PermissionResult {
-    const response = isRecord(frame) && isRecord(frame.response) ? frame.response.response : null;
-
-    if (!isRecord(response) || (response.behavior !== 'allow' && response.behavior !== 'deny')) {
-        throw new Error('The protocol built no permission answer');
-    }
-
-    return response as PermissionResult;
-}
-
-function elicitationResult(frame: unknown): ElicitationResult {
-    const response = isRecord(frame) && isRecord(frame.response) ? frame.response.response : null;
-
-    if (!isRecord(response) || (response.action !== 'accept' && response.action !== 'decline' && response.action !== 'cancel')) {
-        throw new Error('The protocol built no elicitation answer');
-    }
-
-    return response as ElicitationResult;
-}
-
 /*
  * Claude Code driven through the Claude Agent SDK. The CLI is the person's own, so the SDK starts the
  * launch command through `launch.spawn` and never the binary it bundles. The process stays alive between
- * turns; the session starts a new backend with a resume when it needs one, which is also how a changed
- * model takes effect. The SDK's messages are the CLI's frames, so `ClaudeProtocol` reads them. A
- * permission request reaches it as the `can_use_tool` frame the SDK answered through `canUseTool`.
+ * turns; the session starts a new backend with a resume when it needs one. The SDK's messages are the
+ * CLI's frames, so `ClaudeProtocol` reads them. A permission request reaches it as the `can_use_tool`
+ * frame the SDK answered through `canUseTool`.
  */
 export class ClaudeBackend implements ChatBackend {
     readonly acknowledgesTurns = true;
@@ -277,9 +247,9 @@ export class ClaudeBackend implements ChatBackend {
     private silence: unknown = null;
     // The watchdog failed the turn and sent the CLI's interrupt; the result that interrupt still brings belongs to no turn.
     private silenced = false;
-    // Permission and elicitation requests the CLI waits on, by its own request id; settling one with the frame the
-    // protocol built hands the SDK its answer, and with null lets the request go.
-    private readonly waiting = new Map<string, (frame: unknown | null) => void>();
+    // Permission and elicitation requests the CLI waits on, by its own request id; settling one with an answer hands it
+    // to the SDK, and with null lets the request go.
+    private readonly waiting = new Map<string, (answer: ClaudeAnswer | null) => void>();
     // Moves on with every stop and dispose, so a start still waiting finds out it was let go.
     private generation = 0;
     // What the process runs on now, which `reconfigure` moves on from the launch.
@@ -345,6 +315,8 @@ export class ClaudeBackend implements ChatBackend {
         const promptId = input.promptId ?? randomUUID();
         this.active = true;
         this.turnPromptId = promptId;
+        // A steer the last turn left waiting may still be read in this one.
+        this.clearSteerTimer();
         this.protocol.beginPrompt(promptId);
         void this.push(this.userMessage(input, promptId));
         this.watchSilence();
@@ -486,7 +458,7 @@ export class ClaudeBackend implements ChatBackend {
             }
 
             const flags = {
-                ...(claudeEffort(from) === claudeEffort(to) ? {} : { effortLevel: claudeEffort(to) as EffortLevel | null }),
+                ...(claudeEffort(from) === claudeEffort(to) ? {} : { effortLevel: claudeEffort(to) }),
                 ...((claudeSettings(from)?.fastMode ?? false) === (claudeSettings(to)?.fastMode ?? false)
                     ? {}
                     : { fastMode: claudeSettings(to)?.fastMode ?? null })
@@ -497,7 +469,7 @@ export class ClaudeBackend implements ChatBackend {
             }
 
             if (change.runtimeMode !== this.runtimeMode) {
-                await running.setPermissionMode((claudePermissionMode(change.runtimeMode) ?? 'default') as PermissionMode);
+                await running.setPermissionMode(claudePermissionMode(change.runtimeMode) ?? 'default');
             }
         } catch {
             // Part of it may have taken; a new process takes all of it.
@@ -543,8 +515,8 @@ export class ClaudeBackend implements ChatBackend {
 
     private queryOptions(executable: string, key: string | null): Options {
         const { selection, runtimeMode, resume, folders, projectConfig, instructions, mcpServers = [] } = this.launch;
-        const permissionMode = claudePermissionMode(runtimeMode) as PermissionMode | null;
-        const effort = claudeEffort(selection) as EffortLevel | null;
+        const permissionMode = claudePermissionMode(runtimeMode);
+        const effort = claudeEffort(selection);
         const settings = claudeSettings(selection);
         const allowedServers = mcpServers.filter((server) => server.allowTools === true).map((server) => `mcp__${server.name}__*`);
         const allowedTools = [...(this.options.allowedTools ?? []), ...allowedServers];
@@ -607,8 +579,7 @@ export class ClaudeBackend implements ChatBackend {
             ...kept,
             ANTHROPIC_API_KEY: key,
             CLAUDE_CONFIG_DIR: this.options.apiKey.configDir,
-            ...NO_NONESSENTIAL_TRAFFIC,
-            ...entrypoint
+            ...NO_NONESSENTIAL_TRAFFIC
         };
     }
 
@@ -637,7 +608,8 @@ export class ClaudeBackend implements ChatBackend {
                 this.childExited = true;
                 // The SDK may still hold messages read before the exit; they reach the host first, unless a process the
                 // CLI started holds its stdout open, which would keep the stream from ever ending.
-                void Promise.race([this.pumping, settleAfter(EXIT_DRAIN_MS)]).then(() => this.handleExit(child, code, stderr, signal ?? null));
+                const drained = new Promise<void>((resolve) => unrefTimeout(EXIT_DRAIN_MS, resolve));
+                void Promise.race([this.pumping, drained]).then(() => this.handleExit(child, code, stderr, signal ?? null));
                 events.emit('exit', code, signalCode);
             }
         });
@@ -758,11 +730,18 @@ export class ClaudeBackend implements ChatBackend {
 
     private dispatch(events: BackendEvent[]): void {
         for (const event of events) {
-            // Before the turn's own state, since a message sent after the watchdog already holds it.
-            if (event.type === 'turn.done' && this.silenced) {
-                this.silenced = false;
+            // Before the turn's own state, since a message sent after the watchdog already holds it. The CLI may leave the
+            // interrupted turn without a result, so the first word on a later prompt settles it too.
+            if (this.silenced && (event.type === 'turn.done' || event.type === 'turn.accepted')) {
+                const current = event.promptId !== undefined && event.promptId === this.turnPromptId;
 
-                continue;
+                if (event.type === 'turn.done' || current) {
+                    this.silenced = false;
+                }
+
+                if (event.type === 'turn.done' && !current) {
+                    continue;
+                }
             }
 
             if (event.type === 'tool.started' && event.parentRef === null) {
@@ -822,42 +801,21 @@ export class ClaudeBackend implements ChatBackend {
     }
 
     private askPermission(toolName: string, input: Record<string, unknown>, options: PermissionOptions): Promise<PermissionResult> {
-        const { requestId, signal } = options;
+        const request = {
+            subtype: 'can_use_tool',
+            tool_name: toolName,
+            input,
+            tool_use_id: options.toolUseID,
+            ...(options.agentID ? { agent_id: options.agentID } : {}),
+            ...(options.suggestions ? { permission_suggestions: options.suggestions } : {}),
+            ...(options.description ? { description: options.description } : {}),
+            ...(options.decisionReason ? { decision_reason: options.decisionReason } : {}),
+            ...(options.suppressAlwaysAllowRule ? { suppress_always_allow_rule: true } : {})
+        };
 
-        return new Promise((resolve) => {
-            this.waiting.set(requestId, (frame) => resolve(frame === null ? { behavior: 'deny', message: 'Claude stopped' } : permissionResult(frame)));
-
-            signal.addEventListener(
-                'abort',
-                () => {
-                    if (!this.waiting.delete(requestId)) {
-                        return;
-                    }
-
-                    // The CLI took the request back; the SDK sends nothing for it any more.
-                    resolve({ behavior: 'deny', message: 'The request was withdrawn' });
-                    this.dispatch(this.protocol.handle({ type: 'control_cancel_request', request_id: requestId }));
-                },
-                { once: true }
-            );
-
-            const request = {
-                subtype: 'can_use_tool',
-                tool_name: toolName,
-                input,
-                tool_use_id: options.toolUseID,
-                ...(options.agentID ? { agent_id: options.agentID } : {}),
-                ...(options.suggestions ? { permission_suggestions: options.suggestions } : {}),
-                ...(options.description ? { description: options.description } : {}),
-                ...(options.decisionReason ? { decision_reason: options.decisionReason } : {}),
-                ...(options.suppressAlwaysAllowRule ? { suppress_always_allow_rule: true } : {})
-            };
-
-            try {
-                this.dispatch(this.protocol.handle({ type: 'control_request', request_id: requestId, request }));
-            } catch (error) {
-                this.failed(error);
-            }
+        return this.raise<PermissionResult>(options.requestId, options.signal, request, {
+            stopped: { behavior: 'deny', message: 'Claude stopped' },
+            withdrawn: { behavior: 'deny', message: 'The request was withdrawn' }
         });
     }
 
@@ -877,8 +835,26 @@ export class ClaudeBackend implements ChatBackend {
             ...(elicitation.description === undefined ? {} : { description: elicitation.description })
         };
 
+        const answered = this.raise<ElicitationResult>(requestId, signal, request, { stopped: cancel, withdrawn: cancel });
+
+        // A form with fields or a link has no card yet; cancel says nobody saw it, where a decline would say the person refused.
+        if (!this.protocol.elicitationRaised(requestId)) {
+            this.answer(requestId, cancel);
+        }
+
+        return answered;
+    }
+
+    /* Hands a request to the protocol and waits for its answer; `stopped` stands in once the turn or the process ends first. */
+    private raise<Answer extends ClaudeAnswer>(
+        requestId: string,
+        signal: AbortSignal,
+        request: Record<string, unknown>,
+        { stopped, withdrawn }: { stopped: Answer; withdrawn: Answer }
+    ): Promise<Answer> {
         return new Promise((resolve) => {
-            this.waiting.set(requestId, (frame) => resolve(frame === null ? cancel : elicitationResult(frame)));
+            // The protocol answers a request in the kind it was asked in.
+            this.waiting.set(requestId, (answer) => resolve(answer === null ? stopped : (answer as Answer)));
 
             signal.addEventListener(
                 'abort',
@@ -887,7 +863,8 @@ export class ClaudeBackend implements ChatBackend {
                         return;
                     }
 
-                    resolve(cancel);
+                    // The CLI took the request back; the SDK sends nothing for it any more.
+                    resolve(withdrawn);
                     this.dispatch(this.protocol.handle({ type: 'control_cancel_request', request_id: requestId }));
                 },
                 { once: true }
@@ -898,17 +875,11 @@ export class ClaudeBackend implements ChatBackend {
             } catch (error) {
                 this.failed(error);
             }
-
-            // A form with fields or a link has no card yet; cancel says nobody saw it, where a decline would say the person refused.
-            if (!this.protocol.elicitationRaised(requestId) && this.waiting.delete(requestId)) {
-                resolve(cancel);
-                this.watchSilence();
-            }
         });
     }
 
-    private answer(requestId: string, frame: unknown): boolean {
-        if (frame === null) {
+    private answer(requestId: string, answer: ClaudeAnswer | null): boolean {
+        if (answer === null) {
             return false;
         }
 
@@ -919,7 +890,7 @@ export class ClaudeBackend implements ChatBackend {
             return false;
         }
 
-        settle(frame);
+        settle(answer);
         // The watch was off while the request waited on the person.
         this.watchSilence();
 
@@ -1103,6 +1074,7 @@ export class ClaudeBackend implements ChatBackend {
 
     private failed(error: unknown): void {
         this.releaseTurn(`Lost the connection to Claude: ${errorText(error)}`);
+        this.denyPermissions();
         this.protocol.forgetPending();
 
         try {

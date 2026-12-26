@@ -3,7 +3,7 @@ import type { BackendEvent, BackendLaunch } from '../backends/backend.ts';
 import { CodexBackend } from '../backends/codex-backend.ts';
 import { DEFAULT_CODEX_CLIENT } from '../backends/codex-transport.ts';
 import { CodexTransport } from '../backends/codex-transport.ts';
-import { MAX_LINE_LENGTH, type ChatProcess, type ChatSpawnOptions } from '../chat-process.ts';
+import { MAX_LINE_LENGTH, type ChatProcess, type ChatSpawnOptions, type SpawnChatProcess } from '../chat-process.ts';
 import { createAcpProvider } from '../providers/acp-provider.ts';
 import { ModelCatalog } from '../providers/catalog.ts';
 import { fakeAcp } from '../testing/fake-acp.ts';
@@ -11,13 +11,8 @@ import { inProcess, type FakeIo, type FakeCli } from '../testing/fake-cli.ts';
 import { fakeCodexWith } from '../testing/fake-codex.ts';
 import { ManualClock } from '../testing/manual-clock.ts';
 import { claudeProvider, codexProvider } from '../testing/providers.ts';
-import { info } from './chat-session.fixture.test.ts';
+import { flush, info } from './chat-session.fixture.test.ts';
 import { ChatSession } from './chat-session.ts';
-
-// The in-process transport only reads memory streams; one event-loop turn drains their readers.
-async function flush(): Promise<void> {
-    await new Promise<void>((resolve) => setImmediate(resolve));
-}
 
 const launch: BackendLaunch = {
     command: ['unused'],
@@ -87,6 +82,23 @@ function pipe(program?: FakeCli) {
             await fake.started[0]!.exited;
         }
     };
+}
+
+function codexBackend(spawn: SpawnChatProcess, onEvent: (event: BackendEvent) => void = () => undefined, resume: string | null = null): CodexBackend {
+    return new CodexBackend({ ...launch, resume, selection: codexProvider.catalog.normalize(undefined), spawn }, { onEvent }, { client: DEFAULT_CODEX_CLIENT });
+}
+
+function codexSession(spawn: SpawnChatProcess, clock?: ManualClock): ChatSession {
+    return new ChatSession({
+        info: { ...info(), provider: 'codex', selection: codexProvider.catalog.normalize(undefined) },
+        provider: codexProvider,
+        clock,
+        env: () => ({}),
+        spawn,
+        emit: () => undefined,
+        persist: () => undefined,
+        persistSoon: () => undefined
+    });
 }
 
 test('Codex keeps reading after a frame consumer throws, and its outstanding RPC fails visibly', async () => {
@@ -162,12 +174,7 @@ test('Codex acknowledges its submitted prompt and rejects an undelivered approva
     const fake = pipe(fakeCodexWith({}));
     const events: BackendEvent[] = [];
 
-    const backend = new CodexBackend(
-        { ...launch, selection: codexProvider.catalog.normalize(undefined), spawn: fake.spawn },
-        { onEvent: (event) => events.push(event) },
-        { client: DEFAULT_CODEX_CLIENT }
-    );
-
+    const backend = codexBackend(fake.spawn, (event) => events.push(event));
     await backend.start();
     backend.sendTurn({ promptId: 'codex-prompt', text: 'tool: true', preamble: null, attachments: [], mentions: [], skills: [] });
     await flush();
@@ -207,11 +214,7 @@ test('Codex sends native steering with the exact active turn id', async () => {
         };
     });
 
-    const backend = new CodexBackend(
-        { ...launch, selection: codexProvider.catalog.normalize(undefined), spawn: fake.spawn },
-        { onEvent: () => undefined },
-        { client: DEFAULT_CODEX_CLIENT }
-    );
+    const backend = codexBackend(fake.spawn);
     await backend.start();
     backend.sendTurn({ text: 'slow', preamble: null, attachments: [], mentions: [], skills: [] });
     await flush();
@@ -243,11 +246,7 @@ test('Codex leaves a steer it refuses during a compact turn to wait, instead of 
         };
     });
 
-    const backend = new CodexBackend(
-        { ...launch, selection: codexProvider.catalog.normalize(undefined), spawn: fake.spawn },
-        { onEvent: () => undefined },
-        { client: DEFAULT_CODEX_CLIENT }
-    );
+    const backend = codexBackend(fake.spawn);
     await backend.start();
     backend.sendTurn({ text: 'slow', preamble: null, attachments: [], mentions: [], skills: [] });
     await flush();
@@ -260,11 +259,7 @@ test('Codex leaves a steer it refuses during a compact turn to wait, instead of 
 test('Codex gives up on an app-server that never answers its handshake, and ends it', async () => {
     jest.useFakeTimers();
     const fake = inProcess(() => ({ onLine: () => undefined }));
-    const backend = new CodexBackend(
-        { ...launch, selection: codexProvider.catalog.normalize(undefined), spawn: fake.spawn },
-        { onEvent: () => undefined },
-        { client: DEFAULT_CODEX_CLIENT }
-    );
+    const backend = codexBackend(fake.spawn);
     const started = backend.start().catch((error: Error) => error);
     jest.advanceTimersByTime(59_999);
     expect(backend.running).toBe(true);
@@ -277,17 +272,7 @@ test('Codex gives up on an app-server that never answers its handshake, and ends
 test('a Codex chat whose app-server never answers starts it once more, then fails its turn', async () => {
     jest.useFakeTimers();
     const fake = inProcess(() => ({ onLine: () => undefined }));
-
-    const session = new ChatSession({
-        info: { ...info(), provider: 'codex', selection: codexProvider.catalog.normalize(undefined) },
-        provider: codexProvider,
-        env: () => ({}),
-        spawn: fake.spawn,
-        emit: () => undefined,
-        persist: () => undefined,
-        persistSoon: () => undefined
-    });
-
+    const session = codexSession(fake.spawn);
     const { turnId } = session.send('hello');
     await flush();
     jest.advanceTimersByTime(60_000);
@@ -315,17 +300,7 @@ test('a Codex chat whose app-server answers on its second start runs the send th
     const answering = fakeCodexWith({});
     let launches = 0;
     const fake = inProcess((io) => (++launches === 1 ? { onLine: () => undefined } : answering(io)));
-
-    const session = new ChatSession({
-        info: { ...info(), provider: 'codex', selection: codexProvider.catalog.normalize(undefined) },
-        provider: codexProvider,
-        env: () => ({}),
-        spawn: fake.spawn,
-        emit: () => undefined,
-        persist: () => undefined,
-        persistSoon: () => undefined
-    });
-
+    const session = codexSession(fake.spawn);
     const { turnId } = session.send('hello');
     await flush();
     jest.advanceTimersByTime(60_000);
@@ -339,17 +314,7 @@ test('a Codex chat whose app-server answers on its second start runs the send th
 
 test('a Codex app-server that exits before it starts shows what it said on stderr once', async () => {
     const fake = inProcess(fakeCodexWith({ exitBeforeInit: 'error: unknown flag --listen' }));
-
-    const session = new ChatSession({
-        info: { ...info(), provider: 'codex', selection: codexProvider.catalog.normalize(undefined) },
-        provider: codexProvider,
-        env: () => ({}),
-        spawn: fake.spawn,
-        emit: () => undefined,
-        persist: () => undefined,
-        persistSoon: () => undefined
-    });
-
+    const session = codexSession(fake.spawn);
     const { turnId } = session.send('hello');
     await fake.started[0]!.exited;
     await flush();
@@ -379,13 +344,7 @@ test('Codex keeps a thread it could not resume in time instead of starting anoth
     }));
 
     const events: BackendEvent[] = [];
-
-    const backend = new CodexBackend(
-        { ...launch, resume: 'thread-1', selection: codexProvider.catalog.normalize(undefined), spawn: fake.spawn },
-        { onEvent: (event) => events.push(event) },
-        { client: DEFAULT_CODEX_CLIENT }
-    );
-
+    const backend = codexBackend(fake.spawn, (event) => events.push(event), 'thread-1');
     const started = backend.start().catch((error: Error) => error);
     await flush();
     jest.advanceTimersByTime(60_000);
@@ -477,28 +436,17 @@ test('a Codex frame past the line limit is dropped and reported, and the frames 
 describe('a turn that goes quiet', () => {
     const quietNotes = (session: ChatSession) => session.thread.list().filter((item) => item.kind === 'note' && item.text.startsWith('No word from the agent'));
 
-    function codexSession(clock: ManualClock) {
+    function pipedSession(clock: ManualClock) {
         const fake = pipe(fakeCodexWith({}));
 
-        const session = new ChatSession({
-            info: { ...info(), provider: 'codex', selection: codexProvider.catalog.normalize(undefined) },
-            provider: codexProvider,
-            clock,
-            env: () => ({}),
-            spawn: fake.spawn,
-            emit: () => undefined,
-            persist: () => undefined,
-            persistSoon: () => undefined
-        });
-
-        return { fake, session };
+        return { fake, session: codexSession(fake.spawn, clock) };
     }
 
     const retrying = { method: 'error', params: { error: { message: 'Reconnecting... 2/5' }, willRetry: true } };
 
     test('a Codex turn silent after a retry gets one note after three minutes and stays open', async () => {
         const clock = new ManualClock();
-        const { fake, session } = codexSession(clock);
+        const { fake, session } = pipedSession(clock);
         const { turnId } = session.send('slow');
         await flush();
         fake.out(retrying);
@@ -518,7 +466,7 @@ describe('a turn that goes quiet', () => {
 
     test('word from Codex after the retry leaves the turn without a note', async () => {
         const clock = new ManualClock();
-        const { fake, session } = codexSession(clock);
+        const { fake, session } = pipedSession(clock);
         session.send('slow');
         await flush();
         fake.out(retrying);

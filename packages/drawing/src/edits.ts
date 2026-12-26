@@ -63,17 +63,7 @@ const KIND_FIELDS: Record<DrawingElement['kind'], readonly string[]> = {
 /* What changes on one element, by its id; its kind stays, and a field of another kind is refused once the element is known. */
 export const DrawingElementPatchSchema = z.strictObject({
     id: z.string().min(1),
-    x: z.number().optional(),
-    y: z.number().optional(),
-    w: z.number().optional(),
-    h: z.number().optional(),
-    angle: z.number().optional(),
-    stroke: DrawingColorSchema.optional(),
-    strokeWidth: DrawingStrokeWidthSchema.optional(),
-    strokeStyle: DrawingStrokeStyleSchema.optional(),
-    fill: DrawingFillSchema.optional(),
-    fillColor: DrawingColorSchema.optional(),
-    roughness: DrawingRoughnessSchema.optional(),
+    ...z.object(placed).partial().shape,
     radius: z.number().nonnegative().optional(),
     points: z.array(pressurePoint).min(1).optional(),
     arrowStart: z.boolean().optional(),

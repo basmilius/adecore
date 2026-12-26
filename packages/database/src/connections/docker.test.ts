@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import type { DockerContainer, MysqlConnectionConfig } from '../protocol/index.ts';
-import { defaultConfig, modeOf } from './connection-config.ts';
+import type { DockerContainer } from '../protocol/index.ts';
+import { defaultMysqlConfig, modeOf } from './connection-config.ts';
 import { composeNameOf, connectionFromContainer, containerPortOf, containerTitle, isMysqlContainer, publishedPortOf, withContainer } from './docker.ts';
 
 function container(patch: Partial<DockerContainer> = {}): DockerContainer {
@@ -17,7 +17,7 @@ function container(patch: Partial<DockerContainer> = {}): DockerContainer {
     };
 }
 
-const blank = defaultConfig('mysql') as MysqlConnectionConfig;
+const blank = defaultMysqlConfig();
 
 describe('a Docker container', () => {
     test('is named after its Compose project and service, else its own name', () => {

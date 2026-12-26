@@ -46,19 +46,31 @@ const WIDTH_WAKE_PX = 5;
 /* Below every row, so a tick before the rows this client holds sorts first and its stretch reaches the first row of the thread. */
 export const EARLIER_ROW = -1;
 
-/* A message before the rows this client holds, as the outline (`outlineItems`) has it; its row id is the one the thread will draw it with. */
-function earlierTick(item: ChatThreadItem, bookmarks: ReadonlyMap<string, ChatBookmark>): ScrubberTick | null {
-    const bookmark = bookmarks.get(item.id) ?? null;
-    const rowIndex = EARLIER_ROW;
+const TURN_START = 'start-';
 
+/*
+ * The tick of an item of the thread, the same before and after its page loads, or null for one without; its id is
+ * the one of the row the thread draws, except for a turn that opened under its message (`rowOfTick`).
+ */
+function tickOfItem(item: ChatThreadItem, rowIndex: number, bookmark: ChatBookmark | null): ScrubberTick | null {
     if (item.kind === 'user') {
+        // A message of only attachments still has a place in the thread; its names stand in for the text.
         const text = item.text !== '' ? item.text : (item.attachments ?? []).map((attachment) => attachment.name).join(', ');
 
         return { id: item.id, rowIndex, kind: 'person', text, createdAt: item.createdAt, turnId: item.turnId, bookmark };
     }
 
+    // The other turns nobody asked for (a sub-agent that finished, the CLI going on) are no place to return to.
     if (item.kind === 'turn' && ((item.taskIds?.length ?? 0) > 0 || (item.messageFrom?.length ?? 0) > 0)) {
-        return { id: `start-${item.id}`, rowIndex, kind: 'wake', text: agentTurnLabel(item), createdAt: item.createdAt, turnId: item.id, bookmark: null };
+        return {
+            id: `${TURN_START}${item.id}`,
+            rowIndex,
+            kind: 'wake',
+            text: agentTurnLabel(item),
+            createdAt: item.createdAt,
+            turnId: item.id,
+            bookmark: null
+        };
     }
 
     if (item.kind === 'assistant' && bookmark !== null) {
@@ -79,16 +91,15 @@ export function ticksOf(
     bookmarks: readonly ChatBookmark[] = []
 ): ScrubberTick[] {
     const byItem = new Map(bookmarks.map((bookmark) => [bookmark.itemId, bookmark]));
-    const before = earlier.flatMap((item) => earlierTick(item, byItem) ?? []);
+    const before = earlier.flatMap((item) => tickOfItem(item, EARLIER_ROW, byItem.get(item.id) ?? null) ?? []);
 
     const held = rows.flatMap((row, rowIndex): ScrubberTick[] => {
         const bookmark = marks.get(row.id) ?? null;
+        const item = row.kind === 'user' || row.kind === 'assistant' ? row.item : row.kind === 'turn-start' ? row.turn : null;
+        const tick = item === null ? null : tickOfItem(item, rowIndex, bookmark);
 
-        if (row.kind === 'user') {
-            // A message of only attachments still has a place in the thread; its names stand in for the text.
-            const text = row.item.text !== '' ? row.item.text : (row.item.attachments ?? []).map((attachment) => attachment.name).join(', ');
-
-            return [{ id: row.id, rowIndex, kind: 'person', text, createdAt: row.item.createdAt, turnId: row.item.turnId, bookmark }];
+        if (tick !== null) {
+            return [tick];
         }
 
         // A message another node sent stands in for the turn it opened, whose own line it hides.
@@ -96,17 +107,8 @@ export function ticksOf(
             return [{ id: row.id, rowIndex, kind: 'wake', text: row.message.text, createdAt: row.createdAt, turnId: null, bookmark }];
         }
 
-        // The other turns nobody asked for (a sub-agent that finished, the CLI going on) are no place to return to.
-        if (row.kind === 'turn-start' && ((row.turn.taskIds?.length ?? 0) > 0 || (row.turn.messageFrom?.length ?? 0) > 0)) {
-            return [{ id: row.id, rowIndex, kind: 'wake', text: row.label, createdAt: row.turn.createdAt, turnId: row.turn.id, bookmark: null }];
-        }
-
         if (bookmark === null) {
             return [];
-        }
-
-        if (row.kind === 'assistant') {
-            return [{ id: row.id, rowIndex, kind: 'bookmark', text: row.item.text, createdAt: row.item.createdAt, turnId: row.item.turnId, bookmark }];
         }
 
         // The fold of a turn a marked reply is hidden in; the card reads the start the bookmark kept.
@@ -116,6 +118,39 @@ export function ticksOf(
     });
 
     return before.length === 0 ? held : [...before, ...held];
+}
+
+/*
+ * The row a jump to the tick `id` lands on, or -1 while the thread holds none. A turn that opened under the
+ * messages that woke it has no line of its own, so its tick lands on the first of those messages.
+ */
+export function rowOfTick(
+    rows: readonly TimelineRow[],
+    id: string,
+    items: Readonly<Record<string, ChatThreadItem>> = {},
+    order: readonly string[] = []
+): number {
+    const own = rows.findIndex((row) => row.id === id);
+
+    if (own !== -1 || !id.startsWith(TURN_START)) {
+        return own;
+    }
+
+    const opened = order.indexOf(id.slice(TURN_START.length));
+
+    const message = order.slice(0, Math.max(0, opened)).findLast((itemId) => {
+        const item = items[itemId];
+
+        return item?.kind === 'note' && item.message !== undefined;
+    });
+
+    let index = rows.findIndex((row) => row.id === message);
+
+    while (rows[index - 1]?.kind === 'message') {
+        index--;
+    }
+
+    return index;
 }
 
 /* One drawn tick: a message, or a run of messages merged once the height has fewer pixels than they need. */
@@ -133,7 +168,6 @@ interface TickSlot {
 interface ScrubberLayout {
     top: number;
     pitch: number;
-    count: number;
     slots: TickSlot[];
 }
 
@@ -144,7 +178,7 @@ export function layoutTicks(kinds: readonly TickKind[], height: number, marked: 
     const slotCount = Math.min(count, Math.floor(room / MIN_PITCH_PX));
 
     if (slotCount === 0) {
-        return { top: 0, pitch: MIN_PITCH_PX, count, slots: [] };
+        return { top: 0, pitch: MIN_PITCH_PX, slots: [] };
     }
 
     const pitch = Math.min(PITCH_PX, Math.floor(room / slotCount));
@@ -169,7 +203,7 @@ export function layoutTicks(kinds: readonly TickKind[], height: number, marked: 
         });
     }
 
-    return { top, pitch, count, slots };
+    return { top, pitch, slots };
 }
 
 /*

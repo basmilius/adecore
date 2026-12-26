@@ -37,7 +37,7 @@ A cell's menu has Filter on (`column = value`, or `IS NULL`), Exclude and Sort b
 
 ## Paging and counting
 
-The status bar shows the rows on the page, the total and the read time. Until counted, the total is a lower bound such as `of 501+`. Click it to count matching rows with `count`, which can be slow on a big table; a new filter cancels it. First page and Last page are in the More menu, and Last page counts first when needed. A page of wide rows can hold fewer rows than the page size; Next page continues after the last row shown.
+The status bar shows the rows on the page, the total and the read time. Until counted, the total is a lower bound such as `of 501+`. Click it to count matching rows with `count`, which can be slow on a big table; a new filter cancels it. First page and Last page are in the More menu, and Last page counts first when needed. It asks about the edits made while it counts. A page of wide rows can hold fewer rows than the page size; Next page continues after the last row shown.
 
 ## Selecting and copying
 
@@ -65,7 +65,7 @@ An edit is pending until Submit:
 
 After a submit the page reloads. If an update or delete matches zero or several rows on the server, nothing is saved, and a banner names the change and its key.
 
-A refresh, page change, new filter or import asks first whether to discard pending changes. `onDirtyChange` tells the app whether any exist, so it can ask before closing the view.
+A refresh, page change, new filter or import asks first whether to discard pending changes. `onDirtyChange` tells the app whether any exist, so it can ask before closing the view. It gets `false` when the view starts over or unmounts with pending changes. The grid takes no edits while a submit runs or a page loads, and a cell still being edited then is dropped.
 
 A [schema change](/database/api/client#schema-changes) for the table's schema reloads the structure and page. With pending changes it shows a banner with Reload instead.
 

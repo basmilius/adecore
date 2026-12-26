@@ -8,7 +8,7 @@ interface ProviderLogoProps {
     className?: string;
 }
 
-/* The 24 by 24 box both marks are drawn in, so one size renders them at the same weight. */
+/* The 24 by 24 box every mark is drawn in, so one size renders them at the same weight. */
 const VIEW_BOX = '0 0 24 24';
 
 export function ProviderLogo({ provider, size = 14, className }: ProviderLogoProps) {

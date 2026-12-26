@@ -112,6 +112,8 @@ interface UsageRow {
     /* The last request failed; the summary before it stays on screen under a red line. */
     failed: boolean;
     limits: UsageLimitsSnapshot | null;
+    /* The host did not answer the last read of its limits. */
+    limitsFailed: boolean;
 }
 
 /* A row of a provider a newer host reads is left off: this version has no name, color or price basis for it. */
@@ -144,7 +146,7 @@ function knownLimits(limits: Tolerant<UsageLimitsSnapshot>): UsageLimitsSnapshot
 }
 
 /* One object for a host nothing was read from yet, so a selector gets a stable snapshot. */
-const EMPTY: UsageRow = { asked: null, summary: null, loading: false, failed: false, limits: null };
+const EMPTY: UsageRow = { asked: null, summary: null, loading: false, failed: false, limits: null, limitsFailed: false };
 
 interface UsageStore extends Preferences {
     byScope: Record<string, UsageRow>;
@@ -161,6 +163,7 @@ interface UsageStore extends Preferences {
     receive(scopeId: string, asked: string, summary: Tolerant<UsageSummaryResult>): void;
     fail(scopeId: string): void;
     setLimits(scopeId: string, limits: Tolerant<UsageLimitsSnapshot>): void;
+    failLimits(scopeId: string): void;
     /* A host that is forgotten takes its numbers with it; the three preferences are the viewer's and stay. */
     forget(scopeId: string): void;
 }
@@ -213,7 +216,10 @@ export const useUsageStore = createChatStore<UsageStore>(
                 patchRow(scopeId, { loading: false, failed: true });
             },
             setLimits(scopeId, limits) {
-                patchRow(scopeId, { limits: knownLimits(limits) });
+                patchRow(scopeId, { limits: knownLimits(limits), limitsFailed: false });
+            },
+            failLimits(scopeId) {
+                patchRow(scopeId, { limitsFailed: true });
             },
             forget(scopeId) {
                 const { [scopeId]: _gone, ...rest } = get().byScope;

@@ -10,10 +10,6 @@ const PAGE_CLOCK: DueClock = {
     setTimer: (run, ms) => setTimeout(run, ms),
     clearTimer: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>),
     onWake: (wake) => {
-        if (typeof window === 'undefined') {
-            return () => {};
-        }
-
         window.addEventListener('focus', wake);
         document.addEventListener('visibilitychange', wake);
 

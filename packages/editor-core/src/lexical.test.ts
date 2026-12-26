@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'bun:test';
 import { scanBrackets } from './brackets.ts';
 import { DocumentModel } from './document.ts';
-import { commentSyntax } from './languages.ts';
+import { commentSyntax, vueRegionAt } from './languages.ts';
+import { hasSmartSemicolon } from './lexical.ts';
 import { TypingContexts } from './typing-context.ts';
 
 function contextAt(text: string, language: string): ReturnType<TypingContexts['at']> {
@@ -71,6 +72,26 @@ describe('comment syntax by language', () => {
         expect(contextAt('x /* note ', 'css').mode).toBe('block-comment');
         expect(contextAt('x /* note ', 'json').mode).toBe('code');
         expect(contextAt('x /* note ', 'jsonc').mode).toBe('block-comment');
+    });
+
+    it.each(['mjs', 'cjs', 'mts', 'cts'])('reads %s as a script', (language) => {
+        const model = new DocumentModel('if (a) {\n    f(/[(]/);\n}');
+        expect(scanBrackets(model.getText(), language).unmatched.size).toBe(0);
+        expect(model.unwrapTargets(14, language, '    ')).toHaveLength(1);
+        expect(hasSmartSemicolon(language)).toBe(true);
+    });
+
+    it('ends a Vue block that closes on the line it opens on', () => {
+        for (const block of ['<script src="./a.ts"></script>', '<script src="./a.ts" />', '<template><p v-if="a > b">x</p></template>']) {
+            const lines = [block, '<i18n>', 'foo'];
+            expect(vueRegionAt((index) => lines[index]!, 0)).not.toBeNull();
+            expect(vueRegionAt((index) => lines[index]!, 2)).toBeNull();
+        }
+
+        const nested = ['<template>', '<template #a>x</template>', '<p />', '</template>'];
+        expect(vueRegionAt((index) => nested[index]!, 2)).toBe('template');
+        const open = ['<template><template #a>x</template>', '<p />', '</template>'];
+        expect(vueRegionAt((index) => open[index]!, 1)).toBe('template');
     });
 
     it('gives a language nobody listed no comment syntax at all', () => {

@@ -19,16 +19,17 @@ import {
     noteIsWarning,
     paceText,
     showsWindows,
+    usageLevel,
     type LimitAccount,
-    type LimitGroup
+    type LimitGroup,
+    type UsageLevel
 } from './limit-groups';
 import { LimitProvenance } from './LimitProvenance';
 import { WindowRings } from './WindowRings';
 
-/* Red where a window is nearly spent, amber where it is worth knowing; room to spare is not news and takes the text color. */
-function toneOf(used: number): string {
-    return used >= 0.9 ? 'bg-status-error' : used >= 0.7 ? 'bg-status-needs-you' : 'bg-text';
-}
+// Room to spare is not news, so it takes the text color.
+const FILL_TONES: Record<UsageLevel, string> = { spent: 'bg-status-error', low: 'bg-status-needs-you', ok: 'bg-text' };
+const TEXT_TONES: Record<UsageLevel, string> = { spent: 'text-status-error', low: 'text-status-needs-you', ok: 'text-text' };
 
 function resetAtLabel(resetsAt: number, now: number): string {
     return isSameDay(resetsAt, now) ? formatClock(resetsAt) : formatWeekdayClock(resetsAt);
@@ -65,7 +66,7 @@ export function WindowBar({ window, now, compact }: { window: UsageWindow; now: 
         >
             <div className={clsx('absolute inset-x-0 rounded-full bg-track', compact ? 'inset-y-1' : 'inset-y-1.5')} />
             <div
-                className={clsx('absolute left-0 rounded-full', compact ? 'inset-y-1' : 'inset-y-1.5', toneOf(window.used))}
+                className={clsx('absolute left-0 rounded-full', compact ? 'inset-y-1' : 'inset-y-1.5', FILL_TONES[usageLevel(window.used)])}
                 style={{ width: `${Math.min(100, percent)}%` }}
             />
             {/* Past the mark is spending faster than the window gives back, short of it slower. */}
@@ -121,7 +122,7 @@ interface LimitsListProps {
     compact?: boolean;
 }
 
-/* Every provider with what its plan has left, shared by the usage page and the sidebar card. */
+/* Every provider with what its plan has left. */
 export function LimitsList({ limits, now, compact = false }: LimitsListProps) {
     return (
         <div className={clsx('flex flex-col', compact ? 'gap-4' : 'gap-6')}>
@@ -151,10 +152,6 @@ export function LimitsList({ limits, now, compact = false }: LimitsListProps) {
     );
 }
 
-function textToneOf(used: number): string {
-    return used >= 0.9 ? 'text-status-error' : used >= 0.7 ? 'text-status-needs-you' : 'text-text';
-}
-
 const WINDOW_LINE = 'grid grid-cols-[104px_minmax(0,1fr)_34px_50px] items-center gap-x-2';
 
 /* One window on one line: the label, a thin bar with the elapsed mark, the percent, the time left. Fixed columns, so the bars of every account line up. */
@@ -176,7 +173,10 @@ function WindowLine({ window, now }: { window: UsageWindow; now: number }) {
                 aria-valuemax={100}
                 className="relative h-1.5 rounded-full bg-track"
             >
-                <div className={clsx('absolute inset-y-0 left-0 rounded-full', toneOf(window.used))} style={{ width: `${Math.min(100, percent)}%` }} />
+                <div
+                    className={clsx('absolute inset-y-0 left-0 rounded-full', FILL_TONES[usageLevel(window.used)])}
+                    style={{ width: `${Math.min(100, percent)}%` }}
+                />
                 {mark !== null && (
                     // Cut out of the fill in the popup's own color, drawn on the track past it.
                     <span
@@ -186,7 +186,7 @@ function WindowLine({ window, now }: { window: UsageWindow; now: number }) {
                     />
                 )}
             </div>
-            <span className={clsx('text-right tabular-nums', textToneOf(window.used))}>{formatPercent(percent)}</span>
+            <span className={clsx('text-right tabular-nums', TEXT_TONES[usageLevel(window.used)])}>{formatPercent(percent)}</span>
             <span className="text-right whitespace-nowrap text-text-faint tabular-nums">{resetsIn ?? '-'}</span>
         </div>
     );

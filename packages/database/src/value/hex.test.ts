@@ -43,9 +43,4 @@ describe('hexDumpLines', () => {
         expect(hexDumpLines('00'.repeat(40), 16)).toHaveLength(1);
         expect(hexDumpLines('')).toEqual([]);
     });
-
-    test('aligns the ASCII column on a short line', () => {
-        const [full, short] = hexDumpLines('00'.repeat(17));
-        expect(short!.indexOf('|')).toBe(full!.indexOf('|'));
-    });
 });

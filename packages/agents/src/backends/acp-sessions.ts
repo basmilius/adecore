@@ -1,12 +1,12 @@
 import { sessionIdOf } from './acp-protocol.ts';
 import { acpInitialize, type AcpClientName } from './acp-versions.ts';
-import { JsonRpcError, JsonRpcTransport } from './json-rpc-transport.ts';
+import { JsonRpcError, JsonRpcTransport, refuseRequest } from './json-rpc-transport.ts';
 import type { ThreadProcess } from './threads.ts';
 
 // What `initialize` and the fork may take together; an agent that copies a long session writes it to disk first.
 const FORK_TIMEOUT_MS = 60_000;
 
-export interface AcpSessionFork {
+interface AcpSessionFork {
     sessionId: string;
     // The folder the copy works in, which may be another one than the original's.
     cwd: string;
@@ -36,12 +36,7 @@ export async function forkAcpSession(process: ThreadProcess, agent: { name: stri
         errorName: 'AcpRpcError',
         requestTimeoutMs: FORK_TIMEOUT_MS,
         versionField: true,
-        onFrame: (frame) => {
-            // This client advertises nothing, so a request gets a refusal rather than a silence the agent would wait on.
-            if (frame.id !== undefined && frame.id !== null && typeof frame.method === 'string' && transport.alive) {
-                transport.respondError(frame.id as number | string, -32601, `Method not found: ${frame.method}`);
-            }
-        },
+        onFrame: (frame) => refuseRequest(transport, frame),
         onExit: () => undefined
     });
 

@@ -15,10 +15,11 @@ use crate::import::{ImportPlan, ImportReader, ImportRow, at_line, at_lines, inse
 use crate::kinds::sqlite_kind;
 use crate::protocol::*;
 use crate::quoting::Dialect;
-use crate::splitter::{first_keyword, split_statements, top_level_words};
+use crate::splitter::{split_statements, top_level_words};
 use crate::sql::{
-    DEFAULT_EXECUTE_CELL_LIMIT, DEFAULT_EXECUTE_LIMIT, Paging, Param, cell_sql, conflict, count_sql, export_query, fragment, page_sql, paging, paging_with,
-    pick_row_key, plan_apply, resolve_cell_limit, resolve_limit, resolve_max_bytes, rows_sql, single_statement, sort_tables, table_kind,
+    DEFAULT_EXECUTE_CELL_LIMIT, DEFAULT_EXECUTE_LIMIT, Paging, Param, cell_sql, conflict, count_sql, export_query, foreign_key_action, fragment, page_sql,
+    paging, paging_with, pick_row_key, plan_apply, resolve_cell_limit, resolve_limit, resolve_max_bytes, rows_sql, single_statement, sort_tables,
+    statement_verb, table_kind,
 };
 
 const DIALECT: Dialect = Dialect::Sqlite;
@@ -115,6 +116,10 @@ impl SqliteEngine {
         ))
     }
 
+    pub fn in_transaction(&self) -> bool {
+        !lock(&self.connection).is_autocommit()
+    }
+
     pub fn interrupt_handle(&self) -> Arc<InterruptHandle> {
         self.interrupt.clone()
     }
@@ -155,10 +160,10 @@ impl SqliteEngine {
         self.run(move |connection| read_cell(connection, &params)).await
     }
 
-    pub async fn apply(&self, params: ApplyParams) -> Result<ApplyResult> {
+    pub async fn apply(&self, params: ApplyParams, cancelled: Arc<AtomicBool>) -> Result<ApplyResult> {
         let read_only = self.read_only;
 
-        self.run(move |connection| apply_changes(connection, read_only, &params)).await
+        self.run(move |connection| apply_changes(connection, read_only, &params, &cancelled)).await
     }
 
     pub async fn execute(&self, params: ExecuteParams, cancelled: Arc<AtomicBool>) -> Result<ExecuteResult> {
@@ -298,9 +303,13 @@ fn table_structure(connection: &Connection, schema: &str, table: &str) -> Result
     primary.sort_by_key(|(order, _)| *order);
     let primary_key: Vec<String> = primary.into_iter().map(|(_, name)| name).collect();
 
+    let (indexes, unique_candidates) = read_indexes(connection, &quoted_schema, &quoted_table)?;
+
+    // SQLite makes an index for an `INTEGER PRIMARY KEY DESC`, the one integer key that is not the rowid.
     let rowid_alias = kind == TableKind::Table
         && !without_rowid
         && primary_key.len() == 1
+        && !indexes.iter().any(|index| index.primary)
         && raw_columns
             .iter()
             .any(|column| column.pk_order > 0 && column.declared.eq_ignore_ascii_case("INTEGER"));
@@ -316,7 +325,7 @@ fn table_structure(connection: &Connection, schema: &str, table: &str) -> Result
                 kind: sqlite_kind(&column.declared),
                 nullable: !(column.not_null || implicit_not_null),
                 auto_increment: is_alias,
-                generated: column.hidden == 2 || column.hidden == 3,
+                generated: is_generated(column.hidden),
                 default_value: column.default_value,
                 comment: None,
                 name: column.name,
@@ -325,7 +334,6 @@ fn table_structure(connection: &Connection, schema: &str, table: &str) -> Result
         })
         .collect();
 
-    let (indexes, unique_candidates) = read_indexes(connection, &quoted_schema, &quoted_table)?;
     let candidate_refs: Vec<&[String]> = unique_candidates.iter().map(Vec::as_slice).collect();
 
     let row_key = if kind == TableKind::View {
@@ -352,6 +360,11 @@ fn table_structure(connection: &Connection, schema: &str, table: &str) -> Result
     })
 }
 
+/// The `hidden` of `table_xinfo` is 2 for a virtual and 3 for a stored generated column.
+fn is_generated(hidden: i64) -> bool {
+    matches!(hidden, 2 | 3)
+}
+
 fn read_triggers(connection: &Connection, quoted_schema: &str, table: &str) -> Result<Vec<TriggerInfo>> {
     let mut statement = connection.prepare(&format!(
         "SELECT name, sql FROM {quoted_schema}.sqlite_schema WHERE type = 'trigger' AND tbl_name = ?1 ORDER BY name"
@@ -366,7 +379,7 @@ fn read_triggers(connection: &Connection, quoted_schema: &str, table: &str) -> R
         .map(|(name, sql)| {
             let (timing, event) = trigger_shape(sql.as_deref().unwrap_or_default());
 
-            TriggerInfo { name, timing, event }
+            TriggerInfo { name, timing, event, sql }
         })
         .collect())
 }
@@ -428,6 +441,7 @@ fn read_indexes(connection: &Connection, quoted_schema: &str, quoted_table: &str
 
     let mut indexes = Vec::with_capacity(raw.len());
     let mut candidates = Vec::new();
+    let mut made_with = connection.prepare(&format!("SELECT sql FROM {quoted_schema}.sqlite_schema WHERE type = 'index' AND name = ?1"))?;
 
     for index in raw {
         let mut statement = connection.prepare(&format!("PRAGMA {quoted_schema}.index_info({})", DIALECT.quote_ident(&index.name)))?;
@@ -444,6 +458,8 @@ fn read_indexes(connection: &Connection, quoted_schema: &str, quoted_table: &str
         }
 
         indexes.push(IndexInfo {
+            // The primary key of a WITHOUT ROWID table is listed as an index that the schema has no row for.
+            sql: made_with.query_row([&index.name], |row| row.get(0)).optional()?.flatten(),
             name: index.name,
             columns,
             unique: index.unique,
@@ -525,12 +541,6 @@ fn primary_key_of(connection: &Connection, quoted_schema: &str, table: &str) -> 
     Ok(primary.into_iter().map(|(_, name)| name).collect())
 }
 
-fn foreign_key_action(action: &str) -> Option<String> {
-    let upper = action.trim().to_uppercase();
-
-    if upper.is_empty() || upper == "NO ACTION" { None } else { Some(upper) }
-}
-
 fn result_columns(statement: &Statement<'_>) -> Vec<ResultColumn> {
     let origins = statement.columns_with_metadata();
 
@@ -582,6 +592,7 @@ fn read_result_rows(
 ) -> Result<(Vec<ResultColumn>, Vec<Vec<Cell>>, bool)> {
     let columns = result_columns(statement);
     let count = columns.len();
+    let mut kinds = vec![ValueKind::Other; count];
     let mut rows = statement.query(params_from_iter(sql_values(params)))?;
     let mut cells = Vec::new();
     let mut has_more = false;
@@ -593,45 +604,56 @@ fn read_result_rows(
             break;
         }
 
-        let row = read_row(row, count, cell_limit)?;
+        let read = read_row(row, count, cell_limit)?;
 
-        if !budget.admit(&row, cells.is_empty()) {
+        if !budget.admit(&read, cells.is_empty()) {
             has_more = true;
 
             break;
         }
 
-        cells.push(row);
+        for (kind, stored) in kinds.iter_mut().zip(stored_kinds(row, count)?) {
+            if *kind == ValueKind::Other {
+                *kind = stored;
+            }
+        }
+
+        cells.push(read);
     }
 
-    Ok((with_value_kinds(columns, &cells), cells, has_more))
+    Ok((with_value_kinds(columns, &kinds), cells, has_more))
 }
 
 /// An expression such as `COUNT(*)` has no declared type in SQLite, so its kind comes from the storage class of its first value.
-fn with_value_kinds(columns: Vec<ResultColumn>, rows: &[Vec<Cell>]) -> Vec<ResultColumn> {
+fn with_value_kinds(columns: Vec<ResultColumn>, kinds: &[ValueKind]) -> Vec<ResultColumn> {
     columns
         .into_iter()
-        .enumerate()
-        .map(|(index, column)| {
+        .zip(kinds)
+        .map(|(column, kind)| {
             if column.kind != ValueKind::Other || !column.column_type.is_empty() {
                 return column;
             }
 
-            let kind = rows.iter().filter_map(|row| row.get(index)).find_map(kind_of_cell).unwrap_or(ValueKind::Other);
-
-            ResultColumn { kind, ..column }
+            ResultColumn { kind: *kind, ..column }
         })
         .collect()
 }
 
-fn kind_of_cell(cell: &Cell) -> Option<ValueKind> {
-    match cell {
-        Cell::Null => None,
-        Cell::Number(number) if number.is_f64() => Some(ValueKind::Float),
-        Cell::Number(_) => Some(ValueKind::Integer),
-        Cell::Object(CellObject::Binary { .. }) => Some(ValueKind::Binary),
-        _ => Some(ValueKind::Text),
+/// The kinds the storage classes of a row stand for, with `Other` for NULL. A cell no longer tells: a large integer is text there.
+fn stored_kinds(row: &Row<'_>, count: usize) -> Result<Vec<ValueKind>> {
+    let mut kinds = Vec::with_capacity(count);
+
+    for index in 0..count {
+        kinds.push(match row.get_ref(index)? {
+            ValueRef::Null => ValueKind::Other,
+            ValueRef::Integer(_) => ValueKind::Integer,
+            ValueRef::Real(_) => ValueKind::Float,
+            ValueRef::Text(_) => ValueKind::Text,
+            ValueRef::Blob(_) => ValueKind::Binary,
+        });
     }
+
+    Ok(kinds)
 }
 
 fn read_rows(connection: &Connection, params: &RowsParams) -> Result<RowsResult> {
@@ -681,7 +703,25 @@ fn read_cell(connection: &Connection, params: &CellParams) -> Result<CellResult>
     Ok(CellResult { value: cell_to_value(value) })
 }
 
-fn apply_changes(connection: &Connection, read_only: bool, params: &ApplyParams) -> Result<ApplyResult> {
+/// Runs `work` in a savepoint and undoes it when it fails. Releasing the outermost savepoint commits, which is where a deferred
+/// constraint fails, so that failure is undone like any other.
+fn in_savepoint<T>(connection: &Connection, name: &str, work: impl FnOnce() -> Result<T>) -> Result<T> {
+    connection.execute_batch(&format!("SAVEPOINT {name}"))?;
+
+    let outcome = work().and_then(|value| {
+        connection.execute_batch(&format!("RELEASE {name}"))?;
+
+        Ok(value)
+    });
+
+    if outcome.is_err() {
+        let _ = connection.execute_batch(&format!("ROLLBACK TO {name}; RELEASE {name}"));
+    }
+
+    outcome
+}
+
+fn apply_changes(connection: &Connection, read_only: bool, params: &ApplyParams, cancelled: &AtomicBool) -> Result<ApplyResult> {
     if read_only {
         return Err(DatabaseError::read_only());
     }
@@ -689,34 +729,37 @@ fn apply_changes(connection: &Connection, read_only: bool, params: &ApplyParams)
     let structure = table_structure(connection, &params.schema, &params.table)?;
     let planned = plan_apply(DIALECT, &structure, &params.changes)?;
 
-    connection.execute_batch("SAVEPOINT adecore_apply")?;
-
-    let outcome = (|| {
+    in_savepoint(connection, "adecore_apply", || {
         let mut affected = 0;
 
         for (index, statement) in planned.iter().enumerate() {
+            if cancelled.load(Ordering::SeqCst) {
+                return Err(DatabaseError::cancelled());
+            }
+
             let changed = connection.prepare(&statement.sql)?.execute(params_from_iter(sql_values(&statement.params)))? as u64;
 
             if statement.expects_one_row && changed != 1 {
                 return Err(conflict(index, changed));
             }
 
+            // SQLite counts no rows for a view, whose trigger does the work.
+            if !statement.expects_one_row && changed == 0 && structure.kind == TableKind::Table {
+                return Err(DatabaseError::new(ErrorCode::Conflict, "The table ignored the new row, so it was not inserted.").with_change(index));
+            }
+
             affected += changed;
         }
 
-        connection.execute_batch("RELEASE adecore_apply")?;
-
-        Ok(affected)
-    })();
-
-    if outcome.is_err() {
-        let _ = connection.execute_batch("ROLLBACK TO adecore_apply; RELEASE adecore_apply");
-    }
-
-    outcome.map(|affected| ApplyResult { affected })
+        Ok(ApplyResult { affected })
+    })
 }
 
 fn execute_script(connection: &Connection, params: &ExecuteParams, cancelled: &AtomicBool) -> Result<ExecuteResult> {
+    if params.needs_transaction && connection.is_autocommit() {
+        return Err(DatabaseError::no_transaction());
+    }
+
     let limit = resolve_limit(params.limit, DEFAULT_EXECUTE_LIMIT)?;
     let cell_limit = resolve_cell_limit(params.cell_limit, DEFAULT_EXECUTE_CELL_LIMIT)?;
     // One budget for the whole script, since all of its results travel in one response.
@@ -776,7 +819,7 @@ fn run_statement(connection: &Connection, sql: &str, limit: usize, cell_limit: u
     statement.execute([])?;
     let changed = connection.total_changes() != changes_before;
     let affected = if changed { connection.changes() } else { 0 };
-    let inserted = changed && matches!(first_keyword(sql).as_str(), "INSERT" | "REPLACE");
+    let inserted = changed && matches!(statement_verb(sql, DIALECT).as_str(), "INSERT" | "REPLACE");
 
     Ok(StatementResult::Done {
         sql: sql.to_string(),
@@ -812,7 +855,14 @@ fn export_file(connection: &Connection, params: &ExportParams, cancelled: &Atomi
         return Err(DatabaseError::unsupported("The statement returns no rows to export."));
     }
 
-    let mut exporter = Exporter::new(params.format, DIALECT, result_columns(&statement), params.header.unwrap_or(true), &table_name);
+    let names = statement.column_names().into_iter().map(str::to_string).collect();
+
+    let generated = match &params.source {
+        ExportSource::Table { schema, table, .. } => generated_columns(connection, schema, table)?,
+        ExportSource::Query { .. } => Vec::new(),
+    };
+
+    let mut exporter = Exporter::new(params.format, DIALECT, names, &generated, params.header.unwrap_or(true), &table_name);
     let mut rows = statement.query([])?;
 
     while let Some(row) = rows.next()? {
@@ -820,7 +870,7 @@ fn export_file(connection: &Connection, params: &ExportParams, cancelled: &Atomi
             return Err(DatabaseError::cancelled());
         }
 
-        exporter.push(&read_row(row, count, usize::MAX)?);
+        exporter.push(&read_row(row, count, usize::MAX)?, &stored_kinds(row, count)?);
 
         if exporter.is_full() {
             file.write_all(&exporter.take())?;
@@ -840,6 +890,17 @@ fn export_file(connection: &Connection, params: &ExportParams, cancelled: &Atomi
     })
 }
 
+fn generated_columns(connection: &Connection, schema: &str, table: &str) -> Result<Vec<String>> {
+    let mut statement = connection.prepare(&format!("PRAGMA {}.table_xinfo({})", DIALECT.quote_ident(schema), DIALECT.quote_ident(table)))?;
+
+    let names = statement
+        .query_map([], |row| Ok((row.get::<_, String>(1)?, row.get::<_, i64>(6)?)))?
+        .filter_map(|column| column.map(|(name, hidden)| is_generated(hidden).then_some(name)).transpose())
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+
+    Ok(names)
+}
+
 fn import_file(connection: &Connection, read_only: bool, params: &ImportParams, cancelled: &AtomicBool) -> Result<ImportResult> {
     if read_only {
         return Err(DatabaseError::read_only());
@@ -851,26 +912,24 @@ fn import_file(connection: &Connection, read_only: bool, params: &ImportParams, 
     let names = plan.names();
     let mut reader = ImportReader::open(params, plan)?;
 
-    connection.execute_batch("SAVEPOINT adecore_import")?;
+    let rows = in_savepoint(connection, "adecore_import", || {
+        insert_batches(connection, params, &names, structure.kind, &mut reader, cancelled)
+    })?;
 
-    // Releasing the outermost savepoint commits, which is where a deferred constraint fails; that failure is undone like any other.
-    let outcome = insert_batches(connection, params, &names, &mut reader, cancelled)
-        .and_then(|rows| connection.execute_batch("RELEASE adecore_import").map(|_| rows).map_err(DatabaseError::from));
-
-    match outcome {
-        Ok(rows) => Ok(ImportResult {
-            rows,
-            elapsed_ms: elapsed_ms(started.elapsed()),
-        }),
-        Err(error) => {
-            let _ = connection.execute_batch("ROLLBACK TO adecore_import; RELEASE adecore_import");
-
-            Err(error)
-        }
-    }
+    Ok(ImportResult {
+        rows,
+        elapsed_ms: elapsed_ms(started.elapsed()),
+    })
 }
 
-fn insert_batches(connection: &Connection, params: &ImportParams, names: &[String], reader: &mut ImportReader, cancelled: &AtomicBool) -> Result<u64> {
+fn insert_batches(
+    connection: &Connection,
+    params: &ImportParams,
+    names: &[String],
+    kind: TableKind,
+    reader: &mut ImportReader,
+    cancelled: &AtomicBool,
+) -> Result<u64> {
     let mut total = 0;
 
     loop {
@@ -884,15 +943,17 @@ fn insert_batches(connection: &Connection, params: &ImportParams, names: &[Strin
             return Err(DatabaseError::cancelled());
         }
 
-        if let Err(error) = insert_rows(connection, params, names, &batch) {
-            return Err(locate_failure(connection, params, names, &batch, error));
-        }
+        let inserted = match insert_rows(connection, params, names, &batch) {
+            Ok(inserted) => inserted,
+            Err(error) => return Err(locate_failure(connection, params, names, &batch, error)),
+        };
 
-        total += batch.len() as u64;
+        // A table may ignore a row that conflicts. SQLite counts no rows for a view, whose trigger does the work.
+        total += if kind == TableKind::View { batch.len() } else { inserted } as u64;
     }
 }
 
-fn insert_rows(connection: &Connection, params: &ImportParams, names: &[String], rows: &[ImportRow]) -> Result<()> {
+fn insert_rows(connection: &Connection, params: &ImportParams, names: &[String], rows: &[ImportRow]) -> Result<usize> {
     let sql = insert_sql(DIALECT, &params.schema, &params.table, names, rows.len());
 
     let values: Vec<SqlValue> = rows
@@ -901,12 +962,11 @@ fn insert_rows(connection: &Connection, params: &ImportParams, names: &[String],
         .map(|value| value.clone().map_or(SqlValue::Null, SqlValue::Text))
         .collect();
 
-    connection.prepare_cached(&sql)?.execute(params_from_iter(values))?;
-
-    Ok(())
+    Ok(connection.prepare_cached(&sql)?.execute(params_from_iter(values))?)
 }
 
-/// A failed batch inserted nothing, so inserting its rows one at a time shows which line the server turns down.
+/// A failed batch inserted nothing, so inserting its rows one at a time shows which line the database turns down. That takes
+/// an open transaction: some failures end it (`ON CONFLICT ROLLBACK`, a full disk), and the rows would then stay.
 fn locate_failure(connection: &Connection, params: &ImportParams, names: &[String], batch: &[ImportRow], error: DatabaseError) -> DatabaseError {
     if error.code == ErrorCode::Cancelled {
         return error;
@@ -914,6 +974,10 @@ fn locate_failure(connection: &Connection, params: &ImportParams, names: &[Strin
 
     if let [row] = batch {
         return at_line(error, row.line);
+    }
+
+    if connection.is_autocommit() {
+        return at_lines(error, batch);
     }
 
     for row in batch {

@@ -55,7 +55,7 @@ const WORDS = {
 };
 
 if (!globalI18next.isInitialized) {
-    void globalI18next.init({ lng: i18n.language || 'en', fallbackLng: 'en', resources: {}, interpolation: { escapeValue: false }, initAsync: false });
+    void globalI18next.init({ lng: i18n.language, fallbackLng: 'en', resources: {}, interpolation: { escapeValue: false }, initAsync: false });
 }
 
 for (const [language, namespaces] of Object.entries(WORDS)) {
@@ -253,6 +253,11 @@ export class FakeAgentHost implements ChatTransport {
 
         if (/\b(check|test|lint)/i.test(text)) {
             await wait(700);
+
+            if (!this.isRunning(chatId, turnId)) {
+                return turnId;
+            }
+
             this.apply(chatId, { type: 'item', item: commandApproval(turnId) });
             this.setInfo(chatId, { status: 'needs-you' });
         } else {
@@ -264,16 +269,47 @@ export class FakeAgentHost implements ChatTransport {
 
     private async reply(chatId: string, turnId: string, text: string): Promise<void> {
         await wait(600);
+
+        if (!this.isRunning(chatId, turnId)) {
+            return;
+        }
+
         const id = `${turnId}-reply`;
         this.apply(chatId, { type: 'item', item: { id, createdAt: Date.now(), turnId, kind: 'assistant', text: '', streaming: true, parentToolUseId: null } });
 
         for (const word of text.match(/\S+\s*/g) ?? []) {
             await wait(35);
+
+            if (!this.isRunning(chatId, turnId)) {
+                return;
+            }
+
             this.apply(chatId, { type: 'delta', itemId: id, text: word });
         }
 
         this.apply(chatId, { type: 'item', item: { id, createdAt: Date.now(), turnId, kind: 'assistant', text, streaming: false, parentToolUseId: null } });
         this.finishTurn(chatId, turnId, 'done');
+    }
+
+    /* False once the turn was stopped, its thread cleared or its chat closed, so a canned reply under way ends there. */
+    private isRunning(chatId: string, turnId: string): boolean {
+        return this.chats.get(chatId)?.items.some((item) => item.id === turnId && item.kind === 'turn' && item.state === 'running') ?? false;
+    }
+
+    private stopTurn(chatId: string, turnId: string): void {
+        for (const item of this.chat(chatId).items) {
+            if (item.turnId !== turnId) {
+                continue;
+            }
+
+            if (item.kind === 'approval' && item.decision === 'pending') {
+                this.apply(chatId, { type: 'item', item: { ...item, decision: 'cancelled' } });
+            } else if (item.kind === 'assistant' && item.streaming) {
+                this.apply(chatId, { type: 'item', item: { ...item, streaming: false } });
+            }
+        }
+
+        this.finishTurn(chatId, turnId, 'aborted');
     }
 
     private finishTurn(chatId: string, turnId: string, state: 'done' | 'aborted'): void {
@@ -336,7 +372,7 @@ export class FakeAgentHost implements ChatTransport {
             const turnId = this.chat(payload.chatId).info.activeTurnId;
 
             if (turnId !== null) {
-                this.finishTurn(payload.chatId, turnId, 'aborted');
+                this.stopTurn(payload.chatId, turnId);
             }
 
             return {};
@@ -448,6 +484,19 @@ export class FakeAgentHost implements ChatTransport {
                 accounts: payload.accounts,
                 statuses: this.accounts.statuses.filter((status) => status.id in payload.accounts)
             }),
+        'accounts.reorder': (payload) => {
+            const accounts = { ...this.accounts.accounts };
+
+            for (const [order, id] of payload.ids.entries()) {
+                const account = accounts[id];
+
+                if (account?.kind === payload.kind) {
+                    accounts[id] = { ...account, order };
+                }
+            }
+
+            return this.changeAccounts({ ...this.accounts, accounts });
+        },
         'accounts.create': (payload) => {
             const id = `${payload.kind}-${payload.label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`.slice(0, 64);
             const home = `/home/sam/.agents/${id}`;

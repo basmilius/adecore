@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { processAlive } from '../testing/process-alive.fixture.test.ts';
 import { executeApiCommand } from './api-command-tool.ts';
 
 let cwd: string;
@@ -13,16 +14,6 @@ beforeEach(async () => {
 afterEach(async () => {
     await rm(cwd, { recursive: true, force: true });
 });
-
-function processAlive(pid: number): boolean {
-    try {
-        process.kill(pid, 0);
-
-        return true;
-    } catch {
-        return false;
-    }
-}
 
 function killQuietly(pid: number): void {
     try {
@@ -42,10 +33,6 @@ async function waitForAsync(check: () => Promise<boolean>, what: string): Promis
 
         await new Promise((resolve) => setTimeout(resolve, 10));
     }
-}
-
-function waitFor(check: () => boolean, what: string): Promise<void> {
-    return waitForAsync(async () => check(), what);
 }
 
 describe.skipIf(process.platform === 'win32')('Api local command real process', () => {
@@ -77,7 +64,7 @@ describe.skipIf(process.platform === 'win32')('Api local command real process', 
             }, 'the child process to write its id');
             controller.abort();
             await expect(pending).rejects.toThrow();
-            await waitFor(() => !processAlive(childPid), 'the child process to end');
+            await waitForAsync(async () => !processAlive(childPid), 'the child process to end');
             expect(processAlive(childPid)).toBe(false);
         } finally {
             controller.abort();

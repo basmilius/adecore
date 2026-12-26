@@ -14,7 +14,6 @@ const packages: { directory: string; options: DesignOptions }[] = [
             // The rules themselves name the utilities they forbid.
             pageExclusions: ['design-conventions.ts'],
             formatterDirectory: 'format/',
-            buttonFile: 'Button.tsx',
             theme: readFileSync(join(ROOT, 'packages/ui/src/theme.css'), 'utf8')
         }
     },
@@ -22,24 +21,21 @@ const packages: { directory: string; options: DesignOptions }[] = [
         directory: 'packages/database/src',
         options: {
             pageExclusions: ['protocol/', 'host/', 'testing/'],
-            namespace: 'database',
-            // The provider installs the namespace without reading any labels from it.
-            namespaceExempt: ['DatabaseProvider.tsx']
+            namespace: 'database'
         }
     },
     {
         directory: 'packages/agents-react/src',
         options: {
-            // An escape sequence carries a color of its own, and a framed page and a diagram receive the theme's
-            // tokens as the colors the engine computed for them; none of them can name a token.
-            colorExempt: ['chat/logic/ansi.ts', 'chat/ui/visual-theme.ts', 'chat/ui/MermaidBlock.tsx']
+            // A diagram receives the theme's tokens as the colors the engine computed for them, so it cannot name a token.
+            colorExempt: ['chat/ui/MermaidBlock.tsx']
         }
     },
     {
         directory: 'packages/editor-react/src',
         options: {
-            // These follow a held Mod key to draw a link under the pointer, without binding a shortcut.
-            keyListeners: ['definition-link.ts', 'inlay-hints.ts']
+            // This follows a held Mod key to draw a link under the pointer, without binding a shortcut.
+            keyListeners: ['definition-link.ts']
         }
     },
     { directory: 'packages/terminal/src', options: {} },

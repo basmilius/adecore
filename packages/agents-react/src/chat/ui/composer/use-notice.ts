@@ -1,7 +1,6 @@
-import { shortcut, type Shortcut } from '@adecore/ui';
+import { messageOf, shortcut, type Shortcut } from '@adecore/ui';
 import type { TFunction } from 'i18next';
 import { useEffect, useState } from 'react';
-import { errorMessage } from '../../../transport';
 import type { HeldMessage } from '../../returned-messages';
 import type { ImagesChange } from './image-field';
 
@@ -122,6 +121,6 @@ export function useNotice(): ComposerNotice {
         action: shown?.action ?? null,
         setNotice,
         dismissAction: () => setShown((current) => (current?.action === null ? current : null)),
-        showError: (error) => setNotice(errorMessage(error))
+        showError: (error) => setNotice(messageOf(error))
     };
 }

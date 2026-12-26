@@ -117,7 +117,7 @@ Both need a [`DatabaseProvider`](/database/guide/getting-started#databaseprovide
 | ------------------ | ---------------------------------------------------------------- | ------- | --------------------------------------------------------------------------------------------------- |
 | `value`            | `readonly Connection[]`                                          |         | Required. The saved connections.                                                                    |
 | `onValueChange`    | `(next: readonly Connection[]) => void`                          |         | Required. Every add, edit and delete, as the whole new list.                                        |
-| `selected`         | `string \| null`                                                 |         | The id of the connection in the detail. `null` is none.                                             |
+| `selected`         | `string \| null`                                                 |         | The id of the connection in the detail. `null` or an id that is not in `value` shows the first.     |
 | `onSelectedChange` | `(id: string \| null) => void`                                   |         | The person picked another connection.                                                               |
 | `onBrowse`         | `(purpose: 'database' \| 'identity') => Promise<string \| null>` |         | Opens the app's file dialog.                                                                        |
 | `renderFields`     | `(connection: Connection) => ReactNode`                          |         | The app's own settings of the picked connection. See [Settings of your own](#settings-of-your-own). |

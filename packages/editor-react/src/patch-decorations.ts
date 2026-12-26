@@ -2,6 +2,7 @@ import type { Editor, EditorChangeMark, EditorLineHighlight } from '@adecore/edi
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { patchLayoutOf, type PatchLayout, type PatchLayoutLine, type PatchLimits } from './patch-layout.ts';
+import { realTimers, type Timers } from './timers.ts';
 
 /* The sentences a screen reader reads with a line of the patch, in the host's words. */
 export interface PatchLineLabels {
@@ -25,15 +26,7 @@ export interface PatchDecorationOptions {
     timer?: PatchTimer;
 }
 
-export interface PatchTimer {
-    set(callback: () => void, delay: number): unknown;
-    clear(handle: unknown): void;
-}
-
-const DEFAULT_TIMER: PatchTimer = {
-    set: (callback, delay) => setTimeout(callback, delay),
-    clear: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>)
-};
+export type PatchTimer = Timers;
 
 export interface PatchDecoration {
     readonly layout: PatchLayout;
@@ -108,7 +101,7 @@ export function decoratePatch(editor: Editor, options: PatchDecorationOptions = 
     let disposed = false;
     let length = 0;
     let wait: unknown = null;
-    const timer = options.timer ?? DEFAULT_TIMER;
+    const timer = options.timer ?? realTimers;
     const delay = options.delay ?? 150;
     const immediateBelow = options.immediateBelow ?? 100_000;
 
@@ -234,10 +227,10 @@ export function decoratePatch(editor: Editor, options: PatchDecorationOptions = 
 }
 
 /* Decorates a mounted editor as a patch for as long as it stands, in the editor namespace's words, and returns the layout for a file tree. */
-export function usePatchDecorations(editor: Editor | null, options: Omit<PatchDecorationOptions, 'labels' | 'onLayout'> = {}): PatchLayout | null {
+export function usePatchDecorations(editor: Editor | null, options: Omit<PatchDecorationOptions, 'labels' | 'onLayout' | 'timer'> = {}): PatchLayout | null {
     const { t } = useTranslation('editor');
     const [state, setState] = useState<{ editor: Editor; layout: PatchLayout } | null>(null);
-    const { numbers } = options;
+    const { numbers, delay, immediateBelow } = options;
     const { maxLines, maxCharacters } = options.limits ?? {};
 
     useEffect(() => {
@@ -247,6 +240,8 @@ export function usePatchDecorations(editor: Editor | null, options: Omit<PatchDe
 
         const decoration = decoratePatch(editor, {
             ...(numbers === undefined ? {} : { numbers }),
+            ...(delay === undefined ? {} : { delay }),
+            ...(immediateBelow === undefined ? {} : { immediateBelow }),
             limits: { ...(maxLines === undefined ? {} : { maxLines }), ...(maxCharacters === undefined ? {} : { maxCharacters }) },
             labels: {
                 added: (number) => t('diff.added', { number }),
@@ -257,7 +252,7 @@ export function usePatchDecorations(editor: Editor | null, options: Omit<PatchDe
         });
 
         return () => decoration.dispose();
-    }, [editor, numbers, maxLines, maxCharacters, t]);
+    }, [editor, numbers, delay, immediateBelow, maxLines, maxCharacters, t]);
 
     return state !== null && state.editor === editor ? state.layout : null;
 }

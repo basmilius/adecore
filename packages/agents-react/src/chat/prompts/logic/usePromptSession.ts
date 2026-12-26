@@ -1,7 +1,7 @@
+import { messageOf } from '@adecore/ui';
 import { useRef, useState, type MouseEvent } from 'react';
 import { create } from 'zustand';
 import { type PromptDraft } from '../../../host/prompts';
-import { errorMessage } from '../../../transport';
 import { emptyPromptDraft } from './prompts';
 
 /*
@@ -46,7 +46,8 @@ export function usePromptSession<T>({ prompts, idOf, pick, disabled }: PromptSes
     const [completed, setCompleted] = useState<string[]>([]);
     const drafts = usePromptDrafts();
     const [sending, setSending] = useState(false);
-    const [error, setError] = useState<{ id: string; message: string } | null>(null);
+    // Per prompt, so one that failed while another was in front still says so once a person pages back to it.
+    const [errors, setErrors] = useState<Readonly<Record<string, string>>>({});
     const busy = useRef(false);
     const pressedRequest = useRef<string | null>(null);
     const stillCompleted = completed.filter((id) => prompts.some((prompt) => idOf(prompt) === id));
@@ -66,7 +67,6 @@ export function usePromptSession<T>({ prompts, idOf, pick, disabled }: PromptSes
 
     if (activeKey !== activeId) {
         setActiveId(activeKey);
-        setError(null);
     }
 
     const finish = (id: string) => {
@@ -83,7 +83,7 @@ export function usePromptSession<T>({ prompts, idOf, pick, disabled }: PromptSes
         const id = idOf(prompt);
         busy.current = true;
         setSending(true);
-        setError(null);
+        setErrors(({ [id]: _previous, ...others }) => others);
 
         try {
             await send();
@@ -91,7 +91,7 @@ export function usePromptSession<T>({ prompts, idOf, pick, disabled }: PromptSes
 
             return 'sent';
         } catch (cause) {
-            setError({ id, message: errorMessage(cause) });
+            setErrors((current) => ({ ...current, [id]: messageOf(cause) }));
 
             return 'failed';
         } finally {
@@ -105,14 +105,11 @@ export function usePromptSession<T>({ prompts, idOf, pick, disabled }: PromptSes
         activeId: activeKey,
         index,
         waiting,
-        setActive: (id) => {
-            setActiveId(id);
-            setError(null);
-        },
+        setActive: setActiveId,
         draftOf: (id) => drafts[id] ?? emptyPromptDraft(),
         setDraft: (id, draft) => usePromptDrafts.setState({ [id]: draft }),
         sending,
-        errorOf: (id) => (error?.id === id ? error.message : null),
+        errorOf: (id) => errors[id] ?? null,
         act,
         onPointerDownCapture: () => {
             pressedRequest.current = activeKey;

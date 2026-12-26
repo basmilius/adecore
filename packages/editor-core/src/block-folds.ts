@@ -4,8 +4,10 @@ import type { DocumentLine } from './rope.ts';
 
 const MARKDOWN = /^(markdown|md|mdx)$/i;
 const HEADING = /^(#{1,6})\s+\S/;
-const FENCE = /^\s*(`{3,}|~{3,})/;
+/* Backticks later on the line make it inline code, not a fence. */
+const FENCE = /^\s*(`{3,}(?!.*`)|~{3,})/;
 const TABLE_ROW = /^\s*\|/;
+const PHP_TAG = /<\?(?:php\b|=)|\?>/g;
 const HEREDOC = /<<<[ \t]*(["']?)([A-Za-z_]\w*)\1\s*$/;
 
 /*
@@ -114,6 +116,19 @@ function fenceEnd(line: number, marker: string, lineCount: number, getLine: (lin
     return -1;
 }
 
+/* The line that closes a heredoc opened on `line` with `label`, or -1. */
+function heredocEnd(line: number, label: string, lineCount: number, getLine: (line: number) => DocumentLine): number {
+    const closer = new RegExp(`^\\s*${label}\\b`);
+
+    for (let next = line + 1; next < lineCount; next++) {
+        if (closer.test(getLine(next).text)) {
+            return next;
+        }
+    }
+
+    return -1;
+}
+
 /* `<?php ... ?>` blocks that sit between markup, and heredocs and nowdocs. A block that opens the file is the file, not a fold. */
 function phpFolds(lineCount: number, getLine: (line: number) => DocumentLine): FoldingRange[] {
     const result: FoldingRange[] = [];
@@ -121,34 +136,28 @@ function phpFolds(lineCount: number, getLine: (line: number) => DocumentLine): F
 
     for (let line = 0; line < lineCount; line++) {
         const text = getLine(line).text;
-        const heredoc = HEREDOC.exec(text);
 
-        if (heredoc !== null) {
-            const closer = new RegExp(`^\\s*${heredoc[2]}\\b`);
+        for (const [tag] of text.matchAll(PHP_TAG)) {
+            if (tag !== '?>') {
+                open = open === -1 ? line : open;
 
-            for (let next = line + 1; next < lineCount; next++) {
-                if (closer.test(getLine(next).text)) {
-                    result.push(rangeOf(line, next, getLine, 'block', 'heredoc'));
-                    line = next;
-
-                    break;
-                }
+                continue;
             }
 
-            continue;
-        }
-
-        const opened = open === -1 ? text.search(/<\?(?:php\b|=)/) : -1;
-        const closed = text.indexOf('?>', Math.max(0, opened));
-
-        if (opened !== -1 && closed === -1) {
-            open = line === 0 ? -1 : line;
-        } else if (open !== -1 && closed !== -1) {
-            if (line > open) {
+            if (open > 0 && line > open) {
                 result.push(rangeOf(open, line, getLine, 'block', 'php-tag'));
             }
 
             open = -1;
+        }
+
+        const heredoc = HEREDOC.exec(text);
+        const end = heredoc === null ? -1 : heredocEnd(line, heredoc[2]!, lineCount, getLine);
+
+        if (end !== -1) {
+            result.push(rangeOf(line, end, getLine, 'block', 'heredoc'));
+            // The closing line is read as well, since a tag or another heredoc can follow the label.
+            line = end - 1;
         }
     }
 

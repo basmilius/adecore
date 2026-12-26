@@ -49,9 +49,9 @@ export function uiBlockHead(nodes: readonly UiViewNode[]): { id: string; label: 
 
 /*
  * Scrolls the Source row of `nodeId` under `root` into view and focuses it, which lights the row once.
- * Opens enclosing tabs and sections first; false when the source is absent.
+ * Opens enclosing tabs and sections first.
  */
-export async function revealUiSource(root: ParentNode, nodeId: string, ancestors: readonly string[] = []): Promise<boolean> {
+export async function revealUiSource(root: ParentNode, nodeId: string, ancestors: readonly string[]): Promise<void> {
     for (const id of ancestors) {
         const control = [...root.querySelectorAll<HTMLButtonElement>('[data-ui-reveal]')].find((element) => element.dataset.uiReveal === id);
 
@@ -64,7 +64,7 @@ export async function revealUiSource(root: ParentNode, nodeId: string, ancestors
     const row = [...root.querySelectorAll<HTMLElement>('[data-ui-source]')].find((element) => element.dataset.uiSource === nodeId);
 
     if (row === undefined) {
-        return false;
+        return;
     }
 
     // The light runs when focus arrives, so a row that already has it lets go first.
@@ -75,8 +75,6 @@ export async function revealUiSource(root: ParentNode, nodeId: string, ancestors
     row.focus({ preventScroll: true });
     const reduced = row.ownerDocument.defaultView?.matchMedia('(prefers-reduced-motion: reduce)').matches === true;
     row.scrollIntoView({ block: 'nearest', behavior: reduced ? 'auto' : 'smooth' });
-
-    return true;
 }
 
 /* The reason codes this version says in its own words; any other code reads as the reason the machine gave. */
@@ -147,7 +145,7 @@ export function uiUrlDomain(url: string): string {
  * one we are in; a text without an offset reads as written, whatever zone or clock change the reader is in.
  * A text the catalog would not accept stays as written.
  */
-export function uiEventTime(at: string, now: Date | number = Date.now()): string {
+export function uiEventTime(at: string): string {
     const moment = parseUiEventTime(at);
 
     if (moment === null) {
@@ -156,7 +154,7 @@ export function uiEventTime(at: string, now: Date | number = Date.now()): string
 
     const zone = moment.written ? 'UTC' : undefined;
     const year = moment.written ? moment.date.getUTCFullYear() : moment.date.getFullYear();
-    const withYear = year !== new Date(now).getFullYear();
+    const withYear = year !== new Date().getFullYear();
 
     if (moment.kind === 'time') {
         return moment.seconds

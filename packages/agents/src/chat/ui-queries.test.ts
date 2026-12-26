@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from 'bun:test';
-import type { ChatAssistantItem, ChatEvent, ChatInfo } from '@adecore/agent-contracts';
+import type { ChatAssistantItem, ChatEvent } from '@adecore/agent-contracts';
 import { compileUiBlock, resolveUiChoice, uiQueryArguments } from '@adecore/intelligent-ui';
 import { z } from 'zod';
 import { claudeProvider } from '../testing/providers.ts';
+import { info } from './chat-session.fixture.test.ts';
 import { ChatSession } from './chat-session.ts';
 import { ChatUiQueries, ChatUiRefusal, type ChatUiHost } from './ui-queries.ts';
 
@@ -59,27 +60,11 @@ function rig() {
         uiQueries: { authorChatId: 'chat', blocks: {} }
     };
 
-    const info: ChatInfo = {
-        chatId: 'chat',
-        provider: 'claude',
-        cwd: '/tmp',
-        agentSessionId: null,
-        model: null,
-        selection: claudeProvider.catalog.normalize(undefined),
-        runtimeMode: 'supervised',
-        status: 'idle',
-        running: false,
-        activeTurnId: null,
-        slashCommands: [],
-        usage: { contextTokens: 0, contextWindow: 200000, costUsd: 0, turns: 0 },
-        createdAt: 1
-    };
-
     const events: ChatEvent[] = [];
     const frozen = Promise.withResolvers<void>();
 
     const session = new ChatSession({
-        info,
+        info: info({ chatId: 'chat' }),
         items: [item],
         uiAccess: { reply: { readable: true } },
         provider: claudeProvider,
@@ -87,7 +72,9 @@ function rig() {
         emit: (event) => {
             events.push(event);
 
-            if (event.type === 'delta' && event.uiQueries && Object.keys(event.uiQueries.blocks).length > 0) {
+            const reply = session.thread.get('reply') as ChatAssistantItem;
+
+            if (event.type === 'delta' && event.uiQueries && reply.ui!.every((drawn) => event.uiQueries!.blocks[drawn.id])) {
                 frozen.resolve();
             }
         },
@@ -209,6 +196,38 @@ describe('stored UI queries', () => {
     });
 });
 
+test('a block its readings take past the budget is frozen without links, and so is every block after it', async () => {
+    const r = rig();
+    const rows = {
+        args: z.object({}).strict(),
+        result: z.array(z.number()),
+        authorize: async () => {},
+        read: async () => Array.from({ length: 90 }, (_, i) => i)
+    };
+
+    const queries = new ChatUiQueries({
+        capture: async () => ({}),
+        sources: { rows },
+        link: async (_info, _access, target) => ({ state: 'chip', target })
+    });
+
+    const compiled = (id: string, source: string) => ({
+        ...compileUiBlock(source, { id, final: true, querySchemas: { rows: rows.args } }),
+        revision: 'rev'
+    });
+
+    const nested = '$rows = @Query("rows", {})\n<Each items={$rows} as="row"><Each items={$rows} as="cell"><Text>{cell}</Text></Each></Each>';
+    const file = compiled('file', '<File path="readme.md"/>');
+    const item: ChatAssistantItem = { ...r.item, ui: [compiled('nested', nested), file] };
+    r.session.thread.upsert(item);
+    queries.observe(r.session, item, true);
+    await r.frozen;
+
+    const { blocks } = (r.session.thread.get('reply') as ChatAssistantItem).uiQueries!;
+    expect(blocks.nested).toMatchObject({ readings: { $rows: { state: 'fresh' } }, links: {} });
+    expect(blocks.file).toMatchObject({ links: { [file.nodes[0]!.id]: { state: 'chip' } } });
+});
+
 test('a frozen read id survives cache loss and schema defaults after restart', async () => {
     const r = rig();
     r.queries.observe(r.session, r.item, true);
@@ -294,10 +313,6 @@ test('an open Diff is read for the node the stored block draws, with the request
 });
 
 describe('reading again', () => {
-    afterEach(() => {
-        setSystemTime();
-    });
-
     test('a remount is answered with the newest reading, not the oldest', async () => {
         const r = rig();
         setSystemTime(new Date(0));
@@ -336,10 +351,6 @@ describe('reading again', () => {
 });
 
 describe('a query that reads a text field', () => {
-    afterEach(() => {
-        setSystemTime();
-    });
-
     test('reads again after the text changed, once the interval between two reads has passed, and refuses a text past its limit', async () => {
         const r = rig();
 
@@ -433,30 +444,15 @@ test('a choice from options a query read is refreshed and sent against the readi
     await expect(queries.choiceValues(session, { ...choose, values: { $picked: 'z' } })).rejects.toThrow('allowed values');
 });
 
-describe('a reply frozen with its block', () => {
-    function frozenRig() {
-        const r = rig();
-        const source = '<Map><Place lat={52} lon={5}>Known</Place></Map>';
-        const block = { ...compileUiBlock(source, { id: 'places', final: true }), revision: 'rev' };
-        const item: ChatAssistantItem = { ...r.item, text: '```ui\n' + source + '\n```', ui: [block], uiQueries: { authorChatId: 'chat', blocks: {} } };
-        r.session.thread.upsert(item);
-        const queries = new ChatUiQueries({ capture: async () => ({}), sources: {} });
+test('a block that cannot be kept at all stays in the record with nothing in it, so a reader stops waiting', async () => {
+    const r = rig();
+    const block = { ...compileUiBlock('<Map><Place lat={52} lon={5}>Known</Place></Map>', { id: 'places', final: true }), revision: 'rev' };
+    const crowded = { revision: 'x', readings: {}, fallback: 'y'.repeat(140_000) };
+    const item: ChatAssistantItem = { ...r.item, ui: [block], uiQueries: { authorChatId: 'chat', blocks: { crowded } } };
+    r.session.thread.upsert(item);
+    r.queries.observe(r.session, item, true);
+    await r.frozen;
 
-        const stored = () => (r.session.thread.get('reply') as ChatAssistantItem).uiQueries!.blocks.places;
-
-        const observe = async () => {
-            queries.observe(r.session, item, true);
-            await queries.whenFrozen(r.session, 'reply');
-        };
-
-        return { ...r, stored, observe };
-    }
-
-    test('a block that cannot be kept at all stays in the record with nothing in it, so a reader stops waiting', async () => {
-        const r = frozenRig();
-        const crowded = { revision: 'x', readings: {}, fallback: 'y'.repeat(140_000) };
-        r.session.updateUiQueries('reply', { authorChatId: 'chat', blocks: { crowded } });
-        await r.observe();
-        expect(r.stored()).toEqual({ revision: 'rev', readings: {}, fallback: '' });
-    });
+    const { places } = (r.session.thread.get('reply') as ChatAssistantItem).uiQueries!.blocks;
+    expect(places).toEqual({ revision: 'rev', readings: {}, fallback: '' });
 });

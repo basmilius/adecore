@@ -3,7 +3,9 @@ import { describe, expect, test } from 'bun:test';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { absolute, exportedNames, publishedEntries } from './published-exports.ts';
+import { APP_NAMES } from '../scripts/app-names.ts';
+import { exportRows } from './.vitepress/export-reference.ts';
+import { absolute, publishedEntries } from './published-exports.ts';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
 const ENTRIES = publishedEntries();
@@ -65,14 +67,13 @@ function mentioned(name: string): boolean {
     return name.includes('.') ? new RegExp(`(?<![\\w$])${name.replace('.', '\\.')}(?![\\w$])`).test(PAGES) : WORDS.has(name);
 }
 
-/* The apps that use the library, which no page names. */
-const APP_NAMES = /ruimte|aftermotion|solvidi|command[ -]center/i;
-
 describe('the docs', () => {
     test('read the public API out of the snapshot of every published package', () => {
         // An entry whose names its snapshot does not hold would stay out of the check below.
         const unguarded = ENTRIES.filter(({ pkg, entry, file }) => {
-            const source = exportedNames(absolute(file)).sort();
+            const source = exportRows(absolute(file))
+                .map((row) => row.name)
+                .sort();
 
             return JSON.stringify(snapshotNames(pkg, entry).sort()) !== JSON.stringify(source);
         }).map(({ pkg, entry }) => `${pkg} ${entry}`);
@@ -97,7 +98,7 @@ describe('the docs', () => {
 
     test('never name an app that uses the library', () => {
         const naming = filesIn('**/*.{md,ts,tsx,vue,css}')
-            .filter(({ path, text }) => path !== 'docs.test.ts' && APP_NAMES.test(text))
+            .filter(({ text }) => APP_NAMES.test(text))
             .map(({ path }) => path);
         expect(naming).toEqual([]);
     });

@@ -47,7 +47,8 @@ export function uniquePlaces(result: NavigationResult): { location: Location; ta
     );
 }
 
-function uniqueLocations(result: NavigationResult): Location[] {
+/* Where a navigation result leads: the part of a link that names the symbol is the one to land on. */
+export function uniqueLocations(result: NavigationResult): Location[] {
     return uniquePlaces(result).map(({ location }) => location);
 }
 

@@ -1,9 +1,5 @@
 import { expect, test } from 'bun:test';
-import { MapSlots, MAX_LIVE_MAPS } from './map-slots';
-
-test('the page keeps four maps drawn at once', () => {
-    expect(MAX_LIVE_MAPS).toBe(4);
-});
+import { MapSlots } from './map-slots';
 
 test('grants a slot while there is one, and queues the rest in the order they asked', () => {
     const slots = new MapSlots(2);

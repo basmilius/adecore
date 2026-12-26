@@ -1,4 +1,4 @@
-import type { EditPlan, EditSource } from './edit-source.ts';
+import type { CaretEdit, EditPlan, EditSource } from './edit-source.ts';
 import { continues, planEnter } from './enter.ts';
 import { isBraced, statementTerminator } from './lexical.ts';
 import { whitespaceOf } from './line-text.ts';
@@ -12,18 +12,23 @@ interface CompleteStatementOptions {
     tabSize: number;
 }
 
-/* A replacement of `[from, to)` and where the caret lands in its text. */
-interface Piece {
-    from: number;
-    to: number;
-    text: string;
-    caret: number;
-}
-
-const CONTROL = /^(?:else\s+if|elseif|if|for|foreach|while|switch|catch|with)\b/;
+const CONTROL = /^(?:else\s+if|elseif|if|for(?:\s+await)?|foreach|while|switch|catch|with)\b/;
+const CSHARP_CONTROL = /^(?:lock|fixed|await\s+foreach|(?:await\s+)?using(?=\s*\())\b/;
+const CPP_CONTROL = /^(?:else\s+)?if\s+constexpr\b/;
+/* Headers of a block in one language, which are a name, a call or a modifier in the others. */
+const LANGUAGE_CONTROL = new Map([
+    ['csharp', CSHARP_CONTROL],
+    ['cs', CSHARP_CONTROL],
+    ['cpp', CPP_CONTROL],
+    ['c++', CPP_CONTROL],
+    ['java', /^(?:synchronized|try(?=\s*\())\b/],
+    ['dart', /^await\s+for\b/]
+]);
+/* A Rust condition has no parentheses to tell a header by, and the other words of `CONTROL` are plain names there. */
+const RUST_CONTROL = /^(?:else\s+if|if|for|while|match)\b/;
 const PYTHON_BLOCK = /^(?:async\s+)?(?:if|elif|else|for|while|def|class|try|except|finally|with|match|case)\b/;
 
-function startNewLine(source: EditSource, line: number, options: CompleteStatementOptions): Piece {
+function startNewLine(source: EditSource, line: number, options: CompleteStatementOptions): CaretEdit {
     const end = source.line(line).end;
 
     return planEnter(source, end, end, { ...options, smart: true, reach: false });
@@ -57,28 +62,23 @@ function statementEnd(source: EditSource, line: number, caret: number): number |
     return mode === 'code' || mode === 'quote' ? end : null;
 }
 
-/* The parenthesis of a control statement closes at the end of the text: `if (a)`, and no body after it. */
-function endsWithCondition(head: string): boolean {
-    const open = head.indexOf('(');
+/* Where the parenthesis that closes right before `end` opened, undefined where none does. */
+function closedBefore(source: EditSource, end: number): number | undefined {
+    const context = source.context(end - 1);
 
-    if (open < 0) {
-        return false;
-    }
-
-    let depth = 0;
-
-    for (let i = open; i < head.length; i++) {
-        depth += head[i] === '(' ? 1 : head[i] === ')' ? -1 : 0;
-
-        if (depth === 0) {
-            return i === head.length - 1;
-        }
-    }
-
-    return false;
+    return source.charAt(end - 1) === ')' && context.mode === 'code' ? context.bracket?.at : undefined;
 }
 
-function completeBraced(source: EditSource, lineIndex: number, caret: number, options: CompleteStatementOptions): Piece {
+/* Whether a statement from `start` already has its block, as opposed to a brace inside a call or a string of its header. */
+function hasBlock(source: EditSource, start: number, end: number): boolean {
+    return [...source.slice(start, end).matchAll(/\{/g)].some((brace) => {
+        const context = source.context(start + brace.index);
+
+        return context.mode === 'code' && (context.bracket === undefined || context.bracket.at < start);
+    });
+}
+
+function completeBraced(source: EditSource, lineIndex: number, caret: number, options: CompleteStatementOptions): CaretEdit {
     const line = source.line(lineIndex);
     const end = statementEnd(source, lineIndex, caret);
 
@@ -92,7 +92,8 @@ function completeBraced(source: EditSource, lineIndex: number, caret: number, op
     const startsWithBrace = /^\s*\}/.test(line.text) && source.context(line.start + whitespaceOf(line.text).length).bracket?.block !== false;
     let inline = context.mode === 'quote' ? (context.quote ?? '') : '';
     let open = context.bracket;
-
+    // The bracket that closes last once every open one has its closer.
+    let lastClosed = closedBefore(source, end);
     let resume: number | null = null;
 
     for (; open !== undefined && open.template !== true && !(open.close === '}' && open.block === true) && open.at >= firstStart; open = open.previous) {
@@ -100,6 +101,7 @@ function completeBraced(source: EditSource, lineIndex: number, caret: number, op
 
         if (closer === undefined) {
             inline += open.close;
+            lastClosed = open.at;
         } else {
             resume = closer;
         }
@@ -114,14 +116,14 @@ function completeBraced(source: EditSource, lineIndex: number, caret: number, op
     const newline = source.newline(lineIndex);
     const indent = whitespaceOf(startsWithBrace ? line.text : source.line(first).text);
     const body = indent + options.unit;
-    const written = (startsWithBrace ? source.slice(line.start, end) : source.slice(firstStart, end)) + inline;
+    const start = startsWithBrace ? line.start : firstStart;
+    const written = source.slice(start, end) + inline;
     const head = (startsWithBrace ? written.trim().slice(1) : written).trim();
-    const nothing = (): Piece => startNewLine(source, lineIndex, options);
 
-    const replaceTail = (text: string, caretAt: number): Piece => ({ from: end, to: line.end, text, caret: caretAt });
+    const replaceTail = (text: string, caretAt: number): CaretEdit => ({ from: end, to: line.end, text, caret: caretAt });
 
     // A block with its closer on a line of its own and the caret on the line between.
-    const block = (opener: string, closer = '}'): Piece => {
+    const block = (opener: string, closer = '}'): CaretEdit => {
         const opened = `${inline}${opener}${tail}${newline}${body}`;
 
         return replaceTail(`${opened}${newline}${indent}${closer}`, opened.length);
@@ -141,18 +143,27 @@ function completeBraced(source: EditSource, lineIndex: number, caret: number, op
         return replaceTail(source.unclosedBrace(end - 1) ? `${opened}${newline}${indent}}` : opened, opened.length);
     }
 
-    const control = CONTROL.exec(head);
-    const condition = control === null ? null : head.slice(control[0].length).trim();
+    const rust = /^(?:rust|rs)$/i.test(options.language);
+    const goesOn = inline === '' && continues(source.slice(line.start, end), context, options.language);
+    const control = rust ? RUST_CONTROL.exec(head) : (LANGUAGE_CONTROL.get(options.language.toLowerCase())?.exec(head) ?? CONTROL.exec(head));
 
-    if (control !== null && condition === '') {
-        return replaceTail(`${inline} () {${tail}${newline}${indent}}`, inline.length + 2);
+    if (control) {
+        const condition = head.slice(control[0].length).trim();
+
+        if (condition === '') {
+            const parentheses = rust ? '' : '()';
+
+            return replaceTail(`${inline} ${parentheses} {${tail}${newline}${indent}}`, inline.length + 1 + parentheses.length / 2);
+        }
+
+        const parenthesized = condition.startsWith('(') && lastClosed === start + written.indexOf('(');
+
+        if ((parenthesized && !(control[0] === 'while' && startsWithBrace)) || (rust && !goesOn && !hasBlock(source, start, end))) {
+            return block(' {');
+        }
     }
 
-    if (control !== null && !(control[0] === 'while' && startsWithBrace) && condition!.startsWith('(') && endsWithCondition(condition!)) {
-        return block(' {');
-    }
-
-    if (/^(?:else|try|finally|do)$/.test(head)) {
+    if (/^(?:else|try|finally|do)$/.test(head) || (rust && /^(?:loop|unsafe)$/.test(head))) {
         return block(' {', head === 'do' ? '} while ();' : '}');
     }
 
@@ -179,16 +190,15 @@ function completeBraced(source: EditSource, lineIndex: number, caret: number, op
 
     const closedBlock = inline === '' && last === '}' && source.context(end - 1).bracket?.block === true;
     const inExpression = open !== undefined && !(open.close === '}' && open.block === true);
-    const goesOn = inline === '' && continues(source.slice(line.start, end), context, options.language);
 
     const ends = terminator !== null && head !== '' && !/^(?:@|#\[)/.test(head) && !';{,:'.includes(last!) && !closedBlock && !inExpression && !goesOn;
 
     const added = inline + (ends ? terminator : '');
 
-    return added === '' ? nothing() : { from: end, to: end, text: added, caret: added.length };
+    return added === '' ? startNewLine(source, lineIndex, options) : { from: end, to: end, text: added, caret: added.length };
 }
 
-function completePython(source: EditSource, lineIndex: number, caret: number, options: CompleteStatementOptions): Piece {
+function completePython(source: EditSource, lineIndex: number, caret: number, options: CompleteStatementOptions): CaretEdit {
     const line = source.line(lineIndex);
     const end = statementEnd(source, lineIndex, caret);
 
@@ -228,8 +238,8 @@ function completePython(source: EditSource, lineIndex: number, caret: number, op
 /* Where Complete Current Statement puts its edits for the carets. Every caret acts on its line, and carets on one line count once. */
 export function planCompleteStatement(source: EditSource, selections: readonly Selection[], options: CompleteStatementOptions): EditPlan {
     const complete = isBraced(options.language) ? completeBraced : /^(python|py)$/i.test(options.language) ? completePython : null;
-    const pieces = new Map<number, Piece>();
-    const byStart = new Map<number, Piece>();
+    const pieces = new Map<number, CaretEdit>();
+    const byStart = new Map<number, CaretEdit>();
 
     for (const selection of selections) {
         const line = source.lineAt(selection.head);
@@ -241,7 +251,7 @@ export function planCompleteStatement(source: EditSource, selections: readonly S
     }
 
     const ordered = [...new Set(pieces.values())].sort((left, right) => left.from - right.from);
-    const carets = new Map<Piece, number>();
+    const carets = new Map<CaretEdit, number>();
     let delta = 0;
 
     for (const piece of ordered) {

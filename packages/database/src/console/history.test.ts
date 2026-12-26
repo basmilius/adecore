@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { addEntry, HISTORY_LIMIT, historyKey, parseHistory, searchHistory, serializeHistory, type HistoryEntry } from './history.ts';
+import { addEntry, historyKey, parseHistory, searchHistory, serializeHistory, type HistoryEntry } from './history.ts';
 
 function entry(sql: string, at = 1, ok = true): HistoryEntry {
     return { sql, at, connection: 'Notes', ok, rows: 1 };
@@ -21,11 +21,11 @@ describe('addEntry', () => {
     });
 
     test('holds at most 200 runs', () => {
-        const full = Array.from({ length: HISTORY_LIMIT }, (_, i) => entry(`SELECT ${i}`));
+        const full = Array.from({ length: 200 }, (_, i) => entry(`SELECT ${i}`));
         const next = addEntry(full, entry('SELECT new'));
-        expect(next).toHaveLength(HISTORY_LIMIT);
+        expect(next).toHaveLength(200);
         expect(next[0]!.sql).toBe('SELECT new');
-        expect(next.at(-1)!.sql).toBe(`SELECT ${HISTORY_LIMIT - 2}`);
+        expect(next.at(-1)!.sql).toBe('SELECT 198');
     });
 
     test('does not change the list it is handed', () => {
@@ -53,7 +53,7 @@ describe('parseHistory', () => {
 
     test('keeps at most 200 entries', () => {
         const many = Array.from({ length: 250 }, (_, i) => entry(`SELECT ${i}`));
-        expect(parseHistory(serializeHistory(many))).toHaveLength(HISTORY_LIMIT);
+        expect(parseHistory(serializeHistory(many))).toHaveLength(200);
     });
 });
 

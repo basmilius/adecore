@@ -152,7 +152,7 @@ export function TimelineRoot<Span extends TimelineSpan>({
         const index = kind === undefined ? undefined : kindIndex.get(kind);
 
         if (index === undefined) {
-            return colorOf('accent')!;
+            return colorOf('accent');
         }
 
         return colorOf(kinds[index]!.tone) ?? seriesColor(index);
@@ -278,7 +278,7 @@ export function TimelineMoment({ at, label, tone = 'error' }: TimelineMomentProp
                 role="img"
                 tabIndex={0}
                 className="focus-ring absolute top-1 size-2 -translate-x-1/2 rotate-45"
-                style={{ left: `${percentOf(at, timeline.origin, timeline.total)}%`, background: colorOf(tone)! }}
+                style={{ left: `${percentOf(at, timeline.origin, timeline.total)}%`, background: colorOf(tone) }}
             />
         </Tooltip>
     );

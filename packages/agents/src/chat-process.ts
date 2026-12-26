@@ -1,4 +1,6 @@
 import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { isAbsolute } from 'node:path';
 import { Readable } from 'node:stream';
 import { spawnTarget } from './windows-command.ts';
 
@@ -33,6 +35,19 @@ export type SpawnChatProcess = (options: ChatSpawnOptions) => ChatProcess;
 // How long an exit waits for the rest of stdout; a process the CLI started may hold the pipe open.
 const STDOUT_DRAIN_MS = 250;
 
+/* Why a spawn got no process. Its own error comes after the call and names the command for a missing folder too. */
+function startFailure(command: string, cwd: string): string {
+    if (!existsSync(cwd)) {
+        return `the folder ${cwd} does not exist`;
+    }
+
+    if (isAbsolute(command) && existsSync(command)) {
+        return 'the system refused to run it';
+    }
+
+    return 'no such executable';
+}
+
 export function spawnChatProcess(options: ChatSpawnOptions): ChatProcess {
     const [command, ...args] = options.command;
 
@@ -58,7 +73,7 @@ export function spawnChatProcess(options: ChatSpawnOptions): ChatProcess {
     const pid = child.pid;
 
     if (pid === undefined) {
-        throw new Error(`Could not start ${command}: no such executable`);
+        throw new Error(`Could not start ${command}: ${startFailure(command, options.cwd)}`);
     }
 
     child.stdin.on('error', (error) => options.onError?.(error));
@@ -135,10 +150,6 @@ export function processGroupAlive(pid: number): boolean {
 }
 
 function runQuietly([command, ...args]: string[]): void {
-    if (command === undefined) {
-        return;
-    }
-
     const child = spawn(command, args, { stdio: 'ignore', windowsHide: true });
     // A tree that already ended makes taskkill fail, which is what the caller wanted anyway.
     child.on('error', () => undefined);
@@ -311,7 +322,6 @@ interface ChatChildOptions extends Omit<ChatSpawnOptions, 'onExit'> {
     spawn?: SpawnChatProcess;
     // `stderr` is the tail of what the CLI wrote there, for an exit with an error code only.
     onExit(exitCode: number | null, stderr: string | null, signal?: string | null): void;
-    onError?(error: Error): void;
 }
 
 /*

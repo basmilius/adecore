@@ -331,17 +331,18 @@ function WholeBar<T>({ whole, label, failedLabel, bytes }: { whole: Whole<T>; la
 function useToolText(tool: ChatToolItem, chatId: string | undefined): { text: string | null; whole: Whole<string | null> } {
     const { toolOutput } = useChatActions();
     const stored = tool.outputRef !== undefined;
+    const beginning = toolResultText(tool.output);
     let fetch: (() => Promise<string | null>) | null = null;
 
     if (stored && chatId !== undefined && toolOutput !== undefined) {
         fetch = () => toolOutput(chatId, tool.id);
-    } else if (!stored && (tool.output?.length ?? 0) > OUTPUT_LIMIT) {
+    } else if (!stored && (beginning?.length ?? 0) > OUTPUT_LIMIT) {
         fetch = () => Promise.resolve(tool.output);
     }
 
     const whole = useWhole(fetch);
 
-    return { text: toolResultText(whole.state.status === 'loaded' ? whole.state.value : tool.output), whole };
+    return { text: whole.state.status === 'loaded' ? toolResultText(whole.state.value) : beginning, whole };
 }
 
 /* An output clipped while it is the beginning and whole once loaded. A beginning the host keeps the rest of counts no characters it cannot see. */
@@ -778,7 +779,7 @@ function ChangedFilesCard({
  * The files a settled turn changed, as a card; each file opens its diff in place. The host's
  * checkpoint diff comes first (the working tree against the tree the turn started from), then the
  * unified diffs the CLI reported, then the before and after of its own edits. A turn that has a
- * checkpoint but no stored diff asks the host for one, which is also how a running turn gets it.
+ * checkpoint but no stored diff asks the host for one.
  * A diff the thread keeps only the first files of (`heldBack`) asks for the whole when a person does.
  */
 export function ChangedFilesRow({

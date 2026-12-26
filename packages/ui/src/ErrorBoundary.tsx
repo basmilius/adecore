@@ -3,7 +3,6 @@ import { RotateCw, TriangleAlert } from 'lucide-react';
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from './Button.tsx';
-import { ButtonGroup } from './ButtonGroup.tsx';
 import { CopyButton } from './CopyButton.tsx';
 import { errorMessageOf, errorReport, shouldReset, type ResetKeys } from './error-boundary.ts';
 import { Icon } from './Icon.tsx';
@@ -76,9 +75,7 @@ function ErrorFallback({ label, error, componentStack, compact, reload, classNam
                             {t('action.reload')}
                         </Button>
                     )}
-                    <ButtonGroup>
-                        <CopyButton text={errorReport(label, error, componentStack)} label={t('action.copyError')} size="sm" />
-                    </ButtonGroup>
+                    <CopyButton text={errorReport(label, error, componentStack)} label={t('action.copyError')} size="sm" />
                 </div>
             </div>
         </ScrollArea>

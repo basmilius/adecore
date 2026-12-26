@@ -31,47 +31,41 @@ export default function UnifiedDiff(props: UnifiedDiffProps) {
     const sourceAllowed = diffSourceBudget(oldText, newText) && patchSourceBudget(change.diff);
     const legacyMode = !allowEditor || loadEngine === undefined;
     const hasHunks = /^@@/m.test(change.diff);
-    const legacyAllowed = legacyMode && legacyDiffBudget(oldText, newText, change.diff);
-    const rawAllowed = hasHunks || legacyDiffBudget('', '', change.diff);
     const omitted = <DiffOmitted path={change.path} />;
-
-    const fallback = legacyAllowed ? (
-        <DiffFallbackBoundary fallback={omitted} resetKeys={[change.path, change.diff, oldText, newText, diffStyle]}>
-            <LazyBoundary fallback={<div className="px-3 py-2 text-xs text-text-faint">{t('work.loadingDiff')}</div>}>
-                <LegacyUnifiedDiff {...props} />
-            </LazyBoundary>
-        </DiffFallbackBoundary>
-    ) : (
-        omitted
-    );
+    const unavailable = <DiffUnavailable path={change.path} />;
 
     if (!sourceAllowed) {
         return omitted;
     }
 
     if (!hasHunks) {
-        return rawAllowed ? <RawDiff text={change.diff} overflow={overflow} fill={fill} maxHeight={maxHeight} /> : omitted;
+        return legacyDiffBudget('', '', change.diff) ? <RawDiff text={change.diff} overflow={overflow} fill={fill} maxHeight={maxHeight} /> : omitted;
     }
 
     if (legacyMode) {
-        return fallback;
+        return legacyDiffBudget(oldText, newText, change.diff) ? (
+            <DiffFallbackBoundary fallback={unavailable} resetKeys={[change.path, change.diff, oldText, newText, diffStyle]}>
+                <LazyBoundary fallback={<div className="px-3 py-2 text-xs text-text-faint">{t('work.loadingDiff')}</div>}>
+                    <LegacyUnifiedDiff {...props} />
+                </LazyBoundary>
+            </DiffFallbackBoundary>
+        ) : (
+            omitted
+        );
     }
-
-    const unavailable = <DiffUnavailable path={change.path} />;
 
     return (
         <DiffFallbackBoundary fallback={unavailable} resetKeys={[change.path, change.diff, oldText, newText, ignoreWhitespace, diffStyle, loadEngine]}>
             <LazyBoundary fallback={<div className="px-3 py-2 text-xs text-text-faint">{t('work.loadingDiff')}</div>}>
                 <EditorPatchDiff
                     change={change}
-                    sourceChecked
                     contents={contents}
                     ignoreWhitespace={ignoreWhitespace}
                     wrap={overflow === 'wrap'}
                     fill={fill}
                     maxHeight={maxHeight}
                     layout={diffStyle}
-                    loadEngine={loadEngine!}
+                    loadEngine={loadEngine}
                     fallback={unavailable}
                     onSource={onSource}
                 />

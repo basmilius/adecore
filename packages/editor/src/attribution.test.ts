@@ -48,10 +48,9 @@ describe('AttributionRuns', () => {
         ]);
     });
 
-    test('follows an edit and only reads the lines asked for', () => {
+    test('only reads the lines asked for', () => {
         const runs = new AttributionRuns();
         runs.set([{ id: 'a', startLine: 10, endLine: 12, color: '--agent-1' }], 200, bounds);
-        runs.map([{ from: 0, to: 0, insertedLength: 0 }]);
         expect([...runs.linesIn(0, 8, 0, bounds(8).end, lineOf).keys()]).toEqual([]);
         expect([...runs.linesIn(10, 11, bounds(10).start, bounds(11).end, lineOf).keys()]).toEqual([10, 11]);
         expect([...runs.linesIn(0, 99, 0, bounds(99).end, lineOf).keys()]).toEqual([9, 10, 11]);

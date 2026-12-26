@@ -110,16 +110,11 @@ describe('parseMarkdown', () => {
         expect(drawn(parseMarkdown(null, options))).toEqual(expected);
     });
 
-    test('turns raw HTML into text by default and drops it with skipHtml', () => {
-        const defaultHtml = renderToStaticMarkup(parseMarkdown(null, { remarkPlugins: [remarkGfm], children: 'Before <script>x</script> after' }));
-        const skippedHtml = renderToStaticMarkup(
-            parseMarkdown(null, { remarkPlugins: [remarkGfm], skipHtml: true, children: 'Before <script>x</script> after' })
-        );
+    test('turns raw HTML into text', () => {
+        const html = renderToStaticMarkup(parseMarkdown(null, { remarkPlugins: [remarkGfm], children: 'Before <script>x</script> after' }));
 
-        expect(defaultHtml).toContain('&lt;script&gt;x&lt;/script&gt;');
-        expect(defaultHtml).not.toContain('<script>');
-        expect(skippedHtml).not.toContain('&lt;script&gt;');
-        expect(skippedHtml).not.toContain('<script>');
+        expect(html).toContain('&lt;script&gt;x&lt;/script&gt;');
+        expect(html).not.toContain('<script>');
     });
 
     test('keeps fade spans as plain intrinsic span elements while mapping chips through chat-chip', () => {

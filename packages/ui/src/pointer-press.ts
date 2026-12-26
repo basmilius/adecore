@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, type DragEvent, type MouseEvent, type PointerEvent } from 'react';
 
 /* How far a pressed element moves before it is a drag rather than a click. */
-export const DRAG_THRESHOLD_PX = 4;
+const DRAG_THRESHOLD_PX = 4;
 
 export function pastDragThreshold(start: { readonly x: number; readonly y: number }, x: number, y: number): boolean {
     return Math.hypot(x - start.x, y - start.y) >= DRAG_THRESHOLD_PX;

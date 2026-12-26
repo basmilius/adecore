@@ -1,5 +1,5 @@
 import type { ChatBookmark } from '@adecore/agent-contracts';
-import { ContextMenu, EmptyState, ErrorBoundary, Icon, ScrollArea, SectionLabel } from '@adecore/ui';
+import { ContextMenu, EmptyState, ErrorBoundary, Icon, messageOf, ScrollArea, SectionLabel } from '@adecore/ui';
 import { useFormatLocale } from '@adecore/ui/format';
 import type { Virtualizer } from '@tanstack/react-virtual';
 import clsx from 'clsx';
@@ -33,6 +33,7 @@ import {
     STRIP_INSET_PX,
     STRIP_WIDTH_PX,
     messagesInView,
+    rowOfTick,
     stepMessage,
     threadPaddingLeft,
     STRIP_CLEARANCE_PX,
@@ -203,7 +204,7 @@ interface ThreadRowProps extends Omit<RowProps, 'openConversation'> {
 
 /* Memoized with stable props, so a streamed word or a scroll draws only the rows it changed. */
 const ThreadRow = memo(function ThreadRow({ row, previous, index, top, measure, chatId, flashNonce, bookmark, ...actions }: ThreadRowProps) {
-    const header = replyHeader(row, previous);
+    const header = replyHeader(row, previous, useChatHost().saidBy !== undefined);
 
     return (
         <RowContainer row={row} previous={previous} index={index} top={top} ref={measure}>
@@ -313,6 +314,7 @@ export function Timeline({
     const [loadingEarlier, setLoadingEarlier] = useState(false);
     const loadingEarlierRef = useRef(false);
     const askedCursorRef = useRef<string | null>(null);
+    const pageFailedRef = useRef<(failedChat: string, error: unknown) => void>(() => undefined);
     const anchorRef = useRef<ReadingAnchor | null>(null);
     const headRef = useRef<string | undefined>(undefined);
 
@@ -328,7 +330,7 @@ export function Timeline({
         // A page that failed is asked for again on the next scroll; the thread keeps what it has.
         void scope.chats
             .loadEarlier(chatId, cursor)
-            .catch(() => undefined)
+            .catch((error: unknown) => pageFailedRef.current(chatId, error))
             .finally(() => {
                 loadingEarlierRef.current = false;
                 setLoadingEarlier(false);
@@ -401,28 +403,22 @@ export function Timeline({
     const [revealing, setRevealing] = useState<{ turnId: string; target: TurnTarget } | null>(null);
     const flash = useTimelineFlash((s) => s.target);
 
-    const revealBlock = useCallback(
-        (block: UiReplyTarget) => {
-            setLanding(null);
-            setSeeking({ itemId: block.itemId, block, key: keyOf(chatId) });
-        },
-        [keyOf, chatId]
-    );
+    const revealBlock = (block: UiReplyTarget): void => {
+        setLanding(null);
+        setSeeking({ itemId: block.itemId, block, key: keyOf(chatId) });
+    };
 
-    const uiNavigation = useMemo(
-        () => ({
-            chatId,
-            reveal: revealBlock,
-            flash: flash?.key === keyOf(chatId) && flash.block ? { itemId: flash.rowId, ...flash.block, nonce: flash.nonce } : null
-        }),
-        [revealBlock, flash, keyOf, chatId]
-    );
+    const uiNavigation = {
+        chatId,
+        reveal: revealBlock,
+        flash: flash?.key === keyOf(chatId) && flash.block ? { itemId: flash.rowId, ...flash.block, nonce: flash.nonce } : null
+    };
 
     // Whether the thread's text clears the strip depends on the width of the view, which only the thread's own frame tells.
     useLayoutEffect(() => {
         const element = frameRef.current;
 
-        if (element === null || typeof ResizeObserver === 'undefined') {
+        if (element === null) {
             return;
         }
 
@@ -440,6 +436,17 @@ export function Timeline({
         measure();
 
         return () => observer.disconnect();
+    }, []);
+
+    const pinToEnd = useCallback((): void => {
+        const element = scrollRef.current;
+
+        if (!followRef.current || element === null) {
+            return;
+        }
+
+        element.scrollTop = element.scrollHeight;
+        scrollGeometry.current = { top: element.scrollTop, height: element.scrollHeight, viewport: element.clientHeight };
     }, []);
 
     const coverRef = useRef({ frameHeight: frame.height, welcome });
@@ -460,15 +467,10 @@ export function Timeline({
         const measure = () => {
             const height = element.offsetHeight;
             const spacer = spacerRef.current;
-            const scroller = scrollRef.current;
 
-            if (spacer !== null && scroller !== null) {
+            if (spacer !== null) {
                 spacer.style.height = `${coveredBy(height, coverRef.current.frameHeight, coverRef.current.welcome)}px`;
-
-                if (followRef.current) {
-                    scroller.scrollTop = scroller.scrollHeight;
-                    scrollGeometry.current = { top: scroller.scrollTop, height: scroller.scrollHeight, viewport: scroller.clientHeight };
-                }
+                pinToEnd();
             }
 
             setComposerHeight(height);
@@ -479,7 +481,7 @@ export function Timeline({
         measure();
 
         return () => observer.disconnect();
-    }, []);
+    }, [pinToEnd]);
 
     // A composer that would leave too little of the thread covers the frame and scrolls by itself.
     const coveredHeight = coveredBy(composerHeight, frame.height, welcome);
@@ -561,16 +563,9 @@ export function Timeline({
     }, [onContentHeight, initialLayout, empty, loadingHistory, totalSize]);
 
     useLayoutEffect(() => {
-        const element = scrollRef.current;
-
-        if (!followRef.current || element === null) {
-            return;
-        }
-
         // The space under the thread is the composer's height, so that height is part of this end position.
-        element.scrollTop = element.scrollHeight;
-        scrollGeometry.current = { top: element.scrollTop, height: element.scrollHeight, viewport: element.clientHeight };
-    }, [rows.length, totalSize, composerHeight, frame.height]);
+        pinToEnd();
+    }, [pinToEnd, rows.length, totalSize, composerHeight, frame.height]);
 
     /*
      * A row measured again after the first paint is seen by an observer before the page paints, but the
@@ -580,25 +575,15 @@ export function Timeline({
     useLayoutEffect(() => {
         const content = contentRef.current;
 
-        if (content === null || typeof ResizeObserver === 'undefined') {
+        if (content === null) {
             return;
         }
 
-        const observer = new ResizeObserver(() => {
-            const element = scrollRef.current;
-
-            if (!followRef.current || element === null) {
-                return;
-            }
-
-            element.scrollTop = element.scrollHeight;
-            scrollGeometry.current = { top: element.scrollTop, height: element.scrollHeight, viewport: element.clientHeight };
-        });
-
+        const observer = new ResizeObserver(pinToEnd);
         observer.observe(content);
 
         return () => observer.disconnect();
-    }, []);
+    }, [pinToEnd]);
 
     const head = order?.[0];
 
@@ -729,14 +714,18 @@ export function Timeline({
     const chatFind = useHostTimelineFind(findOptions);
     const searching = chatFind.open;
 
+    const findWaitsRef = useRef(false);
+
     // A find covers the whole thread, so every page before this one comes in while it is open.
     useEffect(() => {
+        findWaitsRef.current = searching;
+
         if (searching) {
             loadEarlier();
         }
     }, [searching, loadEarlier]);
 
-    const found = useMemo(() => (searching ? ticksWithHits(ticks, chatFind.hitRows) : []), [searching, ticks, chatFind.hitRows]);
+    const found = searching ? ticksWithHits(ticks, chatFind.hitRows) : [];
     const foundCurrent = chatFind.currentRow === null ? null : tickOfRow(ticks, chatFind.currentRow);
 
     const jumpTo = (index: number): void => {
@@ -793,7 +782,7 @@ export function Timeline({
             return;
         }
 
-        const index = rows.findIndex((row) => row.id === seeking.itemId);
+        const index = rowOfTick(rows, seeking.itemId, items, order);
 
         if (index !== -1) {
             setSeeking(null);
@@ -829,7 +818,28 @@ export function Timeline({
 
         setSeeking(null);
         seeking.options?.onMissing?.();
-    }, [seeking, rows, items, turns, virtualizer, cursor, loadEarlier, keyOf, chatId, loadingHistory]);
+    }, [seeking, rows, items, order, turns, virtualizer, cursor, loadEarlier, keyOf, chatId, loadingHistory]);
+
+    /*
+     * A jump ends with the page it waited for, or the next change of the thread would run it long after
+     * the person went on. `onMissing` stays out of it, since the message may well be on that page.
+     */
+    useLayoutEffect(() => {
+        pageFailedRef.current = (failedChat, error) => {
+            if (failedChat !== chatId || (seeking === null && revealing === null && !findWaitsRef.current)) {
+                return;
+            }
+
+            findWaitsRef.current = false;
+            setSeeking(null);
+            setRevealing(null);
+            host.notify({ kind: 'error', title: t('timeline.earlierFailed'), description: messageOf(error) });
+        };
+
+        return () => {
+            pageFailedRef.current = () => undefined;
+        };
+    }, [chatId, seeking, revealing, host, t]);
 
     const waitingForThread = seeking !== null && (items === undefined || loadingHistory);
 
@@ -921,25 +931,22 @@ export function Timeline({
         jumpRef.current = jumpTo;
     });
 
-    const pick = useCallback((index: number) => jumpRef.current(index), []);
+    const pick = (index: number): void => jumpRef.current(index);
 
     // Read when the card asks rather than on every render, so the strip's memo holds while the thread streams.
-    const cardChat = useMemo<CardChat>(
-        () => ({
-            chatId,
-            canFork: (turnId) => {
-                if (fork === null) {
-                    return false;
-                }
+    const cardChat: CardChat = {
+        chatId,
+        canFork: (turnId) => {
+            if (fork === null) {
+                return false;
+            }
 
-                const row = useChats.getState().byKey[keyOf(chatId)];
+            const row = useChats.getState().byKey[keyOf(chatId)];
 
-                return forkRefusal(row?.info ?? null, row?.structure[turnId], providersOf(scopeId)) === null;
-            },
-            fork: (turnId) => fork?.(chatId, turnId)
-        }),
-        [keyOf, scopeId, chatId, fork]
-    );
+            return forkRefusal(row?.info ?? null, row?.structure[turnId], providersOf(scopeId)) === null;
+        },
+        fork: (turnId) => fork?.(chatId, turnId)
+    };
 
     const stepRef = useRef<(direction: -1 | 1) => boolean>(() => false);
 
@@ -971,26 +978,24 @@ export function Timeline({
     }, [rows, show]);
 
     /* The whole of what a sub-agent did, in the thread's place. Its row only keeps the beginning. */
-    const openConversation = useCallback((step: SubagentStep): void => {
+    const openConversation = (step: SubagentStep): void => {
         opensRef.current.show(openFromMain(step));
-    }, []);
+    };
 
+    // Taken out of the hook's object, which is new on every fold, so `openSubagent` and the memo of the rows hold.
     const addSubagent = subagents.add;
 
     /* The header of a turn a sub-agent woke. It points at the row that agent worked in, or the one it hangs under. */
-    const openSubagent = useCallback(
-        (toolUseId: string): void => {
-            const found = findSubagentBranch(opensRef.current.rows, toolUseId);
+    const openSubagent = (toolUseId: string): void => {
+        const found = findSubagentBranch(opensRef.current.rows, toolUseId);
 
-            if (!found) {
-                return;
-            }
+        if (!found) {
+            return;
+        }
 
-            addSubagent(found.branch.id);
-            showRowAtTop(virtualizer, followRef, found.index);
-        },
-        [addSubagent, virtualizer]
-    );
+        addSubagent(found.branch.id);
+        showRowAtTop(virtualizer, followRef, found.index);
+    };
 
     const flashedRow = flash !== null && flash.key === keyOf(chatId) && !flash.block ? flash.rowId : null;
 

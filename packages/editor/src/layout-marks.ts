@@ -19,6 +19,21 @@ const LAYOUT_MARKS: Readonly<Record<string, string>> = {
     Comma: ';.'
 };
 
+/* The mark each physical key types on QWERTY with no layer on it. */
+export const BASE_PUNCTUATION: Readonly<Record<string, string>> = {
+    Comma: ',',
+    Period: '.',
+    Slash: '/',
+    Semicolon: ';',
+    Quote: "'",
+    Backquote: '`',
+    Backslash: '\\',
+    BracketLeft: '[',
+    BracketRight: ']',
+    Minus: '-',
+    Equal: '='
+};
+
 /* The mark of a key that types it at another place than QWERTY, also with Shift held, or null for any other key. */
 export function layoutMark(event: { key: string; code?: string; altKey: boolean; shiftKey?: boolean }): string | null {
     const typed = event.code === undefined ? undefined : LAYOUT_MARKS[event.code];

@@ -6,17 +6,12 @@ import { act, Profiler } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { ChatThreadInfo } from '../../chat-sink';
 import { ChatHostProvider } from '../../host/host';
-import { ChatScopeContext, type ChatScope } from '../../scope';
+import { ChatScopeContext } from '../../scope';
+import { IDLE_TRANSPORT, testScope } from '../../scope.fixture.test';
 import { useChats } from '../../state/chats';
 import { SubagentInfo } from './SubagentInfo';
 
-const scope: ChatScope = {
-    id: 'subagent-info-test',
-    keyOf: (chatId) => `subagent-info-test/${chatId}`,
-    owns: (key) => key.startsWith('subagent-info-test/'),
-    transport: { status: 'open', request: async () => ({}), on: () => () => {}, subscribeStatus: () => () => {} } as unknown as ChatScope['transport'],
-    chats: {} as ChatScope['chats']
-};
+const scope = testScope('subagent-info-test', { transport: IDLE_TRANSPORT });
 
 const KEY = scope.keyOf('chat');
 

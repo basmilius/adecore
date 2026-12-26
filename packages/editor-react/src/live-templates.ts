@@ -156,9 +156,15 @@ export class TemplatesFeature {
         const caret = editor.getCaret();
         const before = textBeforeOf(editor, caret);
         const word = selected ? '' : identifierPrefix(before);
-        const wordStart = { line: caret.line, character: caret.character - word.length };
-        const context = templateContextAt(this.language, selected ? selection.start : wordStart);
-        const applicable = project.templates.live.filter((template) => templateApplies(template, context));
+        const contextBefore = this.contextsBefore(selected ? selection.start : caret);
+
+        // `length` is what a row replaces: the typed start of the key, which can hold more than word characters, else the word.
+        const applicable = project.templates.live.flatMap((template) => {
+            const typed = selected ? 0 : prefixLength(template.key, before);
+            const length = typed || word.length;
+
+            return templateApplies(template, contextBefore(length)) ? [{ template, keyed: typed > 0, length }] : [];
+        });
 
         if (applicable.length === 0) {
             const title = project.i18n.t('editor:language.templates.none');
@@ -169,21 +175,24 @@ export class TemplatesFeature {
             return;
         }
 
-        const keyed = (template: LiveTemplate): boolean => word !== '' && prefixLength(template.key, before) > 0;
         const described = (template: LiveTemplate): boolean => word !== '' && (template.description?.toLowerCase().includes(word.toLowerCase()) ?? false);
-        const matching = applicable.filter((template) => keyed(template) || described(template));
-        const start = matching.length === 0 ? caret : wordStart;
+        const matching = applicable.filter(({ template, keyed }) => keyed || described(template));
+        const listed = matching.length === 0 ? applicable.map(({ template }) => ({ template, keyed: true, length: 0 })) : matching;
         const text = selected ? editor.textInRange(selection) : '';
 
-        const rows = (matching.length === 0 ? applicable : matching).map((template) =>
-            this.row(template, keyed(template) || matching.length === 0 ? template.key : word, grouped(template), { start, end: caret }, () => {
+        const rows = listed.map(({ template, keyed, length }) => {
+            const start = { line: caret.line, character: caret.character - length };
+
+            return this.row(template, keyed ? template.key : word, grouped(template), { start, end: caret }, () => {
                 const range = selected ? selection : { start, end: editor.getCaret() };
 
                 void this.run(template, [{ range, selectedText: selected ? dedentLines(text) : undefined }]);
-            })
-        );
+            });
+        });
 
-        completion.showItems(rows, start);
+        const longest = Math.max(...listed.map(({ length }) => length));
+
+        completion.showItems(rows, { line: caret.line, character: caret.character - longest });
     }
 
     /* Hands the selection to the host as a draft of a template; false without a selection or without a host that saves. */
@@ -279,6 +288,19 @@ export class TemplatesFeature {
         return insertSnippet(this.language, this.peers.snippets, bodyWithIndentUnit(template.body, indentUnitOf(this.language.editor)), placements);
     }
 
+    /* The context a number of characters before `position`, read once per number, since most templates of a list share it. */
+    private contextsBefore(position: EditorPosition): (length: number) => TemplateContext {
+        const contexts = new Map<number, TemplateContext>();
+
+        return (length) => {
+            const context = contexts.get(length) ?? templateContextAt(this.language, { line: position.line, character: position.character - length });
+
+            contexts.set(length, context);
+
+            return context;
+        };
+    }
+
     /* The rows for the word before the caret, each a template whose key starts with it. */
     private rows(position: EditorPosition): readonly LocalCompletionItem[] {
         const { editor, project } = this.language;
@@ -293,7 +315,7 @@ export class TemplatesFeature {
             return [];
         }
 
-        const contexts = new Map<number, TemplateContext>();
+        const contextBefore = this.contextsBefore(position);
 
         return project.templates.live.flatMap((template) => {
             const length = prefixLength(template.key, before);
@@ -303,11 +325,8 @@ export class TemplatesFeature {
             }
 
             const start = { line: position.line, character: position.character - length };
-            const context = contexts.get(length) ?? templateContextAt(this.language, start);
 
-            contexts.set(length, context);
-
-            return templateApplies(template, context)
+            return templateApplies(template, contextBefore(length))
                 ? [this.row(template, template.key, sortAfterServer(template.key), { start, end: position }, () => this.expandAtCarets(template, start))]
                 : [];
         });

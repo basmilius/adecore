@@ -2,13 +2,14 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { ChatEvent, ChatInfo, ChatItem, Task } from '@adecore/agent-contracts';
+import type { ChatEvent, ChatItem, Task } from '@adecore/agent-contracts';
 import type { BackendHost, BackendLaunch } from '../backends/backend.ts';
 import type { AgentEvent } from '../events.ts';
 import { ProviderRegistry } from '../providers/registry.ts';
-import { claudeProvider, codexProvider } from '../testing/providers.ts';
+import { codexProvider } from '../testing/providers.ts';
 import { AttachmentStore } from './attachment-store.ts';
 import { ChatCore, type ChatCoreHooks } from './chat-core.ts';
+import { idleProviders, info } from './chat-session.fixture.test.ts';
 import { ChatStore } from './chat-store.ts';
 
 let home: string;
@@ -17,54 +18,17 @@ let launches: BackendLaunch[];
 let core: ChatCore | null;
 let backendHost: BackendHost | null;
 
-const providers = new ProviderRegistry({
-    detect: async () => ({ installed: true, version: 'test' }),
-    providers: [
-        {
-            ...claudeProvider,
-            createBackend: (launch, host) => {
-                launches.push(launch);
-                backendHost = host;
-
-                return {
-                    running: true,
-                    pid: null,
-                    start: async () => undefined,
-                    sendTurn: () => undefined,
-                    compact: () => undefined,
-                    interrupt: () => undefined,
-                    respondApproval: () => false,
-                    respondQuestion: () => false,
-                    stop: () => undefined,
-                    dispose: async () => undefined
-                };
-            }
-        }
-    ]
+const providers = idleProviders({
+    onLaunch: (launch, host) => {
+        launches.push(launch);
+        backendHost = host;
+    }
 });
 
 function open(hooks: ChatCoreHooks = {}): ChatCore {
     core = new ChatCore({ providers, store, attachments: new AttachmentStore(home), env: { HOME: home, PATH: '/bin' }, hooks });
 
     return core;
-}
-
-function storedInfo(chatId: string): ChatInfo {
-    return {
-        chatId,
-        provider: 'claude',
-        cwd: home,
-        agentSessionId: null,
-        model: null,
-        selection: { model: 'claude-sonnet-5', options: {} },
-        runtimeMode: 'full-access',
-        status: 'idle',
-        running: false,
-        activeTurnId: null,
-        slashCommands: [],
-        usage: { contextTokens: 0, contextWindow: null, costUsd: 0, turns: 0 },
-        createdAt: 1
-    };
 }
 
 function said(text: string): ChatItem {
@@ -213,7 +177,7 @@ describe('the hooks of ChatCore', () => {
             recordExtras: () => ({ pinned: true })
         });
 
-        await store.write('kept', storedInfo('kept'), [said('before')]);
+        await store.write('kept', info({ chatId: 'kept', cwd: home }), [said('before')]);
         await chats.create({ chatId: 'kept' });
         await chats.create({ chatId: 'fresh', cwd: home });
 
@@ -244,10 +208,10 @@ describe('the hooks of ChatCore', () => {
             }
         });
 
-        await store.write('chat-1', storedInfo('chat-1'), [said('one'), said('two')]);
+        await store.write('chat-1', info({ chatId: 'chat-1', cwd: home }), [said('one'), said('two')]);
         await chats.create({ chatId: 'chat-1' });
         await chats.clear('chat-1');
-        await store.write('chat-2', storedInfo('chat-2'), [said('three')]);
+        await store.write('chat-2', info({ chatId: 'chat-2', cwd: home }), [said('three')]);
         await chats.create({ chatId: 'chat-2' });
         await chats.kill('chat-2');
         expect(calls).toEqual(['clearing chat-1', 'cleared chat-1', 'forgotten chat-2', 'removed chat-2 with 1 items']);
@@ -347,7 +311,7 @@ describe('the hooks of ChatCore', () => {
 
         core = chats;
 
-        await store.write('chat-1', { ...storedInfo('chat-1'), agentSessionId: 'session-1', status: 'running', activeTurnId: 'turn-1' }, [
+        await store.write('chat-1', info({ chatId: 'chat-1', cwd: home, agentSessionId: 'session-1', status: 'running', activeTurnId: 'turn-1' }), [
             { id: 'turn-1', kind: 'turn', createdAt: 1, turnId: 'turn-1', state: 'running', origin: 'user', endedAt: null, costUsd: 0 }
         ]);
 
@@ -387,7 +351,7 @@ describe('the hooks that stand in for a subclass', () => {
     test('deleted runs once a record nobody loaded is gone, and not for a loaded chat', async () => {
         const deleted: string[] = [];
         const chats = open({ deleted: async (chatId) => void deleted.push(chatId) });
-        await chats.writeRecord('fork', storedInfo('fork'), [said('copied')]);
+        await chats.writeRecord('fork', info({ chatId: 'fork', cwd: home }), [said('copied')]);
         await chats.create({ chatId: 'loaded', cwd: home });
 
         expect(await chats.deleteRecord('loaded')).toBe(false);
@@ -413,21 +377,21 @@ describe('the hooks that stand in for a subclass', () => {
 describe('a record nobody loaded', () => {
     test('is written whole and taken back, and a loaded chat is left alone', async () => {
         const chats = open();
-        await chats.writeRecord('fork', storedInfo('fork'), [said('copied')], ['You are a fork.']);
+        await chats.writeRecord('fork', info({ chatId: 'fork', cwd: home }), [said('copied')], ['You are a fork.']);
         expect(await chats.hasStored('fork')).toBe(true);
         expect(await chats.readChat('fork')).toMatchObject({ items: [{ text: 'copied' }] });
         expect(await chats.deleteRecord('fork')).toBe(true);
         expect(await chats.hasStored('fork')).toBe(false);
 
         await chats.create({ chatId: 'loaded', cwd: home });
-        await expect(chats.writeRecord('loaded', storedInfo('loaded'), [])).rejects.toThrow('already loaded');
+        await expect(chats.writeRecord('loaded', info({ chatId: 'loaded', cwd: home }), [])).rejects.toThrow('already loaded');
         expect(await chats.deleteRecord('loaded')).toBe(false);
         expect(chats.get('loaded')).toBeDefined();
     });
 
     test('that hands its CLI the earlier conversation keeps that owed across a load, so the loaded chat refuses to compact', async () => {
         const chats = open();
-        await chats.writeRecord('fork', storedInfo('fork'), [said('copied')], ['The conversation so far'], { historyOwed: true });
+        await chats.writeRecord('fork', info({ chatId: 'fork', cwd: home }), [said('copied')], ['The conversation so far'], { historyOwed: true });
         expect(await store.read('fork')).toMatchObject({ preambles: ['The conversation so far'], historyOwed: true });
 
         await chats.create({ chatId: 'fork' });
@@ -438,7 +402,7 @@ describe('a record nobody loaded', () => {
 
     test('a page of history needs no cursor for the newest one', async () => {
         const chats = open();
-        await store.write('chat-1', storedInfo('chat-1'), [said('one'), said('two'), said('three')]);
+        await store.write('chat-1', info({ chatId: 'chat-1', cwd: home }), [said('one'), said('two'), said('three')]);
         await chats.create({ chatId: 'chat-1' });
         expect(chats.history('chat-1', undefined, 2).items.map((item) => (item.kind === 'user' ? item.text : ''))).toEqual(['two', 'three']);
     });

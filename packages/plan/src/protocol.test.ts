@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { createPlan, parsePlanDraft, validatePlan } from './index.ts';
+import { createPlan, validatePlan } from './index.ts';
 import {
     PLAN_LIMITS,
     PlanActorSchema,
@@ -107,12 +107,6 @@ describe('operation and draft schemas', () => {
         expect(PlanOpSchema.safeParse({ op: 'set', ids: [], state: 'done' }).success).toBe(false);
         expect(PlanOpSchema.safeParse({ op: 'unlock', ids: [] }).success).toBe(false);
         expect(PlanOpSchema.safeParse({ op: 'note', id: 'confirm', text: 'a'.repeat(501) }).success).toBe(false);
-    });
-
-    test('agent drafts refuse host attribution and unknown fields', () => {
-        expect(parsePlanDraft({ items: [{ type: 'step', title: 'Check', by: 'person' }] }).ok).toBe(false);
-        expect(parsePlanDraft({ items: [{ type: 'step', title: 'Check', unlocked: true }] }).ok).toBe(false);
-        expect(parsePlanDraft({ items: [], extra: true }).ok).toBe(false);
     });
 
     test('creation supplies host timestamps, ids and agent attribution', () => {

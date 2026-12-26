@@ -19,6 +19,6 @@ import { Switch } from '@adecore/ui';
 | `label` | `string` | | Required. |
 | `disabled` | `boolean` | | |
 | `className` | `string` | | |
-| `ref` | `Ref<HTMLButtonElement>` | | |
+| `ref` | `Ref<HTMLElement>` | | |
 
 `SwitchProps` is an exported type.

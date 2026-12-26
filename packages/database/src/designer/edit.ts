@@ -1,4 +1,13 @@
-import { emptyColumn, nextKey, type ColumnDraft, type ForeignKeyDraft, type IndexDraft, type TableDraft, type TableOptions } from '../ddl/index.ts';
+import {
+    emptyColumn,
+    isSelfReference,
+    nextKey,
+    type ColumnDraft,
+    type ForeignKeyDraft,
+    type IndexDraft,
+    type TableDraft,
+    type TableOptions
+} from '../ddl/index.ts';
 
 function replaceAt<T extends { readonly key: string }>(items: readonly T[], key: string, change: (item: T) => T): T[] {
     return items.map((item) => (item.key === key ? change(item) : item));
@@ -8,18 +17,50 @@ function toggled(names: readonly string[], name: string): string[] {
     return names.includes(name) ? names.filter((candidate) => candidate !== name) : [...names, name];
 }
 
+/*
+ * What the lists of a draft call a column: its name, or its key while another column has the same
+ * name. A name passes through others while it is typed, and must not take over what they are in.
+ * The key follows a NUL, which no column name can hold, so it is never read as the name of a column.
+ */
+export function columnReference(columns: readonly ColumnDraft[], column: ColumnDraft): string {
+    return columns.some((other) => other.key !== column.key && other.name === column.name) ? `\0${column.key}` : column.name;
+}
+
+/* Replaces the columns and lets every key, index and foreign key follow the ones they name. */
+function withColumns(draft: TableDraft, columns: readonly ColumnDraft[]): TableDraft {
+    const references = new Map<string, string>();
+
+    for (const before of draft.columns) {
+        const after = columns.find((column) => column.key === before.key);
+
+        if (after !== undefined) {
+            references.set(columnReference(draft.columns, before), columnReference(columns, after));
+        }
+    }
+
+    const follow = (names: readonly string[]): string[] => names.map((name) => references.get(name) ?? name);
+
+    return {
+        ...draft,
+        columns,
+        primaryKey: follow(draft.primaryKey),
+        indexes: draft.indexes.map((index) => ({ ...index, columns: follow(index.columns) })),
+        foreignKeys: draft.foreignKeys.map((foreignKey) => ({
+            ...foreignKey,
+            columns: follow(foreignKey.columns),
+            referencedColumns: isSelfReference(draft, foreignKey) ? follow(foreignKey.referencedColumns) : foreignKey.referencedColumns
+        }))
+    };
+}
+
 export function renameTable(draft: TableDraft, name: string): TableDraft {
     return { ...draft, name };
 }
 
 export function addColumn(draft: TableDraft, type: string): TableDraft {
-    return {
-        ...draft,
-        columns: [...draft.columns, { ...emptyColumn(), type, name: `column_${draft.columns.length + 1}` }]
-    };
+    return withColumns(draft, [...draft.columns, { ...emptyColumn(), type, name: `column_${draft.columns.length + 1}` }]);
 }
 
-/* A rename carries along every key, index and foreign key that names the column. */
 export function patchColumn(draft: TableDraft, key: string, patch: Partial<ColumnDraft>): TableDraft {
     const before = draft.columns.find((column) => column.key === key);
 
@@ -27,22 +68,16 @@ export function patchColumn(draft: TableDraft, key: string, patch: Partial<Colum
         return draft;
     }
 
-    const inKey = draft.primaryKey.includes(before.name);
+    const inKey = draft.primaryKey.includes(columnReference(draft.columns, before));
     const applied: Partial<ColumnDraft> = inKey && patch.nullable === true ? { ...patch, nullable: false } : patch;
-    const after = { ...before, ...applied };
 
-    const follow = (names: readonly string[]): string[] => names.map((name) => (name === before.name ? after.name : name));
-
-    return {
-        ...draft,
-        columns: replaceAt(draft.columns, key, () => after),
-        primaryKey: follow(draft.primaryKey),
-        indexes: draft.indexes.map((index) => ({ ...index, columns: follow(index.columns) })),
-        foreignKeys: draft.foreignKeys.map((foreignKey) => ({ ...foreignKey, columns: follow(foreignKey.columns) }))
-    };
+    return withColumns(
+        draft,
+        replaceAt(draft.columns, key, (column) => ({ ...column, ...applied }))
+    );
 }
 
-/* What names the column goes with it: an index keeps its other columns, a foreign key on it is dropped. */
+/* What names the column goes with it: an index keeps its other columns, a foreign key on it or to it is dropped. */
 export function removeColumn(draft: TableDraft, key: string): TableDraft {
     const gone = draft.columns.find((column) => column.key === key);
 
@@ -50,15 +85,24 @@ export function removeColumn(draft: TableDraft, key: string): TableDraft {
         return draft;
     }
 
-    return {
+    const reference = columnReference(draft.columns, gone);
+    const without = (names: readonly string[]): string[] => names.filter((name) => name !== reference);
+
+    const released: TableDraft = {
         ...draft,
-        columns: draft.columns.filter((column) => column.key !== key),
-        primaryKey: draft.primaryKey.filter((name) => name !== gone.name),
+        primaryKey: without(draft.primaryKey),
         indexes: draft.indexes
-            .map((index) => ({ ...index, columns: index.columns.filter((name) => name !== gone.name) }))
-            .filter((index) => index.columns.length > 0),
-        foreignKeys: draft.foreignKeys.filter((foreignKey) => !foreignKey.columns.includes(gone.name))
+            .filter((index) => !index.columns.includes(reference) || index.columns.length > 1)
+            .map((index) => ({ ...index, columns: without(index.columns) })),
+        foreignKeys: draft.foreignKeys.filter(
+            (foreignKey) => !foreignKey.columns.includes(reference) && !(isSelfReference(draft, foreignKey) && foreignKey.referencedColumns.includes(reference))
+        )
     };
+
+    return withColumns(
+        released,
+        draft.columns.filter((column) => column.key !== key)
+    );
 }
 
 export function moveColumn(draft: TableDraft, key: string, offset: -1 | 1): TableDraft {
@@ -83,8 +127,9 @@ export function togglePrimaryKey(draft: TableDraft, key: string): TableDraft {
         return draft;
     }
 
-    const joining = !draft.primaryKey.includes(column.name);
-    const toggledKey = { ...draft, primaryKey: toggled(draft.primaryKey, column.name) };
+    const reference = columnReference(draft.columns, column);
+    const joining = !draft.primaryKey.includes(reference);
+    const toggledKey = { ...draft, primaryKey: toggled(draft.primaryKey, reference) };
 
     return joining ? patchColumn(toggledKey, key, { nullable: false }) : toggledKey;
 }

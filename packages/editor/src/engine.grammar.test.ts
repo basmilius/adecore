@@ -107,7 +107,7 @@ describe('embedded grammar edits in the editor', () => {
     test('coalesces typing and avoids a rebuild when undo and redo name no new grammar', async () => {
         const flush = preparationClock();
         const grammar = tokenizer();
-        const { editor, type } = setup({ text: '', language: 'markdown' }, { tokenizer: async () => grammar.source });
+        const { editor, type } = setup({ text: 'head\n', language: 'markdown', line: 2 }, { tokenizer: async () => grammar.source });
         keep(editor);
         await settle();
 
@@ -118,14 +118,16 @@ describe('embedded grammar edits in the editor', () => {
         await flush();
         editor.refreshFont();
         expect(grammar.prepare).toHaveBeenCalledTimes(1);
+        grammar.tokenizeLine.mockClear();
         expect(editor.runCommand('undo')).toBe(true);
         await flush();
         expect(editor.runCommand('redo')).toBe(true);
         await flush();
         editor.refreshFont();
         expect(grammar.prepare).toHaveBeenCalledTimes(3);
-        expect(grammar.prepare.mock.results.map((result) => result.type)).toEqual(['return', 'return', 'return']);
-        expect(await grammar.prepare.mock.results[2]!.value).toBe(false);
+        // The line the two steps changed is colored again, and the line above it is not.
+        expect(grammar.tokenizeLine).toHaveBeenCalled();
+        expect(grammar.tokenizeLine.mock.calls.map(([text]) => text)).not.toContain('head');
     });
 
     test('ignores a pending grammar after a theme switch', async () => {

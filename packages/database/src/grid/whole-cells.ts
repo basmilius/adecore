@@ -1,3 +1,6 @@
+import { formatNumber } from '@adecore/ui/format';
+import type { TFunction } from 'i18next';
+import type { DatabaseNotice } from '../actions.ts';
 import type { Value } from '../protocol/index.ts';
 import { isPreview, shownOfEdit, type Shown } from './display.ts';
 
@@ -25,6 +28,19 @@ function wholeSize(cell: Shown): number {
     }
 
     return cell.kind === 'longText' ? cell.length : cell.length * 2;
+}
+
+/* What a copy tells about the values it holds cut off, or `null` when it holds them all whole. */
+export function previewsNotice({ previews, tooLarge }: WholeCells, t: TFunction<'database'>): DatabaseNotice | null {
+    if (previews === 0) {
+        return null;
+    }
+
+    return {
+        tone: 'error',
+        title: t('grid.copyPreviews.title', { count: previews, formatted: formatNumber(previews) }),
+        description: t(tooLarge ? 'grid.copyPreviews.tooLarge' : 'grid.copyPreviews.unavailable')
+    };
 }
 
 /*

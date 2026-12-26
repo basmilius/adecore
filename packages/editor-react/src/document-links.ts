@@ -1,12 +1,14 @@
 import type { EditorPosition, EditorRange } from '@adecore/editor';
-import type { DocumentLink } from '@adecore/lsp';
+import { StaleResultError, type DocumentLink } from '@adecore/lsp';
 import { DocumentQuery } from './document-query.ts';
+import { messageOf } from './error-message.ts';
 import type { LanguageContext } from './language-context.ts';
 import { comparePositions } from './positions.ts';
 import { realTimers, type Timers } from './timers.ts';
 
 const METHOD = 'textDocument/documentLink';
 const RESOLVE = 'documentLink/resolve';
+const TOAST_ID = 'language-document-link';
 const DELAY_MS = 500;
 /* `#L12`, `#12` or `#L12,4`: a line, from one, and a column, from one, the form editors write into a link. */
 const LINE_FRAGMENT = /^#L?(\d+)(?:[,:C](\d+))?$/i;
@@ -99,20 +101,28 @@ export class DocumentLinksFeature {
     }
 
     private async resolve(link: DocumentLink): Promise<DocumentLink | null> {
-        const { service } = this.language;
+        const { project, service } = this.language;
         if (service.resolveDocumentLink === undefined || service.providerOptions(RESOLVE, this.language.uri)?.resolveProvider !== true) {
             return null;
         }
         try {
             return await service.resolveDocumentLink(this.language.uri, link);
-        } catch {
+        } catch (error) {
+            if (!(error instanceof StaleResultError)) {
+                project.host.notify?.({
+                    id: TOAST_ID,
+                    kind: 'error',
+                    title: project.i18n.t('editor:language.navigation.failed', { message: messageOf(error) })
+                });
+            }
+
             return null;
         }
     }
 }
 
 /* Opens a file or a document of a server in the editor, and a web address through the host. */
-function openTarget(language: LanguageContext, target: string, selection?: EditorRange): void {
+function openTarget(language: LanguageContext, target: string): void {
     if (!opensInEditor(target)) {
         const { host } = language.project;
         if (host.openExternal !== undefined) {
@@ -123,6 +133,5 @@ function openTarget(language: LanguageContext, target: string, selection?: Edito
         return;
     }
     const { uri, position } = linkPosition(target);
-    const range = selection ?? { start: position, end: position };
-    language.goTo({ uri, range });
+    language.goTo({ uri, range: { start: position, end: position } });
 }

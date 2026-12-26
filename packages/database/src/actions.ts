@@ -1,5 +1,5 @@
 import type { TableRef } from './client/types.ts';
-import type { TableKind } from './protocol/index.ts';
+import type { FileFormat, TableKind } from './protocol/index.ts';
 
 /*
  * Something a view asks the app to open. The views draw no tabs and no windows of their own. The app
@@ -55,6 +55,6 @@ export interface DatabaseStorage {
 
 /* The app's file dialogs, for export and import. Each resolves the chosen absolute path, or `null` when the person canceled. */
 export interface DatabaseFiles {
-    save(options: { readonly suggestedName: string; readonly format: 'csv' | 'tsv' | 'json' | 'sql' }): Promise<string | null>;
+    save(options: { readonly suggestedName: string; readonly format: FileFormat }): Promise<string | null>;
     open(options: { readonly formats: readonly ('csv' | 'tsv')[] }): Promise<string | null>;
 }

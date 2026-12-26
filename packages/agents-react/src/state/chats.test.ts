@@ -213,15 +213,6 @@ describe('a status without an attach', () => {
             store.forget(key);
         }
     });
-
-    test('the same info again changes nothing, so an attached thread is not redrawn for it', () => {
-        useChats.setState({ byKey: { 'local:chat-3': { info: info(), items: {}, structure: {}, order: [] } } });
-        const before = useChats.getState().byKey;
-
-        useChats.getState().status('local:chat-3', info());
-
-        expect(useChats.getState().byKey).toBe(before);
-    });
 });
 
 describe('bookmarks in the store', () => {

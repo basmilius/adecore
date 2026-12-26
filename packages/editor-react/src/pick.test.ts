@@ -1,31 +1,16 @@
 import './test-setup.ts';
-import { afterEach, describe, expect, test } from 'bun:test';
-import { FakeEditorEngine } from '@adecore/editor/fake';
-import { EditorLanguage } from './editor-language.ts';
+import { describe, expect, test } from 'bun:test';
 import type { PickSpec } from './pick.ts';
 import type { PickPreview } from './popups.ts';
-import { ProjectLanguage } from './project-language.ts';
-import { FakeLanguageService, ManualTimers, settle } from './testing.ts';
+import { mountLanguage } from './test-support.ts';
+import { FakeLanguageService, settle } from './testing.ts';
 
 const uri = 'file:///work/app/src/a.ts';
 const anchor = { line: 1, character: 2 };
 const IDS = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l'];
 
-const open: Array<{ dispose(): void }> = [];
-
-afterEach(() => {
-    for (const owner of open.splice(0).reverse()) {
-        owner.dispose();
-    }
-});
-
 async function setup() {
-    const project = new ProjectLanguage(new FakeLanguageService());
-    const editor = new FakeEditorEngine().mount({} as HTMLElement, { text: 'one\ntwo\nthree', theme: 'light' });
-    const timers = new ManualTimers();
-    const language = new EditorLanguage(project, editor, uri, 'typescript', timers);
-    open.push(project, language);
-    await language.document.ready;
+    const { editor, timers, language } = await mountLanguage(new FakeLanguageService(), { text: 'one\ntwo\nthree', uri });
     const accepted: string[] = [];
 
     const openPick = (spec: Partial<PickSpec> = {}) =>
@@ -266,6 +251,33 @@ describe('a row that is attempted first', () => {
 
         expect(accepted).toEqual([]);
     });
+
+    test('leaves the next list free while an attempt of a closed one is still out', async () => {
+        const { editor, accepted, openPick } = await setup();
+        const answers: Array<(reason: string | null) => void> = [];
+        const attempt = () => new Promise<string | null>((resolve) => answers.push(resolve));
+
+        openPick({ attempt });
+        editor.press({ key: 'Enter' });
+        editor.press({ key: 'Escape' });
+        openPick({ active: 'b' });
+        editor.press({ key: 'Enter' });
+
+        expect(accepted).toEqual(['b']);
+
+        openPick({ attempt, active: 'c' });
+        editor.press({ key: 'Enter' });
+        answers[0]!(null);
+        await settle();
+        editor.press({ key: 'Enter' });
+
+        expect(answers).toHaveLength(2);
+
+        answers[1]!(null);
+        await settle();
+
+        expect(accepted).toEqual(['b', 'c']);
+    });
 });
 
 describe('the preview of the active row', () => {
@@ -339,6 +351,16 @@ describe('the preview of the active row', () => {
         await settle();
 
         expect(asked).toEqual([]);
+    });
+
+    test('stays when a choice leaves the active row where it is', async () => {
+        const { editor, language, timers, openPick } = await setup();
+        openPick({ multiple: true, preview: async () => change });
+        timers.advance(120);
+        await settle();
+        editor.press({ key: 'ArrowUp', shiftKey: true });
+
+        expect(language.popups.slot('pick').get()?.preview).toEqual(change);
     });
 });
 

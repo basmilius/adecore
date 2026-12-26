@@ -5,6 +5,7 @@ import { textBeforeOf } from './line-text.ts';
 import type { PickFeature } from './pick.ts';
 import { comparePositions, endOfInsertion, rangeHolds, sameRange, shiftPosition } from './positions.ts';
 import { SnippetFieldTransforms, type FieldTransformTarget } from './snippet-field-transforms.ts';
+import { MAX_INSERTED_RANGES, rangeCountOf } from './snippet-insertion.ts';
 import { compareSnippetOrder, snippetOrderOf } from './snippet-range-order.ts';
 import { SnippetTransformError } from './snippet-transform-client.ts';
 import { MAX_TRANSFORM_CHARACTERS, type SnippetTransformJob } from './snippet-transform-protocol.ts';
@@ -84,8 +85,7 @@ interface SnippetInsertion {
     readonly fields?: readonly SnippetField[];
 }
 
-// Without a project the snippets run no transforms and choose no words; keys and popups always come as an editor's language gives them.
-type SnippetHost = Pick<LanguageContext, 'editor' | 'onDispose' | 'popups' | 'onKey'> & Partial<Pick<LanguageContext, 'project'>>;
+type SnippetHost = Pick<LanguageContext, 'editor' | 'onDispose' | 'popups' | 'onKey' | 'project'>;
 
 /* The choice list. */
 interface SnippetPeers {
@@ -93,7 +93,6 @@ interface SnippetPeers {
 }
 
 const MAX_FRAMES = 8;
-const MAX_RANGES = 1000;
 
 function frameOf(insertions: readonly SnippetInsertion[]): Frame | null {
     const primary = insertions.at(-1);
@@ -213,7 +212,7 @@ export class SnippetFeature {
     constructor(language: SnippetHost, peers: SnippetPeers, timers: Timers = realTimers) {
         this.language = language;
         this.peers = peers;
-        this.transforms = language.project === undefined ? null : language.project.acquireSnippetTransforms(timers);
+        this.transforms = language.project.acquireSnippetTransforms(timers);
         const { editor } = language;
         this.fieldTransforms = new SnippetFieldTransforms(editor, this.transforms, (targets, values) => this.applyFieldTransforms(targets, values));
 
@@ -292,16 +291,7 @@ export class SnippetFeature {
     }
 
     beginInstances(insertions: readonly SnippetInsertion[], options: { nested?: boolean } = {}): void {
-        const ranges = insertions.reduce(
-            (total, insertion) =>
-                total +
-                (insertion.fields === undefined
-                    ? insertion.stops.length
-                    : insertion.fields.reduce((count, field) => count + field.ranges.length + (field.linked?.length ?? 0), 1)),
-            0
-        );
-
-        if (ranges > MAX_RANGES) {
+        if (insertions.reduce((total, insertion) => total + rangeCountOf(insertion), 0) > MAX_INSERTED_RANGES) {
             this.end();
 
             return;
@@ -328,7 +318,7 @@ export class SnippetFeature {
                 )
             );
 
-        if (nested && parent !== undefined) {
+        if (nested) {
             const selectedParents = new Set(this.frames.flatMap((frame) => frame.instances.flatMap((parent) => parent.selected.map((range) => range.id))));
 
             for (const instance of frame.instances) {
@@ -357,11 +347,15 @@ export class SnippetFeature {
             }
         }
 
-        if (!nested || this.frames.length >= MAX_FRAMES || this.frames.reduce((total, frame) => total + rangeCount(frame), rangeCount(frame)) > MAX_RANGES) {
+        if (
+            !nested ||
+            this.frames.length >= MAX_FRAMES ||
+            this.frames.reduce((total, frame) => total + rangeCount(frame), rangeCount(frame)) > MAX_INSERTED_RANGES
+        ) {
             this.end();
         }
 
-        if (rangeCount(frame) > MAX_RANGES) {
+        if (rangeCount(frame) > MAX_INSERTED_RANGES) {
             return;
         }
 
@@ -483,12 +477,7 @@ export class SnippetFeature {
     }
 
     private announceField(frame: Frame, index: number): void {
-        const i18n = this.language.project?.i18n;
-
-        if (i18n === undefined) {
-            return;
-        }
-
+        const { i18n } = this.language.project;
         const total = frame.order.filter((stop) => stop !== 0).length;
         const options = { current: index + 1, total };
         const choices = this.fieldOf(frame)?.choices?.length ?? 0;
@@ -517,7 +506,7 @@ export class SnippetFeature {
 
         this.peers.pick.open({
             anchor: field.ranges[field.primary]!.start,
-            title: this.language.project?.i18n.t('editor:language.snippet.choices'),
+            title: this.language.project.i18n.t('editor:language.snippet.choices'),
             active: prefix + (activeChoice ?? Math.max(0, field.choices.indexOf(this.language.editor.textInRange(field.ranges[field.primary]!)))),
             groups: [{ title: null, rows: field.choices.map((label, index) => ({ id: prefix + index, label, detail: '' })) }],
             accept: (id) => {
@@ -627,7 +616,7 @@ export class SnippetFeature {
         if (
             targets.length === 0 ||
             this.transforms === null ||
-            this.fieldTransforms.ranges + this.frames.reduce((sum, frame) => sum + rangeCount(frame), targets.length) > MAX_RANGES
+            this.fieldTransforms.ranges + this.frames.reduce((sum, frame) => sum + rangeCount(frame), targets.length) > MAX_INSERTED_RANGES
         ) {
             return;
         }
@@ -673,7 +662,7 @@ export class SnippetFeature {
 
         for (const [index, target] of targets.entries()) {
             const before = textBeforeOf(editor, target.range.start);
-            const prefix = /^[\t ]*/.exec(before)?.[0] ?? '';
+            const prefix = /^[\t ]*/.exec(before)![0];
             const value = values[index]!;
             let newlines = 0;
 
@@ -706,7 +695,6 @@ export class SnippetFeature {
             if (group === undefined) {
                 groups.push({ change: { range: target.range, text }, targets: [{ target, text }] });
             } else {
-                group.change = { range: group.change.range, text: group.change.text + text };
                 group.targets.push({ target, text });
             }
         }
@@ -796,7 +784,7 @@ export class SnippetFeature {
                 const empty = comparePositions(start, end) === 0;
 
                 const boundary = (position: EditorPosition): EditorPosition => {
-                    if (comparePositions(position, change.range.start) !== 0 || peers.length === 0) {
+                    if (comparePositions(position, change.range.start) !== 0) {
                         return shiftPosition(position, change);
                     }
 

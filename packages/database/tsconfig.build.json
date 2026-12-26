@@ -17,6 +17,8 @@
     "src/**/*.test.ts",
     "src/**/*.test.tsx",
     "src/testing/stub.ts",
+    "src/testing/markup.tsx",
+    "src/testing/helper-fixture.ts",
     "src/testing/dom"
   ]
 }

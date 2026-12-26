@@ -89,7 +89,7 @@ export function MapView({ markers, source, selected, onPick, onStatus }: MapView
 
         const current = latest.current.source;
         let colors = readColors(container);
-        const offline = current.state === 'tiles' && typeof navigator !== 'undefined' && navigator.onLine === false;
+        const offline = current.state === 'tiles' && navigator.onLine === false;
         const tiles = current.state === 'tiles' && !offline;
         let created: MapLibreMap;
 
@@ -163,7 +163,7 @@ export function MapView({ markers, source, selected, onPick, onStatus }: MapView
             latest.current.onStatus('loading');
         };
 
-        const unreachable = (): 'offline' | 'unavailable' => (typeof navigator !== 'undefined' && navigator.onLine === false ? 'offline' : 'unavailable');
+        const unreachable = (): 'offline' | 'unavailable' => (navigator.onLine === false ? 'offline' : 'unavailable');
 
         created.on('style.load', () => {
             if (drawing !== 'tiles') {

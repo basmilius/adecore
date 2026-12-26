@@ -147,6 +147,8 @@ export default {
         newTable: 'Nieuwe tabel',
         editConnection: 'Verbinding bewerken',
         copyDdl: 'DDL kopiëren',
+        copyDdlFailed: 'Kon de DDL niet kopiëren',
+        dismiss: 'Sluiten',
         rename: {
             action: 'Hernoemen…',
             title: '"{{name}}" hernoemen',
@@ -439,6 +441,7 @@ export default {
             rows_one: '{{formatted}} rij',
             rows_other: '{{formatted}} rijen'
         },
+        schemasFailed: "Kon de schema's niet laden",
         pageFailed: 'Kon de pagina niet laden',
         exportFailed: 'Kon niet exporteren'
     },
@@ -496,6 +499,7 @@ export default {
         revert: 'Terugdraaien',
         dismiss: 'Sluiten',
         changed: 'De tabel is elders gewijzigd. Opnieuw laden gooit je wijzigingen weg.',
+        halfway: 'Een deel van de statements is uitgevoerd, dus de tabel is nu anders. Opnieuw laden gooit je wijzigingen weg.',
         reload: 'Opnieuw laden',
         failed: 'Kon de wijzigingen niet toepassen.',
         copy: 'Kopiëren',
@@ -596,6 +600,7 @@ export default {
         },
         discard: {
             title: '{{table}} sluiten?',
+            newTable: 'De nieuwe tabel sluiten?',
             description: 'Niet-opgeslagen wijzigingen gaan verloren.',
             confirm: 'Tabblad sluiten'
         }

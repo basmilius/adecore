@@ -32,7 +32,13 @@ interface CodexProviderOptions {
 }
 
 async function codexHelp(executable: string): Promise<string> {
-    return (await runProcess([executable, '--help'], { timeoutMs: HELP_TIMEOUT_MS })).stdout;
+    const { exitCode, stdout } = await runProcess([executable, '--help'], { timeoutMs: HELP_TIMEOUT_MS });
+
+    if (exitCode !== 0) {
+        throw new Error(`codex --help exited with ${exitCode}`);
+    }
+
+    return stdout;
 }
 
 /*
@@ -42,7 +48,28 @@ async function codexHelp(executable: string): Promise<string> {
  */
 function codexTerminal(executable: string, help: (executable: string) => Promise<string>, version: () => string | null): ProviderTerminal {
     let noDaemon = false;
-    let asked: Promise<void> | null = null;
+    let asked: { version: string | null; done: Promise<void> } | null = null;
+
+    const ask = (): Promise<void> => {
+        const question = { version: version(), done: Promise.resolve() };
+        asked = question;
+
+        question.done = help(executable).then(
+            (text) => {
+                if (asked === question) {
+                    noDaemon = text.includes('--no-daemon');
+                }
+            },
+            () => {
+                if (asked === question) {
+                    noDaemon = false;
+                    asked = null;
+                }
+            }
+        );
+
+        return question.done;
+    };
 
     return {
         // Codex 0.153 takes only `on-request` and `never` on `--ask-for-approval`, so the three modes that still ask share one policy; the sandbox is what full access widens.
@@ -58,13 +85,8 @@ function codexTerminal(executable: string, help: (executable: string) => Promise
         // Codex 0.154 ignores developer instructions on a resume (measured) and keeps those the session started with.
         noteArgs: (note) => ['-c', `developer_instructions=${JSON.stringify(note)}`],
         extraArgs: () => (noDaemon ? ['--no-daemon'] : []),
-        // Asked once: a Codex that is not there, or does not answer in time, takes nothing.
-        prepare: () =>
-            (asked ??= help(executable)
-                .catch(() => '')
-                .then((text) => {
-                    noDaemon = text.includes('--no-daemon');
-                }))
+        // Asked once per version the registry read. A Codex that is not there, or does not answer in time, takes nothing and is asked again.
+        prepare: () => (asked !== null && asked.version === version() ? asked.done : ask())
     };
 }
 

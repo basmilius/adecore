@@ -14,6 +14,7 @@ import {
     prefixFor,
     qualifiersOf,
     rankCompletions,
+    SNIPPET_FORMAT,
     type Insertion,
     type Ranked
 } from './completion-model.ts';
@@ -31,10 +32,17 @@ import { wordRangeAt } from './rename-model.ts';
 import { isShortcut } from './shortcut-keys.ts';
 import type { SignatureFeature } from './signature.ts';
 import { jobTable } from './snippet-field-transforms.ts';
+import {
+    COMPLETION_TOAST_ID,
+    InsertionLimitError,
+    MAX_INSERTED_CHARACTERS,
+    MAX_INSERTED_RANGES,
+    notifyRefusal,
+    rangeCountOf,
+    refusalOf,
+    startsAfter
+} from './snippet-insertion.ts';
 import type { SnippetFeature } from './snippet-session.ts';
-import { SnippetTransformError } from './snippet-transform-client.ts';
-import { MAX_TRANSFORM_JOBS, MAX_TRANSFORM_WORK } from './snippet-transform-protocol.ts';
-import { SnippetTransformQueueError } from './snippet-transform-queue.ts';
 import { createSnippetResolver } from './snippet-variables.ts';
 import { compileSnippet } from './snippet.ts';
 import { realTimers, type Timers } from './timers.ts';
@@ -44,11 +52,9 @@ const START_DELAY_MS = 80;
 const RESOLVE_DELAY_MS = 120;
 const PAGE = 8;
 const LINES_BACK = 60;
-const TOAST_ID = 'language-completion';
-const MAX_COMPLETION_CHARACTERS = 2_000_000;
-const MAX_COMPLETION_RANGES = 1_000;
 
-class CompletionLimitError extends Error {}
+/* What a request is for: a list that typing opens, one a person asked for with the keyboard, or newer rows for the list that is open. */
+type RequestReason = 'typed' | 'asked' | 'refresh';
 
 function mapCompletionEdits(
     item: CompletionItem,
@@ -128,9 +134,9 @@ interface CompletionPeers {
 }
 
 /*
- * The suggestions that open while a word is typed. A single typed identifier character or a trigger
- * character of the server asks for the list; every character after that only filters the list that
- * is already there, unless the server called it incomplete. Enter inserts, Tab replaces, Escape closes.
+ * The suggestions that open while a word is typed. A single typed identifier character, a trigger
+ * character of the server or text that `opensCompletion` accepts asks for the list. The word characters
+ * after that only filter it, unless the server called it incomplete. Enter inserts, Tab replaces, Escape closes.
  */
 export class CompletionFeature {
     private readonly language: LanguageContext;
@@ -211,7 +217,7 @@ export class CompletionFeature {
     invoke(): void {
         this.peers.pick.close();
         this.explicit = true;
-        this.beginRequest({ triggerKind: 1 }, 0);
+        this.beginRequest({ triggerKind: 1 }, 0, 'asked');
     }
 
     /** Adds rows to every list, also in a document without a language server. Returns the function that takes the source away again. */
@@ -256,9 +262,13 @@ export class CompletionFeature {
         try {
             await this.insert(replace, index, commit);
         } catch (error) {
-            const { project } = this.language;
-            project.host.notify?.({ id: TOAST_ID, kind: 'error', title: project.i18n.t('editor:language.completion.failed', { message: messageOf(error) }) });
+            this.tell('failed', { message: messageOf(error) });
         }
+    }
+
+    private tell(key: 'failed' | 'none' | 'requestFailed', options: { readonly message?: string } = {}): void {
+        const { project } = this.language;
+        project.host.notify?.({ id: COMPLETION_TOAST_ID, kind: 'error', title: project.i18n.t(`editor:language.completion.${key}`, options) });
     }
 
     private async insert(replace: boolean, index: number, commit: string | undefined): Promise<void> {
@@ -344,8 +354,8 @@ export class CompletionFeature {
         const carets = editor.getSelections();
         const source = item.textEdit?.newText ?? item.insertText ?? item.label;
 
-        if (source.length * carets.length > MAX_COMPLETION_CHARACTERS) {
-            this.refuseLargeCompletion();
+        if (source.length * carets.length > MAX_INSERTED_CHARACTERS) {
+            notifyRefusal(project, 'tooLarge');
 
             return;
         }
@@ -353,7 +363,7 @@ export class CompletionFeature {
         let characters = 0;
         let ranges = 0;
         const now = new Date();
-        const template = item.insertTextFormat === 2 ? compileSnippet(source) : undefined;
+        const template = item.insertTextFormat === SNIPPET_FORMAT ? compileSnippet(source) : undefined;
         const finishes = new Map<Insertion, (values: readonly string[]) => Insertion>();
 
         const renderAt = (position: EditorPosition, selection: EditorRange): Insertion => {
@@ -381,28 +391,21 @@ export class CompletionFeature {
                 { now }
             );
 
-            const atItem =
-                position === caret || item.textEdit === undefined
-                    ? item
-                    : { ...item, textEdit: undefined, insertText: item.textEdit?.newText ?? item.insertText };
+            const atItem = position === caret || item.textEdit === undefined ? item : { ...item, textEdit: undefined, insertText: item.textEdit.newText };
 
-            const editStart = editRangeOf(atItem, replace)?.start;
+            const editRange = editRangeOf(atItem, replace);
 
-            // A commit character follows the name, so accepting must not also add a call.
+            // A commit character follows the name, so a parenthesis after what is replaced keeps accepting from also adding a call.
+            const rest =
+                commit === undefined ? line.slice(position.character) : `${line.slice(position.character, editRange?.end.character ?? position.character)}(`;
+
             const finish = (variableTransforms?: readonly string[]): Insertion => {
-                const insertion = insertionOf(
-                    atItem,
-                    position,
-                    line.slice(0, position.character),
-                    replace,
-                    commit === undefined ? line.slice(position.character) : '(',
-                    {
-                        template,
-                        variableTransforms,
-                        resolve: resolver,
-                        indentationBefore: editStart === undefined ? undefined : textBeforeOf(editor, editStart)
-                    }
-                );
+                const insertion = insertionOf(atItem, position, line.slice(0, position.character), replace, rest, {
+                    template,
+                    variableTransforms,
+                    resolve: resolver,
+                    indentationBefore: editRange === null ? undefined : textBeforeOf(editor, editRange.start)
+                });
 
                 return commit === undefined ? insertion : { ...insertion, text: insertion.text + commit };
             };
@@ -410,13 +413,10 @@ export class CompletionFeature {
             const rendered = finish();
             finishes.set(rendered, finish);
             characters += rendered.text.length;
+            ranges += (rendered.variableTransforms?.length ?? 0) + rangeCountOf(rendered);
 
-            ranges +=
-                (rendered.variableTransforms?.length ?? 0) +
-                (rendered.fields?.reduce((count, field) => count + field.ranges.length + (field.linked?.length ?? 0), 1) ?? rendered.stops.length);
-
-            if (rendered.limited || characters > MAX_COMPLETION_CHARACTERS || ranges > MAX_COMPLETION_RANGES) {
-                throw new CompletionLimitError();
+            if (rendered.limited || characters > MAX_INSERTED_CHARACTERS || ranges > MAX_INSERTED_RANGES) {
+                throw new InsertionLimitError();
             }
 
             return rendered;
@@ -463,10 +463,6 @@ export class CompletionFeature {
             const { jobs, slotOf } = jobTable();
             const slots = drafts.map((draft) => (draft.variableTransforms ?? []).map(slotOf));
 
-            if (jobs.length > MAX_TRANSFORM_JOBS || jobs.reduce((sum, job) => sum + job.value.length, 0) > MAX_TRANSFORM_WORK) {
-                throw new CompletionLimitError();
-            }
-
             if (jobs.length > 0 && project.host.snippetTransformWorker !== undefined) {
                 const values = await snippets.transformVariables(jobs, current);
 
@@ -481,9 +477,9 @@ export class CompletionFeature {
 
                     if (
                         transformed.some((draft) => draft.limited) ||
-                        transformed.reduce((sum, draft) => sum + draft.text.length, 0) > MAX_COMPLETION_CHARACTERS
+                        transformed.reduce((sum, draft) => sum + draft.text.length, 0) > MAX_INSERTED_CHARACTERS
                     ) {
-                        throw new CompletionLimitError();
+                        throw new InsertionLimitError();
                     }
 
                     main = transformed.at(-1)!;
@@ -498,17 +494,12 @@ export class CompletionFeature {
             const primary = { range: main.range, text: main.text };
             const changes = [primary, ...mirrored, ...extras];
 
-            if (changes.reduce((total, edit) => total + edit.text.length, 0) > MAX_COMPLETION_CHARACTERS) {
-                throw new CompletionLimitError();
+            if (changes.reduce((total, edit) => total + edit.text.length, 0) > MAX_INSERTED_CHARACTERS) {
+                throw new InsertionLimitError();
             }
 
             // Imports and earlier carets move each insertion independently; the primary instance stays last.
-            const starts = [...mirrored, primary].map((insertion) =>
-                changes
-                    .filter((change) => change !== insertion && comparePositions(change.range.end, insertion.range.start) <= 0)
-                    .sort((left, right) => comparePositions(right.range.start, left.range.start))
-                    .reduce((place, change) => shiftPosition(place, change), insertion.range.start)
-            );
+            const starts = startsAfter([...mirrored, primary], changes);
 
             const applied = inSnippet ? snippets.applyEdits(changes, snippetToken, extras) : editor.applyEdits(changes);
 
@@ -528,7 +519,7 @@ export class CompletionFeature {
                     { nested: continuing && snippets.isActive }
                 );
 
-                if (plan.action === 'add' && plan.inside && mirrored.length > 0 && main.fields === undefined) {
+                if (plan.action === 'add' && plan.inside && mirrored.length > 0) {
                     this.placeMirroredCarets(carets, mirrored, landed);
                 }
 
@@ -549,20 +540,14 @@ export class CompletionFeature {
                 return;
             }
 
-            if (error instanceof SnippetTransformQueueError) {
-                project.host.notify?.({ id: TOAST_ID, kind: 'error', title: project.i18n.t('editor:language.completion.transformBusy') });
-            } else if (error instanceof CompletionLimitError || (error instanceof SnippetTransformError && error.kind === 'range')) {
-                this.refuseLargeCompletion();
-            } else if (error instanceof SnippetTransformError) {
-                project.host.notify?.({ id: TOAST_ID, kind: 'error', title: project.i18n.t('editor:language.completion.transformFailed') });
-            } else {
+            const refusal = refusalOf(error);
+
+            if (refusal === null) {
                 throw error;
             }
-        }
-    }
 
-    private refuseLargeCompletion(): void {
-        this.language.project.host.notify?.({ id: TOAST_ID, kind: 'error', title: this.language.project.i18n.t('editor:language.completion.tooLarge') });
+            notifyRefusal(project, refusal);
+        }
     }
 
     /* The carets that got the same `()` go inside it like the primary one, which the snippet already placed. */
@@ -744,7 +729,7 @@ export class CompletionFeature {
         // The rows were given, so typing only filters them.
         if (this.shown && this.isOpen) {
             if (change.source === 'input' && change.changes.length === 1 && this.typedIntoShown(change.changes[0]!)) {
-                this.refilter();
+                this.narrow();
             } else {
                 this.close();
             }
@@ -771,7 +756,7 @@ export class CompletionFeature {
             this.beginRequest({ triggerKind: 1 }, START_DELAY_MS);
         } else if (this.isOpen) {
             if (text === '' || typedIdentifier) {
-                this.refilter();
+                this.narrow();
             } else {
                 this.close();
             }
@@ -805,7 +790,7 @@ export class CompletionFeature {
         if (position.line !== this.start.line || position.character < this.start.character) {
             this.close();
         } else {
-            this.refilter();
+            this.narrow();
         }
     }
 
@@ -815,7 +800,7 @@ export class CompletionFeature {
         return this.language.service.providerOptions(METHOD, uri)?.triggerCharacters ?? [];
     }
 
-    private beginRequest(context: CompletionContext, delay: number): void {
+    private beginRequest(context: CompletionContext, delay: number, reason: RequestReason = 'typed'): void {
         const { uri } = this.language;
 
         if (!this.language.service.supports(METHOD, uri) && this.sources.size === 0) {
@@ -824,17 +809,17 @@ export class CompletionFeature {
 
         this.timers.clear(this.requestTimer);
         const request = ++this.request;
-        this.requestTimer = this.timers.set(() => void this.ask(context, request), delay);
+        this.requestTimer = this.timers.set(() => void this.ask(context, request, reason), delay);
     }
 
-    private async ask(context: CompletionContext, request: number, refresh = false): Promise<void> {
+    private async ask(context: CompletionContext, request: number, reason: RequestReason): Promise<void> {
         const { editor, project, uri } = this.language;
         const position = editor.getCaret();
         this.controller?.abort();
         const controller = new AbortController();
         this.controller = controller;
         let normalized: ReturnType<typeof itemsOf> = { items: [], incomplete: false };
-        let failed = false;
+        let failure: { readonly error: unknown } | null = null;
 
         if (this.language.service.supports(METHOD, uri)) {
             try {
@@ -845,22 +830,24 @@ export class CompletionFeature {
                 }
 
                 normalized = itemsOf(result);
-            } catch {
+            } catch (error) {
                 if (request !== this.request || this.controller !== controller || controller.signal.aborted) {
                     return;
                 }
 
-                failed = true;
+                failure = { error };
             }
         }
 
-        const locals = [...this.sources].flatMap((source) =>
-            source.items({ position, explicit: this.explicit && !refresh, triggerCharacter: context.triggerCharacter })
-        );
+        const locals = [...this.sources].flatMap((source) => source.items({ position, explicit: this.explicit, triggerCharacter: context.triggerCharacter }));
 
         // A failed request still leaves the rows of the sources.
-        if (failed && locals.length === 0) {
+        if (failure !== null && locals.length === 0) {
             this.close();
+
+            if (reason === 'asked' && !(failure.error instanceof StaleResultError)) {
+                this.tell('requestFailed', { message: messageOf(failure.error) });
+            }
 
             return;
         }
@@ -872,7 +859,7 @@ export class CompletionFeature {
         this.resolved.clear();
         this.server = project.host.serverNames?.(uri)[0] ?? '';
 
-        if (!refresh) {
+        if (reason !== 'refresh') {
             const caret = editor.getCaret();
             const lineBefore = textBeforeOf(editor, caret);
             const prefix = context.triggerKind === 2 ? '' : identifierPrefix(lineBefore);
@@ -884,14 +871,24 @@ export class CompletionFeature {
             this.activeKey = RecentChoices.keyOf(this.ranked[this.active]!.item);
         }
 
-        const asked = this.explicit && !refresh;
+        const asked = reason === 'asked';
         this.refilter();
 
         if (asked && !this.isOpen && !this.incomplete) {
-            this.language.project.host.notify?.({ id: TOAST_ID, kind: 'error', title: this.language.project.i18n.t('editor:language.completion.none') });
+            this.tell('none');
         } else if (asked && this.ranked.length === 1 && !this.incomplete) {
             // One answer to a list that was asked for is the one wanted.
             void this.accept(false, 0);
+        }
+    }
+
+    /* Filters the open list for where the caret went, and asks for more when the server called it incomplete. */
+    private narrow(): void {
+        const { rankedFor } = this;
+        this.refilter();
+
+        if (this.incomplete && this.isOpen && this.rankedFor !== rankedFor) {
+            this.beginRequest({ triggerKind: 3 }, START_DELAY_MS, 'refresh');
         }
     }
 
@@ -938,10 +935,6 @@ export class CompletionFeature {
         );
 
         if (this.ranked.length === 0) {
-            if (this.incomplete && this.pool.length > 0) {
-                this.beginRequest({ triggerKind: 3 }, START_DELAY_MS);
-            }
-
             this.close();
 
             return;
@@ -954,10 +947,6 @@ export class CompletionFeature {
         this.touched = this.touched && kept >= 0;
         this.publish();
         this.scheduleResolve();
-
-        if (this.incomplete) {
-            this.beginRequest({ triggerKind: 3 }, START_DELAY_MS);
-        }
     }
 
     private scheduleResolve(): void {
@@ -993,7 +982,7 @@ export class CompletionFeature {
                 .catch((error: unknown) => {
                     // A server only resolves an item for the text it was made for, so only an item that is wanted and stale costs a new list.
                     if (error instanceof StaleResultError && !controller.signal.aborted && request === this.request && this.start !== null) {
-                        void this.ask({ triggerKind: 1 }, request, true);
+                        void this.ask({ triggerKind: 1 }, request, 'refresh');
                     }
                 });
         }, RESOLVE_DELAY_MS);

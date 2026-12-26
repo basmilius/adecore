@@ -6,31 +6,12 @@
 import type { ChatAttachmentUpload } from '@adecore/agent-contracts';
 import { redo, undo } from '@codemirror/commands';
 import { EditorState, Transaction, type Extension, type TransactionSpec } from '@codemirror/state';
-import { placeholderOf, uploadKey, type ImageRef } from '../../image-refs';
+import { parse, upload } from '../../attachment-labels.fixture.test';
+import { uploadKey, type ImageRef } from '../../image-refs';
 import { composerEditorExtensions } from './editor';
 import { externalChange, imagesOf, pillsOf, setImages } from './image-field';
 
-export function upload(name: string, mime = 'image/png'): ChatAttachmentUpload {
-    return { name, mime, data: 'AAAA' };
-}
-
-/* A draft written the way a person reads it: `{a}` is a pill of the upload under that letter. */
-export function parse(template: string, uploads: Record<string, ChatAttachmentUpload>): { text: string; refs: ImageRef[] } {
-    const refs: ImageRef[] = [];
-    let text = '';
-    let cursor = 0;
-
-    for (const match of template.matchAll(/\{(\w+)\}/g)) {
-        const placeholder = placeholderOf(uploads[match[1]!]!);
-
-        text += template.slice(cursor, match.index);
-        refs.push({ from: text.length, to: text.length + placeholder.length, key: uploadKey(uploads[match[1]!]!) });
-        text += placeholder;
-        cursor = match.index + match[0].length;
-    }
-
-    return { text: text + template.slice(cursor), refs };
-}
+export { parse, upload };
 
 /* A composer editor's state that holds these files and ranges, the way a draft read from storage reaches it. */
 export function stateWith(doc: string, uploads: readonly ChatAttachmentUpload[], refs: readonly ImageRef[], extensions: Extension = []): EditorState {

@@ -4,7 +4,8 @@ import { dirname, isAbsolute, join, matchesGlob, relative } from 'node:path';
 import { climbsOut } from '@adecore/utils/path';
 import type { ApiToolCall, ApiToolResult } from './api-tools.ts';
 
-const MAX_OUTPUT_BYTES = 6000;
+/* The most one tool answers the model with. */
+export const MAX_OUTPUT_BYTES = 6000;
 const MAX_FILE_BYTES = 256 * 1024;
 const VISIBLE_DOTFILES = new Set(['.gitignore', '.gitattributes', '.editorconfig']);
 const PROTECTED_NAMES = /^(?:credentials?(?:\..*)?|secrets?(?:\..*)?|auth\.json|id_(?:rsa|dsa|ecdsa|ed25519)(?:\.pub)?|.*\.(?:pem|key|p12|pfx|keystore))$/i;
@@ -84,7 +85,16 @@ function textFromBytes(bytes: Uint8Array): string {
     if (bytes.some((byte) => (byte < 32 && byte !== 9 && byte !== 10 && byte !== 13) || byte === 127)) {
         throw new Error('Binary files are unavailable.');
     }
-    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    // The byte order mark stays, so an edit writes it back.
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+}
+
+function withoutByteOrderMark(text: string): string {
+    return text.replace(/^\uFEFF/, '');
+}
+
+function withLineFeeds(text: string): string {
+    return text.replace(/\r\n/g, '\n');
 }
 
 async function readOpened(handle: FileHandle, signal?: AbortSignal): Promise<{ text: string; metadata: Stats }> {
@@ -158,12 +168,10 @@ async function listFiles(cwd: string, path: string, signal?: AbortSignal): Promi
 }
 
 async function readFile(cwd: string, path: string, offset: number, limit = 100, signal?: AbortSignal): Promise<string> {
-    if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
-        throw new Error('Use a nonnegative line offset and a line limit from 1 through 100.');
-    }
     const checked = await checkedPath(cwd, path, signal);
-    const { text } = await readSnapshot(checked, signal);
-    const lines = text === '' ? [] : text.replace(/\r\n/g, '\n').split('\n');
+    const snapshot = await readSnapshot(checked, signal);
+    const text = withLineFeeds(withoutByteOrderMark(snapshot.text));
+    const lines = text === '' ? [] : text.split('\n');
     if (text.endsWith('\n')) {
         lines.pop();
     }
@@ -185,7 +193,7 @@ async function readFile(cwd: string, path: string, offset: number, limit = 100, 
         end--;
     }
     if (end === offset && offset < lines.length) {
-        throw new Error('This line exceeds the 6000-byte tool output limit.');
+        throw new Error(`This line exceeds the ${MAX_OUTPUT_BYTES}-byte tool output limit.`);
     }
     signal?.throwIfAborted();
     return result();
@@ -235,8 +243,13 @@ async function searchFiles(cwd: string, call: Extract<FileCall, { name: 'search_
     const start = await checkedPath(cwd, call.path, signal);
     const filter = call.glob || null;
     const matches: Array<{ path: string; line: number; text: string }> = [];
-    const rootRules = await readIgnores(cwd, '.', signal);
-    const queue = [{ path: start.path, depth: 0, rules: rootRules }];
+    // They hold for what the search finds, never for the start itself: a folder named outright is searched, as `read_file` reads an ignored file.
+    const startRules = await readIgnores(cwd, '.', signal);
+    const parts = start.path.split('/');
+    for (let depth = 1; depth < parts.length; depth++) {
+        startRules.push(...(await readIgnores(cwd, parts.slice(0, depth).join('/'), signal)));
+    }
+    const queue = [{ path: start.path, depth: 0, rules: startRules }];
     let scanned = 0;
     let files = 0;
     let bytes = 0;
@@ -281,7 +294,7 @@ async function searchFiles(cwd: string, call: Extract<FileCall, { name: 'search_
             let text: string;
             try {
                 const snapshot = await readSnapshot(await checkedPath(cwd, path, signal), signal);
-                text = snapshot.text;
+                text = withoutByteOrderMark(snapshot.text);
                 bytes += snapshot.metadata.size;
             } catch {
                 signal?.throwIfAborted();
@@ -313,9 +326,6 @@ async function searchFiles(cwd: string, call: Extract<FileCall, { name: 'search_
 
 async function writeFile(cwd: string, call: Extract<FileCall, { name: 'write_file' }>, signal?: AbortSignal): Promise<ApiToolResult> {
     const bytes = Buffer.from(call.content);
-    if (bytes.length > MAX_FILE_BYTES) {
-        throw new Error('New text files are limited to 256 KiB.');
-    }
     textFromBytes(bytes);
     const checked = await checkedPath(cwd, call.path, signal, true);
     // O_EXCL makes an intervening file or symlink a refusal, never an overwrite.
@@ -341,21 +351,36 @@ async function writeFile(cwd: string, call: Extract<FileCall, { name: 'write_fil
     };
 }
 
+/* Where an offset into `shown`, the text as `read_file` shows it, falls in the file's own `text`. */
+function offsetInFile(text: string, shown: string, offset: number): number {
+    const passed = shown.slice(0, offset).split('\n').length - 1;
+    const breaks = text.match(/\r?\n/g) ?? [];
+
+    return offset + breaks.slice(0, passed).filter((lineBreak) => lineBreak === '\r\n').length;
+}
+
+function lineBreakIn(text: string): string | undefined {
+    return /\r?\n/.exec(text)?.[0];
+}
+
 async function editFile(cwd: string, call: Extract<FileCall, { name: 'edit_file' }>, signal?: AbortSignal): Promise<ApiToolResult> {
-    if (!call.oldText) {
-        throw new Error('An edit must name nonempty text to replace exactly once.');
-    }
     const checked = await checkedPath(cwd, call.path, signal);
     const snapshot = await readSnapshot(checked, signal);
-    const index = snapshot.text.indexOf(call.oldText);
-    if (index < 0 || snapshot.text.indexOf(call.oldText, index + 1) >= 0) {
+    const { text } = snapshot;
+    const shown = withLineFeeds(text);
+    const wanted = withLineFeeds(call.oldText);
+    const index = shown.indexOf(wanted);
+    if (index < 0 || shown.indexOf(wanted, index + 1) >= 0) {
         return {
             output: 'Edit rejected: oldText must match exactly once. No file was changed. Read the file again and copy a short unique passage exactly, preserving heading markers, spaces, and real line breaks. Then submit a corrected Edit.',
-            failed: true,
-            recoverable: true
+            failed: true
         };
     }
-    const next = snapshot.text.slice(0, index) + call.newText + snapshot.text.slice(index + call.oldText.length);
+    const start = offsetInFile(text, shown, index);
+    const end = offsetInFile(text, shown, index + wanted.length);
+    const lineBreak = lineBreakIn(text.slice(start, end)) ?? lineBreakIn(text);
+    const replacement = lineBreak === undefined ? call.newText : call.newText.replace(/\r?\n/g, lineBreak);
+    const next = text.slice(0, start) + replacement + text.slice(end);
     const bytes = Buffer.from(next);
     if (bytes.length > MAX_FILE_BYTES) {
         throw new Error('Edited text files are limited to 256 KiB.');
@@ -366,12 +391,7 @@ async function editFile(cwd: string, call: Extract<FileCall, { name: 'edit_file'
         const current = await readOpened(handle, signal);
         await verifyPath(checked.root, checked.target);
         const named = await stat(checked.target);
-        if (
-            current.metadata.nlink !== 1 ||
-            !sameFile(snapshot.metadata, current.metadata) ||
-            !sameFile(current.metadata, named) ||
-            current.text !== snapshot.text
-        ) {
+        if (current.metadata.nlink !== 1 || !sameFile(snapshot.metadata, current.metadata) || !sameFile(current.metadata, named) || current.text !== text) {
             throw new Error('The file changed or has multiple hard links. Read it again before editing.');
         }
         signal?.throwIfAborted();

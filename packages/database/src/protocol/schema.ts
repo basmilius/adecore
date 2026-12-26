@@ -36,6 +36,8 @@ export interface IndexInfo {
     readonly columns: readonly string[];
     readonly unique: boolean;
     readonly primary: boolean;
+    /* The statement it was made with, which only SQLite keeps; the index of a constraint has none. */
+    readonly sql?: string;
 }
 
 export interface ForeignKeyInfo {
@@ -63,6 +65,8 @@ export interface TriggerInfo {
     readonly timing: string;
     /* `INSERT`, `UPDATE` or `DELETE`. */
     readonly event: string;
+    /* The statement it was made with; SQLite only. */
+    readonly sql?: string;
 }
 
 export interface TableStructure {

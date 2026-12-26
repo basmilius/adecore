@@ -4,8 +4,9 @@ import type { LucideIcon } from 'lucide-react';
 import { useState, type ComponentProps, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { withClass } from '../class-name.ts';
+import { fieldClass, fieldTextClass } from '../field-class.ts';
 import { fieldControlProps, useFieldControl } from '../field-context.ts';
-import { Icon } from '../Icon.tsx';
+import { FieldIcon } from '../Input.tsx';
 import { Kbd } from '../Kbd.tsx';
 import { MENU_LABEL } from '../menu/parts.tsx';
 import { mergeRefs } from '../merge-refs.ts';
@@ -38,31 +39,17 @@ export type ComboboxInputProps = Omit<ComponentProps<typeof Autocomplete.Input>,
 export function ComboboxInput({ size = 'md', mono = false, variant = 'field', icon, className, id, ...props }: ComboboxInputProps) {
     const field = useFieldControl();
     const small = size === 'sm';
-    const bare = variant === 'bare';
     const control = { ...fieldControlProps(field, id), ...props };
 
     if (icon === undefined) {
-        return (
-            <Autocomplete.Input {...control} className={clsx('field', small && 'field-sm', bare && 'field-bare', mono && 'font-mono text-code', className)} />
-        );
+        return <Autocomplete.Input {...control} className={clsx(fieldClass(small, variant), mono && 'font-mono text-code', className)} />;
     }
 
     // The group is what the popup lines up with, so a list under a field with an icon is as wide as the whole box.
     return (
-        <Autocomplete.InputGroup className={clsx('field relative flex p-0', small && 'field-sm', bare && 'field-bare', className)}>
-            <Icon
-                icon={icon}
-                size={small ? 12 : 14}
-                className={clsx('pointer-events-none absolute top-1/2 -translate-y-1/2 text-text-faint', small ? 'left-2' : 'left-2.5')}
-            />
-            <Autocomplete.Input
-                {...control}
-                className={clsx(
-                    'min-w-0 flex-1 bg-transparent outline-none placeholder:text-text-faint',
-                    small ? 'pr-2 pl-7' : 'pr-2.5 pl-8',
-                    mono && 'font-mono text-code'
-                )}
-            />
+        <Autocomplete.InputGroup className={clsx(fieldClass(small, variant), 'relative flex p-0', className)}>
+            <FieldIcon icon={icon} small={small} />
+            <Autocomplete.Input {...control} className={fieldTextClass(small, mono, true, false)} />
         </Autocomplete.InputGroup>
     );
 }

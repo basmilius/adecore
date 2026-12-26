@@ -1,7 +1,7 @@
 <template>
     <div class="home-areas">
         <section
-            v-for="area of AREAS"
+            v-for="area of PACKAGE_AREAS"
             :key="area.title"
             class="home-area">
             <h2>{{ area.title }}</h2>
@@ -9,9 +9,9 @@
             <ul>
                 <li
                     v-for="item of area.packages"
-                    :key="item.link">
-                    <a :href="item.link">
-                        <span class="name">{{ item.name }}</span>
+                    :key="item.folder">
+                    <a :href="`/${item.folder}/`">
+                        <span class="name">{{ item.label }}</span>
                         <span class="blurb">{{ item.blurb }}</span>
                     </a>
                 </li>
@@ -23,63 +23,7 @@
 <script
     lang="ts"
     setup>
-    interface Area {
-        readonly title: string;
-        readonly summary: string;
-        readonly packages: { readonly name: string; readonly link: string; readonly blurb: string }[];
-    }
-
-    const AREAS: Area[] = [
-        {
-            title: 'Interface',
-            summary: 'One theme for every window, with the components, charts and terminal drawn in it.',
-            packages: [
-                {name: 'UI', link: '/ui/', blurb: 'Menus, dialogs, fields, toasts and settings on Base UI'},
-                {name: 'Charts', link: '/charts/', blurb: 'Series, heatmaps, timelines and sparklines'},
-                {name: 'Terminal', link: '/terminal/', blurb: 'A terminal pane on xterm.js'}
-            ]
-        },
-        {
-            title: 'Agents',
-            summary: 'Chats with coding agents, from the CLI process in the backend to the thread on screen.',
-            packages: [
-                {name: 'Agent contracts', link: '/agent-contracts/', blurb: 'The schemas hosts and views share'},
-                {name: 'Agents', link: '/agents/', blurb: 'Chat hosts over provider CLIs'},
-                {name: 'Agent views', link: '/agents-react/', blurb: 'The thread, the composer, usage and limits'},
-                {name: 'Intelligent UI', link: '/intelligent-ui/', blurb: 'Components an agent answers with'}
-            ]
-        },
-        {
-            title: 'Editor',
-            summary: 'A code editor with its own engine, language features over LSP and review of an agent\'s changes.',
-            packages: [
-                {name: 'Editor core', link: '/editor-core/', blurb: 'Documents, history and commands'},
-                {name: 'Editor', link: '/editor/', blurb: 'The DOM view of a document'},
-                {name: 'Editor views', link: '/editor-react/', blurb: 'React editors with language features'},
-                {name: 'LSP', link: '/lsp/', blurb: 'A Language Server Protocol client'},
-                {name: 'Merge', link: '/merge/', blurb: 'Line diffs and three-way merges'}
-            ]
-        },
-        {
-            title: 'Platform',
-            summary: 'The Electron main process, a background service, a database client and the helpers they share.',
-            packages: [
-                {name: 'Shell', link: '/shell/', blurb: 'Menus, updates and windows'},
-                {name: 'Service', link: '/service/', blurb: 'A launchd job or systemd service'},
-                {name: 'Database', link: '/database/', blurb: 'Browse and query SQLite and MySQL'},
-                {name: 'Utils', link: '/utils/', blurb: 'Deadlines, atomic writes and path checks'}
-            ]
-        },
-        {
-            title: 'Canvas',
-            summary: 'Documents a person and an agent draw and plan in together.',
-            packages: [
-                {name: 'Drawing', link: '/drawing/', blurb: 'Shapes, geometry and SVG export'},
-                {name: 'Diagram', link: '/diagram/', blurb: 'Directed graphs with layered layout'},
-                {name: 'Plan', link: '/plan/', blurb: 'Plan trees with operations and permissions'}
-            ]
-        }
-    ];
+    import { PACKAGE_AREAS } from '../packages.ts';
 </script>
 
 <style scoped>

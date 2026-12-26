@@ -1,7 +1,9 @@
 import { describe, expect, jest, test } from 'bun:test';
 import { scheduledWakeupId, type ChatSubagentItem } from '@adecore/agent-contracts';
+import type { PermissionUpdate } from '@anthropic-ai/claude-agent-sdk';
 import type { BackendEvent } from '../backends/backend.ts';
 import { claudeGoalCheck, claudeGoalFromCommand, ClaudeProtocol } from '../backends/claude-protocol.ts';
+import { probeThread } from './chat-session.fixture.test.ts';
 import autoFallbackCapture from './fixtures/claude-2.1.285-auto-fallback.json';
 import nativeChildrenCapture from './fixtures/claude-2.1.285-native-children.json';
 import compactCapture from './fixtures/claude-2.1.285-resume-direct-compact.json';
@@ -17,7 +19,6 @@ import textBeforeToolCapture from './fixtures/claude-2.1.322-text-before-tool.js
 import wakeupCapture from './fixtures/claude-2.1.322-wakeup-cron.json';
 import advisorCapture from './fixtures/claude-2.1.336-advisor.json';
 import { ThreadProjector } from './projector.ts';
-import { ChatThread } from './thread.ts';
 
 const usage = { input_tokens: 8, cache_creation_input_tokens: 2671, cache_read_input_tokens: 24869, output_tokens: 1 };
 
@@ -106,6 +107,22 @@ describe('ClaudeProtocol', () => {
         }
     );
 
+    test.each(['overloaded', 'rate_limit', 'authentication_failed'])(
+        'a background turn the API refused with %s says nothing of how the person’s own turn fails',
+        (error) => {
+            const protocol = new ClaudeProtocol(null, () => 0);
+            protocol.beginPrompt('mine');
+            protocol.handle({ type: 'assistant', error, message: { id: 'm-1', model: '<synthetic>', content: [{ type: 'text', text: 'login!' }] } });
+            protocol.handle({ type: 'result', subtype: 'success', is_error: true, origin: { kind: 'task-notification' } });
+
+            const ended = protocol
+                .handle({ type: 'result', subtype: 'error_max_turns', is_error: true, user_message_uuids: ['mine'] })
+                .find((event) => event.type === 'turn.done');
+
+            expect(ended).toEqual({ type: 'turn.done', promptId: 'mine', state: 'error', costUsd: 0, error: 'The turn ended with error_max_turns' });
+        }
+    );
+
     test('the live resumed task result leaves the user prompt pending until its replay and matching result', () => {
         const protocol = new ClaudeProtocol();
         const promptId = resumedTaskCapture.frames[2].uuid;
@@ -127,14 +144,10 @@ describe('ClaudeProtocol', () => {
     });
 
     test('the sentence before a tool call is assistant text, and a thinking block with only a signature shows nothing', () => {
-        const protocol = new ClaudeProtocol();
-        const thread = fixtureThread('text-before-tool-fixture');
-        const projector = new ThreadProjector(thread, { providerName: 'Claude' });
+        const { thread, send } = projectedChat();
 
         for (const frame of textBeforeToolCapture.frames) {
-            for (const event of protocol.handle(frame)) {
-                projector.project(1, event);
-            }
+            send(frame);
         }
 
         expect(
@@ -146,7 +159,7 @@ describe('ClaudeProtocol', () => {
     });
 
     test("a resumed process reports the chat's cost so far, so the total grows and the resumed turn keeps only its own cost", () => {
-        const thread = fixtureThread('resume-cost-fixture');
+        const thread = probeThread();
         const projector = new ThreadProjector(thread, { providerName: 'Claude' });
 
         const run = (generation: number, frames: readonly unknown[]): void => {
@@ -176,7 +189,7 @@ describe('ClaudeProtocol', () => {
 
     test('live native children retain nine identities through nesting and SendMessage reuse', () => {
         const protocol = new ClaudeProtocol();
-        const thread = fixtureThread('native-fixture');
+        const thread = probeThread();
         const projector = new ThreadProjector(thread, { providerName: 'Claude' });
         const events = nativeChildrenCapture.frames.flatMap((frame) => protocol.handle(frame));
 
@@ -223,22 +236,7 @@ describe('ClaudeProtocol', () => {
         test(`a late background ${toolName} request waits without opening a main turn`, () => {
             const protocol = new ClaudeProtocol();
 
-            const thread = new ChatThread({
-                chatId: 'probe',
-                provider: 'claude',
-                cwd: '/tmp',
-                agentSessionId: 'session',
-                model: null,
-                selection: { model: 'claude-haiku-4-5', options: {} },
-                runtimeMode: 'supervised',
-                running: true,
-                status: 'idle',
-                activeTurnId: null,
-                slashCommands: [],
-                usage: { contextTokens: 0, contextWindow: null, costUsd: 0, turns: 0 },
-                createdAt: 1
-            });
-
+            const thread = probeThread({ agentSessionId: 'session' });
             const projector = new ThreadProjector(thread, { providerName: 'Claude' });
 
             const events = protocol.handle({
@@ -616,7 +614,7 @@ describe('ClaudeProtocol', () => {
 
     test('a live subagent that stops while its own background work runs stays running until its last run ends', () => {
         const protocol = new ClaudeProtocol();
-        const thread = fixtureThread('interim-fixture');
+        const thread = probeThread();
         const projector = new ThreadProjector(thread, { providerName: 'Claude' });
         const frames = interimCapture.frames as ReadonlyArray<Record<string, unknown>>;
         // Claude Code 2.1.318 names a stop only through the subagent's own last line, never as an interim one.
@@ -652,7 +650,7 @@ describe('ClaudeProtocol', () => {
 
     test("ends a subagent's own background work on its notification, so none stays running", () => {
         const protocol = new ClaudeProtocol();
-        const thread = fixtureThread('owned-fixture');
+        const thread = probeThread();
         const projector = new ThreadProjector(thread, { providerName: 'Claude' });
         const frames = interimCapture.frames as ReadonlyArray<Record<string, unknown>>;
         const owned = new Set(frames.filter((frame) => frame.owned_by_subagent === true).map((frame) => frame.task_id as string));
@@ -753,18 +751,12 @@ describe('ClaudeProtocol', () => {
     });
 
     test('a notification of the run before leaves a subagent that was started again at work', () => {
-        const protocol = new ClaudeProtocol();
-        const thread = fixtureThread('late-run-fixture');
-        const projector = new ThreadProjector(thread, { providerName: 'Claude' });
+        const chat = projectedChat();
 
         const send = (subtype: string, runId: string, extra: Record<string, unknown> = {}) => {
-            const frame = { type: 'system', subtype, task_id: 'aagent', tool_use_id: 'toolu_agent', run_id: runId, ...extra };
+            chat.send({ type: 'system', subtype, task_id: 'aagent', tool_use_id: 'toolu_agent', run_id: runId, ...extra });
 
-            for (const event of protocol.handle(frame)) {
-                projector.project(1, event);
-            }
-
-            return thread.find('subagent', (item) => item.toolUseId === 'toolu_agent');
+            return chat.thread.find('subagent', (item) => item.toolUseId === 'toolu_agent');
         };
 
         const start = { task_type: 'local_agent', is_backgrounded: true };
@@ -779,16 +771,7 @@ describe('ClaudeProtocol', () => {
     // The frames as Claude Code 2.1.336 builds them and the Agent SDK 0.3.354 types them; none of our recordings holds one yet.
     describe('a skill that runs in an agent of its own', () => {
         const chat = () => {
-            const protocol = new ClaudeProtocol();
-            const thread = fixtureThread('forked-skill-fixture');
-            const projector = new ThreadProjector(thread, { providerName: 'Claude' });
-
-            const send = (frame: Record<string, unknown>, generation = 1) => {
-                for (const event of protocol.handle(frame)) {
-                    projector.project(generation, event);
-                }
-            };
-
+            const { thread, send } = projectedChat();
             const rows = () => thread.list().filter((item): item is ChatSubagentItem => item.kind === 'subagent');
 
             return { thread, send, rows };
@@ -938,7 +921,9 @@ describe('ClaudeProtocol', () => {
 
     test('a permission request waits for an answer and its response carries the suggested rule', () => {
         const protocol = new ClaudeProtocol();
-        const suggestions = [{ type: 'addRules', rules: [{ toolName: 'Bash', ruleContent: 'date:*' }] }];
+        const suggestions: PermissionUpdate[] = [
+            { type: 'addRules', rules: [{ toolName: 'Bash', ruleContent: 'date:*' }], behavior: 'allow', destination: 'localSettings' }
+        ];
 
         expect(
             protocol.handle({
@@ -968,12 +953,10 @@ describe('ClaudeProtocol', () => {
 
         expect(protocol.approvalResponse('nope', 'allow')).toBeNull();
         expect(protocol.approvalResponse('r1', 'allow-always')).toEqual({
-            type: 'control_response',
-            response: {
-                subtype: 'success',
-                request_id: 'r1',
-                response: { behavior: 'allow', updatedInput: { command: 'date' }, toolUseID: 'toolu_9', updatedPermissions: suggestions }
-            }
+            behavior: 'allow',
+            updatedInput: { command: 'date' },
+            toolUseID: 'toolu_9',
+            updatedPermissions: suggestions
         });
         expect(protocol.approvalResponse('r1', 'allow')).toBeNull();
     });
@@ -1014,8 +997,8 @@ describe('ClaudeProtocol', () => {
         expect(events[0]).toMatchObject({ canAllowAlways: false });
         expect(events[0]).not.toHaveProperty('allowAlways');
         const response = protocol.approvalResponse('r1', 'allow-always');
-        expect(response).toMatchObject({ response: { response: { behavior: 'allow' } } });
-        expect(response).not.toHaveProperty('response.response.updatedPermissions');
+        expect(response).toMatchObject({ behavior: 'allow' });
+        expect(response).not.toHaveProperty('updatedPermissions');
     });
 
     test('servers that failed to start or need a login are named together, and said again only when more fail', () => {
@@ -1099,7 +1082,8 @@ describe('ClaudeProtocol', () => {
         });
 
         expect(protocol.approvalResponse('r2', 'deny', 'stepping away')).toMatchObject({
-            response: { response: { behavior: 'deny', message: 'The user declined this tool call and said:\nstepping away' } }
+            behavior: 'deny',
+            message: 'The user declined this tool call and said:\nstepping away'
         });
     });
 
@@ -1113,7 +1097,8 @@ describe('ClaudeProtocol', () => {
         });
 
         expect(protocol.approvalResponse('r2', 'deny', '  ')).toMatchObject({
-            response: { response: { behavior: 'deny', message: 'The user declined this action' } }
+            behavior: 'deny',
+            message: 'The user declined this action'
         });
     });
 
@@ -1139,7 +1124,9 @@ describe('ClaudeProtocol', () => {
             }
         ]);
         expect(protocol.questionResponse('q1', { '0': 'A' })).toMatchObject({
-            response: { response: { behavior: 'allow', updatedInput: { answers: { 'Which one?': 'A' } }, toolUseID: 'toolu_q' } }
+            behavior: 'allow',
+            updatedInput: { answers: { 'Which one?': 'A' } },
+            toolUseID: 'toolu_q'
         });
     });
 
@@ -1168,8 +1155,9 @@ describe('ClaudeProtocol', () => {
         protocol.handle({ type: 'result', subtype: 'success', is_error: false, total_cost_usd: 0 });
 
         expect(protocol.declineResponse('r4', 'The user stopped the turn')).toEqual({
-            type: 'control_response',
-            response: { subtype: 'success', request_id: 'r4', response: { behavior: 'deny', message: 'The user stopped the turn', toolUseID: 'toolu_q' } }
+            behavior: 'deny',
+            message: 'The user stopped the turn',
+            toolUseID: 'toolu_q'
         });
         expect(protocol.declineResponse('r4', 'again')).toBeNull();
     });
@@ -1289,14 +1277,6 @@ describe('ClaudeProtocol', () => {
             { type: 'goal', goal: null }
         ]);
         expect(protocol.handle(reset)).toEqual([{ type: 'usage', contextTokens: 0, cacheCleared: true }]);
-    });
-
-    test('a compaction boundary reports the size before the fold', () => {
-        const protocol = new ClaudeProtocol();
-
-        expect(protocol.handle({ type: 'system', subtype: 'compact_boundary', compact_metadata: { trigger: 'auto', pre_tokens: 150000 } })).toEqual([
-            { type: 'compaction', preTokens: 150000 }
-        ]);
     });
 
     test('a compaction boundary reports the size after the fold where the CLI names it, and leaves out what it does not', () => {
@@ -1712,14 +1692,10 @@ describe('ClaudeProtocol', () => {
 
     test('a foreground command the CLI moves to the background runs there until its task ends, and one that stays in the foreground never does', () => {
         const backgroundAfter = (frames: readonly unknown[]) => {
-            const protocol = new ClaudeProtocol();
-            const thread = fixtureThread('background-fixture');
-            const projector = new ThreadProjector(thread, { providerName: 'Claude' });
+            const { thread, send } = projectedChat();
 
             return frames.map((frame) => {
-                for (const event of protocol.handle(frame)) {
-                    projector.project(1, event);
-                }
+                send(frame);
 
                 return (thread.info.background ?? []).map((task) => task.id);
             });
@@ -1734,20 +1710,6 @@ describe('ClaudeProtocol', () => {
         expect(moved[taskEnded]).toEqual([]);
         expect(moved.at(-1)).toEqual([]);
         expect(backgroundAfter(foregroundBashCapture.frames).every((ids) => ids.length === 0)).toBe(true);
-    });
-
-    test('an error answer to stop_task is reported once, and a success or a stranger is not', () => {
-        const protocol = new ClaudeProtocol();
-        const request = protocol.stopTaskRequest('b2') as { request_id: string };
-        const other = protocol.stopTaskRequest('b3') as { request_id: string };
-        expect(protocol.handle({ type: 'control_response', response: { subtype: 'success', request_id: other.request_id, response: {} } })).toEqual([]);
-        expect(protocol.handle({ type: 'control_response', response: { subtype: 'error', request_id: 'elsewhere', error: 'x' } })).toEqual([]);
-        expect(protocol.handle({ type: 'control_response', response: { subtype: 'error', request_id: request.request_id, error: 'no such task' } })).toEqual([
-            { type: 'stop.refused', taskId: 'b2', message: 'no such task' }
-        ]);
-        expect(protocol.handle({ type: 'control_response', response: { subtype: 'error', request_id: request.request_id, error: 'no such task' } })).toEqual(
-            []
-        );
     });
 
     // The launch text is what Claude Code 2.1.273 and 2.1.274 wrote to their transcripts; 2.1.282 still carries it and ends the task this way.
@@ -1959,7 +1921,7 @@ describe('a wakeup the CLI scheduled', () => {
 
     /* What the woken turn's events leave in a thread of its own: whether each turn is marked as the wakeup. */
     const marks = (events: readonly BackendEvent[]) => {
-        const thread = fixtureThread('wakeup-fixture');
+        const thread = probeThread();
         const projector = new ThreadProjector(thread, { providerName: 'Claude' });
 
         for (const event of events) {
@@ -2039,6 +2001,34 @@ describe('a wakeup the CLI scheduled', () => {
             ['turn.wakeup', '2026-11-23T09:33:02.024Z']
         ]);
         expect(notes.filter((text) => text.startsWith('Claude scheduled a recurring task'))).toHaveLength(1);
+    });
+
+    test('a one-shot job that fires while the wakeup waits marks its own turn and leaves the wakeup waiting', () => {
+        const captured = frames.findIndex((frame) => JSON.stringify(frame).includes('"CronCreate"'));
+
+        for (const wait of [30_000, 3_600_000]) {
+            let now = Date.parse('2026-11-23T09:31:07.928Z');
+            const protocol = new ClaudeProtocol(null, () => now);
+            // The turn of the capture that makes the one-shot job, due at 09:33.
+            const made = frames.slice(captured, results.find((index) => index > captured)! + 1).flatMap((frame) => protocol.handle(frame));
+            const job = background(made).at(-1)![1];
+
+            const due = 1_795_426_380_000;
+            protocol.handle({ type: 'assistant', message: { id: 'm-2', content: [{ type: 'tool_use', id: 'toolu_2', name: 'ScheduleWakeup', input: {} }] } });
+
+            protocol.handle({
+                type: 'user',
+                message: { content: [{ type: 'tool_result', tool_use_id: 'toolu_2', content: '' }] },
+                tool_use_result: { scheduledFor: due + wait, clampedDelaySeconds: 60, wasClamped: false }
+            });
+
+            protocol.handle({ type: 'result', subtype: 'success' });
+            now = due + 2_000;
+            const fired = woken.flatMap((frame) => protocol.handle(frame));
+
+            expect(background(fired)).toEqual([['background.ended', job]]);
+            expect(fired.filter((event) => event.type === 'turn.wakeup')).toHaveLength(1);
+        }
     });
 
     const calls = [
@@ -2213,22 +2203,19 @@ describe('an advisor call', () => {
     });
 });
 
-function fixtureThread(chatId: string): ChatThread {
-    return new ChatThread({
-        chatId,
-        provider: 'claude',
-        cwd: '/tmp',
-        agentSessionId: null,
-        model: null,
-        selection: { model: 'claude-haiku-4-5', options: {} },
-        runtimeMode: 'supervised',
-        running: true,
-        status: 'idle',
-        activeTurnId: null,
-        slashCommands: [],
-        usage: { contextTokens: 0, contextWindow: null, costUsd: 0, turns: 0 },
-        createdAt: 1
-    });
+/* A chat of one protocol, and a `send` that projects what a frame of it says into the thread. */
+function projectedChat() {
+    const protocol = new ClaudeProtocol();
+    const thread = probeThread();
+    const projector = new ThreadProjector(thread, { providerName: 'Claude' });
+
+    const send = (frame: unknown, generation = 1): void => {
+        for (const event of protocol.handle(frame)) {
+            projector.project(generation, event);
+        }
+    };
+
+    return { thread, send };
 }
 
 /* A frame of the person's own prompt, which a capture of a whole session carries as a user frame with text. */

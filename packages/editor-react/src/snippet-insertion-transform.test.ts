@@ -1,49 +1,20 @@
 import './test-setup.ts';
 import { afterEach, expect, test } from 'bun:test';
 import { mountEditor } from '@adecore/editor/testing';
-import type { WorkerRequestPort } from '@adecore/editor/worker-client';
 import { EditorLanguage } from './editor-language.ts';
 import type { LanguageHost } from './host-types.ts';
 import { ProjectLanguage } from './project-language.ts';
-import type { SnippetTransformInput, SnippetTransformOutput } from './snippet-transform-protocol.ts';
-import { FakeLanguageService, ManualTimers } from './testing.ts';
+import { insertSnippet } from './snippet-insert.ts';
+import { FakeTransformPort } from './test-support.ts';
+import { FakeLanguageService, ManualTimers, settle } from './testing.ts';
 
 const cleanup: (() => void)[] = [];
 
 afterEach(() => cleanup.splice(0).forEach((dispose) => dispose()));
 
-async function settle(): Promise<void> {
-    await new Promise<void>((done) => setImmediate(done));
-}
-
-class Port implements WorkerRequestPort {
-    readonly events = new EventTarget();
-    readonly requests: SnippetTransformInput[] = [];
-    stops = 0;
-    addEventListener = this.events.addEventListener.bind(this.events);
-    removeEventListener = this.events.removeEventListener.bind(this.events);
-
-    postMessage(request: SnippetTransformInput): void {
-        this.requests.push(request);
-    }
-
-    terminate(): void {
-        this.stops++;
-    }
-
-    answer(values: string[]): void {
-        const data: SnippetTransformOutput = { type: 'transformed', id: this.requests.at(-1)!.id, values };
-        this.events.dispatchEvent(Object.assign(new Event('message'), { data }));
-    }
-
-    fail(): void {
-        this.events.dispatchEvent(Object.assign(new Event('error'), { message: 'cannot load' }));
-    }
-}
-
 async function mount(source: string, text = 'fo', mode: 1 | 2 = 1, host: LanguageHost = {}) {
     const mounted = mountEditor({ text, language: 'typescript' });
-    const port = new Port();
+    const port = new FakeTransformPort();
     const service = new FakeLanguageService();
     service.respond('textDocument/completion', () => [{ label: 'foo', insertText: source, insertTextFormat: 2, insertTextMode: mode }, { label: 'food' }]);
     const notices: string[] = [];
@@ -78,8 +49,8 @@ test('variable transforms wait once for every caret and insert with fields in on
     await settle();
 
     expect(mounted.editor.getText()).toBe('fo\nfo');
-    expect(mounted.port.requests).toHaveLength(1);
-    expect(mounted.port.requests[0]!.jobs.map((job) => job.value)).toEqual(['1', '2']);
+    expect(mounted.port.messages).toHaveLength(1);
+    expect(mounted.port.messages[0]!.jobs.map((job) => job.value)).toEqual(['1', '2']);
 
     mounted.port.answer(['left', 'right']);
     await pending;
@@ -98,8 +69,8 @@ test('identical variable jobs share a result and preserve parents and multiline 
     const pending = mounted.accept();
     await settle();
 
-    expect(mounted.port.requests[0]!.jobs).toHaveLength(1);
-    expect(mounted.port.requests[0]!.jobs[0]!.value).toBe('file_name.ts');
+    expect(mounted.port.messages[0]!.jobs).toHaveLength(1);
+    expect(mounted.port.messages[0]!.jobs[0]!.value).toBe('file_name.ts');
 
     mounted.port.answer(['a\nb\n']);
     await pending;
@@ -189,12 +160,12 @@ test('a newer accept supersedes a waiting accept without inserting its raw fallb
     await settle();
 
     expect(mounted.editor.getText()).toBe('fo');
-    expect(mounted.port.requests).toHaveLength(1);
+    expect(mounted.port.messages).toHaveLength(1);
 
     mounted.port.answer(['old']);
     await settle();
 
-    expect(mounted.port.requests).toHaveLength(2);
+    expect(mounted.port.messages).toHaveLength(2);
 
     mounted.port.answer(['new']);
     await Promise.all([first, second]);
@@ -209,7 +180,7 @@ test('transform ranges count toward the combined completion limit before a worke
     await mounted.accept();
 
     expect(mounted.editor.getText()).toBe(text);
-    expect(mounted.port.requests).toHaveLength(0);
+    expect(mounted.port.messages).toHaveLength(0);
     expect(mounted.notices).toEqual(['Too large to insert']);
 });
 
@@ -218,9 +189,7 @@ test('a deterministic worker range refusal cannot insert raw values', async () =
     const pending = mounted.accept();
     await settle();
 
-    mounted.port.events.dispatchEvent(
-        Object.assign(new Event('message'), { data: { type: 'error', id: mounted.port.requests[0]!.id, kind: 'range', message: 'budget' } })
-    );
+    mounted.port.reply({ type: 'error', id: mounted.port.messages[0]!.id, kind: 'range', message: 'budget' });
 
     await pending;
 
@@ -228,12 +197,26 @@ test('a deterministic worker range refusal cannot insert raw values', async () =
     expect(mounted.notices).toEqual(['Too large to insert']);
 });
 
+test('a refusal for an insertion the person typed past says nothing', async () => {
+    const mounted = await mount('');
+    const at = mounted.editor.getCaret();
+    const inserting = insertSnippet(mounted.language, mounted.language.snippets, '${TM_FILENAME/(.*)/$1/}', [{ range: { start: at, end: at } }]);
+    await settle();
+    mounted.type('x');
+
+    mounted.port.reply({ type: 'error', id: mounted.port.messages[0]!.id, kind: 'range', message: 'budget' });
+
+    expect(await inserting).toBe(false);
+    expect(mounted.editor.getText()).toBe('fox');
+    expect(mounted.notices).toEqual([]);
+});
+
 test('an invalid transform pattern refuses the whole accept without starting a worker', async () => {
     const mounted = await mount('${TM_FILENAME/(/$1/}$1');
     await mounted.accept();
 
     expect(mounted.editor.getText()).toBe('fo');
-    expect(mounted.port.requests).toHaveLength(0);
+    expect(mounted.port.messages).toHaveLength(0);
     expect(mounted.notices).toHaveLength(1);
 });
 
@@ -288,7 +271,7 @@ test('editors of one project share the client and closing one preserves the othe
     const second = language.snippets.transformVariables(job('b'));
     await settle();
 
-    expect(mounted.port.requests).toHaveLength(1);
+    expect(mounted.port.messages).toHaveLength(1);
 
     mounted.port.answer(['A']);
 
@@ -312,7 +295,7 @@ test('a worker crash after ready refuses insertion and reports failure', async (
     const mounted = await mount('${TM_FILENAME/(.*)/$1/}$1');
     const pending = mounted.accept();
     await settle();
-    mounted.port.events.dispatchEvent(Object.assign(new Event('message'), { data: { type: 'ready' } }));
+    mounted.port.reply({ type: 'ready' });
     mounted.port.fail();
     await pending;
 

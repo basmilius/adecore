@@ -130,7 +130,7 @@ describe('Stop while a turn is starting', () => {
 
     test('warns about a stuck start without killing it or timing out an accepted turn', async () => {
         const clock = new ManualClock();
-        const blocked = rig({ clock } as Partial<ChatSessionOptions>, true);
+        const blocked = rig({ clock }, true);
         blocked.session.send('go');
         clock.advance(60000);
         expect(blocked.session.thread.list().some((item) => item.kind === 'note' && item.level === 'warning')).toBe(true);
@@ -1065,7 +1065,8 @@ describe('a new process on the session of the one before it', () => {
 
     test.each([
         ['a change replaced it', (session: ChatSession) => void session.setAccount('claude-work')],
-        ['it was let go', (session: ChatSession) => void session.dropProcess()]
+        ['it was let go', (session: ChatSession) => void session.dropProcess()],
+        ['the host ended it', (session: ChatSession) => session.end('Stopped')]
     ])('starts once that one is gone, after %s', async (_shape, end) => {
         const { run, starts, exits } = await withSlowExit();
         end(run.session);

@@ -1,4 +1,4 @@
-export interface ComposerMenuAriaInput {
+interface ComposerMenuAriaInput {
     label: string;
     listId: string;
     open: boolean;

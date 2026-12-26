@@ -4,6 +4,11 @@ import { MIN_THUMB, overflows, pageToward, scrollAfterDrag, thumbOf } from './sc
 describe('an overlay scrollbar thumb', () => {
     test('is as long a share of the track as the view is of the content', () => {
         expect(thumbOf({ track: 400, view: 400, content: 1600 }, 0)).toEqual({ size: 100, offset: 0 });
+        expect(thumbOf({ track: 200, view: 300, content: 400 }, 50)).toEqual({ size: 150, offset: 25 });
+    });
+
+    test('fills the track when there is nothing to scroll', () => {
+        expect(thumbOf({ track: 200, view: 300, content: 300 }, 0)).toEqual({ size: 200, offset: 0 });
     });
 
     test('runs from the start of the track to its end as the content scrolls through', () => {

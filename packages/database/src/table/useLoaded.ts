@@ -1,7 +1,8 @@
 import { messageOf } from '@adecore/ui';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
+import { useStableCallback } from '../use-stable-callback.ts';
 
-export interface Loaded<T> {
+interface Loaded<T> {
     /* The last value that arrived; stays while the next one loads, so a page does not vanish under a reload. */
     value: T | null;
     loading: boolean;
@@ -22,19 +23,15 @@ interface State<T> {
  * A value belongs to the hook's owner, which is remounted for a different subject, so it outlives a key change.
  */
 export function useLoaded<T>(load: (signal: AbortSignal) => Promise<T>, key: string): Loaded<T> {
-    const loader = useRef(load);
+    const run = useStableCallback(load);
     const [version, setVersion] = useState(0);
     // Loading is not a state of its own. It means the last answer is not for this key and this version.
     const [state, setState] = useState<State<T>>({ key: '', version: -1, value: null, error: null });
 
     useEffect(() => {
-        loader.current = load;
-    });
-
-    useEffect(() => {
         const controller = new AbortController();
 
-        loader.current(controller.signal).then(
+        run(controller.signal).then(
             (value) => {
                 if (!controller.signal.aborted) {
                     setState({ key, version, value, error: null });
@@ -48,7 +45,7 @@ export function useLoaded<T>(load: (signal: AbortSignal) => Promise<T>, key: str
         );
 
         return () => controller.abort();
-    }, [key, version]);
+    }, [key, version, run]);
 
     const answered = state.key === key && state.version === version;
 

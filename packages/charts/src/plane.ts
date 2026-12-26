@@ -42,7 +42,7 @@ export function crisp(pixel: number): number {
 const RULE_LABEL = 18;
 /* Between the line and the label it carries, above it or below it. */
 const RULE_GAP = 7;
-/* Between the line and the label it carries, beside it. */
+/* How far a label above the plot reaches past its line, on the side away from its text. */
 const RULE_SIDE = 4;
 
 function across(plot: ChartRect, pixel: number): PlotLine {

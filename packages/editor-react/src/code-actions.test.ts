@@ -6,17 +6,10 @@ import { EditorLanguage } from './editor-language.ts';
 import type { EditorNotification } from './host-types.ts';
 import type { ProjectFiles } from './host-types.ts';
 import { ProjectLanguage } from './project-language.ts';
+import { at, range } from './test-support.ts';
 import { FakeLanguageService, ManualTimers, keyOf, settle, type LanguageCall } from './testing.ts';
 
 const uri = 'file:///work/app/src/a.ts';
-
-function at(line: number, character: number) {
-    return { line, character };
-}
-
-function range(line: number, start: number, end: number) {
-    return { start: at(line, start), end: at(line, end) };
-}
 
 const FIX = {
     title: "Change spelling to 'salaryMin'",
@@ -269,6 +262,49 @@ describe('the list', () => {
         expect(requests('workspace/executeCommand')[0]?.params).toMatchObject({ command: 'ts.rename' });
     });
 
+    test('resolves an action again when its preview was left before the answer', async () => {
+        const answers: Array<(action: unknown) => void> = [];
+        const { editor, language, requests, timers } = await setup({
+            actions: [EXTRACT, INLINE],
+            resolve: () => new Promise((resolve) => answers.push(resolve))
+        });
+        const resolved = { ...EXTRACT, edit: { changes: { [uri]: [{ range: range(0, 0, 3), newText: 'const' }] } } };
+
+        await language.codeActions.open();
+        timers.advance(120);
+        editor.press({ key: 'ArrowDown' });
+        answers[0]!(resolved);
+        await settle();
+        editor.press({ key: 'ArrowUp' });
+        editor.press({ key: 'Enter' });
+        answers[1]!(resolved);
+        await settle();
+
+        expect(requests('codeAction/resolve')).toHaveLength(2);
+        expect(editor.getText()).toBe('const salary = 1;');
+    });
+
+    test('tells a person when an action could not be resolved and leaves nothing to do, but still runs its command', async () => {
+        const resolve = () => {
+            throw new LspError('LSP request timed out', ErrorCodes.RequestCancelled);
+        };
+
+        const bare = await setup({ actions: [EXTRACT], resolve });
+        await bare.language.codeActions.open();
+        bare.editor.press({ key: 'Enter' });
+        await settle();
+
+        expect(bare.notices.map((notice) => notice.title)).toEqual(['Could not apply action: LSP request timed out']);
+
+        const command = await setup({ actions: [{ ...EXTRACT, command: { title: 'Extract', command: 'ts.extract' } }], resolve });
+        await command.language.codeActions.open();
+        command.editor.press({ key: 'Enter' });
+        await settle();
+
+        expect(command.notices).toEqual([]);
+        expect(command.requests('workspace/executeCommand')[0]?.params).toMatchObject({ command: 'ts.extract' });
+    });
+
     test('tells a person when there is nothing to do, and when the file has no server for it', async () => {
         const empty = await setup({ actions: [] });
         await empty.language.codeActions.open();
@@ -308,6 +344,21 @@ describe('the commands', () => {
         await language.codeActions.organizeImports();
 
         expect(notices.map((notice) => notice.title)).toEqual(['Imports already organized']);
+    });
+
+    test('says only why the imports could not be organized', async () => {
+        const failing = await setup();
+        failing.service.respond('textDocument/codeAction', () => {
+            throw new LspError('LSP request timed out', ErrorCodes.RequestCancelled);
+        });
+        await failing.language.codeActions.organizeImports();
+
+        expect(failing.notices).toEqual([{ id: 'language-action', kind: 'error', title: 'Could not apply action: LSP request timed out' }]);
+
+        const off = await setup({ served: false });
+        await off.language.codeActions.organizeImports();
+
+        expect(off.notices).toEqual([{ id: 'language-action', kind: 'error', title: 'Code actions unavailable here' }]);
     });
 
     test('formats the document with the editor indentation as one edit', async () => {

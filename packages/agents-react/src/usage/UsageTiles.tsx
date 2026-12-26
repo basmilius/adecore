@@ -1,7 +1,7 @@
 import type { UsageTotals } from '@adecore/agent-contracts';
 import { totalTokensOf } from '@adecore/agent-contracts';
+import { formatTokens } from '@adecore/ui/format';
 import { useTranslation } from 'react-i18next';
-import { formatTokens } from './format';
 import { useMoney } from './money';
 
 interface UsageTilesProps {

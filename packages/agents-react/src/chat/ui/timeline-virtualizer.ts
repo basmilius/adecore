@@ -77,7 +77,7 @@ export function useTimelineVirtualizer({
     const [resolveKeyGetter] = useState(createRowKeyGetter);
     const getItemKey = resolveKeyGetter(rows);
 
-    // Follow the browser's actual end below. Virtual end anchoring drifts when growth still fits without scrolling.
+    // No `anchorTo: 'end'`: virtual end anchoring drifts when growth still fits without scrolling, so `Timeline` follows the browser's actual end.
     // oxlint-disable-next-line react/incompatible-library
     const virtualizer = useVirtualizer({
         count,

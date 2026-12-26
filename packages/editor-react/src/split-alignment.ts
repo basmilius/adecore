@@ -1,12 +1,13 @@
 import type { DiffSplitRow } from '@adecore/merge';
 import type { HostedRow } from './row-host.ts';
 
+const GAP_HEIGHT = 32;
+
 /* Intrinsic heights exclude spacers, so repeated alignment converges without adding its own padding. */
 export function splitAlignment(
     aligned: readonly DiffSplitRow[],
     oldHeight: (line: number) => number,
-    newHeight: (line: number) => number,
-    gapHeight = 32
+    newHeight: (line: number) => number
 ): { old: HostedRow[]; new: HostedRow[] } {
     const rows: { old: HostedRow[]; new: HostedRow[] } = { old: [], new: [] };
     const previous = { old: -1, new: -1 };
@@ -29,8 +30,8 @@ export function splitAlignment(
 
     for (const [index, entry] of aligned.entries()) {
         if (entry.kind === 'gap') {
-            add('old', index, gapHeight, entry.row.id);
-            add('new', index, gapHeight, entry.row.id);
+            add('old', index, GAP_HEIGHT, entry.row.id);
+            add('new', index, GAP_HEIGHT, entry.row.id);
 
             continue;
         }

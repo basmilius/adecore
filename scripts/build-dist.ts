@@ -60,8 +60,8 @@ async function nodeImports(directory: string): Promise<void> {
             let cursor = 0;
 
             for (const match of source.matchAll(pattern)) {
-                output += source.slice(cursor, match.index) + match[1] + (await moduleTarget(path, match[3]!)) + match[4];
-                cursor = match.index! + match[0].length;
+                output += source.slice(cursor, match.index) + match[1] + (await moduleTarget(path, match[3])) + match[4];
+                cursor = match.index + match[0].length;
             }
 
             await writeFile(path, output + source.slice(cursor));

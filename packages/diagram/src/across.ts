@@ -321,7 +321,7 @@ export function placeAcross(layering: Layering): number[] {
 
     if (Number.isFinite(least)) {
         for (let variable = 0; variable < variableCount; variable++) {
-            top[variable] = top[variable]! - least || 0;
+            top[variable]! -= least;
         }
     }
 

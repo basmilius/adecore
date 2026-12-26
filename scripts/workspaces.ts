@@ -12,7 +12,6 @@ export interface PackageManifest {
     dependencies?: Record<string, string>;
     devDependencies?: Record<string, string>;
     peerDependencies?: Record<string, string>;
-    peerDependenciesMeta?: Record<string, { optional?: boolean }>;
     optionalDependencies?: Record<string, string>;
     [key: string]: unknown;
 }
@@ -24,18 +23,18 @@ export interface WorkspacePackage {
 
 export const repositoryRoot = fileURLToPath(new URL('../', import.meta.url));
 
-export function discoverPackages(root = repositoryRoot): WorkspacePackage[] {
-    return readdirSync(join(root, 'packages'), { withFileTypes: true })
+export function discoverPackages(): WorkspacePackage[] {
+    return readdirSync(join(repositoryRoot, 'packages'), { withFileTypes: true })
         .filter((entry) => entry.isDirectory())
         .map((entry) => {
-            const directory = join(root, 'packages', entry.name);
+            const directory = join(repositoryRoot, 'packages', entry.name);
             return { directory, manifest: JSON.parse(readFileSync(join(directory, 'package.json'), 'utf8')) as PackageManifest };
         });
 }
 
 const runtimeGroups = ['dependencies', 'optionalDependencies', 'peerDependencies'] as const;
 
-export function internalDependencies(manifest: PackageManifest, includeDevelopment = false): string[] {
+function internalDependencies(manifest: PackageManifest, includeDevelopment = false): string[] {
     const groups = includeDevelopment ? [...runtimeGroups, 'devDependencies' as const] : runtimeGroups;
     return [...new Set(groups.flatMap((group) => Object.keys(manifest[group] ?? {})).filter((name) => name.startsWith('@adecore/')))];
 }
@@ -104,7 +103,7 @@ export async function publishWorkspaces(packages: WorkspacePackage[], concurrenc
 
     while (pending.length > 0 && !failed) {
         for (let i = 0; i < pending.length && running.size < concurrency;) {
-            const pkg = pending[i]!;
+            const pkg = pending[i];
             if (!internalDependencies(pkg.manifest).every((name) => completed.has(name))) {
                 i += 1;
                 continue;
@@ -150,7 +149,7 @@ export function releaseVersion(value: string): string {
 
 /* Whether a release version carries prerelease identifiers, which publish under `next` so `latest` stays on the last stable version. */
 export function isPrerelease(value: string): boolean {
-    return releaseVersion(value).split('+')[0]!.includes('-');
+    return releaseVersion(value).split('+')[0].includes('-');
 }
 
 /* Fails when the GitHub prerelease flag of a release disagrees with its version, as either one alone would pick the wrong npm tag. */

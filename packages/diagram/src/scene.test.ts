@@ -44,13 +44,15 @@ describe('diagramScene', () => {
         expect(JSON.stringify(scene)).not.toContain('#');
     });
 
-    test('a group is outlined with the dash and label baseline of the SVG', () => {
+    test('a group is outlined with the dash, corners and label baseline of the SVG', () => {
         const group = diagramScene(document).elements[0]!;
         const svg = toSvg(document);
         const label = /<text x="([\d.-]+)" y="([\d.-]+)"[^>]*font-weight="600"/.exec(svg)!;
+        const radius = / rx="(\d+)"/.exec(svg)![1];
 
         expect(group.paths[0]).toMatchObject({ strokeWidth: 1, dash: [6, 4], fill: null, stroke: { tone: 'purple', palette: 'ink' } });
         expect(svg).toContain('stroke-width="1" stroke-dasharray="6 4"');
+        expect(group.paths[0]?.d).toContain(`A${radius} ${radius} `);
         expect(group.text[0]).toMatchObject({ x: Number(label[1]), y: Number(label[2]), bold: true, align: 'left' });
     });
 });

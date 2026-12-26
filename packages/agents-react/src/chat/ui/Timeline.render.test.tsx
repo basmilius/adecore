@@ -1,22 +1,18 @@
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import { createPage } from '@adecore/editor/testing';
 import { Activity, act, Profiler } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { ChatThreadInfo, ChatThreadItem } from '../../chat-sink';
 import { ChatHostProvider, type ChatHost, type CommandLook, type ToolLook } from '../../host/host';
-import { ChatScopeContext, type ChatScope } from '../../scope';
+import { lendPage } from '../../page-globals.fixture.test';
+import { ChatScopeContext } from '../../scope';
+import { IDLE_TRANSPORT, testScope } from '../../scope.fixture.test';
 import { useChats } from '../../state/chats';
 import { ManualResizeObserver, nameOf, renderTracker, type Fiber } from '../render-harness.fixture.test';
-import { jumpToTimelineItem, timelineAtEnd } from '../timeline-scroll';
+import { jumpToTimelineItem, jumpToTimelineTurn, timelineAtEnd } from '../timeline-scroll';
 import { Timeline } from './Timeline';
 
-const scope: ChatScope = {
-    id: 'render-test',
-    keyOf: (chatId) => `render-test/${chatId}`,
-    owns: (key) => key.startsWith('render-test/'),
-    transport: { status: 'open', request: async () => ({}), on: () => () => {}, subscribeStatus: () => () => {} } as unknown as ChatScope['transport'],
-    chats: { loadEarlier: async () => undefined } as unknown as ChatScope['chats']
-};
+const scope = testScope('render-test', { transport: IDLE_TRANSPORT, chats: { loadEarlier: async () => undefined } });
 
 const KEY = scope.keyOf('chat');
 
@@ -90,20 +86,6 @@ const NO_HOST: Partial<ChatHost> = {};
 async function mounted(layout: Layout, activeTurnId: string | null, run: (mount: Mounted) => Promise<void>, setup: Setup = {}): Promise<void> {
     const page = createPage();
 
-    const fromPage = [
-        'window',
-        'document',
-        'Node',
-        'Element',
-        'HTMLElement',
-        'SVGElement',
-        'getComputedStyle',
-        'requestAnimationFrame',
-        'cancelAnimationFrame'
-    ] as const;
-
-    const names = [...fromPage, 'ResizeObserver', 'IS_REACT_ACT_ENVIRONMENT'] as const;
-    const previous = names.map((name) => Object.getOwnPropertyDescriptor(globalThis, name));
     const view = page.window as unknown as { Element: { prototype: object }; HTMLElement: { prototype: object } };
 
     const heightOf = (element: HTMLElement): number => {
@@ -153,30 +135,25 @@ async function mounted(layout: Layout, activeTurnId: string | null, run: (mount:
         configurable: true
     });
 
-    // No styles at all here, so a padding reads as nothing.
-    page.window.getComputedStyle ??= () => ({}) as CSSStyleDeclaration;
     const frames = new Map<number, FrameRequestCallback>();
     let nextFrame = 1;
 
-    page.window.requestAnimationFrame = (callback: FrameRequestCallback) => {
-        const id = nextFrame++;
-        frames.set(id, callback);
+    const restoreGlobals = lendPage(page, {
+        SVGElement: page.window.SVGElement,
+        // No styles at all here, so a padding reads as nothing.
+        getComputedStyle: page.window.getComputedStyle ?? (() => ({})),
+        requestAnimationFrame: (callback: FrameRequestCallback) => {
+            const id = nextFrame++;
+            frames.set(id, callback);
 
-        return id;
-    };
+            return id;
+        },
+        cancelAnimationFrame: (id: number) => {
+            frames.delete(id);
+        },
+        ResizeObserver: ManualResizeObserver
+    });
 
-    page.window.cancelAnimationFrame = (id: number) => {
-        frames.delete(id);
-    };
-
-    (page.window as unknown as { ResizeObserver: unknown }).ResizeObserver = ManualResizeObserver;
-
-    for (const name of fromPage) {
-        Object.defineProperty(globalThis, name, { value: name === 'window' ? page.window : page.window[name], configurable: true });
-    }
-
-    Object.defineProperty(globalThis, 'ResizeObserver', { value: ManualResizeObserver, configurable: true });
-    Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { value: true, configurable: true });
     const root = createRoot(page.host);
     const tracker = renderTracker(page.host);
     const commits: Fiber[][] = [];
@@ -238,16 +215,7 @@ async function mounted(layout: Layout, activeTurnId: string | null, run: (mount:
         await act(async () => root.unmount());
         ManualResizeObserver.all.clear();
         useChats.getState().forget(KEY);
-
-        names.forEach((name, index) => {
-            const descriptor = previous[index];
-
-            if (descriptor === undefined) {
-                Reflect.deleteProperty(globalThis, name);
-            } else {
-                Object.defineProperty(globalThis, name, descriptor);
-            }
-        });
+        restoreGlobals();
     }
 }
 
@@ -458,6 +426,46 @@ test('loading an older page keeps the reader on the same message', async () => {
         { items: items.slice(20) }
     );
 });
+
+for (const [what, jump] of [
+    ['a message', () => jumpToTimelineItem(KEY, 'reply-3')],
+    ['a turn', () => jumpToTimelineTurn(KEY, 'turn-old', 'prompt')]
+] as const) {
+    test(`a jump to ${what} on a page that fails to load says so and is over`, async () => {
+        const items: ChatThreadItem[] = Array.from({ length: 20 }, (_, index) => ({
+            id: `reply-${index + 20}`,
+            kind: 'assistant',
+            turnId: null,
+            createdAt: index + 21,
+            text: `Reply ${index + 20}`,
+            streaming: false
+        }));
+
+        const toasts: unknown[] = [];
+        const load = spyOn(scope.chats, 'loadEarlier').mockImplementation(() => Promise.reject(new Error('No answer')));
+
+        try {
+            await mounted(
+                { rowHeights: Array(21).fill(56), composerHeight: 0, clampScroll: true },
+                null,
+                async () => {
+                    await act(async () => useChats.getState().reset(KEY, infoOf(null), items, { history: { start: 20, cursor: 'g:20' }, pending: [] }));
+                    // The thread itself asks for the page near its top as well.
+                    load.mockClear();
+                    await act(async () => void jump());
+                    expect(load).toHaveBeenCalledTimes(1);
+                    expect(toasts).toEqual([{ kind: 'error', title: 'Could not load earlier messages', description: 'No answer' }]);
+
+                    await act(async () => useChats.getState().apply(KEY, { type: 'item', item: { ...items[0]!, id: 'reply-40', createdAt: 41 } }));
+                    expect(load).toHaveBeenCalledTimes(1);
+                },
+                { items, host: { notify: (toast) => void toasts.push(toast) } }
+            );
+        } finally {
+            load.mockRestore();
+        }
+    });
+}
 
 test('the strip follows a message coming out from under the composer while the reader scrolls inside a long reply', async () => {
     // The second message is in the virtualizer's range the whole time, so only the scroll itself can tell the strip.

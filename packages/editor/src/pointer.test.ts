@@ -118,12 +118,12 @@ describe('clicks', () => {
     test('a press too late or too far from the last starts counting again', () => {
         const { model, pointer } = setup('alpha beta');
         pointer.start(event({ x: 70, y: 5, time: 0 }));
-        pointer.end();
+        pointer.end(event({ x: 70, y: 5, type: 'pointerup' }));
         pointer.start(event({ x: 70, y: 5, time: 501 }));
-        pointer.end();
+        pointer.end(event({ x: 70, y: 5, type: 'pointerup' }));
         expect(selections(model)).toEqual([{ anchor: 7, head: 7 }]);
         pointer.start(event({ x: 75, y: 5, time: 600 }));
-        pointer.end();
+        pointer.end(event({ x: 75, y: 5, type: 'pointerup' }));
         expect(selections(model)).toEqual([{ anchor: 8, head: 8 }]);
     });
 });
@@ -132,11 +132,9 @@ describe('dragging', () => {
     test('selects from the press to the pointer and stops when it goes up', () => {
         const { model, pointer } = setup('alpha beta\ngamma');
         pointer.start(event({ x: 20, y: 5 }));
-        expect(pointer.dragging).toBe(true);
         pointer.move(event({ x: 30, y: 25, type: 'pointermove' }));
         expect(selections(model)).toEqual([{ anchor: 2, head: 14 }]);
         pointer.end(event({ x: 30, y: 25, type: 'pointerup' }));
-        expect(pointer.dragging).toBe(false);
         pointer.move(event({ x: 0, y: 5, type: 'pointermove' }));
         expect(selections(model)).toEqual([{ anchor: 2, head: 14 }]);
     });
@@ -146,6 +144,14 @@ describe('dragging', () => {
         pointer.start(event({ x: 20, y: 5 }));
         pointer.move(event({ x: 80, y: 5, id: 2, type: 'pointermove' }));
         expect(selections(model)).toEqual([{ anchor: 2, head: 2 }]);
+    });
+
+    test('goes on when another pointer goes up', () => {
+        const { model, pointer } = setup('alpha beta');
+        pointer.start(event({ x: 20, y: 5 }));
+        pointer.end(event({ x: 80, y: 5, id: 2, type: 'pointerup' }));
+        pointer.move(event({ x: 40, y: 5, type: 'pointermove' }));
+        expect(selections(model)).toEqual([{ anchor: 2, head: 4 }]);
     });
 
     test('drags a box of columns without alt when the column mode is on', () => {
@@ -177,10 +183,11 @@ describe('dragging', () => {
     });
 
     test('lets go of a drag when disposed', () => {
-        const { pointer } = setup('alpha');
+        const { model, pointer } = setup('alpha');
         pointer.start(event({ x: 20, y: 5 }));
         pointer.dispose();
-        expect(pointer.dragging).toBe(false);
+        pointer.move(event({ x: 40, y: 5, type: 'pointermove' }));
+        expect(selections(model)).toEqual([{ anchor: 2, head: 2 }]);
     });
 });
 
@@ -197,6 +204,17 @@ describe('carrying a selection', () => {
         expect(calls.dropCarets).toEqual([9]);
         pointer.end(event({ x: 90, y: 5, type: 'pointerup' }));
         expect(calls.drops).toEqual([{ from: 0, to: 5, offset: 9, copy: false }]);
+    });
+
+    test('carries on when another pointer goes up', () => {
+        const { model, pointer, calls } = setup('alpha beta', { selected });
+        model.setSelections([selected]);
+        pointer.start(event({ x: 20, y: 5 }));
+        pointer.move(event({ x: 90, y: 5, type: 'pointermove' }));
+        pointer.end(event({ x: 90, y: 5, id: 7, type: 'pointerup' }));
+        expect(calls.drops).toEqual([]);
+        pointer.end(event({ x: 90, y: 5, type: 'pointerup' }));
+        expect(calls.drops).toHaveLength(1);
     });
 
     test('drops nothing when the pointer is taken away', () => {

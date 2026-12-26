@@ -1,14 +1,7 @@
 import { describe, expect, test } from 'bun:test';
-import i18next from 'i18next';
-import { type ReactNode } from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
 import { ColorWheelPicker, type ColorWheelPickerProps } from './ColorWheelPicker.tsx';
+import { render } from './render.fixture.test.tsx';
 import { Select } from './Select.tsx';
-import { UIProvider } from './UIProvider.tsx';
-
-const i18n = i18next.createInstance();
-
-await i18n.init({ lng: 'en', fallbackLng: 'en', resources: {}, interpolation: { escapeValue: false } });
 
 type Tone = 'red' | 'amber' | 'green' | 'blue' | 'violet' | 'gray' | 'stone' | 'plain';
 
@@ -35,10 +28,6 @@ const base: ColorWheelPickerProps<Tone> = {
     colorOf: (id) => `var(--tone-${id})`,
     labelOf: (id) => NAMES[id]
 };
-
-function render(node: ReactNode): string {
-    return renderToStaticMarkup(<UIProvider i18n={i18n}>{node}</UIProvider>);
-}
 
 function classOf(markup: string): string | undefined {
     return /<button[^>]*class="([^"]+)"/.exec(markup)?.[1];

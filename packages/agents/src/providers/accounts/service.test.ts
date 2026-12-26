@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { lstat, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -6,7 +6,7 @@ import type { AgentKind, ProviderAccount, ProviderAccounts, ProviderInfo } from 
 import type { AgentEvent } from '../../events.ts';
 import { memorySecrets } from '../../testing/accounts.ts';
 import { providerFor } from '../../testing/providers.ts';
-import { ProviderAccountsService } from './service.ts';
+import { ProviderAccountsService, type ProviderAccountsOptions } from './service.ts';
 import type { ShadowHomeReport } from './shadow-home.ts';
 import { applySharedConfig, removeSharedConfig, type SharedConfigReport } from './shared-config.ts';
 import type { AccountReading } from './status.ts';
@@ -33,6 +33,14 @@ const signedInProviders = {
         askAccount: async () => ({ signedIn: true, email: null, plan: null, organization: null })
     })
 };
+
+/* A service whose folders all exist, on a machine without a keychain. */
+async function loadedService(home: string, offered: ProviderAccountsOptions['providers']): Promise<ProviderAccountsService> {
+    const service = new ProviderAccountsService({ home, providers: offered, env, secrets: null, folderExists: () => true });
+    await service.load();
+
+    return service;
+}
 
 interface Asked {
     kind: AgentKind;
@@ -97,8 +105,6 @@ describe('ProviderAccountsService', () => {
             },
             removeShared: async (from, into) => {
                 removals.push(`${into} <- ${from}`);
-
-                return [];
             },
             secrets,
             now: () => clock,
@@ -756,6 +762,7 @@ describe('ProviderAccountsService', () => {
         await expect(service.save({ codex_same: { kind: 'codex', home: '~/.codex_personal', shadowHome: '~/.codex' } })).rejects.toThrow(
             'the default Codex account'
         );
+        await expect(service.save({ claude_same: { kind: 'claude', home: '~/.claude/' } })).rejects.toThrow('the default Claude Code account');
 
         const saved = await service.save({ claude_personal: { kind: 'claude', home: '~/.claude_personal' } });
         expect(saved.accounts.claude_personal?.home).toBe('~/.claude_personal');
@@ -817,6 +824,89 @@ describe('ProviderAccountsService', () => {
         expect(secrets?.values.size).toBe(0);
     });
 
+    test('asks again with a secret that was replaced while a check still asked with the old one', async () => {
+        const askedWith: (string | undefined)[] = [];
+        const first = Promise.withResolvers<void>();
+        const release = Promise.withResolvers<void>();
+
+        const service = new ProviderAccountsService({
+            home: dir,
+            providers: {
+                ...providers,
+                list: async () => [{ kind: 'claude', installed: true } as ProviderInfo],
+                get: (kind) => ({
+                    ...providerFor(kind),
+                    askAccount: async (_command, askedEnv) => {
+                        const key = askedEnv.ANTHROPIC_API_KEY;
+                        askedWith.push(key);
+
+                        if (key === 'wrong') {
+                            first.resolve();
+                            await release.promise;
+                        }
+
+                        return { signedIn: key === 'right', email: null, plan: null, organization: null };
+                    }
+                })
+            },
+            env: { HOME, USERPROFILE: HOME },
+            secrets
+        });
+
+        await service.load();
+        const withKey = (value: string) => ({ claude: { kind: 'claude', env: [{ name: 'ANTHROPIC_API_KEY', value, sensitive: true }] } });
+        await service.save(withKey('wrong'));
+        await first.promise;
+        const ready = new Promise<void>((resolve) => {
+            service.listen(() => {
+                if (stateOf(service.snapshot(), 'claude')?.state !== 'checking') {
+                    resolve();
+                }
+            });
+        });
+
+        await service.save(withKey('right'));
+        release.resolve();
+        await ready;
+        expect(askedWith).toEqual(['wrong', 'right']);
+        expect(stateOf(service.snapshot(), 'claude')?.state).toBe('ready');
+    });
+
+    test('keeps a copy of a file it could not read whole, since the next save writes over it', async () => {
+        const path = join(dir, 'providers.json');
+        const broken = '{ "version": 1, "accounts": { "claude": { "kind": "claude", "label": "Work" }, } }';
+        const partly = JSON.stringify({ version: 1, accounts: { claude_personal: { kind: 'claude', home: 42 }, claude: { kind: 'claude', label: 'Work' } } });
+        const logged = spyOn(console, 'error').mockImplementation(() => undefined);
+
+        for (const text of [broken, partly]) {
+            await writeFile(path, text);
+            const service = await make();
+            await service.reorder('claude', ['claude']);
+            expect(await readFile(path, 'utf8')).not.toBe(text);
+            expect(await readFile(`${path}.unreadable`, 'utf8')).toBe(text);
+        }
+
+        expect(logged).toHaveBeenCalledTimes(2);
+        logged.mockRestore();
+    });
+
+    test('tells a provider which config folder no account uses any more', async () => {
+        const forgotten: string[] = [];
+
+        const service = new ProviderAccountsService({
+            home: dir,
+            providers: { ...signedInProviders, get: (kind) => ({ ...signedInProviders.get(kind), forgetHome: (folder) => forgotten.push(folder) }) },
+            env,
+            folderExists: () => true,
+            secrets
+        });
+
+        await service.load();
+        await service.save({ claude_personal: { kind: 'claude', home: '~/.claude_personal' }, claude_other: { kind: 'claude', home: '~/.claude_other' } });
+        await service.save({ claude_personal: { kind: 'claude', label: 'Personal', home: '~/.claude_personal' } });
+        expect(forgotten).toEqual([join(HOME, '.claude_other')]);
+    });
+
     test('refuses a redacted secret it never had, a reserved name and a name set twice', async () => {
         const service = await make();
         const home = '~/.claude_personal';
@@ -837,6 +927,9 @@ describe('ProviderAccountsService', () => {
             ])
         ).rejects.toThrow('A is set twice');
         await expect(refused([{ name: 'KEY', value: 'line\nbreak', sensitive: true }])).rejects.toThrow('printable ASCII');
+        await expect(refused([{ name: 'KEY', value: 'x'.repeat(1_901), sensitive: true }])).rejects.toThrow('longer than the 1900 characters');
+        await refused([{ name: 'KEY', value: 'x'.repeat(1_900), sensitive: true }]);
+        await refused([{ name: 'KEY', value: 'x'.repeat(1_901), sensitive: false }]);
     });
 
     test('refuses a sensitive variable on a machine without a keychain, and says so', async () => {
@@ -947,21 +1040,6 @@ describe('ProviderAccountsService for a CLI that signs in from its chat', () => 
     let dir: string;
     let asked: AgentKind[];
 
-    const make = async (): Promise<ProviderAccountsService> => {
-        const service = new ProviderAccountsService({
-            home: dir,
-            providers: withAcme,
-            env,
-            secrets: null,
-            folderExists: () => true,
-            prepareShadow: async () => ({ linked: [], unshared: [], sharedLogin: false })
-        });
-
-        await service.load();
-
-        return service;
-    };
-
     beforeEach(async () => {
         dir = await mkdtemp(join(tmpdir(), 'ruimte-accounts-'));
         asked = [];
@@ -972,19 +1050,19 @@ describe('ProviderAccountsService for a CLI that signs in from its chat', () => 
     });
 
     test('names it apart from the CLIs a terminal signs in', async () => {
-        const snapshot = (await make()).snapshot();
+        const snapshot = (await loadedService(dir, withAcme)).snapshot();
         expect(snapshot.loginCommands).toEqual({ claude: 'claude auth login' });
         expect(snapshot.chatLogins).toEqual(['acme']);
     });
 
     test('makes it an account in a folder of its own', async () => {
-        const service = await make();
+        const service = await loadedService(dir, withAcme);
         const created = await service.create({ kind: 'acme', label: 'Work' });
         expect(created.accounts.acme_work).toEqual({ kind: 'acme', label: 'Work', home: join(dir, 'accounts', 'acme_work') });
     });
 
     test('takes its account as ready without asking who is signed in', async () => {
-        const service = await make();
+        const service = await loadedService(dir, withAcme);
         await service.create({ kind: 'acme', label: 'Work' });
         await service.refresh();
         expect(service.snapshot().statuses.find((status) => status.id === 'acme_work')).toMatchObject({ state: 'ready' });
@@ -1030,23 +1108,8 @@ describe('ProviderAccountsService for a CLI with a reader of its own', () => {
         await rm(dir, { recursive: true, force: true });
     });
 
-    const make = async (): Promise<ProviderAccountsService> => {
-        const service = new ProviderAccountsService({
-            home: dir,
-            providers: withReaders,
-            env,
-            secrets: null,
-            folderExists: () => true,
-            prepareShadow: async () => ({ linked: [], unshared: [], sharedLogin: false })
-        });
-
-        await service.load();
-
-        return service;
-    };
-
     test('asks the provider who is signed in', async () => {
-        const service = await make();
+        const service = await loadedService(dir, withReaders);
 
         await service.save({ reader_work: { kind: 'reader', home: '~/.reader_work' } });
         await service.refresh();
@@ -1055,11 +1118,11 @@ describe('ProviderAccountsService for a CLI with a reader of its own', () => {
     });
 
     test('names the CLIs whose login nothing notices', async () => {
-        expect((await make()).snapshot().silentLogins).toEqual(['silent']);
+        expect((await loadedService(dir, withReaders)).snapshot().silentLogins).toEqual(['silent']);
     });
 
     test('says by its kind that a CLI without a reader cannot say who is signed in to an account', async () => {
-        const service = await make();
+        const service = await loadedService(dir, withReaders);
 
         await service.save({ silent_work: { kind: 'silent', home: '~/.silent_work' } });
         await service.refresh();
@@ -1097,8 +1160,7 @@ describe('ProviderAccountsService for a CLI without a config folder', () => {
     };
 
     const stateOf = async (): Promise<string | undefined> => {
-        const service = new ProviderAccountsService({ home: dir, providers: withBare, env, secrets: null, folderExists: () => true });
-        await service.load();
+        const service = await loadedService(dir, withBare);
 
         return (await service.refresh()).statuses.find((status) => status.id === 'bare')?.state;
     };
@@ -1121,8 +1183,7 @@ describe('ProviderAccountsService for a CLI without a config folder', () => {
 
     test('asks it once it named one, and offers that sign-in where it says it is signed out', async () => {
         signIn = '/opt/bare acp --login';
-        const service = new ProviderAccountsService({ home: dir, providers: withBare, env, secrets: null, folderExists: () => true });
-        await service.load();
+        const service = await loadedService(dir, withBare);
         const snapshot = await service.refresh();
 
         expect(snapshot.statuses.find((status) => status.id === 'bare')).toMatchObject({ state: 'signed-out' });

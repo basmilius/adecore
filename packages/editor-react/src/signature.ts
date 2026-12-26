@@ -1,5 +1,6 @@
 import type { EditorPosition, EditorTextChange } from '@adecore/editor';
-import type { SignatureHelp, SignatureHelpContext } from '@adecore/lsp';
+import { StaleResultError, type SignatureHelp, type SignatureHelpContext } from '@adecore/lsp';
+import { messageOf } from './error-message.ts';
 import { KEY_PRIORITY } from './key-priority.ts';
 import type { LanguageContext } from './language-context.ts';
 import { isShortcut } from './shortcut-keys.ts';
@@ -7,7 +8,14 @@ import { signatureViewOf } from './signature-model.ts';
 import { realTimers, type Timers } from './timers.ts';
 
 const METHOD = 'textDocument/signatureHelp';
+const TOAST_ID = 'language-signature';
 const PAUSE_MS = 60;
+
+/* The trigger kind of a request a person made, not one that follows typing or the caret. */
+const INVOKED = 1;
+
+/* What the editor inserts for an opener it closes at once. */
+const PAIR = /^(?:\(\)|\[\]|\{\}|""|''|``)$/;
 
 /*
  * The parameters of the call the caret is in, while its arguments are typed. It opens on a trigger
@@ -68,7 +76,7 @@ export class SignatureFeature {
 
     /* Asks for the parameters of the call at the caret, as its key does. */
     invoke(): void {
-        this.ask({ triggerKind: 1, isRetrigger: false });
+        this.ask({ triggerKind: INVOKED, isRetrigger: false });
     }
 
     /* Asks for the parameters as if `(` had just been typed, which is what a call opened by a completion is. */
@@ -126,7 +134,8 @@ export class SignatureFeature {
             return;
         }
 
-        const text = change.changes.length === 1 ? change.changes[0]!.text : '';
+        const inserted = change.changes.length === 1 ? change.changes[0]!.text : '';
+        const text = PAIR.test(inserted) ? inserted[0]! : inserted;
         const last = Array.from(text).at(-1) ?? '';
 
         if (text.length === 1 && options.triggers.includes(last)) {
@@ -160,7 +169,7 @@ export class SignatureFeature {
     }
 
     private async fetch(context: SignatureHelpContext, request: number): Promise<void> {
-        const { editor, uri } = this.language;
+        const { editor, uri, project } = this.language;
         const caret = editor.getCaret();
         this.controller?.abort();
         const controller = new AbortController();
@@ -169,7 +178,16 @@ export class SignatureFeature {
 
         try {
             help = await this.language.service.signatureHelp(uri, caret, context, { signal: controller.signal });
-        } catch {
+        } catch (error) {
+            // A failure while typing is not worth a notice at every key.
+            if (context.triggerKind === INVOKED && request === this.request && !(error instanceof StaleResultError)) {
+                project.host.notify?.({
+                    id: TOAST_ID,
+                    kind: 'error',
+                    title: project.i18n.t('editor:language.signature.failed', { message: messageOf(error) })
+                });
+            }
+
             return;
         }
 

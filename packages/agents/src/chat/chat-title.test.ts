@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { SUGGESTED_TITLE_LIMIT } from '@adecore/agent-contracts';
 import { createAntigravityProvider, createCopilotProvider, createGrokProvider } from '../providers/acp-vendors.ts';
 import type { ChatProvider } from '../providers/provider.ts';
-import { ProviderRegistry } from '../providers/registry.ts';
+import { codexProvider, registryWith } from '../testing/providers.ts';
 import { buildTitlePrompt, namedByOneShot, parseTitle, suggestChatTitle } from './chat-title.ts';
 
 describe('parseTitle', () => {
@@ -50,13 +50,6 @@ describe('namedByOneShot', () => {
     });
 });
 
-function registryWith(installed: string[], providers?: ChatProvider[]): ProviderRegistry {
-    return new ProviderRegistry({
-        ...(providers ? { providers } : {}),
-        detect: async (command) => ({ installed: installed.includes(command), version: installed.includes(command) ? '1.0.0' : null })
-    });
-}
-
 describe('suggestChatTitle', () => {
     const input = { cwd: process.cwd(), prompt: 'Why does the build fail?', answer: 'The lockfile is stale.' };
 
@@ -65,6 +58,27 @@ describe('suggestChatTitle', () => {
         expect((await registryWith(['claude', 'codex']).oneShotProvider('codex'))?.kind).toBe('codex');
         expect(await registryWith([]).oneShotProvider('codex')).toBeNull();
         expect(await suggestChatTitle(registryWith([]), 'codex', input)).toBeNull();
+    });
+
+    test("a chat is named under its own account, and another CLI runs in the host's environment", async () => {
+        const accountIn = (kind: 'codex' | 'grok') => {
+            const provider: ChatProvider = {
+                ...codexProvider,
+                kind,
+                command: [process.execPath],
+                oneShotArgs: () => ['-e', 'console.log(JSON.stringify({ title: process.env.PROBE_ACCOUNT }))']
+            };
+
+            return suggestChatTitle(
+                registryWith([process.execPath], [provider]),
+                'codex',
+                { ...input, env: { PROBE_ACCOUNT: 'work' } },
+                { PROBE_ACCOUNT: 'host' }
+            );
+        };
+
+        expect(await accountIn('codex')).toBe('work');
+        expect(await accountIn('grok')).toBe('host');
     });
 
     test('Antigravity answers first only for its own kind, and after every other CLI otherwise', async () => {

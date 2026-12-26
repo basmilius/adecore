@@ -19,7 +19,7 @@ import { CircleAlert, Lock, Undo2 } from 'lucide-react';
 import type { KeyboardEvent, ReactNode, Ref } from 'react';
 import { useTranslation } from 'react-i18next';
 import { CODE_TEXT } from '../code-text.ts';
-import type { Dialect, TableDraft } from '../ddl/index.ts';
+import type { Dialect, ForeignKeyDraft, TableDraft } from '../ddl/index.ts';
 import { ColumnsEditor } from './ColumnsEditor.tsx';
 import { renameTable } from './edit.ts';
 import { ForeignKeysEditor } from './ForeignKeysEditor.tsx';
@@ -42,8 +42,8 @@ export interface DesignerViewProps {
     /* What the last Apply answered with, kept until the next one. */
     failure: string | null;
     confirming: boolean;
-    /* The columns of a table a foreign key may point at, or `null` while they load. */
-    referenceColumns(table: string): readonly string[] | null;
+    /* The columns of the other table a foreign key points at, or `null` while they load. */
+    referenceColumns(foreignKey: ForeignKeyDraft): readonly string[] | null;
     onChange(draft: TableDraft): void;
     onRequestApply(): void;
     onConfirm(): Promise<void>;
@@ -164,12 +164,11 @@ export function DesignerView({
                     <ColumnsEditor draft={draft} dialect={dialect} disabled={disabled} onChange={onChange} />
                 </Tabs.Panel>
                 <Tabs.Panel value="indexes" render={<ScrollArea axis="both" />} className="grow">
-                    <IndexesEditor draft={draft} dialect={dialect} disabled={disabled} onChange={onChange} />
+                    <IndexesEditor draft={draft} disabled={disabled} onChange={onChange} />
                 </Tabs.Panel>
                 <Tabs.Panel value="foreignKeys" render={<ScrollArea axis="both" />} className="grow">
                     <ForeignKeysEditor
                         draft={draft}
-                        dialect={dialect}
                         disabled={disabled}
                         schema={schema}
                         tables={tables}

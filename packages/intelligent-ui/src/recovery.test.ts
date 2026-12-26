@@ -1,16 +1,8 @@
-import { afterEach, beforeEach, describe, expect, setSystemTime, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
+import { block } from './block.fixture.test.ts';
 import { UI_CATALOG, type UiComponentName } from './catalog.ts';
-import { compileUiBlock } from './compiler.ts';
 import { type UiViewNode } from './model.ts';
 import { evaluateUiBlock, resolveUiChoice, uiChoiceLabel } from './runtime.ts';
-
-// A stopped clock, so a slow runner cannot spend the time budget of a UI block before it is built.
-beforeEach(() => setSystemTime(Date.now()));
-afterEach(() => setSystemTime());
-
-function block(source: string, final = true) {
-    return compileUiBlock(source, { id: 'block', final, limits: { milliseconds: 5000 } });
-}
 
 function choices(source: string): UiViewNode[] {
     return evaluateUiBlock(block(source)).nodes.find((node) => node.type === 'Choices')!.children;
@@ -49,6 +41,12 @@ describe('a malformed prop', () => {
             expect(second!.children.map((child) => child.props.text)).toEqual(['Keep']);
             expect(compiled.fallback.trim()).toBe('Run\nKeep');
         }
+    });
+
+    test('a CodeBlock ends at its closing tag with whitespace before the bracket', () => {
+        const compiled = block('<CodeBlock>x</CodeBlock >\n<Summary>Done</Summary>');
+        expect(compiled.diagnostics).toEqual([]);
+        expect(compiled.nodes.map((node) => node.children[0].props.text)).toEqual(['x', 'Done']);
     });
 
     test('a tag that lost a prop and is never closed ends at its own bracket', () => {
@@ -199,7 +197,7 @@ describe('the text fallback', () => {
         const covered = new Set(Object.values(MARKED).flatMap((source) => nodes(source!)));
 
         for (const [name, entry] of Object.entries(UI_CATALOG)) {
-            const content = Object.keys(entry.schema.shape ?? {}).filter((prop) => !PRESENTATIONAL[name as UiComponentName]?.includes(prop));
+            const content = Object.keys(entry.schema.shape).filter((prop) => !PRESENTATIONAL[name as UiComponentName]?.includes(prop));
 
             if (content.length > 0) {
                 expect(covered.has(name)).toBe(true);
@@ -211,7 +209,7 @@ describe('the text fallback', () => {
             expect(compiled.diagnostics).toEqual([]);
 
             for (const marker of source!.match(/mark[\w./-]*|\b(?:37|91|abcdef1|failed|14:02|warning)\b/g) ?? []) {
-                expect(compiled.fallback).toContain(marker.replace(/^https?:\/\//, ''));
+                expect(compiled.fallback).toContain(marker);
             }
         }
     });

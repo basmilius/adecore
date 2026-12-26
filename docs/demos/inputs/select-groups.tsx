@@ -2,7 +2,7 @@ import { Select } from '@adecore/ui';
 import { useState } from 'react';
 
 export default function SelectGroups() {
-    const [font, setFont] = useState<string | null>('jetbrains');
+    const [font, setFont] = useState('jetbrains');
 
     return (
         <Select

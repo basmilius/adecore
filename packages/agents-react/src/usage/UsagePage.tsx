@@ -1,16 +1,17 @@
 import { USAGE_PROVIDERS, type UsageAccount } from '@adecore/agent-contracts';
 import { Button, CloseButton, Dialog, EmptyState, FormError, IconButton, ScrollArea, Segmented, Select, Skeleton } from '@adecore/ui';
-import { formatClock } from '@adecore/ui/format';
+import { formatClock, formatDay, formatNumber, formatTokens } from '@adecore/ui/format';
 import { ChartNoAxesColumn, RefreshCw } from 'lucide-react';
-import { useCallback, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AccountDot } from '../agents/AccountDot';
 import { useChatHost } from '../host/host';
 import { useChatScope } from '../scope';
-import { useProvidersStore } from '../state/providers';
+import { useProviders } from '../state/providers';
 import { askedKey, summaryPayload, USAGE_PERIODS, useUsage, useUsageStore, type UsageMetric, type UsagePeriod } from '../state/usage';
 import { whenOpen, type ChatTransport } from '../transport';
-import { formatCount, formatDate, formatRateDate, formatTokens, PROVIDER_LABELS } from './format';
+import { formatRateDate, PROVIDER_LABELS } from './format';
+import { useAnswering } from './limits';
 import { useMoney } from './money';
 import { deriveUsage, labelEveryFor } from './summary';
 import { UsageBreakdown } from './UsageBreakdown';
@@ -27,13 +28,6 @@ const ALL_ACCOUNTS = '*';
 /* Over the whole popup rather than the body under the header, so an empty state stands in the middle of the dialog. */
 const DIALOG_CENTER = 'pointer-events-none absolute inset-0';
 
-function useAnswering(transport: ChatTransport): boolean {
-    return useSyncExternalStore(
-        (onChange: () => void) => transport.subscribeStatus(onChange),
-        () => transport.status === 'open'
-    );
-}
-
 /*
  * Which agent CLIs the host has, under an empty usage page: no usage is what a host without any
  * agent looks like too, and the way to fix that is the agent settings.
@@ -41,11 +35,10 @@ function useAnswering(transport: ChatTransport): boolean {
 function HostAgents() {
     const host = useChatHost();
     const { t } = useTranslation('agent-usage');
-    const { id } = useChatScope();
-    const row = useProvidersStore((s) => s.byScope[id]);
-    const installed = (row?.providers ?? []).filter((provider) => provider.installed);
+    const { providers, loaded } = useProviders((row) => row);
+    const installed = providers.filter((provider) => provider.installed);
 
-    if (!row?.loaded) {
+    if (!loaded) {
         return null;
     }
 
@@ -61,10 +54,13 @@ function HostAgents() {
     );
 }
 
+/* The question each host was asked last. Outside the page, since a page that closes leaves its request for the next one to meet. */
+const lastAsked = new Map<string, string>();
+
 /*
  * Asks the host on screen for the period that is up, keeps the answer under the key of the question
- * it answers, and tells the host to keep scanning while the page is here. A late answer to the period
- * before this one never lands, because the key it carries is no longer the one being shown.
+ * it answers, and tells the host to keep scanning while the page is here. Answers can cross, so one to
+ * a question before the last, or its failure, is dropped.
  */
 function useSummary(scopeId: string, transport: ChatTransport, period: UsagePeriod, account: string | null): () => void {
     useEffect(() => {
@@ -80,12 +76,21 @@ function useSummary(scopeId: string, transport: ChatTransport, period: UsagePeri
     const load = useCallback((): void => {
         const payload = summaryPayload(period, account);
         const asked = askedKey(payload);
+        lastAsked.set(scopeId, asked);
         useUsageStore.getState().setLoading(scopeId, true);
 
         transport
             .request('usage.summary', payload)
-            .then((summary) => useUsageStore.getState().receive(scopeId, asked, summary))
-            .catch(() => useUsageStore.getState().fail(scopeId));
+            .then((summary) => {
+                if (lastAsked.get(scopeId) === asked) {
+                    useUsageStore.getState().receive(scopeId, asked, summary);
+                }
+            })
+            .catch(() => {
+                if (lastAsked.get(scopeId) === asked) {
+                    useUsageStore.getState().fail(scopeId);
+                }
+            });
     }, [transport, scopeId, period, account]);
 
     useEffect(() => {
@@ -103,14 +108,15 @@ function useSummary(scopeId: string, transport: ChatTransport, period: UsagePeri
     return load;
 }
 
-function Provenance() {
+/* `shown` says whether numbers stand above it; without them a failure is told in their place. */
+function Provenance({ shown }: { shown: boolean }) {
     const { t } = useTranslation('agent-usage');
     const summary = useUsage((s) => s.summary);
     const currency = useUsage((s) => s.currency);
     const failed = useUsage((s) => s.failed);
 
     if (failed) {
-        return <FormError className="mt-auto text-center">{t('provenance.failed')}</FormError>;
+        return shown ? <FormError className="mt-auto text-center">{t('provenance.failed')}</FormError> : null;
     }
 
     if (summary === null) {
@@ -118,7 +124,7 @@ function Provenance() {
     }
 
     const prices =
-        summary.pricing.fetchedAt === null ? t('provenance.bundledPrices') : t('provenance.fetchedPrices', { date: formatDate(summary.pricing.fetchedAt) });
+        summary.pricing.fetchedAt === null ? t('provenance.bundledPrices') : t('provenance.fetchedPrices', { date: formatDay(summary.pricing.fetchedAt) });
 
     // The rate is named only when it is being used, so a page in dollars says nothing about euros.
     const rate =
@@ -126,7 +132,7 @@ function Provenance() {
 
     return (
         <p className="mt-auto text-center text-xs text-text-muted">
-            {t('provenance.scanned', { count: summary.scan.files, time: formatClock(summary.scan.at), files: formatCount(summary.scan.files) })} · {prices}
+            {t('provenance.scanned', { count: summary.scan.files, time: formatClock(summary.scan.at), files: formatNumber(summary.scan.files) })} · {prices}
             {rate !== null && ` · ${rate}`}
         </p>
     );
@@ -202,6 +208,7 @@ export function UsagePage({ pickers, notice }: UsagePageProps) {
     const summary = useUsage((s) => s.summary);
     const asked = useUsage((s) => s.asked);
     const loading = useUsage((s) => s.loading);
+    const failed = useUsage((s) => s.failed);
     // Per host, since account ids are a host's own.
     const [account, setAccount] = useState<string | null>(null);
     const reload = useSummary(scope.id, scope.transport, period, account);
@@ -243,8 +250,13 @@ export function UsagePage({ pickers, notice }: UsagePageProps) {
                         {t('empty.noTranscripts')}
                     </EmptyState>
                 )}
-                {/* The skeleton is the wait for an answer; without a link there is no answer on the way. */}
-                {shown === null && answering && <LoadingBody />}
+                {/* The skeleton is the wait for an answer; without a link, or once it failed, there is no answer on the way. */}
+                {shown === null && answering && (loading || !failed) && <LoadingBody />}
+                {shown === null && answering && !loading && failed && (
+                    <EmptyState className={DIALOG_CENTER} icon={ChartNoAxesColumn}>
+                        {t('empty.failed')}
+                    </EmptyState>
+                )}
                 {shown === null && !answering && (
                     <EmptyState className={DIALOG_CENTER} icon={ChartNoAxesColumn} action={<HostAgents />}>
                         {t('empty.noUsage')}
@@ -268,7 +280,7 @@ export function UsagePage({ pickers, notice }: UsagePageProps) {
                     </>
                 )}
                 {/* Last in a column that fills the dialog, so it sits at the bottom even under a short page. */}
-                <Provenance />
+                <Provenance shown={shown !== null} />
             </ScrollArea>
         </div>
     );

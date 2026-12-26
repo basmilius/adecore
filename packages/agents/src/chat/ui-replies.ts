@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { GeneratedImageInputSchema, type ChatAssistantItem, type ChatEvent, type ChatItem } from '@adecore/agent-contracts';
+import { generatedImageAttachment, type ChatAssistantItem, type ChatEvent, type ChatItem } from '@adecore/agent-contracts';
 import { uiHasFence, uiMayReferenceHost, type UiDiagnostic } from '@adecore/intelligent-ui';
 import type { UiCompileOptions } from '@adecore/intelligent-ui/compiler';
 import { UiStream, type UiStreamPreview } from '@adecore/intelligent-ui/stream';
@@ -223,14 +223,14 @@ export class UiReplies {
 
     private findAttachment(turnId: string | null): string | undefined {
         for (const item of this.options.thread.list().toReversed()) {
-            if (item.kind !== 'tool' || item.turnId !== turnId || item.name !== 'ImageGeneration' || item.state !== 'done') {
+            if (item.kind !== 'tool' || item.turnId !== turnId || item.state !== 'done') {
                 continue;
             }
 
-            const input = GeneratedImageInputSchema.safeParse(item.input);
+            const attachment = generatedImageAttachment(item);
 
-            if (input.success && input.data.attachment?.mime.startsWith('image/')) {
-                return input.data.attachment.id;
+            if (attachment?.mime.startsWith('image/')) {
+                return attachment.id;
             }
         }
 

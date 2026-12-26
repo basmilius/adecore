@@ -9,11 +9,11 @@ import { isEmptyDraft, outgoingText } from '../../drafts';
 import type { PromptGuard } from '../../guards';
 import { toWire } from '../../image-refs';
 import { CONTINUE_PROMPT } from '../../logic/continue-after-stop';
-import { presentMentions, presentReferences, presentSkills } from '../../mentions';
 import { returnMessage } from '../../returned-messages';
 import { restorableChats, stashDraft, unstashInto, useStash, type StashedPrompt } from '../../stash';
 import { scrollTimelineToEnd } from '../../timeline-scroll';
 import type { ComposerInputHandle } from '../ComposerInput';
+import { promptPicks } from './prompt-picks';
 import type { ChatControls } from './use-chat-controls';
 import type { ComposerDraft } from './use-composer-draft';
 import type { ComposerMenus } from './use-composer-menus';
@@ -156,7 +156,6 @@ export function useComposerSubmit({
         const { quote, quoteSource } = draft;
         // The one way out: pills leave as the wire's labels, with the pictures they name first.
         const wire = toWire(draft);
-        const trimmed = wire.text.trim();
 
         if (reading > 0) {
             wait({ how, picks, generation: generationNow.current, version, started, lost });
@@ -186,10 +185,19 @@ export function useComposerSubmit({
         const { commandQuery } = menus;
 
         // With the menu closed, or passed over with a modifier, only a command typed in full is one.
-        const chosen = picks && menus.commandMenuOpen ? menus.commands[menus.activeIndex] : menus.commands.find((command) => command.name === commandQuery);
+        const chosen =
+            (picks && menus.commandMenuOpen
+                ? menus.commands[menus.activeIndex]
+                : menus.commands.find((command) => command.name.toLowerCase() === commandQuery)) ?? menus.typedExpanding;
 
         if (chosen?.local && controls.runCommand(chosen.name)) {
             box.clear();
+
+            return;
+        }
+
+        if (chosen?.expand) {
+            menus.expandInto(chosen);
 
             return;
         }
@@ -209,20 +217,16 @@ export function useComposerSubmit({
             return;
         }
 
-        const chats = presentReferences(trimmed, draft.chats, menus.referenceChips);
-        // A machine without `viewReferences` drops the field, so only the chats it does know reach it.
-        const references = menus.referables.chatsOnly ? [] : presentReferences(trimmed, draft.references, menus.referenceChips);
+        const { references, ...named } = promptPicks({ ...draft, text: wire.text }, menus.referables);
 
         send(
             outgoingText(draft),
             {
                 delivery,
-                mentions: presentMentions(trimmed, draft.mentions),
-                skills: presentSkills(trimmed, draft.skills),
-                chats,
+                ...named,
                 quoteSource: quote !== '' && quoteSource !== null ? { itemId: quoteSource } : undefined,
                 attachments: wire.attachments,
-                references: references.length > 0 ? references : undefined
+                references: references?.length ? references : undefined
             },
             how === 'and-new'
         );

@@ -19,7 +19,8 @@ const DOT: Record<WorkflowAgentState, string> = {
 
 const TIME = 'shrink-0 text-xs text-text-faint tabular-nums';
 
-function Elapsed({ startedAt }: { startedAt: number }) {
+/* The running time at the right of an agent's row. */
+export function Elapsed({ startedAt }: { startedAt: number }) {
     const ref = useTickingText(() => formatElapsedShort(Date.now() - startedAt));
 
     return <span ref={ref} className={TIME} />;

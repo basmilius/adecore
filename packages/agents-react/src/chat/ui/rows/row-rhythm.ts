@@ -7,11 +7,6 @@ import { isBlock } from '../../logic/timeline';
 export const FOLLOW_THRESHOLD_PX = 40;
 
 /*
- * A seam where tool lines meet prose gets the block gap, and so does the row under a visual or an app's
- * card, which have no margin of their own, and each end of a run of sent messages, which sit as tight as
- * work lines so a fan-out reads as one stretch. A question and the answer after it never take a seam.
- */
-/*
  * A person's message, or one another node sent: both are said to the chat and drawn the same way. So is a note
  * the host said, where `hostSpeaks` says the host draws it as a message (`ChatHost.saidBy`).
  */
@@ -19,6 +14,11 @@ export function saidToChat(row: TimelineRow, hostSpeaks = false): boolean {
     return row.kind === 'user' || row.kind === 'message' || (hostSpeaks && row.kind === 'note' && row.said === true);
 }
 
+/*
+ * A seam where tool lines meet prose gets the block gap, and so does the row under a visual or an app's
+ * card, which have no margin of their own, and each end of a run of sent messages, which sit as tight as
+ * work lines so a fan-out reads as one stretch. A question and the answer after it never take a seam.
+ */
 export function rowRhythm(row: TimelineRow, previous: TimelineRow | null, hostSpeaks = false): string {
     const question = saidToChat(row, hostSpeaks);
     const bare = previous?.kind === 'visual' || previous?.kind === 'app-card';
@@ -36,8 +36,8 @@ export function rowRhythm(row: TimelineRow, previous: TimelineRow | null, hostSp
  * or the agent's own turn opener, whatever row that is, dated when that turn began. A thread that
  * starts halfway through a reply has no time to show.
  */
-export function replyHeader(row: TimelineRow, previous: TimelineRow | null): { at: number | null } | null {
-    if (saidToChat(row) || row.kind === 'turn-start') {
+export function replyHeader(row: TimelineRow, previous: TimelineRow | null, hostSpeaks = false): { at: number | null } | null {
+    if (saidToChat(row, hostSpeaks) || row.kind === 'turn-start') {
         return null;
     }
 
@@ -51,6 +51,10 @@ export function replyHeader(row: TimelineRow, previous: TimelineRow | null): { a
 
     if (previous.kind === 'message') {
         return { at: previous.createdAt };
+    }
+
+    if (previous.kind === 'note' && saidToChat(previous, hostSpeaks)) {
+        return { at: previous.createdAt ?? null };
     }
 
     if (previous.kind === 'turn-start') {

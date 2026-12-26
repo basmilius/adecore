@@ -32,13 +32,13 @@ function nothing(): SlotChange {
  */
 export class WebglSlots {
     private readonly members = new Map<string, Member>();
-    private cap: number;
+    private readonly cap: number;
     private focusedId: string | null = null;
     private stamp = 0;
     private outputSwitchedAt = Number.NEGATIVE_INFINITY;
     private readonly now: () => number;
 
-    constructor(cap: number = DEFAULT_WEBGL_CONTEXTS, now: () => number = () => performance.now()) {
+    constructor(cap: number, now: () => number = () => performance.now()) {
         this.cap = Math.max(1, cap);
         this.now = now;
     }
@@ -50,11 +50,6 @@ export class WebglSlots {
 
     holds(id: string): boolean {
         return this.members.get(id)?.holding === true;
-    }
-
-    /* The terminals that want a context and do not have one, highest ranked first. */
-    waiting(): string[] {
-        return this.ranked().filter((id) => !this.holds(id));
     }
 
     /* A terminal that just became visible asks for a context. */
@@ -161,12 +156,6 @@ export class WebglSlots {
         return this.reconcile();
     }
 
-    setCap(cap: number): SlotChange {
-        this.cap = Math.max(1, cap);
-
-        return this.reconcile();
-    }
-
     private bump(member: Member, now: number): void {
         member.seq = ++this.stamp;
         member.activeAt = now;
@@ -191,7 +180,8 @@ export class WebglSlots {
         return new Set(eligible.slice(0, this.cap));
     }
 
-    private reconcile(target: Set<string> = this.target()): SlotChange {
+    private reconcile(): SlotChange {
+        const target = this.target();
         const granted: string[] = [];
         const revoked: string[] = [];
 

@@ -85,11 +85,11 @@ export class DocumentColorsFeature {
     /* Off, there are no swatches; on unless false. */
     configure(settings: { readonly enabled?: boolean }): void {
         this.enabled = settings.enabled !== false;
-        if (this.enabled) {
-            this.query.run();
-        } else {
+        if (!this.enabled) {
             this.show([]);
         }
+        // Off, it asks nothing and drops the answer that is still out.
+        this.query.run();
     }
 
     /* The ways the server writes a color found in the text, for a menu of the host. */

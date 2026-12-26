@@ -38,7 +38,7 @@ export function UsageChart({ slots, providers, format, labelEvery }: UsageChartP
         setHovered(index >= 0 && index < slots.length ? index : null);
     };
 
-    /* Near the right edge the card would run off the column, so it hangs from the other side. */
+    /* Centered on the bar, and kept inside the column near either edge. */
     const tooltipLeft =
         hovered === null ? 0 : Math.round(Math.min(Math.max(0, hovered * band + band / 2 - TOOLTIP_WIDTH / 2), Math.max(0, width - TOOLTIP_WIDTH)));
 

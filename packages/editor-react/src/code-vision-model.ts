@@ -177,7 +177,7 @@ export function startAfterComments(source: DeclarationSource, from: Position, to
             continue;
         }
 
-        return line > to.line ? null : { line, character: at };
+        return { line, character: at };
     }
 
     return null;

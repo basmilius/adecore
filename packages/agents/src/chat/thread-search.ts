@@ -99,7 +99,7 @@ function mayMatch(source: string, words: readonly string[]): boolean {
 
 // Moves a cut forward to the start of the next word, never past `limit`, so a snippet does not open on half a word.
 function wordStart(text: string, from: number, limit: number): number {
-    if (from === 0 || /\s/.test(text[from - 1]!) || /\s/.test(text[from]!)) {
+    if (from === 0 || /\s/.test(text[from - 1]) || /\s/.test(text[from])) {
         return from;
     }
 
@@ -110,7 +110,7 @@ function wordStart(text: string, from: number, limit: number): number {
 
 // Moves a cut back to the end of the previous word, never before `limit`.
 function wordEnd(text: string, to: number, limit: number): number {
-    if (to === text.length || /\s/.test(text[to - 1]!) || /\s/.test(text[to]!)) {
+    if (to === text.length || /\s/.test(text[to - 1]) || /\s/.test(text[to])) {
         return to;
     }
 
@@ -144,7 +144,7 @@ export function searchThreadItems(items: readonly ChatItem[], query: string, { l
     const hits: ThreadHit[] = [];
 
     for (let i = items.length - 1; i >= 0 && hits.length < limit; i--) {
-        const item = items[i]!;
+        const item = items[i];
 
         if (item.kind !== 'user' && item.kind !== 'assistant') {
             continue;

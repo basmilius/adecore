@@ -80,7 +80,10 @@ interface ChatCompletionsWords {
 }
 
 export interface ChatCompletionsSpec {
-    /** The API as a person reads it. Every error the backend writes starts with it, and only such an error reaches the person as it is. */
+    /**
+     * The API as a person reads it. Every error the backend writes starts with it, and only such an error and
+     * `words.disconnected` reach the person as they are.
+     */
     name: string;
 
     /** The base URL. A request goes to `<url>/chat/completions` and follows no redirect. */
@@ -246,20 +249,26 @@ export class ChatCompletionsBackend implements ChatBackend {
 
             throw new Error(`${name} reached ${rounds} tool rounds. Send another message to continue.`);
         } catch (error) {
-            // Never forward fetch errors or raw remote bodies: these can contain credentials.
-            failure = error instanceof Error && error.message.startsWith(name) ? error.message : this.spec.words.failed;
+            failure = this.sentenceOf(error) ?? this.spec.words.failed;
         } finally {
             this.repairPendingTools();
 
             try {
                 await this.save();
-            } catch {
-                failure = `${name} could not save this conversation.`;
+            } catch (error) {
+                failure = this.sentenceOf(error) ?? `${name} could not save this conversation.`;
             }
 
             this.controller = null;
             endTurn(this.host, controller, failure);
         }
+    }
+
+    /* What an error says when the backend or the host wrote it. Never a fetch error or a raw remote body: these can contain credentials. */
+    private sentenceOf(error: unknown): string | null {
+        const { name, words } = this.spec;
+
+        return error instanceof Error && (error.message.startsWith(name) || error.message === words.disconnected) ? error.message : null;
     }
 
     /* One request of a round, streamed into the thread under `ref`, with the tokens it spent logged before a stop can end the turn. */

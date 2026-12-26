@@ -396,7 +396,7 @@ export function RunSettings({
         );
     };
 
-    const modelGroups = (groups: typeof live) =>
+    const modelGroups = (groups: typeof live, rowsOf: typeof providerModels = providerModels) =>
         groups.map(({ entry, models }, i) => (
             <Fragment key={entry.kind}>
                 {separatesGroups(groups[i - 1]?.entry.kind, entry.kind) && <Menu.Separator />}
@@ -407,7 +407,7 @@ export function RunSettings({
                             {entry.name}
                         </Menu.GroupLabel>
                     )}
-                    {providerModels(entry, models)}
+                    {rowsOf(entry, models)}
                     {settingsRow(entry, models)}
                 </Menu.Group>
             </Fragment>
@@ -477,21 +477,7 @@ export function RunSettings({
                 {found !== null && found.length === 0 && <div className="px-2.5 py-3 text-xs text-text-faint">{t('pickers.model.noMatch')}</div>}
                 {found !== null && found.length > 0 && (
                     <Menu.RadioGroup value={chosenModel} onValueChange={chooseModel}>
-                        {found.map(({ entry, models }, i) => (
-                            <Fragment key={entry.kind}>
-                                {separatesGroups(found[i - 1]?.entry.kind, entry.kind) && <Menu.Separator />}
-                                <Menu.Group>
-                                    {grouped && (
-                                        <Menu.GroupLabel className="flex items-center gap-1.5">
-                                            <AgentIcon kind={entry.kind} size={12} />
-                                            {entry.name}
-                                        </Menu.GroupLabel>
-                                    )}
-                                    {byMaker(entry, models)}
-                                    {settingsRow(entry, models)}
-                                </Menu.Group>
-                            </Fragment>
-                        ))}
+                        {modelGroups(found, byMaker)}
                     </Menu.RadioGroup>
                 )}
                 {found === null && (

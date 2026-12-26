@@ -5,7 +5,7 @@ import type { LanguageContext } from './language-context.ts';
 const METHOD = 'textDocument/selectionRange';
 
 /* The links of one answer, the smallest range first. */
-export function selectionChainOf(selection: SelectionRange): EditorRange[] {
+function selectionChainOf(selection: SelectionRange): EditorRange[] {
     const chain: EditorRange[] = [];
 
     for (let link: SelectionRange | undefined = selection; link; link = link.parent) {

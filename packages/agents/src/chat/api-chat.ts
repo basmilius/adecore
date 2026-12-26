@@ -82,9 +82,13 @@ export async function readThread<Message>(path: string, schema: z.ZodType<Messag
     try {
         saved = await readFile(path, 'utf8');
     } catch (e) {
-        throw new Error(
-            isNotFound(e) ? `${name} could not find this conversation on this machine. Start a new chat.` : `${name} could not read this conversation.`
-        );
+        if (isNotFound(e)) {
+            throw new Error(`${name} could not find this conversation on this machine. Start a new chat.`);
+        }
+
+        console.error(`Reading the conversation ${path} failed:`, errorText(e));
+
+        throw new Error(`${name} could not read this conversation.`);
     }
 
     return schema.parse(JSON.parse(saved));

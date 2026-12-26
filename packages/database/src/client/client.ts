@@ -1,11 +1,10 @@
-import type { ConnectionConfig, DatabaseMethod, DatabaseParams, DatabaseRequest, DatabaseResult, ServerInfo } from '../protocol/index.ts';
+import type { DatabaseMethod, DatabaseParams, DatabaseRequest, DatabaseResponse, DatabaseResult } from '../protocol/index.ts';
 import {
     DatabaseRequestError,
     type Connection,
     type DatabaseClient,
     type DatabaseSession,
     type DatabaseTransport,
-    type ExecuteOptions,
     type RequestOptions,
     type SchemaChange
 } from './types.ts';
@@ -15,9 +14,17 @@ export interface DatabaseClientOptions {
     readonly createId?: () => string;
 }
 
-interface Opened {
-    readonly session: string;
-    readonly server: ServerInfo;
+type Opened = DatabaseResult<'open'>;
+
+/* The first protocol whose host has the helper itself check `needsTransaction`; one before it refuses the parameter. */
+const GUARDED_SINCE = 6;
+
+interface SendOptions {
+    readonly signal?: AbortSignal | undefined;
+    /* An abort sends the cancel and waits for the answer, which can still carry what ran. */
+    readonly settles?: boolean;
+    /* Told of every answer, also one that arrives after an abort already rejected the request. */
+    readonly onAnswer?: (response: DatabaseResponse) => void;
 }
 
 function cancelledError(): DatabaseRequestError {
@@ -26,6 +33,17 @@ function cancelledError(): DatabaseRequestError {
 
 function isUnknownSession(error: unknown): boolean {
     return error instanceof DatabaseRequestError && error.code === 'unknown-session';
+}
+
+/* Whether a transaction is open after this answer; `undefined` for one that does not say. */
+function transactionAfter(response: DatabaseResponse): boolean | undefined {
+    if (!response.ok) {
+        return response.error.inTransaction;
+    }
+
+    const { inTransaction, active } = (response.result ?? {}) as { readonly inTransaction?: boolean; readonly active?: boolean };
+
+    return inTransaction ?? active;
 }
 
 const LEADING_COMMENTS = /^(?:\s+|--[^\n]*(?:\n|$)|#[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/)+/;
@@ -54,13 +72,12 @@ function isEqual(left: unknown, right: unknown): boolean {
     );
 }
 
-/* Rejects with `cancelled` as soon as the signal aborts, without waiting for the promise. */
+/*
+ * Rejects with `cancelled` as soon as the signal aborts, without waiting for the promise. It takes as
+ * many turns without a signal as with one, so requests that wait for the same open are sent in order.
+ */
 function raceAbort<T>(promise: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
-    if (signal === undefined) {
-        return promise;
-    }
-
-    if (signal.aborted) {
+    if (signal?.aborted) {
         promise.catch(() => {});
 
         return Promise.reject(cancelledError());
@@ -69,8 +86,8 @@ function raceAbort<T>(promise: Promise<T>, signal: AbortSignal | undefined): Pro
     return new Promise<T>((resolve, reject) => {
         const onAbort = (): void => reject(cancelledError());
 
-        signal.addEventListener('abort', onAbort, { once: true });
-        promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort));
+        signal?.addEventListener('abort', onAbort, { once: true });
+        promise.then(resolve, reject).finally(() => signal?.removeEventListener('abort', onAbort));
     });
 }
 
@@ -103,8 +120,11 @@ export function createDatabaseClient(transport: DatabaseTransport, options: Data
         }
     };
 
-    /* With `settles`, an abort sends the cancel and waits for the answer, which can still carry what ran. */
-    const send = async <M extends DatabaseMethod>(method: M, params: DatabaseParams<M>, signal?: AbortSignal, settles = false): Promise<DatabaseResult<M>> => {
+    const send = async <M extends DatabaseMethod>(
+        method: M,
+        params: DatabaseParams<M>,
+        { signal, settles = false, onAnswer }: SendOptions = {}
+    ): Promise<DatabaseResult<M>> => {
         if (signal?.aborted) {
             throw cancelledError();
         }
@@ -114,33 +134,36 @@ export function createDatabaseClient(transport: DatabaseTransport, options: Data
 
         return new Promise<DatabaseResult<M>>((resolve, reject) => {
             const onAbort = (): void => {
-                const cancel = { id: createId(), method: 'cancel', params: { request: id } } as DatabaseRequest;
-                const canceling = new Promise((done) => done(transport(cancel)));
+                const cancel: DatabaseRequest = { id: createId(), method: 'cancel', params: { request: id } };
+                const canceling = new Promise<DatabaseResponse>((done) => done(transport(cancel))).then(
+                    (response) => response.ok,
+                    () => false
+                );
 
-                if (settles) {
-                    // Without a cancel on its way, nothing tells the request to stop, so its answer may never come.
-                    canceling.catch(() => reject(cancelledError()));
-                } else {
-                    canceling.catch(() => {});
+                // Without a cancel that arrived, nothing tells the request to stop, so its answer may never come.
+                void canceling.then((arrived) => {
+                    if (!arrived) {
+                        reject(cancelledError());
+                    }
+                });
+
+                if (!settles) {
                     reject(cancelledError());
                 }
             };
 
             signal?.addEventListener('abort', onAbort, { once: true });
 
-            new Promise((done) => done(transport(request)))
+            new Promise<DatabaseResponse>((done) => done(transport(request)))
                 .then(
                     (response) => {
-                        const { ok, result, error } = response as {
-                            ok: boolean;
-                            result?: unknown;
-                            error?: { code: never; message: string; sqlState?: string; change?: number };
-                        };
+                        onAnswer?.(response);
 
-                        if (ok) {
-                            resolve(result as DatabaseResult<M>);
+                        if (response.ok) {
+                            resolve(response.result as DatabaseResult<M>);
                         } else {
-                            reject(new DatabaseRequestError(error!.code, error!.message, error!.sqlState, error!.change));
+                            const { code, message, sqlState, change } = response.error;
+                            reject(new DatabaseRequestError(code, message, sqlState, change));
                         }
                     },
                     (error: unknown) => reject(new DatabaseRequestError('helper-unavailable', error instanceof Error ? error.message : String(error)))
@@ -154,8 +177,10 @@ export function createDatabaseClient(transport: DatabaseTransport, options: Data
         let opened: Opened | null = null;
         let opening: Promise<Opened> | null = null;
         let generation = 0;
+        /* The session on the server that holds an open transaction. Compared by the object, since a transport may hand out an id again. */
+        let transacting: Opened | null = null;
 
-        /* A session that was closed and is used again is findable again, so `disconnect` and `dispose` reach it. */
+        /* A session that was closed and is used again is the one of its channel again, so the client makes no second one beside it. */
         const track = (): void => {
             const channels = channelsOf(connection.id);
 
@@ -174,27 +199,53 @@ export function createDatabaseClient(transport: DatabaseTransport, options: Data
 
             const started = generation;
 
-            opening ??= send('open', { connection: connection.config })
-                .then((result) => {
-                    if (generation === started) {
-                        opened = result;
-                    }
+            const settleOpening = (result: Opened | null): void => {
+                if (generation === started) {
+                    opened = result;
+                    opening = null;
+                }
+            };
+
+            opening ??= send('open', { connection: connection.config }).then(
+                (result) => {
+                    settleOpening(result);
 
                     return result;
-                })
-                .finally(() => {
-                    if (generation === started) {
-                        opening = null;
-                    }
-                });
+                },
+                (error: unknown) => {
+                    settleOpening(null);
+
+                    throw error;
+                }
+            );
 
             return opening;
+        };
+
+        /* A late answer of a session that is gone says nothing of the one opened since. */
+        const note = (answered: Opened, response: DatabaseResponse): void => {
+            if (answered !== opened) {
+                return;
+            }
+
+            // A helper that exited took its sessions along.
+            if (!response.ok && (response.error.code === 'unknown-session' || response.error.code === 'helper-exited')) {
+                opened = null;
+
+                return;
+            }
+
+            const active = transactionAfter(response);
+
+            if (active !== undefined) {
+                transacting = active ? answered : null;
+            }
         };
 
         /* Reads are safe to send twice, so they open again and retry once; a write is not, so it only drops the session. */
         const request = async <M extends DatabaseMethod>(
             method: M,
-            build: (session: string) => DatabaseParams<M>,
+            build: (session: string, current: Opened) => DatabaseParams<M>,
             requestOptions: RequestOptions | undefined,
             retryableRead: boolean,
             settles = false
@@ -213,8 +264,10 @@ export function createDatabaseClient(transport: DatabaseTransport, options: Data
                     throw cancelledError();
                 }
 
+                const params = build(current.session, current);
+
                 try {
-                    const result = await send(method, build(current.session), signal, settles);
+                    const result = await send(method, params, { signal, settles, onAnswer: (response) => note(current, response) });
 
                     // A read from a closed channel is stale. A completed write still tells the caller what ran.
                     if (retryableRead && generation !== started) {
@@ -223,15 +276,7 @@ export function createDatabaseClient(transport: DatabaseTransport, options: Data
 
                     return result;
                 } catch (error) {
-                    if (generation !== started || !isUnknownSession(error)) {
-                        throw error;
-                    }
-
-                    if (opened === current) {
-                        opened = null;
-                    }
-
-                    if (!retryableRead || attempt > 0) {
+                    if (generation !== started || !isUnknownSession(error) || !retryableRead || attempt > 0) {
                         throw error;
                     }
                 }
@@ -266,6 +311,9 @@ export function createDatabaseClient(transport: DatabaseTransport, options: Data
         const session: DatabaseSession = {
             get connection() {
                 return connection;
+            },
+            get inTransaction() {
+                return opened !== null && transacting === opened;
             },
             async server(requestOptions) {
                 if (requestOptions?.signal?.aborted) {
@@ -304,9 +352,29 @@ export function createDatabaseClient(transport: DatabaseTransport, options: Data
             async apply(schema, table, changes, requestOptions) {
                 return (await request('apply', (id) => ({ session: id, schema, table, changes }), requestOptions, false)).affected;
             },
-            async execute(sql, executeOptions?: ExecuteOptions) {
-                const { signal: _signal, ...rest } = executeOptions ?? {};
-                const result = await request('execute', (id) => ({ session: id, sql, ...rest }), executeOptions, false, true);
+            async execute(sql, executeOptions) {
+                const { signal: _signal, needsTransaction, ...rest } = executeOptions ?? {};
+
+                const paramsOf = (id: string, current: Opened): DatabaseParams<'execute'> => {
+                    const params = { session: id, sql, ...rest };
+
+                    if (!needsTransaction) {
+                        return params;
+                    }
+
+                    // The helper knows best, since what was sent before this may still end the transaction.
+                    if ((current.protocol ?? 0) >= GUARDED_SINCE) {
+                        return { ...params, needsTransaction };
+                    }
+
+                    if (transacting !== current) {
+                        throw new DatabaseRequestError('no-transaction', 'No transaction is open in the session, so nothing ran.');
+                    }
+
+                    return params;
+                };
+
+                const result = await request('execute', paramsOf, executeOptions, false, true);
 
                 if (result.results.some((item) => item.kind !== 'error' && changesSchema(item.sql))) {
                     notifySchemaChange({ connectionId: connection.id, ...(rest.schema === undefined ? {} : { schema: rest.schema }) });
@@ -318,7 +386,8 @@ export function createDatabaseClient(transport: DatabaseTransport, options: Data
                 return request('page', (id) => ({ session: id, sql, ...query }), requestOptions, true);
             },
             async transaction(action, requestOptions) {
-                return (await request('transaction', (id) => ({ session: id, action }), requestOptions, false)).active;
+                // An abort waits for the answer, since a commit that made it to the server ended the transaction.
+                return (await request('transaction', (id) => ({ session: id, action }), requestOptions, false, true)).active;
             },
             export(exportRequest, requestOptions) {
                 return request('export', (id) => ({ session: id, ...exportRequest }), requestOptions, false);
@@ -341,16 +410,16 @@ export function createDatabaseClient(transport: DatabaseTransport, options: Data
     };
 
     return {
-        test(config: ConnectionConfig, requestOptions?: RequestOptions) {
-            return send('test', { connection: config }, requestOptions?.signal).then((result) => result.server);
+        test(config, requestOptions) {
+            return send('test', { connection: config }, { signal: requestOptions?.signal }).then((result) => result.server);
         },
         async discover(kind, discoverOptions) {
             const params = discoverOptions?.context === undefined ? { kind } : { kind, context: discoverOptions.context };
 
-            return (await send('discover', params, discoverOptions?.signal)).containers;
+            return (await send('discover', params, { signal: discoverOptions?.signal })).containers;
         },
         sample(path, format, header, requestOptions) {
-            return send('sample', { path, format, header }, requestOptions?.signal);
+            return send('sample', { path, format, header }, { signal: requestOptions?.signal });
         },
         notifySchemaChange,
         onSchemaChange(listener) {
@@ -377,26 +446,12 @@ export function createDatabaseClient(transport: DatabaseTransport, options: Data
             return created.session;
         },
         async disconnect(connectionId) {
-            const existing = new Set(live.get(connectionId)?.values());
-
-            for (const entry of held) {
-                if (entry.session.connection.id === connectionId) {
-                    existing.add(entry);
-                }
-            }
-
             live.delete(connectionId);
-            await Promise.all([...existing].map((entry) => entry.close()));
+            await Promise.all([...held].filter((entry) => entry.session.connection.id === connectionId).map((entry) => entry.close()));
         },
         async dispose() {
-            const all = new Set([...live.values()].flatMap((channels) => [...channels.values()]));
-
-            for (const entry of held) {
-                all.add(entry);
-            }
-
             live.clear();
-            await Promise.all([...all].map((entry) => entry.close()));
+            await Promise.all([...held].map((entry) => entry.close()));
         }
     };
 }

@@ -3,7 +3,7 @@ import type { BandLayout } from './band.ts';
 import type { AxisWidths } from './group-axes.ts';
 import type { ChartPlane } from './plane.ts';
 import type { ContinuousXScale, Stacked, YAxisScale } from './scale.ts';
-import type { BandEntry, ChartStore, MarkerEntry, SeriesEntry } from './store.ts';
+import type { ChartStore, SeriesEntry } from './store.ts';
 import type { ChartNote, ChartRect, ChartX, ChartXScale } from './types.ts';
 
 interface ChartSlots {
@@ -32,8 +32,8 @@ export interface ChartContextValue {
     readonly horizontal: boolean;
     /* What the orientation changes for the parts that draw lines, labels and annotations; `horizontal` stays for the ones that lay out bars and axes. */
     readonly plane: ChartPlane;
-    /* The room right of the plot of a horizontal chart that its value labels take. */
-    readonly valueRoom: number;
+    /* The room left and right of the plot of a horizontal chart that its value labels take. */
+    readonly valueRoom: { readonly start: number; readonly end: number };
     readonly height: number;
     /* In the coordinates of the plot's own svg, which scrolls apart from the y axes. */
     readonly plot: ChartRect;
@@ -41,14 +41,11 @@ export interface ChartContextValue {
     readonly band: BandLayout | null;
     readonly continuous: ContinuousXScale | null;
     readonly y: YAxisScale;
-    readonly yStep: number;
     readonly series: ReadonlyMap<string, SeriesEntry>;
     readonly stacked: ReadonlyMap<string, Stacked>;
     readonly colors: ReadonlyMap<string, string>;
     /* Where a column of a `Chart.Bar` stands among the others in its bucket. */
     readonly slots: ReadonlyMap<string, { slot: number; count: number }>;
-    readonly markers: ReadonlyMap<string, MarkerEntry>;
-    readonly bands: ReadonlyMap<string, BandEntry>;
     readonly groupKeys: readonly string[] | null;
     /* What a person reads for the group of each bucket. */
     readonly groupLabels: readonly string[] | null;
@@ -76,8 +73,8 @@ export interface ChartContextValue {
     readonly setActiveX: (x: ChartX | null) => void;
     readonly formatX: (x: ChartX) => string;
     readonly formatY: (value: number) => string;
-    /* The format of the root, which a y axis without one writes its ticks in; null without one. */
-    readonly valueFormat: ((value: number) => string) | null;
+    /* What a y axis without a format writes its ticks in: the format of the root, or the decimals the ticks need. */
+    readonly formatTick: (value: number) => string;
     readonly notesAt: (index: number) => ChartNote[];
     /* A chart whose rows are points, not buckets. */
     readonly points: boolean;
@@ -86,6 +83,8 @@ export interface ChartContextValue {
     readonly rowLabels: readonly string[] | null;
     /* Where each point stands, null for a gap. */
     readonly positions: readonly (readonly [number, number] | null)[];
+    /* The indexes of the rows with a place on the plot, which leaves out a row without an x on a continuous axis. */
+    readonly placedRows: readonly number[];
     /* The series of a point chart, in the order they first appear, each with its rows in the order of the data. */
     readonly pointGroups: readonly { readonly key: string; readonly indexes: readonly number[] }[];
     readonly dimmedGroups: ReadonlySet<string>;
@@ -93,14 +92,11 @@ export interface ChartContextValue {
     readonly groupColorOf: (index: number) => string;
     /* The color of a point as the part that places it draws it. */
     readonly pointColor: (index: number) => string;
-    /* The x of a row as a person reads it, on a point chart with the title of the axis. */
-    readonly xValueOf: (index: number) => string;
     readonly xTitle: string | null;
     /* The series a person reads in a bucket or a point: on a point chart one per label. */
     readonly readable: readonly (readonly [string, SeriesEntry])[];
     /* The surface under the chart, which the halo around a label and the ring of a point are drawn in. */
     readonly halo: string;
-    readonly byKeyboard: boolean;
     /* The bucket or point the keyboard is on, apart from one the pointer passes over; -1 for none. */
     readonly keyIndex: number;
 }

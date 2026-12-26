@@ -1,9 +1,11 @@
-import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
+import { randomUUID } from 'node:crypto';
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { RuntimeMode } from '@adecore/agent-contracts';
 import type { BackendEvent, BackendLaunch, TurnInput } from '../backends/backend.ts';
+import { EventLog } from '../testing/watch.ts';
 import type { ApiHostTools, ToolRounds } from './api-chat.ts';
 import { API_TOOLS, type ExecuteApiTool } from './api-tools.ts';
 import { ChatCompletionsBackend, type ChatCompletionsSpec, type ChatCompletionsUsage } from './chat-completions-backend.ts';
@@ -39,37 +41,8 @@ function reply(text: string) {
     });
 }
 
-/* What a backend reported, with a wait for the first event that fits (one already seen counts). */
-class EventLog {
-    readonly events: BackendEvent[] = [];
-    private waiters: Array<{ predicate: (event: BackendEvent) => boolean; resolve: (event: BackendEvent) => void }> = [];
-
-    onEvent(event: BackendEvent): void {
-        this.events.push(event);
-        const waiting = this.waiters;
-        this.waiters = [];
-
-        for (const waiter of waiting) {
-            if (waiter.predicate(event)) {
-                waiter.resolve(event);
-            } else {
-                this.waiters.push(waiter);
-            }
-        }
-    }
-
-    until(predicate: (event: BackendEvent) => boolean): Promise<BackendEvent> {
-        const seen = this.events.find(predicate);
-
-        return seen ? Promise.resolve(seen) : new Promise((resolve) => this.waiters.push({ predicate, resolve }));
-    }
-
-    get sessionId(): string {
-        return (this.events.find((event) => event.type === 'session') as { agentSessionId: string }).agentSessionId;
-    }
-}
-
 interface RigOptions {
+    disconnected?: string;
     resume?: string;
     directory?: string;
     mode?: RuntimeMode;
@@ -97,7 +70,7 @@ async function rig(responses: Array<() => Response>, options: RigOptions = {}) {
     const tools: string[] = [];
     const usage: ChatCompletionsUsage[] = [];
     const state = { key: options.key ?? 'api-key', rounds: options.rounds ?? { roundsPerRun: 40, runs: 5 } };
-    const log = new EventLog();
+    const log = new EventLog<BackendEvent>();
 
     const spec: ChatCompletionsSpec = {
         name: 'Api',
@@ -126,7 +99,7 @@ async function rig(responses: Array<() => Response>, options: RigOptions = {}) {
         words: {
             noKey: 'Add an Api key.',
             unknownModel: 'Refresh the Api models.',
-            disconnected: 'Api was disconnected.',
+            disconnected: options.disconnected ?? 'Api was disconnected.',
             failed: 'Api could not finish this turn.',
             approval: 'Api requests access to this project.'
         }
@@ -151,7 +124,7 @@ async function rig(responses: Array<() => Response>, options: RigOptions = {}) {
         resumeNote: null
     };
 
-    const backend = new ChatCompletionsBackend(launch, { onEvent: (event) => log.onEvent(event) }, spec, executeTool);
+    const backend = new ChatCompletionsBackend(launch, { onEvent: log.push }, spec, executeTool);
     backends.push(backend);
 
     return {
@@ -163,9 +136,14 @@ async function rig(responses: Array<() => Response>, options: RigOptions = {}) {
         tools,
         usage,
         get sessionId() {
-            return log.sessionId;
+            return (log.events.find((event) => event.type === 'session') as { agentSessionId: string }).agentSessionId;
         },
-        until: (predicate: (event: BackendEvent) => boolean) => log.until(predicate)
+        // The first event that fits; one already seen counts.
+        until: async (predicate: (event: BackendEvent) => boolean): Promise<BackendEvent> => {
+            await log.until((events) => events.some(predicate));
+
+            return log.events.find(predicate)!;
+        }
     };
 }
 
@@ -380,6 +358,23 @@ describe('a chat on a chat completions API', () => {
         expect(await broken.until(isDone)).toMatchObject({ state: 'error', error: 'Api could not finish this turn.' });
     });
 
+    test('the reason a key is gone reaches the person in the words of the host, whatever they start with', async () => {
+        const chat = await rig([], { disconnected: 'The key was removed.' });
+        await chat.backend.start();
+        chat.state.key = '';
+        chat.backend.sendTurn(turn);
+
+        expect(await chat.until(isDone)).toMatchObject({ state: 'error', error: 'The key was removed.' });
+    });
+
+    test('a conversation too large to save says to start a new chat', async () => {
+        const chat = await rig([]);
+        await chat.backend.start();
+        chat.backend.sendTurn({ ...turn, text: 'a'.repeat(21 * 1024 * 1024) });
+
+        expect(await chat.until(isDone)).toMatchObject({ state: 'error', error: 'Api conversation is too large. Start a new chat.' });
+    });
+
     test('a resumed chat continues the saved conversation', async () => {
         const first = await rig([() => reply('First answer.')]);
         await first.backend.start();
@@ -397,6 +392,20 @@ describe('a chat on a chat completions API', () => {
 
         const saved = JSON.parse(await readFile(join(first.directory, `${session}.json`), 'utf8'));
         expect(saved).toHaveLength(4);
+    });
+
+    test('a saved conversation that cannot be read fails the start, and its reason goes to the log', async () => {
+        const logged = spyOn(console, 'error').mockImplementation(() => undefined);
+
+        try {
+            const session = randomUUID();
+            const chat = await rig([], { resume: session });
+            await mkdir(join(chat.directory, `${session}.json`));
+            await expect(chat.backend.start()).rejects.toThrow('Api could not read this conversation.');
+            expect(logged.mock.calls).toEqual([[expect.stringContaining(session), expect.stringContaining('EISDIR')]]);
+        } finally {
+            logged.mockRestore();
+        }
     });
 
     test('a chat does not start without a key', async () => {

@@ -22,6 +22,6 @@ import { Checkbox } from '@adecore/ui';
 | `indeterminate` | `boolean` | `false` | Draws a dash. |
 | `disabled` | `boolean` | | |
 | `className` | `string` | | |
-| `ref` | `Ref<HTMLButtonElement>` | | |
+| `ref` | `Ref<HTMLElement>` | | |
 
 `CheckboxProps` is an exported type.

@@ -1,38 +1,11 @@
 import { describe, expect, it } from 'bun:test';
 import { DocumentModel, type TypeTextOptions } from './document.ts';
-
-/* `¦` marks a caret, `«` and `»` a selection. */
-function parse(source: string): { text: string; anchor: number; head: number } {
-    const open = source.indexOf('«');
-    const close = source.indexOf('»');
-
-    if (open >= 0 && close >= 0) {
-        return { text: source.slice(0, open) + source.slice(open + 1, close) + source.slice(close + 1), anchor: open, head: close - 1 };
-    }
-
-    const caret = source.indexOf('¦');
-
-    return { text: source.replace('¦', ''), anchor: caret, head: caret };
-}
-
-function render(model: DocumentModel): string {
-    const { anchor, head } = model.getSelections()[0]!;
-    const text = model.getText();
-
-    if (anchor === head) {
-        return text.slice(0, head) + '¦' + text.slice(head);
-    }
-
-    const from = Math.min(anchor, head);
-    const to = Math.max(anchor, head);
-
-    return `${text.slice(0, from)}«${text.slice(from, to)}»${text.slice(to)}`;
-}
+import { parse, render } from './marked-text.fixture.test.ts';
 
 function type(source: string, typed: string, expected: string, options: TypeTextOptions = {}): void {
     const initial = parse(source);
     const model = new DocumentModel(initial.text);
-    model.setSelections([{ anchor: initial.anchor, head: initial.head }]);
+    model.setSelections([initial.selection]);
     model.typeText(typed, { language: 'typescript', ...options });
     expect(render(model)).toBe(expected);
 }
@@ -222,7 +195,7 @@ describe('the arrow of PHP', () => {
     function php(source: string, keys: readonly string[], options: TypeTextOptions = {}): { model: DocumentModel; shown: () => string } {
         const initial = parse(OPEN + source);
         const model = new DocumentModel(initial.text);
-        model.setSelections([{ anchor: initial.anchor, head: initial.head }]);
+        model.setSelections([initial.selection]);
 
         for (const key of keys) {
             model.typeText(key, { language: 'php', ...options });
@@ -306,6 +279,22 @@ describe('the arrow of PHP', () => {
         expect(shown()).toBe('$user->1¦');
     });
 
+    it('forgets the arrow once the selection grows', () => {
+        const { model } = php('$a¦', ['-']);
+        model.execute('expandSelection', { language: 'php' });
+        const { from, to } = { from: model.getPrimary().anchor, to: model.getPrimary().head };
+        const expected = `${model.getText().slice(0, from)}5${model.getText().slice(to)}`;
+        model.typeText('5', { language: 'php' });
+        expect(from).toBeLessThan(to);
+        expect(model.getText()).toBe(expected);
+    });
+
+    it('types the key that takes the arrow back at the revision it was typed at', () => {
+        const { model, shown } = php('$a¦', ['-']);
+        expect(model.typeText('1', { language: 'php', expectedRevision: model.getRevision() })).toBe(true);
+        expect(shown()).toBe('$a-1¦');
+    });
+
     it('decides for every caret on its own', () => {
         const model = new DocumentModel(`${OPEN}$a\n1`);
 
@@ -332,7 +321,7 @@ describe('backspace in the indentation of a bracketed language', () => {
         const open = language === 'php' ? '<?php\n' : '';
         const initial = parse(open + source);
         const model = new DocumentModel(initial.text);
-        model.setSelections([{ anchor: initial.anchor, head: initial.head }]);
+        model.setSelections([initial.selection]);
         model.execute('smartBackspace', { language, tabSize: 4 });
 
         return render(model).slice(open.length);
@@ -351,6 +340,21 @@ describe('backspace in the indentation of a bracketed language', () => {
         expect(backspace('{\n    a();\n    ¦b();\n}')).toBe('{\n    a(); ¦b();\n}');
         expect(backspace('{\n  ¦  b();\n}')).toBe('{ ¦b();\n}');
         expect(backspace('f(\n    ¦a\n)', 'typescript')).toBe('f(¦a\n)');
+    });
+
+    it('spaces the join when the deletion of another caret touches it', () => {
+        const backspaced = (text: string, carets: readonly number[]): string => {
+            const model = new DocumentModel(text);
+            model.setSelections(carets.map((caret) => ({ anchor: caret, head: caret })));
+            model.execute('smartBackspace', { language: 'typescript', tabSize: 4 });
+
+            return model.getText();
+        };
+
+        expect(backspaced('if (a) {\n    foo\n    bar\n}', [16, 21])).toBe('if (a) {\n    fo bar\n}');
+        expect(backspaced('if (a) {\n    foo\n    bar\n}', [21, 22])).toBe('if (a) {\n    foo ar\n}');
+        expect(backspaced('if (a) {\n    foo\n\n    bar\n}', [17, 22])).toBe('if (a) {\n    foo bar\n}');
+        expect(backspaced('if (a) {\n        foo\n}', [13, 17])).toBe('if (a) {\n    foo\n}');
     });
 
     it('takes the place of a blank line above', () => {
@@ -606,7 +610,7 @@ describe('turning a quoted string into a template literal', () => {
     ])('leaves %s alone', (_name, source) => {
         const initial = parse(source);
         const model = new DocumentModel(initial.text);
-        model.setSelections([{ anchor: initial.head, head: initial.head }]);
+        model.setSelections([{ anchor: initial.selection.head, head: initial.selection.head }]);
         model.typeText('{', { language: 'typescript' });
         expect(model.getText()).not.toContain('`' + '${');
         expect(model.getText().replace('{', '').replace('}', '')).toBe(initial.text.replace('{', '').replace('}', ''));

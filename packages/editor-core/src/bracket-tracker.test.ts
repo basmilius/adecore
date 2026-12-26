@@ -1,20 +1,9 @@
 import { describe, expect, it } from 'bun:test';
+import { seededRandom } from '../../../scripts/random.ts';
 import { BracketTracker, type BracketText } from './bracket-tracker.ts';
 import { scanBrackets } from './brackets.ts';
 import { DocumentModel } from './document.ts';
 import { TextRope } from './rope.ts';
-
-function random(seed: number): () => number {
-    let state = seed;
-
-    return () => {
-        state = (state + 0x6d2b79f5) | 0;
-        let value = Math.imul(state ^ (state >>> 15), 1 | state);
-        value = (value + Math.imul(value ^ (value >>> 7), 61 | value)) ^ value;
-
-        return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
-    };
-}
 
 const PIECES = [
     '(',
@@ -123,7 +112,7 @@ function counted(rope: () => TextRope): { text: () => BracketText; read: () => n
 describe('the bracket tracker', () => {
     for (const language of ['typescript', 'python', 'html', 'php', 'css', 'sql']) {
         it(`pairs as scanBrackets does through random edits in ${language}`, () => {
-            const next = random(language.length * 7919);
+            const next = seededRandom(language.length * 7919);
             let rope = TextRope.from(piece(next, 1500));
             // Stretches of a few lines, so the edits cross and drop checkpoints all the time.
             const tracker = new BracketTracker(() => rope, 48);

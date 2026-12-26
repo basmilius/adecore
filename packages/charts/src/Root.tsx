@@ -16,17 +16,18 @@ import {
     type Ref
 } from 'react';
 import { useTranslation } from 'react-i18next';
-import { readValue, warnMissingKey, warnOnce, xOf } from './access.ts';
+import { readValue, warnOnce, xOf } from './access.ts';
 import { LABEL_GAP as X_AXIS_GAP } from './axes.tsx';
 import { bandLayout, GROUP_GAP } from './band.ts';
 import { seriesColor } from './color.ts';
 import { ChartContext, GroupContext, type ChartContextValue } from './context.ts';
 import { containingIndex, keyIndexOf, moveIndex, nearestIndex, snapIndex } from './cursor.ts';
 import { useAlignedAxes } from './group-axes.ts';
-import { COLUMNS, ROWS } from './plane.ts';
+import { COLUMNS, crisp, ROWS } from './plane.ts';
 import { movePoint, nearestPoint, type PlacedPoint } from './points.ts';
-import { bucketStepOf, continuousXScale, extentOf, pointXScale, stackSeries, tickCount, yScaleOf } from './scale.ts';
-import { createChartStore } from './store.ts';
+import { useKeyCheck } from './register.ts';
+import { bucketStepOf, continuousXScale, decimalsOf, extentOf, pointXScale, stackSeries, tickCount, yScaleOf } from './scale.ts';
+import { createChartStore, type SeriesEntry } from './store.ts';
 import { formatTime, timeLabelOf } from './time-format.ts';
 import type { ChartAccessor, ChartMargin, ChartNote, ChartRows, ChartX, ChartXInput, ChartXOptions, ChartXScale, ChartYOptions, ChartYScale } from './types.ts';
 
@@ -50,7 +51,7 @@ export interface ChartRootProps<Row> {
     readonly rowLabel?: ChartAccessor<Row, string>;
     /* Writes a value in the tooltip, the live region and the table, and on a y axis without a format of its own. */
     readonly format?: (value: number) => string;
-    /* Fixed ends of a time, linear or log x axis, such as a window that ends now. */
+    /* Fixed ends of a time or linear x axis, such as a window that ends now; a log axis reaches at least to them, in whole decades. */
     readonly xOptions?: ChartXOptions;
     /*
      * The length of a bucket on a time scale, in milliseconds; the smallest distance between two rows by default.
@@ -78,7 +79,7 @@ export interface ChartRootProps<Row> {
     readonly onActiveXChange?: (x: ChartX | null) => void;
     /*
      * Room around the plot. `top` (8) is for something drawn over it, at least 24 with value labels over columns; `bottom`
-     * is 4; `left` and `right` are 6 on a continuous scale without buckets, so the dot at the end of a line keeps its edge.
+     * is 4 under an x axis; `left` and `right` are 6 on a continuous scale without buckets, so the dot at the end of a line keeps its edge.
      */
     readonly margin?: ChartMargin;
     /* The surface the chart stands on, such as `raised` in a dialog, which the halo around its labels and the ring of a point take. */
@@ -176,7 +177,7 @@ export function ChartRoot<Row>({
     const allMarkers = useSyncExternalStore(store.subscribe, store.markers, store.markers);
     const allBands = useSyncExternalStore(store.subscribe, store.bands, store.bands);
     const rules = useSyncExternalStore(store.subscribe, store.rules, store.rules);
-    const formats = useSyncExternalStore(store.subscribe, store.formats, store.formats);
+    const xTitle = useSyncExternalStore(store.subscribe, store.xTitle, store.xTitle);
     const chartGroup = useContext(GroupContext);
     const sharedCursor = chartGroup?.cursor ?? null;
     const [ownX, setOwnX] = useState<ChartX | null>(null);
@@ -269,7 +270,12 @@ export function ChartRoot<Row>({
     const overhang = scrolls ? leftAxis : 0;
     const scrollbars = useOverlayScrollbars(scrolls ? scrollBox : null, { axis: 'x' });
     const xRows = [...xAxes.values()];
-    const valueRoom = horizontal ? Math.max(0, ...[...series.values()].map((entry) => entry.endRoom ?? 0)) : 0;
+
+    const valueRoom = {
+        start: horizontal ? Math.max(0, ...[...series.values()].map((entry) => entry.startRoom ?? 0)) : 0,
+        end: horizontal ? Math.max(0, ...[...series.values()].map((entry) => entry.endRoom ?? 0)) : 0
+    };
+
     const titleRoom = leftY?.top ?? rightY?.top ?? 0;
     let top: number;
     let bottom: number;
@@ -286,8 +292,9 @@ export function ChartRoot<Row>({
         top = Math.max(margin.top ?? 8, leftY?.top ?? 0, rightY?.top ?? 0, [...series.values()].some((entry) => entry.valueLabels) ? VALUE_LABEL_ROOM : 0);
     }
 
-    const right = width - marginRight - (axes.end ?? 0) - valueRoom;
-    const plot = { left: marginLeft, top, right, bottom, width: Math.max(0, right - marginLeft), height: Math.max(0, bottom - top) };
+    const left = marginLeft + valueRoom.start;
+    const right = width - marginRight - (axes.end ?? 0) - valueRoom.end;
+    const plot = { left, top, right, bottom, width: Math.max(0, right - left), height: Math.max(0, bottom - top) };
     const valueRange: [number, number] = horizontal ? [plot.left, plot.right] : [plot.bottom, plot.top];
     const continuousKind = xScale === 'band' ? 'linear' : xScale;
 
@@ -409,7 +416,7 @@ export function ChartRoot<Row>({
             return { left: bucketStart + (layout.lefts[index] ?? 0), width: layout.bucket };
         }
 
-        if (bucketStep <= 0 || xs[index] === undefined) {
+        if (bucketStep <= 0 || !Number.isFinite(xs[index])) {
             return null;
         }
 
@@ -417,6 +424,9 @@ export function ChartRoot<Row>({
 
         return { left, width: continuous!.at((xs[index] as number) + bucketStep) - left };
     };
+
+    const placedRows = xs.flatMap((_, index) => ((points ? positions[index] !== null : Number.isFinite(centerOf(index))) ? [index] : []));
+    const placedXs = placedRows.map((index) => xs[index]!);
 
     const pixelOfX = (value: ChartX): number | null => {
         if (layout !== null) {
@@ -451,7 +461,7 @@ export function ChartRoot<Row>({
     const xValueOf = (index: number): string => {
         const text = formatX(xs[index]!);
 
-        return points && formats.xTitle !== undefined ? `${formats.xTitle} ${text}` : text;
+        return points && xTitle !== undefined ? `${xTitle} ${text}` : text;
     };
 
     const notesAt = (index: number): ChartNote[] => {
@@ -467,7 +477,7 @@ export function ChartRoot<Row>({
             // The points of a chart stand in no order, so a moment belongs to none of them.
             const inside = band
                 ? String(marker.at) === String(at)
-                : !points && typeof marker.at === 'number' && containingIndex(xs as number[], marker.at, bucketStep || undefined) === index;
+                : !points && typeof marker.at === 'number' && placedRows[containingIndex(placedXs as number[], marker.at, bucketStep || undefined)] === index;
 
             if (inside) {
                 notes.push({ kind: 'marker', label: marker.label, detail: marker.detail, color: marker.color });
@@ -481,10 +491,10 @@ export function ChartRoot<Row>({
                 const from = keyIndexOf(xs, range.from);
                 const to = keyIndexOf(xs, range.to);
                 inside = from >= 0 && to >= 0 && index >= Math.min(from, to) && index <= Math.max(from, to);
-            } else if (bucketStep > 0) {
-                inside = (at as number) < (range.to as number) && (at as number) + bucketStep > (range.from as number);
             } else {
-                inside = (at as number) >= (range.from as number) && (at as number) < (range.to as number);
+                const from = Math.min(range.from as number, range.to as number);
+                const to = Math.max(range.from as number, range.to as number);
+                inside = (at as number) < to && (bucketStep > 0 ? (at as number) + bucketStep > from : (at as number) >= from);
             }
 
             if (inside) {
@@ -500,7 +510,7 @@ export function ChartRoot<Row>({
 
     const indexAt = (value: ChartX | null): number => {
         if (keys === null) {
-            return snapIndex(xs, xScale, value, bucketStep);
+            return placedRows[snapIndex(placedXs, xScale, value, bucketStep)] ?? -1;
         }
 
         const index = value === null ? -1 : keys.indexOf(String(value));
@@ -557,9 +567,7 @@ export function ChartRoot<Row>({
         return [...parts, ...notesAt(index).map((note) => (note.detail === null ? note.label : `${note.label}, ${note.detail}`))].join(', ');
     };
 
-    useEffect(() => {
-        warnMissingKey(x, data, 'Chart.Root');
-    }, [x, data]);
+    useKeyCheck(x, data, 'Chart.Root');
 
     const indexAtPointer = (e: MouseEvent<Element>): number => {
         const box = e.currentTarget.getBoundingClientRect();
@@ -585,7 +593,7 @@ export function ChartRoot<Row>({
         if (keys !== null) {
             const index = indexAtPointer(e);
 
-            if (index !== activeIndex) {
+            if (index !== activeIndex || (index >= 0 && !ownsCursor)) {
                 setActiveX(index < 0 ? null : keys[index]!);
             }
 
@@ -595,10 +603,10 @@ export function ChartRoot<Row>({
         if (continuous !== null) {
             const pixel = e.clientX - e.currentTarget.getBoundingClientRect().left;
             // The end of the last bucket is the start of none, so the pointer stops a pixel short of it.
-            const index = snapIndex(xs, xScale, continuous.invert(Math.min(plot.right - 1, Math.max(plot.left, pixel))), bucketStep);
-            const value = index < 0 ? null : xs[index]!;
+            const index = snapIndex(placedXs, xScale, continuous.invert(Math.min(plot.right - 1, Math.max(plot.left, pixel))), bucketStep);
+            const value = index < 0 ? null : placedXs[index]!;
 
-            if (value !== cursorX) {
+            if (value !== cursorX || (value !== null && !ownsCursor)) {
                 setActiveX(value);
             }
 
@@ -607,7 +615,7 @@ export function ChartRoot<Row>({
 
         const index = indexAtPointer(e);
 
-        if (index >= 0 && String(xs[index]) !== String(cursorX)) {
+        if (index >= 0 && (String(xs[index]) !== String(cursorX) || !ownsCursor)) {
             setActiveX(xs[index]!);
         }
     };
@@ -632,7 +640,7 @@ export function ChartRoot<Row>({
 
         const target =
             keys === null
-                ? moveIndex(e.key, from, xs.length, groupStarts, horizontal ? 'rows' : 'columns')
+                ? moveIndex(e.key, placedRows.indexOf(from), placedRows.length, groupStarts, horizontal ? 'rows' : 'columns')
                 : movePoint(
                       pointGroups.map((run) => run.indexes.filter((index) => positions[index] !== null)),
                       from,
@@ -655,13 +663,14 @@ export function ChartRoot<Row>({
         }
 
         setAnnounce(true);
-        const value = keys === null ? xs[target]! : keys[target]!;
+        const row = keys === null ? placedRows[target]! : target;
+        const value = keys === null ? xs[row]! : keys[row]!;
         setKeyX(value);
         setActiveX(value);
         const box = scroller.current;
 
         if (box !== null && box.scrollWidth > box.clientWidth) {
-            const center = centerOf(target);
+            const center = centerOf(row);
             const visible = box.clientWidth - overhang;
 
             if (center < box.scrollLeft || center > box.scrollLeft + visible) {
@@ -685,13 +694,10 @@ export function ChartRoot<Row>({
         plane,
         valueRoom,
         y: scaleY,
-        yStep,
         series,
         stacked,
         colors,
         slots,
-        markers,
-        bands,
         groupKeys,
         groupLabels,
         activeIndex,
@@ -721,20 +727,19 @@ export function ChartRoot<Row>({
         setActiveX,
         formatX,
         formatY,
-        valueFormat: format ?? null,
+        formatTick: format ?? ((value) => formatRounded(value, decimalsOf(yStep))),
         notesAt,
         points,
         keys,
         rowLabels,
         positions,
+        placedRows,
         pointGroups,
         dimmedGroups,
         groupColorOf,
         pointColor,
-        xValueOf,
-        xTitle: formats.xTitle ?? null,
+        xTitle: xTitle ?? null,
         readable,
-        byKeyboard: announce,
         keyIndex,
         halo: surface === 'raised' ? 'var(--surface-raised)' : 'var(--surface)'
     };
@@ -761,7 +766,12 @@ export function ChartRoot<Row>({
         if (horizontal) {
             return pressing
                 ? { x: 0, y: start, width, height: size }
-                : { x: plot.left, y: start, width: Math.max(0, plot.right + valueRoom - plot.left), height: size };
+                : {
+                      x: plot.left - valueRoom.start,
+                      y: start,
+                      width: Math.max(0, plot.right + valueRoom.end - plot.left + valueRoom.start),
+                      height: size
+                  };
         }
 
         return { x: start, y: plot.top, width: size, height: pressing ? height - plot.top : plot.height };
@@ -838,14 +848,15 @@ export function ChartRoot<Row>({
                                     }
                                 }}
                             >
-                                {layout !== null &&
-                                    highlighted.map((index) => <rect key={index} {...bucketBox(index, false)} className="fill-surface-hover" />)}
+                                {highlighted.map((index) => (
+                                    <rect key={index} {...bucketBox(index, false)} className="fill-surface-hover" />
+                                ))}
                                 {children}
                                 <g ref={setRulesSlot} tabIndex={-1} />
                                 {continuous !== null && !points && activeIndex >= 0 && cursor !== 'none' && (
                                     <Crosshair context={context} dots={cursor === 'full'} />
                                 )}
-                                {points && <Guides context={context} />}
+                                {points && <Guides context={context} placing={placing} />}
                                 {pressable &&
                                     points &&
                                     positions.map((position, index) =>
@@ -924,7 +935,7 @@ export function ChartRoot<Row>({
 /* The line at the cursor and a dot where it crosses each line and area. */
 function Crosshair({ context, dots }: { context: ChartContextValue; dots: boolean }) {
     const { activeIndex, centerOf, plot, series, stacked, colors, pixelOfY } = context;
-    const left = Math.round(centerOf(activeIndex)) + 0.5;
+    const left = crisp(centerOf(activeIndex));
 
     return (
         <g className="pointer-events-none">
@@ -952,16 +963,14 @@ function Crosshair({ context, dots }: { context: ChartContextValue; dots: boolea
 const HALO = { strokeWidth: 4, strokeLinejoin: 'round', paintOrder: 'stroke' } as const;
 
 /* Dashed guides from the point under the cursor and every picked point to both axes, with their values on the axes. */
-function Guides({ context }: { context: ChartContextValue }) {
-    const { activeIndex, positions, selected, plot, xs, formatX, formatY, series, data } = context;
+function Guides({ context, placing }: { context: ChartContextValue; placing: SeriesEntry | undefined }) {
+    const { activeIndex, positions, selected, plot, xs, formatX, formatY } = context;
 
     const shown = [...new Set([activeIndex, ...selected.flatMap((picked, index) => (picked ? [index] : []))])].filter(
         (index) => index >= 0 && positions[index] != null
     );
 
-    const placing = [...series.values()].find((entry) => entry.kind === 'point' || entry.kind === 'line');
-
-    if (shown.length === 0 || placing === undefined || data.length === 0) {
+    if (shown.length === 0 || placing === undefined) {
         return null;
     }
 

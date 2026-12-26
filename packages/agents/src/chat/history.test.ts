@@ -51,6 +51,15 @@ describe('chat history', () => {
         expect(() => thread.history(2, page.history.cursor!)).toThrow('conversation changed');
     });
 
+    test('a reset read back from a log clears the fields it cleared live', () => {
+        const before = { ...info, limit: { kind: 'usage' } } as ChatInfo;
+        const live = new ChatThread(before, [message(0)]);
+        const replayed = new ChatThread(before, [message(0)]);
+        replayed.apply(JSON.parse(JSON.stringify(live.reset({ limit: undefined }))));
+        expect(replayed.info.limit).toBeUndefined();
+        expect(replayed.list()).toEqual([]);
+    });
+
     test('pending requests are available outside the page and item indices remain stable', () => {
         const approval: ChatItem = {
             id: 'a',

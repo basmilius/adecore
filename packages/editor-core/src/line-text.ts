@@ -1,3 +1,4 @@
+import type { EditSource } from './edit-source.ts';
 import type { DocumentLine } from './rope.ts';
 import type { Selection } from './types.ts';
 
@@ -25,4 +26,17 @@ export function indentText(width: number, options: { tabSize: number; insertSpac
 
 export function rangeOf(selection: Selection): { from: number; to: number } {
     return { from: Math.min(selection.anchor, selection.head), to: Math.max(selection.anchor, selection.head) };
+}
+
+/* The lines a selection touches; one that ends at the start of a line does not touch it. */
+export function touchedLines(source: EditSource, from: number, to: number): { first: number; last: number } {
+    const first = source.lineAt(from);
+    const last = source.lineAt(to);
+
+    return { first, last: last > first && source.line(last).start === to ? last - 1 : last };
+}
+
+/* The numbers from `first` through `last`, none when `last` comes first. */
+export function lineNumbers(first: number, last: number): number[] {
+    return Array.from({ length: Math.max(0, last - first + 1) }, (_, index) => first + index);
 }

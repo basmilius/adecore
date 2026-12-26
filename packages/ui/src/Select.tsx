@@ -7,7 +7,7 @@ import { Icon } from './Icon.tsx';
 import { MENU_LABEL } from './menu/parts.tsx';
 import { renderPositioner } from './popup-layer.ts';
 import { RowContent, RowFrame } from './select-row.tsx';
-import { isGroup, rowClassName, triggerClassName, type SelectGroup, type SelectItem, type SelectItemAction, type SelectProps } from './select-shared.ts';
+import { optionsOf, rowClassName, triggerClassName, type SelectGroup, type SelectItem, type SelectItemAction, type SelectProps } from './select-shared.ts';
 import { SelectSearch } from './SelectSearch.tsx';
 import { useOverlayScrollbars } from './useOverlayScrollbars.tsx';
 
@@ -26,8 +26,7 @@ function Row<T extends string>({ item, picked }: { item: SelectItem<T>; picked: 
 /* A long list can ask for a search field, which swaps in a combobox with the same trigger and rows. */
 export function Select<T extends string>(props: SelectProps<T>) {
     const { searchable, items } = props;
-    const count = items.length > 0 && isGroup(items[0]!) ? (items as SelectGroup<T>[]).reduce((sum, group) => sum + group.items.length, 0) : items.length;
-    const search = searchable === true || (typeof searchable === 'number' && count >= searchable);
+    const search = searchable === true || (typeof searchable === 'number' && optionsOf(items).flat.length >= searchable);
 
     return search ? <SelectSearch {...props} /> : <PlainSelect {...props} />;
 }
@@ -47,8 +46,7 @@ function PlainSelect<T extends string>({
     ref
 }: SelectProps<T>) {
     const { t } = useTranslation('ui');
-    const groups = items.length > 0 && isGroup(items[0]!) ? (items as SelectGroup<T>[]) : null;
-    const flat = groups ? groups.flatMap((group) => group.items) : (items as SelectItem<T>[]);
+    const { groups, flat } = optionsOf(items);
     const selected = flat.find((item) => item.value === value) ?? null;
     const [list, setList] = useState<HTMLDivElement | null>(null);
     const scrollbars = useOverlayScrollbars(list);

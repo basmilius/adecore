@@ -1,20 +1,11 @@
 import type { EditSource } from './edit-source.ts';
 import { lineContinues } from './enter.ts';
 import type { FoldingRange } from './fold-types.ts';
-import { isBlank, whitespaceOf } from './line-text.ts';
+import { isBlank, textStart, whitespaceOf } from './line-text.ts';
+import { indentationColumn } from './structure.ts';
 
 export function indentWidth(text: string, tabSize: number): number {
-    return visualWidth(whitespaceOf(text), tabSize);
-}
-
-export function visualWidth(text: string, tabSize: number): number {
-    let width = 0;
-
-    for (const character of text) {
-        width += character === '\t' ? tabSize - (width % tabSize) : 1;
-    }
-
-    return width;
+    return indentationColumn(whitespaceOf(text), tabSize);
 }
 
 /* The `{` brackets the offset is inside, innermost first. None in a string, a comment or markup, and an `${` of a template is no block. */
@@ -38,6 +29,13 @@ export function enclosingBraces(source: EditSource, offset: number): number[] {
 
 export function enclosingBrace(source: EditSource, offset: number): number | null {
     return enclosingBraces(source, offset)[0] ?? null;
+}
+
+/* Whether a line starts inside a string, where its leading whitespace is part of the value. */
+export function startsInString(source: EditSource, line: number): boolean {
+    const { mode } = source.context(source.line(line).start);
+
+    return mode === 'quote' || mode === 'template' || mode === 'heredoc';
 }
 
 interface IndentGuide {
@@ -204,11 +202,45 @@ function docCommentAt(source: EditSource, line: number): { first: number; last: 
     return last >= line ? { first, last } : null;
 }
 
-function isAttribute(text: string): boolean {
-    return /^\s*(?:@|#\[)/.test(text);
+/* Whether code follows the comment that ends on the line. */
+function hasCodeBehindComment(source: EditSource, line: number): boolean {
+    return /\*\/\s*\S/.test(source.line(line).text);
 }
 
-const NO_STRUCTURE: readonly FoldingRange[] = [];
+/* Whether a line holds attributes or decorators and no code behind them. A line that leaves one of their brackets open counts. */
+function isAttribute(source: EditSource, line: number): boolean {
+    const info = source.line(line);
+    let at = textStart(info);
+
+    if (!/^(?:@|#\[)/.test(source.slice(at, info.end))) {
+        return false;
+    }
+
+    while (at < info.end) {
+        const rest = source.slice(at, info.end);
+        const name = /^(?:@[\p{L}\p{N}_$.:\\]*(?:<[^(]*>)?|#(?=\[))/u.exec(rest);
+
+        if (name === null) {
+            return /^\/[/*]/.test(rest);
+        }
+
+        at += name[0].length;
+
+        if (source.charAt(at) === '(' || source.charAt(at) === '[') {
+            const closer = source.closerOf(at);
+
+            if (closer === undefined || closer >= info.end) {
+                return true;
+            }
+
+            at = closer + 1;
+        }
+
+        at += whitespaceOf(source.slice(at, info.end)).length;
+    }
+
+    return true;
+}
 
 /* The offset of the bracket that is still open at the start of a line and is no block of statements. */
 function enclosingOpener(source: EditSource, line: number): number | null {
@@ -255,15 +287,15 @@ function statementLast(source: EditSource, from: number, language: string): numb
  * The lines of the statement a line belongs to. A doc comment and the attributes right above it are part of it, a line
  * in them stands for the statement below, and a range a server or a bracket pair folds from its first line sets its end.
  */
-export function statementAt(source: EditSource, line: number, language: string, structure: readonly FoldingRange[] = NO_STRUCTURE): StatementRange {
+export function statementAt(source: EditSource, line: number, language: string, structure: readonly FoldingRange[]): StatementRange {
     let code = line;
     const doc = docCommentAt(source, code);
 
     if (doc !== null) {
-        code = doc.last + 1;
+        code = hasCodeBehindComment(source, doc.last) ? doc.last : doc.last + 1;
     }
 
-    while (code < source.lineCount - 1 && isAttribute(source.line(code).text)) {
+    while (code < source.lineCount - 1 && isAttribute(source, code)) {
         code++;
     }
 
@@ -277,14 +309,14 @@ export function statementAt(source: EditSource, line: number, language: string, 
     }
 
     code = statementStart(source, code, language);
-    let first = code;
+    let first = docCommentAt(source, code)?.first ?? code;
 
     for (let above = first - 1; above >= 0; above = first - 1) {
         const comment = source.line(above).text.trim().endsWith('*/') ? docCommentAt(source, above) : null;
 
-        if (comment !== null) {
+        if (comment !== null && !hasCodeBehindComment(source, above)) {
             first = comment.first;
-        } else if (isAttribute(source.line(above).text)) {
+        } else if (isAttribute(source, above)) {
             first = above;
         } else {
             break;

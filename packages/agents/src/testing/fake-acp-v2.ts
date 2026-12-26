@@ -3,9 +3,8 @@
  * `initialize`, config options under `configId`, a prompt answered at once with the turn ending on `state_update`,
  * messages sent whole, a call's content in pieces and a command's output under its terminal.
  */
+import { acpWire, promptText, type Frame } from './acp-wire.ts';
 import type { FakeCli } from './fake-cli.ts';
-
-type Frame = Record<string, unknown>;
 
 export interface FakeAcpV2Options {
     // Answers session requests with "authentication required" until `auth/login` names this method.
@@ -32,21 +31,7 @@ export function fakeAcpV2With(options: FakeAcpV2Options = {}): FakeCli {
         let running = false;
         let permission: { rpcId: number; onAnswer(outcome: Frame): void } | null = null;
 
-        const send = (frame: Frame): void => {
-            io.out({ jsonrpc: '2.0', ...frame });
-        };
-
-        const respond = (id: unknown, result: unknown): void => {
-            send({ id, result });
-        };
-
-        const refuse = (id: unknown, code: number, message: string): void => {
-            send({ id, error: { code, message } });
-        };
-
-        const update = (fields: Frame): void => {
-            send({ method: 'session/update', params: { sessionId, update: fields } });
-        };
+        const { send, respond, refuse, update } = acpWire(io, () => sessionId);
 
         const say = (messageId: string, text: string): void => {
             update({ sessionUpdate: 'agent_message', messageId, content: [{ type: 'text', text }] });
@@ -111,13 +96,7 @@ export function fakeAcpV2With(options: FakeAcpV2Options = {}): FakeCli {
         };
 
         const handlePrompt = (id: unknown, params: Frame): void => {
-            const blocks = Array.isArray(params.prompt) ? (params.prompt as Frame[]) : [];
-
-            const text = blocks
-                .filter((block) => block.type === 'text')
-                .map((block) => String(block.text))
-                .join('\n');
-
+            const text = promptText(params);
             const last = text.split('\n\n').at(-1) ?? text;
             running = true;
             respond(id, {});

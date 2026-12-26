@@ -2,16 +2,15 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { ChatAttachment, ChatAttachmentUpload } from '@adecore/agent-contracts';
+import type { ChatAttachment, ChatAttachmentUpload, ChatInfo } from '@adecore/agent-contracts';
 import type { BackendEvent, BackendLaunch } from '../backends/backend.ts';
 import { CodexBackend, parseGoalCommand } from '../backends/codex-backend.ts';
 import { codexGoal, CodexProtocol, unwrapCommand } from '../backends/codex-protocol.ts';
 import { DEFAULT_CODEX_CLIENT } from '../backends/codex-transport.ts';
-import { killProcessTree } from '../chat-process.ts';
 import { inProcess } from '../testing/fake-cli.ts';
 import { fakeCodexWith, type FakeCodexOptions } from '../testing/fake-codex.ts';
 import { codexProvider } from '../testing/providers.ts';
-import { flush } from './chat-session.fixture.test.ts';
+import { flush, probeThread } from './chat-session.fixture.test.ts';
 import nativeApprovalCapture from './fixtures/codex-0.159.2-native-approval.json';
 import nativeFileApprovalCapture from './fixtures/codex-0.159.2-native-file-approval.json';
 import nativeInteractedCapture from './fixtures/codex-0.159.2-native-interacted.json';
@@ -20,7 +19,6 @@ import compactCapture from './fixtures/codex-0.166.0-compact.json';
 import hookStopPlanCapture from './fixtures/codex-0.166.0-hook-stop-plan.json';
 import backgroundExitCapture from './fixtures/codex-0.177.1-background-exit.json';
 import { ThreadProjector } from './projector.ts';
-import { ChatThread } from './thread.ts';
 
 const ids = { threadId: 't1', turnId: 'ct1' };
 
@@ -79,22 +77,7 @@ describe('CodexProtocol', () => {
             const protocol = new CodexProtocol(1);
             protocol.threadReady({ thread: { id: 'main' } });
 
-            const thread = new ChatThread({
-                chatId: 'probe',
-                provider: 'codex',
-                cwd: '/tmp',
-                agentSessionId: 'main',
-                model: null,
-                selection: codexProvider.catalog.normalize(undefined),
-                runtimeMode: 'supervised',
-                running: true,
-                status: 'idle',
-                activeTurnId: null,
-                slashCommands: [],
-                usage: { contextTokens: 0, contextWindow: null, costUsd: 0, turns: 0 },
-                createdAt: 1
-            });
-
+            const thread = codexThread({ agentSessionId: 'main' });
             const projector = new ThreadProjector(thread, { providerName: 'Codex' });
             const events = protocol.handle({ method, id: 1, params: { ...params, threadId: 'child', turnId: 'child-turn' } });
             expect(events).toHaveLength(1);
@@ -115,20 +98,11 @@ describe('CodexProtocol', () => {
         const protocol = new CodexProtocol(1);
         protocol.threadReady({ thread: { id: nativeInteractedCapture.rootThreadId } });
 
-        const thread = new ChatThread({
-            chatId: 'probe',
-            provider: 'codex',
-            cwd: '/tmp',
+        const thread = codexThread({
             agentSessionId: nativeInteractedCapture.rootThreadId,
-            model: null,
-            selection: codexProvider.catalog.normalize(undefined),
             runtimeMode: 'auto',
-            running: true,
             status: 'running',
-            activeTurnId: 'root-turn',
-            slashCommands: [],
-            usage: { contextTokens: 0, contextWindow: null, costUsd: 0, turns: 0 },
-            createdAt: 1
+            activeTurnId: 'root-turn'
         });
 
         const projector = new ThreadProjector(thread, { providerName: 'Codex' });
@@ -450,22 +424,7 @@ describe('CodexProtocol', () => {
     });
 
     test('a plan of a turn a person stopped settles with that turn instead of failing', () => {
-        const thread = new ChatThread({
-            chatId: 'stopped-plan',
-            provider: 'codex',
-            cwd: '/tmp',
-            agentSessionId: 't1',
-            model: null,
-            selection: codexProvider.catalog.normalize(undefined),
-            runtimeMode: 'supervised',
-            running: true,
-            status: 'running',
-            activeTurnId: 'turn-1',
-            slashCommands: [],
-            usage: { contextTokens: 0, contextWindow: null, costUsd: 0, turns: 0 },
-            createdAt: 1
-        });
-
+        const thread = codexThread({ agentSessionId: 't1', status: 'running', activeTurnId: 'turn-1' });
         thread.upsert({ id: 'turn-1', kind: 'turn', createdAt: 0, turnId: 'turn-1', state: 'running', origin: 'user', endedAt: null, costUsd: 0 });
         const protocol = new CodexProtocol(1);
         const projector = new ThreadProjector(thread, { providerName: 'Codex' });
@@ -486,22 +445,7 @@ describe('CodexProtocol', () => {
     });
 
     test("a real 0.166.0 turn plan is one TodoWrite row holding the last plan, settled with its turn, and a stopping hook's reason is a note", () => {
-        const thread = new ChatThread({
-            chatId: 'probe',
-            provider: 'codex',
-            cwd: '/tmp',
-            agentSessionId: 'codex-thread-1',
-            model: null,
-            selection: codexProvider.catalog.normalize(undefined),
-            runtimeMode: 'supervised',
-            running: true,
-            status: 'idle',
-            activeTurnId: null,
-            slashCommands: [],
-            usage: { contextTokens: 0, contextWindow: null, costUsd: 0, turns: 0 },
-            createdAt: 1
-        });
-
+        const thread = codexThread({ agentSessionId: 'codex-thread-1' });
         const protocol = new CodexProtocol(1);
         const projector = new ThreadProjector(thread, { providerName: 'Codex' });
         protocol.threadReady({ thread: { id: 'codex-thread-1' } });
@@ -737,7 +681,8 @@ describe('CodexProtocol', () => {
 
         const changes = [
             { path: 'src/old.ts', kind: { type: 'update', move_path: 'src/new.ts' }, diff: '@@ -1 +1 @@\n-x\n+y\n\n\nMoved to: src/new.ts' },
-            { path: 'src/kept.ts', kind: { type: 'update', move_path: 'lib/kept.ts' }, diff: '\n\nMoved to: lib/kept.ts' }
+            { path: 'src/kept.ts', kind: { type: 'update', move_path: 'lib/kept.ts' }, diff: '\n\nMoved to: lib/kept.ts' },
+            { path: 'src/loop.c', kind: { type: 'update', move_path: 'lib/loop.c' }, diff: '@@ -1 +1,2 @@\n a\n+++ i;\n\n\nMoved to: lib/loop.c' }
         ];
 
         expect(
@@ -747,11 +692,12 @@ describe('CodexProtocol', () => {
                 type: 'tool.started',
                 ref: 'move',
                 name: 'ApplyPatch',
-                input: { summary: 'src/new.ts, lib/kept.ts' },
+                input: { summary: 'src/new.ts, lib/kept.ts, lib/loop.c' },
                 parentRef: null,
                 changes: [
                     { path: 'src/new.ts', kind: 'update', diff: '--- a/src/old.ts\n+++ b/src/new.ts\n@@ -1 +1 @@\n-x\n+y\n' },
-                    { path: 'lib/kept.ts', kind: 'update', diff: '--- a/src/kept.ts\n+++ b/lib/kept.ts\n' }
+                    { path: 'lib/kept.ts', kind: 'update', diff: '--- a/src/kept.ts\n+++ b/lib/kept.ts\n' },
+                    { path: 'lib/loop.c', kind: 'update', diff: '--- a/src/loop.c\n+++ b/lib/loop.c\n@@ -1 +1,2 @@\n a\n+++ i;\n' }
                 ]
             }
         ]);
@@ -1578,22 +1524,7 @@ async function runCodex(options: FakeCodexOptions, prompt: string | null, extra:
 
 describe('MCP server startup', () => {
     async function startWith(mcpStartup: FakeCodexOptions['mcpStartup']) {
-        const thread = new ChatThread({
-            chatId: 'probe',
-            provider: 'codex',
-            cwd: '/tmp',
-            agentSessionId: null,
-            model: null,
-            selection: codexProvider.catalog.normalize(undefined),
-            runtimeMode: 'supervised',
-            running: true,
-            status: 'idle',
-            activeTurnId: null,
-            slashCommands: [],
-            usage: { contextTokens: 0, contextWindow: null, costUsd: 0, turns: 0 },
-            createdAt: 1
-        });
-
+        const thread = codexThread();
         const projector = new ThreadProjector(thread, { providerName: 'Codex' });
 
         for (const event of await runCodex({ mcpStartup }, null)) {
@@ -1643,26 +1574,17 @@ describe('Codex generated images saved to disk', () => {
     });
 });
 
-describe('a background terminal when the app-server ends', () => {
-    test('on 0.177.1 it is background work when the turn ends, in a process group the stop never signals, and nothing of it outlives the app-server', () => {
-        const protocol = new CodexProtocol(1);
-        protocol.threadReady({ thread: { id: backgroundExitCapture.frames[0]!.params.threadId } });
-        const events = backgroundExitCapture.frames.flatMap((frame) => protocol.handle(frame));
-        const { afterTurn, afterDispose, afterGroupSigkill } = backgroundExitCapture.processes;
-        const recorder = afterTurn.find((entry) => entry.role === 'recorder')!;
-        const terminal = afterTurn.find((entry) => entry.role === 'background-terminal')!;
-        const signaled: Array<[number, NodeJS.Signals]> = [];
+test('a terminal of 0.177.1 that still runs when its turn ends is background work', () => {
+    const protocol = new CodexProtocol(1);
+    protocol.threadReady({ thread: { id: backgroundExitCapture.frames[0]!.params.threadId } });
+    const events = backgroundExitCapture.frames.flatMap((frame) => protocol.handle(frame));
 
-        killProcessTree(recorder.pid, 'SIGKILL', { platform: 'darwin', kill: (pid, signal) => signaled.push([pid, signal]) });
-
-        expect(events.slice(-2)).toMatchObject([
-            { type: 'background.started', taskId: '16456', ref: 'exec-802f35a1-de7b-4113-b25e-d7e3c551ad0f', outputInRow: true },
-            { type: 'turn.done', state: 'done' }
-        ]);
-        expect(signaled).toEqual([[-recorder.pid, 'SIGKILL']]);
-        expect(terminal.pgid).not.toBe(recorder.pgid);
-        // Codex ends its terminals on SIGTERM, and a SIGKILL closes their pty, which hangs up the group.
-        expect(afterDispose).toEqual([]);
-        expect(afterGroupSigkill).toEqual([]);
-    });
+    expect(events.slice(-2)).toMatchObject([
+        { type: 'background.started', taskId: '16456', ref: 'exec-802f35a1-de7b-4113-b25e-d7e3c551ad0f', outputInRow: true },
+        { type: 'turn.done', state: 'done' }
+    ]);
 });
+
+function codexThread(patch: Partial<ChatInfo> = {}) {
+    return probeThread({ provider: 'codex', selection: codexProvider.catalog.normalize(undefined), ...patch });
+}

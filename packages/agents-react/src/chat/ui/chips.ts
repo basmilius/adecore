@@ -49,8 +49,8 @@ export const IMAGE_CHIP_LIT = 'bg-accent-soft text-accent shadow-[inset_0_0_0_1p
 /* A file's thumbnail or card in the strip while it or one of its pills is hovered or focused, in the composer and in a message alike. */
 export const ATTACHMENT_LIT = 'outline-2 outline-accent-on-surface';
 
-/* The same pill in the transcript: a real inline box a shade smaller than the text around it, with
-   the icon in place of the sigil. */
+/* A chip for a file or a link that stands by itself, a shade smaller than the text around it. A flex box,
+   so its name truncates beside its icon; a token inside a sentence takes `TOKEN_IN_MESSAGE`. */
 export const CHIP_IN_MESSAGE = 'inline-flex h-5 max-w-full items-center gap-1 rounded-md px-1.5 align-[-3px] text-xs/none font-medium';
 
 /* The number of a file on its thumbnail or its card: a square of one size whatever the digit, wide enough for two. */

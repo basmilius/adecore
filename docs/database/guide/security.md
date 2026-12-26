@@ -107,7 +107,7 @@ The helper enforces `readOnly: true`, not the views:
 - MySQL and MariaDB start the session with `SET SESSION TRANSACTION READ ONLY`.
 - `apply` and `import` fail with `read-only`, and so does a statement the server refuses on a read only session.
 
-The views disable their edit actions and say why. On MySQL the setting is a session variable, so SQL typed in a [`QueryConsole`](/database/views/query-console) could switch it back. The helper therefore refuses with `read-only` any statement that makes a transaction writable: `SET TRANSACTION READ WRITE`, `START TRANSACTION READ WRITE`, or setting `transaction_read_only` or `tx_read_only`. It also refuses every `PREPARE` and `EXECUTE`, whose text it cannot read. It cannot see a stored procedure that switches the setting, so for a guarantee, connect with an account that may only `SELECT`.
+The views disable their edit actions and say why. On MySQL the setting is a session variable, so SQL typed in a [`QueryConsole`](/database/views/query-console) could switch it back. The helper therefore refuses with `read-only` any statement that makes a transaction writable: `SET TRANSACTION READ WRITE`, `START TRANSACTION READ WRITE`, or setting `transaction_read_only` or `tx_read_only`. It also refuses every `PREPARE` and `EXECUTE`, whose text it cannot read, and a statement the server would take for several, which `NO_BACKSLASH_ESCAPES` in `sql_mode` can cause. It cannot see a stored procedure that switches the setting, so for a guarantee, connect with an account that may only `SELECT`.
 
 ## `where` and `orderBy` are SQL
 

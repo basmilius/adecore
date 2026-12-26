@@ -6,11 +6,10 @@ import type { ChatEventEnvelope } from '@adecore/agent-contracts';
 import { evaluateUiBlock } from '@adecore/intelligent-ui';
 import { z } from 'zod';
 import type { BackendHost } from '../backends/backend.ts';
-import { ProviderRegistry } from '../providers/registry.ts';
-import { claudeProvider } from '../testing/providers.ts';
 import { AttachmentStore } from './attachment-store.ts';
 import { ChatCore } from './chat-core.ts';
 import { parseLog } from './chat-log.ts';
+import { idleProviders } from './chat-session.fixture.test.ts';
 import { ChatStore } from './chat-store.ts';
 import type { ChatUiHost } from './ui-queries.ts';
 
@@ -18,48 +17,8 @@ import type { ChatUiHost } from './ui-queries.ts';
 beforeEach(() => setSystemTime(Date.now()));
 afterEach(() => setSystemTime());
 
-/* A Claude provider whose backend does nothing but hand its host to `onHost`. */
-function fakeProviders(onHost: (host: BackendHost) => void): ProviderRegistry {
-    return new ProviderRegistry({
-        detect: async () => ({ installed: true, version: 'test' }),
-        providers: [
-            {
-                ...claudeProvider,
-                createBackend: (_launch, backendHost) => {
-                    onHost(backendHost);
-
-                    return {
-                        running: true,
-                        pid: null,
-                        start: async () => undefined,
-                        sendTurn: () => undefined,
-                        compact: () => undefined,
-                        interrupt: () => undefined,
-                        respondApproval: () => false,
-                        respondQuestion: () => false,
-                        stop: () => undefined,
-                        dispose: async () => undefined
-                    };
-                }
-            }
-        ]
-    });
-}
-
-test('UI previews reach attached clients without a log sequence or observer side effects and reconnect without logging', async () => {
-    const home = await mkdtemp(join(tmpdir(), 'adecore-ui-log-'));
-    const backendCreated = Promise.withResolvers<BackendHost>();
-    const attachments = new AttachmentStore(home);
-    const store = new ChatStore(home, { attachments });
-
-    const manager = new ChatCore({
-        attachments,
-        store,
-        providers: fakeProviders((backendHost) => {
-            backendCreated.resolve(backendHost);
-        })
-    });
-
+/* The chat events the client named `client` gets and those an observer sees, filled as they come. */
+function chatEvents(manager: ChatCore): { clients: ChatEventEnvelope[]; observers: ChatEventEnvelope[] } {
     const clients: ChatEventEnvelope[] = [];
     const observers: ChatEventEnvelope[] = [];
 
@@ -74,6 +33,23 @@ test('UI previews reach attached clients without a log sequence or observer side
             observers.push(event.payload);
         }
     });
+
+    return { clients, observers };
+}
+
+test('UI previews reach attached clients without a log sequence or observer side effects and reconnect without logging', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'adecore-ui-log-'));
+    const backendCreated = Promise.withResolvers<BackendHost>();
+    const attachments = new AttachmentStore(home);
+    const store = new ChatStore(home, { attachments });
+
+    const manager = new ChatCore({
+        attachments,
+        store,
+        providers: idleProviders({ onLaunch: (_launch, backendHost) => backendCreated.resolve(backendHost) })
+    });
+
+    const { clients, observers } = chatEvents(manager);
 
     try {
         await manager.create({ chatId: 'chat', cwd: home });
@@ -127,11 +103,6 @@ test('UI previews reach attached clients without a log sequence or observer side
         });
     } finally {
         await manager.shutdown();
-
-        for (const info of manager.list()) {
-            await manager.get(info.chatId)?.dispose();
-        }
-
         await rm(home, { recursive: true, force: true });
     }
 });
@@ -141,21 +112,8 @@ test('the estimate of a thought reaches attached clients without a log sequence 
     const backendCreated = Promise.withResolvers<BackendHost>();
     const attachments = new AttachmentStore(home);
     const store = new ChatStore(home, { attachments });
-    const manager = new ChatCore({ attachments, store, providers: fakeProviders((backendHost) => backendCreated.resolve(backendHost)) });
-    const clients: ChatEventEnvelope[] = [];
-    const observers: ChatEventEnvelope[] = [];
-
-    manager.subscribe('client', (event) => {
-        if (event.event === 'chat.event') {
-            clients.push(event.payload);
-        }
-    });
-
-    manager.observe((event) => {
-        if (event.event === 'chat.event') {
-            observers.push(event.payload);
-        }
-    });
+    const manager = new ChatCore({ attachments, store, providers: idleProviders({ onLaunch: (_launch, backendHost) => backendCreated.resolve(backendHost) }) });
+    const { clients, observers } = chatEvents(manager);
 
     const counted = (payload: ChatEventEnvelope) => payload.event.type === 'info' && payload.event.transient === true;
 
@@ -173,7 +131,6 @@ test('the estimate of a thought reaches attached clients without a log sequence 
         expect(manager.attach('chat', 'late').info.thinking).toEqual({ tokens: 50 });
     } finally {
         await manager.shutdown();
-        await manager.get('chat')?.dispose();
         await rm(home, { recursive: true, force: true });
     }
 });
@@ -207,9 +164,7 @@ test('the writer’s captured UI access stays in the record and never reaches a 
             attachments,
             store,
             intelligentUi,
-            providers: fakeProviders((backendHost) => {
-                backendCreated.resolve(backendHost);
-            })
+            providers: idleProviders({ onLaunch: (_launch, backendHost) => backendCreated.resolve(backendHost) })
         });
 
     const manager = open();
@@ -272,6 +227,29 @@ test('the writer’s captured UI access stays in the record and never reaches a 
     } finally {
         await manager.shutdown();
         await reopened?.shutdown();
+        await rm(home, { recursive: true, force: true });
+    }
+});
+
+test('a client that attached to a chat of a host without UI sources hears that, and a stranger is told to attach', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'adecore-ui-none-'));
+    const manager = new ChatCore({ attachments: new AttachmentStore(home), store: new ChatStore(home), providers: idleProviders() });
+    const block = { chatId: 'chat', itemId: 'reply', blockId: 'block', revision: 'rev' };
+
+    try {
+        await manager.create({ chatId: 'chat', cwd: home });
+        manager.attach('chat', 'client');
+
+        for (const ask of [
+            (clientId: string) => manager.queryUi({ ...block, query: '$data' }, clientId),
+            (clientId: string) => manager.linkUi({ ...block, nodeId: 'node' }, clientId),
+            (clientId: string) => manager.diffUi({ ...block, nodeId: 'node' }, clientId)
+        ]) {
+            await expect(ask('client')).rejects.toThrow('does not provide UI query sources');
+            await expect(ask('stranger')).rejects.toThrow('Attach to the chat before');
+        }
+    } finally {
+        await manager.shutdown();
         await rm(home, { recursive: true, force: true });
     }
 });

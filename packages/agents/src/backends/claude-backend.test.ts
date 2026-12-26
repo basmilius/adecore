@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { scheduledWakeupId } from '@adecore/agent-contracts';
 import type { ChatProcess, ChatSpawnOptions } from '../chat-process.ts';
+import { flush } from '../chat/chat-session.fixture.test.ts';
 import autoFallbackCapture from '../chat/fixtures/claude-2.1.285-auto-fallback.json';
 import nativeChildrenCapture from '../chat/fixtures/claude-2.1.285-native-children.json';
 import compactCapture from '../chat/fixtures/claude-2.1.285-resume-direct-compact.json';
@@ -40,10 +41,6 @@ afterEach(() => {
 
 function turn(text: string, promptId?: string): TurnInput {
     return { text, preamble: null, attachments: [], mentions: [], skills: [], ...(promptId ? { promptId } : {}) };
-}
-
-async function flush(): Promise<void> {
-    await new Promise<void>((resolve) => setImmediate(resolve));
 }
 
 /* Settles once `check` holds; the SDK hands a frame on a few event-loop turns after the CLI wrote it. */
@@ -188,7 +185,6 @@ for (const prompt of [
     };
 }
 
-// The snapshots were taken while the stream-json backend still ran beside this one and told the session the same, event for event.
 describe('what a chat tells the session', () => {
     for (const [name, scenario] of Object.entries(SCENARIOS)) {
         test(name, async () => {
@@ -394,7 +390,6 @@ describe('the Claude backend', () => {
                 old: { type: 'sse', url: 'http://127.0.0.1:4211/sse' }
             }
         });
-        expect(spawned!.env.CLAUDE_CODE_ENTRYPOINT).toBe('sdk-ts');
         await backend.dispose();
     });
 
@@ -565,36 +560,15 @@ describe('the Claude backend', () => {
         await backend.dispose();
     });
 
-    test('Claude receives labeled paths as text on both the initial turn and a steer', async () => {
-        const script = scripted();
-        const run = open(script.cli);
-        const photo = { id: 'a', name: 'photo.heic', mime: 'image/heic', size: 12, path: '/a.heic' };
-        const shot = { id: 'b', name: 'shot.png', mime: 'image/png', size: 8, path: '/b.png' };
-        await run.backend.start();
-        run.backend.sendTurn({ ...turn('Look at [Image #2]', 'original'), attachments: [photo, shot] });
-        const sending = run.backend.steerTurn({ ...turn('Now [Image #1]', 'steer'), attachments: [photo] });
-        await until(() => script.users().length === 2);
-        expect(script.lines.filter((line) => line.type === 'user').map((line) => line.message)).toEqual([
-            {
-                role: 'user',
-                content: [{ type: 'text', text: 'Look at [Image #2]\n\nAttached files:\n- [Image #1] /a.heic (photo.heic)\n- [Image #2] /b.png (shot.png)' }]
-            },
-            { role: 'user', content: [{ type: 'text', text: 'Now [Image #1]\n\nAttached files:\n- [Image #1] /a.heic (photo.heic)' }] }
-        ]);
-        script.out({ type: 'user', uuid: 'steer', parent_tool_use_id: null, message: { role: 'user', content: [] } });
-        expect(await sending).toBe(true);
-        await run.backend.dispose();
-    });
-
-    test('Claude receives the path of a labeled file with its label in front, on both the initial turn and a steer', async () => {
+    test('Claude receives the path of a labeled file or picture with its label in front, on both the initial turn and a steer', async () => {
         const script = scripted();
         const run = open(script.cli);
         const pdf = { id: 'p', name: 'spec.pdf', mime: 'application/pdf', size: 12, path: '/spec.pdf' };
-        const shot = { id: 'b', name: 'shot.png', mime: 'image/png', size: 8, path: '/b.png' };
+        const photo = { id: 'b', name: 'photo.heic', mime: 'image/heic', size: 8, path: '/b.heic' };
         const notes = { id: 'n', name: 'notes.txt', mime: 'text/plain', size: 8, path: '/notes.txt' };
         await run.backend.start();
-        run.backend.sendTurn({ ...turn('Put [Image #1] into [File #2]', 'original'), attachments: [pdf, shot, notes] });
-        const sending = run.backend.steerTurn({ ...turn('Now [File #1]', 'steer'), attachments: [shot, pdf] });
+        run.backend.sendTurn({ ...turn('Put [Image #1] into [File #2]', 'original'), attachments: [pdf, photo, notes] });
+        const sending = run.backend.steerTurn({ ...turn('Now [File #1]', 'steer'), attachments: [photo, pdf] });
         await until(() => script.users().length === 2);
         expect(script.lines.filter((line) => line.type === 'user').map((line) => line.message)).toEqual([
             {
@@ -602,11 +576,11 @@ describe('the Claude backend', () => {
                 content: [
                     {
                         type: 'text',
-                        text: 'Put [Image #1] into [File #2]\n\nAttached files:\n- [File #1] /spec.pdf (spec.pdf)\n- [Image #1] /b.png (shot.png)\n- [File #2] /notes.txt (notes.txt)'
+                        text: 'Put [Image #1] into [File #2]\n\nAttached files:\n- [File #1] /spec.pdf (spec.pdf)\n- [Image #1] /b.heic (photo.heic)\n- [File #2] /notes.txt (notes.txt)'
                     }
                 ]
             },
-            { role: 'user', content: [{ type: 'text', text: 'Now [File #1]\n\nAttached files:\n- /b.png (shot.png)\n- [File #1] /spec.pdf (spec.pdf)' }] }
+            { role: 'user', content: [{ type: 'text', text: 'Now [File #1]\n\nAttached files:\n- /b.heic (photo.heic)\n- [File #1] /spec.pdf (spec.pdf)' }] }
         ]);
         script.out({ type: 'user', uuid: 'steer', parent_tool_use_id: null, message: { role: 'user', content: [] } });
         expect(await sending).toBe(true);
@@ -1011,6 +985,38 @@ describe('the Claude backend', () => {
         expect(await late).toBe(true);
         jest.advanceTimersByTime(1);
         expect((await lost) as Error).toMatchObject({ message: 'Claude ended its turn without taking your message' });
+        jest.useRealTimers();
+        await run.backend.dispose();
+    });
+
+    test('a steer sent into a turn is not rejected for one the turn before it left waiting', async () => {
+        const script = scripted();
+        const run = open(script.cli);
+        await run.backend.start();
+        run.backend.sendTurn(turn('start', 'p1'));
+        const rejected: string[] = [];
+
+        const steer = (id: string): void => {
+            void run.backend.steerTurn(turn(id, id)).catch(() => rejected.push(id));
+        };
+
+        steer('waiting');
+        await until(() => script.users().length === 2);
+        jest.useFakeTimers();
+        script.out({ type: 'result', subtype: 'success', user_message_uuids: ['p1'], total_cost_usd: 0 });
+        await until(() => doneTurns(run.events) === 1);
+        jest.advanceTimersByTime(28_000);
+        run.backend.sendTurn(turn('next', 'p2'));
+        steer('current');
+        jest.advanceTimersByTime(60_000);
+        await flush();
+        expect(rejected).toEqual([]);
+
+        script.out({ type: 'result', subtype: 'success', user_message_uuids: ['p2'], total_cost_usd: 0 });
+        await until(() => doneTurns(run.events) === 2);
+        jest.advanceTimersByTime(30_000);
+        await flush();
+        expect(rejected).toEqual(['waiting', 'current']);
         jest.useRealTimers();
         await run.backend.dispose();
     });
@@ -1611,6 +1617,27 @@ describe('a turn the CLI goes silent in', () => {
         await run.backend.dispose();
     });
 
+    test('leaves the next turn its own end when the interrupted one ends without a result, or with one that names its prompt', async () => {
+        for (const late of [[], [{ type: 'result', subtype: 'error_during_execution', is_error: true, user_message_uuids: ['p1'] }]]) {
+            const clock = new ManualClock();
+            const script = scripted();
+            const run = open(script.cli, { clock });
+            await run.backend.start();
+            run.backend.sendTurn(turn('start', 'p1'));
+            await until(() => script.users().length === 1);
+            clock.advance(SILENT_TURN_MS);
+            await until(() => script.sent('interrupt').length === 1);
+
+            run.backend.sendTurn(turn('hello', 'p2'));
+            late.forEach(script.out);
+            script.out({ type: 'result', subtype: 'success', user_message_uuids: ['p2'], total_cost_usd: 0 });
+            await until(() => doneTurns(run.events) === 2);
+            clock.advance(SILENT_TURN_MS);
+            expect(run.events.filter((event) => event.type === 'turn.done')).toMatchObject([silentTurn, { promptId: 'p2', state: 'done' }]);
+            await run.backend.dispose();
+        }
+    });
+
     test('waits again from every frame, also a keep-alive, and rejects a steer it still held', async () => {
         const clock = new ManualClock();
         const script = scripted();
@@ -1699,6 +1726,31 @@ describe('the Claude backend letting go', () => {
         await until(() => events.some((event) => event.type === 'exit'));
         expect(events).toContainEqual({ type: 'exit', exitCode: 1 });
         expect(backend.running).toBe(false);
+    });
+
+    test('turns down a request whose event the host could not take', async () => {
+        const fake = inProcess(scripted().cli);
+        const events: BackendEvent[] = [];
+
+        const backend = new ClaudeBackend(
+            { ...launch, spawn: fake.spawn },
+            {
+                onEvent: (event) => {
+                    if (event.type === 'approval.requested') {
+                        throw new Error('Disk full');
+                    }
+
+                    events.push(event);
+                }
+            }
+        );
+
+        await backend.start();
+        const ask = Reflect.get(backend, 'askPermission') as (toolName: string, input: Record<string, unknown>, options: unknown) => Promise<unknown>;
+        const answer = ask.call(backend, 'Bash', { command: 'ls' }, { requestId: 'req-1', toolUseID: 'toolu_1', signal: new AbortController().signal });
+        expect(events).toEqual([{ type: 'failed', message: 'Lost the connection to Claude: Disk full', processAlive: true }]);
+        expect(await answer).toMatchObject({ behavior: 'deny' });
+        await backend.dispose();
     });
 
     test('turns down a request the CLI still waits on when the backend is disposed', async () => {

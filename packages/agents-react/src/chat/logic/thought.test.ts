@@ -1,19 +1,17 @@
 import { describe, expect, test } from 'bun:test';
-import { flattenThought, thoughtLine, thoughtPreview } from './thought';
+import { thoughtLine, thoughtPreview } from './thought';
 
-describe('flattenThought', () => {
+describe('thoughtPreview', () => {
     test('drops the marks and folds every line into one', () => {
-        expect(flattenThought('The test in `chat.test.ts` fails.\n\nIt **races** the [outbox](https://bas.dev).')).toBe(
+        expect(thoughtPreview('The test in `chat.test.ts` fails.\n\nIt **races** the [outbox](https://bas.dev).')).toBe(
             'The test in chat.test.ts fails. It races the outbox.'
         );
     });
 
     test('drops list markers and heading marks', () => {
-        expect(flattenThought('## Plan\n- read it\n* fix it\n1. test it')).toBe('Plan read it fix it test it');
+        expect(thoughtPreview('## Plan\n- read it\n* fix it\n1. test it')).toBe('Plan read it fix it test it');
     });
-});
 
-describe('thoughtPreview', () => {
     test('is the heading a thought opens with', () => {
         expect(thoughtPreview('**Checking the failing test**\n\nThe test fails because the entry is written first.')).toBe('Checking the failing test');
     });

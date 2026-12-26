@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
-import { applyContentChanges, applyTextEdits, endPosition, minimalChange, offsetAt, planWorkspaceEdit, positionAt } from './edits.ts';
-import { origin } from './test-transport.ts';
+import { applyContentChanges, applyTextEdits, minimalChange, offsetAt, planWorkspaceEdit, positionAt } from './edits.ts';
+import { origin, seeded } from './test-transport.ts';
 
 describe('positions', () => {
     it('counts lines at LF, CRLF and a lone CR, and characters in UTF-16 units', () => {
@@ -11,9 +11,9 @@ describe('positions', () => {
         expect(positionAt(text, 5)).toEqual({ line: 1, character: 2 });
         expect(positionAt(text, 7)).toEqual({ line: 2, character: 1 });
         expect(positionAt(text, 3)).toEqual({ line: 1, character: 0 });
-        expect(endPosition(text)).toEqual({ line: 3, character: 3 });
-        expect(endPosition('')).toEqual(origin);
-        expect(endPosition('x\n')).toEqual({ line: 1, character: 0 });
+        expect(positionAt(text, text.length)).toEqual({ line: 3, character: 3 });
+        expect(positionAt('', 0)).toEqual(origin);
+        expect(positionAt('x\n', 2)).toEqual({ line: 1, character: 0 });
     });
 
     it('rejects a position outside the text', () => {
@@ -48,15 +48,8 @@ describe('content changes', () => {
 
     it('round-trips random edits through the minimal change', () => {
         const alphabet = ['a', 'b', '\n', '\r\n', '🙂', 'é', ' '];
-        let seed = 7;
-
-        const next = (limit: number): number => {
-            seed = (seed * 1103515245 + 12345) & 0x7fffffff;
-
-            return seed % limit;
-        };
-
-        const random = (): string => Array.from({ length: next(12) }, () => alphabet[next(alphabet.length)]).join('');
+        const next = seeded(7);
+        const random = (): string => Array.from({ length: Math.floor(next() * 12) }, () => alphabet[Math.floor(next() * alphabet.length)]).join('');
 
         for (let i = 0; i < 300; i++) {
             const before = random();
@@ -82,32 +75,22 @@ describe('workspace edit planning', () => {
         ).toBe('abx');
     });
 
-    it('finds every position the way offsetAt does, line endings and the end of the text included', () => {
+    it('finds every position, line endings and the end of the text included', () => {
         const text = 'ab\r\n\rc\n\n🙂d\r';
+        const offsets = [[0, 1, 2], [4], [5, 6], [7], [8, 9, 10, 11], [12]];
 
-        for (let line = 0; line <= 6; line++) {
-            for (let character = 0; character <= 3; character++) {
-                const position = { line, character };
-                let expected: string;
+        const insertAt = (line: number, character: number): string =>
+            applyTextEdits(text, [{ range: { start: { line, character }, end: { line, character } }, newText: '|' }]);
 
-                try {
-                    const offset = offsetAt(text, position);
-                    expected = `${text.slice(0, offset)}|${text.slice(offset)}`;
-                } catch (e) {
-                    expected = String(e);
-                }
-
-                let received: string;
-
-                try {
-                    received = applyTextEdits(text, [{ range: { start: position, end: position }, newText: '|' }]);
-                } catch (e) {
-                    received = String(e);
-                }
-
-                expect(received).toBe(expected);
+        for (const [line, characters] of offsets.entries()) {
+            for (const [character, offset] of characters.entries()) {
+                expect(insertAt(line, character)).toBe(`${text.slice(0, offset)}|${text.slice(offset)}`);
             }
+
+            expect(() => insertAt(line, characters.length)).toThrow('outside the line');
         }
+
+        expect(() => insertAt(offsets.length, 0)).toThrow('outside the document');
     });
 
     it('applies an edit on every line of a long file in about linear time', () => {

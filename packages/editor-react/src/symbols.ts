@@ -27,12 +27,12 @@ interface SymbolSpan {
     readonly name: string;
     readonly kind: number;
     readonly range: Range;
-    readonly nameLine?: number;
+    readonly nameAt?: EditorPosition;
 }
 
 function walk(symbols: readonly DocumentSymbol[], spans: SymbolSpan[]): void {
     for (const symbol of symbols) {
-        spans.push({ name: symbol.name, kind: symbol.kind, range: symbol.range, nameLine: symbol.selectionRange?.start.line });
+        spans.push({ name: symbol.name, kind: symbol.kind, range: symbol.range, nameAt: symbol.selectionRange?.start });
         walk(symbol.children ?? [], spans);
     }
 }
@@ -55,26 +55,7 @@ export function symbolSpansOf(result: DocumentSymbolResult): SymbolSpan[] {
 }
 
 function declarationsOf(result: DocumentSymbolResult): EditorPosition[] {
-    if (result === null || result.length === 0) {
-        return [];
-    }
-
-    if (!('range' in result[0]!)) {
-        return (result as SymbolInformation[]).map((symbol) => symbol.location.range.start);
-    }
-
-    const stops: EditorPosition[] = [];
-
-    const visit = (symbols: readonly DocumentSymbol[]): void => {
-        for (const symbol of symbols) {
-            stops.push((symbol.selectionRange ?? symbol.range).start);
-            visit(symbol.children ?? []);
-        }
-    };
-
-    visit(result as DocumentSymbol[]);
-
-    return stops;
+    return symbolSpansOf(result).map(({ nameAt, range }) => nameAt ?? range.start);
 }
 
 /* A line a declaration can have above it: blank, a comment, or an attribute. A bare `#` is no comment, since it heads a Markdown section. */
@@ -84,8 +65,9 @@ const PRELUDE = /^\s*(?:$|\/\/|\/\*|\*|#\[)/;
  * The line a block is pinned by. A range may begin at the doc comment or the attributes of a declaration, so the
  * line of the name wins, and without it the first line below the comment that holds the name.
  */
-function headerLineOf({ name, range, nameLine }: SymbolSpan, lines: readonly string[] | undefined): number {
+function headerLineOf({ name, range, nameAt }: SymbolSpan, lines: readonly string[] | undefined): number {
     const { start, end } = range;
+    const nameLine = nameAt?.line;
 
     if (nameLine !== undefined && nameLine >= start.line && nameLine <= end.line) {
         return nameLine;
@@ -148,6 +130,9 @@ export class SymbolsFeature {
         this.refresher = new Refresher(
             async (signal) => {
                 if (!language.service.supports(METHOD, uri)) {
+                    editor.setBlocks(null);
+                    editor.setDeclarations?.(null);
+
                     return;
                 }
 

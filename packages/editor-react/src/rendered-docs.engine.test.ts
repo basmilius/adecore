@@ -116,17 +116,17 @@ describe('rendered documentation comments', () => {
         expect(blocks()).toEqual([]);
     });
 
-    test('keeps a comment the person switched when the setting changes the others', () => {
+    test('puts every comment back under the setting when it changes', () => {
         const { docs, blocks } = setup();
-        docs.toggleAt(7);
         docs.configure({ renderDocComments: true });
-
-        // Changing the setting puts every comment back under it.
-        expect(blocks()).toHaveLength(2);
-
         docs.toggleAt(7);
 
         expect(blocks()).toHaveLength(1);
+
+        docs.configure({ renderDocComments: false });
+        docs.configure({ renderDocComments: true });
+
+        expect(blocks()).toHaveLength(2);
     });
 
     test('toggles the comment at the caret with the command and takes the caret out of it', () => {

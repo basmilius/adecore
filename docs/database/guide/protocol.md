@@ -47,38 +47,38 @@ A failed request answers with `ok: false` and an error:
 
 A session is what `open` returns. Every method except `open`, `test`, `sample`, `discover` and `cancel` names one in `session`.
 
-| Method        | Params                                                                              | Result                       |
-| ------------- | ----------------------------------------------------------------------------------- | ---------------------------- |
-| `open`        | `connection`                                                                        | `{ session, server }`        |
-| `close`       | `session`                                                                           | `null`                       |
-| `test`        | `connection`                                                                        | `{ server }`                 |
-| `schemas`     | `session`                                                                           | `{ schemas }`                |
-| `tables`      | `session`, `schema`                                                                 | `{ tables }`                 |
-| `structure`   | `session`, `schema`, `table`                                                        | `TableStructure`             |
-| `rows`        | `session`, `schema`, `table`, `offset`, `limit`, `where?`, `orderBy?`, `cellLimit?` | `RowsResult`                 |
-| `count`       | `session`, `schema`, `table`, `where?`                                              | `{ count }`                  |
-| `cell`        | `session`, `schema`, `table`, `key`, `column`                                       | `{ value }`                  |
-| `apply`       | `session`, `schema`, `table`, `changes`                                             | `{ affected }`               |
-| `execute`     | `session`, `sql`, `schema?`, `limit?`, `cellLimit?`                                 | `{ results, inTransaction }` |
-| `page`        | `session`, `sql`, `offset`, `limit`, `schema?`, `cellLimit?`                        | `RowsResult`                 |
-| `transaction` | `session`, `action`                                                                 | `{ active }`                 |
-| `export`      | `session`, `source`, `format`, `path`, `header?`, `tableName?`                      | `{ rows, bytes, elapsedMs }` |
-| `sample`      | `path`, `format`, `header`, `limit?`                                                | `{ columns, rows }`          |
-| `import`      | `session`, `schema`, `table`, `path`, `format`, `header`, `columns`                 | `{ rows, elapsedMs }`        |
-| `discover`    | `kind`, `context?`                                                                  | `{ containers }`             |
-| `cancel`      | `request`                                                                           | `{ cancelled }`              |
+| Method        | Params                                                                              | Result                           |
+| ------------- | ----------------------------------------------------------------------------------- | -------------------------------- |
+| `open`        | `connection`                                                                        | `{ session, server, protocol? }` |
+| `close`       | `session`                                                                           | `null`                           |
+| `test`        | `connection`                                                                        | `{ server }`                     |
+| `schemas`     | `session`                                                                           | `{ schemas }`                    |
+| `tables`      | `session`, `schema`                                                                 | `{ tables }`                     |
+| `structure`   | `session`, `schema`, `table`                                                        | `TableStructure`                 |
+| `rows`        | `session`, `schema`, `table`, `offset`, `limit`, `where?`, `orderBy?`, `cellLimit?` | `RowsResult`                     |
+| `count`       | `session`, `schema`, `table`, `where?`                                              | `{ count }`                      |
+| `cell`        | `session`, `schema`, `table`, `key`, `column`                                       | `{ value }`                      |
+| `apply`       | `session`, `schema`, `table`, `changes`                                             | `{ affected }`                   |
+| `execute`     | `session`, `sql`, `schema?`, `limit?`, `cellLimit?`, `needsTransaction?`            | `{ results, inTransaction }`     |
+| `page`        | `session`, `sql`, `offset`, `limit`, `schema?`, `cellLimit?`                        | `RowsResult`                     |
+| `transaction` | `session`, `action`                                                                 | `{ active }`                     |
+| `export`      | `session`, `source`, `format`, `path`, `header?`, `tableName?`                      | `{ rows, bytes, elapsedMs }`     |
+| `sample`      | `path`, `format`, `header`, `limit?`                                                | `{ columns, rows }`              |
+| `import`      | `session`, `schema`, `table`, `path`, `format`, `header`, `columns`                 | `{ rows, elapsedMs }`            |
+| `discover`    | `kind`, `context?`                                                                  | `{ containers }`                 |
+| `cancel`      | `request`                                                                           | `{ cancelled }`                  |
 
-- `open` and `test` take a [`ConnectionConfig`](#connections) and report a `ServerInfo`: the `flavor` (`sqlite`, `mysql` or `mariadb`) and the server's `version`. `test` closes the connection again.
+- `open` and `test` take a [`ConnectionConfig`](#connections) and report a `ServerInfo`: the `flavor` (`sqlite`, `mysql` or `mariadb`) and the server's `version`. `test` closes the connection again. The host adds its `PROTOCOL_VERSION` to `open` as `protocol`.
 - `schemas` lists `SchemaInfo`: a `name`, and `system` for a schema the server keeps for itself. A schema is a MySQL database; SQLite has `main` and one per attached file.
 - `tables` lists `TableInfo`: the `name`, the `kind` (a `TableKind`, `table` or `view`), a `rowEstimate` from server statistics (rough, or `null`) and the `comment`.
-- `structure` returns a `TableStructure`: `ColumnInfo`, `IndexInfo` and `ForeignKeyInfo` lists, the `primaryKey`, the `rowKey` and the `ddl`. The `rowKey` is the primary key, else the first unique index over non-null columns. Without one it is `null` and the table is read only. A table also has `triggers`, `TriggerInfo` with `name`, `timing` (`BEFORE`, `AFTER` or `INSTEAD OF`) and `event` (`INSERT`, `UPDATE` or `DELETE`). On MySQL and MariaDB it has `checks`, `CheckInfo` with `name` and the `expression` without `CHECK` and parentheses. A view has neither field. SQLite tables and MySQL servers before 8.0.16 have no `checks`.
+- `structure` returns a `TableStructure`: `ColumnInfo`, `IndexInfo` and `ForeignKeyInfo` lists, the `primaryKey`, the `rowKey` and the `ddl`. The `rowKey` is the primary key, else the first unique index over non-null columns. Without one it is `null` and the table is read only. A table also has `triggers`, `TriggerInfo` with `name`, `timing` (`BEFORE`, `AFTER` or `INSTEAD OF`) and `event` (`INSERT`, `UPDATE` or `DELETE`). On MySQL and MariaDB it has `checks`, `CheckInfo` with `name` and the `expression` without `CHECK` and parentheses. A view has neither field. On SQLite an index and a trigger also have `sql`, the statement they were made with; the index of a constraint has none. SQLite tables and MySQL servers before 8.0.16 have no `checks`.
 - `rows` returns one page: the `ResultColumn` list, rows of `Cell` values, `hasMore` and `elapsedMs`. `limit` is at most 10000. `cellLimit` is the characters of text, or bytes of binary, a cell holds before it becomes a preview, 1024 by default.
 - `maxBytes` bounds the JSON size of a response's rows: 8388608 (8 MiB) by default, at most 67108864. Rows stop before the one that would pass it and `hasMore` is true, so a page can hold fewer rows than `limit`. Start the next page at `offset` plus the rows received. The first row of a result always comes, so paging always advances.
 - `where` and `orderBy` are SQL as typed after those keywords. See [Security](/database/guide/security#where-and-orderby-are-sql).
 - `count` counts the rows that match `where`.
 - `cell` returns the whole `Value` of one cell. `key` is a `RowKey`: the row key's columns with their values.
-- `apply` runs a list of `RowChange` values in one transaction. An `insert` has `values`, an `update` has a `key` and `values`, a `delete` has a `key`. A value is an `EditValue`: a `Value`, or `{ kind: 'default' }` for the column default, which SQLite takes only in an insert. An update or delete that matches zero or several rows rolls everything back and fails with `conflict`, with the zero-based index in `change`.
-- `execute` runs one or more statements separated by semicolons and answers one `StatementResult` per statement: `rows`, `done` (with `affected` and `lastInsertId`) or `error`. A failed statement ends the list. `limit` is the rows per result, 500 by default and at most 10000. `cellLimit` defaults to 65536. `maxBytes` covers all statements together. `schema` is selected first and stays selected for the session. `inTransaction` says whether a transaction is open afterwards. On MySQL a `LIMIT` in a statement overrides `limit`.
+- `apply` runs a list of `RowChange` values in one transaction. An `insert` has `values`, an `update` has a `key` and `values`, a `delete` has a `key`. A value is an `EditValue`: a `Value`, or `{ kind: 'default' }` for the column default, which SQLite takes only in an insert. An update or delete that matches zero or several rows rolls everything back and fails with `conflict`, with the zero-based index in `change`. So does an insert that an SQLite table ignores.
+- `execute` runs one or more statements separated by semicolons and answers one `StatementResult` per statement: `rows`, `done` (with `affected` and `lastInsertId`) or `error`. A failed statement ends the list. `limit` is the rows per result, 500 by default and at most 10000. `cellLimit` defaults to 65536. `maxBytes` covers all statements together. `schema` is selected first and stays selected for the session. `inTransaction` says whether a transaction is open afterwards. With `needsTransaction` it runs nothing and fails with `no-transaction` unless one is open. On MySQL a `LIMIT` in a statement overrides `limit`.
 - `cancel` stops the request with that id and answers whether it was still running. That request fails with `cancelled`, except an `execute` that had begun. It answers its `results` up to the stopped statement, an `error` with code `cancelled`, and the real `inTransaction`, so completed writes and open transactions stay visible.
 
 A `ResultColumn` of `rows`, `page` and `execute` has a `name`, the engine's `type`, its `kind`, and a `source` (a `ColumnSource` of `schema`, `table` and `column`) when the server names the table column it holds. An expression column has none. SQLite looks through views and subqueries to the table. MariaDB names a derived table as a table, and a view as the view.
@@ -95,7 +95,7 @@ A `ResultColumn` of `rows`, `page` and `execute` has a `name`, the engine's `typ
 
 `export`, `sample` and `import` name a file by an absolute `path` on the helper's machine. The host asks the app first; see [Files](/database/guide/files).
 
-- `export` streams every row of a `source`, an `ExportSource`, to a file: a table (`{ kind: 'table', schema, table, where?, orderBy? }`) or one reading statement (`{ kind: 'query', sql, schema? }`). The `format` is a `FileFormat`: `csv`, `tsv`, `json` or `sql`. `header` (default true) puts column names on the first line of CSV and TSV. `tableName` names the table in the `INSERT` statements of `sql`. See the [formats](/database/guide/files#exporting).
+- `export` streams every row of a `source`, an `ExportSource`, to a file: a table (`{ kind: 'table', schema, table, where?, orderBy? }`) or one reading statement (`{ kind: 'query', sql, schema? }`); one that writes, also behind a `WITH`, fails with `unsupported`. The `format` is a `FileFormat`: `csv`, `tsv`, `json` or `sql`. `header` (default true) puts column names on the first line of CSV and TSV. `tableName` names the table in the `INSERT` statements of `sql`. See the [formats](/database/guide/files#exporting).
 - `sample` reads the first `limit` lines (default 20) of a CSV or TSV file. It answers the column names, or `column1` to `columnN` without a header, and the rows as strings, short lines padded with empty strings.
 - `import` inserts the lines of a CSV or TSV file in one transaction. `columns` has one entry per field: the target column, or `null` to skip it. An empty field or `\N` becomes NULL.
 
@@ -148,7 +148,7 @@ A tunnel lives as long as its session, and a MySQL `cancel` uses it too.
 
 ## Error codes
 
-A `DatabaseError` has a `code` (a `DatabaseErrorCode`), a `message`, the five-character `sqlState` when the server sent one, and the `change` of a `conflict`. The client raises it as a [`DatabaseRequestError`](/database/api/client#errors).
+A `DatabaseError` has a `code` (a `DatabaseErrorCode`), a `message`, the five-character `sqlState` when the server sent one, the `change` of a `conflict`, and `inTransaction` for a request on a session: whether a transaction is still open there. The client raises it as a [`DatabaseRequestError`](/database/api/client#errors).
 
 | Code                 | Sent by              | Meaning                                                                                                                                                           |
 | -------------------- | -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -159,8 +159,9 @@ A `DatabaseError` has a `code` (a `DatabaseErrorCode`), a `message`, the five-ch
 | `tunnel-failed`      | Helper               | The SSH or Docker tunnel did not come up. `message` holds what `ssh` or `docker` said.                                                                            |
 | `query-failed`       | Helper               | The server turned the SQL down. `sqlState` and `message` say why.                                                                                                 |
 | `read-only`          | Helper               | A write on a connection opened read only, an import included.                                                                                                     |
+| `no-transaction`     | Helper               | An `execute` with `needsTransaction` in a session without an open transaction.                                                                                    |
 | `no-row-key`         | Helper               | An update or a delete on a table without a row key.                                                                                                               |
-| `conflict`           | Helper               | An update or a delete matched no row or more than one, so the transaction was rolled back.                                                                        |
+| `conflict`           | Helper               | An update or a delete matched no row or more than one, or an SQLite table ignored an insert, so the transaction was rolled back.                                  |
 | `cancelled`          | Helper, host, client | The request was cancelled.                                                                                                                                        |
 | `unsupported`        | Helper               | The engine cannot do what was asked, such as a statement `page` cannot wrap, or `discover` without Docker.                                                        |
 | `file-failed`        | Helper               | A file could not be read or written, or a line of it is broken.                                                                                                   |
@@ -173,7 +174,7 @@ A `DatabaseError` has a `code` (a `DatabaseErrorCode`), a `message`, the five-ch
 
 The host talks to the helper over its standard streams, one JSON message per line. A test can speak the same wire to the binary directly.
 
-- Before it reads a request, the helper writes a ready line: `{"event":"ready","protocol":5,"version":"0.1.0"}`. `protocol` is its `PROTOCOL_VERSION` and `version` its release.
+- Before it reads a request, the helper writes a ready line: `{"event":"ready","protocol":6,"version":"0.1.0"}`. `protocol` is its `PROTOCOL_VERSION` and `version` its release.
 - The host stops a helper whose `protocol` differs from its own, or that sends no ready line within `readyTimeoutMs` (10000 by default). The request that started it fails with `helper-unavailable`.
 - Then one request per line on stdin and one response per line on stdout. The helper ignores empty lines. An invalid line gets `invalid-request`, with its id when readable.
 - Requests run concurrently, so responses can arrive out of order; the `id` matches them. Requests on one session queue in arrival order on its single connection.
@@ -185,4 +186,4 @@ The host talks to the helper over its standard streams, one JSON message per lin
 
 ## Versions
 
-`PROTOCOL_VERSION` is `5`. It rises whenever a message changes shape, so a host refuses a helper of another release instead of misreading it. Each release ships a matching host and helper. An app that ships its own helper rebuilds it when it updates the package.
+`PROTOCOL_VERSION` is `6`. It rises whenever a message changes shape, so a host refuses a helper of another release instead of misreading it. Each release ships a matching host and helper. An app that ships its own helper rebuilds it when it updates the package.

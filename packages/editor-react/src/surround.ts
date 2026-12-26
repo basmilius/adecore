@@ -9,7 +9,7 @@ import type { PickGroup, PickPreview, PickRow } from './popups.ts';
 import { comparePositions, shiftRange } from './positions.ts';
 import { isShortcut } from './shortcut-keys.ts';
 import { indentSnippet } from './snippet-indent.ts';
-import { bodyWithIndentUnit, dedentLines, insertSnippet, type InsertingSnippets, type SnippetPlacement } from './snippet-insert.ts';
+import { bodyWithIndentUnit, dedentLines, indentUnitOf, insertSnippet, type InsertingSnippets, type SnippetPlacement } from './snippet-insert.ts';
 import type { SnippetFeature } from './snippet-session.ts';
 import { compileSnippet, snippetVariables } from './snippet.ts';
 import { expressionConstructs, regionConstructs, statementConstructs } from './surround-constructs.ts';
@@ -334,13 +334,7 @@ export class SurroundFeature {
     /* Inserts the snippet around every range; a snippet that still runs ends first, as the previous template does in IntelliJ. */
     private insert(source: string, placements: readonly SnippetPlacement[]): void {
         this.peers.snippets.end();
-        void insertSnippet(this.language, this.peers.snippets, bodyWithIndentUnit(source, this.indentUnit()), placements);
-    }
-
-    private indentUnit(): string {
-        const { tabSize, insertSpaces } = this.language.editor.getIndentation();
-
-        return insertSpaces ? ' '.repeat(tabSize) : '\t';
+        void insertSnippet(this.language, this.peers.snippets, bodyWithIndentUnit(source, indentUnitOf(this.language.editor)), placements);
     }
 
     /* The lines the primary range covers, and the same lines with the snippet in the range's place. */
@@ -353,7 +347,7 @@ export class SurroundFeature {
 
         const { range } = placement;
         const before = textBeforeOf(editor, range.start);
-        const rendered = compileSnippet(bodyWithIndentUnit(source, this.indentUnit())).render(
+        const rendered = compileSnippet(bodyWithIndentUnit(source, indentUnitOf(editor))).render(
             (name) => (name === SELECTED_TEXT ? (placement.selectedText ?? '') : undefined),
             undefined,
             { indentVariables: true }
@@ -375,7 +369,7 @@ export class SurroundFeature {
 
     private unwrapRows(): UnwrapRow[] {
         const { editor, languageId, project } = this.language;
-        const unit = this.indentUnit();
+        const unit = indentUnitOf(editor);
         const caret = editor.getCaret();
         const text = editor.getText();
         const syntax = markupSyntaxOf(languageId);

@@ -5,16 +5,15 @@ import { Menu } from '@adecore/ui';
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { ChatHostProvider, type ChatHost, type HostMenuAction } from '../../host/host';
-import { ChatScopeContext, type ChatScope } from '../../scope';
+import { lendPage } from '../../page-globals.fixture.test';
+import { ChatScopeContext } from '../../scope';
+import { testScope } from '../../scope.fixture.test';
+import { renderTracker } from '../render-harness.fixture.test';
 import { GeneratedImageRow } from './rows/GeneratedImageRow';
 import { VisualRow } from './rows/VisualRow';
 import { VisualPageFrame } from './VisualFrame';
 
-const scope = {
-    id: 'host-actions-test',
-    keyOf: (chatId: string) => `host-actions-test/${chatId}`,
-    owns: (key: string) => key.startsWith('host-actions-test/')
-} as unknown as ChatScope;
+const scope = testScope('host-actions-test');
 
 const visual: ChatVisual = { id: 'visual', title: 'Revenue', at: 1, maxHeight: 600, size: 10 };
 
@@ -32,9 +31,6 @@ const imageTool = {
     output: null
 } as unknown as ChatToolItem;
 
-const FROM_PAGE = ['window', 'document', 'Node', 'Element', 'HTMLElement', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame'] as const;
-const NAMES = [...FROM_PAGE, 'ResizeObserver', 'IS_REACT_ACT_ENVIRONMENT'] as const;
-
 class StillResizeObserver {
     observe(): void {}
 
@@ -43,34 +39,25 @@ class StillResizeObserver {
 
 let page: ReturnType<typeof createPage>;
 let root: Root;
-let previous: (PropertyDescriptor | undefined)[];
+let restoreGlobals: () => void;
 const drawnMenus: Root[] = [];
 
 beforeEach(() => {
     page = createPage();
-    previous = NAMES.map((name) => Object.getOwnPropertyDescriptor(globalThis, name));
 
     Object.defineProperties((page.window as unknown as { HTMLElement: { prototype: object } }).HTMLElement.prototype, {
         clientWidth: { get: () => 640, configurable: true },
         clientHeight: { get: () => 240, configurable: true }
     });
 
-    // A page without styles: every token and background reads as unset.
-    page.window.getComputedStyle = () =>
-        new Proxy(
-            { getPropertyValue: () => '' },
-            { get: (target, key) => (key in target ? target[key as 'getPropertyValue'] : '') }
-        ) as unknown as CSSStyleDeclaration;
+    restoreGlobals = lendPage(page, {
+        // A page without styles: every token and background reads as unset.
+        getComputedStyle: () => new Proxy({ getPropertyValue: () => '' }, { get: (target, key) => (key in target ? target[key as 'getPropertyValue'] : '') }),
+        requestAnimationFrame: () => 0,
+        cancelAnimationFrame: () => {},
+        ResizeObserver: StillResizeObserver
+    });
 
-    page.window.requestAnimationFrame = () => 0;
-    page.window.cancelAnimationFrame = () => {};
-
-    for (const name of FROM_PAGE) {
-        Object.defineProperty(globalThis, name, { value: name === 'window' ? page.window : page.window[name], configurable: true });
-    }
-
-    Object.defineProperty(globalThis, 'ResizeObserver', { value: StillResizeObserver, configurable: true });
-    Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { value: true, configurable: true });
     root = createRoot(page.host);
 });
 
@@ -80,15 +67,7 @@ afterEach(async () => {
         drawnMenus.splice(0).forEach((drawn) => drawn.unmount());
     });
 
-    NAMES.forEach((name, index) => {
-        const descriptor = previous[index];
-
-        if (descriptor === undefined) {
-            Reflect.deleteProperty(globalThis, name);
-        } else {
-            Object.defineProperty(globalThis, name, descriptor);
-        }
-    });
+    restoreGlobals();
 });
 
 async function render(host: Partial<ChatHost>, children: ReactNode): Promise<void> {
@@ -101,36 +80,9 @@ async function render(host: Partial<ChatHost>, children: ReactNode): Promise<voi
     );
 }
 
-interface Fiber {
-    type: unknown;
-    memoizedProps: Record<string, unknown> | null;
-    child: Fiber | null;
-    sibling: Fiber | null;
-}
-
-function propsOf(name: string): Record<string, unknown> | null {
-    const key = Object.keys(page.host).find((entry) => entry.startsWith('__reactContainer$'))!;
-
-    const find = (fiber: Fiber | null): Fiber | null => {
-        for (let node = fiber; node !== null; node = node.sibling) {
-            const found = typeof node.type === 'function' && (node.type as { name: string }).name === name ? node : find(node.child);
-
-            if (found !== null) {
-                return found;
-            }
-        }
-
-        return null;
-    };
-
-    const container = (page.host as unknown as Record<string, { stateNode: { current: Fiber } }>)[key]!;
-
-    return find(container.stateNode.current.child)?.memoizedProps ?? null;
-}
-
 /* The items of the row's menu, drawn as its open popup would draw them; a closed menu has no popup in a page without pointer events. */
 async function menuItems(): Promise<HTMLElement[]> {
-    const popup = propsOf('MenuPopup') as { children: ReactNode } | null;
+    const popup = renderTracker(page.host).propsOf('MenuPopup') as { children: ReactNode } | null;
     expect(popup).not.toBeNull();
     const container = page.document.createElement('div');
     page.document.body.appendChild(container);

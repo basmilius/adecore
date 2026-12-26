@@ -89,8 +89,15 @@ export function renderTracker(container: object) {
 
             return mounted;
         },
-        propsOf(name: string): Record<string, unknown> | null {
-            return find(current(), name)?.memoizedProps ?? null;
+        /* The props of the first component of this name; more names look inside the one before. */
+        propsOf(...path: string[]): Record<string, unknown> | null {
+            let fiber: Fiber | null = current();
+
+            for (const name of path) {
+                fiber = find(fiber?.child ?? null, name);
+            }
+
+            return fiber?.memoizedProps ?? null;
         },
         names(): Set<string> {
             const names = new Set<string>();

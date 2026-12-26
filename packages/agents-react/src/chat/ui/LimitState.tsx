@@ -1,4 +1,4 @@
-import { Switch, Button, ButtonGroup, Icon, Menu, Pill, Tooltip, useNow } from '@adecore/ui';
+import { Switch, Button, ButtonGroup, Icon, Menu, messageOf, Pill, Tooltip, useNow } from '@adecore/ui';
 import { useFormatLocale } from '@adecore/ui/format';
 import clsx from 'clsx';
 import { ChevronDown, Hourglass } from 'lucide-react';
@@ -13,7 +13,6 @@ import { useHostResumeAtReset } from '../../host/host-hooks';
 import { useChatScope, type ChatScope } from '../../scope';
 import { useChats } from '../../state/chats';
 import { useUsageStore } from '../../state/usage';
-import { errorMessage } from '../../transport';
 import { useUsageLimits } from '../../usage/limits';
 import { useAccountChoice, type AccountChoice } from '../account-choice';
 import { useChatActions } from '../actions';
@@ -51,13 +50,16 @@ function readUnreadAccounts(scope: ChatScope): void {
  * switch off it stands off and says where that switch is.
  */
 function ResumeAtResetToggle({ chatId, info }: { chatId: string; info: ChatThreadInfo }) {
+    const host = useChatHost();
     const { t } = useTranslation('agent-chat');
     const { id } = useChatScope();
     const actions = useChatActions();
     const machineAllows = useHostResumeAtReset(id);
 
     const set = (on: boolean): void => {
-        void actions.configure(chatId, { resumeAtReset: on }).catch(() => undefined);
+        void actions
+            .configure(chatId, { resumeAtReset: on })
+            .catch((e: unknown) => host.notify({ kind: 'error', title: t('limit.toggleFailed'), description: messageOf(e) }));
     };
 
     return (
@@ -107,7 +109,7 @@ function ContinueOn({ chatId, info, choice }: { chatId: string; info: ChatThread
                 host.notify({
                     kind: 'error',
                     title: t('limit.continueFailed', { account: choice.nameOf(entry) }),
-                    description: errorMessage(e)
+                    description: messageOf(e)
                 })
             )
             .finally(() => setBusy(false));

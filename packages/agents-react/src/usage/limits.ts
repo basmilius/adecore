@@ -1,9 +1,9 @@
 import type { UsageLimitsSnapshot } from '@adecore/agent-contracts';
-import { useEffect } from 'react';
+import { useEffect, useSyncExternalStore } from 'react';
 import { useChatScope, type ChatScope } from '../scope';
 import { useProviderAccounts } from '../state/provider-accounts';
 import { useUsage, useUsageStore } from '../state/usage';
-import { whenOpen } from '../transport';
+import { isConnectionError, whenOpen, type ChatTransport } from '../transport';
 import { limitGroups, type LimitGroup } from './limit-groups';
 
 interface Hold {
@@ -23,7 +23,12 @@ function hold(scope: ChatScope): Hold {
     const offStatus = whenOpen(link, () => {
         link.request('usage.limits', {})
             .then((snapshot) => useUsageStore.getState().setLimits(scopeId, snapshot))
-            .catch(() => undefined);
+            .catch((error) => {
+                // A link that dropped asks again once it is back, so the read still counts as under way.
+                if (!isConnectionError(error)) {
+                    useUsageStore.getState().failLimits(scopeId);
+                }
+            });
     });
 
     // A running turn reports its own numbers, which is what keeps a bar moving between reads.
@@ -36,6 +41,15 @@ function hold(scope: ChatScope): Hold {
             offStatus();
         }
     };
+}
+
+/* Whether the link to the host is up, so a button that asks it something can be pressed. */
+export function useAnswering(transport: ChatTransport): boolean {
+    return useSyncExternalStore(
+        (onChange: () => void) => transport.subscribeStatus(onChange),
+        () => transport.status === 'open',
+        () => false
+    );
 }
 
 /* The snapshot of the host in scope, kept fresh for as long as anything shows it. */

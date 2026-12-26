@@ -4,6 +4,7 @@ import { useState, type ReactNode } from 'react';
 import { WindowControlsOffsetContext } from '../window-controls.ts';
 import { RAIL_WIDTH, RailPlacementContext, TopRowSlotContext, WorkspaceContext, type WorkspaceLayout, type WorkspaceRailPlacement } from './context.ts';
 import type { SplitCorners, SplitEdges } from './geometry.ts';
+import { hasNode } from './has-node.ts';
 
 /** What stands along each edge of a `Workspace`. A rail left out is not there. */
 export interface WorkspaceRails {
@@ -45,10 +46,6 @@ export interface WorkspaceProps extends useRender.ComponentProps<'div'> {
 
 const SHEET_RADIUS = 12;
 
-function isPresent(node: ReactNode): boolean {
-    return node !== undefined && node !== null && node !== false;
-}
-
 function ignore() {
     return undefined;
 }
@@ -74,17 +71,17 @@ export function Workspace({
     ...props
 }: WorkspaceProps) {
     const framed = rails !== undefined;
-    const hasTop = framed && isPresent(rails.top);
-    const hasLeft = framed && isPresent(rails.left);
-    const hasRight = framed && isPresent(rails.right);
-    const hasBottom = framed && isPresent(rails.bottom);
-    const hasSidebar = isPresent(sidebar);
-    const hasPanel = isPresent(sidePanel);
-    const hasRail = !framed && isPresent(rail);
+    const hasTop = framed && hasNode(rails.top);
+    const hasLeft = framed && hasNode(rails.left);
+    const hasRight = framed && hasNode(rails.right);
+    const hasBottom = framed && hasNode(rails.bottom);
+    const hasSidebar = hasNode(sidebar);
+    const hasPanel = hasNode(sidePanel);
+    const hasRail = !framed && hasNode(rail);
     const outside = framed && sidebarPlacement === 'outside';
     const leftOpen = hasSidebar && (sidebarOpen ?? true);
     const rightOpen = hasPanel && (sidePanelOpen ?? true);
-    const hasToolbar = isPresent(toolbar);
+    const hasToolbar = hasNode(toolbar);
     const [topRowSlot, setTopRowSlot] = useState<HTMLElement | null>(null);
 
     const sidebarElement = hasSidebar && (

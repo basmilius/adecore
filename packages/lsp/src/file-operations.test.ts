@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { createsTaken, deletesTaken, renamesTaken } from './file-operations.ts';
+import { filesTaken, renamesTaken } from './file-operations.ts';
 import { LspSession } from './session.ts';
 import { flush, ScriptedTransport, sessionWith } from './test-transport.ts';
 
@@ -133,19 +133,19 @@ describe('telling a server about created and deleted files', () => {
     const folder = { uri: 'file:///work/src/Models', directory: true };
 
     const kinds = [
-        { name: 'create', taken: createsTaken, will: 'willCreateFiles', did: 'didCreateFiles', ask: 'willCreate', tell: 'didCreate' },
-        { name: 'delete', taken: deletesTaken, will: 'willDeleteFiles', did: 'didDeleteFiles', ask: 'willDelete', tell: 'didDelete' }
+        { name: 'create', will: 'willCreateFiles', did: 'didCreateFiles', ask: 'willCreate', tell: 'didCreate' },
+        { name: 'delete', will: 'willDeleteFiles', did: 'didDeleteFiles', ask: 'willDelete', tell: 'didDelete' }
     ] as const;
 
-    for (const kind of kinds) {
-        it(`filters ${kind.name}d files by kind, scheme and case like a rename`, () => {
-            const filters = [{ scheme: 'file', pattern: { glob: '**/*.php', matches: 'file' as const } }];
-            expect(kind.taken(filters, [made, folder])).toEqual([{ uri: made.uri }]);
-            expect(kind.taken([{ scheme: 'untitled', pattern: { glob: '**' } }], [made])).toEqual([]);
-            expect(kind.taken([{ pattern: { glob: '**/*.PHP', options: { ignoreCase: true } } }], [made])).toHaveLength(1);
-            expect(kind.taken([{ pattern: { glob: '**', matches: 'folder' } }], [made, folder])).toEqual([{ uri: folder.uri }]);
-        });
+    it('filters files by kind, scheme and case like a rename', () => {
+        const filters = [{ scheme: 'file', pattern: { glob: '**/*.php', matches: 'file' as const } }];
+        expect(filesTaken(filters, [made, folder])).toEqual([{ uri: made.uri }]);
+        expect(filesTaken([{ scheme: 'untitled', pattern: { glob: '**' } }], [made])).toEqual([]);
+        expect(filesTaken([{ pattern: { glob: '**/*.PHP', options: { ignoreCase: true } } }], [made])).toHaveLength(1);
+        expect(filesTaken([{ pattern: { glob: '**', matches: 'folder' } }], [made, folder])).toEqual([{ uri: folder.uri }]);
+    });
 
+    for (const kind of kinds) {
         it(`asks for the edit before files are ${kind.name}d, and only for what the filters take`, async () => {
             const { transport, session } = await sessionWith({
                 workspace: { fileOperations: { [kind.ask]: { filters: [{ pattern: { glob: '**/*.php', matches: 'file' } }] } } }

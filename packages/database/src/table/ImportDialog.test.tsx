@@ -1,24 +1,7 @@
 import { describe, expect, test } from 'bun:test';
-import { UIProvider } from '@adecore/ui';
-import i18next from 'i18next';
-import type { ReactNode } from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
-import type { DatabaseClient } from '../client/types.ts';
-import { DatabaseProvider } from '../DatabaseProvider.tsx';
 import type { ColumnInfo } from '../protocol/index.ts';
+import { render } from '../testing/markup.tsx';
 import { ImportForm, type ImportFormProps } from './ImportDialog.tsx';
-
-const i18n = i18next.createInstance();
-
-await i18n.init({ lng: 'en', fallbackLng: 'en', resources: {}, interpolation: { escapeValue: false } });
-
-function render(node: ReactNode): string {
-    return renderToStaticMarkup(
-        <UIProvider i18n={i18n}>
-            <DatabaseProvider client={{} as DatabaseClient}>{node}</DatabaseProvider>
-        </UIProvider>
-    );
-}
 
 function column(name: string): ColumnInfo {
     return {
@@ -89,6 +72,12 @@ describe('ImportForm', () => {
         expect(markup).not.toContain('aria-label="Table column for ID"');
         expect(markup).toContain('Reading the file');
         expect(markup).toMatch(/disabled=""[^>]*>Import</);
+    });
+
+    test('shows no spinner once a new sample could not be read', () => {
+        const markup = render(<ImportForm {...props} sample={null} error="The file is gone." />);
+        expect(markup).toContain('The file is gone.');
+        expect(markup).not.toContain('Reading the file');
     });
 
     test('shows the reason an import failed', () => {

@@ -109,6 +109,11 @@ describe('matchToolLook', () => {
         expect(run.shell).toBe(false);
     });
 
+    test('never cuts a value inside a character', () => {
+        const run = matchToolLook(tool('mcp__orbit__probe_send', { note: `${'x'.repeat(39)}🚀🚀` }), LOOKS)!;
+        expect(run.detail).toBe(`send note=${'x'.repeat(39)}…`);
+    });
+
     test('quotes a value with spaces and keeps the fields a match names, in its order', () => {
         const fields: ToolLook = { ...ORBIT, describe: () => ({ label: 'Probe', fields: ['note', 'target'] }) };
         const run = matchToolLook(tool('mcp__orbit__probe_send', { target: 'moon', note: 'look\nup', extra: 'no' }), [fields])!;

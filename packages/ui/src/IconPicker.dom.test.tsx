@@ -3,29 +3,16 @@ import i18next from 'i18next';
 import { Bug, Cloud, GitBranch, Rocket, Server } from 'lucide-react';
 import { act, useState } from 'react';
 import type { Root } from 'react-dom/client';
-import { setFormatSource, type FormatSource } from './format/locale.ts';
 import { IconPicker, type IconPickerGroup, type IconPickerProps } from './IconPicker.tsx';
-import { fakeFormatSource } from './testing/fake-source.ts';
+import { installFakeFormats, press as pressKey, settle } from './render.fixture.test.tsx';
 import { UIProvider } from './UIProvider.tsx';
-
-const i18n = i18next.createInstance();
-
-await i18n.init({ lng: 'en', fallbackLng: 'en', resources: {}, interpolation: { escapeValue: false } });
 
 const GROUPS: IconPickerGroup[] = [
     { id: 'code', label: 'Code', icons: { 'git-branch': GitBranch, bug: Bug } },
     { id: 'infra', label: 'Infrastructure', icons: { server: Server, cloud: Cloud, rocket: Rocket } }
 ];
 
-let previousFormatSource: FormatSource;
-
-beforeEach(() => {
-    previousFormatSource = setFormatSource(fakeFormatSource());
-});
-
-afterEach(() => {
-    setFormatSource(previousFormatSource);
-});
+installFakeFormats();
 
 describe('an icon picker in a page', () => {
     let container: HTMLDivElement;
@@ -37,7 +24,7 @@ describe('an icon picker in a page', () => {
         const [value, setValue] = useState<string | null>(initial);
 
         return (
-            <UIProvider i18n={i18n}>
+            <UIProvider i18n={i18next}>
                 <IconPicker
                     icons={GROUPS}
                     {...props}
@@ -55,12 +42,6 @@ describe('an icon picker in a page', () => {
         );
     }
 
-    const settle = async (): Promise<void> => {
-        await act(async () => {
-            await new Promise((resolve) => setTimeout(resolve, 20));
-        });
-    };
-
     const trigger = (): HTMLButtonElement => container.querySelector<HTMLButtonElement>('button[aria-haspopup]')!;
 
     const cell = (name: string): HTMLButtonElement | null => document.querySelector<HTMLButtonElement>(`[role="radio"][aria-label="${name}"]`);
@@ -76,10 +57,7 @@ describe('an icon picker in a page', () => {
     };
 
     const press = async (key: string): Promise<void> => {
-        await act(async () => {
-            (document.activeElement as HTMLElement).dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
-        });
-
+        await pressKey(key);
         await settle();
     };
 

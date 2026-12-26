@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { claudeProvider } from '../testing/providers.ts';
+import type { CliDetection } from './detect.ts';
 import type { ChatProvider } from './provider.ts';
 import { ProviderRegistry, unofferedProvider } from './registry.ts';
 
@@ -17,6 +18,32 @@ describe('ProviderRegistry.list', () => {
         const [claude] = await registry.list();
         expect(claude).not.toHaveProperty('install');
     });
+});
+
+test('a probe that began before the cache was dropped does not overwrite a newer answer', async () => {
+    const answers: Array<(detection: CliDetection) => void> = [];
+
+    const registry = new ProviderRegistry({
+        detect: () => {
+            const { promise, resolve } = Promise.withResolvers<CliDetection>();
+            answers.push(resolve);
+
+            return promise;
+        },
+        providers: [claudeProvider],
+        env: {}
+    });
+
+    const before = registry.list();
+    registry.invalidate('claude');
+    const after = registry.list();
+    answers[1]!({ installed: true, version: '2.0.0' });
+    await after;
+    answers[0]!({ installed: false, version: null });
+    await before;
+
+    expect(await registry.list()).toMatchObject([{ installed: true, version: '2.0.0' }]);
+    expect(answers).toHaveLength(2);
 });
 
 describe('ProviderRegistry.add and remove', () => {

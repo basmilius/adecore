@@ -21,7 +21,7 @@ export default function CompareColumnsDemo() {
     const [candidate, setCandidate] = useState<string | null>(null);
     const [preview, setPreview] = useState<string | null>(null);
 
-    // A column under the pointer or the keyboard stands in for B until one is picked.
+    // A column under the pointer or the keyboard goes before the picked B, so a person can look at others without losing the pick.
     const shown = reference === null ? null : ((preview !== reference ? preview : null) ?? candidate);
 
     const pick = (row: ModelScore): void => {

@@ -1,5 +1,5 @@
 /* One press of an arrow moves the handle this share of the frame. */
-export const WIPE_KEY_STEP = 0.02;
+const WIPE_KEY_STEP = 0.02;
 
 function clampSplit(split: number): number {
     return Math.min(1, Math.max(0, split));

@@ -9,8 +9,7 @@
     --skill: #9333ea;
     --skill-soft: #f7eeff;
     /* One color per agent CLI, so a bar, a dot and a legend row all name the same provider. Apple's
-       system orange and teal, and purple for Claude through an API key so it reads apart from Claude Code;
-       Gemini and Copilot are reserved for the day their transcripts are read. */
+       system orange and teal, and purple for Claude through an API key so it reads apart from Claude Code. */
     --chart-claude: #ff9500;
     --chart-claude-api: #af52de;
     --chart-codex: #30b0c7;

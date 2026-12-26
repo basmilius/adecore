@@ -1,16 +1,20 @@
 import { checkSnippet } from './snippet.ts';
 import { BUILT_IN_LIVE_TEMPLATES, BUILT_IN_POSTFIX_TEMPLATES } from './template-builtins.ts';
-import type { LiveTemplate, PostfixTemplate, TemplateLanguage, TemplatePlace } from './template-types.ts';
+import {
+    POSTFIX_LANGUAGES,
+    TEMPLATE_LANGUAGES,
+    TEMPLATE_PLACES,
+    type LiveTemplate,
+    type PostfixTemplate,
+    type TemplateLanguage,
+    type TemplatePlace
+} from './template-types.ts';
 
 export { BUILT_IN_LIVE_TEMPLATES, BUILT_IN_POSTFIX_TEMPLATES };
 
 const MAX_KEY_LENGTH = 40;
 const MAX_BODY_LENGTH = 20_000;
-const POSTFIX_LANGUAGES: readonly string[] = ['javascript', 'typescript', 'php'];
-const LANGUAGES: readonly string[] = ['javascript', 'typescript', 'php', 'css', 'html', 'xml', 'other'];
-const PLACES: readonly string[] = ['code', 'comment', 'string'];
 
-/* Each is on unless false. */
 export interface TemplatesHost {
     /* What templates the editors of the project know. A registry of the built-in ones that lives as long as the project without one. */
     readonly templates?: TemplateRegistry;
@@ -20,6 +24,7 @@ export interface TemplatesHost {
     openTemplateSettings?(): void;
 }
 
+/* Each is on unless false. */
 export interface TemplateSettings {
     /* Live templates are rows of the suggestion list. */
     readonly liveInCompletion?: boolean;
@@ -149,11 +154,13 @@ export function checkTemplate(template: LiveTemplate | PostfixTemplate, kind?: '
         return `The text is longer than ${MAX_BODY_LENGTH} characters.`;
     }
 
-    if (template.languages.length === 0 || template.languages.some((language) => !(postfix ? POSTFIX_LANGUAGES : LANGUAGES).includes(language))) {
+    const known: readonly string[] = postfix ? POSTFIX_LANGUAGES : TEMPLATE_LANGUAGES;
+
+    if (template.languages.length === 0 || template.languages.some((language) => !known.includes(language))) {
         return 'The languages are empty or not known.';
     }
 
-    if (!postfix && (template as LiveTemplate).places?.some((place) => !PLACES.includes(place)) === true) {
+    if (!postfix && (template as LiveTemplate).places?.some((place) => !TEMPLATE_PLACES.includes(place)) === true) {
         return 'The places are not known.';
     }
 

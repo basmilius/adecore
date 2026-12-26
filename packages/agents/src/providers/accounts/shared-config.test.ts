@@ -213,10 +213,9 @@ describe('removeSharedConfig', () => {
         await symlink(join(dir, 'elsewhere'), join(own, 'agents'));
         await applySharedConfig(home, own, claudeProvider.home!.share!);
 
-        const removed = await removeSharedConfig(home, own, claudeProvider.home!.share!);
+        await removeSharedConfig(home, own, claudeProvider.home!.share!);
 
-        expect(removed).toEqual(['skills']);
-        expect(lstat(join(own, 'skills'))).rejects.toThrow();
+        await expect(lstat(join(own, 'skills'))).rejects.toThrow();
         expect(await readFile(join(own, 'CLAUDE.md'), 'utf8')).toBe('# own');
         expect(await readlink(join(own, 'agents'))).toBe(join(dir, 'elsewhere'));
         expect(JSON.parse(await readFile(join(own, 'settings.json'), 'utf8')).model).toBe('opus');

@@ -106,8 +106,10 @@ export class HistoryFeature {
     private edited(change: EditorTextChange): void {
         const { editor, project, uri } = this.language;
 
-        // The places belong to the file and the other editors of it hear the same change, so one editor moves them.
-        if (project.holdsFirst(uri, editor)) {
+        // The places belong to the file. A host that brings another editor of it up to date repeats a change that moved them already.
+        const repeated = change.source === 'external' && project.otherEditors(uri, editor).some((other) => other.getText() === editor.getText());
+
+        if (!repeated) {
             project.edits.map(uri, change.changes);
         }
 

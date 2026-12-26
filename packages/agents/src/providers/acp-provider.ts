@@ -3,7 +3,9 @@ import { createAcpBackend, DEFAULT_ACP_CLIENT, type AcpAgentSpec, type AcpUsageR
 import type { AcpAuthMethod, AcpSessionInfo } from '../backends/acp-protocol.ts';
 import { forkAcpSession } from '../backends/acp-sessions.ts';
 import { terminalSignIn } from '../backends/acp-sign-in.ts';
+import type { SpawnChatProcess } from '../chat-process.ts';
 import { askAcpAccount } from './accounts/acp-account.ts';
+import type { AccountReading } from './accounts/status.ts';
 import { AcpAgentState, type AcpCatalogStore } from './acp-agent-state.ts';
 import { writeAcpUsage } from './acp-usage-log.ts';
 import type { ModelCatalog } from './catalog.ts';
@@ -115,6 +117,18 @@ export function createAcpProvider(spec: AcpProviderSpec): ChatProvider {
         spec.onCommands?.(commands);
     };
 
+    const probe = (command: readonly string[], env: Record<string, string | undefined>, spawn?: SpawnChatProcess): Promise<AccountReading> =>
+        askAcpAccount({
+            name: spec.name,
+            command,
+            env: { ...env, ...spec.env },
+            ...(spec.client ? { client: spec.client } : {}),
+            ...(spawn ? { spawn } : {}),
+            onSession,
+            onAuth,
+            onCommands
+        });
+
     const usageLog = spec.usageLog === undefined || OWN_USAGE_FILES.has(spec.kind) ? null : spec.usageLog;
 
     const onUsage =
@@ -162,20 +176,7 @@ export function createAcpProvider(spec: AcpProviderSpec): ChatProvider {
                 );
             }
         },
-        ...(spec.accountProbe === false
-            ? {}
-            : {
-                  askAccount: (command, env) =>
-                      askAcpAccount({
-                          name: spec.name,
-                          command,
-                          env: { ...env, ...spec.env },
-                          ...(spec.client ? { client: spec.client } : {}),
-                          onSession,
-                          onAuth,
-                          onCommands
-                      })
-              }),
+        ...(spec.accountProbe === false ? {} : { askAccount: (command, env) => probe(command, env) }),
         // A CLI with a login command of its own keeps it; the agent's own sign-in is for one the host knows none for.
         ...(spec.home?.loginCommand === undefined ? { signInCommand: () => state.signIn() } : {}),
         // The account check's session tells the models too; a signed-out agent opens none and leaves them as they were.
@@ -187,16 +188,7 @@ export function createAcpProvider(spec: AcpProviderSpec): ChatProvider {
                           return false;
                       }
 
-                      await askAcpAccount({
-                          name: spec.name,
-                          command,
-                          env: { ...env, ...spec.env },
-                          ...(spec.client ? { client: spec.client } : {}),
-                          ...(refresh.spawn ? { spawn: refresh.spawn } : {}),
-                          onSession,
-                          onAuth,
-                          onCommands
-                      });
+                      await probe(command, env, refresh.spawn);
 
                       return true;
                   }

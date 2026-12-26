@@ -114,21 +114,3 @@ export function stopOf(item: ChatSubagentItem, turnRunning: boolean): SubagentSt
 
     return turnRunning ? null : 'mark';
 }
-
-export function stopLabel(stop: SubagentStop): string {
-    return i18next.t(`agent-chat:subagents.stop.${stop}`);
-}
-
-/*
- * What the composer's Stop does. A plain click stops the turn alone, as it always has; Shift also ends
- * every agent the chat opened and marks its CLI's own sub-agents stopped, which a turn alone leaves running.
- */
-type ComposerStop = 'turn' | 'turn-and-subagents';
-
-export function composerStopOf(shiftKey: boolean): ComposerStop {
-    return shiftKey ? 'turn-and-subagents' : 'turn';
-}
-
-export function composerStopLabel(): string {
-    return i18next.t('agent-chat:composer.stop');
-}

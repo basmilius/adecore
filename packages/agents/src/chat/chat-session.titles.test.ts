@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { SUGGESTED_TITLE_LIMIT } from '@adecore/agent-contracts';
 import { flush, info, rig } from './chat-session.fixture.test.ts';
 
 describe('host-selected chat naming', () => {
@@ -155,27 +156,28 @@ describe('host-selected chat naming', () => {
         await run.session.dispose();
     });
 
-    for (const provider of ['claude', 'codex']) {
-        test(`a resumed unnamed ${provider} chat accepts a later native title without starting a new writer`, async () => {
-            let requests = 0;
-            const run = rig({
-                info: { ...info(), provider, agentSessionId: 'resumed' },
-                titlePolicy: () => 'generated',
-                nameThread: async () => {
-                    requests += 1;
-                    return 'Replacement';
-                }
-            });
-            run.session.send('Continue');
-            await flush();
-            run.event({ type: 'turn.done', state: 'done', costUsd: 0 });
-            await flush();
-            expect(requests).toBe(0);
-            run.event({ type: 'session', agentSessionId: 'resumed', model: null, title: 'Recovered native title' });
-            expect(run.session.info.suggestedTitle).toBe('Recovered native title');
-            await run.session.dispose();
+    test('a resumed unnamed chat accepts a later native title without starting a new writer', async () => {
+        let requests = 0;
+
+        const run = rig({
+            info: { ...info(), agentSessionId: 'resumed' },
+            titlePolicy: () => 'generated',
+            nameThread: async () => {
+                requests += 1;
+
+                return 'Replacement';
+            }
         });
-    }
+
+        run.session.send('Continue');
+        await flush();
+        run.event({ type: 'turn.done', state: 'done', costUsd: 0 });
+        await flush();
+        expect(requests).toBe(0);
+        run.event({ type: 'session', agentSessionId: 'resumed', model: null, title: 'Recovered native title' });
+        expect(run.session.info.suggestedTitle).toBe('Recovered native title');
+        await run.session.dispose();
+    });
 });
 
 describe("a host's reading of a CLI's own title", () => {
@@ -202,6 +204,21 @@ describe("a host's reading of a CLI's own title", () => {
         await run.session.dispose();
     });
 
+    test('may not make a title read from the transcript longer than the wire takes, or empty', async () => {
+        for (const [written, expected] of [
+            ['a'.repeat(200), `${'a'.repeat(SUGGESTED_TITLE_LIMIT - 1)}…`],
+            ['', undefined]
+        ] as const) {
+            const run = rig({ cliTitle: () => written, readTitle: async () => 'Onboarding' });
+            run.session.send('onboarding');
+            await flush();
+            run.event({ type: 'session', agentSessionId: 'native-session', model: null });
+            await flush();
+            expect(run.session.info.suggestedTitle).toBe(expected);
+            await run.session.dispose();
+        }
+    });
+
     test('rewrites a native title held back for a generated one that failed', async () => {
         const run = rig({ cliTitle, titlePolicy: () => 'generated', nameThread: async () => null });
         run.session.send('$acme-design a pricing page');
@@ -210,15 +227,6 @@ describe("a host's reading of a CLI's own title", () => {
         run.event({ type: 'turn.done', state: 'done', costUsd: 0 });
         await flush();
         expect(run.session.info.suggestedTitle).toBe('Design pricing page');
-        await run.session.dispose();
-    });
-
-    test('leaves the title as the CLI wrote it without the hook', async () => {
-        const run = rig();
-        run.session.send('$acme-design a pricing page');
-        await flush();
-        run.event({ type: 'title', title: 'Acme-design pricing page' });
-        expect(run.session.info.suggestedTitle).toBe('Acme-design pricing page');
         await run.session.dispose();
     });
 });

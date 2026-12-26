@@ -1,14 +1,8 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
-import { UIProvider } from '@adecore/ui';
-import i18next from 'i18next';
 import { act, type ReactNode } from 'react';
 import type { Root } from 'react-dom/client';
+import { stubLayout, wrap } from './charts.fixture.test.tsx';
 import { Chart } from './index.ts';
-import { CHARTS_NAMESPACE, CHARTS_RESOURCES } from './locales.ts';
-
-const i18n = i18next.createInstance();
-
-await i18n.init({ lng: 'en', fallbackLng: 'en', resources: { en: { [CHARTS_NAMESPACE]: CHARTS_RESOURCES.en! } }, interpolation: { escapeValue: false } });
 
 interface Folder {
     readonly path: string;
@@ -22,10 +16,6 @@ const FOLDERS: Folder[] = [
     { path: 'docs', code: 30, tests: 0 },
     { path: 'scripts', code: 10, tests: 5 }
 ];
-
-function wrap(node: ReactNode): ReactNode {
-    return <UIProvider i18n={i18n}>{node}</UIProvider>;
-}
 
 describe('a mounted horizontal chart', () => {
     let container: HTMLDivElement;
@@ -41,27 +31,6 @@ describe('a mounted horizontal chart', () => {
         });
 
         return container.querySelector<SVGSVGElement>('svg[role="group"]')!;
-    };
-
-    // The DOM of the tests lays nothing out: every box is 600px wide, and a label 7px per character.
-    const stubLayout = (): (() => void) => {
-        const width = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth');
-        const measure = SVGTextElement.prototype.getComputedTextLength;
-        Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => 600 });
-
-        SVGTextElement.prototype.getComputedTextLength = function (this: SVGTextElement) {
-            return (this.textContent?.length ?? 0) * 7;
-        };
-
-        return () => {
-            if (width === undefined) {
-                Reflect.deleteProperty(HTMLElement.prototype, 'clientWidth');
-            } else {
-                Object.defineProperty(HTMLElement.prototype, 'clientWidth', width);
-            }
-
-            SVGTextElement.prototype.getComputedTextLength = measure;
-        };
     };
 
     const bars = (): SVGRectElement[] => [...container.querySelectorAll<SVGRectElement>('rect[style]')];
@@ -199,6 +168,45 @@ describe('a mounted horizontal chart', () => {
         expect(texts()).toEqual(['80', '50', '30', '15']);
         expect(Number(total.getAttribute('x'))).toBe(longest + 6);
         expect(total.getAttribute('text-anchor')).toBe('start');
+    });
+
+    test('the total of a stack with parts below zero stands past its longer pile', async () => {
+        await mount(
+            <Chart.Root data={[{ path: 'docs', added: 5, removed: -3 }]} x="path" orientation="horizontal" label="Lines per folder">
+                <Chart.Bars stack>
+                    <Chart.Bar value="added" label="Added" valueLabels />
+                    <Chart.Bar value="removed" label="Removed" valueLabels />
+                </Chart.Bars>
+            </Chart.Root>
+        );
+
+        const [x, , width] = box(bars()[0]!);
+        expect(texts()).toEqual(['2']);
+        expect(Number(container.querySelector('text')!.getAttribute('x'))).toBe(x! + width! + 6);
+    });
+
+    test('a negative value stands left of its bar, inside the plot', async () => {
+        await mount(
+            <Chart.Root
+                data={[
+                    { path: 'docs', change: -100 },
+                    { path: 'scripts', change: 20 }
+                ]}
+                x="path"
+                orientation="horizontal"
+                label="Lines per folder"
+            >
+                <Chart.XAxis />
+                <Chart.Bar value="change" label="Change" valueLabels />
+            </Chart.Root>
+        );
+
+        const label = [...container.querySelectorAll('text')].find((text) => text.textContent === '-100')!;
+        const end = Number(label.getAttribute('x'));
+        expect(label.getAttribute('text-anchor')).toBe('end');
+        expect(end).toBe(box(bars()[0]!)[0]! - 6);
+        // Four characters of 7px.
+        expect(end - 28).toBeGreaterThanOrEqual(0);
     });
 
     test('a rule is a line down through the rows, named above the plot', async () => {

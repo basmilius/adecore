@@ -1,4 +1,4 @@
-import { treeRowStyle } from '../tree/style.ts';
+import { TREE_ROW_HEIGHT, treeRowStyle } from '../tree/style.ts';
 import { MATCH_HIGHLIGHT } from './highlight.ts';
 
 export const FILE_TREE_CSS = `
@@ -23,7 +23,7 @@ export const FILE_TREE_CSS = `
     /* The engine lifts the dot to the text's x-height; in a row of marks it belongs in the middle, with them. */
     [data-item-section="git"] [data-icon-name="file-tree-icon-dot"] { transform: none; }
     ::highlight(${MATCH_HIGHLIGHT}) { background-color: var(--match); color: inherit; }
-    [data-tree-port] { position: absolute; z-index: 4; display: flex; align-items: center; height: 25px; pointer-events: none; }
+    [data-tree-port] { position: absolute; z-index: 4; display: flex; align-items: center; height: ${TREE_ROW_HEIGHT}px; pointer-events: none; }
     [data-tree-port] > slot { pointer-events: auto; }
     [data-tree-port="icon"] { width: 16px; justify-content: center; }
     [data-tree-port="icon"] > slot { pointer-events: none; }

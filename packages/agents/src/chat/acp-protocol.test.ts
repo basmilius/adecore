@@ -10,16 +10,17 @@ import {
     resolveAcpMode,
     runtimeModeOf,
     configStateOf,
+    patchChanges,
     toolRow,
     unifiedDiff,
     type AcpModeMap
 } from '../backends/acp-protocol.ts';
 import type { BackendEvent } from '../backends/backend.ts';
 import { ModelCatalog } from '../providers/catalog.ts';
+import { probeThread } from './chat-session.fixture.test.ts';
 import turnCapture from './fixtures/acp-v1-turn.json';
 import grokCompact from './fixtures/grok-1.0.70-compact.json';
 import { ThreadProjector } from './projector.ts';
-import { ChatThread } from './thread.ts';
 
 const MODES: AcpModeMap = { supervised: ['default'], 'auto-accept-edits': ['accept-edits'], 'full-access': ['bypass'] };
 
@@ -248,20 +249,13 @@ describe('AcpProtocol', () => {
     });
 
     test('a captured turn projects into a thread a person reads', () => {
-        const thread = new ChatThread({
-            chatId: 'probe',
+        const thread = probeThread({
             provider: 'example',
             cwd: '/work/demo',
             agentSessionId: 'sess_7f2a',
-            model: null,
             selection: catalog.normalize(undefined),
-            runtimeMode: 'supervised',
-            running: true,
             status: 'running',
-            activeTurnId: 'turn-1',
-            slashCommands: [],
-            usage: { contextTokens: 0, contextWindow: null, costUsd: 0, turns: 0 },
-            createdAt: 1
+            activeTurnId: 'turn-1'
         });
 
         thread.upsert({ id: 'turn-1', kind: 'turn', createdAt: 1, turnId: 'turn-1', state: 'running', promptItemId: null } as never);
@@ -676,6 +670,36 @@ describe('tool rows', () => {
     test('a unified diff of identical texts is nothing', () => {
         expect(unifiedDiff('same\n', 'same\n')).toBeNull();
         expect(unifiedDiff('a\nb\n', 'a\n')).toBe('@@ -2,1 +1,0 @@\n-b\n');
+    });
+
+    test('a unified diff shows a change of only the final newline', () => {
+        expect(unifiedDiff('a\nb', 'a\nb\n')).toBe('@@ -2,1 +2,1 @@\n-b\n\\ No newline at end of file\n+b\n');
+        expect(unifiedDiff('a\n', 'a')).toBe('@@ -1,1 +1,1 @@\n-a\n+a\n\\ No newline at end of file\n');
+        expect(unifiedDiff('', '\n')).toBe('@@ -0,0 +1,1 @@\n+\n');
+    });
+
+    test.each(['/repo', '/work/docs', ''])('a file of a patch gets its own part, also beside a file of the same name at the root %s', (root) => {
+        const section = (path: string, text: string) => `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1,1 +1,1 @@\n-old\n+${text}\n`;
+
+        const changes = patchChanges({
+            type: 'diff',
+            changes: ['README.md', 'docs/README.md'].map((path) => ({ operation: 'modify', path: root === '' ? path : `${root}/${path}` })),
+            patch: { format: 'git_patch', text: section('README.md', 'root') + section('docs/README.md', 'nested') }
+        });
+
+        expect(changes.map((change) => change.diff)).toEqual(['@@ -1,1 +1,1 @@\n-old\n+root\n', '@@ -1,1 +1,1 @@\n-old\n+nested\n']);
+    });
+
+    test('a file the patch leaves out gets no part, also when its name is that of a file in the patch', () => {
+        const section = (path: string) => `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1,1 +1,1 @@\n-old\n+${path}\n`;
+
+        const changes = patchChanges({
+            type: 'diff',
+            changes: ['/repo/a.md', '/repo/docs/a.md', '/repo/b.md'].map((path) => ({ operation: 'modify', path })),
+            patch: { format: 'git_patch', text: section('a.md') + section('b.md') }
+        });
+
+        expect(changes.map((change) => change.diff)).toEqual(['@@ -1,1 +1,1 @@\n-old\n+a.md\n', '', '@@ -1,1 +1,1 @@\n-old\n+b.md\n']);
     });
 });
 

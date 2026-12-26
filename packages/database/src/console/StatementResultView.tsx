@@ -39,8 +39,7 @@ interface StatementResultViewProps {
     /* The engine the statement ran on, which decides how "Copy as SQL INSERT" quotes. Without it that format is not offered. */
     engine?: Engine;
     valuePanelOpen?: boolean;
-    /* Offers the toggle of the value panel in the footer of a result set. */
-    onValuePanelOpenChange?(open: boolean): void;
+    onValuePanelOpenChange(open: boolean): void;
     /* What the tables of the columns say about them, which marks the keys in the headers. */
     keys?: ResultKeys | null;
     /* Offers Go to referenced row on a cell of a foreign key, as the table view does. */
@@ -152,7 +151,7 @@ export function StatementResultView({
                         value={focusedCell === undefined ? undefined : previewValueOf(focusedCell)}
                         loading={false}
                         editable={false}
-                        onClose={() => onValuePanelOpenChange?.(false)}
+                        onClose={() => onValuePanelOpenChange(false)}
                         className="min-w-0 flex-1"
                     />
                 }
@@ -212,15 +211,13 @@ export function StatementResultView({
                                 </Menu.Popup>
                             </Menu.Root>
                         )}
-                        {onValuePanelOpenChange !== undefined && (
-                            <IconButton
-                                icon={PanelRight}
-                                size="sm"
-                                label={t('console.valuePanel')}
-                                aria-pressed={valuePanelOpen}
-                                onClick={() => onValuePanelOpenChange(!valuePanelOpen)}
-                            />
-                        )}
+                        <IconButton
+                            icon={PanelRight}
+                            size="sm"
+                            label={t('console.valuePanel')}
+                            aria-pressed={valuePanelOpen}
+                            onClick={() => onValuePanelOpenChange(!valuePanelOpen)}
+                        />
                     </ButtonGroup>
                 </span>
             </footer>

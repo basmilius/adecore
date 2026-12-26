@@ -34,12 +34,6 @@ export class ResumeFailedError extends Error {
     }
 }
 
-/*
- * The seam between one chat and one CLI. A backend owns a process and the protocol it speaks; it
- * reports what happened as `BackendEvent`s and never touches the thread, its item ids or its turns.
- * Everything a provider does differently lives behind this interface.
- */
-
 /* An MCP server a chat's agent loads beside the ones of its own configuration. */
 export interface ChatMcpServer {
     name: string;
@@ -299,6 +293,11 @@ export interface BackendHost {
 
 export type BackgroundOutput = Omit<ChatBackgroundOutputResult, 'ended'>;
 
+/*
+ * The seam between one chat and one CLI. A backend owns a process and the protocol it speaks; it
+ * reports what happened as `BackendEvent`s and never touches the thread, its item ids or its turns.
+ * Everything a provider does differently lives behind this interface.
+ */
 export interface ChatBackend {
     readonly acknowledgesTurns?: boolean;
     readonly running: boolean;

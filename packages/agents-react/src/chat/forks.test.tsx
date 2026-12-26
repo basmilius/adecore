@@ -3,6 +3,7 @@ import { createPage } from '@adecore/editor/testing';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { ChatThreadInfo, ChatThreadItem } from '../chat-sink';
+import { lendPage } from '../page-globals.fixture.test';
 import { ChatScopeContext, type ChatScope } from '../scope';
 import { useChats } from '../state/chats';
 import { useForkedTurns } from './forks';
@@ -34,10 +35,7 @@ test('the forked turns walk the chats again when an info changes, not for every 
     }
 
     const page = createPage();
-    const names = ['window', 'IS_REACT_ACT_ENVIRONMENT'] as const;
-    const previous = names.map((name) => Object.getOwnPropertyDescriptor(globalThis, name));
-    Object.defineProperty(globalThis, 'window', { value: page.window, configurable: true });
-    Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { value: true, configurable: true });
+    const restoreGlobals = lendPage(page);
     const root = createRoot(page.host);
 
     try {
@@ -62,15 +60,6 @@ test('the forked turns walk the chats again when an info changes, not for every 
     } finally {
         await act(async () => root.unmount());
         useChats.getState().forgetWhere((key) => key.startsWith('forks-test/'));
-
-        names.forEach((name, index) => {
-            const descriptor = previous[index];
-
-            if (descriptor === undefined) {
-                Reflect.deleteProperty(globalThis, name);
-            } else {
-                Object.defineProperty(globalThis, name, descriptor);
-            }
-        });
+        restoreGlobals();
     }
 });

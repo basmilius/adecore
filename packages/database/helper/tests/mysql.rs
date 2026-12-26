@@ -7,47 +7,11 @@ mod common;
 
 use std::time::{Duration, Instant};
 
-use common::{Client, scenarios};
+use common::{Client, Target, scenarios, target};
 use serde_json::{Value, json};
-
-struct Target {
-    host: String,
-    port: u16,
-    user: String,
-    password: String,
-
-    /// The one database the tests may use, when the URL names one.
-    database: Option<String>,
-}
-
-fn target() -> Option<Target> {
-    let url = std::env::var("ADECORE_TEST_MYSQL_URL").ok()?;
-    let rest = url.strip_prefix("mysql://").expect("the URL starts with mysql://");
-    let (credentials, location) = rest.rsplit_once('@').expect("the URL has credentials");
-    let (address, database) = location.split_once('/').unwrap_or((location, ""));
-    let (user, password) = credentials.split_once(':').unwrap_or((credentials, ""));
-    let (host, port) = address.split_once(':').unwrap_or((address, "3306"));
-
-    Some(Target {
-        host: host.to_string(),
-        port: port.parse().unwrap(),
-        user: user.to_string(),
-        password: password.to_string(),
-        database: Some(database).filter(|name| !name.is_empty()).map(str::to_string),
-    })
-}
 
 /// Lets one test at a time into a database the URL names.
 static SHARED_DATABASE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-
-impl Target {
-    fn config(&self, extra: Value) -> Value {
-        let mut config = json!({ "engine": "mysql", "host": self.host, "port": self.port, "user": self.user, "password": self.password });
-        config.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
-
-        config
-    }
-}
 
 struct Sandbox {
     client: Client,
@@ -123,33 +87,26 @@ impl Sandbox {
         })
     }
 
-    async fn script(&mut self, sql: &str) -> Value {
-        let result = self
-            .client
-            .ok("execute", json!({ "session": self.session, "schema": self.schema, "sql": sql }))
-            .await;
-
-        for item in result["results"].as_array().unwrap() {
-            assert_ne!(item["kind"], "error", "{item}");
+    fn db(&mut self) -> scenarios::Db<'_> {
+        scenarios::Db {
+            connection: self.target.config(json!({})),
+            session: self.session.clone(),
+            schema: self.schema.clone(),
+            mysql: true,
+            client: &mut self.client,
         }
-
-        result
     }
 
-    async fn ok(&mut self, method: &str, mut params: Value) -> Value {
-        let object = params.as_object_mut().unwrap();
-        object.insert("session".to_string(), json!(self.session));
-        object.insert("schema".to_string(), json!(self.schema));
-
-        self.client.ok(method, params).await
+    async fn script(&mut self, sql: &str) -> Value {
+        self.db().script(sql).await
     }
 
-    async fn error(&mut self, method: &str, mut params: Value) -> Value {
-        let object = params.as_object_mut().unwrap();
-        object.insert("session".to_string(), json!(self.session));
-        object.insert("schema".to_string(), json!(self.schema));
+    async fn ok(&mut self, method: &str, params: Value) -> Value {
+        self.db().ok(method, params).await
+    }
 
-        self.client.error(method, params).await
+    async fn error(&mut self, method: &str, params: Value) -> Value {
+        self.db().error(method, params).await
     }
 
     async fn opened_tables(&mut self) -> u64 {
@@ -871,6 +828,13 @@ async fn read_only_sessions_cannot_write() {
         assert_eq!(escaped["results"][0]["error"]["code"], "read-only", "{escape}: {escaped}");
     }
 
+    // The server ends the string at the backslash in this mode, and would run what the helper reads as the rest of it.
+    let hidden = "SET sql_mode = 'NO_BACKSLASH_ESCAPES'; SELECT '\\'; SET SESSION TRANSACTION READ WRITE; DELETE FROM users; -- '";
+    let refused = sandbox.client.ok("execute", json!({ "session": session, "sql": hidden })).await;
+
+    assert_eq!(refused["results"][0]["kind"], "done", "{refused}");
+    assert_eq!(refused["results"][1]["error"]["code"], "read-only", "{refused}");
+
     let injected = sandbox
         .client
         .error(
@@ -1051,38 +1015,123 @@ async fn cancels_a_running_query() {
 
     sandbox.script("CREATE TABLE slow (id INT); INSERT INTO slow VALUES (1)").await;
 
-    let id = sandbox.client.next_id();
-    let line = json!({ "id": id, "method": "execute", "params": { "session": sandbox.session, "sql": "SELECT SLEEP(30)" } }).to_string();
     let started = Instant::now();
-    let sleeping = tokio::spawn(sandbox.client.dispatcher.submit(&line));
+
+    let (id, sleeping) = sandbox
+        .client
+        .start("execute", json!({ "session": sandbox.session, "sql": "SELECT SLEEP(30)" }));
 
     tokio::time::sleep(Duration::from_millis(500)).await;
 
-    let queued_id = sandbox.client.next_id();
-    let queued_line = json!({ "id": queued_id, "method": "execute", "params": { "session": sandbox.session, "sql": "SELECT 42" } }).to_string();
-    let queued = tokio::spawn(sandbox.client.dispatcher.submit(&queued_line));
+    let (_, queued) = sandbox.client.start("execute", json!({ "session": sandbox.session, "sql": "SELECT 42" }));
 
     assert_eq!(sandbox.client.ok("cancel", json!({ "request": id })).await, json!({ "cancelled": true }));
 
-    let answer: Value = serde_json::from_str(&tokio::time::timeout(Duration::from_secs(10), sleeping).await.expect("the query stops").unwrap()).unwrap();
+    let answer = tokio::time::timeout(Duration::from_secs(10), sleeping).await.expect("the query stops").unwrap();
 
     assert_eq!(answer["result"]["results"].as_array().unwrap().len(), 1, "{answer}");
     assert_eq!(answer["result"]["results"][0]["sql"], "SELECT SLEEP(30)");
     assert_eq!(answer["result"]["results"][0]["error"]["code"], "cancelled", "{answer}");
     assert!(started.elapsed() < Duration::from_secs(10));
 
-    let next: Value = serde_json::from_str(&queued.await.unwrap()).unwrap();
+    let next = queued.await.unwrap();
 
     assert_eq!(next["result"]["results"][0]["rows"], json!([[42]]), "the session keeps working: {next}");
 
-    let rows_id = sandbox.client.next_id();
-    let rows_line = json!({ "id": rows_id, "method": "rows", "params": { "session": sandbox.session, "schema": sandbox.schema, "table": "slow", "where": "SLEEP(5) = 0", "offset": 0, "limit": 5 } }).to_string();
-    let slow_rows = tokio::spawn(sandbox.client.dispatcher.submit(&rows_line));
+    let (rows_id, slow_rows) = sandbox.client.start(
+        "rows",
+        json!({ "session": sandbox.session, "schema": sandbox.schema, "table": "slow", "where": "SLEEP(5) = 0", "offset": 0, "limit": 5 }),
+    );
+
     tokio::time::sleep(Duration::from_millis(500)).await;
     sandbox.client.ok("cancel", json!({ "request": rows_id })).await;
-    let cancelled: Value = serde_json::from_str(&tokio::time::timeout(Duration::from_secs(10), slow_rows).await.unwrap().unwrap()).unwrap();
+    let cancelled = tokio::time::timeout(Duration::from_secs(10), slow_rows).await.unwrap().unwrap();
 
     assert_eq!(cancelled["error"]["code"], "cancelled", "{cancelled}");
+
+    sandbox.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn runs_executable_comments() {
+    let Some(mut sandbox) = Sandbox::new("comments").await else {
+        return;
+    };
+
+    let result = sandbox.script("/*!40014 SET @a = 5 */; /*!99999 nothing this server runs */; SELECT @a").await;
+
+    assert_eq!(result["results"].as_array().unwrap().len(), 3);
+    assert_eq!(result["results"][2]["rows"], json!([[5]]));
+
+    sandbox.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_import_that_loses_a_deadlock_leaves_nothing_behind() {
+    let Some(mut sandbox) = Sandbox::new("deadlock").await else {
+        return;
+    };
+
+    sandbox.script("CREATE TABLE locked (id INT PRIMARY KEY) ENGINE=InnoDB").await;
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("rows.csv");
+    std::fs::write(&path, "10\n2\n").unwrap();
+
+    // The server gives up on the transaction that changed the fewest rows, which has to be the one that imports.
+    let heavy: Vec<String> = (1000..1500).map(|id| format!("({id})")).collect();
+    let other = sandbox.client.open(sandbox.target.config(json!({ "database": sandbox.schema }))).await;
+    let begin_other = format!(
+        "START TRANSACTION; INSERT INTO locked VALUES {}; INSERT INTO locked VALUES (2)",
+        heavy.join(", ")
+    );
+    sandbox.client.ok("execute", json!({ "session": other, "sql": begin_other })).await;
+    sandbox
+        .script("SET SESSION innodb_lock_wait_timeout = 5; START TRANSACTION; INSERT INTO locked VALUES (1)")
+        .await;
+
+    let (_, waiting) = sandbox
+        .client
+        .start("execute", json!({ "session": other, "sql": "INSERT INTO locked VALUES (1)" }));
+
+    let watcher = sandbox.client.open(sandbox.target.config(json!({}))).await;
+    let deadline = Instant::now() + Duration::from_secs(10);
+
+    loop {
+        let listed = sandbox
+            .client
+            .ok(
+                "execute",
+                json!({ "session": watcher, "sql": "SELECT COUNT(*) FROM information_schema.INNODB_TRX WHERE trx_state = 'LOCK WAIT'" }),
+            )
+            .await;
+
+        if listed["results"][0]["rows"] != json!([[0]]) {
+            break;
+        }
+
+        assert!(Instant::now() < deadline, "the other session waits for a lock");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+
+    let error = sandbox
+        .error(
+            "import",
+            json!({ "table": "locked", "path": path.to_str().unwrap(), "format": "csv", "header": false, "columns": ["id"] }),
+        )
+        .await;
+
+    assert_eq!(error["sqlState"], "40001", "{error}");
+    assert!(error["message"].as_str().unwrap().starts_with("Lines 1 to 2:"), "{error}");
+
+    waiting.await.unwrap();
+    sandbox.client.ok("transaction", json!({ "session": other, "action": "rollback" })).await;
+    let left = sandbox.script("SELECT COUNT(*) FROM locked").await;
+
+    assert_eq!(left["results"][0]["rows"], json!([[0]]));
+
+    for session in [other, watcher] {
+        sandbox.client.ok("close", json!({ "session": session })).await;
+    }
 
     sandbox.finish().await;
 }
@@ -1119,18 +1168,6 @@ async fn a_lost_connection_ends_its_session() {
 
     sandbox.client.ok("close", json!({ "session": killer })).await;
     sandbox.finish().await;
-}
-
-impl Sandbox {
-    fn db(&mut self) -> scenarios::Db<'_> {
-        scenarios::Db {
-            connection: self.target.config(json!({})),
-            session: self.session.clone(),
-            schema: self.schema.clone(),
-            mysql: true,
-            client: &mut self.client,
-        }
-    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1171,6 +1208,27 @@ async fn mysql_exports_every_format() {
 
     let directory = tempfile::tempdir().unwrap();
     scenarios::exports_every_format(&mut sandbox.db(), directory.path()).await;
+    sandbox.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn mysql_exports_a_table_with_a_generated_column() {
+    let Some(mut sandbox) = Sandbox::new("scenario_generated").await else {
+        return;
+    };
+
+    let directory = tempfile::tempdir().unwrap();
+    scenarios::exports_a_table_with_a_generated_column(&mut sandbox.db(), directory.path()).await;
+    sandbox.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn mysql_stops_an_apply_between_statements() {
+    let Some(mut sandbox) = Sandbox::new("scenario_stopped_apply").await else {
+        return;
+    };
+
+    scenarios::stops_an_apply_between_statements(&mut sandbox.db()).await;
     sandbox.finish().await;
 }
 

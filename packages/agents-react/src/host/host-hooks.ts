@@ -63,12 +63,8 @@ export function useHostTimelineFind(...args: Parameters<ChatHost['useTimelineFin
     return useChatHost().useTimelineFind(...args);
 }
 
-function useHostReferableChats(): ReturnType<ChatHost['useReferableChats']> {
-    return useChatHost().useReferableChats();
-}
-
 function useReferablesFromChats(_scopeId: string, _chatId: string): Referables {
-    return referablesOfChats(useHostReferableChats());
+    return referablesOfChats(useChatHost().useReferableChats());
 }
 
 /* A host without views of its own offers its chats. */

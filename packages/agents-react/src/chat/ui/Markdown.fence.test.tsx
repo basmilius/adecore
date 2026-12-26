@@ -6,6 +6,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { ChatHostProvider, type ChatHost, type ShellCodeBlockContext } from '../../host/host';
 import type { Referable } from '../../host/references';
+import { lendPage } from '../../page-globals.fixture.test';
 import type { Highlighter } from './highlighter';
 import { splitMarkdownBlocks } from './markdown-blocks';
 import { ReferenceLookupContext } from './reference-lookup';
@@ -193,6 +194,26 @@ describe('a fence the host draws', () => {
         expect(asked).toEqual([]);
         expect(html).toContain('chat-code');
     });
+
+    test.each([
+        ['a list item', '- Proposed:\n\n  ```card\n  00'],
+        ['a block quote', '> ```card\n> 00\n'],
+        ['a block quote in a list item', '- > ```card\n  > 00']
+    ])('is not asked for one in %s until it closed or the reply stopped', (_, text) => {
+        expect(renderWithCards(text, true).asked).toEqual([]);
+        expect(renderWithCards(text, false).asked).toEqual(['card:00']);
+    });
+
+    test('keeps the ones that closed above one that is still open in the same list', () => {
+        const { html, asked } = renderWithCards('- One\n  ```card\n  0001\n  ```\n- Two\n  ```card\n  00', true);
+
+        expect(asked).toEqual(['card:0001']);
+        expect(html).toContain('<aside data-card="0001"></aside>');
+    });
+
+    test('draws one in a quote as soon as it closed, while the reply goes on', () => {
+        expect(renderWithCards('> ```card\n> 0002\n> ```', true).asked).toEqual(['card:0002']);
+    });
 });
 
 const ROADMAP: Referable = { id: 'view-roadmap', name: 'Roadmap', kind: 'chat', group: 'views' };
@@ -269,30 +290,14 @@ const host: Partial<ChatHost> = {
 
 describe('a streaming reply in a page', () => {
     const page = createPage();
-    const fromPage = ['window', 'document', 'Node', 'Element', 'HTMLElement'] as const;
-    const names = [...fromPage, 'IS_REACT_ACT_ENVIRONMENT'] as const;
-    const previous = names.map((name) => Object.getOwnPropertyDescriptor(globalThis, name));
+    let restoreGlobals: () => void;
     let root: Root;
 
     beforeAll(() => {
-        for (const name of fromPage) {
-            Object.defineProperty(globalThis, name, { value: name === 'window' ? page.window : page.window[name], configurable: true });
-        }
-
-        Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { value: true, configurable: true });
+        restoreGlobals = lendPage(page);
     });
 
-    afterAll(() => {
-        names.forEach((name, index) => {
-            const descriptor = previous[index];
-
-            if (descriptor === undefined) {
-                Reflect.deleteProperty(globalThis, name);
-            } else {
-                Object.defineProperty(globalThis, name, descriptor);
-            }
-        });
-    });
+    afterAll(() => restoreGlobals());
 
     async function show(text: string, streaming: boolean): Promise<void> {
         await act(async () =>

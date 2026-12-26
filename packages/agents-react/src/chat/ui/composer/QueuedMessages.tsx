@@ -1,8 +1,10 @@
 import type { ChatQueuedMessage } from '@adecore/agent-contracts';
-import { ButtonGroup, ContextMenu, copyText, Icon, IconButton } from '@adecore/ui';
+import { ButtonGroup, ContextMenu, copyText, Icon, IconButton, messageOf } from '@adecore/ui';
 import clsx from 'clsx';
 import { Clock, Copy, FastForward, Pencil, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { useChatHost } from '../../../host/host';
+import { errorCode } from '../../../transport';
 import { useChatActions } from '../../actions';
 import { backgroundTaskName, type ChatThreadBackgroundTask } from '../../activity';
 import { useStopTask } from '../../stop-task';
@@ -27,9 +29,18 @@ interface QueuedMessagesProps {
 /* The messages waiting for the running turn to end, each with a way to send it now, edit it or drop it. */
 export function QueuedMessages({ chatId, queue, paused, held, takingBack, editingId, onEdit }: QueuedMessagesProps) {
     const { t } = useTranslation('agent-chat');
+    const host = useChatHost();
     const actions = useChatActions();
     const stop = useStopTask(chatId);
     const task = held?.task ?? null;
+
+    const failed = (title: string, error: unknown): void => {
+        if (errorCode(error) === 'request-not-found') {
+            host.notify({ kind: 'error', title: t('composer.queue.alreadySent') });
+        } else {
+            host.notify({ kind: 'error', title, description: messageOf(error) });
+        }
+    };
 
     return (
         <div className="flex flex-col gap-1 border-b border-border px-2 py-1.5">
@@ -50,10 +61,10 @@ export function QueuedMessages({ chatId, queue, paused, held, takingBack, editin
             {queue.map((message) => {
                 const sendNow = (): void => {
                     scrollTimelineToEnd(chatId, 'instant');
-                    void actions.sendNow(chatId, message.id).catch(() => undefined);
+                    void actions.sendNow(chatId, message.id).catch((error: unknown) => failed(t('composer.queue.sendNowFailed'), error));
                 };
 
-                const unqueue = (): void => void actions.unqueue(chatId, message.id).catch(() => undefined);
+                const unqueue = (): void => void actions.unqueue(chatId, message.id).catch((error: unknown) => failed(t('composer.queue.removeFailed'), error));
 
                 const edit = (): void => onEdit(message);
                 const editing = message.id === editingId;

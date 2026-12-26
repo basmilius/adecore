@@ -3,14 +3,12 @@ import { createPage } from '@adecore/editor/testing';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ChatHostProvider, type ChatActions, type ChatHost } from '../../host/host';
-import { ChatScopeContext, type ChatScope } from '../../scope';
+import { lendPage } from '../../page-globals.fixture.test';
+import { ChatScopeContext } from '../../scope';
+import { testScope } from '../../scope.fixture.test';
 import { SentMessageRow } from './rows/MessageRows';
 
-const scope = {
-    id: 'limited-messages',
-    keyOf: (chatId: string) => `limited-messages/${chatId}`,
-    owns: (key: string) => key.startsWith('limited-messages/')
-} as unknown as ChatScope;
+const scope = testScope('limited-messages');
 
 test('a message held by the limit says so, and Deliver now sends the person a prompt that takes it', async () => {
     const sent: [string, string][] = [];
@@ -27,15 +25,7 @@ test('a message held by the limit says so, and Deliver now sends the person a pr
     };
 
     const page = createPage();
-    const fromPage = ['window', 'document', 'Node', 'Element', 'HTMLElement', 'SVGElement'] as const;
-    const names = [...fromPage, 'IS_REACT_ACT_ENVIRONMENT'] as const;
-    const previous = names.map((name) => Object.getOwnPropertyDescriptor(globalThis, name));
-
-    for (const name of fromPage) {
-        Object.defineProperty(globalThis, name, { value: name === 'window' ? page.window : page.window[name], configurable: true });
-    }
-
-    Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { value: true, configurable: true });
+    const restoreGlobals = lendPage(page, { SVGElement: page.window.SVGElement });
     const root = createRoot(page.host);
 
     try {
@@ -64,15 +54,6 @@ test('a message held by the limit says so, and Deliver now sends the person a pr
         expect(sent).toEqual([['chat', 'Read the waiting messages and act on them.']]);
     } finally {
         await act(async () => root.unmount());
-
-        names.forEach((name, index) => {
-            const descriptor = previous[index];
-
-            if (descriptor === undefined) {
-                delete (globalThis as Record<string, unknown>)[name];
-            } else {
-                Object.defineProperty(globalThis, name, descriptor);
-            }
-        });
+        restoreGlobals();
     }
 });

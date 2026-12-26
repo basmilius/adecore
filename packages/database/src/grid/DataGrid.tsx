@@ -44,7 +44,7 @@ import { usePopupPress } from '../use-popup-press.ts';
 import { useStableCallback } from '../use-stable-callback.ts';
 import { blockSize, type RangeBlock } from './aggregates.ts';
 import { cellIdOf } from './cell-id.ts';
-import { fullRect, rectBetween, rectContains } from './cell-range.ts';
+import { fullRect, rectBetween } from './cell-range.ts';
 import type { EditMove } from './CellEditor.tsx';
 import { captureLayout, restoreLayout, sameLayout, type GridLayout } from './column-layout.ts';
 import { NO_COLUMN_SELECTION, selectColumn, shownSelection, type ColumnSelection } from './column-selection.ts';
@@ -67,14 +67,15 @@ import {
     drawnRange,
     HEADER_HEIGHT,
     ROW_HEIGHT,
+    SAMPLE_ROWS,
     scrollBlock,
     scrollToReveal
 } from './layout.ts';
 import { moveFocus, type CellPosition, type NavigationKey } from './navigation.ts';
 import { pasteWrites } from './paste.ts';
-import { sortOnly, sortStateOf, type GridSort } from './sort.ts';
+import { sortStateOf, type GridSort } from './sort.ts';
 import type { ColumnRequest, FocusedCell, FocusRequest, GridColumn, GridMenuContext, GridRow } from './types.ts';
-import { loadWholeCells } from './whole-cells.ts';
+import { loadWholeCells, previewsNotice } from './whole-cells.ts';
 
 export interface DataGridProps {
     columns: readonly GridColumn[];
@@ -106,7 +107,7 @@ export interface DataGridProps {
     menu?(context: GridMenuContext): ReactNode;
     /* Mod+D on the selected rows, or on the row with the focus when none is selected. */
     onDuplicateRows?(rowKeys: readonly string[]): void;
-    /* Draws an arrow on the cells `canFollow` allows, and runs on a click on it or a Mod+click on the cell. */
+    /* Runs on a Mod+click on a cell `canFollow` allows. */
     onFollow?(cell: FocusedCell): void;
     /* Without it every cell can be followed. */
     canFollow?(cell: FocusedCell): boolean;
@@ -167,7 +168,7 @@ function columnTexts(column: GridColumn, index: number, rows: readonly GridRow[]
 
 function estimateWidths(columns: readonly GridColumn[], rows: readonly GridRow[], notation: NumberNotation): number[] {
     return columns.map((column, index) =>
-        estimateColumnWidth(column.name, columnTexts(column, index, rows.slice(0, 50), notation), column.primaryKey === true)
+        estimateColumnWidth(column.name, columnTexts(column, index, rows.slice(0, SAMPLE_ROWS), notation), column.primaryKey === true)
     );
 }
 
@@ -303,6 +304,11 @@ export function DataGrid({
     const block = columnBlock ?? cellBlock;
     const blockKey = block === null ? '' : `${block.top}:${block.bottom}:${block.columns.join(',')}`;
 
+    // An edit names its row by position, so it ends once edits stop, such as while the rows are replaced.
+    if (editing !== null && !editable) {
+        setEditing(null);
+    }
+
     const headerId = (column: number): string => `${gridId}-h-${column}`;
 
     const enumTypes = useMemo(() => columns.map((column) => parseEnumType(column.type)), [columns]);
@@ -334,7 +340,7 @@ export function DataGrid({
         }
 
         const [top, bottom, list] = blockKey.split(':');
-        reportRange.current?.({ top: Number(top), bottom: Number(bottom), columns: list === '' ? [] : list!.split(',').map(Number) });
+        reportRange.current?.({ top: Number(top), bottom: Number(bottom), columns: list!.split(',').map(Number) });
     }, [blockKey]);
 
     useEffect(() => {
@@ -509,7 +515,7 @@ export function DataGrid({
         }
 
         setEditing({ ...position, draft: '', initial: '', loading: true, fill });
-        const value = await loadValue?.(row.key, position.column);
+        const value = await loadValue?.(row.key, position.column).catch(() => undefined);
 
         setEditing((now) => {
             if (now === null || !now.loading || now.row !== position.row || now.column !== position.column) {
@@ -567,7 +573,7 @@ export function DataGrid({
 
         if (result !== undefined && editing.fill) {
             writeCells(fillTargets(editing), () => result.value);
-        } else if (result !== undefined && row !== undefined && result.value !== (typeof before === 'string' ? before : null)) {
+        } else if (result !== undefined && row !== undefined && result.value !== before) {
             onCommit?.(row.key, editing.column, result.value);
         }
 
@@ -612,12 +618,10 @@ export function DataGrid({
             loadValue === undefined ? undefined : (row, column) => loadValue(shown[row]!.key, indexes[column]!)
         );
 
-        if (whole.previews > 0) {
-            onNotice?.({
-                tone: 'error',
-                title: t('grid.copyPreviews.title', { count: whole.previews, formatted: formatNumber(whole.previews) }),
-                description: t(whole.tooLarge ? 'grid.copyPreviews.tooLarge' : 'grid.copyPreviews.unavailable')
-            });
+        const notice = previewsNotice(whole, t);
+
+        if (notice !== null) {
+            onNotice?.(notice);
         }
 
         return whole.rows;
@@ -744,13 +748,16 @@ export function DataGrid({
     };
 
     const pressCell = (event: PointerEvent, position: CellPosition, isEditing: boolean): void => {
-        if (event.button !== 0 || isEditing) {
+        const apple = isApplePlatform();
+
+        // Ctrl+click opens the context menu on macOS, and the browser sends its press as one of the primary button.
+        if (event.button !== 0 || isEditing || (apple && event.ctrlKey)) {
             return;
         }
 
         const row = rows[position.row];
 
-        if (row !== undefined && isModHeld(event, isApplePlatform()) && followCell({ rowKey: row.key, column: position.column })) {
+        if (row !== undefined && isModHeld(event, apple) && followCell({ rowKey: row.key, column: position.column })) {
             focusAt(position);
             onFollow?.({ rowKey: row.key, column: position.column });
 
@@ -771,7 +778,7 @@ export function DataGrid({
     };
 
     const openCellMenu = (position: CellPosition): void => {
-        if (!rectContains(rect, position.row, displayOf.get(position.column)!)) {
+        if (!blockHolds(position)) {
             focusAt(position);
         }
 
@@ -810,7 +817,7 @@ export function DataGrid({
                 pickColumn(index, click);
             }
         },
-        onSortDirection: (index, direction) => onSortsChange?.(sortOnly(columns[index]!.name, direction)),
+        onSortDirection: (index, direction) => onSortsChange?.([{ column: columns[index]!.name, direction }]),
         onClearSort: () => onSortsChange?.([]),
         onResize: resizeColumn,
         onFit: fitColumn,

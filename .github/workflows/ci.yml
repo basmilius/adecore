@@ -38,7 +38,9 @@ jobs:
               - 'packages/database/src/host/**'
               - 'packages/database/src/client/**'
               - 'packages/database/src/ddl/**'
+              - 'packages/database/src/testing/helper-fixture.ts'
               - 'packages/database/src/helper.integration.test.ts'
+              - '.github/actions/install/**'
               - '.github/workflows/ci.yml'
               - 'helper.bunfig.toml'
               - 'package.json'
@@ -51,20 +53,8 @@ jobs:
       - name: 👀 Checkout
         uses: actions/checkout@v6
 
-      - name: 🍞 Setup Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: package.json
-
-      - name: 💾 Cache Bun packages
-        uses: actions/cache@v6
-        with:
-          path: ~/.bun/install/cache
-          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
-          restore-keys: bun-${{ runner.os }}-
-
       - name: 📦️ Install dependencies
-        run: bun install --frozen-lockfile
+        uses: ./.github/actions/install
 
       # Before the tests: a test that imports another package of the repository reads its `dist`.
       - name: 🔨 Build
@@ -90,20 +80,8 @@ jobs:
       - name: 👀 Checkout
         uses: actions/checkout@v6
 
-      - name: 🍞 Setup Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: package.json
-
-      - name: 💾 Cache Bun packages
-        uses: actions/cache@v6
-        with:
-          path: ~/.bun/install/cache
-          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
-          restore-keys: bun-${{ runner.os }}-
-
       - name: 📦️ Install dependencies
-        run: bun install --frozen-lockfile
+        uses: ./.github/actions/install
 
       - name: 🔨 Build
         run: bun run build
@@ -130,18 +108,8 @@ jobs:
     steps:
       - name: 👀 Checkout
         uses: actions/checkout@v6
-      - name: 🍞 Setup Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: package.json
-      - name: 💾 Cache Bun packages
-        uses: actions/cache@v6
-        with:
-          path: ~/.bun/install/cache
-          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
-          restore-keys: bun-${{ runner.os }}-
       - name: 📦️ Install dependencies
-        run: bun install --frozen-lockfile
+        uses: ./.github/actions/install
       - name: 🦀 Setup Rust
         uses: dtolnay/rust-toolchain@stable
       - name: 💾 Cache cargo
@@ -155,11 +123,11 @@ jobs:
         run: |
           mkdir -p packages/database-win32-x64/bin
           cp packages/database/helper/target/release/adecore-database.exe packages/database-win32-x64/bin/
-          bun -e "import { helperPath } from './packages/database/src/host/index.ts'; const path = helperPath(); console.log(path); if (!path?.includes('database-win32-x64')) { process.exit(1); }"
+          bun --conditions=source -e "import { helperPath } from './packages/database/src/host/index.ts'; const path = helperPath(); console.log(path); if (!path?.includes('database-win32-x64')) { process.exit(1); }"
       - name: 🧪 Test the database client, host and helper
         run: |
           bun run test:helper
-          bun test ./packages/database/src/ddl/ddl.integration.test.ts
+          bun --conditions=source test ./packages/database/src/ddl/ddl.integration.test.ts
         env:
           ADECORE_REQUIRE_DATABASE_HELPER: '1'
 
@@ -169,18 +137,8 @@ jobs:
     steps:
       - name: 👀 Checkout
         uses: actions/checkout@v6
-      - name: 🍞 Setup Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: package.json
-      - name: 💾 Cache Bun packages
-        uses: actions/cache@v6
-        with:
-          path: ~/.bun/install/cache
-          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
-          restore-keys: bun-${{ runner.os }}-
       - name: 📦️ Install dependencies
-        run: bun install --frozen-lockfile
+        uses: ./.github/actions/install
       - name: 📚 Check and build the docs
         run: |
           bun run --cwd docs typecheck
@@ -191,7 +149,7 @@ jobs:
     name: 🔗 Database client, host and helper
     needs: changes
     if: needs.changes.outputs.helper == 'true'
-    services:
+    services: &databases
       mariadb:
         image: mariadb:11
         env:
@@ -209,18 +167,8 @@ jobs:
     steps:
       - name: 👀 Checkout
         uses: actions/checkout@v6
-      - name: 🍞 Setup Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: package.json
-      - name: 💾 Cache Bun packages
-        uses: actions/cache@v6
-        with:
-          path: ~/.bun/install/cache
-          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
-          restore-keys: bun-${{ runner.os }}-
       - name: 📦️ Install dependencies
-        run: bun install --frozen-lockfile
+        uses: ./.github/actions/install
       - name: 🦀 Setup Rust
         uses: dtolnay/rust-toolchain@stable
       - name: 💾 Cache cargo
@@ -235,7 +183,7 @@ jobs:
           ADECORE_REQUIRE_DATABASE_HELPER: '1'
 
       - name: 🧪 Test DDL against SQLite, MariaDB and MySQL
-        run: bun test ./packages/database/src/ddl/ddl.integration.test.ts
+        run: bun --conditions=source test ./packages/database/src/ddl/ddl.integration.test.ts
         env:
           ADECORE_REQUIRE_DATABASE_HELPER: '1'
           ADECORE_TEST_MARIADB_URL: mysql://root:test@127.0.0.1:33061
@@ -246,21 +194,7 @@ jobs:
     name: 🦀 Database helper
     needs: changes
     if: needs.changes.outputs.helper == 'true'
-    services:
-      mariadb:
-        image: mariadb:11
-        env:
-          MARIADB_ROOT_PASSWORD: test
-        ports:
-          - 33061:3306
-        options: --health-cmd="healthcheck.sh --connect --innodb_initialized" --health-interval=5s --health-timeout=5s --health-retries=20
-      mysql:
-        image: mysql:8.4
-        env:
-          MYSQL_ROOT_PASSWORD: test
-        ports:
-          - 33062:3306
-        options: --health-cmd="mysqladmin ping -h 127.0.0.1 -ptest" --health-interval=5s --health-timeout=5s --health-retries=20
+    services: *databases
     defaults:
       run:
         working-directory: packages/database/helper
@@ -300,22 +234,12 @@ jobs:
     steps:
       - name: 👀 Checkout
         uses: actions/checkout@v6
-      - name: 🍞 Setup Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: package.json
       - name: ✨ Setup Node
         uses: actions/setup-node@v6
         with:
           node-version: '24.x'
-      - name: 💾 Cache Bun packages
-        uses: actions/cache@v6
-        with:
-          path: ~/.bun/install/cache
-          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
-          restore-keys: bun-${{ runner.os }}-
-      - name: 📦 Install dependencies
-        run: bun install --frozen-lockfile
+      - name: 📦️ Install dependencies
+        uses: ./.github/actions/install
       - name: 🔨 Build packages
         run: bun run build
       - name: 📦 Pack workspaces
@@ -337,22 +261,12 @@ jobs:
     steps:
       - name: 👀 Checkout
         uses: actions/checkout@v6
-      - name: 🍞 Setup Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: package.json
       - name: ✨ Setup Node
         uses: actions/setup-node@v6
         with:
           node-version: '24.x'
-      - name: 💾 Cache Bun packages
-        uses: actions/cache@v6
-        with:
-          path: ~/.bun/install/cache
-          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
-          restore-keys: bun-${{ runner.os }}-
-      - name: 📦 Install dependencies
-        run: bun install --frozen-lockfile
+      - name: 📦️ Install dependencies
+        uses: ./.github/actions/install
       - name: ⬇️ Download packed workspaces
         uses: actions/download-artifact@v8
         with:

@@ -1,5 +1,5 @@
 import type { EditorRange } from '@adecore/editor';
-import type { DocumentSymbol, DocumentSymbolResult, SymbolInformation, WorkspaceSymbol, WorkspaceSymbolResult } from '@adecore/lsp';
+import type { DocumentSymbol, DocumentSymbolResult, SymbolInformation, WorkspaceSymbolResult } from '@adecore/lsp';
 
 export type SymbolGroup = 'namespaces' | 'classes' | 'interfaces' | 'enums' | 'functions' | 'methods' | 'properties' | 'variables' | 'constants' | 'other';
 
@@ -100,7 +100,7 @@ export interface SymbolEntry {
 }
 
 function isHierarchical(symbols: readonly (DocumentSymbol | SymbolInformation)[]): symbols is DocumentSymbol[] {
-    return symbols.length > 0 && 'selectionRange' in symbols[0]!;
+    return 'selectionRange' in symbols[0]!;
 }
 
 /* The symbols of a file, parents before their children, in the order of the file. */
@@ -125,7 +125,7 @@ export function entriesOf(result: DocumentSymbolResult): SymbolEntry[] {
     if (isHierarchical(result)) {
         walk(result, '');
     } else {
-        for (const symbol of result as SymbolInformation[]) {
+        for (const symbol of result) {
             add(symbol.name, symbol.kind, symbol.containerName ?? '', '', symbol.location.range.start);
         }
     }
@@ -217,7 +217,7 @@ export interface WorkspaceEntry {
 }
 
 export function workspaceEntriesOf(result: WorkspaceSymbolResult): WorkspaceEntry[] {
-    return ((result ?? []) as (SymbolInformation | WorkspaceSymbol)[]).map((symbol, index) => ({
+    return (result ?? []).map((symbol, index) => ({
         id: String(index),
         name: symbol.name,
         kind: symbol.kind,

@@ -2,57 +2,18 @@ import { expect, spyOn, test } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { ChatInfo, ChatItem } from '@adecore/agent-contracts';
+import type { ChatItem } from '@adecore/agent-contracts';
 import { AgentHost } from '../host/agent-host.ts';
-import { ProviderRegistry } from '../providers/registry.ts';
 import { claudeStoppingOnResume, fakeClaude } from '../testing/fake-claude.ts';
 import { inProcess, type FakeCli, type InProcessCli } from '../testing/fake-cli.ts';
 import { fakeCodexWith } from '../testing/fake-codex.ts';
-import { claudeProvider } from '../testing/providers.ts';
 import { AttachmentStore } from './attachment-store.ts';
 import { ChatCore } from './chat-core.ts';
 import { ChatLog } from './chat-log.ts';
+import { chatWatch, idleProviders, info } from './chat-session.fixture.test.ts';
 import { ChatStore } from './chat-store.ts';
 
-const providers = new ProviderRegistry({
-    detect: async () => ({ installed: true, version: 'test' }),
-    providers: [
-        {
-            ...claudeProvider,
-            createBackend: () => ({
-                running: true,
-                pid: null,
-                start: async () => undefined,
-                sendTurn: () => undefined,
-                compact: () => undefined,
-                interrupt: () => undefined,
-                respondApproval: () => false,
-                respondQuestion: () => false,
-                stop: () => undefined,
-                dispose: async () => undefined
-            })
-        }
-    ]
-});
-
-function info(chatId: string, cwd: string, patch: Partial<ChatInfo> = {}): ChatInfo {
-    return {
-        chatId,
-        provider: 'claude',
-        cwd,
-        agentSessionId: null,
-        model: null,
-        selection: { model: 'claude-sonnet-5', options: {} },
-        runtimeMode: 'full-access',
-        status: 'idle',
-        running: false,
-        activeTurnId: null,
-        slashCommands: [],
-        usage: { contextTokens: 0, contextWindow: null, costUsd: 0, turns: 0 },
-        createdAt: 0,
-        ...patch
-    };
-}
+const providers = idleProviders();
 
 function runningTurn(id: string): ChatItem {
     return { id, kind: 'turn', createdAt: 1, turnId: id, state: 'running', origin: 'user', endedAt: null, costUsd: 0 };
@@ -61,13 +22,13 @@ function runningTurn(id: string): ChatItem {
 test('a start reads in full only the chats whose turn was running, also when only the log says so', async () => {
     const home = await mkdtemp(join(tmpdir(), 'adecore-recover-'));
     const store = new ChatStore(home);
-    await store.write('idle', info('idle', home), [{ id: 'u1', kind: 'user', createdAt: 1, turnId: null, text: 'hi' }]);
-    await store.write('busy', info('busy', home, { status: 'running', activeTurnId: 't1' }), [runningTurn('t1')]);
+    await store.write('idle', info({ chatId: 'idle', cwd: home }), [{ id: 'u1', kind: 'user', createdAt: 1, turnId: null, text: 'hi' }]);
+    await store.write('busy', info({ chatId: 'busy', cwd: home, status: 'running', activeTurnId: 't1' }), [runningTurn('t1')]);
     // The host went down after the turn started and before a snapshot held it.
-    await store.write('logged', info('logged', home), [], { seq: 0, resetSeq: 0 });
+    await store.write('logged', info({ chatId: 'logged', cwd: home }), [], { seq: 0, resetSeq: 0 });
     const log = new ChatLog(store.logPath('logged'), { seq: 0, resetSeq: 0, lines: [] });
     log.append({ type: 'item', item: runningTurn('t2') }, 1);
-    log.append({ type: 'info', info: info('logged', home, { status: 'running', activeTurnId: 't2' }) }, 1);
+    log.append({ type: 'info', info: info({ chatId: 'logged', cwd: home, status: 'running', activeTurnId: 't2' }) }, 1);
     log.close();
 
     const read = spyOn(store, 'read');
@@ -89,7 +50,9 @@ test('a start loads an idle chat that ran commands in the background and tells t
     const home = await mkdtemp(join(tmpdir(), 'adecore-recover-'));
     const store = new ChatStore(home);
     const background = [{ id: 'b1', kind: 'shell' as const, description: 'Watch CI', command: 'gh run watch 42 --exit-status', startedAt: 1 }];
-    await store.write('watching', info('watching', home, { background }), [{ id: 'u1', kind: 'user', createdAt: 1, turnId: 't1', text: 'watch the run' }]);
+    await store.write('watching', info({ chatId: 'watching', cwd: home, background }), [
+        { id: 'u1', kind: 'user', createdAt: 1, turnId: 't1', text: 'watch the run' }
+    ]);
     const told: Array<{ chatId: string; noteId: string; commands: string[] }> = [];
 
     const manager = new ChatCore({
@@ -120,7 +83,7 @@ test('a host that throws on hearing the lost work still gets the chat loaded and
     const home = await mkdtemp(join(tmpdir(), 'adecore-recover-'));
     const store = new ChatStore(home);
     const background = [{ id: 'b1', kind: 'shell' as const, description: '', command: 'gh run watch', startedAt: 1 }];
-    await store.write('watching', info('watching', home, { background }), []);
+    await store.write('watching', info({ chatId: 'watching', cwd: home, background }), []);
     const opened: string[] = [];
     const logged = spyOn(console, 'error').mockImplementation(() => {});
 
@@ -189,7 +152,7 @@ test.each([
     const gone = new Set<string>();
     const heard: string[][] = [];
     const claude = inProcess(hearing(cli(gone), heard));
-    const { home, chats, untilSettled, close } = await claudeHost(claude);
+    const { home, chats, untilSettled, close } = await fakeHost(claude);
 
     try {
         await chats.create({ chatId: 'chat', provider: 'claude', cwd: home });
@@ -238,7 +201,7 @@ test('a new session that refuses as well fails the send without a third start', 
         return { onLine: () => undefined };
     });
 
-    const { home, chats, untilSettled, close } = await claudeHost(claude);
+    const { home, chats, untilSettled, close } = await fakeHost(claude);
 
     try {
         await chats.create({ chatId: 'chat', provider: 'claude', cwd: home });
@@ -259,75 +222,41 @@ test('a new session that refuses as well fails the send without a third start', 
     }
 });
 
-/* A host over the fake Claude Code, and a wait for the chat to settle, looked at after every chat event without a clock. */
-async function claudeHost(claude: InProcessCli) {
+/* A host over a fake CLI, with a wait for the chat to settle. */
+async function fakeHost(cli: InProcessCli) {
     const home = await mkdtemp(join(tmpdir(), 'adecore-recover-'));
 
-    const host = await AgentHost.open({
-        dataDir: home,
-        env: { HOME: home, PATH: process.env.PATH },
-        background: false,
-        command: ['claude'],
-        spawn: claude.spawn
-    });
-
-    const chats = host.chats;
-    const waiting: Array<() => void> = [];
-    chats.observe(() => queueMicrotask(() => waiting.splice(0).forEach((look) => look())));
-    const settled = (): boolean => chats.get('chat')?.info.activeTurnId === null && (chats.get('chat')?.info.queue ?? []).length === 0;
-
-    const untilSettled = (): Promise<void> =>
-        new Promise((resolve) => {
-            const look = (): void => {
-                if (settled()) {
-                    resolve();
-                } else {
-                    waiting.push(look);
-                }
-            };
-
-            look();
-        });
-
-    const close = async (): Promise<void> => {
-        await host.close();
-        await rm(home, { recursive: true, force: true });
-    };
-
-    return { home, chats, untilSettled, close };
-}
-
-test.each([
-    ['at once', false],
-    ['once the command it left running in the background ended', true]
-])('a send whose Codex thread the API refuses goes on by itself in a new thread that hears the thread, %s', async (_shape, serving) => {
-    const home = await mkdtemp(join(tmpdir(), 'adecore-recover-'));
-    const rejected = new Set<string>();
-    const codex = inProcess(fakeCodexWith({ rejectsHistory: rejected }));
     const host = await AgentHost.open({
         dataDir: home,
         env: { HOME: home, PATH: process.env.PATH },
         background: false,
         command: ['claude'],
         codexCommand: ['codex'],
-        spawn: codex.spawn
+        spawn: cli.spawn
     });
+
     const chats = host.chats;
-    const waiting: Array<() => void> = [];
-    chats.observe(() => queueMicrotask(() => waiting.splice(0).forEach((look) => look())));
-    const settled = (): boolean => chats.get('chat')?.info.activeTurnId === null && (chats.get('chat')?.info.queue ?? []).length === 0;
-    // Looked at after every chat event; no clock is involved.
-    const untilSettled = (): Promise<void> =>
-        new Promise((resolve) => {
-            const look = (): void => {
-                if (settled()) {
-                    resolve();
-                } else {
-                    waiting.push(look);
-                }
-            };
-            look();
-        });
+    const { observe, until } = chatWatch();
+    observe(chats);
+
+    const untilSettled = (): Promise<void> => until(() => chats.get('chat')?.info.activeTurnId === null && (chats.get('chat')?.info.queue ?? []).length === 0);
+
+    const close = async (): Promise<void> => {
+        await host.close();
+        await rm(home, { recursive: true, force: true });
+    };
+
+    return { home, chats, until, untilSettled, close };
+}
+
+test.each([
+    ['at once', false],
+    ['once the command it left running in the background ended', true]
+])('a send whose Codex thread the API refuses goes on by itself in a new thread that hears the thread, %s', async (_shape, serving) => {
+    const rejected = new Set<string>();
+    const codex = inProcess(fakeCodexWith({ rejectsHistory: rejected }));
+    const { home, chats, until, untilSettled, close } = await fakeHost(codex);
+
     const turn = async (text: string): Promise<void> => {
         await chats.send('chat', text);
         await untilSettled();
@@ -349,16 +278,7 @@ test.each([
         if (serving) {
             // A new thread would leave the dev server behind, so the send waits in its turn and says why.
             await chats.send('chat', 'fix it');
-            await new Promise<void>((resolve) => {
-                const look = (): void => {
-                    if (notes().some((text) => text.includes('background work of the old session'))) {
-                        resolve();
-                    } else {
-                        waiting.push(look);
-                    }
-                };
-                look();
-            });
+            await until(() => notes().some((text) => text.includes('background work of the old session')));
             expect(codex.started).toHaveLength(launches);
             expect(chats.get('chat')!.info.activeTurnId).not.toBeNull();
             expect(chats.get('chat')!.info.agentSessionId).toBeNull();
@@ -385,7 +305,6 @@ test.each([
         expect(items.filter((item) => item.kind === 'user' && item.text === 'fix it')).toHaveLength(1);
         expect(chats.get('chat')!.historyOwed).toBe(false);
     } finally {
-        await host.close();
-        await rm(home, { recursive: true, force: true });
+        await close();
     }
 });

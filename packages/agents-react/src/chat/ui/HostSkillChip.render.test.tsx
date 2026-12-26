@@ -5,52 +5,34 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { ChatThreadInfo, ChatThreadItem } from '../../chat-sink';
 import { ChatHostProvider, type ChatHost } from '../../host/host';
-import { ChatScopeContext, type ChatScope } from '../../scope';
+import { lendPage } from '../../page-globals.fixture.test';
+import { ChatScopeContext } from '../../scope';
+import { testScope } from '../../scope.fixture.test';
 import { useChats } from '../../state/chats';
 import { messageClipboardChips } from './chip-clipboard';
 import { UserRow } from './rows/MessageRows';
 
-const scope = {
-    id: 'host-skill-chip',
-    keyOf: (chatId: string) => `host-skill-chip/${chatId}`,
-    owns: (key: string) => key.startsWith('host-skill-chip/')
-} as unknown as ChatScope;
+const scope = testScope('host-skill-chip');
 
 const info = { chatId: 'chat', provider: 'claude', status: 'idle', activeTurnId: null, background: [] } as unknown as ChatThreadInfo;
 const mark = { title: 'Host', path: 'M0 0h24v24H0z' };
 const item = { id: 'ask', kind: 'user', turnId: 'turn', createdAt: 0, text: 'Use $own-design and $review', skills: ['own-design', 'review'] } as ChatUserItem;
 
-const fromPage = ['window', 'document', 'Node', 'Element', 'HTMLElement'] as const;
-const names = [...fromPage, 'IS_REACT_ACT_ENVIRONMENT'] as const;
-const previous = names.map((name) => Object.getOwnPropertyDescriptor(globalThis, name));
 let root: Root | null = null;
+let restoreGlobals = (): void => {};
 
 afterEach(async () => {
     const mounted = root;
     root = null;
     await act(async () => mounted?.unmount());
     useChats.getState().forget(scope.keyOf('chat'));
-
-    names.forEach((name, index) => {
-        const descriptor = previous[index];
-
-        if (descriptor === undefined) {
-            delete (globalThis as Record<string, unknown>)[name];
-        } else {
-            Object.defineProperty(globalThis, name, descriptor);
-        }
-    });
+    restoreGlobals();
 });
 
 async function chipsOf(host: Partial<ChatHost>): Promise<Element[]> {
     useChats.getState().reset(scope.keyOf('chat'), info, [item as ChatThreadItem]);
     const page = createPage();
-
-    for (const name of fromPage) {
-        Object.defineProperty(globalThis, name, { value: name === 'window' ? page.window : page.window[name], configurable: true });
-    }
-
-    Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { value: true, configurable: true });
+    restoreGlobals = lendPage(page);
     const mounted = createRoot(page.host);
     root = mounted;
 

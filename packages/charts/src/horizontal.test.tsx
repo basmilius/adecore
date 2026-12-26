@@ -1,14 +1,7 @@
 import { expect, test } from 'bun:test';
-import { UIProvider } from '@adecore/ui';
-import i18next from 'i18next';
-import { type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { wrap } from './charts.fixture.test.tsx';
 import { Chart } from './index.ts';
-import { CHARTS_NAMESPACE, CHARTS_RESOURCES } from './locales.ts';
-
-const i18n = i18next.createInstance();
-
-await i18n.init({ lng: 'en', fallbackLng: 'en', resources: { en: { [CHARTS_NAMESPACE]: CHARTS_RESOURCES.en! } }, interpolation: { escapeValue: false } });
 
 interface Folder {
     readonly path: string;
@@ -22,10 +15,6 @@ const FOLDERS: Folder[] = [
     { path: 'docs', code: 30, tests: 0 },
     { path: 'scripts', code: 10, tests: 5 }
 ];
-
-function wrap(node: ReactNode): ReactNode {
-    return <UIProvider i18n={i18n}>{node}</UIProvider>;
-}
 
 test('a horizontal chart takes its height from its rows and says how to move between them', () => {
     const markup = renderToStaticMarkup(

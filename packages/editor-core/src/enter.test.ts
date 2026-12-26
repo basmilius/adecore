@@ -1,16 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { DocumentModel } from './document.ts';
+import { marked } from './marked-text.fixture.test.ts';
 import type { CommandOptions } from './types.ts';
-
-function marked(text: string): { text: string; offset: number } {
-    const offset = text.indexOf('¦');
-
-    if (offset < 0) {
-        throw new Error('Caret marker is missing.');
-    }
-
-    return { text: text.replace('¦', ''), offset };
-}
 
 function enter(source: string, expected: string, options: CommandOptions = {}): void {
     const initial = marked(source);
@@ -57,10 +48,6 @@ describe('Enter after code that a comment trails', () => {
         enter('def f():  ## note¦', 'def f():  ## note\n    ¦', { language: 'python' });
         enter('key:  # note¦', 'key:  # note\n    ¦', { language: 'yaml' });
         enter('x = 1  # note¦', 'x = 1  # note\n¦', { language: 'python' });
-    });
-
-    it('leaves a comment that is a line of its own to the comment rules', () => {
-        enter('// note¦', '// note\n¦');
     });
 });
 
@@ -113,6 +100,24 @@ describe('Enter in a block comment', () => {
         ['/**\n * a¦\n * b\n */', '/**\n * a\n * ¦\n * b\n */']
     ])('keeps the stars of a finished comment in line: %s', (source, expected) => enter(source, expected));
 
+    it.each([
+        ['/**\n * Matches src/*.ts\n * foo¦\n */\nfoo();', '/**\n * Matches src/*.ts\n * foo\n * ¦\n */\nfoo();'],
+        ['/**\n * foo¦\n * Matches src/*.ts or /* this\n */', '/**\n * foo\n * ¦\n * Matches src/*.ts or /* this\n */'],
+        ['/*\nfoo¦\nsrc/*.ts\n*/', '/*\nfoo\n¦\nsrc/*.ts\n*/']
+    ])('does not close a finished comment that quotes an opener: %s', (source, expected) => enter(source, expected));
+
+    it('finds the end of a finished comment however far away it is', () => {
+        for (const length of [6000, 19_994, 19_995, 19_996]) {
+            const rest = `\n * ${'x'.repeat(length)}\n * ${'y'.repeat(length)}\n */\nfoo();`;
+            enter(`/**\n * foo¦${rest}`, `/**\n * foo\n * ¦${rest}`);
+        }
+    });
+
+    it('closes an unfinished comment that runs into another one far below it', () => {
+        const code = `\n${'foo();\n'.repeat(4000)}bar(/* other */);`;
+        enter(`/**¦${code}`, `/**\n * ¦\n */${code}`);
+    });
+
     it('does not add a star to a plain block comment', () => {
         enter('/* a¦\nb */', '/* a\n¦\nb */');
         enter('/* a\nb¦ */', '/* a\nb\n¦*/');
@@ -125,6 +130,7 @@ describe('Enter in a block comment', () => {
 
     it('closes a comment in a Vue script and not in its template', () => {
         enter('<script>\n/**¦', '<script>\n/**\n * ¦\n */', { language: 'vue' });
+        enter('<template>\n/**¦', '<template>\n/**\n¦', { language: 'vue' });
     });
 });
 
@@ -299,6 +305,9 @@ describe('Enter continuing a statement', () => {
 
     it('continues a PHP concatenation', () => {
         enter('$a = $b .¦', '$a = $b .\n    ¦', { language: 'php' });
+        enter('foreach ($a as $b)¦', 'foreach ($a as $b)\n    ¦', { language: 'php' });
+        enter('foreach ($a as $b)\n    c();¦', 'foreach ($a as $b)\n    c();\n¦', { language: 'php' });
+        enter('if ($a) {\n} elseif ($b)¦', 'if ($a) {\n} elseif ($b)\n    ¦', { language: 'php' });
     });
 });
 

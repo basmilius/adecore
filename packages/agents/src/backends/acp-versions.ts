@@ -2,10 +2,10 @@ import { isRecord } from '@adecore/utils/record';
 import { parseInitialize, type AcpAgentCapabilities } from './acp-protocol.ts';
 import { JsonRpcError, type JsonRpcTransport } from './json-rpc-transport.ts';
 
-export type AcpVersion = 1 | 2;
+type AcpVersion = 1 | 2;
 
 // What `initialize` asks for. An agent answers with the newest version it speaks, which may be the older one.
-export const ACP_NEWEST_VERSION: AcpVersion = 2;
+const ACP_NEWEST_VERSION: AcpVersion = 2;
 
 /* How a client names itself in `initialize`. */
 export interface AcpClientName {
@@ -14,7 +14,7 @@ export interface AcpClientName {
     version: string;
 }
 
-export interface AcpHandshake {
+interface AcpHandshake {
     version: AcpVersion;
     capabilities: AcpAgentCapabilities;
 }
@@ -23,7 +23,7 @@ export interface AcpHandshake {
  * The `initialize` of one version. The one for version 2 carries the keys of version 1 beside its own (`clientInfo`
  * beside `info`, `clientCapabilities` beside `capabilities`), so an agent that speaks only version 1 reads what it knows.
  */
-export function initializeParams(version: AcpVersion, client: AcpClientName, meta?: Record<string, unknown>): Record<string, unknown> {
+function initializeParams(version: AcpVersion, client: AcpClientName, meta?: Record<string, unknown>): Record<string, unknown> {
     const extra = meta === undefined ? {} : { _meta: meta };
 
     // A sign-in a person runs in a terminal is one the host can offer, so the agent is asked to list those too.
@@ -137,7 +137,7 @@ export interface AcpIdleResult {
     error?: unknown;
 }
 
-export interface AcpHeard {
+interface AcpHeard {
     sessionId: string | null;
     // The update as version 1 would have sent it: none, one, or one per tool call it changes.
     updates: unknown[];
@@ -145,11 +145,11 @@ export interface AcpHeard {
 }
 
 /*
- * Turns what an agent sends over version 2 into the frames of version 1, so one reader serves both. Version 2 sends a
+ * Turns what one session sends over version 2 into the frames of version 1, so one reader serves both. Version 2 sends a
  * message whole as well as in chunks, a call's content piece by piece, a command's output under its terminal and never
  * under the call, and ends a turn with a `state_update` where version 1 answers the prompt.
  */
-export class AcpV2Session {
+class AcpV2Session {
     // The messages whose chunks came by, which the whole message then only repeats.
     private readonly streamed = new Set<string>();
     // The text of each message that came whole, since a later one of the same id may carry more of it.
@@ -367,5 +367,26 @@ export class AcpV2Session {
         }
 
         return { ...params, toolCall: { toolCallId, title, kind: 'other' } };
+    }
+}
+
+/* Every session on one connection, each read by itself: a subagent that goes idle leaves the messages of its parent open. */
+export class AcpV2Sessions {
+    private readonly sessions = new Map<string, AcpV2Session>();
+
+    update(params: unknown): AcpHeard {
+        return this.of(params).update(params);
+    }
+
+    permission(params: unknown): unknown {
+        return this.of(params).permission(params);
+    }
+
+    private of(params: unknown): AcpV2Session {
+        const sessionId = isRecord(params) ? String(params.sessionId) : '';
+        const session = this.sessions.get(sessionId) ?? new AcpV2Session();
+        this.sessions.set(sessionId, session);
+
+        return session;
     }
 }

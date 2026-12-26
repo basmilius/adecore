@@ -1,8 +1,8 @@
 import { sceneColor, type Scene, type SceneColor, type SceneElement, type ScenePath, type SceneText } from '@adecore/drawing';
 import type { DrawingColor } from '@adecore/drawing/protocol';
-import { GROUP_DASH, GROUP_LINE_WIDTH, groupLabelBaselineY, layoutOf } from './layout.ts';
+import { GROUP_DASH, GROUP_LINE_WIDTH, GROUP_RADIUS, groupLabelBaselineY, layoutOf } from './layout.ts';
 import type { DiagramDocument } from './protocol.ts';
-import { LINE_WIDTH, arrowHeadPath, dashLengthsOf, edgeLabelLinesOf, edgePath, shapePaths, textLinesOf, type TextLine } from './shapes.ts';
+import { LINE_WIDTH, arrowHeadPath, dashLengthsOf, edgeLabelLinesOf, edgePath, roundedRect, shapePaths, textLinesOf, type TextLine } from './shapes.ts';
 import { DEFAULT_EDGE_TONE, DEFAULT_GROUP_TONE, DEFAULT_NODE_TONE } from './svg.ts';
 import { SUB_SIZE } from './text.ts';
 
@@ -31,7 +31,7 @@ export function diagramScene(document: Pick<DiagramDocument, 'rev' | 'meta' | 'n
         elements.push(
             elementAtOrigin(
                 `group:${box.id}`,
-                [{ d: shapePaths('round', box).body, stroke: tone, fill: null, strokeWidth: GROUP_LINE_WIDTH, dash: [...GROUP_DASH] }],
+                [{ d: roundedRect(box, GROUP_RADIUS), stroke: tone, fill: null, strokeWidth: GROUP_LINE_WIDTH, dash: [...GROUP_DASH] }],
                 [
                     {
                         text: group.label,
@@ -51,11 +51,11 @@ export function diagramScene(document: Pick<DiagramDocument, 'rev' | 'meta' | 'n
     for (const route of layout.edges) {
         const edge = document.edges[route.index]!;
         const tone = sceneColor(edge.tone ?? DEFAULT_EDGE_TONE);
-        const paths: ScenePath[] = [{ d: edgePath(route.points), stroke: tone, fill: null, strokeWidth: LINE_WIDTH, dash: dashLengthsOf(edge.style) }];
 
-        if (route.points.length > 0) {
-            paths.push({ d: arrowHeadPath(route.points), stroke: null, fill: tone, strokeWidth: 0, dash: null });
-        }
+        const paths: ScenePath[] = [
+            { d: edgePath(route.points), stroke: tone, fill: null, strokeWidth: LINE_WIDTH, dash: dashLengthsOf(edge.style) },
+            { d: arrowHeadPath(route.points), stroke: null, fill: tone, strokeWidth: 0, dash: null }
+        ];
 
         elements.push(elementAtOrigin(`edge:${route.index}`, paths, route.label ? edgeLabelLinesOf(route.label).map((line) => centeredText(line, tone)) : []));
     }

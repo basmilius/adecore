@@ -423,7 +423,10 @@ async fn session_worker(worker: Worker, mut engine: Engine, mut commands: mpsc::
         let cancelled = state.cancelled.clone();
 
         let task = tokio::spawn(async move {
-            let outcome = run_call(&mut engine, call, cancelled).await;
+            let outcome = match run_call(&mut engine, call, cancelled).await {
+                Err(error) if !error.connection_lost => Err(error.with_transaction(engine.in_transaction().await)),
+                other => other,
+            };
 
             (engine, outcome)
         });
@@ -463,7 +466,10 @@ async fn session_worker(worker: Worker, mut engine: Engine, mut commands: mpsc::
         // A server may end an interrupted query without an error (MySQL's `SLEEP` does), and a committed write stays committed.
         // A script answers with the statements it completed and the one the cancel stopped.
         let outcome = match outcome {
-            Err(error) if was_cancelled && matches!(error.code, ErrorCode::QueryFailed | ErrorCode::Internal) => Err(DatabaseError::cancelled()),
+            Err(error) if was_cancelled && matches!(error.code, ErrorCode::QueryFailed | ErrorCode::Internal) => Err(DatabaseError {
+                in_transaction: error.in_transaction,
+                ..DatabaseError::cancelled()
+            }),
             Ok(_) if was_cancelled && !keeps_result => Err(DatabaseError::cancelled()),
             other => other,
         };
@@ -492,7 +498,7 @@ async fn run_call(engine: &mut Engine, call: Call, cancelled: Arc<AtomicBool>) -
         Call::Rows(params) => to_json(engine.rows(params).await?),
         Call::Count(params) => to_json(engine.count(params).await?),
         Call::Cell(params) => to_json(engine.cell(params).await?),
-        Call::Apply(params) => to_json(engine.apply(params).await?),
+        Call::Apply(params) => to_json(engine.apply(params, cancelled).await?),
         Call::Execute(params) => to_json(engine.execute(params, cancelled).await?),
         Call::Page(params) => to_json(engine.page(params).await?),
         Call::Transaction(params) => to_json(engine.transaction(params).await?),

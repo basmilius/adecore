@@ -43,7 +43,7 @@ pub async fn run(arguments: &[String]) -> Option<std::io::Result<Output>> {
     })
 }
 
-pub fn missing_message() -> String {
+fn missing_message() -> String {
     "Docker is not installed: the docker command was not found in PATH or in the usual install locations.".to_string()
 }
 

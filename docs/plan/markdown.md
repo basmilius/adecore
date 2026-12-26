@@ -8,18 +8,18 @@ The demo runs the Markdown on the left through `parsePlanMarkdown` and `createPl
 
 ## The format
 
-| Markdown                                | Plan                                                                |
-| --------------------------------------- | ------------------------------------------------------------------- |
-| `# Title`, once, before everything else | The title                                                           |
-| Text before the first item              | The summary                                                         |
-| `## Section`                            | A section                                                           |
-| Text right under a section heading      | The section's description                                           |
-| `- [ ] Step`                            | A step, with the [state marker](/plan/state#state) in the brackets  |
-| A list item indented under a step       | A sub-step                                                          |
-| Indented text under a step              | The step's description                                              |
-| An indented `> note` under a step       | The step's note                                                     |
-| `> **Title** text`                      | A text block                                                        |
-| `---`                                   | Ends a section; what follows is at the top                          |
+| Markdown                                | Plan                                                               |
+| --------------------------------------- | ------------------------------------------------------------------ |
+| `# Title`, once, before everything else | The title                                                          |
+| Text before the first item              | The summary                                                        |
+| `## Section`                            | A section                                                          |
+| Text right under a section heading      | The section's description                                          |
+| `- [ ] Step`                            | A step, with the [state marker](/plan/state#state) in the brackets |
+| A list item indented under a step       | A sub-step                                                         |
+| Indented text under a step              | The step's description                                             |
+| An indented `> note` under a step       | The step's note                                                    |
+| `> **Title** text`                      | A text block                                                       |
+| `---`                                   | Ends a section; what follows is at the top                         |
 
 ## Reading Markdown
 
@@ -35,11 +35,11 @@ const parsed = parsePlanMarkdown(`# Ship the release
 const created = parsed.ok ? createPlan(parsed.draft, { id: 'release', now: new Date().toISOString() }) : parsed;
 ```
 
-`parsePlanMarkdown(markdown)` returns `{ ok: true, draft }`, a [draft](/plan/drafts) for `createPlan`, or a `plan-invalid` refusal that names the line. It reads `-`, `*` and `+` items, and an item without a checkbox as an open step. It refuses an unknown marker, a `###` heading and text that belongs to nothing. It drops a marker on a parent step. `createPlan` checks the limits.
+`parsePlanMarkdown(markdown)` returns `{ ok: true, draft }`, a [draft](/plan/drafts) for `createPlan`, or a `plan-invalid` refusal that names the line. It reads `-`, `*` and `+` items, and an item without a checkbox as an open step. It refuses an unknown marker, a `###` heading and text that belongs to nothing. It drops a marker on a parent step. A description keeps the indentation its lines have beyond the first one. `createPlan` checks the limits.
 
 ## Writing Markdown
 
-`planToMarkdown(plan)` writes the same format, four spaces per level. A parent step gets the marker of its derived state. Text that would read as markup gets an escaping backslash.
+`planToMarkdown(plan)` writes the same format, four spaces per level. A parent step gets the marker of its derived state. Text that would read as markup gets an escaping backslash. A line break in a title becomes a space.
 
 ```ts
 import { planToMarkdown } from '@adecore/plan';

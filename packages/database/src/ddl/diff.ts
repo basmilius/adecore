@@ -1,10 +1,10 @@
 import { sameList } from '../same-list.ts';
 import { sameDefinition } from './column.ts';
 import type { Dialect } from './dialect.ts';
-import type { ColumnDraft, ForeignKeyDraft, IndexDraft, TableDraft } from './draft.ts';
+import { isSelfReference, type ColumnDraft, type ForeignKeyDraft, type IndexDraft, type TableDraft } from './draft.ts';
 import type { TableOptions } from './parse.ts';
 
-interface KeptColumn {
+export interface KeptColumn {
     readonly original: ColumnDraft;
     readonly column: ColumnDraft;
     readonly renamed: boolean;
@@ -158,8 +158,10 @@ function foreignKeyChanges(original: TableDraft, draft: TableDraft, project: Pro
 
     for (const before of original.foreignKeys) {
         const after = draft.foreignKeys.find((key) => matches(before, key));
+        // Both engines let a reference to the table itself follow a rename.
+        const expected = isSelfReference(original, before) ? { ...before, referencedColumns: project(before.referencedColumns) } : before;
 
-        if (after === undefined || !sameForeignKey(before, after, project)) {
+        if (after === undefined || !sameForeignKey(expected, after, project)) {
             droppedForeignKeys.push(before);
 
             if (after !== undefined) {

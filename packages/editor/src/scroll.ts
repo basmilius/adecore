@@ -5,12 +5,12 @@
  */
 
 /*
- * `relative` keeps a caret in view with a margin, the way typing and moving do. `makeVisible` leaves
- * what is in view alone and centers what is not. `center` always puts the target a third from the top,
- * and `centerDown` and `centerUp` do so only when it is out of view or on the wrong side of that mark,
- * so stepping through results in one direction keeps them where the eye expects them.
+ * `relative` keeps a caret in view with a margin, the way typing and moving do. `center` always puts the
+ * target a third from the top, also one already in view, and `centerDown` and `centerUp` do so only when
+ * it is out of view or on the wrong side of that mark, so stepping through results in one direction keeps
+ * them where the eye expects them.
  */
-export type ScrollKind = 'relative' | 'makeVisible' | 'center' | 'centerDown' | 'centerUp';
+export type ScrollKind = 'relative' | 'center' | 'centerDown' | 'centerUp';
 
 export interface ScrollRequest {
     /* The top left of the target in the content, as the caret is. */
@@ -23,8 +23,6 @@ export interface ScrollRequest {
     /* Where the line above the target's starts, and where the line below it ends; the margin that has to stay in view. */
     readonly topBound: number;
     readonly bottomBound: number;
-    /* A jump to a target already in view is handled as `relative`, which leaves it where it is. */
-    readonly refrain: boolean;
     /* A wrapped view has nothing to scroll sideways. */
     readonly horizontal: boolean;
     /* How much of the top of the view something else covers, such as pinned headers; `view` is what is left below it. */
@@ -47,7 +45,7 @@ function centerOf(request: ScrollRequest): number {
 }
 
 function verticalPosition(request: ScrollRequest, kind: ScrollKind): number {
-    const { target, view, content, topBound, bottomBound } = request;
+    const { view, content, topBound, bottomBound } = request;
     const height = view.height;
     const center = centerOf(request);
     const above = view.y > topBound;
@@ -60,16 +58,12 @@ function verticalPosition(request: ScrollRequest, kind: ScrollKind): number {
         position = above || below || view.y > center ? center : position;
     } else if (kind === 'centerDown') {
         position = above || below || view.y < center ? center : position;
-    } else if (kind === 'makeVisible') {
-        position = above || below ? center : position;
     } else if (bottomBound - topBound > height) {
         position = center;
     } else if (below) {
-        const lowest = target.y + height > content.height ? content.height : target.y + height - (target.y - topBound);
-        position = Math.max(bottomBound - height, Math.min(lowest, view.y + height) - height);
+        position = bottomBound - height;
     } else if (above) {
-        const highest = target.y - height < 0 ? 0 : bottomBound - height;
-        position = Math.min(topBound, Math.max(highest, view.y));
+        position = topBound;
     }
 
     const inset = request.inset ?? 0;
@@ -77,7 +71,7 @@ function verticalPosition(request: ScrollRequest, kind: ScrollKind): number {
     return Math.min(Math.max(inset, position), Math.max(inset, content.height - height));
 }
 
-function horizontalPosition(request: ScrollRequest, kind: ScrollKind): number {
+function horizontalPosition(request: ScrollRequest): number {
     const { target, view, content, charWidth } = request;
     const width = view.width;
     const left = target.x - SIDE_MARGIN * charWidth;
@@ -87,7 +81,7 @@ function horizontalPosition(request: ScrollRequest, kind: ScrollKind): number {
     if (right - left > width) {
         position = target.x - Math.trunc(width / 2);
     } else if (left < view.x) {
-        position = kind === 'makeVisible' && right < width ? 0 : left;
+        position = left;
     } else if (right > view.x + width) {
         position = right - width;
     }
@@ -96,12 +90,8 @@ function horizontalPosition(request: ScrollRequest, kind: ScrollKind): number {
 }
 
 export function scrollPosition(request: ScrollRequest, kind: ScrollKind): { x: number; y: number } {
-    const { target, view } = request;
-    const inView = target.x >= view.x && target.x < view.x + view.width && target.y >= view.y && target.y < view.y + view.height;
-    const effective: ScrollKind = request.refrain && inView && (kind === 'center' || kind === 'centerDown' || kind === 'centerUp') ? 'relative' : kind;
-
     return {
-        x: request.horizontal ? horizontalPosition(request, effective) : view.x,
-        y: verticalPosition(request, effective) - (request.inset ?? 0)
+        x: request.horizontal ? horizontalPosition(request) : request.view.x,
+        y: verticalPosition(request, kind) - (request.inset ?? 0)
     };
 }

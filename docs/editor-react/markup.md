@@ -29,4 +29,4 @@ Renaming a start tag renames its end tag, and the other way around, in one undo 
 
 ## Limits
 
-A scanner reads the document, not a parser, so the helpers do not know implied end tags (an `li` closing the one before). Documents over 1,000,000 characters get no helpers. The helpers do not cover JSX or stylesheets.
+A scanner reads the document, not a parser, so the helpers do not know implied end tags (an `li` closing the one before). In documents over 1,000,000 characters only [wrapping](#wrap-with-an-abbreviation) works. The helpers do not cover JSX or stylesheets.

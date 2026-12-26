@@ -53,6 +53,23 @@ describe('linkApartEntries', () => {
         await expect(lstat(join(into, 'GEMINI.md'))).rejects.toThrow();
     });
 
+    test.if(linksFiles)("leaves a person's link to somewhere else alone, and names it where it is in the way", async () => {
+        const mine = join(dir, 'dotfiles.md');
+        await writeFile(mine, '# mine');
+        await symlink(mine, join(into, 'AGENTS.md'));
+        await symlink(mine, join(into, 'GEMINI.md'));
+
+        expect(await linkApartEntries(from, into, ['AGENTS.md', 'GEMINI.md'])).toEqual(['AGENTS.md']);
+        expect(await readlink(join(into, 'AGENTS.md'))).toBe(mine);
+        expect(await readlink(join(into, 'GEMINI.md'))).toBe(mine);
+
+        await rm(mine);
+
+        expect(await linkApartEntries(from, into, ['AGENTS.md', 'GEMINI.md'])).toEqual([]);
+        expect(await readlink(join(into, 'AGENTS.md'))).toBe(join(from, 'AGENTS.md'));
+        await expect(lstat(join(into, 'GEMINI.md'))).rejects.toThrow();
+    });
+
     test('copies a file on Windows, refreshes a copy older than its file and keeps one edited since', async () => {
         const copy = join(into, 'AGENTS.md');
 

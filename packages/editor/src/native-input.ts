@@ -1,5 +1,5 @@
-import type { DocumentModel, Selection, TextEdit } from '@adecore/editor-core';
-import { findChange, modelOffset, textareaOffset, textareaText } from './input.ts';
+import { changedSpan, type DocumentModel, type Selection, type TextEdit } from '@adecore/editor-core';
+import { modelOffset, textareaOffset, textareaText } from './input.ts';
 
 interface InputContext {
     from: number;
@@ -130,21 +130,27 @@ export class NativeInput {
         }
 
         const context = this.context;
-        const change = findChange(context.value, this.element.value);
+        const change = changedSpan(context.value, this.element.value);
 
-        if (change.from === change.to && !change.text) {
+        if (change === null) {
             return;
         }
 
-        if (this.model.getSelections().length > 1) {
+        const selection = this.model.getPrimary();
+
+        // The platform only edits what the textarea holds of a selection.
+        const clipped =
+            Math.min(selection.anchor, selection.head) < context.from || Math.max(selection.anchor, selection.head) > context.from + context.source.length;
+
+        if (clipped || this.model.getSelectionCount() > 1) {
             this.host.replace(this.replacedText(context));
 
             return;
         }
 
         const edit = {
-            from: context.from + modelOffset(context.source, change.from),
-            to: context.from + modelOffset(context.source, change.to),
+            from: context.from + modelOffset(context.source, change.start),
+            to: context.from + modelOffset(context.source, change.end),
             text: this.normalizeNewlines(change.text)
         };
 

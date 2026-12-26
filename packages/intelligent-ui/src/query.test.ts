@@ -1,13 +1,9 @@
-import { afterEach, beforeEach, expect, setSystemTime, test } from 'bun:test';
+import { expect, test } from 'bun:test';
 import { z } from 'zod';
 import { compileUiBlock } from './compiler.ts';
 import { uiLinkTargets } from './links.ts';
 import { uiQueryArguments, uiQueryFallback, uiValidatedState } from './query.ts';
 import { resolveUiChoice } from './runtime.ts';
-
-// A stopped clock, so a slow runner cannot spend the time budget of a UI block before it is built.
-beforeEach(() => setSystemTime(Date.now()));
-afterEach(() => setSystemTime());
 
 const schemas = { rows: z.object({ limit: z.number().int().min(1).max(10), repo: z.string() }).strict() };
 
@@ -61,6 +57,37 @@ test('the query fallback reads every node the way the compiled fallback does', (
 
     expect(block.diagnostics).toEqual([]);
     expect(uiQueryFallback(block, { $rows: { count: 4 } })).toBe('Rows: 4\nDocs: https://adecore.dev\nsrc/a.ts Entry');
+});
+
+test('the query fallback numbers places, marks the chosen option and closes a label the way the compiled one does', () => {
+    const block = compileUiBlock(
+        '$rows = @Query("rows", {limit: 2, repo: "."})\n$kind = "a"\n<Map><Place lat={52} lon={5}>One</Place><Place lat={51} lon={4}>Two</Place></Map><Select value={$kind}>Kind<Option value="a">A</Option><Option value="b">B</Option></Select>',
+        { id: 'b', final: true, querySchemas: schemas }
+    );
+
+    expect(block.fallback).toBe('1. One (52, 5)\n2. Two (51, 4)\nKind\nA (chosen)\nB');
+    expect(uiQueryFallback(block, { $rows: [] })).toBe(block.fallback);
+});
+
+test('the query fallback keeps the places of an Each whose reading has another shape', () => {
+    const block = compileUiBlock(
+        '$rows = @Query("rows", {limit: 2, repo: "."})\n<Map><Place address="A">One</Place><Each items={$rows.items} as="row"><Place address="B">Two</Place></Each></Map>',
+        { id: 'b', final: true, querySchemas: schemas }
+    );
+
+    expect(uiQueryFallback(block, { $rows: { items: [1] } })).toBe('1. One, A\n2. Two, B');
+    expect(uiQueryFallback(block, { $rows: {} })).toBe('1. One, A\nTwo, B');
+});
+
+test('a link for every row of a query fits the budget', () => {
+    const block = compileUiBlock('$rows = @Query("rows", {limit: 2, repo: "."})\n<Each items={$rows} as="row"><File path={row.path}>{row.name}</File></Each>', {
+        id: 'b',
+        final: true,
+        querySchemas: schemas
+    });
+
+    const rows = Array.from({ length: 60 }, (_, i) => ({ path: `src/${i}.ts`, name: `File ${i}`, lines: i, state: 'added' }));
+    expect(Object.values(uiLinkTargets(block, {}, { $rows: rows }))).toHaveLength(60);
 });
 
 test('a host passes its own limits to every budget behind query arguments, links and choices', () => {

@@ -32,17 +32,15 @@ export interface SubagentChat {
     listThreadItems(params: ThreadItemsParams): Promise<unknown> | null;
     noteNative(toolUseId: string, native: { agentId?: string; threadId?: string }): void;
     /* Whether the CLI that runs now still has the agent of a row; without it the row's status decides alone. */
-    runsSubagent?(toolUseId: string): boolean;
+    runsSubagent(toolUseId: string): boolean;
 }
 
 export interface SubagentReaderOptions {
     chat(chatId: string): SubagentChat | null;
     /* What a chat is, loaded or not, for the step from a fork to the chat it was forked from. */
-    chatInfo?(chatId: string): Promise<ChatInfo | null>;
-    /* Where Claude Code keeps its projects; empty when it has none on this machine. */
-    claudeProjectsDir: string;
-    /* Where it keeps those of a chat: of its account, or of its provider's own configuration folder. */
-    claudeProjectsDirOf?(info: ChatInfo): string;
+    chatInfo(chatId: string): Promise<ChatInfo | null>;
+    /* Where Claude Code keeps the projects of a chat: those of its account, or of its provider's own configuration folder. */
+    claudeProjectsDirOf(info: ChatInfo): string;
     /* Where the conversations of a chat's subagents are kept, by its provider; undefined for a CLI that keeps none. */
     sourceOf(info: ChatInfo): SubagentSource | undefined;
     /* The threads of a chat's provider, and how its app-server is started for a chat whose own is not running. */
@@ -222,11 +220,6 @@ export class SubagentReader {
         }
     }
 
-    /* How many clients hold something, for a test that checks a socket let go of everything. */
-    get holdCount(): number {
-        return this.holds.size;
-    }
-
     private sourceOf(chat: SubagentChat): SubagentSource | undefined {
         return this.options.sourceOf(chat.info);
     }
@@ -271,7 +264,7 @@ export class SubagentReader {
             source: 'claude-transcript',
             context: { provider: 'claude', cwd: chat.info.cwd },
             // A row the CLI that runs now no longer has is not running, whatever it still says.
-            live: this.live(chat, toolUseId, seen) && chat.runsSubagent?.(toolUseId) !== false
+            live: this.live(chat, toolUseId, seen) && chat.runsSubagent(toolUseId)
         };
     }
 
@@ -337,11 +330,7 @@ export class SubagentReader {
             seen.add(current.chatId);
             const sessionId = current.agentSessionId;
 
-            const dir =
-                sessionId === null
-                    ? null
-                    : await findSubagentsDir(this.options.claudeProjectsDirOf?.(current) ?? this.options.claudeProjectsDir, current.cwd, sessionId);
-
+            const dir = sessionId === null ? null : await findSubagentsDir(this.options.claudeProjectsDirOf(current), current.cwd, sessionId);
             const workflowAgent = workflowAgentIdOf(toolUseId);
 
             if (dir !== null && workflowAgent !== null) {
@@ -364,7 +353,7 @@ export class SubagentReader {
             }
 
             const origin: string | undefined = current.forkOf?.chatId;
-            current = origin === undefined || !this.options.chatInfo ? null : await this.options.chatInfo(origin);
+            current = origin === undefined ? null : await this.options.chatInfo(origin);
         }
 
         return null;

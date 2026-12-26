@@ -1,28 +1,15 @@
 import './test-setup.ts';
-import { afterEach, describe, expect, test } from 'bun:test';
-import { type FakeEditor, FakeEditorEngine } from '@adecore/editor/fake';
+import { describe, expect, test } from 'bun:test';
+import { type FakeEditor } from '@adecore/editor/fake';
 import type { BlameSource } from './code-vision.ts';
-import { EditorLanguage } from './editor-language.ts';
-import { ProjectLanguage } from './project-language.ts';
-import { FakeLanguageService, ManualTimers, settle, type LanguageCall } from './testing.ts';
+import { at, mountLanguage } from './test-support.ts';
+import { FakeLanguageService, settle, type LanguageCall } from './testing.ts';
 
 const uri = 'file:///work/src/a.ts';
-
-function at(line: number, character = 0) {
-    return { line, character };
-}
 
 function functionSymbol(name: string, line: number, end = line) {
     return { name, kind: 12, range: { start: at(line), end: at(end, 20) }, selectionRange: { start: at(line, 9), end: at(line, 9 + name.length) } };
 }
-
-const open: Array<{ dispose(): void }> = [];
-
-afterEach(() => {
-    for (const item of open.splice(0).reverse()) {
-        item.dispose();
-    }
-});
 
 interface SetupOptions {
     readonly text?: string;
@@ -48,12 +35,7 @@ async function setup(names: string[], options: SetupOptions = {}) {
         });
     }
 
-    const timers = new ManualTimers();
-    const project = new ProjectLanguage(service);
-    const editor = new FakeEditorEngine().mount({} as HTMLElement, { text, theme: 'light' });
-    const language = new EditorLanguage(project, editor, uri, 'typescript', timers);
-    open.push(project, language);
-    await language.document.ready;
+    const { editor, timers, language } = await mountLanguage(service, { text, uri });
     await settle();
 
     return { service, editor, language, timers, asked, places, names: state };
@@ -340,6 +322,31 @@ describe('authors', () => {
         await settle();
 
         expect(wordsOf(editor)).toEqual([['Ada +1 *']]);
+    });
+
+    test('wait for the new symbols when blame arrives between an edit and the next answer', async () => {
+        const { service, editor, language, timers } = await setup(['alpha']);
+        language.codeVision.configure({ usages: false, authors: true });
+        language.codeVision.setBlame(ready([0]));
+        await settle();
+        service.respond('textDocument/documentSymbol', () => [functionSymbol('alpha', 1)]);
+        editor.type('// one\nfunction alpha() {}');
+        language.codeVision.setBlame(ready([1]));
+        await settle();
+
+        expect(wordsOf(editor)).toEqual([['Ada']]);
+
+        timers.advance(600);
+        await settle();
+
+        expect(wordsOf(editor)).toEqual([['Bob']]);
+        expect(editor.codeVision[0]!.line).toBe(1);
+
+        editor.type('// two\n// one\nfunction alpha() {}');
+        language.codeVision.configure({ usages: false, authors: false });
+        await settle();
+
+        expect(editor.codeVision).toEqual([]);
     });
 
     test('say several authors with the people icon, the one with most lines first', async () => {

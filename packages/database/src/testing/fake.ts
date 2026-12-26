@@ -1,32 +1,33 @@
 import type { DatabaseTransport } from '../client/types.ts';
-import type {
-    Cell,
-    CheckInfo,
-    ColumnInfo,
-    DatabaseErrorCode,
-    DatabaseMethod,
-    DatabaseParams,
-    DatabaseRequest,
-    DatabaseResponse,
-    DatabaseResult,
-    DockerContainer,
-    ForeignKeyInfo,
-    IndexInfo,
-    ResultColumn,
-    RowKey,
-    RowsResult,
-    ServerInfo,
-    StatementResult,
-    TableKind,
-    TriggerInfo,
-    Value
+import {
+    PROTOCOL_VERSION,
+    type Cell,
+    type CheckInfo,
+    type ColumnInfo,
+    type DatabaseErrorCode,
+    type DatabaseMethod,
+    type DatabaseParams,
+    type DatabaseRequest,
+    type DatabaseResponse,
+    type DatabaseResult,
+    type DockerContainer,
+    type ForeignKeyInfo,
+    type IndexInfo,
+    type ResultColumn,
+    type RowKey,
+    type RowsResult,
+    type ServerInfo,
+    type StatementResult,
+    type TableKind,
+    type TriggerInfo,
+    type Value
 } from '../protocol/index.ts';
 
 export interface FakeTable {
     /* `table` when left out. A view cannot be edited. */
     readonly kind?: TableKind;
     readonly columns: readonly ColumnInfo[];
-    /* Also the row key. A table without one is read only. */
+    /* Also the row key. Without one, a unique index over columns that cannot be null is the row key; a table with neither is read only. */
     readonly primaryKey?: readonly string[];
     readonly rows: readonly (readonly Value[])[];
     readonly indexes?: readonly IndexInfo[];
@@ -413,7 +414,7 @@ export function fakeDatabaseTransport(options: FakeDatabaseTransportOptions): Da
             const id = `fake-${++counter}`;
             sessions.set(id, session);
 
-            return { session: id, server: serverOf(connection) };
+            return { session: id, server: serverOf(connection), protocol: PROTOCOL_VERSION };
         },
         close: ({ session }) => {
             sessionOf(session);
@@ -482,8 +483,13 @@ export function fakeDatabaseTransport(options: FakeDatabaseTransportOptions): Da
 
             return { affected: applyChanges(findTable(target, schema, name), changes) };
         },
-        execute: ({ session, sql, schema, limit, cellLimit, maxBytes }) => {
+        execute: ({ session, sql, schema, limit, cellLimit, maxBytes, needsTransaction }) => {
             const target = sessionOf(session);
+
+            if (needsTransaction && !target.inTransaction) {
+                throw new FakeError('no-transaction', 'No transaction is open in the session, so nothing ran.');
+            }
+
             selectSchema(target, schema);
 
             const results: StatementResult[] = [];

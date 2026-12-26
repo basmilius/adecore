@@ -1,5 +1,6 @@
 import { isAbsolute, join, resolve } from 'node:path';
 import { ProviderAccountSchema, type AgentKind, type ProviderAccount, type ProviderAccountMap } from '@adecore/agent-contracts';
+import { isRecord } from '@adecore/utils/record';
 import { homeFolder } from '../../home-folder.ts';
 import type { ChatProvider } from '../provider.ts';
 import { DEFAULT_ACCOUNTS_HOST, variablesProblem, type AccountsHost, type ReservedVariables } from './variables.ts';
@@ -15,15 +16,12 @@ export interface AccountProviders {
     get(kind: AgentKind): ChatProvider;
 }
 
-export function isOfferedKind(kind: string, kinds: readonly AgentKind[]): boolean {
-    return kinds.includes(kind);
-}
-
 /* The default account of a CLI is the folder the CLI uses without being told, and its id is the CLI's kind. */
 export function isDefaultAccount(id: string, account: Pick<ProviderAccount, 'kind'>): boolean {
     return id === account.kind;
 }
 
+/* A trailing slash after `~/` stays: Claude Code keeps a login under a hash of this exact text. Resolve it to compare two folders. */
 export function expandHome(path: string, env: Env): string {
     const home = homeFolder(env);
 
@@ -44,7 +42,7 @@ function startsAtHome(path: string): boolean {
 
 /* A folder the host can resolve the same way whatever folder it was started in. */
 function isRootedPath(path: string): boolean {
-    return path === '~' || path.startsWith('~/') || isAbsolute(path);
+    return path === '~' || startsAtHome(path) || isAbsolute(path);
 }
 
 /*
@@ -59,7 +57,7 @@ export function accountProblem(
     kinds: readonly AgentKind[],
     reserved: ReservedVariables = { host: DEFAULT_ACCOUNTS_HOST, folderVariables: [] }
 ): string | null {
-    if (isOfferedKind(id, kinds) && id !== account.kind) {
+    if (kinds.includes(id) && id !== account.kind) {
         return `"${id}" is the id of the default ${id} account`;
     }
 
@@ -97,7 +95,7 @@ export function accountProblem(
         return 'A shadow home is an absolute path or starts with ~';
     }
 
-    if (expandHome(account.shadowHome, env) === expandHome(account.home, env)) {
+    if (resolve(expandHome(account.shadowHome, env)) === resolve(expandHome(account.home, env))) {
         return 'The shadow home has to be another folder than the config folder';
     }
 
@@ -136,7 +134,8 @@ export function cliFolder(provider: ChatProvider, env: Env): string {
 
     const folder = env[provider.home.env];
 
-    if (folder === undefined) {
+    // An empty variable is an unset one; resolved, it would be the folder the host runs in.
+    if (folder === undefined || folder === '') {
         return join(homeFolder(env), provider.home.fallback);
     }
 
@@ -158,13 +157,20 @@ export function accountFolder(id: string, account: ProviderAccount, provider: Ch
     return expandHome(account.shadowHome ?? account.home, env);
 }
 
-/* Where the account's conversations are written, which a shadow home shares with its `home`. */
+/*
+ * Where the account's conversations are written, which a shadow home shares with its `home`. Always resolved, since
+ * two accounts share their conversations when these are equal.
+ */
 export function transcriptFolder(id: string, account: ProviderAccount, provider: ChatProvider, env: Env): string {
-    if (isDefaultAccount(id, account) || provider.home === undefined || account.home === undefined) {
-        return defaultFolder(provider, env);
+    if (provider.home === undefined) {
+        return '';
     }
 
-    return expandHome(account.home, env);
+    if (isDefaultAccount(id, account) || account.home === undefined) {
+        return resolve(defaultFolder(provider, env));
+    }
+
+    return resolve(expandHome(account.home, env));
 }
 
 /*
@@ -215,7 +221,7 @@ export function canContinue(from: NamedAccount, to: NamedAccount, providers: Acc
 
     const kind = from.account.kind;
 
-    if (kind !== to.account.kind || !isOfferedKind(kind, providers.kinds)) {
+    if (kind !== to.account.kind || !providers.kinds.includes(kind)) {
         return false;
     }
 
@@ -229,18 +235,18 @@ export function canContinue(from: NamedAccount, to: NamedAccount, providers: Acc
  * read, extra fields included; a known kind has to parse and make sense.
  */
 export function readAccount(id: string, raw: unknown, providers: AccountProviders, env: Env, host: AccountsHost = DEFAULT_ACCOUNTS_HOST): unknown {
-    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    if (!isRecord(raw)) {
         return null;
     }
 
-    const kind = (raw as { kind?: unknown }).kind;
+    const kind = raw.kind;
 
     if (typeof kind !== 'string' || kind === '') {
         return null;
     }
 
-    if (!isOfferedKind(kind, providers.kinds)) {
-        return isOfferedKind(id, providers.kinds) ? null : raw;
+    if (!providers.kinds.includes(kind)) {
+        return providers.kinds.includes(id) ? null : raw;
     }
 
     const parsed = ProviderAccountSchema.safeParse(raw);

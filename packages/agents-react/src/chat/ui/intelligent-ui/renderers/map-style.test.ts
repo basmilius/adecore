@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { baseMapStyle, boundsOf, localizedTextField, mapFitOptions, spreadOverlaps } from './map-style';
+import { baseMapStyle, boundsOf, localizedTextField, spreadOverlaps } from './map-style';
 
 test('the map without tiles is land over water in the colors it is given, from one world outline', () => {
     const style = baseMapStyle({ land: '#111111', water: '#222222' });
@@ -73,11 +73,6 @@ test('points on both sides of the date line span a few degrees, not the globe', 
         [5, 1],
         [5, 1]
     ]);
-});
-
-test('the first view and the way back fit with the same padding and zoom limit', () => {
-    expect(mapFitOptions(false)).toEqual({ padding: 32, maxZoom: 16 });
-    expect(mapFitOptions(true)).toEqual({ padding: 32, maxZoom: 6 });
 });
 
 test('markers that do not cover each other stay where they are', () => {

@@ -13,6 +13,11 @@ export default function TerminalViewDemo() {
     }, []);
 
     const type = (data: string): void => {
+        // An arrow, Home, End or Delete arrives as one escape sequence, which this shell has no use for.
+        if (data.startsWith('\x1b')) {
+            return;
+        }
+
         for (const key of data) {
             if (key === '\r') {
                 view.current?.write(`\r\n${line.current === '' ? '' : `${line.current}\r\n`}${PROMPT}`);

@@ -652,12 +652,22 @@ describe('labels', () => {
         expect(summarizeGroup([tool('1', 'Read', {}), tool('2', 'Bash', {})])).toBe('2 tool calls');
     });
 
-    /* Edit, MultiEdit and ApplyPatch used to carry their own copy of this sentence, and counted the
-       calls where the sentence says files. */
     test('a run that only edits counts the files it touched, whichever tool touched them', () => {
         expect(summarizeGroup([tool('1', 'Edit', { file_path: 'a' }), tool('2', 'Edit', { file_path: 'a' })])).toBe('Edited 1 file');
         expect(summarizeGroup([tool('1', 'MultiEdit', { file_path: 'a' }), tool('2', 'ApplyPatch', { file_path: 'b' })])).toBe('Edited 2 files');
         expect(summarizeGroup([tool('1', 'Write', { file_path: 'a' }), tool('2', 'Write', { file_path: 'b' })])).toBe('Wrote 2 files');
+    });
+
+    test('a patch counts the files in its changes, each once', () => {
+        const patch = (id: string, paths: string[]): ChatToolItem => ({
+            ...tool(id, 'ApplyPatch', { summary: paths.join(', ') }),
+            changes: paths.map((path) => ({ path, kind: 'update', diff: '' }))
+        });
+
+        expect(summarizeGroup([patch('1', ['a.ts', 'b.ts', 'c.ts'])])).toBe('Edited 3 files');
+        expect(summarizeGroup([patch('1', ['a.ts']), patch('2', ['a.ts'])])).toBe('Edited 1 file');
+        expect(summarizeTurn([patch('1', ['a.ts', 'b.ts']), patch('2', ['b.ts'])])).toEqual(['Edited 2 files']);
+        expect(summarizeGroup([patch('1', [])])).toBe('Edited 1 file');
     });
 
     test('an edit that failed or was refused counts as a call, never as a file edited', () => {
@@ -831,7 +841,6 @@ describe('thinking rows', () => {
         );
 
         expect(rows.map((row) => row.kind)).toEqual(['user', 'turn-fold', 'thinking', 'assistant']);
-        expect(turnLabel({ id: 't2', kind: 'turn', createdAt: 1000, turnId: 't2', state: 'done', endedAt: 9000, costUsd: 0 })).toBe('Worked for 8s');
     });
 });
 

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { AppUpdater } from 'electron-updater';
 import type { UpdateState } from './bridge/update.ts';
-import { createUpdater, describeUpdateError, UPDATE_INTERVAL_MS } from './updater.ts';
+import { createUpdater, describeUpdateError } from './updater.ts';
 
 function fakeUpdater() {
     const listeners = new Map<string, (...args: never[]) => void>();
@@ -132,7 +132,7 @@ describe('createUpdater', () => {
         updater.configure(false);
         expect(fake.autoDownload).toBe(false);
         expect(intervals).toHaveLength(1);
-        expect(intervals[0]!.ms).toBe(UPDATE_INTERVAL_MS);
+        expect(intervals[0]!.ms).toBe(3_600_000);
         intervals[0]!.run();
         await Promise.resolve();
         expect(calls).toEqual(['check']);
@@ -311,6 +311,27 @@ describe('createUpdater', () => {
             expect(calls.filter((call) => call === 'check')).toHaveLength(2);
         });
 
+        test('a repeated check that runs while prereleases go is asked again, also when a beta was offered before', async () => {
+            const { updater, fake, calls, emit, offered } = started();
+            offered('1.1.0-beta.1');
+            let answer = (): void => undefined;
+
+            fake.checkForUpdates = () => {
+                calls.push('check');
+
+                return calls.length > 1 ? Promise.resolve(null) : new Promise((resolve) => (answer = () => resolve(null)));
+            };
+
+            const checking = updater.check();
+            emit('checking-for-update');
+            updater.setAllowPrerelease(false);
+            expect(updater.state()).toMatchObject({ status: 'idle', version: undefined });
+            offered('1.1.0-beta.1');
+            answer();
+            await checking;
+            expect(calls).toEqual(['check', 'check']);
+        });
+
         test('a finished release stays ready when prereleases go, and installs on a quit again after a later download', () => {
             const { updater, fake, offered, ready } = started();
             offered('1.1.0');
@@ -391,6 +412,17 @@ describe('createUpdater', () => {
         await updater.check();
         await updater.download();
         expect(logged).toEqual(['Update check failed', 'Update download failed']);
+    });
+
+    test('a download the check started by itself is logged when it fails', async () => {
+        const { updater, fake, logged } = setup();
+        updater.start();
+        updater.configure(true);
+        const downloadPromise = Promise.reject(new Error('offline'));
+        fake.result = { updateInfo: { version: '1.1.0' }, downloadPromise };
+        await updater.check();
+        await downloadPromise.catch(() => undefined);
+        expect(logged).toEqual(['Update download failed']);
     });
 
     test('an updater that fails to load leaves the app as it is', () => {

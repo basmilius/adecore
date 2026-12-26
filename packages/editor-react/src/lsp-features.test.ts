@@ -9,19 +9,10 @@ import type { LanguageHost } from './host-types.ts';
 import { firstWord, suggestionOf, type InlineSuggestionSource } from './inline-completion.ts';
 import type { Place } from './navigation-history.ts';
 import { ProjectLanguage } from './project-language.ts';
-import { FakeLanguageService, ManualTimers, type LanguageCall } from './testing.ts';
+import { range } from './test-support.ts';
+import { FakeLanguageService, ManualTimers, type LanguageCall, settle } from './testing.ts';
 
 const uri = 'file:///work/src/page.ts';
-
-async function settle(): Promise<void> {
-    for (let i = 0; i < 4; i++) {
-        await new Promise<void>((resolve) => setImmediate(resolve));
-    }
-}
-
-function range(line: number, start: number, end: number) {
-    return { start: { line, character: start }, end: { line, character: end } };
-}
 
 interface Setup {
     service: FakeLanguageService;
@@ -82,6 +73,27 @@ describe('document links', () => {
         await settle();
         expect(visits).toEqual([{ uri: 'file:///work/src/other.ts', position: { line: 2, character: 0 } }]);
         expect(editor.click({ position: { line: 0, character: 2 }, mod: true, alt: false, shift: false })).toBe(false);
+    });
+
+    test('says so when the server fails to find the target of a followed link', async () => {
+        const notices: string[] = [];
+        const { editor, visits } = await setup(
+            "import './other';",
+            {
+                'textDocument/documentLink': () => [{ range: range(0, 8, 15), data: 1 }],
+                'documentLink/resolve': [
+                    () => {
+                        throw new Error('crashed');
+                    },
+                    { resolveProvider: true }
+                ]
+            },
+            { notify: (notice) => notices.push(notice.title) }
+        );
+        expect(editor.click({ position: { line: 0, character: 10 }, mod: true, alt: false, shift: false })).toBe(true);
+        await settle();
+        expect(notices).toEqual(['Could not look it up: crashed']);
+        expect(visits).toEqual([]);
     });
 
     test('opens a web address through the host and draws the link under the pointer while Mod is held', async () => {
@@ -147,6 +159,11 @@ describe('document colors', () => {
             'textDocument/documentColor': () => [{ range: range(0, 0, 4), color: { red: 0, green: 0, blue: 0, alpha: 1 } }]
         });
         language.colors.configure({ enabled: false });
+        expect(editor.inlayHints).toEqual([]);
+
+        language.colors.configure({ enabled: true });
+        language.colors.configure({ enabled: false });
+        await settle();
         expect(editor.inlayHints).toEqual([]);
     });
 });
@@ -293,7 +310,17 @@ describe('inline completion with a source of the app', () => {
         expect(off.language.inlineCompletion.trigger()).toBe(false);
     });
 
-    test('one Tab takes the suggestion, and a typed character puts it away without the source clearing the other', async () => {
+    test('a typed character puts the suggestion away', async () => {
+        const { editor, language } = await setup('');
+        language.inlineCompletion.addSource(sourceOf('mine'), 10);
+        language.inlineCompletion.trigger();
+        await settle();
+        expect(editor.ghost?.text).toBe('mine');
+        editor.type('x');
+        expect(editor.ghost).toBeNull();
+    });
+
+    test('one Tab takes the suggestion', async () => {
         const { editor, language } = await setup('');
         language.inlineCompletion.addSource(sourceOf('mine'), 10);
         language.inlineCompletion.trigger();

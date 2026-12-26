@@ -8,7 +8,7 @@ export function num(value: unknown): number {
     return typeof value === 'number' && Number.isFinite(value) ? value : 0;
 }
 
-/* The same, with an empty string read as nothing said. */
+/* As `str`, with an empty string read as nothing said. */
 export function filledStr(value: unknown): string | null {
     return typeof value === 'string' && value !== '' ? value : null;
 }

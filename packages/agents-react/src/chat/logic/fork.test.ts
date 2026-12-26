@@ -163,6 +163,17 @@ describe('the shape of a fork', () => {
         );
     });
 
+    test('sends a selection that differs from the original in an option alone', () => {
+        const base = { chatId: 'chat-1', turnId: 't1', title: 'Lexer (fork)' };
+        const cli = (effort: string) => ({ provider: 'claude' as const, selection: { model: 'opus', options: { effort } } });
+
+        expect(forkPayload({ ...base, shape: 'node', cli: { original: cli('high'), chosen: cli('low') } })).toEqual({
+            ...base,
+            selection: { model: 'opus', options: { effort: 'low' } }
+        });
+        expect(forkPayload({ ...base, shape: 'node', cli: { original: cli('high'), chosen: cli('high') } })).toEqual(base);
+    });
+
     test('names an account only when it is not the one the fork would go on under anyway', () => {
         const base = { chatId: 'chat-1', turnId: 't1', title: 'Lexer (fork)', shape: 'node' as const };
         const original = { provider: 'claude' as const, selection: { model: 'opus', options: {} }, account: 'claude' };

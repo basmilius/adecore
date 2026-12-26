@@ -14,7 +14,7 @@ function cyclesIn(files: Record<string, string>) {
 describe('moduleCycles', () => {
     test('finds no cycle when imports run one way', () => {
         const cycles = cyclesIn({
-            'apps/client/src/chat/view.tsx': "import { store } from '@/state/store';\nimport { Message } from '@example/contracts/chat';",
+            'apps/client/src/chat/view.tsx': "import { store } from '../state/store';\nimport { Message } from '@example/contracts/chat';",
             'apps/client/src/state/store.ts': "import type { Message } from '@example/contracts';\nexport const store = {};",
             'packages/contracts/src/index.ts': "export * from './chat';",
             'packages/contracts/src/chat.ts': 'export const Message = {};'
@@ -25,7 +25,7 @@ describe('moduleCycles', () => {
 
     test('names the modules of a cycle and one import per hop, type-only imports included', () => {
         const cycles = cyclesIn({
-            'apps/client/src/chat/view.tsx': "\nimport { store } from '@/state/store';",
+            'apps/client/src/chat/view.tsx': "\nimport { store } from '../state/store';",
             'apps/client/src/state/store.ts': "import type { View } from '../chat/view';\nexport const store = {};"
         });
 
@@ -36,7 +36,7 @@ describe('moduleCycles', () => {
                     {
                         from: 'apps/client/src/chat',
                         to: 'apps/client/src/state',
-                        site: { file: 'apps/client/src/chat/view.tsx', line: 2, specifier: '@/state/store' }
+                        site: { file: 'apps/client/src/chat/view.tsx', line: 2, specifier: '../state/store' }
                     },
                     {
                         from: 'apps/client/src/state',
@@ -46,7 +46,7 @@ describe('moduleCycles', () => {
                 ]
             }
         ]);
-        expect(describeCycles(cycles)).toContain("apps/client/src/chat/view.tsx:2 imports '@/state/store'");
+        expect(describeCycles(cycles)).toContain("apps/client/src/chat/view.tsx:2 imports '../state/store'");
     });
 
     test('follows a workspace package and a dynamic import across workspaces', () => {
@@ -83,10 +83,10 @@ describe('moduleCycles', () => {
 
     test('leaves out tests and testing helpers', () => {
         const cycles = cyclesIn({
-            'apps/client/src/chat/view.tsx': "import { store } from '@/state/store';",
+            'apps/client/src/chat/view.tsx': "import { store } from '../state/store';",
             'apps/client/src/state/store.ts': 'export const store = {};',
-            'apps/client/src/state/store.test.ts': "import { view } from '@/chat/view';",
-            'apps/client/src/state/testing/fake.ts': "import { view } from '@/chat/view';"
+            'apps/client/src/state/store.test.ts': "import { view } from '../chat/view';",
+            'apps/client/src/state/testing/fake.ts': "import { view } from '../../chat/view';"
         });
 
         expect(cycles).toEqual([]);

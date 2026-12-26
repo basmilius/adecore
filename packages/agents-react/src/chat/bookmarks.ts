@@ -1,9 +1,9 @@
 import type { ChatBookmark } from '@adecore/agent-contracts';
+import { messageOf } from '@adecore/ui';
 import i18next from 'i18next';
 import { create } from 'zustand';
 import type { ChatHost } from '../host/host';
 import type { ChatScope } from '../scope';
-import { errorMessage } from '../transport';
 import { jumpToTimelineItem } from './timeline-scroll';
 
 /* The one message in the window whose bookmark has its name field open, by the scope's key of its chat. */
@@ -24,7 +24,7 @@ export const useBookmarkNaming = create<BookmarkNaming>((set) => ({
 type Notifier = Pick<ChatHost, 'notify'>;
 
 function failed(host: Notifier, title: string, e: unknown): void {
-    host.notify({ title, description: errorMessage(e), kind: 'error' });
+    host.notify({ title, description: messageOf(e), kind: 'error' });
 }
 
 async function add(scope: ChatScope, host: Notifier, chatId: string, itemId: string, name?: string): Promise<boolean> {
@@ -41,10 +41,18 @@ async function add(scope: ChatScope, host: Notifier, chatId: string, itemId: str
 
 /* Marks a message and opens the field for its name at once, before the host answered. */
 export async function placeBookmark(scope: ChatScope, host: Notifier, chatId: string, itemId: string): Promise<void> {
-    useBookmarkNaming.getState().open(scope.keyOf(chatId), itemId);
+    const chatKey = scope.keyOf(chatId);
+    useBookmarkNaming.getState().open(chatKey, itemId);
 
-    if (!(await add(scope, host, chatId, itemId))) {
-        useBookmarkNaming.getState().close();
+    if (await add(scope, host, chatId, itemId)) {
+        return;
+    }
+
+    const naming = useBookmarkNaming.getState();
+
+    // The person may have opened the field of another message while the request was on its way.
+    if (naming.chatKey === chatKey && naming.itemId === itemId) {
+        naming.close();
     }
 }
 

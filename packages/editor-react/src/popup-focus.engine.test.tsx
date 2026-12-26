@@ -1,73 +1,18 @@
 import './test-setup.ts';
 import { expect, test } from 'bun:test';
-import { mountEditor } from '@adecore/editor/testing';
 import { act, createElement } from 'react';
-import { createRoot } from 'react-dom/client';
 import { CompletionPopup } from './CompletionPopup.tsx';
 import type { EditorLanguage } from './editor-language.ts';
 import { PickPopup } from './PickPopup.tsx';
 import type { CompletionView, PickView, RenameView } from './popups.ts';
 import { RenameCard } from './RenameCard.tsx';
-
-const GLOBALS = ['window', 'document', 'Element', 'HTMLElement', 'Node', 'getComputedStyle'] as const;
-
-/* A popup beside a real editor on one page, with the globals React reads pointing at that page. */
-async function withPopup(run: (context: ReturnType<typeof setup>) => Promise<void>): Promise<void> {
-    const context = setup();
-    const previous = GLOBALS.map((name) => Object.getOwnPropertyDescriptor(globalThis, name));
-
-    for (const name of GLOBALS) {
-        const { page } = context.mounted;
-
-        Object.defineProperty(globalThis, name, {
-            value: name === 'document' ? page.document : (page.window as never as Record<string, unknown>)[name],
-            configurable: true
-        });
-    }
-
-    const globals = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
-    const previousAct = globals.IS_REACT_ACT_ENVIRONMENT;
-    globals.IS_REACT_ACT_ENVIRONMENT = true;
-
-    try {
-        await run(context);
-    } finally {
-        await act(async () => context.root.unmount());
-        globals.IS_REACT_ACT_ENVIRONMENT = previousAct;
-        context.mounted.editor.dispose();
-
-        GLOBALS.forEach((name, index) => {
-            const descriptor = previous[index];
-
-            if (descriptor === undefined) {
-                Reflect.deleteProperty(globalThis, name);
-            } else {
-                Object.defineProperty(globalThis, name, descriptor);
-            }
-        });
-    }
-}
+import { besideEditor, mountBesideEditor } from './test-support.ts';
 
 function setup() {
-    const mounted = mountEditor({ text: 'greetA' });
-    (mounted.page.window.HTMLElement.prototype as unknown as { scrollIntoView(): void }).scrollIntoView = () => undefined;
-    // linkedom has no focus: the element that was told to take it is the active one until it leaves the page.
-    const active = new Set<Element>();
+    const context = mountBesideEditor('greetA');
+    context.mounted.page.window.HTMLElement.prototype.scrollIntoView = () => undefined;
 
-    (mounted.page.window.HTMLElement.prototype as unknown as { focus(this: Element): void }).focus = function (this: Element) {
-        active.clear();
-        active.add(this);
-    };
-
-    Object.defineProperty(mounted.page.document, 'activeElement', {
-        configurable: true,
-        get: () => [...active].find((element) => element.isConnected) ?? mounted.page.document.body
-    });
-
-    const container = mounted.page.document.createElement('div');
-    mounted.page.document.body.append(container);
-
-    return { mounted, container, root: createRoot(container) };
+    return context;
 }
 
 /* What Blink does when an assistive tool sets AXFocused on the row `aria-activedescendant` names. */
@@ -90,7 +35,7 @@ function row(label: string) {
 }
 
 test('the completion list never keeps the focus, so a key typed after a tool focused its row lands in the text', async () => {
-    await withPopup(async (context) => {
+    await besideEditor(setup(), async (context) => {
         const { mounted } = context;
         const accepted: number[] = [];
 
@@ -141,7 +86,7 @@ test('the completion list never keeps the focus, so a key typed after a tool foc
 });
 
 test('a pick list hands a focus it gets back to the editor and keeps a press from taking it', async () => {
-    await withPopup(async (context) => {
+    await besideEditor(setup(), async (context) => {
         const { mounted } = context;
         const chosen: string[] = [];
         const language = { editor: mounted.editor, pick: { choose: (id: string) => void chosen.push(id) } } as unknown as EditorLanguage;
@@ -183,7 +128,7 @@ test('a pick list hands a focus it gets back to the editor and keeps a press fro
 });
 
 test('a rename suggestion hands a focus it gets back to the input of the rename', async () => {
-    await withPopup(async (context) => {
+    await besideEditor(setup(), async (context) => {
         const { mounted } = context;
         const language = { editor: mounted.editor, rename: { edited: () => undefined, cancel: () => undefined } } as unknown as EditorLanguage;
 

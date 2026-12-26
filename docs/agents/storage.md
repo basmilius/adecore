@@ -13,6 +13,7 @@ A host keeps everything in its data folder. Give each host its own folder. The s
 | `chats/<id>.visuals.json`                       | Its [visuals](/agents/chats#visuals), as `{ version: 1, visuals }`.                                   |
 | `attachments/<id>/`                             | The files attached to its messages, and the page of each visual as `<visual id>.html`.                |
 | `providers.json`                                | The accounts, as `{ version: 1, accounts }`, without secrets.                                         |
+| `providers.json.unreadable`                     | A copy of `providers.json` as it was when a part of it last could not be read, since the next save writes only what could. |
 | `accounts/`                                     | The folders of accounts the host made.                                                                |
 | `usage/history.jsonl`                           | The usage of every transcript ever read. See [Usage](#usage).                                         |
 | `usage/scan-state.json`                         | Where the usage scan left each transcript it can still see.                                           |
@@ -54,7 +55,7 @@ A line of the log is `{ seq, at, event }`. Once the log passes `COMPACT_ABOVE_BY
 
 Atomic writes, serializers and the error checks the stores use come from [`@adecore/utils`](/utils/).
 
-`RecordDirectory<T>` is a folder of JSON records, validated by a schema on load and written one at a time per id. A record that does not parse stays on disk. `keep` can rewrite or drop records on load. `write` and `remove` replace the file operations in tests.
+`RecordDirectory<T>` is a folder of JSON records, validated by a schema on load and written one at a time per id. A record that does not parse stays on disk. One that cannot be read is skipped and logged. `keep` can rewrite or drop records on load. `write` and `remove` replace the file operations in tests.
 
 ## Other helpers
 

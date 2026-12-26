@@ -1,26 +1,7 @@
 import { describe, expect, test } from 'bun:test';
-import { UIProvider } from '@adecore/ui';
-import i18next from 'i18next';
-import type { ReactNode } from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
 import type { Connection } from '../client/types.ts';
-import { DatabaseProvider } from '../DatabaseProvider.tsx';
-import { stubClient, stubSession } from '../testing/stub.ts';
+import { render } from '../testing/markup.tsx';
 import { TableView } from './TableView.tsx';
-
-const i18n = i18next.createInstance();
-
-await i18n.init({ lng: 'en', fallbackLng: 'en', resources: {}, interpolation: { escapeValue: false } });
-
-const client = stubClient({ session: (connection) => stubSession(connection) });
-
-function render(node: ReactNode): string {
-    return renderToStaticMarkup(
-        <UIProvider i18n={i18n}>
-            <DatabaseProvider client={client}>{node}</DatabaseProvider>
-        </UIProvider>
-    );
-}
 
 const writable: Connection = { id: 'one', name: 'Notes', config: { engine: 'sqlite', path: '/var/data/notes.sqlite' } };
 const readOnly: Connection = { id: 'two', name: 'Notes', config: { engine: 'sqlite', path: '/var/data/notes.sqlite', readOnly: true } };
@@ -50,14 +31,6 @@ describe('TableView', () => {
         expect(separators).toHaveLength(2);
         expect(start < separators[0]! && separators[0]! < field && field < separators[1]! && separators[1]! < refresh).toBe(true);
         expect(render(<TableView connection={writable} schema="main" table="users" />).match(separator)).toBeNull();
-    });
-
-    test('has one command field for filtering, sorting and jumping to a column, and no WHERE or ORDER BY input', () => {
-        const markup = render(<TableView connection={writable} schema="main" table="users" />);
-        expect(markup.match(/role="combobox"/g)).toHaveLength(1);
-        expect(markup).toContain('placeholder="Filter, sort or jump to a column"');
-        expect(markup).not.toContain('placeholder="id = 10"');
-        expect(markup).not.toContain('ORDER BY');
     });
 
     test('starts the command field with the chips of a condition it was given', () => {

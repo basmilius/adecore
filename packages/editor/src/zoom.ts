@@ -32,8 +32,8 @@ export function zoomedFont(base: EditorFont, size: number): EditorFont {
 export class WheelZoom {
     private pending = 0;
 
-    /* -1, 0 or 1. A mouse notch is one step however far the platform says it went. */
-    step(event: { deltaY: number; deltaMode: number }): number {
+    /* A mouse notch is one step however far the platform says it went. */
+    step(event: { deltaY: number; deltaMode: number }): -1 | 0 | 1 {
         if (event.deltaY === 0) {
             return 0;
         }

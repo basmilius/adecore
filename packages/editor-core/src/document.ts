@@ -6,9 +6,9 @@ import { CloserTracker } from './closer-tracker.ts';
 import { planCodeBlock } from './code-blocks.ts';
 import { planBlockComment, planLineComments } from './comments.ts';
 import { planCompleteStatement } from './complete-statement.ts';
-import type { EditPlan, EditSource } from './edit-source.ts';
+import type { CaretEdit, EditPlan, EditSource } from './edit-source.ts';
 import { planEnter } from './enter.ts';
-import type { EnterOptions, EnterPlan } from './enter.ts';
+import type { EnterOptions } from './enter.ts';
 import { applyFoldHints, markFileHeader } from './fold-roles.ts';
 import type { FoldingRange } from './fold-types.ts';
 import { planHippie, type HippieCycle, type HippieOptions } from './hippie.ts';
@@ -17,14 +17,14 @@ import { lexicalFolds } from './lexical-folds.ts';
 import { hasSmartSemicolon, isPhp } from './lexical.ts';
 import { planAutoIndent, planJoinLines, planToggleCase, properIndent, spacingBetween } from './line-commands.ts';
 import { type LineOrder, planConvertIndents, planLineOrder } from './line-order.ts';
-import { rangeOf, whitespaceOf } from './line-text.ts';
+import { isBlank, lineNumbers, rangeOf, whitespaceOf } from './line-text.ts';
 import { mapOffset, offsetMapper } from './offsets.ts';
 import { planPaste } from './paste.ts';
 import { postfixOperands, type PostfixOperand } from './postfix-operands.ts';
 import { clampInteger, TextRope, ROPE_CHUNK_SIZE } from './rope.ts';
 import type { DocumentLine } from './rope.ts';
 import { scriptSource } from './script-source.ts';
-import { findMatches, findMatchFrom, replacementText, splitsSurrogate } from './search.ts';
+import { findMatches, findMatchFrom, replacementText, splitsSurrogate, wordCharacter } from './search.ts';
 import type { FindMatch, FindNextOptions, FindOptions } from './search.ts';
 import { planMoveStatement, statementMoveMode } from './statement-move.ts';
 import { dedupeFoldingRanges, deriveFoldingRanges, indentationColumn, scanStructure, tabWidth } from './structure.ts';
@@ -112,11 +112,6 @@ interface SelectionEdit extends TextEdit {
     template?: { open: number; close: number };
 }
 
-interface SelectionTransaction {
-    edits: TextEdit[];
-    selections: Selection[];
-}
-
 interface LineBlock {
     first: number;
     last: number;
@@ -149,18 +144,16 @@ interface CaretClone {
     endColumn: number;
 }
 
-/* Where a word move may stop: at the start of words, at their end, or both. */
-type CaretStopAt = 'start' | 'end' | 'both';
-
 interface CaretStops {
-    word: CaretStopAt;
-    /* Where the move stops at a line break: the start of the next line, the end of the line, or both, which is the end first. */
-    line: CaretStopAt;
+    /* Where a word move may stop: at the start of words, at their end, or both. */
+    word: 'start' | 'end' | 'both';
+    /* Where the move stops at a line break: past it, or on both sides of it, the near one first. */
+    line: 'past' | 'both';
 }
 
-/* The platform's defaults: forward to a word's end and then the start of the next line, backward to a word's start and then the end of the line above. Deleting stops at every edge of a word and at both ends of a line. */
-const MOVE_FORWARD: CaretStops = { word: 'end', line: 'start' };
-const MOVE_BACKWARD: CaretStops = { word: 'start', line: 'end' };
+/* The platform's defaults: forward to a word's end and then the start of the next line, backward to a word's start and then the end of the line above. A forward delete stops at every edge of a word, a backward one at a word's start, and either at both ends of a line. */
+const MOVE_FORWARD: CaretStops = { word: 'end', line: 'past' };
+const MOVE_BACKWARD: CaretStops = { word: 'start', line: 'past' };
 const DELETE_FORWARD: CaretStops = { word: 'both', line: 'both' };
 const DELETE_BACKWARD: CaretStops = { word: 'start', line: 'both' };
 
@@ -169,7 +162,6 @@ const bracketScanLimit = 2_000_000;
 /* Typing a bracket reads the document once to see whether it already has a closer, so a very large one is not read. */
 const matchScanLimit = 400_000;
 const pairs: Readonly<Record<string, string>> = { '(': ')', '[': ']', '{': '}', '"': '"', "'": "'", '`': '`' };
-const identifier = /[\p{L}\p{N}\p{M}\p{Pc}$]/u;
 /* What can follow `->`: the first letter of a member name, or the `{` of a dynamic one. */
 const arrowContinues = /^[\p{L}_{]/u;
 const wordCommand = /^(select|delete)?(word|camel)(Left|Right)$/i;
@@ -195,7 +187,7 @@ function shifted(edits: readonly TextEdit[], offset: number): number {
 }
 
 /* Merges the carets' edits into one simultaneous batch and works out where each caret lands in the result. */
-function selectionTransaction(plans: readonly SelectionEdit[]): SelectionTransaction {
+function selectionTransaction(plans: readonly SelectionEdit[]): EditPlan {
     const edits: TextEdit[] = [];
 
     for (const plan of plans.filter((candidate) => !candidate.skip).sort((left, right) => left.from - right.from || left.to - right.to)) {
@@ -346,10 +338,6 @@ function inverseChanges(changes: readonly DocumentChange[]): DocumentChange[] {
 }
 
 type LineSpanOf = NonNullable<CommandOptions['lineSpan']>;
-
-function range(first: number, last: number): number[] {
-    return Array.from({ length: last - first + 1 }, (_, index) => first + index);
-}
 
 function blocks(indices: readonly number[]): LineBlock[] {
     const result: LineBlock[] = [];
@@ -937,11 +925,7 @@ export class DocumentModel {
         const textChanges = transaction.edits.some((edit) => changesText(this.rope, edit));
         const appliedRevision = this.revision + Number(textChanges);
 
-        const changed = this.applySelectionEdits(
-            plans,
-            { source: 'input', historyGroup: options.historyGroup ?? 'typing', expectedRevision: options.expectedRevision },
-            transaction
-        );
+        const changed = this.applySelectionEdits(plans, { source: 'input', historyGroup: options.historyGroup ?? 'typing' }, transaction);
 
         this.statementClosers.clear();
 
@@ -966,7 +950,7 @@ export class DocumentModel {
     }
 
     /* Adds the `>` after every `-` that became an arrow, as its own undo step, so the first undo leaves the `-` that was typed. */
-    private completeArrows(plans: readonly SelectionEdit[], transaction: SelectionTransaction): void {
+    private completeArrows(plans: readonly SelectionEdit[], transaction: EditPlan): void {
         const at = transaction.selections.flatMap((selection, index) => (plans[index]?.arrow ? [selection.head] : [])).sort((left, right) => left - right);
 
         if (at.length === 0) {
@@ -988,7 +972,7 @@ export class DocumentModel {
     }
 
     /* Turns the quoted strings a `${` was typed in into template literals, as a step of their own so the first undo leaves the quotes back. */
-    private completeTemplates(plans: readonly SelectionEdit[], transaction: SelectionTransaction, language: string): void {
+    private completeTemplates(plans: readonly SelectionEdit[], transaction: EditPlan, language: string): void {
         // Carets in one string find the same quotes.
         const strings = new Map<number, number>();
 
@@ -1039,7 +1023,7 @@ export class DocumentModel {
         }
 
         if (command === 'expandSelection') {
-            return this.expandSelection();
+            return this.expandSelectionTo([]);
         }
 
         if (command === 'shrinkSelection') {
@@ -1119,7 +1103,7 @@ export class DocumentModel {
             return this.changeSelections(plan);
         }
 
-        const enter = { language, unit, tabSize, smart: options.smartEnter !== false, reach: true };
+        const enter = { language, unit, tabSize, smart: options.smartEnter !== false };
 
         if (command === 'insertNewline' || command === 'startNewLine' || command === 'splitLine') {
             return this.insertNewline(enter, command === 'insertNewline' ? 'enter' : command === 'startNewLine' ? 'below' : 'split');
@@ -1346,7 +1330,7 @@ export class DocumentModel {
         const interpolation = this.isInterpolation(offset, opener, context);
         const quote = isQuote(opener);
         const scriptEnd = context?.embedded !== undefined && /^<\/script(?=[\s/>]|$)/i.test(this.slice(offset, offset + 9));
-        const followedByTerminator = quote ? !identifier.test(after) && after !== opener : !after || scriptEnd || /[\s)\]}>,;:]/u.test(after);
+        const followedByTerminator = quote ? !wordCharacter.test(after) && after !== opener : !after || scriptEnd || /[\s)\]}>,;:]/u.test(after);
 
         if (context?.mode !== 'code' && !interpolation) {
             return false;
@@ -1359,7 +1343,7 @@ export class DocumentModel {
         if (quote) {
             // A quote after a word is an apostrophe or the end of a string, not the start of one.
             return (
-                !identifier.test(this.slice(step(this.rope, offset, -1), offset)) &&
+                !wordCharacter.test(this.slice(step(this.rope, offset, -1), offset)) &&
                 !this.escaped(offset) &&
                 !this.completesTripleQuote(offset, opener, input.language)
             );
@@ -1419,7 +1403,7 @@ export class DocumentModel {
     }
 
     /* Remembers the closers a smart semicolon stepped over for the caret that did it, so typing them again is absorbed. */
-    private rememberStatementClosers(plans: readonly SelectionEdit[], transaction: SelectionTransaction, language: string): void {
+    private rememberStatementClosers(plans: readonly SelectionEdit[], transaction: EditPlan, language: string): void {
         for (const [index, selection] of transaction.selections.entries()) {
             const closers = plans[index]?.completedClosers;
 
@@ -1435,7 +1419,7 @@ export class DocumentModel {
         }
     }
 
-    private rememberPairs(plans: readonly SelectionEdit[], transaction: SelectionTransaction): void {
+    private rememberPairs(plans: readonly SelectionEdit[], transaction: EditPlan): void {
         for (const [index, selection] of transaction.selections.entries()) {
             if (plans[index]?.paired) {
                 this.closers.add(selection.head - 1, selection.head);
@@ -1686,32 +1670,32 @@ export class DocumentModel {
         return landing !== null && landing.from < stop && stop <= landing.to ? landing.from : stop;
     }
 
-    private nextLineStop(line: number, offset: number, stop: CaretStopAt): number {
+    private nextLineStop(line: number, offset: number, stop: CaretStops['line']): number {
         if (line + 1 >= this.rope.lineCount) {
             return this.rope.length;
         }
 
         const atEnd = offset === this.rope.lineBounds(line).end;
 
-        if (!atEnd && stop !== 'start') {
+        if (!atEnd && stop === 'both') {
             return this.rope.lineBounds(line).end;
         }
 
-        return stop === 'end' ? this.rope.lineBounds(line + 1).end : this.rope.lineBounds(line + 1).start;
+        return this.rope.lineBounds(line + 1).start;
     }
 
-    private previousLineStop(line: number, offset: number, stop: CaretStopAt): number {
+    private previousLineStop(line: number, offset: number, stop: CaretStops['line']): number {
         if (line === 0) {
             return 0;
         }
 
         const atStart = offset === this.rope.lineBounds(line).start;
 
-        if (!atStart && stop !== 'end') {
+        if (!atStart && stop === 'both') {
             return this.rope.lineBounds(line).start;
         }
 
-        return stop === 'start' ? this.rope.lineBounds(line - 1).start : this.rope.lineBounds(line - 1).end;
+        return this.rope.lineBounds(line - 1).end;
     }
 
     /*
@@ -2053,10 +2037,10 @@ export class DocumentModel {
         const moves: { from: number; to: number }[] = [];
 
         const edits = groups.map((block) => {
-            const own = range(block.first, block.last);
+            const own = lineNumbers(block.first, block.last);
             // The line it swaps with is a whole row of the screen, so a collapsed fold is never cut in two.
             const neighbor = direction === -1 ? span(block.first - 1) : span(block.last + 1);
-            const other = range(neighbor.first, neighbor.last);
+            const other = lineNumbers(neighbor.first, neighbor.last);
             const first = direction === -1 ? neighbor.first : block.first;
             const last = direction === 1 ? neighbor.last : block.last;
             const order = direction === -1 ? [...own, ...other] : [...other, ...own];
@@ -2110,10 +2094,10 @@ export class DocumentModel {
     }
 
     /* Enter, or the same Enter from the end of the line (`below`) or with the caret left in front of the break (`split`). */
-    private insertNewline(options: EnterOptions, mode: 'enter' | 'below' | 'split'): boolean {
+    private insertNewline(options: Omit<EnterOptions, 'reach'>, mode: 'enter' | 'below' | 'split'): boolean {
         const source = this.editSource(options.language);
 
-        const plan = (reach: boolean): EnterPlan[] =>
+        const plan = (reach: boolean): CaretEdit[] =>
             this.selections.map((selection) => {
                 const { from, to } = rangeOf(selection);
 
@@ -2462,12 +2446,23 @@ export class DocumentModel {
 
             if (previous && range.from <= previous.to) {
                 previous.to = Math.max(previous.to, range.to);
+
+                if (previous.text !== '' || range.text !== '') {
+                    previous.text = this.joiningText(previous);
+                }
             } else {
                 merged.push({ ...range });
             }
         }
 
         return this.applyEdits(merged, { source: 'command' });
+    }
+
+    /* The text for deletions that ran together into one that joins two lines. One from the start of a line keeps the indentation it has. */
+    private joiningText({ from, to, text }: TextEdit): string {
+        const before = this.slice(this.boundsOf(from).start, from);
+
+        return isBlank(before) ? text : spacingBetween(before, this.slice(to, this.boundsOf(to).end).trimEnd());
     }
 
     private applySelectionEdits(plans: readonly SelectionEdit[], options: DocumentEditOptions, transaction = selectionTransaction(plans)): boolean {
@@ -2608,7 +2603,7 @@ export class DocumentModel {
     private identifierRunAt(offset: number, camel: boolean): { from: number; to: number } | null {
         const length = this.rope.length;
 
-        const isWord = (at: number): boolean => at >= 0 && at < length && identifier.test(this.slice(at, step(this.rope, at, 1)));
+        const isWord = (at: number): boolean => at >= 0 && at < length && wordCharacter.test(this.slice(at, step(this.rope, at, 1)));
 
         let at = offset;
 
@@ -2637,9 +2632,7 @@ export class DocumentModel {
             }
         }
 
-        const word = this.wordRange(at);
-
-        return word.from === word.to ? null : word;
+        return this.wordRange(at);
     }
 
     /* Where the word before an offset starts on this line or the one above, as a drag over words follows it. */
@@ -2699,7 +2692,7 @@ export class DocumentModel {
         while (from > 0) {
             const previous = step(this.rope, from, -1);
 
-            if (!identifier.test(this.slice(previous, from))) {
+            if (!wordCharacter.test(this.slice(previous, from))) {
                 break;
             }
 
@@ -2709,7 +2702,7 @@ export class DocumentModel {
         while (to < this.rope.length) {
             const next = step(this.rope, to, 1);
 
-            if (!identifier.test(this.slice(to, next))) {
+            if (!wordCharacter.test(this.slice(to, next))) {
                 break;
             }
 
@@ -2719,11 +2712,15 @@ export class DocumentModel {
         return { from, to };
     }
 
-    /* Grows each selection to the smallest word, line, bracket or string around it that is larger than it. */
-    private expandSelection(given: readonly (OffsetRange | null)[] = []): boolean {
+    /*
+     * Grows each selection to the range a language server gave for it, by offsets in the text, and Shrink
+     * Selection walks back. A selection without a range, or one that does not hold it and more, grows to
+     * the smallest word, line, bracket or string around it that is larger than it.
+     */
+    expandSelectionTo(ranges: readonly (OffsetRange | null)[]): boolean {
         const selections = this.selections.map((selection, index) => {
             const { from, to } = rangeOf(selection);
-            const candidate = this.largerRange(given[index] ?? null, from, to) ?? this.lexicalExpansion(selection, from, to);
+            const candidate = this.largerRange(ranges[index] ?? null, from, to) ?? this.lexicalExpansion(selection, from, to);
 
             if (!candidate) {
                 return selection;
@@ -2741,18 +2738,11 @@ export class DocumentModel {
         this.selectionHistory.push(this.selections.map((selection) => ({ ...selection })));
         this.selections = normalized;
         this.groupOpen = false;
+        this.statementClosers.clear();
+        this.arrows.clear();
         this.emit();
 
         return true;
-    }
-
-    /*
-     * Grows each selection to the range a language server gave for it, by offsets in the text, and Shrink
-     * Selection walks back. A selection without a range, or one that does not hold it and more, grows
-     * by the same rule as `expandSelection`.
-     */
-    expandSelectionTo(ranges: readonly (OffsetRange | null)[]): boolean {
-        return this.expandSelection(ranges);
     }
 
     private largerRange(range: OffsetRange | null, from: number, to: number): OffsetRange | null {
@@ -2807,11 +2797,11 @@ export class DocumentModel {
         return true;
     }
 
-    /* Whether the selections are as the last occurrence command left them, which makes the next one a repeat of it. */
     private occurrenceSignature(): string {
         return this.selections.map((selection) => `${selection.anchor}:${selection.head}`).join(',');
     }
 
+    /* The last occurrence command while the selections are as it left them, which makes the next one a repeat of it. */
     private repeatedOccurrence(): { wholeWord: boolean; notFound: boolean } | null {
         const session = this.occurrenceSession;
 

@@ -4,10 +4,7 @@ import type { DocumentSymbol } from '@adecore/lsp';
 import i18next from 'i18next';
 import { declarationsOf, startAfterComments, usagesText, type DeclarationSource } from './code-vision-model.ts';
 import dutchWords from './locales/nl.ts';
-
-function at(line: number, character = 0) {
-    return { line, character };
-}
+import { at } from './test-support.ts';
 
 function sourceOf(text: string, languageId = 'typescript'): DeclarationSource {
     const lines = text.split('\n');
@@ -64,6 +61,7 @@ const SYMBOLS = [
     ]),
     symbol('Options', 11, 15, 17, [symbol('strict', 7, 16, 16, [], 4)]),
     symbol('rank', 12, 19, 19, [], 9),
+    // Does not start its line, so it gets no row.
     symbol('second', 12, 19, 19, [], 39, 30)
 ];
 
@@ -89,10 +87,6 @@ describe('declarations', () => {
             Options: 15,
             rank: 19
         });
-    });
-
-    test('leave out what does not start its line, since the row sits above the line', () => {
-        expect(declarations.some((declaration) => declaration.name === 'second')).toBe(false);
     });
 
     test('ask for references at the name and read authors from the name to the last line of code', () => {

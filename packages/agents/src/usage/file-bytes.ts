@@ -1,5 +1,5 @@
 import { open } from 'node:fs/promises';
-import { Readable } from 'node:stream';
+import { pipeline, Readable } from 'node:stream';
 import { createZstdDecompress } from 'node:zlib';
 
 // How much of a transcript is read at once. Codex writes sessions of more than a gigabyte, which read whole held several times their size.
@@ -34,9 +34,6 @@ export function readBytes(path: string, from: number, compressed: boolean): Asyn
         return fileChunks(path, from);
     }
 
-    const source = Readable.from(fileChunks(path, from));
-    const decompressed = createZstdDecompress();
-    source.on('error', (error) => decompressed.destroy(error));
-
-    return source.pipe(decompressed);
+    // Unlike `pipe`, this closes the file when the decompressor fails or the reader stops early. The reader gets the error from the stream itself.
+    return pipeline(Readable.from(fileChunks(path, from)), createZstdDecompress(), () => {});
 }

@@ -1,8 +1,10 @@
 import './test-setup.ts';
 import { afterEach, describe, expect, test } from 'bun:test';
 import { FakeEditorEngine } from '@adecore/editor/fake';
+import { mountEditor } from '@adecore/editor/testing';
 import type { SignatureInformation } from '@adecore/lsp';
 import { EditorLanguage } from './editor-language.ts';
+import type { EditorNotification } from './host-types.ts';
 import { ProjectLanguage } from './project-language.ts';
 import { FakeLanguageService, ManualTimers, keyOf, settle } from './testing.ts';
 
@@ -40,7 +42,8 @@ async function setup(
     });
 
     const timers = new ManualTimers();
-    const project = new ProjectLanguage(service);
+    const notices: EditorNotification[] = [];
+    const project = new ProjectLanguage(service, { notify: (notice) => notices.push(notice) });
     const editor = new FakeEditorEngine().mount({} as HTMLElement, { text: 'score', theme: 'light' });
     const language = new EditorLanguage(project, editor, uri, 'typescript', timers);
     await language.document.ready;
@@ -53,6 +56,8 @@ async function setup(
         editor,
         timers,
         language,
+        service,
+        notices,
         contexts,
         view: () => language.popups.slot('signature').get(),
         setActive: (next: number) => {
@@ -125,6 +130,30 @@ describe('overloads', () => {
         expect(view()).not.toBeNull();
         expect(contexts().at(-1)).toEqual({ triggerKind: 1, isRetrigger: false });
     });
+
+    test('a server that fails is reported for the shortcut and not while typing', async () => {
+        const { editor, timers, language, service, notices } = await setup();
+
+        service.respond(
+            'textDocument/signatureHelp',
+            () => {
+                throw new Error('server down');
+            },
+            { triggerCharacters: ['('] }
+        );
+
+        editor.type('score(');
+        timers.advance(100);
+        await settle();
+
+        expect(notices).toEqual([]);
+
+        editor.press(keyOf(language.shortcuts.parameterInfo));
+        timers.advance(100);
+        await settle();
+
+        expect(notices).toEqual([{ id: 'language-signature', kind: 'error', title: 'Could not look up parameters: server down' }]);
+    });
 });
 
 describe('signature help', () => {
@@ -147,6 +176,27 @@ describe('signature help', () => {
         expect(view()?.model.parameterName).toBe('vacancy');
         expect(view()?.anchor).toEqual(anchor);
         expect(contexts().at(-1)).toMatchObject({ isRetrigger: true, triggerCharacter: ',' });
+    });
+
+    test('opens when the editor closes the bracket that was typed', async () => {
+        const service = new FakeLanguageService();
+        service.respond('textDocument/signatureHelp', () => ({ signatures: OVERLOADS }), { triggerCharacters: ['('] });
+        const timers = new ManualTimers();
+        const project = new ProjectLanguage(service);
+        const { editor, type } = mountEditor({ text: 'score', language: 'typescript' });
+        const language = new EditorLanguage(project, editor, uri, 'typescript', timers);
+        opened.push({ language, project });
+        await language.document.ready;
+        editor.setCaret({ line: 0, character: 5 });
+        type('(');
+        timers.advance(100);
+        await settle();
+
+        expect(editor.getText()).toBe('score()');
+        expect(service.calls.find((call) => call.method === 'textDocument/signatureHelp')?.params).toMatchObject({
+            context: { triggerKind: 2, triggerCharacter: '(' }
+        });
+        expect(language.popups.slot('signature').get()).not.toBeNull();
     });
 
     test('goes when the server has nothing for the caret, and on Escape', async () => {

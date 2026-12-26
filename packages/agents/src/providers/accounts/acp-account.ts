@@ -1,19 +1,14 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { withDeadline } from '@adecore/utils/async';
+import { withDeadline, type DeadlineTimer } from '@adecore/utils/async';
 import { DEFAULT_ACP_CLIENT, type AcpClientInfo } from '../../backends/acp-backend.ts';
 import { ACP_AUTH_REQUIRED, parseSessionInfo, sessionIdOf, sessionUpdateOf, type AcpAuthMethod, type AcpSessionInfo } from '../../backends/acp-protocol.ts';
 import { acpInitialize, sessionV1 } from '../../backends/acp-versions.ts';
-import { JsonRpcError, JsonRpcTransport, type JsonRpcFrame } from '../../backends/json-rpc-transport.ts';
+import { JsonRpcError, JsonRpcTransport, refuseRequest, type JsonRpcFrame } from '../../backends/json-rpc-transport.ts';
 import type { SpawnChatProcess } from '../../chat-process.ts';
 import { definedEnv } from './launch.ts';
 import { ASK_TIMEOUT_MS, type AccountReading } from './status.ts';
-
-interface ProbeTimer {
-    setTimeout(run: () => void, ms: number): unknown;
-    clearTimeout(handle: unknown): void;
-}
 
 interface AcpAccountProbe {
     // The agent as a person reads it, in the error a failed read carries.
@@ -22,8 +17,7 @@ interface AcpAccountProbe {
     env: Record<string, string | undefined>;
     client?: AcpClientInfo;
     spawn?: SpawnChatProcess;
-    timeoutMs?: number;
-    timer?: ProbeTimer;
+    timer?: DeadlineTimer;
     // What the probe's session offered, for a host that fills its model catalog from the agent.
     onSession?(info: AcpSessionInfo): void;
     // The ways to sign in the agent listed, which a signed-out agent tells too.
@@ -31,6 +25,9 @@ interface AcpAccountProbe {
     // The slash commands the probe's session offered, when the agent listed them before the session closed.
     onCommands?(commands: string[]): void;
 }
+
+// Short, since the account's status waits on it while the answer is already known.
+const REMOVE_TIMEOUT_MS = 2_000;
 
 const SIGNED_OUT: AccountReading = { signedIn: false, email: null, plan: null, organization: null };
 const SIGNED_IN: AccountReading = { signedIn: true, email: null, plan: null, organization: null };
@@ -70,19 +67,24 @@ export async function askAcpAccount(probe: AcpAccountProbe): Promise<AccountRead
             ...(probe.spawn ? { spawn: probe.spawn } : {}),
             label: probe.name,
             errorName: 'AcpRpcError',
-            // The probe's own deadline covers every request.
+            // Deadlines of the probe's own cover every request.
             requestTimeoutMs: null,
             versionField: true,
             onFrame: (frame) => {
                 noteCommands(frame);
-                refuseRequest(started, frame);
+
+                try {
+                    refuseRequest(started, frame);
+                } catch {
+                    // The agent closed its input; the deadline or the exit settles the probe.
+                }
             },
             onExit: () => undefined
         });
 
         transport = started;
 
-        const reading = async (): Promise<AccountReading> => {
+        const open = async (): Promise<{ reading: AccountReading; removal: string | null }> => {
             const { version, capabilities } = await acpInitialize(started, probe.name, {
                 name: client.name,
                 title: client.title ?? client.name,
@@ -97,7 +99,7 @@ export async function askAcpAccount(probe: AcpAccountProbe): Promise<AccountRead
                 result = version === 2 ? sessionV1(answer) : answer;
             } catch (error) {
                 if (error instanceof JsonRpcError && error.code === ACP_AUTH_REQUIRED) {
-                    return SIGNED_OUT;
+                    return { reading: SIGNED_OUT, removal: null };
                 }
 
                 throw error;
@@ -116,32 +118,19 @@ export async function askAcpAccount(probe: AcpAccountProbe): Promise<AccountRead
                 probe.onCommands?.(commands);
             }
 
-            // The answer is known by now. A session left behind would show in the agent's own history; one that cannot be removed stays empty, nothing worse.
-            if (capabilities.deleteSession) {
-                await started.request('session/delete', { sessionId }).catch(() => undefined);
-            } else if (capabilities.closeSession) {
-                await started.request('session/close', { sessionId }).catch(() => undefined);
-            }
-
-            return SIGNED_IN;
+            return { reading: SIGNED_IN, removal: capabilities.deleteSession ? 'session/delete' : capabilities.closeSession ? 'session/close' : null };
         };
 
-        return await withDeadline(reading(), probe.timeoutMs ?? ASK_TIMEOUT_MS, `${probe.name} did not answer in time`, probe.timer);
+        const { reading, removal } = await withDeadline(open(), ASK_TIMEOUT_MS, `${probe.name} did not answer in time`, probe.timer);
+
+        // A session left behind would show in the agent's own history; one that cannot be removed stays empty, nothing worse.
+        if (removal !== null) {
+            await withDeadline(started.request(removal, { sessionId }), REMOVE_TIMEOUT_MS, `${removal} got no answer`, probe.timer).catch(() => undefined);
+        }
+
+        return reading;
     } finally {
         await transport?.dispose();
         await rm(folder, { recursive: true, force: true });
-    }
-}
-
-/* The probe advertises nothing, so a request from the agent gets a refusal rather than a silence it would wait on. */
-function refuseRequest(transport: JsonRpcTransport, frame: JsonRpcFrame): void {
-    if (frame.id === undefined || frame.id === null || !transport.alive) {
-        return;
-    }
-
-    try {
-        transport.respondError(frame.id as number | string, -32601, `Method not found: ${String(frame.method)}`);
-    } catch {
-        // The agent closed its input; the deadline or the exit settles the probe.
     }
 }

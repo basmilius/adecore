@@ -7,7 +7,6 @@ import { useTranslation } from 'react-i18next';
 import { useChatHost } from '../../host/host';
 import { backgroundTaskName, backgroundTaskTime, type ChatThreadBackgroundTask } from '../activity';
 import { useBackgroundOutput } from '../background-output';
-import { settleCarriageReturns } from '../logic/carriage-returns';
 import { AnsiOutput } from './AnsiOutput';
 
 // How close to the end a person may scroll and still follow new output.
@@ -104,11 +103,7 @@ function OutputBlock({ output, fill }: { output: string | null; fill: boolean })
                 fill ? 'grow' : 'max-h-80'
             )}
         >
-            {output === null ? null : output === '' ? (
-                <span className="text-text-faint">{t('backgroundCommand.empty')}</span>
-            ) : (
-                <AnsiOutput text={settleCarriageReturns(output)} />
-            )}
+            {output === null ? null : output === '' ? <span className="text-text-faint">{t('backgroundCommand.empty')}</span> : <AnsiOutput text={output} />}
         </pre>
     );
 }

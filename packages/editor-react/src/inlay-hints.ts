@@ -6,7 +6,7 @@ import { hoverTextOf, isEmptyHover, type HoverText } from './hover-content.ts';
 import { SHOW_DELAY_MS } from './hover.ts';
 import type { LanguageContext } from './language-context.ts';
 import { lineTextOf } from './line-text.ts';
-import { comparePositions } from './positions.ts';
+import { comparePositions, overlaps } from './positions.ts';
 import { Refresher } from './refresher.ts';
 import { realTimers, type Timers } from './timers.ts';
 
@@ -41,11 +41,14 @@ function editorHintOf(hint: InlayHint, id: string): EditorInlayHint {
     };
 }
 
-export function withMargin(visible: EditorRange, endOfDocument: EditorPosition, endOfLine: (line: number) => EditorPosition): EditorRange {
+/* What is in view and the margin around it, whole lines. */
+export function withMargin(editor: Editor): EditorRange {
+    const visible = editor.getVisibleRange();
+    const end = editor.positionAt(Number.MAX_SAFE_INTEGER);
     const first = Math.max(0, visible.start.line - MARGIN_LINES);
-    const last = Math.min(endOfDocument.line, visible.end.line + MARGIN_LINES);
+    const last = Math.min(end.line, visible.end.line + MARGIN_LINES);
 
-    return { start: { line: first, character: 0 }, end: last === endOfDocument.line ? endOfDocument : endOfLine(last) };
+    return { start: { line: first, character: 0 }, end: { line: last, character: lineTextOf(editor, last).length } };
 }
 
 export function covers(asked: EditorRange, visible: EditorRange): boolean {
@@ -63,12 +66,12 @@ function tooltipTextOf(tooltip: string | MarkupContent | undefined): HoverText |
     return isEmptyHover(text) ? null : text;
 }
 
-export function partOf(hint: InlayHint, index: number | null): InlayHintLabelPart | null {
+function partOf(hint: InlayHint, index: number | null): InlayHintLabelPart | null {
     return index === null || typeof hint.label === 'string' ? null : (hint.label[index] ?? null);
 }
 
 /* What a hover shows: the part's tooltip, else the hint's, else (with no part to point at) that of the first part that has one. */
-export function tooltipOf(hint: InlayHint, index: number | null): HoverText | null {
+function tooltipOf(hint: InlayHint, index: number | null): HoverText | null {
     const part = partOf(hint, index);
     const own = part?.tooltip ?? hint.tooltip;
 
@@ -102,20 +105,7 @@ function editsFit(editor: Editor, edits: readonly TextEdit[]): boolean {
         position.line <= end.line &&
         position.character <= lineTextOf(editor, position.line).length;
 
-    const before = (left: EditorPosition, right: EditorPosition): boolean => comparePositions(left, right) <= 0;
-
-    const ordered = [...edits].sort((left, right) => (before(left.range.start, right.range.start) ? -1 : 1));
-
-    return ordered.every((edit, index) => {
-        const next = ordered[index + 1];
-
-        return (
-            inside(edit.range.start) &&
-            inside(edit.range.end) &&
-            before(edit.range.start, edit.range.end) &&
-            (next === undefined || before(edit.range.end, next.range.start))
-        );
-    });
+    return !overlaps(edits) && edits.every(({ range }) => inside(range.start) && inside(range.end) && comparePositions(range.start, range.end) <= 0);
 }
 
 type Action =
@@ -204,11 +194,7 @@ export class InlayHintsFeature {
                     return;
                 }
 
-                const range = withMargin(editor.getVisibleRange(), editor.positionAt(Number.MAX_SAFE_INTEGER), (line) => ({
-                    line,
-                    character: lineTextOf(editor, line).length
-                }));
-
+                const range = withMargin(editor);
                 this.asked = range;
                 const epoch = this.epoch;
                 const hints = await service.inlayHints(uri, range, { signal });
@@ -438,7 +424,7 @@ export class InlayHintsFeature {
         if (this.resolvable(entry) && (click.clicks === 2 || actionOf(entry.hint, click) !== null)) {
             // The server may still add edits, which would make this the first press of a double click.
             void this.resolve(entry).then(() => {
-                if (press === this.pressCount) {
+                if (press === this.pressCount && entry.epoch === this.epoch) {
                     this.press(entry, click);
                 }
             });

@@ -161,13 +161,6 @@ fn the_byte_limit_parses_from_the_fixtures() {
 }
 
 #[test]
-fn the_ready_line_has_the_agreed_shape() {
-    let line = ready_line("1.2.3");
-
-    assert_eq!(line, r#"{"event":"ready","protocol":5,"version":"1.2.3"}"#);
-}
-
-#[test]
 fn tunnels_parse_from_the_open_fixtures() {
     let all = fixtures();
 

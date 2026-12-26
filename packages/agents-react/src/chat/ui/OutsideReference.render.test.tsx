@@ -4,14 +4,12 @@ import { Plug } from 'lucide-react';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ChatHostProvider, type ChatHost } from '../../host/host';
-import { ChatScopeContext, type ChatScope } from '../../scope';
+import { lendPage } from '../../page-globals.fixture.test';
+import { ChatScopeContext } from '../../scope';
+import { testScope } from '../../scope.fixture.test';
 import { SentMessageRow } from './rows/MessageRows';
 
-const scope = {
-    id: 'outside-references',
-    keyOf: (chatId: string) => `outside-references/${chatId}`,
-    owns: (key: string) => key.startsWith('outside-references/')
-} as unknown as ChatScope;
+const scope = testScope('outside-references');
 
 test('a sender the host knows from outside wears its mark and name, and opens what the host opens', async () => {
     const opened: string[] = [];
@@ -31,15 +29,7 @@ test('a sender the host knows from outside wears its mark and name, and opens wh
     };
 
     const page = createPage();
-    const fromPage = ['window', 'document', 'Node', 'Element', 'HTMLElement', 'SVGElement'] as const;
-    const names = [...fromPage, 'IS_REACT_ACT_ENVIRONMENT'] as const;
-    const previous = names.map((name) => Object.getOwnPropertyDescriptor(globalThis, name));
-
-    for (const name of fromPage) {
-        Object.defineProperty(globalThis, name, { value: name === 'window' ? page.window : page.window[name], configurable: true });
-    }
-
-    Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { value: true, configurable: true });
+    const restoreGlobals = lendPage(page, { SVGElement: page.window.SVGElement });
     const root = createRoot(page.host);
 
     try {
@@ -67,15 +57,6 @@ test('a sender the host knows from outside wears its mark and name, and opens wh
         expect(opened).toEqual(['outside-references/outside-client']);
     } finally {
         await act(async () => root.unmount());
-
-        names.forEach((name, index) => {
-            const descriptor = previous[index];
-
-            if (descriptor === undefined) {
-                delete (globalThis as Record<string, unknown>)[name];
-            } else {
-                Object.defineProperty(globalThis, name, descriptor);
-            }
-        });
+        restoreGlobals();
     }
 });

@@ -67,10 +67,6 @@ export function capEffortChoices(
     sources: readonly ClaudeEffortCapSource[],
     resolveAlias: (alias: string) => string | null
 ): ModelInfo[] {
-    if (sources.length === 0) {
-        return [...models];
-    }
-
     const slugs = models.map((model) => model.slug);
 
     const perModel = sources.map((source) => {

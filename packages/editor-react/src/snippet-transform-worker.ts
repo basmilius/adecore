@@ -1,3 +1,4 @@
+import { messageOf } from './error-message.ts';
 import { applySnippetTransform, createSnippetTransformBudget, validateSnippetTransformJobs } from './snippet-transform-format.ts';
 import { MAX_TRANSFORM_CHARACTERS, type SnippetTransformInput, type SnippetTransformOutput } from './snippet-transform-protocol.ts';
 
@@ -60,7 +61,7 @@ export function serveSnippetTransforms(endpoint: SnippetTransformWorkerEndpoint)
                 type: 'error',
                 id,
                 kind: error instanceof SyntaxError ? 'syntax' : error instanceof RangeError ? 'range' : 'error',
-                message: error instanceof Error ? error.message : String(error)
+                message: messageOf(error)
             });
         }
     };

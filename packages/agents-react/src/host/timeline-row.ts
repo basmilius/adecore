@@ -51,14 +51,14 @@ export type TimelineRow =
     // `look` is set when every call is a run of that look and the summary is its sentence.
     | { kind: 'work-group'; id: string; tools: ChatToolItem[]; summary: string; expanded: boolean; look?: Look }
     | { kind: 'work-live'; id: string; tool: ChatToolItem }
-    // The latest thought of a running turn, repeated over the call it led to; `at` is when that call began.
+    // The latest thought of a running turn, repeated over the image generation it led to; `at` is when that call began.
     | { kind: 'live-thought'; id: string; item: ChatThinkingItem; at: number }
     // A Workflow call the machine reports phases and agents for, drawn with them under it.
     | { kind: 'workflow'; id: string; tool: ChatToolItem; workflow: ChatWorkflow }
     | ({ kind: 'subagent' } & SubagentBranch)
     | { kind: 'approval'; id: string; item: ChatApprovalItem }
     | { kind: 'question'; id: string; item: ChatQuestionItem }
-    // `stays` is set for a note that holds beyond its turn, so the fold of that turn leaves it in sight.
+    // `stays` is set for a note that holds beyond its turn, so the fold of that turn leaves it in sight. `createdAt` comes with `said`.
     | {
           kind: 'note';
           id: string;
@@ -66,6 +66,7 @@ export type TimelineRow =
           text: string;
           from?: string;
           said?: true;
+          createdAt?: number;
           stops?: string;
           signIn?: { account: string };
           stays?: true;

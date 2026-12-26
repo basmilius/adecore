@@ -49,9 +49,8 @@ export function PromptComposer({
     hasDraft: boolean;
     denyReason: boolean;
     /* Takes the keyboard back to the composer once the last prompt was answered from its card. */
-    onAllAnswered?: () => void;
-    /* Without it a card takes the composer's place at once. */
-    hold?: PromptHold;
+    onAllAnswered: () => void;
+    hold: PromptHold;
     children: ReactNode;
 }) {
     const { t } = useTranslation('agent-chat');
@@ -67,11 +66,11 @@ export function PromptComposer({
     const ref = useRef<HTMLDivElement>(null);
     const { active, activeId: activeKey } = session;
     const asksApproval = active?.kind === 'chat' ? active.item.kind === 'approval' : active?.prompt.asks === 'approval';
-    const held = !!active && (hold?.held ?? false);
+    const held = !!active && hold.held;
     const expanded = !!active && !held;
     // The card that waited behind the draft, so a blur that released it is not mistaken for one released long before.
     const heldKey = useRef<string | null>(null);
-    const refocus = useFocusAfterAnswer(activeKey, ref, () => onAllAnswered?.());
+    const refocus = useFocusAfterAnswer(activeKey, ref, onAllAnswered);
 
     useEffect(() => {
         if (held) {
@@ -80,7 +79,7 @@ export function PromptComposer({
     }, [held, activeKey]);
 
     useEffect(() => {
-        if (hold?.releasedBy === 'blur' && heldKey.current === activeKey) {
+        if (hold.releasedBy === 'blur' && heldKey.current === activeKey) {
             return;
         }
 
@@ -92,7 +91,7 @@ export function PromptComposer({
                 focusPromptStart(ref.current);
             }
         }
-    }, [activeKey, expanded, focused, elsewhere, hasDraft, hold?.releasedBy]);
+    }, [activeKey, expanded, focused, elsewhere, hasDraft, hold.releasedBy]);
 
     return (
         <div ref={ref} onPointerDownCapture={session.onPointerDownCapture} onClickCapture={session.onClickCapture}>
@@ -142,7 +141,7 @@ export function PromptComposer({
                 <div role="status" className="flex items-center gap-2 border-b border-border px-3.5 py-2.5">
                     <Icon icon={asksApproval ? Hand : MessageCircleQuestionMark} size={16} className="shrink-0 text-status-needs-you" />
                     <span className="grow text-sm text-text-muted">{t(asksApproval ? 'composer.held.approval' : 'composer.held.question')}</span>
-                    <Button size="sm" onMouseDown={(e) => e.preventDefault()} onClick={() => hold?.release('show')}>
+                    <Button size="sm" onMouseDown={(e) => e.preventDefault()} onClick={() => hold.release('show')}>
                         {t('composer.held.show')}
                     </Button>
                 </div>

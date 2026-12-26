@@ -1,7 +1,7 @@
 import type { AcpAuthMethod } from './acp-protocol.ts';
 
 /* The agent a sign-in line starts: its own command, what it always runs with, and the shell the line is typed into. */
-export interface AcpSignInAgent {
+interface AcpSignInAgent {
     command: readonly string[];
     env?: Readonly<Record<string, string>>;
     windows: boolean;

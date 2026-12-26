@@ -1,33 +1,16 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { act, type ReactNode } from 'react';
-import type { Root } from 'react-dom/client';
+import { describe, expect, test } from 'bun:test';
+import { act } from 'react';
 import * as Menu from './menu/index.parts.ts';
+import { testPage } from './render.fixture.test.tsx';
 import { SplitButton } from './SplitButton.tsx';
 
 describe('a split button in use', () => {
-    let container: HTMLDivElement;
-    let root: Root;
-
-    const mount = async (node: ReactNode): Promise<void> => {
-        const { createRoot } = await import('react-dom/client');
-        root = createRoot(container);
-        await act(async () => root.render(node));
-    };
-
-    beforeEach(() => {
-        container = document.createElement('div');
-        document.body.append(container);
-    });
-
-    afterEach(async () => {
-        await act(async () => root.unmount());
-        container.remove();
-    });
+    const { container, render } = testPage();
 
     test('runs the action from one half and opens the menu from the other', async () => {
         const ran: string[] = [];
 
-        await mount(
+        await render(
             <SplitButton menuLabel="More" onClick={() => ran.push('commit')} menu={<Menu.Item onClick={() => ran.push('push')}>Commit and push</Menu.Item>}>
                 Commit
             </SplitButton>

@@ -2,10 +2,7 @@ import './test-setup.ts';
 import { describe, expect, test } from 'bun:test';
 import type { CompletionItem } from '@adecore/lsp';
 import { hasParameters, planCall, withParentheses, type CallSite } from './completion-call.ts';
-
-function at(line: number, character: number) {
-    return { line, character };
-}
+import { at } from './test-support.ts';
 
 function method(extra: Partial<CompletionItem> = {}): CompletionItem {
     return { label: 'open', kind: 2, ...extra };

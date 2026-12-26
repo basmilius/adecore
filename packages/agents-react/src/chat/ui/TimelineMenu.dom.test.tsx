@@ -5,7 +5,8 @@ import i18next from 'i18next';
 import { act, useRef, useState, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { ChatHostProvider, type ChatHost } from '../../host/host';
-import { ChatScopeContext, type ChatScope } from '../../scope';
+import { ChatScopeContext } from '../../scope';
+import { IDLE_TRANSPORT, testScope } from '../../scope.fixture.test';
 import { EMPTY_TARGET, readTimelineTarget, type TimelineTarget } from '../logic/timeline-target';
 import { Markdown } from './Markdown';
 import { ReferenceLookupContext } from './reference-lookup';
@@ -14,12 +15,7 @@ import { WorkflowRow } from './rows/WorkflowRow';
 import { WorkRow } from './rows/WorkRows';
 import { TimelineMenuPopup } from './TimelineMenu';
 
-const scope = {
-    id: 'menu-test',
-    keyOf: (chatId: string) => `menu-test/${chatId}`,
-    owns: (key: string) => key.startsWith('menu-test/'),
-    transport: { status: 'open', request: async () => ({}), on: () => () => {}, subscribeStatus: () => () => {} }
-} as unknown as ChatScope;
+const scope = testScope('menu-test', { transport: IDLE_TRANSPORT });
 
 const command: ChatToolItem = {
     id: 'tool',

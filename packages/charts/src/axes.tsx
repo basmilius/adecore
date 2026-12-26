@@ -308,7 +308,7 @@ function ColumnAxis({
     const inward = (x: number): number => Math.min(Math.max(x, widest / 2 - chart.leftAxis), chart.width - widest / 2);
 
     let placed: { key: string; x: number; text: string; end?: boolean; index?: number }[];
-    const buckets = align === 'bucket' && chart.xScale === 'time' && !chart.points ? chart.bucketAt(0) : null;
+    const buckets = align === 'bucket' && chart.xScale === 'time' && !chart.points ? chart.bucketAt(chart.placedRows[0] ?? 0) : null;
 
     if (continuous !== null && xs.length === 0) {
         placed = [];
@@ -318,11 +318,13 @@ function ColumnAxis({
         const label = timeLabelOf(span, (buckets.width / Math.max(1, plot.width)) * span);
         const every = thin ? Math.max(1, Math.ceil((widest + BAND_LABEL_GAP) / buckets.width)) : 1;
 
-        placed = xs.flatMap((key, index) =>
-            index % every !== 0
-                ? []
-                : [{ key: String(key), x: inward(chart.centerOf(index)), text: format !== undefined ? format(key) : formatTime(key as number, label) }]
-        );
+        placed = chart.placedRows
+            .filter((_, i) => i % every === 0)
+            .map((index) => {
+                const key = xs[index]!;
+
+                return { key: String(key), x: inward(chart.centerOf(index)), text: format !== undefined ? format(key) : formatTime(key as number, label) };
+            });
     } else if (continuous !== null) {
         const values = continuous.ticks(ticks ?? tickCount(plot.width, widest + 3 * LABEL_GAP));
         const step = values.length > 1 ? values[1]! - values[0]! : continuous.domain[1] - continuous.domain[0];
@@ -363,7 +365,7 @@ function ColumnAxis({
 
     // Only an axis with a label per bucket leaves a bucket unnamed; round ticks of a continuous one name no bucket.
     const named = (band !== null && band.bucket > 0) || buckets !== null;
-    const thinned = named ? placed.length < xs.length : null;
+    const thinned = named ? placed.length < chart.placedRows.length : null;
     const reported = useRef<boolean | null>(null);
 
     useEffect(() => {
@@ -435,14 +437,14 @@ function useAxisTitle(title: string | undefined): void {
 
     useBeforePaint(() => {
         if (title !== undefined) {
-            store.setFormat('xTitle', title);
+            store.setXTitle(title);
         }
     });
 
     useBeforePaint(
         () => () => {
             if (title !== undefined) {
-                store.setFormat('xTitle', undefined);
+                store.setXTitle(undefined);
             }
         },
         [store, title]
@@ -459,7 +461,7 @@ export function ChartYAxis(props: ChartYAxisProps) {
 /* The values under the rows of a horizontal chart, with its title above the plot where the values start. */
 function BottomAxis({ format, ticks, side = 'left', title, className, ref }: ChartYAxisProps) {
     const chart = useChartContext('Chart.YAxis');
-    const { store, y, yStep, plot } = chart;
+    const { store, y, plot } = chart;
     const labels = useRef<SVGGElement>(null);
     const [widest, setWidest] = useState(0);
 
@@ -473,7 +475,6 @@ function BottomAxis({ format, ticks, side = 'left', title, className, ref }: Cha
     });
 
     useBeforePaint(() => () => store.setYAxis(side, null), [store, side]);
-    const decimals = decimalsOf(yStep);
     // The ticks at the ends stay over the chart rather than hang past it.
     const inward = (x: number): number => Math.min(Math.max(x, widest / 2 - chart.leftAxis), chart.width - widest / 2);
 
@@ -492,7 +493,7 @@ function BottomAxis({ format, ticks, side = 'left', title, className, ref }: Cha
                             textAnchor="middle"
                             className="fill-text-faint text-xs tabular-nums"
                         >
-                            {(format ?? chart.valueFormat)?.(tick) ?? formatRounded(tick, decimals)}
+                            {(format ?? chart.formatTick)(tick)}
                         </text>
                     );
                 })}
@@ -508,7 +509,7 @@ function BottomAxis({ format, ticks, side = 'left', title, className, ref }: Cha
 
 function SideAxis({ format, ticks, side = 'left', title, className, ref }: ChartYAxisProps) {
     const chart = useChartContext('Chart.YAxis');
-    const { store, y, yStep } = chart;
+    const { store, y } = chart;
     const labels = useRef<SVGGElement>(null);
     const target = side === 'left' ? chart.elements.left : chart.elements.right;
 
@@ -527,8 +528,6 @@ function SideAxis({ format, ticks, side = 'left', title, className, ref }: Chart
         return null;
     }
 
-    const decimals = decimalsOf(yStep);
-
     return createPortal(
         <g ref={ref} className={className}>
             <g ref={labels}>
@@ -544,7 +543,7 @@ function SideAxis({ format, ticks, side = 'left', title, className, ref }: Chart
                             textAnchor={side === 'left' ? 'end' : 'start'}
                             className="fill-text-faint text-xs tabular-nums"
                         >
-                            {(format ?? chart.valueFormat)?.(tick) ?? formatRounded(tick, decimals)}
+                            {(format ?? chart.formatTick)(tick)}
                         </text>
                     );
                 })}

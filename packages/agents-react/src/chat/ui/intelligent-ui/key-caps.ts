@@ -31,9 +31,15 @@ const KEY_WORDS: Readonly<Record<string, string>> = {
     arrowdown: 'ArrowDown'
 };
 
+function keyWord(word: string): string | undefined {
+    const name = word.toLowerCase();
+
+    return Object.hasOwn(KEY_WORDS, name) ? KEY_WORDS[name] : undefined;
+}
+
 /*
- * The caps of a shortcut written as `mod+K`, the way this platform prints them. Keys a shortcut cannot
- * hold, such as two letters or a key it has no name for, stand as written, with only `mod` translated.
+ * The caps of a shortcut written as `mod+K`, the way this platform prints them. Of keys that form no
+ * shortcut, such as two letters or one with a key it has no name for, the unnamed ones stand as written.
  */
 export function uiKeyCaps(text: string, apple: boolean): string[] {
     const written = text.trim();
@@ -41,11 +47,11 @@ export function uiKeyCaps(text: string, apple: boolean): string[] {
     const words = (written.endsWith('++') ? [...written.slice(0, -2).split('+'), '+'] : written === '+' ? ['+'] : written.split('+'))
         .map((word) => word.trim())
         .filter((word) => word !== '')
-        .map((word) => KEY_WORDS[word.toLowerCase()] ?? (/^f\d{1,2}$/i.test(word) ? word.toUpperCase() : word));
+        .map((word) => keyWord(word) ?? (/^f\d{1,2}$/i.test(word) ? word.toUpperCase() : word));
 
     try {
         return shortcutParts(shortcut(words.join('+')), apple);
     } catch {
-        return words.map((word) => (word === 'Mod' ? (apple ? '⌘' : 'Ctrl') : word));
+        return words.flatMap((word) => (keyWord(word) === undefined ? word : shortcutParts(shortcut(word), apple)));
     }
 }

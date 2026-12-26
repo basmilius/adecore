@@ -41,12 +41,11 @@ async function decodeImageForDisplay(src: string, isCanceled: () => boolean): Pr
 }
 
 function ImageSource({ src, onError, ...props }: ImageProps) {
-    const [retry, setRetry] = useState<string | null>(null);
-    const [decoded, setDecoded] = useState<{ source: string; url: string } | null>(null);
-    const converted = decoded !== null && decoded.source === src ? decoded.url : null;
+    const [failed, setFailed] = useState(false);
+    const [decodedUrl, setDecodedUrl] = useState<string | null>(null);
 
     useEffect(() => {
-        if (typeof src !== 'string' || retry !== src) {
+        if (typeof src !== 'string' || !failed) {
             return;
         }
 
@@ -70,7 +69,7 @@ function ImageSource({ src, onError, ...props }: ImageProps) {
                 url = result.url;
             }
 
-            setDecoded({ source: src, url: result.url });
+            setDecodedUrl(result.url);
         });
 
         return () => {
@@ -80,17 +79,14 @@ function ImageSource({ src, onError, ...props }: ImageProps) {
                 URL.revokeObjectURL(url);
             }
         };
-    }, [src, retry]);
+    }, [src, failed]);
 
     return (
         <img
-            src={converted ?? src}
+            src={decodedUrl ?? src}
             {...props}
             onError={(event) => {
-                if (typeof src === 'string' && retry !== src) {
-                    setRetry(src);
-                }
-
+                setFailed(true);
                 onError?.(event);
             }}
         />

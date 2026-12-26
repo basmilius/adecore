@@ -6,12 +6,12 @@ import type {
     FileFormat,
     DatabaseRequest,
     DatabaseResponse,
+    DatabaseResult,
     RowChange,
     RowKey,
     RowsResult,
     SchemaInfo,
     ServerInfo,
-    StatementResult,
     TableInfo,
     TableStructure,
     Value
@@ -50,6 +50,8 @@ export interface RowsQuery {
 }
 
 export interface ExecuteOptions extends RequestOptions {
+    /* Runs nothing and fails with `no-transaction` unless the session still holds the transaction that was begun in it. */
+    readonly needsTransaction?: boolean;
     readonly schema?: string;
     readonly limit?: number;
     readonly cellLimit?: number;
@@ -63,6 +65,8 @@ export interface ExecuteOptions extends RequestOptions {
  */
 export interface DatabaseSession {
     readonly connection: Connection;
+    /* Whether a transaction is open on the server, as its last answer said. False once the server lost the session, which took the transaction along. */
+    readonly inTransaction: boolean;
     server(options?: RequestOptions): Promise<ServerInfo>;
     schemas(options?: RequestOptions): Promise<readonly SchemaInfo[]>;
     tables(schema: string, options?: RequestOptions): Promise<readonly TableInfo[]>;
@@ -85,10 +89,7 @@ export interface DatabaseSession {
     close(): Promise<void>;
 }
 
-export interface ExecuteResult {
-    readonly results: readonly StatementResult[];
-    readonly inTransaction: boolean;
-}
+export type ExecuteResult = DatabaseResult<'execute'>;
 
 export interface PageQuery {
     readonly schema?: string;
@@ -106,11 +107,7 @@ export interface ExportRequest {
     readonly tableName?: string;
 }
 
-export interface ExportResult {
-    readonly rows: number;
-    readonly bytes: number;
-    readonly elapsedMs: number;
-}
+export type ExportResult = DatabaseResult<'export'>;
 
 export interface ImportRequest {
     readonly path: string;

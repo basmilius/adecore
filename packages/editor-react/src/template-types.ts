@@ -1,7 +1,11 @@
-/* The families of language a live template belongs to; a family also matches the languages that build on it. */
-export type TemplateLanguage = 'javascript' | 'typescript' | 'php' | 'css' | 'html' | 'xml' | 'other';
+export const POSTFIX_LANGUAGES = ['javascript', 'typescript', 'php'] as const;
+export const TEMPLATE_LANGUAGES = [...POSTFIX_LANGUAGES, 'css', 'html', 'xml', 'other'] as const;
+export const TEMPLATE_PLACES = ['code', 'comment', 'string'] as const;
 
-export type TemplatePlace = 'code' | 'comment' | 'string';
+/* The families of language a live template belongs to; a family also matches the languages that build on it. */
+export type TemplateLanguage = (typeof TEMPLATE_LANGUAGES)[number];
+
+export type TemplatePlace = (typeof TEMPLATE_PLACES)[number];
 
 /* A text that Tab expands after its key, in the syntax of a snippet. */
 export interface LiveTemplate {
@@ -36,7 +40,7 @@ export interface PostfixTemplate {
 
     /* Shown at the end of its row, as in `if (expr) {}`. */
     readonly example?: string;
-    readonly languages: readonly ('javascript' | 'typescript' | 'php')[];
+    readonly languages: readonly (typeof POSTFIX_LANGUAGES)[number][];
 
     /* `any` without it. */
     readonly expression?: 'any' | 'statement';

@@ -1,5 +1,11 @@
 import type { WorkerRequestPort } from '@adecore/editor/worker-client';
-import { createSnippetTransformClient, SnippetTransformError, type SnippetTransformClient } from './snippet-transform-client.ts';
+import { messageOf } from './error-message.ts';
+import {
+    createSnippetTransformClient,
+    SnippetTransformError,
+    type SnippetTransformClient,
+    type SnippetTransformErrorKind
+} from './snippet-transform-client.ts';
 import { validateSnippetTransformJobs } from './snippet-transform-format.ts';
 import { MAX_TRANSFORM_WORK, type SnippetTransformJob } from './snippet-transform-protocol.ts';
 import { realTimers, type Timers } from './timers.ts';
@@ -79,37 +85,18 @@ export class SnippetTransforms {
 
             copied = jobs.map((job) => ({ ...job, format: job.format.map((node) => ({ ...node })) }));
         } catch (error) {
-            return Promise.reject(
-                new SnippetTransformError(error instanceof RangeError ? 'range' : 'syntax', error instanceof Error ? error.message : String(error))
-            );
+            return Promise.reject(new SnippetTransformError(error instanceof RangeError ? 'range' : 'syntax', messageOf(error)));
         }
 
         if (copied.length === 0) {
             return Promise.resolve([]);
         }
 
-        this.pending = this.pending.filter((job) => {
-            if (job.current()) {
-                return true;
-            }
-
-            job.reject(new SnippetTransformError('superseded', 'The queued snippet changed.'));
-
-            return false;
-        });
-
+        this.drop((job) => !job.current(), 'superseded', 'The queued snippet changed.');
         const kind = options.kind ?? 'accept';
 
         if (kind === 'accept') {
-            this.pending = this.pending.filter((job) => {
-                if (job.owner !== owner || job.kind !== 'accept') {
-                    return true;
-                }
-
-                job.reject(new SnippetTransformError('superseded', 'A newer snippet accept replaced the queued one.'));
-
-                return false;
-            });
+            this.drop((job) => job.owner === owner && job.kind === 'accept', 'superseded', 'A newer snippet accept replaced the queued one.');
         }
 
         if (this.pending.length >= MAX_PENDING) {
@@ -121,6 +108,19 @@ export class SnippetTransforms {
         return new Promise((resolve, reject) => {
             this.pending.push({ owner, kind, jobs: copied, current: () => this.owners.has(owner) && (options.current?.() ?? true), resolve, reject });
             queueMicrotask(() => this.pump());
+        });
+    }
+
+    /* Rejects the pending jobs that match and takes them out of the queue. */
+    private drop(matches: (job: Job) => boolean, kind: SnippetTransformErrorKind, message: string): void {
+        this.pending = this.pending.filter((job) => {
+            if (!matches(job)) {
+                return true;
+            }
+
+            job.reject(new SnippetTransformError(kind, message));
+
+            return false;
         });
     }
 
@@ -168,15 +168,7 @@ export class SnippetTransforms {
             return;
         }
 
-        this.pending = this.pending.filter((job) => {
-            if (job.owner !== owner) {
-                return true;
-            }
-
-            job.reject(new SnippetTransformError('disposed', 'The snippet owner was disposed.'));
-
-            return false;
-        });
+        this.drop((job) => job.owner === owner, 'disposed', 'The snippet owner was disposed.');
 
         if (this.active?.owner === owner) {
             this.active.reject(new SnippetTransformError('disposed', 'The snippet owner was disposed.'));

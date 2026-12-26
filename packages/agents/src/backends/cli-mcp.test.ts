@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { claudeMcpAllowArgs, claudeMcpArgs, cliMcpHeaders, codexMcpArgs, copilotMcpAllowArgs, copilotMcpArgs, type CliMcpServer } from './cli-mcp.ts';
+import { claudeMcpAllowArgs, claudeMcpArgs, codexMcpArgs, copilotMcpAllowArgs, copilotMcpArgs, type CliMcpServer } from './cli-mcp.ts';
 
 const SERVER: CliMcpServer = { name: 'own', url: 'http://127.0.0.1:4000/mcp', tokenVariable: 'OWN_TOKEN' };
 
@@ -61,10 +61,6 @@ describe('an MCP server on a CLI command line', () => {
         expect(jsonAfter('--additional-mcp-config', copilotMcpArgs(SERVER))).toEqual({
             mcpServers: { own: { type: 'http', url: SERVER.url, headers: { Authorization: 'Bearer ${OWN_TOKEN}' }, tools: ['*'] } }
         });
-    });
-
-    test('the header names the variable and holds no value', () => {
-        expect(cliMcpHeaders('OWN_TOKEN')).toEqual({ Authorization: 'Bearer ${OWN_TOKEN}' });
     });
 });
 

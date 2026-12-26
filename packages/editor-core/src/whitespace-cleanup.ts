@@ -22,7 +22,7 @@ interface CleanupSource {
     line(index: number): DocumentLine;
     newline(index: number): string;
     /* Whether trailing whitespace starting at this column belongs to the text itself, such as inside a multiline string. */
-    keeps?(line: number, column: number): boolean;
+    keeps(line: number, column: number): boolean;
 }
 
 interface CleanupLines {
@@ -53,11 +53,7 @@ export function planWhitespaceCleanup(source: CleanupSource, options: Whitespace
 
         const kept = trailing.index;
 
-        if (
-            (mode === 'modified' && !lines.modified(index)) ||
-            (options.keepCaretLines !== false && lines.carets.has(index)) ||
-            source.keeps?.(index, kept) === true
-        ) {
+        if ((mode === 'modified' && !lines.modified(index)) || (options.keepCaretLines !== false && lines.carets.has(index)) || source.keeps(index, kept)) {
             continue;
         }
 
@@ -71,11 +67,10 @@ export function planWhitespaceCleanup(source: CleanupSource, options: Whitespace
     }
 
     // A last line that is empty, or that the cleanup emptied, already stands after a line break.
-    const end = source.line(source.lineCount - 1);
-    const emptied = edits.some((edit) => edit.from === end.start && edit.to === end.end);
+    const emptied = edits.some((edit) => edit.from === last.start && edit.to === last.end);
 
-    if (options.ensureFinalNewline === true && lastText === source.lineCount - 1 && end.text !== '' && !emptied) {
-        edits.push({ from: end.end, to: end.end, text: source.lineCount > 1 ? source.newline(0) : '\n' });
+    if (options.ensureFinalNewline === true && lastText === source.lineCount - 1 && last.text !== '' && !emptied) {
+        edits.push({ from: last.end, to: last.end, text: source.lineCount > 1 ? source.newline(0) : '\n' });
     }
 
     return edits;

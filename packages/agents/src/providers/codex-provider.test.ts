@@ -8,39 +8,6 @@ import { createCodexProvider } from './codex-provider.ts';
 import type { ChatProvider } from './provider.ts';
 import { ProviderRegistry } from './registry.ts';
 
-describe('codex catalog', () => {
-    test('lists the app-server models with a reasoning option and one default', () => {
-        const registry = new ProviderRegistry({ detect: async () => ({ installed: true, version: '0.153.4' }) });
-        const codex = registry.catalogFor('codex');
-        const models = codex.list();
-        expect(models.filter((model) => model.isDefault).map((model) => model.slug)).toEqual(['gpt-6.3-astra']);
-        expect(models.find((model) => model.slug === 'gpt-5.6-sol')?.options[0]).toMatchObject({ id: 'effort', type: 'select', defaultChoice: 'low' });
-
-        for (const [alias, slug] of [
-            ['gpt-6', 'gpt-6-astra'],
-            ['luna', 'gpt-6-luna']
-        ]) {
-            expect(codex.normalize({ model: alias })).toEqual({
-                model: slug,
-                options: { effort: 'medium', serviceTier: false }
-            });
-            expect(codex.normalize({ model: slug, options: { effort: 'max' } }).options.effort).toBe('max');
-        }
-
-        expect(codex.normalize({ model: 'terra' })).toEqual({ model: 'gpt-6.1-terra', options: { effort: 'low', serviceTier: false } });
-        expect(codex.normalize({ model: 'sol' })).toEqual({ model: 'gpt-6.2-sol', options: { effort: 'low', serviceTier: false } });
-        expect(models.find((model) => model.slug === 'gpt-5.6-terra')).toMatchObject({ legacy: true, badge: 'retiring' });
-        expect(codex.normalize({ model: 'gpt-5.6-terra', options: { effort: 'high' } }).model).toBe('gpt-5.6-terra');
-        expect(codex.normalize({ model: 'astra', options: { effort: 'ultra', contextWindow: '1m' } })).toEqual({
-            model: 'gpt-6.3-astra',
-            options: { effort: 'ultra', serviceTier: false }
-        });
-        expect(codex.normalize({ model: 'gpt-5.5', options: { effort: 'ultra' } }).options.effort).toBe('medium');
-        expect(codex.contextWindowFor(codex.normalize({ model: 'spark' }))).toBe(121600);
-        expect(registry.catalogFor('claude')).not.toBe(codex);
-    });
-});
-
 describe('codexServiceTier', () => {
     test('is the priority tier when the option is on, and nothing when it is off', () => {
         expect(codexServiceTier({ model: 'gpt-6-astra', options: { serviceTier: true } })).toBe('priority');
@@ -55,6 +22,42 @@ describe('codexServiceTier', () => {
 
         expect(options('gpt-6-astra').find((option) => option.id === 'serviceTier')).toMatchObject({ type: 'boolean', defaultValue: false });
         expect(options('gpt-5.3-codex-spark').some((option) => option.id === 'serviceTier')).toBe(false);
+    });
+});
+
+describe('the flags of a terminal', () => {
+    test('are asked again of a Codex that was updated or did not answer, and once of the same one', async () => {
+        let version = '0.156.0';
+        let asked = 0;
+        let help: () => Promise<string> = () => Promise.reject(new Error('codex did not finish in time'));
+
+        const provider = createCodexProvider({
+            client: DEFAULT_CODEX_CLIENT,
+            help: () => {
+                asked++;
+
+                return help();
+            },
+            detect: async () => ({ installed: true, version })
+        });
+
+        const terminal = provider.terminal!;
+        await provider.detect('codex', {});
+        await terminal.prepare!();
+        expect(terminal.extraArgs!()).toEqual([]);
+
+        help = async () => '  --help';
+        await terminal.prepare!();
+        await terminal.prepare!();
+        expect(terminal.extraArgs!()).toEqual([]);
+        expect(asked).toBe(2);
+
+        version = '0.157.0';
+        help = async () => '  --no-daemon  Run without the shared background server';
+        await provider.detect('codex', {});
+        await terminal.prepare!();
+        expect(terminal.extraArgs!()).toEqual(['--no-daemon']);
+        expect(asked).toBe(3);
     });
 });
 

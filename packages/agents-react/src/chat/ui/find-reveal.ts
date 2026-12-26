@@ -1,12 +1,5 @@
 import { createContext, useContext, useEffect } from 'react';
-
-/* The line that always shows, the text of a message, or what shows only once a row is opened. */
-export type ChatFindField = 'summary' | 'text' | 'output';
-
-export interface FindReveal {
-    itemId: string;
-    field: ChatFindField;
-}
+import type { ChatFindField, FindReveal } from '../../host/host';
 
 /* The hit the find bar is on, so the row that folds it away can open. */
 export const FindRevealContext = createContext<FindReveal | null>(null);

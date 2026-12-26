@@ -56,7 +56,7 @@ A keyboard shortcut in a sentence. `Keys` has no props; its children are the key
 Open the palette with <Keys>mod+K</Keys> and close a panel with <Keys>Escape</Keys>.
 ```
 
-`mod` is Command on a Mac and Control elsewhere, and the keys print the way the reader's platform writes them: `⌘K` or `Ctrl` `K`. `ctrl`, `alt`, `shift` and `meta` name those keys, in any case, as do `enter`, `escape`, `tab`, `space`, `backspace`, `delete` and the arrows (`up`, `left`). Keys that form no single shortcut, such as `g+g`, print as written. Keys may stand inside a Summary, a Callout or any other text.
+`mod` is Command on a Mac and Control elsewhere, and the keys print the way the reader's platform writes them: `⌘K` or `Ctrl` `K`. `ctrl`, `alt`, `shift` and `meta` name those keys, in any case, as do `enter`, `escape`, `tab`, `space`, `backspace`, `delete` and the arrows (`up`, `left`). Keys without a name here, such as `PageDown`, print as written, and so do letters that form no single shortcut, such as `g+g`. Keys may stand inside a Summary, a Callout or any other text.
 
 ## Image
 

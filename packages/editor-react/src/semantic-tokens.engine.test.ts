@@ -6,19 +6,13 @@ import type { ProviderOptions, SemanticTokens, SemanticTokensDelta } from '@adec
 import { EditorLanguage } from './editor-language.ts';
 import { ProjectLanguage } from './project-language.ts';
 import type { SemanticTokensOptions } from './semantic-tokens.ts';
-import { FakeLanguageService, ManualTimers, type LanguageCall } from './testing.ts';
+import { FakeLanguageService, ManualTimers, type LanguageCall, settle } from './testing.ts';
 
 const uri = 'file:///work/src/colors.ts';
 const FULL = 'textDocument/semanticTokens/full';
 const DELTA = 'textDocument/semanticTokens/full/delta';
 const RANGE = 'textDocument/semanticTokens/range';
 const legend = { tokenTypes: ['class', 'function'], tokenModifiers: [] };
-
-async function settle(): Promise<void> {
-    for (let i = 0; i < 6; i++) {
-        await new Promise<void>((resolve) => setImmediate(resolve));
-    }
-}
 
 const open: EditorLanguage[] = [];
 
@@ -83,9 +77,17 @@ async function setup(config: Setup) {
         await settle();
     };
 
+    /* Shows the lines from `start` to `end`; the editor reports a scroll only when `start` is another line than before. */
+    const scrollTo = async (start: number, end: number): Promise<void> => {
+        mounted.editor.getVisibleRange = () => ({ start: { line: start, character: 0 }, end: { line: end, character: 0 } });
+        mounted.editor.setScrollTop(start);
+        timers.advance(100);
+        await settle();
+    };
+
     const lastLines = (): number[] => (painted.at(-1) ?? []).map((token) => token.line);
 
-    return { ...mounted, service, language, timers, painted, calls, type, lastLines };
+    return { ...mounted, service, language, timers, painted, calls, type, scrollTo, lastLines };
 }
 
 describe('semantic tokens by delta', () => {
@@ -184,31 +186,16 @@ describe('semantic tokens by delta', () => {
     });
 
     test('drops an answer for text that moved on', async () => {
-        let release: () => void = () => undefined;
-
-        const gate = new Promise<void>((resolve) => (release = resolve));
-        let calls = 0;
+        const { promise: gate, resolve: release } = Promise.withResolvers<void>();
 
         const world = await setup({
             full: () => ({ resultId: '1', data: classOn(0) }),
-            delta: () => {
-                calls++;
-
-                return { resultId: '2', edits: [{ start: 0, deleteCount: 5, data: classOn(1) }] };
-            }
-        });
-
-        const answer = world.service.providers.get(DELTA)!;
-
-        world.service.respond(
-            DELTA,
-            async () => {
+            delta: async () => {
                 await gate;
 
                 return { resultId: 'late', edits: [{ start: 0, deleteCount: 5, data: classOn(2) }] };
-            },
-            answer
-        );
+            }
+        });
 
         const before = world.painted.length;
         world.editor.setText('changed');
@@ -218,8 +205,8 @@ describe('semantic tokens by delta', () => {
         release();
         await settle();
 
+        expect(world.calls(DELTA)).toHaveLength(1);
         expect(world.painted.length).toBe(before);
-        expect(calls).toBe(0);
     });
 
     test('falls back to a full request once when the server rejects a delta', async () => {
@@ -251,12 +238,11 @@ describe('semantic tokens by delta', () => {
 
 describe('semantic tokens by range', () => {
     const lines = Array.from({ length: 12 }, (_, i) => `line ${i}`).join('\n');
+    const long = Array.from({ length: 400 }, (_, i) => `line ${i}`).join('\n');
     const options = { rangeLines: 5 };
 
     test('paints the lines in view first on a large document and replaces them with the full answer', async () => {
-        let release: () => void = () => undefined;
-
-        const gate = new Promise<void>((resolve) => (release = resolve));
+        const { promise: gate, resolve: release } = Promise.withResolvers<void>();
 
         const service = await setup({
             text: lines,
@@ -276,6 +262,20 @@ describe('semantic tokens by range', () => {
         await settle();
 
         expect(service.lastLines()).toEqual([0, 11]);
+    });
+
+    test('asks for the full answer when the server fails on the range', async () => {
+        const world = await setup({
+            text: lines,
+            options,
+            range: () => {
+                throw new Error('No ranges today');
+            },
+            full: () => ({ data: classOn(11) })
+        });
+
+        expect(world.calls(RANGE)).toHaveLength(1);
+        expect(world.lastLines()).toEqual([11]);
     });
 
     test('goes straight to the full answer on a small document', async () => {
@@ -301,8 +301,6 @@ describe('semantic tokens by range', () => {
     });
 
     test('with only ranges, asks for the lines in view after an edit and for uncovered ones on scroll', async () => {
-        const long = Array.from({ length: 400 }, (_, i) => `line ${i}`).join('\n');
-
         const world = await setup({
             text: long,
             range: (call) => ({ data: classOn((call.params as { range: EditorRange }).range.start.line) })
@@ -315,47 +313,32 @@ describe('semantic tokens by range', () => {
 
         expect(world.calls(RANGE)).toHaveLength(2);
 
-        world.editor.getVisibleRange = () => ({ start: { line: 300, character: 0 }, end: { line: 310, character: 0 } });
-        world.editor.setScrollTop(9999);
-        world.timers.advance(100);
-        await settle();
+        await world.scrollTo(300, 310);
         const asked = world.calls(RANGE).map((call) => (call.params as { range: EditorRange }).range.start.line);
 
         expect(asked).toEqual([0, 0, 240]);
         expect(world.lastLines()).toEqual([240]);
         expect(first).toEqual([0]);
 
-        world.editor.getVisibleRange = () => ({ start: { line: 250, character: 0 }, end: { line: 260, character: 0 } });
-        world.editor.setScrollTop(5);
-        world.timers.advance(100);
-        await settle();
+        await world.scrollTo(250, 260);
 
         expect(world.calls(RANGE)).toHaveLength(3);
     });
 
     test('keeps the lines of an earlier range when the next one touches it', async () => {
-        const long = Array.from({ length: 400 }, (_, i) => `line ${i}`).join('\n');
-
         const world = await setup({
             text: long,
             range: (call) => ({ data: classOn((call.params as { range: EditorRange }).range.start.line) })
         });
 
         const visible = world.editor.getVisibleRange();
-        world.editor.getVisibleRange = () => ({ start: { line: visible.end.line + 70, character: 0 }, end: { line: visible.end.line + 80, character: 0 } });
-        world.editor.setScrollTop(1);
-        world.timers.advance(100);
-        await settle();
+        await world.scrollTo(visible.end.line + 70, visible.end.line + 80);
 
         expect(world.lastLines()).toEqual([0, visible.end.line + 10]);
     });
 
     test('fills the lines in view when the view moved while a range was in flight', async () => {
-        const long = Array.from({ length: 400 }, (_, i) => `line ${i}`).join('\n');
-
-        let release: () => void = () => undefined;
-
-        const gate = new Promise<void>((resolve) => (release = resolve));
+        const { promise: gate, resolve: release } = Promise.withResolvers<void>();
         let round = 0;
 
         const world = await setup({
@@ -370,10 +353,7 @@ describe('semantic tokens by range', () => {
         });
 
         await world.type();
-        world.editor.getVisibleRange = () => ({ start: { line: 300, character: 0 }, end: { line: 310, character: 0 } });
-        world.editor.setScrollTop(9999);
-        world.timers.advance(100);
-        await settle();
+        await world.scrollTo(300, 310);
         release();
         await settle();
         world.timers.advance(100);
@@ -383,11 +363,7 @@ describe('semantic tokens by range', () => {
     });
 
     test('drops a range that was in flight when the provider options changed', async () => {
-        const long = Array.from({ length: 400 }, (_, i) => `line ${i}`).join('\n');
-
-        let release: () => void = () => undefined;
-
-        const gate = new Promise<void>((resolve) => (release = resolve));
+        const { promise: gate, resolve: release } = Promise.withResolvers<void>();
         let round = 0;
 
         const world = await setup({
@@ -405,10 +381,7 @@ describe('semantic tokens by range', () => {
             }
         });
 
-        world.editor.getVisibleRange = () => ({ start: { line: 300, character: 0 }, end: { line: 310, character: 0 } });
-        world.editor.setScrollTop(9999);
-        world.timers.advance(100);
-        await settle();
+        await world.scrollTo(300, 310);
         world.service.refresh(uri);
         release();
         await settle();
@@ -419,10 +392,7 @@ describe('semantic tokens by range', () => {
 
     test('does not ask for ranges on scroll once the full answer is drawn', async () => {
         const world = await setup({ options: { rangeLines: 1 }, range: () => ({ data: classOn(0) }), full: () => ({ data: classOn(0) }) });
-        world.editor.getVisibleRange = () => ({ start: { line: 900, character: 0 }, end: { line: 910, character: 0 } });
-        world.editor.setScrollTop(7);
-        world.timers.advance(100);
-        await settle();
+        await world.scrollTo(900, 910);
 
         expect(world.calls(RANGE)).toHaveLength(1);
     });

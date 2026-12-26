@@ -201,7 +201,7 @@ export function Heatmap({
     const [announce, setAnnounce] = useState(false);
     const [shown, setShown] = useState(false);
 
-    const color = colorOf(tone)!;
+    const color = colorOf(tone);
 
     const valueAt = (row: number, column: number): number | null => values[row]?.[column] ?? null;
 

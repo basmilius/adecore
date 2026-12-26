@@ -1,6 +1,7 @@
 import type { DocumentChange, DocumentModel, FindMatch, TextEdit } from '@adecore/editor-core';
-import { FindSearchQueue, scheduleFind, type FindSearchOptions } from './find-search.ts';
+import { FindSearchQueue, type FindSearchOptions } from './find-search.ts';
 import { mapOffset } from './offsets.ts';
+import { scheduleTimer } from './schedule.ts';
 import { EditorSearchError } from './search-client.ts';
 import type { EditorSearchSnapshot } from './search-protocol.ts';
 import { SEARCH_LIMIT, MAX_REPLACEMENT_PAGE, MAX_REPLACEMENT_CHARACTERS } from './search-protocol.ts';
@@ -39,8 +40,8 @@ export class FindController {
     pendingAnchor: number | undefined;
 
     private readonly model: DocumentModel;
-    private readonly options: FindControllerOptions | undefined;
-    private readonly search: FindSearchQueue | undefined;
+    private readonly options: FindControllerOptions;
+    private readonly search: FindSearchQueue;
     private regexCache: { revision: number; key: string; complete: boolean } | undefined;
     private snapshotMemo: EditorSearchSnapshot | undefined;
     private retained: FindMatch | null = null;
@@ -56,10 +57,10 @@ export class FindController {
     private revision = -1;
     private cursorRequests = 0;
 
-    constructor(model: DocumentModel, options?: FindControllerOptions) {
+    constructor(model: DocumentModel, options: FindControllerOptions) {
         this.model = model;
         this.options = options;
-        this.search = options === undefined ? undefined : new FindSearchQueue(options);
+        this.search = new FindSearchQueue(options);
     }
 
     get activeQuery(): EditorFindQuery | null {
@@ -88,7 +89,7 @@ export class FindController {
             ...(this.replaceFailed === undefined ? {} : { replaceFailed: this.replaceFailed }),
             ...(this.failed === undefined ? {} : { failed: this.failed }),
             ...(this.captureFailed === undefined ? {} : { captureFailed: this.captureFailed }),
-            ...(this.search !== undefined && this.query?.regex && this.model.getLength() > LIVE_REGEX_LIMIT && !this.freshRegex ? { large: true } : {}),
+            ...(this.query?.regex && this.model.getLength() > LIVE_REGEX_LIMIT && !this.freshRegex ? { large: true } : {}),
             ...(this.query?.inSelection === true && this.bounds === null ? { noSelection: true } : {})
         };
     }
@@ -132,7 +133,7 @@ export class FindController {
     }
 
     get currentMatch(): FindMatch | null {
-        if (this.search !== undefined && this.query?.regex) {
+        if (this.query?.regex) {
             const mark = this.currentMark;
 
             return this.freshRegex && this.retained?.from === mark?.from && this.retained?.to === mark?.to ? this.retained : null;
@@ -210,7 +211,13 @@ export class FindController {
         }
 
         if (this.bounds !== null) {
+            const sameQuery = this.regexCache?.key === this.cacheKey();
             this.bounds = { from: mapOffset(this.bounds.from, changes), to: mapOffset(this.bounds.to, changes) };
+
+            // Bounds that moved with the text are still the same query, or a regex that timed out would run again on every edit.
+            if (this.regexCache !== undefined && sameQuery) {
+                this.regexCache = { ...this.regexCache, key: this.cacheKey() };
+            }
         }
     }
 
@@ -227,13 +234,13 @@ export class FindController {
         const previous = this.currentMark;
         const query = this.query;
 
-        if (this.search !== undefined && query?.regex) {
+        if (query?.regex) {
             this.refreshRegex(previous);
 
             return;
         }
 
-        this.resetRegex(query === null || this.search?.busy === true);
+        this.resetRegex(query === null || this.search.busy);
 
         if (query === null) {
             this.marks = [];
@@ -256,13 +263,12 @@ export class FindController {
                     found = this.model.find(query.text, {
                         caseSensitive: query.caseSensitive,
                         wholeWord: query.wholeWord,
-                        regex: query.regex,
                         maxResults: FIND_LIMIT + 1,
                         ...(inSelection ? this.bounds : {})
                     });
                 }
             } catch {
-                // A pattern that does not parse finds nothing; the find bar says it is invalid.
+                // The model builds a regular expression from the text, and an engine may refuse a very long one: that text finds nothing.
             }
 
             this.cache = { revision, key, matches: found.slice(0, FIND_LIMIT), complete: found.length <= FIND_LIMIT };
@@ -285,7 +291,7 @@ export class FindController {
             return;
         }
 
-        if (this.search !== undefined && this.query?.regex && !this.freshRegex) {
+        if (this.query?.regex && !this.freshRegex) {
             this.pendingStep = direction;
 
             if (!this.searching) {
@@ -304,12 +310,7 @@ export class FindController {
         const incomplete = this.regexCache?.complete === false || this.cache?.complete === false;
         const current = this.currentMark;
 
-        if (
-            this.search !== undefined &&
-            incomplete &&
-            current !== null &&
-            (this.outside !== null || (direction === 1 ? this.index === count - 1 : this.index === 0))
-        ) {
+        if (incomplete && current !== null && (this.outside !== null || (direction === 1 ? this.index === count - 1 : this.index === 0))) {
             let offset = direction === -1 ? current.from : current.to;
 
             if (direction === 1 && current.from === current.to) {
@@ -345,7 +346,12 @@ export class FindController {
         this.cancelMatch = undefined;
         this.regexCache = undefined;
         this.outside = null;
-        this.seeking = false;
+
+        if (this.seeking) {
+            this.seeking = false;
+            this.pendingStep = undefined;
+        }
+
         this.snapshotMemo = undefined;
         this.retained = null;
         this.searching = false;
@@ -353,7 +359,7 @@ export class FindController {
         this.captureFailed = undefined;
 
         if (release) {
-            this.search?.release();
+            this.search.release();
         }
     }
 
@@ -384,7 +390,7 @@ export class FindController {
     private startRegex(explicit: boolean): void {
         const query = this.query;
 
-        if (query === null || this.search === undefined || this.disposed) {
+        if (query === null || this.disposed) {
             return;
         }
 
@@ -406,24 +412,25 @@ export class FindController {
         this.searching = true;
         this.cancelSearch?.();
 
-        this.cancelSearch = (this.options?.schedule ?? scheduleFind)(
+        this.cancelSearch = (this.options.schedule ?? scheduleTimer)(
             () => {
                 this.cancelSearch = undefined;
                 const snapshot = this.snapshot();
 
-                void this.search!.request(
-                    (client) => {
-                        if (epoch !== this.epoch || this.disposed) {
-                            throw new EditorSearchError('superseded', 'The find query changed.');
-                        }
+                void this.search
+                    .request(
+                        (client) => {
+                            if (epoch !== this.epoch || this.disposed) {
+                                throw new EditorSearchError('superseded', 'The find query changed.');
+                            }
 
-                        return client.search(snapshot, query, { ...this.scope, maxResults: FIND_LIMIT, ...(explicit ? { deadline: 10000 } : {}) });
-                    },
-                    explicit ? 'command' : 'live',
-                    () => epoch === this.epoch && revision === this.model.getRevision() && !this.disposed
-                )
+                            return client.search(snapshot, query, { ...this.scope, maxResults: FIND_LIMIT, ...(explicit ? { deadline: 10000 } : {}) });
+                        },
+                        explicit ? 'command' : 'live',
+                        () => this.isCurrent(epoch, revision)
+                    )
                     .then((result) => {
-                        if (epoch !== this.epoch || revision !== this.model.getRevision() || this.disposed) {
+                        if (!this.isCurrent(epoch, revision)) {
                             return;
                         }
 
@@ -442,7 +449,7 @@ export class FindController {
                         this.pendingStep = undefined;
                         this.searching = false;
                         this.chooseCurrent(anchor, direction ?? 1, result.limited);
-                        this.options?.changed(true);
+                        this.options.changed(true);
                         this.preparePreview();
                     })
                     .catch((error) => {
@@ -453,7 +460,7 @@ export class FindController {
                         this.searching = false;
 
                         if (error instanceof EditorSearchError && error.kind === 'superseded') {
-                            this.options?.changed();
+                            this.options.changed();
                             this.startRegex(this.pendingStep !== undefined);
 
                             return;
@@ -463,11 +470,16 @@ export class FindController {
                         this.pendingStep = undefined;
                         this.failed = searchFailure(error);
                         this.regexCache = { revision, key, complete: false };
-                        this.options?.changed();
+                        this.options.changed();
                     });
             },
             explicit || this.model.getLength() <= 1_000_000 ? 0 : 150
         );
+    }
+
+    /* Whether an operation that started at this epoch and revision still answers what the find asks. */
+    private isCurrent(epoch: number, revision: number): boolean {
+        return !this.disposed && epoch === this.epoch && revision === this.model.getRevision();
     }
 
     private snapshot(): EditorSearchSnapshot {
@@ -489,23 +501,16 @@ export class FindController {
         this.cancelMatch?.();
         this.cancelMatch = undefined;
 
-        if (
-            this.preview &&
-            this.search !== undefined &&
-            this.query?.regex &&
-            this.freshRegex &&
-            this.currentMatch === null &&
-            this.captureFailed === undefined
-        ) {
-            this.cancelMatch = (this.options?.schedule ?? scheduleFind)(() => {
+        if (this.preview && this.query?.regex && this.freshRegex && this.currentMatch === null && this.captureFailed === undefined) {
+            this.cancelMatch = (this.options.schedule ?? scheduleTimer)(() => {
                 this.cancelMatch = undefined;
                 void this.ensureMatch().catch(() => {});
             }, 50);
         }
     }
 
-    async ensureMatch(command = false): Promise<FindMatch | null> {
-        if (this.currentMatch !== null || this.search === undefined || !this.query?.regex || !this.freshRegex) {
+    async ensureMatch(): Promise<FindMatch | null> {
+        if (this.currentMatch !== null || !this.query?.regex || !this.freshRegex) {
             return this.currentMatch;
         }
 
@@ -519,28 +524,16 @@ export class FindController {
         const epoch = this.epoch;
         const snapshot = this.snapshot();
 
-        if (command) {
-            this.captureFailed = undefined;
-        }
-
-        const current = (): boolean =>
-            !this.disposed &&
-            epoch === this.epoch &&
-            this.model.getRevision() === snapshot.revision &&
-            this.currentMark?.from === mark.from &&
-            this.currentMark?.to === mark.to;
+        const current = (): boolean => this.isCurrent(epoch, snapshot.revision) && this.currentMark?.from === mark.from && this.currentMark?.to === mark.to;
 
         try {
-            const found = await this.search.request(
-                (client) => {
-                    if (!current()) {
-                        throw new EditorSearchError('superseded', 'The current find match changed.');
-                    }
+            const found = await this.search.request((client) => {
+                if (!current()) {
+                    throw new EditorSearchError('superseded', 'The current find match changed.');
+                }
 
-                    return client.match(snapshot, query, { ...mark, deadline: 10000 });
-                },
-                command ? 'command' : 'preview'
-            );
+                return client.match(snapshot, query, { ...mark, deadline: 10000 });
+            }, 'preview');
 
             if (!current()) {
                 return null;
@@ -548,13 +541,13 @@ export class FindController {
 
             this.retained = found;
             this.captureFailed = undefined;
-            this.options?.changed();
+            this.options.changed();
 
             return found;
         } catch (error) {
             if (current() && !(error instanceof EditorSearchError && error.kind === 'superseded')) {
                 this.captureFailed = error instanceof EditorSearchError && (error.kind === 'timeout' || error.kind === 'unavailable') ? error.kind : 'error';
-                this.options?.changed();
+                this.options.changed();
             }
 
             return null;
@@ -570,7 +563,7 @@ export class FindController {
 
         const next = direction === 1 ? this.marks.findIndex((mark) => mark.from >= anchor) : this.marks.findLastIndex((mark) => mark.from < anchor);
 
-        if (limited && this.search !== undefined && (next === -1 || (direction === -1 && next === this.marks.length - 1))) {
+        if (limited && (next === -1 || (direction === -1 && next === this.marks.length - 1))) {
             this.index = null;
             this.seek(anchor, direction);
         } else {
@@ -581,7 +574,7 @@ export class FindController {
     private seek(offset: number, direction: 1 | -1): void {
         const query = this.query;
 
-        if (this.search === undefined || query === null) {
+        if (query === null) {
             return;
         }
 
@@ -589,7 +582,7 @@ export class FindController {
         const snapshot = this.snapshot();
         const scope = this.scope;
 
-        const valid = (): boolean => !this.disposed && epoch === this.epoch && snapshot.revision === this.model.getRevision();
+        const valid = (): boolean => this.isCurrent(epoch, snapshot.revision);
 
         this.seeking = true;
         this.failed = undefined;
@@ -612,7 +605,7 @@ export class FindController {
                     this.outside = range;
                 }
 
-                this.options?.changed(true);
+                this.options.changed(true);
                 this.preparePreview();
                 const pending = this.pendingStep;
                 this.pendingStep = undefined;
@@ -624,21 +617,18 @@ export class FindController {
             .catch((error) => {
                 if (valid()) {
                     this.seeking = false;
+                    this.pendingStep = undefined;
                     this.failed = searchFailure(error);
-                    this.options?.changed();
+                    this.options.changed();
                 }
             });
     }
 
     async nextFromCursor(query: EditorFindQuery, offset: number, direction: 1 | -1): Promise<FindMark | null> {
-        if (this.search === undefined) {
-            return null;
-        }
-
         const snapshot = this.snapshot();
         const epoch = this.epoch;
 
-        const valid = (): boolean => !this.disposed && epoch === this.epoch && snapshot.revision === this.model.getRevision();
+        const valid = (): boolean => this.isCurrent(epoch, snapshot.revision);
 
         this.cursorRequests++;
 
@@ -653,7 +643,7 @@ export class FindController {
         } catch (error) {
             if (valid()) {
                 this.failed = searchFailure(error);
-                this.options?.changed();
+                this.options.changed();
             }
 
             return null;
@@ -669,20 +659,20 @@ export class FindController {
     reportReplaceFailed(failure: NonNullable<EditorFindState['replaceFailed']>): void {
         this.replaceFailed = failure;
         this.replaced = undefined;
-        this.options?.changed();
+        this.options.changed();
     }
 
     reportReplaced(count: number): void {
         this.replaced = count;
         this.replaceFailed = undefined;
-        this.options?.changed();
+        this.options.changed();
     }
 
     async replaceOne(replacement: string, preserveCase: boolean, canApply: () => boolean): Promise<boolean> {
         const query = this.query;
         const mark = this.currentMark;
 
-        if (query === null || mark === null || this.search === undefined || !canApply()) {
+        if (query === null || mark === null || !canApply()) {
             return false;
         }
 
@@ -690,17 +680,12 @@ export class FindController {
         const epoch = this.epoch;
 
         const valid = (): boolean =>
-            !this.disposed &&
-            epoch === this.epoch &&
-            snapshot.revision === this.model.getRevision() &&
-            canApply() &&
-            this.currentMark?.from === mark.from &&
-            this.currentMark?.to === mark.to;
+            this.isCurrent(epoch, snapshot.revision) && canApply() && this.currentMark?.from === mark.from && this.currentMark?.to === mark.to;
 
         this.replacing++;
         this.replaceEpoch = epoch;
         this.replaceFailed = undefined;
-        this.options?.changed();
+        this.options.changed();
 
         try {
             const page = await this.search.request(
@@ -743,7 +728,7 @@ export class FindController {
             this.replacing--;
 
             if (!this.disposed) {
-                this.options?.changed();
+                this.options.changed();
             }
         }
     }
@@ -751,7 +736,7 @@ export class FindController {
     async replaceAll(replacement: string, preserveCase: boolean, canApply: () => boolean): Promise<number> {
         const query = this.query;
 
-        if (query === null || this.search === undefined || this.state.noSelection || !canApply()) {
+        if (query === null || this.state.noSelection || !canApply()) {
             return 0;
         }
 
@@ -759,13 +744,13 @@ export class FindController {
         const epoch = this.epoch;
         const scope = this.scope;
 
-        const valid = (): boolean => !this.disposed && epoch === this.epoch && snapshot.revision === this.model.getRevision() && canApply();
+        const valid = (): boolean => this.isCurrent(epoch, snapshot.revision) && canApply();
 
         this.replacing++;
         this.replaceEpoch = epoch;
         this.replaceFailed = undefined;
         this.replaced = undefined;
-        this.options?.changed();
+        this.options.changed();
 
         try {
             const page = await this.search.request(
@@ -815,7 +800,7 @@ export class FindController {
             this.replacing--;
 
             if (!this.disposed) {
-                this.options?.changed();
+                this.options.changed();
             }
         }
     }
@@ -823,7 +808,7 @@ export class FindController {
     dispose(): void {
         this.disposed = true;
         this.resetRegex(false);
-        this.search?.dispose();
+        this.search.dispose();
     }
 }
 

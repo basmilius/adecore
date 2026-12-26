@@ -1,33 +1,11 @@
 import { expect, test } from 'bun:test';
-import type { WorkerRequestPort } from '@adecore/editor/worker-client';
-import type { SnippetTransformInput, SnippetTransformOutput } from './snippet-transform-protocol.ts';
 import { SnippetTransformQueueError, SnippetTransforms } from './snippet-transform-queue.ts';
+import { FakeTransformPort } from './test-support.ts';
 import { ManualTimers } from './timers.ts';
 
 async function settle(): Promise<void> {
     for (let index = 0; index < 12; index++) {
         await Promise.resolve();
-    }
-}
-
-class Port implements WorkerRequestPort {
-    readonly events = new EventTarget();
-    readonly messages: SnippetTransformInput[] = [];
-    stops = 0;
-    addEventListener = this.events.addEventListener.bind(this.events);
-    removeEventListener = this.events.removeEventListener.bind(this.events);
-
-    postMessage(input: SnippetTransformInput): void {
-        this.messages.push(input);
-    }
-
-    terminate(): void {
-        this.stops++;
-    }
-
-    answer(value: string): void {
-        const data: SnippetTransformOutput = { type: 'transformed', id: this.messages.at(-1)!.id, values: [value] };
-        this.events.dispatchEvent(Object.assign(new Event('message'), { data }));
     }
 }
 
@@ -37,10 +15,10 @@ function job(value: string) {
 
 function setup() {
     const timers = new ManualTimers(),
-        workers: Port[] = [];
+        workers: FakeTransformPort[] = [];
 
     const queue = new SnippetTransforms(() => {
-        const port = new Port();
+        const port = new FakeTransformPort();
         workers.push(port);
 
         return port;
@@ -62,7 +40,7 @@ test('project clients serialize exits and accepts without terminating each other
     expect(host.workers).toHaveLength(1);
     expect(host.workers[0]!.messages).toHaveLength(1);
 
-    host.workers[0]!.answer('A');
+    host.workers[0]!.answer(['A']);
 
     expect(await a).toEqual(['A']);
 
@@ -70,7 +48,7 @@ test('project clients serialize exits and accepts without terminating each other
 
     expect(host.workers[0]!.messages).toHaveLength(2);
 
-    host.workers[0]!.answer('B');
+    host.workers[0]!.answer(['B']);
 
     expect(await b).toEqual(['B']);
     expect(host.workers[0]!.stops).toBe(0);
@@ -87,7 +65,7 @@ test('idle release frees the worker and the next request starts a new one', asyn
 
     const a = lease.request(job('a'));
     await settle();
-    host.workers[0]!.answer('A');
+    host.workers[0]!.answer(['A']);
     await a;
     await settle();
     host.timers.advance(999);
@@ -103,7 +81,7 @@ test('idle release frees the worker and the next request starts a new one', asyn
 
     expect(host.workers).toHaveLength(2);
 
-    host.workers[1]!.answer('B');
+    host.workers[1]!.answer(['B']);
     await b;
     lease.dispose();
 });
@@ -121,13 +99,13 @@ test('newer queued accepts replace only pending accepts from their own editor', 
     expect(await refusal).toMatchObject({ kind: 'superseded' });
     expect(host.workers[0]!.stops).toBe(0);
 
-    host.workers[0]!.answer('E');
+    host.workers[0]!.answer(['E']);
     await exit;
     await settle();
 
     expect(host.workers[0]!.messages.at(-1)!.jobs[0]!.value).toBe('n');
 
-    host.workers[0]!.answer('N');
+    host.workers[0]!.answer(['N']);
     await newest;
     lease.dispose();
 });
@@ -145,7 +123,7 @@ test('invalidated queued work never reaches the worker and disposing one owner s
     const refusal = pending.catch((error) => error);
     await settle();
     current = false;
-    host.workers[0]!.answer('A');
+    host.workers[0]!.answer(['A']);
     await first;
 
     expect(await refusal).toMatchObject({ kind: 'superseded' });
@@ -177,7 +155,7 @@ test('queue and project disposal reject waiting work and ignore late answers', a
 
     expect(host.workers[0]!.stops).toBe(1);
 
-    host.workers[0]!.answer('late');
+    host.workers[0]!.answer(['late']);
 });
 
 test('the queued work and total input budgets refuse before starting a worker', async () => {
@@ -203,7 +181,7 @@ test('a project queue keeps its first clock while another editor retains the lea
 
     const a = new ManualTimers(),
         b = new ManualTimers(),
-        port = new Port();
+        port = new FakeTransformPort();
 
     const project = new ProjectLanguage(new FakeLanguageService(), { snippetTransformWorker: () => port });
 
@@ -213,7 +191,7 @@ test('a project queue keeps its first clock while another editor retains the lea
     first.dispose();
     const pending = second.request(job('a'));
     await settle();
-    port.answer('A');
+    port.answer(['A']);
     await pending;
     await settle();
     b.advance(1000);
@@ -245,8 +223,8 @@ test('disposing the active exit owner lets another editor continue on a new work
     expect(host.workers[0]!.stops).toBe(1);
     expect(host.workers).toHaveLength(2);
 
-    host.workers[0]!.answer('late');
-    host.workers[1]!.answer('B');
+    host.workers[0]!.answer(['late']);
+    host.workers[1]!.answer(['B']);
 
     expect(await b).toEqual(['B']);
 
@@ -263,13 +241,13 @@ test('expired exits free their FIFO slots before admitting a new accept', async 
     const old = Array.from({ length: 16 }, () => lease.request(job('old'), { kind: 'exit', current: () => current }).catch((error) => error));
     current = false;
     const next = lease.request(job('new')).catch((error) => error);
-    host.workers[0]!.answer('ACTIVE');
+    host.workers[0]!.answer(['ACTIVE']);
     await active;
     await settle();
 
     expect(host.workers[0]!.messages).toHaveLength(2);
 
-    host.workers[0]!.answer('NEW');
+    host.workers[0]!.answer(['NEW']);
 
     expect(await next).toEqual(['NEW']);
     expect((await Promise.all(old)).every((error) => error.kind === 'superseded')).toBe(true);

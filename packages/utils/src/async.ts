@@ -4,8 +4,8 @@ export { KeyedSerializer, Serializer } from './serializer.ts';
 export { SingleFlight } from './single-flight.ts';
 
 /*
- * Resolves after `ms`, or at once when the signal is raised. An abort resolves instead of rejecting:
- * every caller is a loop that checks the signal itself on its next turn.
+ * Resolves after `ms`, or at once when the signal is raised. An abort resolves instead of rejecting,
+ * so a caller that must tell the two apart checks the signal itself.
  */
 export function wait(ms: number, signal?: AbortSignal): Promise<void> {
     return new Promise((resolve) => {

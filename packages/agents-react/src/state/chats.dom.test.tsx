@@ -3,7 +3,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { ChatThreadInfo, ChatThreadItem } from '../chat-sink';
 import { ChatScopeContext, type ChatScope } from '../scope';
-import { useChats, useReportedModels, useReportedModelsByProvider } from './chats';
+import { useChats, useReportedModelsByProvider } from './chats';
 
 function infoOf(chatId: string, provider: ChatThreadInfo['provider'], model: string | null): ChatThreadInfo {
     return { chatId, provider, model, activeTurnId: null } as unknown as ChatThreadInfo;
@@ -22,8 +22,8 @@ test('the reported models stand through streamed text and follow a chat that app
     store.status(scope.keyOf('chat-2'), infoOf('chat-2', 'codex', 'gpt-5'));
 
     function Probe() {
-        const claude = [...useReportedModels('claude')].sort().join(',');
         const byProvider = useReportedModelsByProvider();
+        const claude = [...byProvider('claude')].sort().join(',');
         const codex = [...byProvider('codex')].sort().join(',');
 
         return `${claude}|${codex}`;

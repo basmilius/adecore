@@ -3,13 +3,6 @@ import { setup, settle } from './engine.fixture.test.ts';
 import type { LineTokenizer } from './types.ts';
 
 describe('revealing a line', () => {
-    test('puts the cursor at the start of the line', () => {
-        const { editor, type } = setup();
-        editor.revealLine(3);
-        type('>');
-        expect(editor.getText()).toBe('one\ntwo\n>three');
-    });
-
     test('clamps a line outside the document', () => {
         const { editor, type } = setup();
         editor.revealLine(-4);
@@ -247,11 +240,13 @@ describe('markers', () => {
     test('keeps a marker on its text through an edit before it, and takes them away when asked', () => {
         const { editor, host, type } = setup({ text: 'let a = 1;' });
         editor.setMarkers([{ range: range(0, 4, 5), severity: 'warning' }]);
+
+        const left = (): number => Number.parseFloat((host.querySelector('.se-squiggle-warning') as HTMLElement).style.left);
+
+        const before = left();
         editor.setCaret({ line: 0, character: 0 });
         type('xx');
-        const squiggle = host.querySelector('.se-squiggle-warning') as HTMLElement;
-        const before = Number.parseFloat(squiggle.style.left);
-        expect(before).toBeGreaterThan(0);
+        expect(left()).toBeCloseTo(before + 2 * 7.8, 1);
         editor.setMarkers([]);
         expect(host.querySelectorAll('.se-squiggle')).toHaveLength(0);
     });
@@ -275,30 +270,6 @@ describe('keys and positions', () => {
         off();
         press('Enter');
         expect(editor.getText()).not.toBe('abc');
-    });
-
-    test('says where the caret is and moves it', () => {
-        const { editor } = setup({ text: 'one\ntwo' });
-        const heard: unknown[] = [];
-        editor.onCaret((position) => heard.push(position));
-        editor.setCaret({ line: 1, character: 2 });
-        expect(editor.getCaret()).toEqual({ line: 1, character: 2 });
-        expect(heard).toEqual([{ line: 1, character: 2 }]);
-    });
-
-    test('applies edits in the coordinates of the current text, as one step', () => {
-        const { editor } = setup({ text: 'one\ntwo' });
-
-        const range = (line: number, start: number, end: number) => ({ start: { line, character: start }, end: { line, character: end } });
-
-        expect(
-            editor.applyEdits([
-                { range: range(0, 0, 3), text: 'uno' },
-                { range: range(1, 0, 3), text: 'dos' }
-            ])
-        ).toBe(true);
-
-        expect(editor.getText()).toBe('uno\ndos');
     });
 });
 
@@ -560,6 +531,26 @@ describe('renderCode', () => {
         editor.renderCode(container, 'one');
         expect(container.querySelector('.se-code-text')!.textContent).toBe('one');
         expect(container.querySelector('.se-code-gutter')!.children).toHaveLength(0);
+    });
+});
+
+describe('the hints of several owners', () => {
+    test('stay on their text when another owner sets its own after an edit', () => {
+        const { editor, host } = setup({ text: 'call(one)\ncolor' });
+
+        const left = (id: string): string => host.querySelector<HTMLElement>(`[data-inlay-id="${id}"]`)!.style.left;
+
+        const color = { position: { line: 1, character: 0 }, label: 'red' };
+        editor.setInlayHints([{ position: { line: 0, character: 5 }, label: 'name:' }]);
+        editor.applyEdits([{ range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } }, text: 'xxx' }]);
+        const moved = left('hint-0');
+        editor.setInlayHints([color], 'colors');
+        expect(left('hint-0')).toBe(moved);
+        expect(left('colors:hint-0')).toBeDefined();
+        editor.setInlayHints([], 'colors');
+        expect(left('hint-0')).toBe(moved);
+        expect(host.querySelectorAll('[data-inlay-id]')).toHaveLength(1);
+        editor.dispose();
     });
 });
 

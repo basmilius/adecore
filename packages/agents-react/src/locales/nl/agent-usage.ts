@@ -83,7 +83,8 @@ export default {
     },
     empty: {
         noTranscripts: 'Nog geen chats van Claude of Codex gevonden op deze machine.',
-        noUsage: 'Nog geen verbruik.'
+        noUsage: 'Nog geen verbruik.',
+        failed: 'Kon het verbruik niet lezen. Scan opnieuw.'
     },
     agents: {
         none: 'Geen agent-CLI geïnstalleerd.',

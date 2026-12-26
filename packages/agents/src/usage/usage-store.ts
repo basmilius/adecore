@@ -35,8 +35,8 @@ async function readOptional(path: string): Promise<Buffer | null> {
  * a path counted instead of adding to it.
  */
 export class UsageStore {
-    readonly usage = new Map<string, FileUsage>();
     readonly state = new Map<string, ScanState>();
+    private readonly usage = new Map<string, FileUsage>();
     private readonly dir: string;
     private pending: HistoryEntry[] = [];
     // What `records` answered, until a transcript counts something else.

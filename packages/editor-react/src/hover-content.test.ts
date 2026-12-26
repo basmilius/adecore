@@ -1,6 +1,6 @@
 import './test-setup.ts';
 import { describe, expect, test } from 'bun:test';
-import { docblockMarkdown, hoverSectionsOf, hoverTextOf, markdownParts, isEmptyHover, locationsOf, splitDocTags, splitSignatures } from './hover-content.ts';
+import { docblockMarkdown, hoverSectionsOf, hoverTextOf, markdownParts, isEmptyHover, splitDocTags, splitSignatures } from './hover-content.ts';
 
 describe('splitSignatures', () => {
     test('takes the leading code as the signature and the prose after the rule as the documentation', () => {
@@ -38,16 +38,6 @@ describe('hoverTextOf', () => {
     });
 });
 
-describe('locationsOf', () => {
-    test('lands links on the name of the symbol', () => {
-        const range = { start: { line: 1, character: 2 }, end: { line: 1, character: 5 } };
-
-        expect(locationsOf([{ targetUri: 'file:///a.ts', targetRange: range, targetSelectionRange: range }])).toEqual([{ uri: 'file:///a.ts', range }]);
-        expect(locationsOf(null)).toEqual([]);
-        expect(locationsOf({ uri: 'file:///b.ts', range })).toEqual([{ uri: 'file:///b.ts', range }]);
-    });
-});
-
 describe('splitDocTags', () => {
     test('takes the tags of the PHP server, a paragraph each', () => {
         const split = splitDocTags('Returns the cost.\n\n_@since_ 04-08-2024\n\n_@author_ Bas Milius <bas@mili.us>\n\n_@package_ Passly\\Data\\Dto');
@@ -74,6 +64,19 @@ describe('splitDocTags', () => {
         const text = 'Mail @bas about it.\n\n*@example*\n```ts\nshare()\n```';
 
         expect(splitDocTags(text)).toEqual({ markdown: text, tags: [] });
+    });
+
+    test('takes no tag from a fenced example', () => {
+        const text = '```ts\nuse(\n\n@Component\n\n)\n```';
+
+        expect(splitDocTags(text)).toEqual({ markdown: text, tags: [] });
+    });
+
+    test('takes the tags after a line that starts with a code span of three backticks', () => {
+        expect(splitDocTags('```share()``` counts.\n\n_@since_ 1.0')).toEqual({
+            markdown: '```share()``` counts.',
+            tags: [{ name: 'since', markdown: '1.0' }]
+        });
     });
 });
 
@@ -136,9 +139,30 @@ describe('hoverSectionsOf', () => {
             }
         ]);
     });
+
+    test('leaves an example in the prose after a leading signature', () => {
+        const [section] = hoverSectionsOf(splitSignatures('```ts\nfunction share(): number\n```\n---\nShare.\n\n```ts\nshare()\n```'));
+
+        expect(section!.signatures).toEqual([{ language: 'ts', code: 'function share(): number' }]);
+        expect(section!.markdown).toBe('Share.\n\n```ts\nshare()\n```');
+    });
+
+    test('does not split at a rule inside a fenced example', () => {
+        const markdown = 'Reads front matter:\n\n*@example*\n```yaml\n---\ntitle: a\n---\n```\n\nDone.';
+        const sections = hoverSectionsOf({ signatures: [], markdown: `${markdown}\n\n---\n\nMore.` });
+
+        expect(sections.map((section) => section.markdown)).toEqual([markdown, 'More.']);
+    });
 });
 
 describe('docblockMarkdown', () => {
+    test('leaves the tags in a code span or a fence as they are', () => {
+        const raw = 'Write `{@link Foo}`.\n\n```tsx\n<code>{value}</code>\n```';
+
+        expect(docblockMarkdown(raw, 'ts')).toBe(raw);
+        expect(docblockMarkdown('<code>a `b` c</code> and {@link Foo the `Foo`}', 'ts')).toBe('`a `b` c` and the `Foo`');
+    });
+
     test("turns an example in <code> into a block in the symbol's language and inline tags into code", () => {
         const raw =
             "Used within {@see Foo::bar()} and {@see\nBaz::qux()}, or {@link Model the model}.\n\n<code>\nclass Post extends Model {\n    #[Alias('user_id')]\n}\n</code>\n\nThen <code>a &lt; b</code>.";

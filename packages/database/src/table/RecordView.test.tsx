@@ -1,27 +1,10 @@
 import { describe, expect, test } from 'bun:test';
-import { UIProvider } from '@adecore/ui';
 import { setFormatSource } from '@adecore/ui/format';
 import { fakeFormatSource } from '@adecore/ui/testing';
-import i18next from 'i18next';
-import type { ReactNode } from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
-import type { DatabaseClient } from '../client/types.ts';
-import { DatabaseProvider } from '../DatabaseProvider.tsx';
 import { EnumPicker } from '../grid/EnumPicker.tsx';
 import type { GridColumn, GridRow } from '../grid/types.ts';
+import { render } from '../testing/markup.tsx';
 import { RecordView } from './RecordView.tsx';
-
-const i18n = i18next.createInstance();
-
-await i18n.init({ lng: 'en', fallbackLng: 'en', resources: {}, interpolation: { escapeValue: false } });
-
-function render(node: ReactNode): string {
-    return renderToStaticMarkup(
-        <UIProvider i18n={i18n}>
-            <DatabaseProvider client={{} as DatabaseClient}>{node}</DatabaseProvider>
-        </UIProvider>
-    );
-}
 
 const columns: GridColumn[] = [
     { name: 'id', type: 'int', kind: 'integer', primaryKey: true },
@@ -71,18 +54,15 @@ describe('RecordView', () => {
         const previous = setFormatSource(source);
 
         try {
-            const markup = renderToStaticMarkup(
-                <UIProvider i18n={i18n}>
-                    <DatabaseProvider client={{} as DatabaseClient} numberNotation="region">
-                        {view(0, {
-                            columns: [
-                                { name: 'person_id', type: 'bigint', kind: 'integer' },
-                                { name: 'amount', type: 'decimal(10,2)', kind: 'decimal' }
-                            ],
-                            rows: [{ key: 'row:0', number: 1, cells: ['9007199254740993', '12900.50'] }]
-                        })}
-                    </DatabaseProvider>
-                </UIProvider>
+            const markup = render(
+                view(0, {
+                    columns: [
+                        { name: 'person_id', type: 'bigint', kind: 'integer' },
+                        { name: 'amount', type: 'decimal(10,2)', kind: 'decimal' }
+                    ],
+                    rows: [{ key: 'row:0', number: 1, cells: ['9007199254740993', '12900.50'] }]
+                }),
+                { numberNotation: 'region' }
             );
 
             expect(markup).toContain('value="9007199254740993"');

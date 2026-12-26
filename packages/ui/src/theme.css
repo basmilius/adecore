@@ -137,9 +137,7 @@
     --scene-arrive: cubic-bezier(0.34, 1.5, 0.55, 1);
 }
 
-/* The theme attribute sits on `<html>`, the element the light rule above lands on too, so a token
-   derived there with `var()` resolves against these values, and a value that does not change
-   between themes is not repeated here. */
+/* A plain value that does not change between the themes is not repeated here. */
 [data-theme="dark"] {
     color-scheme: dark;
     --bg: #0d0d10;
@@ -202,7 +200,6 @@
     --chart-3: #199e70;
     --chart-4: #c98500;
     --chart-5: #d55181;
-    --chart-6: #008300;
     --file-icon-gray: #adadb1;
     --file-icon-red: #ff6762;
     --file-icon-vermilion: #d5512f;
@@ -991,8 +988,7 @@
     .ade-workspace[data-layout="roomy"] > .ade-workspace-sheet { box-shadow: 0 0 0 1px var(--border); }
     /* Roomy's toolbar and panes round their own corners, so the sheet's corners on the window's top and bottom stay square. */
     .ade-workspace[data-layout="roomy"] > .ade-workspace-sheet { border-radius: 0; }
-    .ade-workspace[data-layout="roomy"] > .ade-workspace-sheet::before,
-    .ade-workspace[data-layout="roomy"] > .ade-workspace-sheet::after { display: none; }
+    .ade-workspace[data-layout="roomy"] > .ade-workspace-sheet::before { display: none; }
     .ade-workspace[data-layout="roomy"] { --workspace-ground: var(--separator); }
     .ade-workspace[data-layout="roomy"] > .ade-workspace-sheet > .ade-workspace-center { gap: 8px; }
     .ade-workspace[data-layout="roomy"] > .ade-workspace-sheet > .ade-workspace-sidebar:not([data-auto]) { margin-right: 8px; }

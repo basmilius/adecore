@@ -1,4 +1,5 @@
 import type { DefaultTheme } from 'vitepress';
+import { PACKAGE_AREAS } from './packages.ts';
 
 function group(text: string, items: [string, string][]): DefaultTheme.SidebarItem {
     return {
@@ -8,55 +9,7 @@ function group(text: string, items: [string, string][]): DefaultTheme.SidebarIte
     };
 }
 
-/* The packages by area, as `[label, folder]`, in the order the nav and the guide list them. */
-const PACKAGES: [string, [string, string][]][] = [
-    [
-        'Interface',
-        [
-            ['UI', 'ui'],
-            ['Charts', 'charts'],
-            ['Terminal', 'terminal']
-        ]
-    ],
-    [
-        'Agents',
-        [
-            ['Agent contracts', 'agent-contracts'],
-            ['Agents', 'agents'],
-            ['Agent views', 'agents-react'],
-            ['Intelligent UI', 'intelligent-ui']
-        ]
-    ],
-    [
-        'Editor',
-        [
-            ['Editor core', 'editor-core'],
-            ['Editor', 'editor'],
-            ['Editor views', 'editor-react'],
-            ['LSP', 'lsp'],
-            ['Merge', 'merge']
-        ]
-    ],
-    [
-        'Platform',
-        [
-            ['Shell', 'shell'],
-            ['Service', 'service'],
-            ['Database', 'database'],
-            ['Utils', 'utils']
-        ]
-    ],
-    [
-        'Canvas',
-        [
-            ['Drawing', 'drawing'],
-            ['Diagram', 'diagram'],
-            ['Plan', 'plan']
-        ]
-    ]
-];
-
-const folders = PACKAGES.flatMap(([, packages]) => packages.map(([, folder]) => folder));
+const folders = PACKAGE_AREAS.flatMap(({ packages }) => packages.map(({ folder }) => folder));
 
 export const nav: DefaultTheme.NavItem[] = [
     { text: 'Guide', link: '/guide/', activeMatch: '^/guide/' },
@@ -65,9 +18,9 @@ export const nav: DefaultTheme.NavItem[] = [
         activeMatch: `^/(${folders.join('|')})/`,
         items: [
             { text: 'Choosing packages', link: '/guide/packages' },
-            ...PACKAGES.map(([area, packages]) => ({
-                text: area,
-                items: packages.map(([label, folder]) => ({ text: label, link: `/${folder}/` }))
+            ...PACKAGE_AREAS.map(({ title, packages }) => ({
+                text: title,
+                items: packages.map(({ label, folder }) => ({ text: label, link: `/${folder}/` }))
             }))
         ]
     },
@@ -91,10 +44,10 @@ const guide: DefaultTheme.SidebarItem[] = [
 const reference: DefaultTheme.SidebarItem[] = [
     group('Reference', [['All packages', '/reference/']]),
     // Every package keeps its reference at the same place in its folder.
-    ...PACKAGES.map(([area, packages]) =>
+    ...PACKAGE_AREAS.map(({ title, packages }) =>
         group(
-            area,
-            packages.map(([label, folder]): [string, string] => [label, `/${folder}/reference`])
+            title,
+            packages.map(({ label, folder }): [string, string] => [label, `/${folder}/reference`])
         )
     )
 ];

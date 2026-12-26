@@ -75,6 +75,11 @@ describe('the diagram document', () => {
             })
         ).toContain('"projects"');
     });
+
+    test('a group that lists a node twice is not reported as two groups', () => {
+        const problem = diagramProblemIn({ ...example, groups: [{ id: 'daemon', label: 'Daemon', wraps: ['sessions', 'sessions'] }] });
+        expect(problem).toBe('The group "daemon" wraps "sessions" twice');
+    });
 });
 
 describe('the size of a diagram', () => {

@@ -28,7 +28,7 @@ Some CLIs keep one sign-in for all of their folders. agy 1.5 keeps a Google sign
 
 - `variables(env)` are laid over the environment of every account in a folder other than the CLI's own, after the account's own variables. No account may set them by hand. Antigravity sets `SSH_CONNECTION` to the host's own value, or to a stand-in.
 - `defaultFolder` is the folder the default account runs in instead of the CLI's own. The service makes it on the first start, and a check gives it the host's `install` and the links below. Without it the default account stays in the CLI's own folder.
-- `links` are entries of the CLI's own folder that every account's folder links to, such as the person's global skills and rules. A link whose entry is gone is removed, and an empty folder the CLI made in a link's place gives way to the link. Real content in the way stays and is named in the status message. On Windows only folders are linked, as junctions.
+- `links` are entries of the CLI's own folder that every account's folder links to, such as the person's global skills and rules. A link whose entry is gone is removed, and an empty folder the CLI made in a link's place gives way to the link. Real content in the way, or a link that leads to somewhere outside the CLI's own folder, stays and is named in the status message. On Windows only folders are linked, as junctions.
 
 `createAntigravityProvider({ defaultHome })` turns this on for the default account too; `antigravityDefaultHome(dataDir)` puts it beside the folders of the other accounts. A person then signs every account in with `agy acp --login` in a terminal under that account, since no browser opens. The sign-in of the person's own `agy` in `~/.gemini` is no longer shared with the host.
 
@@ -44,7 +44,7 @@ A host that starts a CLI for its default account without its accounts at hand, s
 
 ## Secrets
 
-A variable marked `sensitive` goes to the macOS login keychain, never to `providers.json`. On other platforms it fails with `secrets-unavailable`. Clients get it as `''` with `valueRedacted: true`, and saving that back keeps the stored value. A sensitive value holds printable ASCII only.
+A variable marked `sensitive` goes to the macOS login keychain, never to `providers.json`. On other platforms it fails with `secrets-unavailable`. Clients get it as `''` with `valueRedacted: true`, and saving that back keeps the stored value. A sensitive value holds printable ASCII only, at most 1,900 characters.
 
 ```ts
 import type { AccountsHost } from '@adecore/agents/providers';

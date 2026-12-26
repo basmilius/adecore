@@ -48,13 +48,7 @@ export class SymbolPickerFeature {
             const entries = entriesOf(await this.language.service.documentSymbols(uri));
             popups.slot('symbols').set({ file: basenameOf(this.language.uri), entries });
         } catch (error) {
-            if (!(error instanceof StaleResultError)) {
-                this.language.project.host.notify?.({
-                    id: TOAST_ID,
-                    kind: 'error',
-                    title: this.language.project.i18n.t('editor:language.symbols.failed', { message: messageOf(error) })
-                });
-            }
+            this.fail(error);
         }
     }
 
@@ -84,12 +78,30 @@ export class SymbolPickerFeature {
             return [];
         }
 
-        return workspaceEntriesOf(await this.language.service.workspaceSymbols(uri, text, { signal }));
+        try {
+            return workspaceEntriesOf(await this.language.service.workspaceSymbols(uri, text, { signal }));
+        } catch (error) {
+            if (!signal.aborted) {
+                this.fail(error);
+            }
+
+            throw error;
+        }
     }
 
     goToWorkspace(entry: WorkspaceEntry): void {
         this.close();
         const location: Location = { uri: entry.uri, range: { start: { line: entry.line, character: 0 }, end: { line: entry.line, character: 0 } } };
         this.language.goTo(location);
+    }
+
+    private fail(error: unknown): void {
+        if (!(error instanceof StaleResultError)) {
+            this.language.project.host.notify?.({
+                id: TOAST_ID,
+                kind: 'error',
+                title: this.language.project.i18n.t('editor:language.symbols.failed', { message: messageOf(error) })
+            });
+        }
     }
 }

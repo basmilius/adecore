@@ -1,9 +1,6 @@
 /* The name a tree's shadow stylesheet colors with `::highlight()`. One registry entry is shared by every tree on the page. */
 export const MATCH_HIGHLIGHT = 'adecore-tree-match';
 
-// The copies of a name the engine keeps for truncation, which the tree's stylesheet hides.
-const HIDDEN_PARTS = '[data-truncate-content="overflow"], [data-truncate-marker-cell], [data-truncate-fill]';
-
 let shared: Highlight | null = null;
 
 /* Null where the browser has no CSS Custom Highlight API; the names are then drawn without a mark. */
@@ -63,9 +60,7 @@ export function rangesOfMatches(rows: readonly HTMLElement[], query: string): Ra
         const walker = row.ownerDocument.createTreeWalker(content, NodeFilter.SHOW_TEXT);
 
         for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
-            if (node.parentElement?.closest(HIDDEN_PARTS) === null) {
-                nodes.push(node as Text);
-            }
+            nodes.push(node as Text);
         }
 
         const starts: number[] = [];

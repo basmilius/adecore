@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { attachmentImageMime, type AgentKind, type ChatAttachment, type ModelSelection, type RuntimeMode } from '@adecore/agent-contracts';
 import { isWithin } from '@adecore/utils/path';
 import { isRecord } from '@adecore/utils/record';
-import { systemClock } from '../clock.ts';
+import { systemClock, type Clock } from '../clock.ts';
 import { errorText } from '../error-text.ts';
 import { MODE_ORDER } from '../modes.ts';
 import { certainlyWithin, strayPath } from './acp-paths.ts';
@@ -31,6 +31,7 @@ import {
     sessionUpdateOf,
     WRITING_KINDS,
     type AcpAgentCapabilities,
+    type AcpAnswer,
     type AcpAuthMethod,
     type AcpModeMap,
     type AcpPermission,
@@ -42,7 +43,7 @@ import {
 } from './acp-protocol.ts';
 import { soleAgentSignIn } from './acp-sign-in.ts';
 import { AcpSubagents } from './acp-subagents.ts';
-import { acpInitialize, AcpV2Session, sessionV1, type AcpIdleResult, type AcpTurnState } from './acp-versions.ts';
+import { acpInitialize, AcpV2Sessions, sessionV1, type AcpIdleResult, type AcpTurnState } from './acp-versions.ts';
 import type {
     ApprovalDecision,
     BackendChange,
@@ -174,6 +175,10 @@ interface PromptState {
     promptId: string | undefined;
     cancelled: boolean;
     started: boolean;
+    // The agent answered a request of this turn.
+    answered: boolean;
+    // The session still ran a turn when this prompt went out, so an idle before the agent takes the prompt ends that one.
+    crosses: boolean;
     // `session/prompt` requests in flight for this turn: a steer sends one more, and only the last answer ends the turn.
     requests: number;
     // Steers waiting for the agent to take them, which it shows by answering a request of the turn.
@@ -235,6 +240,16 @@ function opensWake(event: BackendEvent): boolean {
     }
 }
 
+function trackCalls(running: Set<string>, events: readonly BackendEvent[]): void {
+    for (const event of events) {
+        if (event.type === 'tool.started') {
+            running.add(event.ref);
+        } else if (event.type === 'tool.done') {
+            running.delete(event.ref);
+        }
+    }
+}
+
 /* What a prompt carries of files, in bytes. A file over its limit stays a path or a link the agent opens with its own tools. */
 export const ACP_PROMPT_LIMITS = {
     // The text of one mentioned file, and of every mentioned file of a prompt together.
@@ -293,7 +308,7 @@ function mcpNameClash(servers: readonly ChatMcpServer[]): [string, string] | nul
  * (new, or the chat's own resumed or loaded), sets the mode and the model, and only then takes a turn.
  * A turn is one `session/prompt` request and ends on its response, or for Copilot on its root agent's
  * `assistant.idle` while the response is still held (`foreground`). An agent that answers `initialize`
- * with version 2 has its frames turned into those of version 1 first (`AcpV2Session`), and its turn
+ * with version 2 has its frames turned into those of version 1 first (`AcpV2Sessions`), and its turn
  * ends when its session goes idle. The client advertises no file
  * system and no terminal, so the agent works with its own tools.
  */
@@ -305,7 +320,9 @@ class AcpBackend implements ChatBackend {
     private readonly protocol: AcpProtocol;
     private readonly subagents: AcpSubagents;
     // Set while the agent speaks version 2, whose frames it turns into those of version 1.
-    private v2: AcpV2Session | null = null;
+    private v2: AcpV2Sessions | null = null;
+    // Whether the session last said it runs, which only version 2 does.
+    private busy = false;
     private transport: JsonRpcTransport | null = null;
     private capabilities: AcpAgentCapabilities | null = null;
     // The launch's MCP servers whose transport the agent takes, which every session request names.
@@ -380,14 +397,22 @@ class AcpBackend implements ChatBackend {
             this.launch.now
         );
 
+        this.nameMcpTools(protocol);
+
+        return protocol;
+    }
+
+    private nameMcpTools(protocol: AcpProtocol): void {
         if (this.spec.mcpToolPrefix !== undefined) {
             protocol.nameMcpTools(
                 this.spec.mcpToolPrefix,
                 this.mcpServers.map((server) => server.name)
             );
         }
+    }
 
-        return protocol;
+    private get clock(): Clock {
+        return this.launch.clock ?? systemClock;
     }
 
     get running(): boolean {
@@ -450,7 +475,8 @@ class AcpBackend implements ChatBackend {
             this.spec.kind === 'copilot' ? COPILOT_CLIENT_META : undefined
         );
 
-        this.v2 = spoken === 2 ? new AcpV2Session() : null;
+        this.v2 = spoken === 2 ? new AcpV2Sessions() : null;
+        this.busy = false;
         const floor = this.spec.minVersion;
         const version = capabilities.agent?.version;
 
@@ -462,14 +488,7 @@ class AcpBackend implements ChatBackend {
         this.capabilities = capabilities;
         this.spec.onAuth?.(capabilities.auth);
         this.mcpServers = this.reachableMcpServers(capabilities);
-
-        if (this.spec.mcpToolPrefix !== undefined) {
-            this.protocol.nameMcpTools(
-                this.spec.mcpToolPrefix,
-                this.mcpServers.map((server) => server.name)
-            );
-        }
-
+        this.nameMcpTools(this.protocol);
         const info = await this.openSession(transport, capabilities);
         // A copy, since a host that fills its catalog from `onSession` keeps what the session offered when it opened.
         const session = structuredClone(info);
@@ -922,7 +941,18 @@ class AcpBackend implements ChatBackend {
         }
 
         const prompt = this.promptBlocks(input);
-        const turn: PromptState = { promptId: input.promptId, cancelled: false, started: false, requests: 0, steers: [], tools: new Set() };
+
+        const turn: PromptState = {
+            promptId: input.promptId,
+            cancelled: false,
+            started: false,
+            answered: false,
+            crosses: this.busy,
+            requests: 0,
+            steers: [],
+            tools: new Set()
+        };
+
         this.prompt = turn;
         this.forgetWake();
         this.emit({ type: 'quiet.watch' });
@@ -941,6 +971,7 @@ class AcpBackend implements ChatBackend {
                 }
 
                 turn.requests -= 1;
+                turn.answered = true;
 
                 for (const take of turn.steers.splice(0)) {
                     take();
@@ -974,6 +1005,11 @@ class AcpBackend implements ChatBackend {
                     return;
                 }
 
+                // Over version 2 a refused steer leaves the turn the agent took before it running.
+                if (this.v2 !== null && turn.answered) {
+                    return;
+                }
+
                 // A process that went has its exit tell the thread; anything else ends this turn alone.
                 if (transport.alive && this.prompt === turn && turn.requests === 0) {
                     this.closePrompt();
@@ -999,19 +1035,27 @@ class AcpBackend implements ChatBackend {
             return Promise.resolve(false);
         }
 
+        const context = this.contextPending;
         const prompt = this.promptBlocks(input);
 
         return new Promise<boolean>((resolve, reject) => {
-            turn.steers.push(() => resolve(true));
+            // Over version 2 the answer to an earlier prompt says nothing of this one.
+            if (this.v2 === null) {
+                turn.steers.push(() => resolve(true));
+            }
 
-            this.requestPrompt(transport, turn, prompt).catch((error: unknown) => {
-                // A refusal is an answer: the message waits for the next turn. Anything else leaves the outcome unknown.
-                if (error instanceof JsonRpcError) {
-                    resolve(false);
-                } else {
-                    reject(error);
+            this.requestPrompt(transport, turn, prompt).then(
+                () => resolve(true),
+                (error: unknown) => {
+                    // A refusal is an answer: the message waits for the next turn. Anything else leaves the outcome unknown.
+                    if (error instanceof JsonRpcError) {
+                        this.contextPending ??= context;
+                        resolve(false);
+                    } else {
+                        reject(error);
+                    }
                 }
-            });
+            );
         });
     }
 
@@ -1046,7 +1090,7 @@ class AcpBackend implements ChatBackend {
     /* ACP has no call to fold the context, so an agent that lists a `compact` command gets it as a prompt. */
     compact(): void {
         if (this.transport && !this.commandsListed) {
-            this.compactHeld ??= (this.launch.clock ?? systemClock).setTimeout(() => this.releaseCompact(), COMMANDS_WAIT_MS);
+            this.compactHeld ??= this.clock.setTimeout(() => this.releaseCompact(), COMMANDS_WAIT_MS);
 
             return;
         }
@@ -1065,7 +1109,7 @@ class AcpBackend implements ChatBackend {
 
     private forgetCompact(): void {
         if (this.compactHeld !== null) {
-            (this.launch.clock ?? systemClock).clearTimeout(this.compactHeld);
+            this.clock.clearTimeout(this.compactHeld);
             this.compactHeld = null;
         }
     }
@@ -1076,7 +1120,11 @@ class AcpBackend implements ChatBackend {
                 this.protocol.beginCompaction();
             }
 
+            // An agent reads a command only at the start of a prompt, so the pending context waits for the next message.
+            const context = this.contextPending;
+            this.contextPending = null;
             this.sendTurn({ text: '/compact', preamble: null, attachments: [], mentions: [], skills: [] });
+            this.contextPending = context;
 
             return;
         }
@@ -1159,12 +1207,13 @@ class AcpBackend implements ChatBackend {
 
         const turn = this.prompt;
         const idle = turn === null;
+        this.forgetCompact();
 
         if (turn !== null) {
             turn.cancelled = true;
 
             if (stop.byPerson === true) {
-                this.stopDeadline ??= (this.launch.clock ?? systemClock).setTimeout(() => this.endUnstopped(transport, turn), STOP_DEADLINE_MS);
+                this.stopDeadline ??= this.clock.setTimeout(() => this.endUnstopped(transport, turn), STOP_DEADLINE_MS);
             }
         }
 
@@ -1191,7 +1240,7 @@ class AcpBackend implements ChatBackend {
         this.prompt = null;
 
         if (this.stopDeadline !== null) {
-            (this.launch.clock ?? systemClock).clearTimeout(this.stopDeadline);
+            this.clock.clearTimeout(this.stopDeadline);
             this.stopDeadline = null;
         }
     }
@@ -1207,14 +1256,7 @@ class AcpBackend implements ChatBackend {
             return;
         }
 
-        this.transport = null;
-        this.closePrompt();
-        this.released.clear();
-        this.daemons.clear();
-        this.forgetWake();
-        this.forgetCompact();
-        this.cancelRequests();
-        this.subagents.clear();
+        this.letGo();
 
         this.emit({
             type: 'note',
@@ -1229,29 +1271,15 @@ class AcpBackend implements ChatBackend {
     }
 
     respondApproval(requestId: string, decision: ApprovalDecision): boolean {
-        const answer = this.answer(requestId, decision);
-
-        if (!answer) {
-            return false;
-        }
-
-        if (!this.respond(requestId, answer.rpcId, answer.result)) {
-            return false;
-        }
-
-        this.emitAll(answer.events);
-
-        return true;
+        return this.deliver(requestId, this.answer(requestId, decision));
     }
 
     respondQuestion(requestId: string, answers: Record<string, string>): boolean {
-        const answer = this.protocol.answerQuestion(requestId, answers);
+        return this.deliver(requestId, this.protocol.answerQuestion(requestId, answers));
+    }
 
-        if (!answer) {
-            return false;
-        }
-
-        if (!this.respond(requestId, answer.rpcId, answer.result)) {
+    private deliver(requestId: string, answer: AcpAnswer | null): boolean {
+        if (!answer || !this.respond(requestId, answer.rpcId, answer.result)) {
             return false;
         }
 
@@ -1459,16 +1487,23 @@ class AcpBackend implements ChatBackend {
      */
     private turnState(state: AcpTurnState): void {
         const turn = this.prompt;
+        this.busy = state.state === 'running';
 
         if (state.state === 'running') {
             if (turn === null) {
                 this.woken ??= { spoken: false, tools: new Set() };
+            } else {
+                turn.started = true;
             }
 
             return;
         }
 
         if (turn !== null) {
+            if (turn.crosses && !turn.started && !turn.answered) {
+                return;
+            }
+
             this.report(state.result);
             this.closePrompt();
             this.keepDaemons();
@@ -1502,7 +1537,7 @@ class AcpBackend implements ChatBackend {
     }
 
     /* The answer to a permission request, of the chat's own session or of a subagent's. */
-    private answer(requestId: string, decision: ApprovalDecision): { rpcId: number | string; result: unknown; events: BackendEvent[] } | null {
+    private answer(requestId: string, decision: ApprovalDecision): AcpAnswer | null {
         return this.subagents.answer(requestId, decision) ?? this.protocol.answer(requestId, decision);
     }
 
@@ -1643,14 +1678,7 @@ class AcpBackend implements ChatBackend {
             return;
         }
 
-        for (const event of events) {
-            if (event.type === 'tool.started') {
-                woken.tools.add(event.ref);
-            } else if (event.type === 'tool.done') {
-                woken.tools.delete(event.ref);
-            }
-        }
-
+        trackCalls(woken.tools, events);
         this.hearQuiet();
     }
 
@@ -1669,10 +1697,9 @@ class AcpBackend implements ChatBackend {
     }
 
     private endWakeSoon(): void {
-        const clock = this.launch.clock ?? systemClock;
         this.clearWakeEnd();
 
-        this.wakeEnd = clock.setTimeout(() => {
+        this.wakeEnd = this.clock.setTimeout(() => {
             this.wakeEnd = null;
 
             if (this.prompt === null && this.woken !== null) {
@@ -1694,13 +1721,7 @@ class AcpBackend implements ChatBackend {
             return;
         }
 
-        for (const event of events) {
-            if (event.type === 'tool.started') {
-                turn.tools.add(event.ref);
-            } else if (event.type === 'tool.done') {
-                turn.tools.delete(event.ref);
-            }
-        }
+        trackCalls(turn.tools, events);
 
         if (turn.tools.size === 0 && !this.protocol.asking) {
             this.emit({ type: 'quiet.watch' });
@@ -1709,7 +1730,7 @@ class AcpBackend implements ChatBackend {
 
     private clearWakeEnd(): void {
         if (this.wakeEnd !== null) {
-            (this.launch.clock ?? systemClock).clearTimeout(this.wakeEnd);
+            this.clock.clearTimeout(this.wakeEnd);
             this.wakeEnd = null;
         }
     }
@@ -1788,11 +1809,8 @@ class AcpBackend implements ChatBackend {
         }
     }
 
-    private handleExit(transport: JsonRpcTransport, exitCode: number | null, stderr: string | null, signal: string | null): void {
-        if (this.transport !== transport) {
-            return;
-        }
-
+    /* Drops the process and everything that only counted while it ran. */
+    private letGo(): void {
         this.transport = null;
         this.closePrompt();
         this.released.clear();
@@ -1802,6 +1820,14 @@ class AcpBackend implements ChatBackend {
         this.forgetCompact();
         this.cancelRequests();
         this.subagents.clear();
+    }
+
+    private handleExit(transport: JsonRpcTransport, exitCode: number | null, stderr: string | null, signal: string | null): void {
+        if (this.transport !== transport) {
+            return;
+        }
+
+        this.letGo();
 
         if (this.resuming) {
             return;

@@ -5,14 +5,13 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { ChatHostProvider, type ChatHost } from '../../../host/host';
 import { UiReplyNavigationContext } from '../reply-context';
+import { context, drawn } from './drawn-reply.fixture.test';
 import { uiReplyParts } from './reply-parts';
 import { UiReply } from './UiReply';
 
 // A stopped clock, so a slow runner cannot spend the time budget of a UI block before it is built.
 beforeEach(() => setSystemTime(Date.now()));
 afterEach(() => setSystemTime());
-
-const context = { scopeId: 'scope', chatId: 'chat', itemId: 'item', phase: 'final' as const };
 
 test('interleaves prose and several blocks while rejecting overlapping or invalid ranges', () => {
     const text = 'Before\n```ui\n<Summary>One</Summary>\n```\nMiddle\n```ui\n<Summary>Two</Summary>\n```\nAfter';
@@ -39,13 +38,6 @@ test('renders compiled nodes in the actual reply composition and falls back for 
     const future = [{ ...blocks[0], catalogVersion: 999, fallback: 'Future fallback' }];
     expect(renderToStaticMarkup(createElement(UiReply, { text, blocks: future, context }))).toContain('Future fallback');
 });
-
-function drawn(source: string, extra: Partial<Omit<typeof context, 'phase'>> & { phase?: 'streaming' | 'final' } = {}, host: Partial<ChatHost> = {}): string {
-    const text = '```ui\n' + source + '\n```';
-    const blocks = compileUi(text, { id: 'item', final: true });
-
-    return renderToStaticMarkup(createElement(ChatHostProvider, { host }, createElement(UiReply, { text, blocks, context: { ...context, ...extra } })));
-}
 
 test('draws written prose as inline Markdown and keeps the space beside a tag', () => {
     const markup = drawn('<Callout tone="info">Use **bold**, *this* and `code` <Tag>new</Tag> now</Callout>');
@@ -143,14 +135,28 @@ test('an answered block restores its selected input and closes every choice and 
         turnId: 'turn'
     };
 
-    const markup = renderToStaticMarkup(
-        createElement(UiReply, { text, blocks, context: { ...context, itemId: 'answered-item' }, answers: { [blocks[0].id]: answer } })
-    );
+    const host: Partial<ChatHost> = { intelligentUi: { sendChoice: async () => 'sent' } };
 
-    expect(markup).toContain('Build 4');
-    expect(markup).toContain('aria-disabled="true"');
-    expect(markup).toContain('disabled');
-    expect(markup).toMatch(/Answered|blocks\.answered/);
+    // Each render is a scope of its own, since a block keeps its input for as long as the page lasts.
+    const render = (scopeId: string, answers?: Record<string, typeof answer>) =>
+        renderToStaticMarkup(
+            createElement(
+                ChatHostProvider,
+                { host },
+                createElement(UiReply, { text, blocks, context: { ...context, scopeId, itemId: 'answered-item' }, answers })
+            )
+        );
+
+    const closedInput = /<input[^>]* disabled=""/;
+    const open = render('open');
+    expect(open).toContain('Build 2');
+    expect(open).not.toContain('aria-disabled="true"');
+    expect(open).not.toMatch(closedInput);
+    const answered = render('answered', { [blocks[0].id]: answer });
+    expect(answered).toContain('Build 4');
+    expect(answered).toContain('aria-disabled="true"');
+    expect(answered).toMatch(closedInput);
+    expect(answered).toMatch(/Answered|blocks\.answered/);
 });
 
 test('a jump highlights only its original block revision and leaves both blocks focusable', () => {
@@ -190,7 +196,6 @@ test('numbers in written prose resolve to Sources without changing code, express
 test('a primary choice comes first in the document, not only on screen', () => {
     const markup = drawn('<Choices><Choice>Leave it</Choice><Choice primary={true}>Fix it</Choice></Choices>');
     expect(markup.indexOf('Fix it')).toBeLessThan(markup.indexOf('Leave it'));
-    expect(markup).not.toContain('order-first');
 });
 
 test('an event with a time nobody can read keeps its place in the timeline with the time as written, and an older client keeps a newer component per node', () => {

@@ -1,10 +1,11 @@
-import { describe, expect, jest, test } from 'bun:test';
-import type { AgentEventType, AgentRequestType, ChatBookmark, ChatEvent, ChatHistoryResult, ChatVisual, ProviderInfo } from '@adecore/agent-contracts';
+import { describe, expect, jest, spyOn, test } from 'bun:test';
+import type { AgentRequestType, ChatBookmark, ChatEvent, ChatHistoryResult, ChatVisual, ProviderInfo } from '@adecore/agent-contracts';
 import type { Tolerant } from '@adecore/agent-contracts/tolerance';
 import { ChatClient } from './chat-client';
 import type { ChatPage, ChatSink, ChatThreadInfo, ChatThreadItem } from './chat-sink';
 import { chatSink, useChats } from './state/chats';
-import { ChatTransportError, type ChatEventMap, type ChatRequestMap, type ChatTransport, type ChatTransportStatus } from './transport';
+import { ChatTransportError, type ChatRequestMap } from './transport';
+import { FakeLink } from './transport.fixture.test';
 
 type Call = { type: AgentRequestType; payload: unknown };
 
@@ -26,8 +27,7 @@ function info(chatId: string): ChatThreadInfo {
     };
 }
 
-class FakeTransport implements ChatTransport {
-    status: ChatTransportStatus = 'open';
+class FakeTransport extends FakeLink {
     readonly calls: Call[] = [];
     items: ChatThreadItem[] = [];
     // What `chat.list` answers: every chat the host has loaded, attached here or not.
@@ -46,11 +46,11 @@ class FakeTransport implements ChatTransport {
     sendsOnce = false;
     // How many sends the link drops before their answer comes.
     dropSends = 0;
+    // Whether the link drops before the answer to `chat.kill` comes.
+    dropKill = false;
     // Chats `skills.list` no longer finds, as a chat closed while its request was on the wire.
     readonly skillsGone = new Set<string>();
     private readonly created = new Set<string>();
-    private readonly statusHandlers = new Set<(status: ChatTransportStatus) => void>();
-    private readonly eventHandlers = new Map<string, Set<(payload: unknown) => void>>();
 
     request<T extends AgentRequestType>(type: T, payload: ChatRequestMap[T]['payload']): Promise<ChatRequestMap[T]['result']> {
         this.calls.push({ type, payload });
@@ -96,6 +96,14 @@ class FakeTransport implements ChatTransport {
                 }
 
                 return Promise.resolve({ queued: false, turnId: 'turn-test' } as ChatRequestMap[T]['result']);
+            case 'chat.kill':
+                if (this.dropKill) {
+                    this.setStatus('closed');
+
+                    return Promise.reject(new ChatTransportError('disconnected', 'The link closed before the answer'));
+                }
+
+                return Promise.resolve({} as ChatRequestMap[T]['result']);
             case 'chat.removeVisual':
                 return Promise.resolve({ visuals: [] } as ChatRequestMap[T]['result']);
             case 'chat.list':
@@ -112,43 +120,6 @@ class FakeTransport implements ChatTransport {
                 } as ChatRequestMap[T]['result']);
             default:
                 return Promise.resolve({} as ChatRequestMap[T]['result']);
-        }
-    }
-
-    on<E extends AgentEventType>(event: E, handler: (payload: ChatEventMap[E]) => void): () => void {
-        let handlers = this.eventHandlers.get(event);
-
-        if (!handlers) {
-            handlers = new Set();
-            this.eventHandlers.set(event, handlers);
-        }
-
-        handlers.add(handler as (payload: unknown) => void);
-
-        return () => {
-            handlers.delete(handler as (payload: unknown) => void);
-        };
-    }
-
-    subscribeStatus(handler: (status: ChatTransportStatus) => void): () => void {
-        this.statusHandlers.add(handler);
-
-        return () => {
-            this.statusHandlers.delete(handler);
-        };
-    }
-
-    emit<E extends AgentEventType>(event: E, payload: ChatEventMap[E]): void {
-        for (const handler of this.eventHandlers.get(event) ?? []) {
-            handler(payload);
-        }
-    }
-
-    setStatus(status: ChatTransportStatus): void {
-        this.status = status;
-
-        for (const handler of this.statusHandlers) {
-            handler(status);
         }
     }
 
@@ -279,6 +250,26 @@ describe('ChatClient', () => {
         expect(transport.of('chat.attach')).toHaveLength(2);
         expect(transport.of('chat.create')).toHaveLength(0);
         release();
+        client.dispose();
+    });
+
+    test('an observed chat the host refuses is reported and stays mounted for the next connection', async () => {
+        const { client, transport } = setup();
+        const warn = spyOn(console, 'warn').mockImplementation(() => undefined);
+        const refusal = new ChatTransportError('chat-not-found', 'No such chat');
+        transport.refusals['chat.attach'] = refusal;
+        const release = client.observe('child');
+        await flush();
+        expect(warn.mock.calls).toEqual([['The chat host refused to attach an observed chat', 'child', refusal]]);
+        expect(client.isMounted('child')).toBe(true);
+        release();
+        warn.mockClear();
+
+        transport.setStatus('closed');
+        client.observe('child');
+        await flush();
+        expect(warn).not.toHaveBeenCalled();
+        warn.mockRestore();
         client.dispose();
     });
 
@@ -431,6 +422,18 @@ describe('ChatClient', () => {
         expect(sink.resets).toHaveLength(2);
     });
 
+    test('an event without a seq leaves the one a reconnect offers', async () => {
+        const { transport, client } = setup();
+        transport.attachResult = () => ({ seq: 4 });
+        await client.open('a', {});
+        transport.emit('chat.event', { chatId: 'a', event: { type: 'info', info: info('a'), transient: true } });
+
+        transport.setStatus('closed');
+        transport.setStatus('open');
+        await flush();
+        expect(transport.of('chat.attach').at(-1)?.payload).toMatchObject({ since: 4 });
+    });
+
     test('the newest page comes with where it starts and every request that still waits', async () => {
         const { transport, sink, client } = setup();
         const waiting: ChatThreadItem = {
@@ -515,6 +518,36 @@ describe('ChatClient', () => {
 
         await expect(client.retarget('fresh', 'codex', { model: 'gpt-5.5', options: {} })).rejects.toThrow('No account');
         expect(sink.forgotten).toEqual(['fresh']);
+    });
+
+    test('a chat whose switch to another CLI lost the link attaches as it was once the link is back', async () => {
+        const { transport, sink, client } = setup();
+        await client.open('fresh', { provider: 'claude', cwd: '/tmp' });
+        transport.setStatus('closed');
+
+        await expect(client.retarget('fresh', 'codex', { model: 'gpt-5.5', options: {} })).rejects.toThrow('offline');
+        expect(client.isMounted('fresh')).toBe(true);
+
+        transport.setStatus('open');
+        await flush();
+        expect(transport.of('chat.attach')).toHaveLength(2);
+        expect(transport.of('chat.attach').at(-1)?.payload).toEqual({ chatId: 'fresh', historyLimit: 90, create: { provider: 'claude', cwd: '/tmp' } });
+        expect(sink.forgotten).toEqual([]);
+    });
+
+    test('a chat whose link drops while its switch to another CLI is on the wire attaches as it was', async () => {
+        const { transport, client } = setup();
+        transport.attachResult = () => ({ seq: 0 });
+        await client.open('fresh', { provider: 'claude' });
+        transport.dropKill = true;
+
+        await expect(client.retarget('fresh', 'codex', { model: 'gpt-5.5', options: {} })).rejects.toThrow('The link closed');
+
+        transport.setStatus('open');
+        await flush();
+        expect(transport.of('chat.attach')).toHaveLength(2);
+        // The host may have removed the chat before the link dropped, so the thread is read whole.
+        expect(transport.of('chat.attach').at(-1)?.payload).toEqual({ chatId: 'fresh', historyLimit: 90, create: { provider: 'claude' } });
     });
 
     test('a chat closed while its attach is on the wire is detached once the host answers', async () => {
@@ -710,6 +743,25 @@ describe('ChatClient cached history', () => {
             expect(row()?.order).toHaveLength(180);
             expect(row()?.order[0]).toBe('item-0');
             expect(row()?.history).toBeUndefined();
+        } finally {
+            fixture.close();
+        }
+    });
+
+    test('a transient info keeps the checkpoint and the events after it move it on', async () => {
+        const fixture = cached();
+        const { client, transport, row } = fixture;
+
+        try {
+            await client.open('existing', {});
+            await client.loadEarlier('existing', 'page:90');
+            transport.emit('chat.event', { chatId: 'existing', event: { type: 'info', info: info('existing'), transient: true } });
+            transport.emit('chat.event', { chatId: 'existing', seq: 8, event: { type: 'info', info: info('existing') } });
+            transport.setStatus('closed');
+            transport.setStatus('open');
+            await flush();
+            expect(transport.of('chat.attach').at(-1)?.payload).toEqual({ chatId: 'existing', historyLimit: 90, since: 8, create: {} });
+            expect(row()?.order).toHaveLength(180);
         } finally {
             fixture.close();
         }

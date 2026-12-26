@@ -145,7 +145,7 @@ export const SHOP_DOCKER: Connection = {
 };
 
 /* What `discover` lists in the demos: a Compose service that publishes its port, and a container that publishes nothing. */
-export const SHOP_CONTAINERS: readonly DockerContainer[] = [
+const SHOP_CONTAINERS: readonly DockerContainer[] = [
     {
         id: '4f1c0e8a2b7d',
         name: 'shop-db-1',

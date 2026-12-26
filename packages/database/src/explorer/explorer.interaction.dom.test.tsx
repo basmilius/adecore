@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { ContextMenu } from '@adecore/ui';
 import { FileCode } from 'lucide-react';
-import type { DatabaseAction, ExplorerSelection } from '../actions.ts';
+import type { DatabaseAction, DatabaseNotice, ExplorerSelection } from '../actions.ts';
 import type { Connection, SchemaChange } from '../client/types.ts';
 import type { Mounted, RecordedTransport } from '../testing/dom/harness.tsx';
 import {
@@ -362,6 +362,49 @@ describe('DatabaseExplorer in a DOM', () => {
         expect(find('[role=dialog]').textContent).toContain('FOREIGN KEY constraint failed');
     });
 
+    describe('a Copy DDL that copies nothing', () => {
+        const copyDdlOf = async (table: string): Promise<void> => {
+            await openTables();
+            await contextMenu(row(table));
+            await click(byText('[role=menuitem]', 'Copy DDL'));
+        };
+
+        test('hands the app the message of the server', async () => {
+            const notices: DatabaseNotice[] = [];
+            await mounted.unmount();
+            mounted = await mount(<DatabaseExplorer connections={[connection]} />, { client, notices });
+
+            recorded.respond('structure', () => {
+                throw new Error('connection lost');
+            });
+
+            await copyDdlOf('orders');
+
+            await waitFor(() => expect(notices).toEqual([{ tone: 'error', title: 'Could not copy the DDL', description: 'connection lost' }]));
+            expect(document.body.textContent).not.toContain('connection lost');
+        });
+
+        test('says itself that a table has no DDL when the app takes no notices, until it is dismissed', async () => {
+            recorded.respond('structure', ({ schema, table }) => ({
+                schema,
+                name: table,
+                kind: 'table',
+                columns: [],
+                primaryKey: [],
+                rowKey: null,
+                indexes: [],
+                foreignKeys: [],
+                ddl: null
+            }));
+
+            await copyDdlOf('orders');
+
+            await waitFor(() => expect(mounted.container.textContent).toContain('No DDL for this table.'));
+            await click(byText('button', 'Dismiss'));
+            expect(mounted.container.textContent).not.toContain('No DDL for this table.');
+        });
+    });
+
     test('loads the lists again when the shape of the database changed, and drops the columns it showed', async () => {
         await openTables();
         await focus(row('customers'));
@@ -390,6 +433,51 @@ describe('DatabaseExplorer in a DOM', () => {
         expect(labels()).toEqual(['Shop']);
         expect(row('Shop').getAttribute('aria-expanded')).toBe('false');
         expect(recorded.of('close')).toHaveLength(1);
+    });
+
+    /* Mounts the explorer over a transport that holds the first request of this method, and answers how to let it go. */
+    const holdFirst = async (method: 'open' | 'schemas'): Promise<(error?: Error) => Promise<void>> => {
+        await mounted.unmount();
+        const gate = Promise.withResolvers<void>();
+        let first = true;
+
+        client = clientOver(async (request) => {
+            if (request.method === method && first) {
+                first = false;
+                await gate.promise;
+            }
+
+            return recorded.transport(request);
+        });
+
+        mounted = await mount(<DatabaseExplorer connections={[connection]} />, { client, actions });
+        await focus(row('Shop'));
+        await press(row('Shop'), 'ArrowRight');
+
+        return (error) => perform(() => (error === undefined ? gate.resolve() : gate.reject(error)));
+    };
+
+    test('keeps the tree of an edited connection when the open of the old one fails late', async () => {
+        const release = await holdFirst('open');
+        const edited: Connection = { ...connection, config: { ...connection.config, readOnly: true } };
+        await mounted.rerender(<DatabaseExplorer connections={[edited]} />);
+        expect(labels()).toContain('customers');
+
+        await release(new Error('timeout'));
+        expect(labels()).toContain('customers');
+        expect(document.body.textContent).not.toContain('timeout');
+    });
+
+    test('loads again after a disconnect that a pending load outlived', async () => {
+        const release = await holdFirst('schemas');
+        await contextMenu(row('Shop'));
+        await click(byText('[role=menuitem]', 'Disconnect'));
+        await release();
+
+        await focus(row('Shop'));
+        await press(row('Shop'), 'ArrowRight');
+        expect(labels()).toContain('customers');
+        expect(document.body.textContent).not.toContain('Try again');
     });
 
     test('does not select the row under the pointer when a click follows a press in the menu', async () => {

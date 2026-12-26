@@ -3,7 +3,7 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
 /// Where an app started from the Dock, whose PATH is minimal, still finds `docker` and `ssh`.
-pub const FALLBACK_DIRECTORIES: [&str; 4] = [
+const FALLBACK_DIRECTORIES: [&str; 4] = [
     "/usr/local/bin",
     "/opt/homebrew/bin",
     "/Applications/Docker.app/Contents/Resources/bin",
@@ -26,7 +26,7 @@ fn is_executable(path: &Path) -> bool {
 }
 
 /// The directories to look in: the ones of `path` first, then the fallbacks that it lacks.
-pub fn search_directories(path: Option<&OsStr>) -> Vec<PathBuf> {
+fn search_directories(path: Option<&OsStr>) -> Vec<PathBuf> {
     let mut directories: Vec<PathBuf> = path
         .map(|path| env::split_paths(path).filter(|dir| !dir.as_os_str().is_empty()).collect())
         .unwrap_or_default();
@@ -43,10 +43,10 @@ pub fn search_directories(path: Option<&OsStr>) -> Vec<PathBuf> {
 }
 
 /// The first executable called `name` in the directories of `path` and then in the fallbacks.
-pub fn find_in(name: &str, path: Option<&OsStr>) -> Option<PathBuf> {
+fn find_in(name: &str, path: Option<&OsStr>) -> Option<PathBuf> {
     search_directories(path)
         .into_iter()
-        .map(|directory| directory.join(name))
+        .map(|directory| directory.join(format!("{name}{}", env::consts::EXE_SUFFIX)))
         .find(|candidate| is_executable(candidate))
 }
 
@@ -55,7 +55,7 @@ pub fn find(name: &str) -> Option<PathBuf> {
 }
 
 /// A PATH that includes the fallbacks, so a tool that starts helpers of its own finds them too.
-pub fn extended_path() -> OsString {
+fn extended_path() -> OsString {
     env::join_paths(search_directories(env::var_os("PATH").as_deref())).unwrap_or_default()
 }
 
@@ -72,12 +72,15 @@ pub fn command(name: &str) -> Option<tokio::process::Command> {
 mod tests {
     use super::*;
 
-    #[cfg(unix)]
     fn make_executable(path: &Path) {
-        use std::os::unix::fs::PermissionsExt;
-
         std::fs::write(path, "#!/bin/sh\n").unwrap();
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
     }
 
     #[test]
@@ -103,16 +106,16 @@ mod tests {
         assert_eq!(search_directories(None).len(), FALLBACK_DIRECTORIES.len());
     }
 
-    #[cfg(unix)]
     #[test]
     fn finds_an_executable_in_the_path_first() {
         let first = tempfile::tempdir().unwrap();
         let second = tempfile::tempdir().unwrap();
-        make_executable(&first.path().join("adecore-tool"));
-        make_executable(&second.path().join("adecore-tool"));
+        let file_name = if cfg!(windows) { "adecore-tool.exe" } else { "adecore-tool" };
+        make_executable(&first.path().join(file_name));
+        make_executable(&second.path().join(file_name));
         let path = env::join_paths([first.path(), second.path()]).unwrap();
 
-        assert_eq!(find_in("adecore-tool", Some(&path)), Some(first.path().join("adecore-tool")));
+        assert_eq!(find_in("adecore-tool", Some(&path)), Some(first.path().join(file_name)));
         assert_eq!(find_in("adecore-no-such-tool", Some(&path)), None);
     }
 

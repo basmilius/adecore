@@ -70,7 +70,7 @@ export function referenceSuggestions(referables: Referables, query: string, excl
     );
 
     // A node or a chat of a design never stands in the menu without its parent above it, even one that does not match or is picked.
-    const parents = new Set(found.flatMap(parentsOf));
+    const parents = new Set(referables.chatsOnly ? [] : found.flatMap(parentsOf));
     const matches = referables.items.filter((item) => found.includes(item) || parents.has(item.id));
 
     const taken = new Map<string, number>();

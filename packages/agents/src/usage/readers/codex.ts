@@ -1,4 +1,4 @@
-import { asObject, asString, int, parseObject, type UsageRecord } from '../record.ts';
+import { asObject, asString, countsTokens, int, parseObject, type UsageRecord } from '../record.ts';
 
 export function codexMightCarryUsage(line: string): boolean {
     return ['token_count', 'turn_context', 'session_meta', 'thread_settings_applied', 'token_usage_record', 'compacted'].some((type) => line.includes(type));
@@ -58,10 +58,6 @@ export function createCodexState(): CodexParserState {
         handledResponses: [],
         latestResponse: null
     };
-}
-
-export function cloneCodexState(state: CodexParserState): CodexParserState {
-    return structuredClone(state);
 }
 
 function countsOf(usage: Record<string, unknown>): CodexCounts {
@@ -293,7 +289,7 @@ function usageRecord(counts: CodexCounts, timestampMs: number, model: string, st
         reasoning: Math.min(counts.output, counts.reasoning)
     };
 
-    if (uncached + counts.cached + counts.cacheWrite + counts.output === 0) {
+    if (!countsTokens(totals)) {
         return null;
     }
 

@@ -62,6 +62,8 @@ export interface KeyOptions {
     shiftKey?: boolean;
     /* 'touch', 'pen' or 'mouse' for a pointer event. */
     pointerType?: string;
+    /* In milliseconds, for a gesture that times its presses. */
+    timeStamp?: number;
 }
 
 export function press(window: Window, target: Element, key: string, options: KeyOptions = {}): boolean {

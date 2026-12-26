@@ -2,7 +2,7 @@ import { ButtonGroup, IconButton, Tooltip } from '@adecore/ui';
 import { formatClock, formatDateTime, useFormatLocale } from '@adecore/ui/format';
 import clsx from 'clsx';
 import { Bookmark, Check, Copy, GitFork } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useLayoutEffect, useRef, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ChatThreadItem } from '../../chat-sink';
 import { useChatHost } from '../../host/host';
@@ -17,6 +17,7 @@ import { copyWithChips, messageClipboardChips } from './chip-clipboard';
 import type { ReferenceLookup } from './reference-lookup';
 import { useProvidedReferenceLookupRef, useReferenceLookup } from './thread-references';
 import { TIMESTAMP_FORMAT } from './timestamp-format';
+import { useFlash } from './use-flash';
 
 const COPIED_MS = 1500;
 
@@ -93,17 +94,7 @@ function MessageActionsBody({ chatId, row, lookupRef }: { chatId: string; row: M
 
     const streaming = copyState === 'streaming';
     const hasText = copyState === 'copyable';
-    const [copied, setCopied] = useState(false);
-
-    useEffect(() => {
-        if (!copied) {
-            return;
-        }
-
-        const timer = setTimeout(() => setCopied(false), COPIED_MS);
-
-        return () => clearTimeout(timer);
-    }, [copied]);
+    const [copied, flashCopied] = useFlash(COPIED_MS);
 
     // The row was derived from the structure, which a delta leaves alone; the text to copy is the one held now.
     const copy = (plain: boolean): void => {
@@ -113,7 +104,7 @@ function MessageActionsBody({ chatId, row, lookupRef }: { chatId: string; row: M
 
         if (text !== null) {
             copyWithChips(messageClipboardChips(current.item, text, lookupRef.current));
-            setCopied(true);
+            flashCopied();
         }
     };
 
@@ -144,7 +135,7 @@ function MessageActionsBody({ chatId, row, lookupRef }: { chatId: string; row: M
                     )}
                 </ButtonGroup>
             )}
-            {host.renderMessageActions?.({ chatId, id: row.id, kind: row.kind, text: row.item.text })}
+            {!streaming && host.renderMessageActions?.({ chatId, id: row.id, kind: row.kind, text: row.item.text })}
             <Tooltip label={formatDateTime(row.item.createdAt, TIMESTAMP_FORMAT)}>
                 <time
                     dateTime={new Date(row.item.createdAt).toISOString()}

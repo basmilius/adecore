@@ -45,7 +45,7 @@ Every other prop goes to the frame, a `<div>`. There is no `onLoadError` and no 
 | `FileTree.directoryHandle(model, path)` | The directory's handle, or `null` for a file. |
 | `FileTree.pathOfRow(row)` | The path of the last directory of a flattened row. |
 | `FileTree.visibleRows(model)` | The visible rows, with that path. |
-| `FileTree.resetExpandedPaths(model, paths, expanded)` | Resets the paths and expands `expanded` in a second pass. |
+| `FileTree.resetExpandedPaths(model, paths, expanded)` | Resets the paths and opens the directories in `expanded`. |
 | `FileTree.applyExpansion(model, collapsed, keyOf?)` | Folds and opens directories to match `collapsed`. |
 | `FileTree.collapsedPathsOf(rows, keyOf?)` | The keys of the closed directories. |
 | `FileTree.mergeCollapsedPaths(current, rows, keyOf?)` | `current` with the visible folds applied; the same array when nothing changed. |
@@ -73,4 +73,4 @@ The wrapper replaces row styling, icon mapping, row and chevron sizes, truncatio
 
 ## Engine updates
 
-The wrapper depends on internals of `@pierre/trees` `1.0.0-beta.6`, so it pins that version.
+The wrapper depends on internals of `@pierre/trees` `1.4.0`, so it pins that version.

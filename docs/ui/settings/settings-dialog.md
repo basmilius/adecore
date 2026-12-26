@@ -66,7 +66,7 @@ The dialog is titled "Settings" in the person's language. `title` names it other
 
 ## Narrow windows
 
-The dialog is 1200 by 760 pixels and shrinks with the viewport. Under 960 pixels the navigation narrows; under 640 it becomes a select above the pane.
+The dialog is 1200 by 840 pixels and shrinks with the viewport. Under 960 pixels the navigation narrows; under 640 it becomes a select above the pane.
 
 ## Props
 

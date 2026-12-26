@@ -253,7 +253,7 @@ export function composerKeyHandler(input: KeyHandlerInput): (e: KeyboardEvent, v
             return true;
         }
 
-        if (e.key === 'Tab' && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey && suggestion !== null) {
+        if (e.key === 'Tab' && isPlain(e) && suggestion !== null) {
             suggestion.accept();
 
             return true;

@@ -36,22 +36,12 @@ export function createTheme(options: ThemeOptions) {
     const lights = options.trafficLights ?? TRAFFIC_LIGHTS;
     const initialOffset = options.windowControlsOffset ?? 0;
     const offsets = new WeakMap<ControlsWindow, number>();
-    const followers = new Map<ControlsWindow, Set<(state: WindowControlsState) => void>>();
+    const followers = new WeakMap<ControlsWindow, Set<(state: WindowControlsState) => void>>();
     let current: ThemeState | null = null;
 
     // The position of the lights and the room around them come from the same offset, so they never disagree.
     const controlsOf = (window: ControlsWindow): WindowControlsState =>
         windowControlsOf(platform, { fullscreen: window.isFullScreen(), trafficLights: lights, offset: offsets.get(window) ?? initialOffset });
-
-    const notify = (window: ControlsWindow) => {
-        if (window.isDestroyed()) {
-            return;
-        }
-
-        const state = controlsOf(window);
-
-        followers.get(window)?.forEach((send) => send(state));
-    };
 
     // The colors a page reports win over the ones per theme. Only the two colors are taken from what crossed IPC.
     const overlayOf = (theme: Pick<ThemeState, 'resolved' | 'overlay'>) => {
@@ -138,7 +128,8 @@ export function createTheme(options: ThemeOptions) {
 
             offsets.set(window, offset);
             window.setWindowButtonPosition(trafficLightsAt(offset, lights));
-            notify(window);
+            const state = controlsOf(window);
+            followers.get(window)?.forEach((send) => send(state));
         }
     };
 }

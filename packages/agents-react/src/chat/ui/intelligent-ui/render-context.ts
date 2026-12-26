@@ -59,7 +59,7 @@ export interface UiLiveStatus {
     readAt: number | null;
     /* The source that failed or was refused. */
     source?: string;
-    /* Why a reading failed, in its tooltip. */
+    /* Why a reading failed or was refused, on a line under the block. */
     reason?: string;
     /* The stable code of that reason, which a client words itself where it knows it. */
     code?: string;

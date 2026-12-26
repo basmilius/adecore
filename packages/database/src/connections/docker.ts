@@ -1,6 +1,6 @@
 import type { Connection } from '../client/types.ts';
 import type { DockerContainer, MysqlConnectionConfig } from '../protocol/index.ts';
-import { DEFAULT_MYSQL_PORT, defaultConfig, withMode } from './connection-config.ts';
+import { DEFAULT_MYSQL_PORT, defaultMysqlConfig, withMode } from './connection-config.ts';
 
 /* A container a MySQL connection can point at: what `discover` found, minus a file engine, which no container serves. */
 export function isMysqlContainer(container: DockerContainer): boolean {
@@ -54,6 +54,6 @@ export function connectionFromContainer(id: string, container: DockerContainer):
     return {
         id,
         name: containerTitle(container),
-        config: withContainer(defaultConfig('mysql') as MysqlConnectionConfig, container)
+        config: withContainer(defaultMysqlConfig(), container)
     };
 }

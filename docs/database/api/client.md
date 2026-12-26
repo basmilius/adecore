@@ -36,7 +36,7 @@ A channel is a second key beside the connection id, with its own connection and 
 
 ## DatabaseSession
 
-One open connection. `session.connection` is its `Connection`.
+One open connection. `session.connection` is its `Connection`, and `session.inTransaction` says whether a transaction is open on the server. It turns `false` when the server loses the session, and when a failed write took the transaction along.
 
 ```ts
 const session = client.session(connection);
@@ -62,7 +62,7 @@ const page = await session.rows('main', 'customers', { offset: 0, limit: 100, wh
 | `import(schema, table, request, options?)`   | The number of rows inserted                                                                  |
 | `close()`                                    | Nothing. Closes the session.                                                                 |
 
-Every method but `close` takes `RequestOptions` (`{ signal? }`) last, and `execute` takes `ExecuteOptions`, which adds `schema`, `limit`, `cellLimit` and `maxBytes`. [Methods](/database/guide/protocol#methods) describes each on the server.
+Every method but `close` takes `RequestOptions` (`{ signal? }`) last, and `execute` takes `ExecuteOptions`, which adds `schema`, `limit`, `cellLimit`, `maxBytes` and `needsTransaction`. With `needsTransaction` it runs nothing and fails with `no-transaction` when no transaction is open in the session any more. [Methods](/database/guide/protocol#methods) describes each on the server.
 
 `export` takes an `ExportRequest`, `{ source, format, path, header?, tableName? }`, and `import` an `ImportRequest`, `{ path, format, header, columns }`; see [Files](/database/guide/files). A `TableRef` names a table by `connectionId`, `schema` and `table`.
 
@@ -95,7 +95,9 @@ The client announces a change itself after an `execute` with a successful `CREAT
 
 Aborting a call's `signal` rejects it at once with code `cancelled` and sends a `cancel` request so the server stops. An already aborted signal rejects without sending anything.
 
-An `execute` the helper already began waits for its answer instead. The results hold what ran before the cancel, end with an `error` of code `cancelled`, and report `inTransaction`, so a committed write or an open transaction stays visible. It still rejects with `cancelled` when nothing ran or the `cancel` could not be sent.
+An `execute` the helper already began waits for its answer instead. The results hold what ran before the cancel, end with an `error` of code `cancelled`, and report `inTransaction`, so a committed write or an open transaction stays visible. It still rejects with `cancelled` when nothing ran or the `cancel` did not arrive. A `transaction` waits in the same way, since a commit may have gone through before the cancel arrived.
+
+A session runs its requests one at a time, in the order of the calls. Only `export` and `import` can fall behind, since the host checks their file first, so wait for one before you send what depends on it.
 
 ```ts
 const controller = new AbortController();

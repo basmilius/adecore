@@ -1,5 +1,5 @@
 import { UsageProviderSchema, type UsageProvider } from '@adecore/agent-contracts';
-import { foldByKey, type UsageRecord } from './record.ts';
+import { foldByKey, parseObject, type UsageRecord } from './record.ts';
 import { CURRENT_ROW, decodeRows, RowWriter, type RecordRow } from './rows.ts';
 
 const HISTORY_VERSION = 1;
@@ -60,16 +60,8 @@ export function encodeEntry(entry: HistoryEntry): string {
     return `${JSON.stringify(line)}\n`;
 }
 
-function parseLine(text: string): unknown {
-    try {
-        return JSON.parse(text);
-    } catch {
-        return null;
-    }
-}
-
 function decodeHeader(text: string): HistoryHeader | null {
-    const header = parseLine(text) as Partial<HistoryHeader & { v: number }> | null;
+    const header = parseObject(text) as Partial<HistoryHeader & { v: number }> | null;
 
     if (header?.v !== HISTORY_VERSION || typeof header.gen !== 'string' || typeof header.base !== 'number') {
         return null;
@@ -79,7 +71,7 @@ function decodeHeader(text: string): HistoryHeader | null {
 }
 
 function decodeEntry(text: string): HistoryEntry | null {
-    const line = parseLine(text) as Partial<EntryLine> | null;
+    const line = parseObject(text) as Partial<EntryLine> | null;
 
     if (typeof line?.p !== 'string' || (line.op !== 'set' && line.op !== 'add') || !UsageProviderSchema.safeParse(line.k).success) {
         return null;

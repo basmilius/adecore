@@ -1,6 +1,8 @@
 import { commentRole } from './fold-roles.ts';
 import { commentSyntax, vueRegionAt } from './languages.ts';
+import { TextRope } from './rope.ts';
 import { scanStructure } from './structure.ts';
+import { TypingContexts } from './typing-context.ts';
 
 /* A documentation comment that stands on lines of its own, so a row can take its place. */
 export interface DocComment {
@@ -21,7 +23,8 @@ export const MAX_DOC_COMMENTS = 500;
 function bodyOf(inner: string): string {
     const lines = inner.split(/\r\n|\r|\n/).map((line, index) => (index === 0 ? line.replace(/^[ \t]+/, '') : line.replace(/^[ \t]*\*?[ \t]?/, '')));
     const last = lines.length - 1;
-    lines[last] = lines[last]!.replace(/[ \t*]+$/, '');
+    // Only stars that touch the closer belong to it, since others can end Markdown emphasis.
+    lines[last] = lines[last]!.replace(/\*+$/, '');
 
     while (lines.length > 0 && lines[0]!.trim() === '') {
         lines.shift();
@@ -34,20 +37,16 @@ function bodyOf(inner: string): string {
     return lines.map((line) => line.replace(/[ \t]+$/, '')).join('\n');
 }
 
-const HEREDOC_OPENER = /<<<[ \t]*(?:'(\w+)'|"(\w+)"|(\w+))\r?\n/g;
+/* Whether an offset is in the body of a PHP heredoc or nowdoc, which the structure scan reads as code. */
+function heredocTest(text: string): (offset: number) => boolean {
+    const rope = TextRope.from(text);
+    const contexts = new TypingContexts((index) => rope.getLine(index));
 
-/* The bodies of PHP heredocs and nowdocs, which the structure scan reads as code. Offsets of the first character after the opener and of the closing label. */
-function heredocBodies(text: string): [number, number][] {
-    const result: [number, number][] = [];
+    return (offset) => {
+        const line = rope.lineAt(offset);
 
-    for (const opener of text.matchAll(HEREDOC_OPENER)) {
-        const label = opener[1] ?? opener[2] ?? opener[3]!;
-        const from = opener.index + opener[0].length;
-        const closer = new RegExp(`^[ \\t]*${label}\\b`, 'm').exec(text.slice(from));
-        result.push([from, closer === null ? text.length : from + closer.index]);
-    }
-
-    return result;
+        return contexts.at(line, offset - rope.lineBounds(line).start, 'php').mode === 'heredoc';
+    };
 }
 
 /*
@@ -67,7 +66,7 @@ export function findDocComments(text: string, language: string, limit = MAX_DOC_
     }
 
     const result: DocComment[] = [];
-    const bodies = language.toLowerCase() === 'php' && text.includes('<<<') ? heredocBodies(text) : [];
+    const inHeredoc = language.toLowerCase() === 'php' && text.includes('<<<') ? heredocTest(text) : null;
     const lines = vue ? text.split(/\r\n|\r|\n/) : null;
     let counted = 0;
     let line = 0;
@@ -81,7 +80,7 @@ export function findDocComments(text: string, language: string, limit = MAX_DOC_
             continue;
         }
 
-        if (text[range.from + 3] === '*' || bodies.some(([from, to]) => range.from >= from && range.from < to)) {
+        if (text[range.from + 3] === '*' || inHeredoc?.(range.from)) {
             continue;
         }
 

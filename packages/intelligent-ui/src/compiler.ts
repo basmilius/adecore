@@ -1,12 +1,13 @@
 import { type z } from 'zod';
-import { uiActionProp, uiActionTarget, uiLocalState } from './actions.ts';
+import { uiActionProp, uiActionTarget, uiLocalState, uiStateHolds } from './actions.ts';
 import { UI_COMPONENT_ALIASES, UI_TEXT_PROPS } from './aliases.ts';
 import { safeKey, UI_LIMITS, UiBudget, UiFailure, type UiLimits } from './budget.ts';
 import { isUiComponent, UI_CATALOG, UI_CATALOG_VERSION } from './catalog.ts';
 import { unreadableEventTime } from './event-warning.ts';
-import { evaluateUiExpression, sameUiValue, type UiExpression, type UiValue } from './expression.ts';
-import { uiNodeFallback, uiPlainText } from './fallback.ts';
-import { normalizeUiProps, uiPropsMessage, uiSchemaDef, type UiNormalEntry } from './normalize.ts';
+import { evaluateUiExpression, type UiExpression, type UiValue } from './expression.ts';
+import { uiChildrenFallback, uiNodeFallback, uiPlainText } from './fallback.ts';
+import { evaluateInScope } from './interpreter.ts';
+import { clipped, normalizeUiProps, uiPropsMessage, uiSchemaDef, type UiNormalEntry } from './normalize.ts';
 import { aliasedProp } from './prop-alias.ts';
 import type { UiBlock, UiNode, UiQuery } from './protocol.ts';
 import { rethrowBudget } from './rethrow.ts';
@@ -36,24 +37,6 @@ export function uiMayReferenceHost(text: string): boolean {
     );
 
     return linkTag.test(text);
-}
-
-/* The children of a Map as its fallback numbers them: each Place that drew, also inside a Show or an Each, in order, and anything else as it is. */
-function numberedPlaces(children: readonly UiNode[]): string {
-    let number = 0;
-
-    const visit = (nodes: readonly UiNode[]): string =>
-        nodes
-            .map((child) =>
-                child.type === 'Place' && !child.error
-                    ? `${++number}. ${child.fallback}`
-                    : child.type === 'Show' || child.type === 'Each'
-                      ? visit(child.children)
-                      : child.fallback
-            )
-            .join('');
-
-    return visit(children);
 }
 
 export type { UiBlock, UiNode, UiQuery };
@@ -100,7 +83,7 @@ function compileQuery(
     const querySource = evaluateUiExpression(expression.args[0], {}, budget);
     const argument = expression.args[1];
     checkQueryReferences(argument, block.defaults);
-    const args = evaluateUiExpression(argument, block.defaults, budget);
+    const args = evaluateInScope(argument, block.defaults, budget);
 
     if (typeof querySource !== 'string' || !args || Array.isArray(args) || typeof args !== 'object') {
         throw new UiFailure('invalid_query', 'Invalid query source or argument record.');
@@ -140,22 +123,45 @@ function isConstant(expression: UiExpression): boolean {
 
 const CHART_SERIES = 6;
 
-/* How many of its children's kind a container holds, the ones an Each or a Show will draw not counted. */
-function countChildren(children: readonly UiSyntaxNode[], kinds: readonly string[]): number {
+/* How many children of these kinds a container writes, directly or inside one of the `through` components. */
+function countChildren(children: readonly UiSyntaxNode[], kinds: readonly string[], through: readonly string[]): number {
     return children.reduce(
-        (count, child) =>
-            count + (kinds.includes(child.type) ? 1 : 0) + (child.type === 'Show' || child.type === 'Each' ? countChildren(child.children, kinds) : 0),
+        (count, child) => count + (kinds.includes(child.type) ? 1 : 0) + (through.includes(child.type) ? countChildren(child.children, kinds, through) : 0),
         0
     );
 }
 
-/* The keys besides `label` that hold a finite number in some row of a chart's data. */
+/* Text and expressions written between two tags as one text, without the whitespace around it. */
+function joinedWords(children: readonly UiSyntaxNode[]): UiExpression {
+    const words = children.slice(children.findIndex(isWords), children.findLastIndex(isWords) + 1);
+
+    const parts = words.map((child, i): UiExpression => {
+        if (child.expression) {
+            return child.expression;
+        }
+
+        const start = i === 0 ? (child.text ?? '').trimStart() : (child.text ?? '');
+
+        return { kind: 'literal', value: i === words.length - 1 ? start.trimEnd() : start };
+    });
+
+    return {
+        kind: 'call',
+        name: 'Join',
+        args: [
+            { kind: 'array', items: parts },
+            { kind: 'literal', value: '' }
+        ]
+    };
+}
+
+/* The keys besides `label` that hold a number in some row of a chart's data. */
 function chartSeries(data: unknown): number {
     const keys = new Set<string>();
 
     for (const row of Array.isArray(data) ? data : []) {
-        for (const [key, value] of Object.entries((row ?? {}) as Record<string, unknown>)) {
-            if (key !== 'label' && typeof value === 'number' && Number.isFinite(value)) {
+        for (const [key, value] of Object.entries(row)) {
+            if (key !== 'label' && typeof value === 'number') {
                 keys.add(key);
             }
         }
@@ -167,6 +173,17 @@ function chartSeries(data: unknown): number {
 /* Whether a child is words written between the tags: an expression, or text that is more than whitespace. */
 function isWords(child: UiSyntaxNode): boolean {
     return child.type === '$text' && (child.expression !== undefined || (child.text ?? '').trim() !== '');
+}
+
+/* The literal values the options of a control offer, also inside a Show or an Each. */
+function offeredValues(children: readonly UiNode[]): UiValue[] {
+    return children.flatMap((child) => {
+        if (child.type === 'Show' || child.type === 'Each') {
+            return offeredValues(child.children);
+        }
+
+        return (child.type === 'Option' || child.type === 'Place') && !child.error && Object.hasOwn(child.props, 'value') ? [child.props.value] : [];
+    });
 }
 
 /* The catalog component nearest to a name nobody knows, when one is near enough to be what was meant. */
@@ -202,11 +219,6 @@ function editDistance(first: string, second: string): number {
     return row[second.length];
 }
 
-/* Whether a child can give a Choice words: a component, an expression, or text that is more than whitespace. */
-function isLabelSource(child: UiSyntaxNode): boolean {
-    return child.type !== '$text' || child.expression !== undefined || (child.text ?? '').trim() !== '';
-}
-
 export function compileUiBlock(source: string, options: UiCompileOptions): UiBlock {
     const budget = new UiBudget(options.limits, options.now);
 
@@ -230,6 +242,13 @@ export function compileUiBlock(source: string, options: UiCompileOptions): UiBlo
     };
 
     const local = uiLocalState(block);
+
+    const unsettable = (name: string, value: UiValue, prop: string): UiFailure =>
+        new UiFailure(
+            'unsettable_value',
+            `${name} starts as ${clipped(block.defaults[name])} and keeps that type, so it can never become ${clipped(value)}.`,
+            prop
+        );
 
     // A pressed action must set the same value whatever state it is pressed in, so a choice can check it.
     const checkedAction = (action: UiExpression): UiExpression => {
@@ -303,7 +322,7 @@ export function compileUiBlock(source: string, options: UiCompileOptions): UiBlo
                     node.expressions.text = syntax.expression;
 
                     try {
-                        node.fallback = uiPlainText(evaluateUiExpression(syntax.expression, block.defaults, budget));
+                        node.fallback = uiPlainText(evaluateInScope(syntax.expression, block.defaults, budget));
                     } catch (error) {
                         rethrowBudget(error);
                     }
@@ -360,7 +379,17 @@ export function compileUiBlock(source: string, options: UiCompileOptions): UiBlo
                 }
 
                 if (key === actionProp) {
-                    node.expressions[key] = checkedAction(expression);
+                    const action = checkedAction(expression);
+                    const target = uiActionTarget(action, local);
+                    node.expressions[key] = action;
+
+                    if (target !== null && action.kind === 'call' && action.name === 'Set') {
+                        const value = evaluateUiExpression(action.args[1], {}, budget);
+
+                        if (!uiStateHolds(block.defaults[target], value)) {
+                            warn(unsettable(target, value, written));
+                        }
+                    }
 
                     continue;
                 }
@@ -424,6 +453,8 @@ export function compileUiBlock(source: string, options: UiCompileOptions): UiBlo
                 if (between.length > 0 && children.every((child) => child.type === '$text')) {
                     if (between.length === 1 && between[0].expression) {
                         node.expressions[entry.textProp] = between[0].expression;
+                    } else if (between.some((child) => child.expression)) {
+                        node.expressions[entry.textProp] = joinedWords(children);
                     } else {
                         node.props[entry.textProp] = between
                             .map((child) => child.text ?? '')
@@ -466,7 +497,7 @@ export function compileUiBlock(source: string, options: UiCompileOptions): UiBlo
                 }
 
                 try {
-                    evaluated[key] = evaluateUiExpression(expression, block.defaults, budget);
+                    evaluated[key] = evaluateInScope(expression, block.defaults, budget);
                 } catch (error) {
                     rethrowBudget(error);
                     unresolved = true;
@@ -501,10 +532,12 @@ export function compileUiBlock(source: string, options: UiCompileOptions): UiBlo
             }
 
             if (syntax.complete && 'count' in entry) {
-                const counted = countChildren(children, entry.children);
                 const limit = entry.count as { min: number; max?: number };
+                const most = countChildren(children, entry.children, ['Show', 'Each']);
+                // Shows can hold alternatives that never draw together, so only what stands outside them is over the maximum for certain.
+                const certain = countChildren(children, entry.children, ['Each']);
 
-                if (counted < limit.min || (limit.max !== undefined && counted > limit.max)) {
+                if (most < limit.min || (limit.max !== undefined && certain > limit.max)) {
                     throw new UiFailure(
                         'invalid_props',
                         limit.max === undefined
@@ -515,7 +548,7 @@ export function compileUiBlock(source: string, options: UiCompileOptions): UiBlo
             }
 
             // A Choice sends its label, so one without a label can never send; whether it closed is only known once final.
-            if (syntax.type === 'Choice' && syntax.complete && !children.some(isLabelSource)) {
+            if (syntax.type === 'Choice' && syntax.complete && !children.some((child) => child.type !== '$text' || isWords(child))) {
                 throw new UiFailure('invalid_props', 'A choice needs a visible label.');
             }
         } catch (error) {
@@ -535,21 +568,16 @@ export function compileUiBlock(source: string, options: UiCompileOptions): UiBlo
 
         const effectiveParent = syntax.type === 'Show' || syntax.type === 'Each' ? parent : syntax.type;
         node.children = children.map((child) => compile(child, depth + 1, effectiveParent));
-        // A reader of the fallback has no control to look at, so the option a dropdown or a segmented control starts on says it is chosen.
-        const chosen = syntax.type === 'Select' || syntax.type === 'Segmented' || syntax.type === 'Radio' ? fallbackProps.value : undefined;
 
-        const childText =
-            syntax.type === 'Map'
-                ? numberedPlaces(node.children)
-                : node.children
-                      .map((child) =>
-                          syntax.type === 'Select' && child.type === '$text' && child.fallback.trim() !== ''
-                              ? `${child.fallback.trim()}\n`
-                              : chosen !== undefined && child.type === 'Option' && !child.error && sameUiValue(child.props.value, chosen)
-                                ? `${child.fallback.trimEnd()} (chosen)\n`
-                                : child.fallback
-                      )
-                      .join('');
+        for (const [prop, name] of node.error === undefined ? Object.entries(node.bindings) : []) {
+            const offered = offeredValues(node.children).find((value) => !uiStateHolds(block.defaults[name], value));
+
+            if (offered !== undefined) {
+                warn(unsettable(name, offered, prop));
+            }
+        }
+
+        const childText = uiChildrenFallback(syntax.type, fallbackProps, node.children);
 
         node.fallback = uiNodeFallback(syntax.type, fallbackProps, childText);
 
@@ -634,10 +662,8 @@ export class UiCompiler {
         let characters = 0;
         let nodes = 0;
         let exhausted = false;
-        const now = this.options.now ?? Date.now;
         const language = this.options.fenceLanguage ?? UI_FENCE_LANGUAGE;
         const diagnostics = this.options.limits?.diagnostics ?? UI_LIMITS.diagnostics;
-        const started = UI_REPLY_LIMITS.milliseconds > 0 ? now() : 0;
 
         const nodeCount = (items: readonly UiNode[]): number => items.reduce((count, node) => count + 1 + nodeCount(node.children), 0);
 
@@ -678,7 +704,7 @@ export class UiCompiler {
             const complete = closed || update.final === true;
             characters += codeEnd - codeStart;
 
-            if (characters > UI_REPLY_LIMITS.characters || (UI_REPLY_LIMITS.milliseconds > 0 && now() - started > UI_REPLY_LIMITS.milliseconds)) {
+            if (characters > UI_REPLY_LIMITS.characters) {
                 blocks.push(rejected(start, codeStart, codeEnd, end, complete));
                 exhausted = true;
 

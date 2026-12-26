@@ -55,8 +55,8 @@ function holdCode(text: string): { prose: string; held: string[] } {
 
 /*
  * An answer is markdown on the wire and rendered text on screen, so a copy as text undoes the marks the
- * renderer swallowed. `_` stays: it is a letter in half the identifiers an agent writes (`file_path`).
- * Code comes through as it was written.
+ * renderer swallowed. `_` stays, and `__` inside a word: they are letters in half the identifiers an
+ * agent writes (`file_path`, `mcp__docs__search`). Code comes through as it was written.
  */
 export function stripMarkdown(text: string): string {
     const { prose, held } = holdCode(text);
@@ -66,7 +66,8 @@ export function stripMarkdown(text: string): string {
         .replace(/^ *> ?/gm, '')
         .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
         .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
-        .replace(/(\*\*|__)(?=\S)([\s\S]*?\S)\1/g, '$2')
+        .replace(/\*\*(?=\S)([\s\S]*?\S)\*\*/g, '$1')
+        .replace(/(?<![\p{L}\p{N}_])__(?=\S)([\s\S]*?\S)__(?![\p{L}\p{N}_])/gu, '$1')
         .replace(/\*(?=\S)([^*\n]*\S)\*/g, '$1')
         .trim()
         .replace(HELD_CODE, (match, index) => held[Number(index)] ?? match);

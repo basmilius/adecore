@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, jest, test } from 'bun:test';
-import { ChatChild, killProcessTree, LineSplitter, readStreamLines, StreamTail, type ChatSpawnOptions } from './chat-process.ts';
+import { join } from 'node:path';
+import { ChatChild, killProcessTree, LineSplitter, readStreamLines, spawnChatProcess, StreamTail, type ChatSpawnOptions } from './chat-process.ts';
 
 /* A process that only records what it is told, and exits when the test says so. */
 function fakeChild(onExit: (exitCode: number | null, stderr: string | null) => void = () => undefined) {
@@ -46,6 +47,20 @@ function fakeChild(onExit: (exitCode: number | null, stderr: string | null) => v
 
 afterEach(() => {
     jest.useRealTimers();
+});
+
+describe('spawnChatProcess', () => {
+    test('says whether the folder, the command or the right to run it is missing', () => {
+        const start = (command: string, cwd: string) => () => spawnChatProcess({ command: [command], cwd, env: {}, onExit: () => undefined });
+
+        const missing = join(import.meta.dir, 'missing');
+        expect(start(process.execPath, missing)).toThrow(`Could not start ${process.execPath}: the folder ${missing} does not exist`);
+        expect(start(missing, import.meta.dir)).toThrow(`Could not start ${missing}: no such executable`);
+
+        if (process.platform !== 'win32') {
+            expect(start(import.meta.path, import.meta.dir)).toThrow(`Could not start ${import.meta.path}: the system refused to run it`);
+        }
+    });
 });
 
 describe('ChatChild', () => {
@@ -137,17 +152,17 @@ describe('ChatChild', () => {
 });
 
 describe('killProcessTree', () => {
-    test('signals the process group on a platform that has one', () => {
+    test.each(['SIGTERM', 'SIGKILL'] as const)('sends %s to the process group on a platform that has one', (signal) => {
         const signaled: Array<[number, string]> = [];
         const started: string[][] = [];
 
-        killProcessTree(4242, 'SIGTERM', {
+        killProcessTree(4242, signal, {
             platform: 'darwin',
-            kill: (pid, signal) => signaled.push([pid, signal]),
+            kill: (pid, sent) => signaled.push([pid, sent]),
             run: (command) => started.push(command)
         });
 
-        expect(signaled).toEqual([[-4242, 'SIGTERM']]);
+        expect(signaled).toEqual([[-4242, signal]]);
         expect(started).toEqual([]);
     });
 

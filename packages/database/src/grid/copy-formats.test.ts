@@ -28,6 +28,13 @@ describe('formatCopy tsv', () => {
         expect(formatCopy('tsv', { columns: [input.columns[1]!], rows: [['say "hi"']] })).toBe('"say ""hi"""');
     });
 
+    test('ends with a line break when the last line is empty, so its row still counts', () => {
+        const columns = [input.columns[1]!];
+        expect(formatCopy('tsv', { columns, rows: [['Ada'], ['']] })).toBe('Ada\n\n');
+        expect(formatCopy('csv', { columns, rows: [['Ada'], [null]] })).toBe('name\r\nAda\r\n\r\n');
+        expect(formatCopy('tsv', { columns, rows: [['']] })).toBe('');
+    });
+
     test('is empty for no rows', () => {
         expect(formatCopy('tsv', { columns: input.columns, rows: [] })).toBe('');
     });
@@ -71,6 +78,11 @@ describe('formatCopy json', () => {
     test('embeds a JSON column and falls back to text when it does not parse', () => {
         const columns = [{ name: 'doc', kind: 'json' as const }];
         expect(JSON.parse(formatCopy('json', { columns, rows: [['{"a":1}'], ['{oops']] }))).toEqual([{ doc: { a: 1 } }, { doc: '{oops' }]);
+    });
+
+    test('keeps the digits of the numbers in a JSON column', () => {
+        const doc = '{"id":9007199254740993,"price":1.10}';
+        expect(formatCopy('json', { columns: [{ name: 'doc', kind: 'json' }], rows: [[doc]] })).toContain(`"doc": ${doc}`);
     });
 
     test('is [] for no rows', () => {

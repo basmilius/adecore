@@ -3,6 +3,7 @@ import { createPage } from '@adecore/editor/testing';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ChatHostProvider, type ChatHost } from '../../host/host';
+import { lendPage } from '../../page-globals.fixture.test';
 import { CodeBlock } from './CodeBlock';
 import type { Highlighter } from './highlighter';
 
@@ -44,15 +45,7 @@ test('a code block draws with the highlighter the host lends, without loading wh
     };
 
     const page = createPage();
-    const fromPage = ['window', 'document', 'Node', 'Element', 'HTMLElement'] as const;
-    const names = [...fromPage, 'IS_REACT_ACT_ENVIRONMENT'] as const;
-    const previous = names.map((name) => Object.getOwnPropertyDescriptor(globalThis, name));
-
-    for (const name of fromPage) {
-        Object.defineProperty(globalThis, name, { value: name === 'window' ? page.window : page.window[name], configurable: true });
-    }
-
-    Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { value: true, configurable: true });
+    const restoreGlobals = lendPage(page);
     const root = createRoot(page.host);
 
     try {
@@ -74,16 +67,7 @@ test('a code block draws with the highlighter the host lends, without loading wh
         expect(asked).toEqual([]);
     } finally {
         await act(async () => root.unmount());
-
-        names.forEach((name, index) => {
-            const descriptor = previous[index];
-
-            if (descriptor === undefined) {
-                Reflect.deleteProperty(globalThis, name);
-            } else {
-                Object.defineProperty(globalThis, name, descriptor);
-            }
-        });
+        restoreGlobals();
     }
 });
 
@@ -116,15 +100,7 @@ test('a code block skips loading the highlighter and tokenizing while a custom v
     };
 
     const page = createPage();
-    const fromPage = ['window', 'document', 'Node', 'Element', 'HTMLElement'] as const;
-    const names = [...fromPage, 'IS_REACT_ACT_ENVIRONMENT'] as const;
-    const previous = names.map((name) => Object.getOwnPropertyDescriptor(globalThis, name));
-
-    for (const name of fromPage) {
-        Object.defineProperty(globalThis, name, { value: name === 'window' ? page.window : page.window[name], configurable: true });
-    }
-
-    Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { value: true, configurable: true });
+    const restoreGlobals = lendPage(page);
     const root = createRoot(page.host);
 
     const host = { code };
@@ -164,15 +140,6 @@ test('a code block skips loading the highlighter and tokenizing while a custom v
         expect(tokenized).toBe(1);
     } finally {
         await act(async () => root.unmount());
-
-        names.forEach((name, index) => {
-            const descriptor = previous[index];
-
-            if (descriptor === undefined) {
-                Reflect.deleteProperty(globalThis, name);
-            } else {
-                Object.defineProperty(globalThis, name, descriptor);
-            }
-        });
+        restoreGlobals();
     }
 });

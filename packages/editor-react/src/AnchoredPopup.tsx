@@ -22,6 +22,7 @@ interface AnchoredPopupProps {
  */
 export function AnchoredPopup({ rect, className, overflow = 'scroll', children, placement, onPointerEnter, onPointerLeave }: AnchoredPopupProps) {
     const element = useRef<HTMLDivElement>(null);
+    const viewport = useRef<HTMLElement>(null);
 
     // Every render, since the character moves when the editor scrolls and the card's own size follows its content.
     useLayoutEffect(() => {
@@ -31,6 +32,8 @@ export function AnchoredPopup({ rect, className, overflow = 'scroll', children, 
             return;
         }
 
+        // Measured without its limit the card has nothing to scroll, which puts it back at its top.
+        const scrollTop = viewport.current?.scrollTop ?? 0;
         popup.style.maxHeight = '';
         const size = { width: popup.offsetWidth, height: popup.offsetHeight };
         const placed = placePopup(rect, size, { width: window.innerWidth, height: window.innerHeight }, placement);
@@ -38,6 +41,10 @@ export function AnchoredPopup({ rect, className, overflow = 'scroll', children, 
         popup.style.top = `${Math.round(placed.top)}px`;
         popup.style.maxHeight = `${Math.floor(placed.maxHeight)}px`;
         popup.style.visibility = 'visible';
+
+        if (viewport.current !== null) {
+            viewport.current.scrollTop = scrollTop;
+        }
     });
 
     const scrolls = overflow === 'scroll';
@@ -51,7 +58,13 @@ export function AnchoredPopup({ rect, className, overflow = 'scroll', children, 
             onPointerEnter={onPointerEnter}
             onPointerLeave={onPointerLeave}
         >
-            {scrolls ? <ScrollArea viewportClassName={className}>{children}</ScrollArea> : children}
+            {scrolls ? (
+                <ScrollArea viewportRef={viewport} viewportClassName={className}>
+                    {children}
+                </ScrollArea>
+            ) : (
+                children
+            )}
         </div>,
         document.body
     );

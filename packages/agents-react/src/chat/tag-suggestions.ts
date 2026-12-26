@@ -71,11 +71,6 @@ interface ModelAccount {
  */
 function modelAccounts(provider: ProviderInfo, accounts: ProviderAccounts | null, rule: AccountRule | null, home: NamedChipHome | null): ModelAccount[] {
     const entries = accountsOfKind(accounts, provider.kind);
-
-    if (!hasAccountChoice(entries)) {
-        return [];
-    }
-
     const ready = projectOffered(entries, rule, provider.kind, undefined).filter((entry) => entry.account.enabled !== false && entry.status?.state === 'ready');
 
     if (ready.length < 2) {

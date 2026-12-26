@@ -1,24 +1,14 @@
 import './test-setup.ts';
-import { afterEach, describe, expect, test } from 'bun:test';
-import { FakeEditorEngine } from '@adecore/editor/fake';
+import { describe, expect, test } from 'bun:test';
 import type { DocumentSymbolResult } from '@adecore/lsp';
-import { EditorLanguage } from './editor-language.ts';
-import { ProjectLanguage } from './project-language.ts';
-import { FakeLanguageService, ManualTimers, settle } from './testing.ts';
+import { mountLanguage } from './test-support.ts';
+import { FakeLanguageService, settle } from './testing.ts';
 
 const uri = 'file:///work/src/a.ts';
 
 function range(start: number, end: number) {
     return { start: { line: start, character: 0 }, end: { line: end, character: 1 } };
 }
-
-const open: Array<{ dispose(): void }> = [];
-
-afterEach(() => {
-    for (const item of open.splice(0).reverse()) {
-        item.dispose();
-    }
-});
 
 async function setup(answer: (() => unknown) | null) {
     const service = new FakeLanguageService();
@@ -27,12 +17,7 @@ async function setup(answer: (() => unknown) | null) {
         service.respond('textDocument/documentSymbol', answer);
     }
 
-    const timers = new ManualTimers();
-    const project = new ProjectLanguage(service);
-    const editor = new FakeEditorEngine().mount({} as HTMLElement, { text: 'function a() {\n}\n', theme: 'light' });
-    const language = new EditorLanguage(project, editor, uri, 'typescript', timers);
-    open.push(project, language);
-    await language.document.ready;
+    const { editor, timers, language } = await mountLanguage(service, { text: 'function a() {\n}\n', uri });
     await settle();
 
     const asked = () => service.calls.filter((call) => call.method === 'textDocument/documentSymbol').length;
@@ -98,6 +83,20 @@ describe('symbols feature', () => {
 
         expect(asked()).toBe(0);
         expect(editor.blocks).toBeNull();
+    });
+
+    test('goes back to the text when the servers stop offering symbols', async () => {
+        const { service, editor } = await setup(() => [{ name: 'a', kind: 12, range: range(0, 3), selectionRange: range(0, 0) }]);
+
+        expect(editor.blocks).toHaveLength(1);
+        expect(editor.declarations).toHaveLength(1);
+
+        service.providers.delete('textDocument/documentSymbol');
+        service.refresh(uri);
+        await settle();
+
+        expect(editor.blocks).toBeNull();
+        expect(editor.declarations).toBeNull();
     });
 
     test('takes its blocks away and stops asking when the editor lets go of its document', async () => {

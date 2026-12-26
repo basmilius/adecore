@@ -59,13 +59,7 @@ function AppCardRow({ card }: { card: ThreadCard }) {
 function TurnWorkingRow({ chatId, row }: { chatId: string; row: Extract<TimelineRow, { kind: 'working' }> }) {
     const tokens = useChatRow(chatId, (chat) => chat?.info.thinking?.tokens);
 
-    return (
-        <WorkingRow
-            startedAt={row.startedAt}
-            {...(row.tool === undefined ? {} : { tool: row.tool })}
-            {...(tokens === undefined ? {} : { thinkingTokens: tokens })}
-        />
-    );
+    return <WorkingRow startedAt={row.startedAt} tool={row.tool} thinkingTokens={tokens} />;
 }
 
 /* One row of a thread, the chat's own or a subagent's read back, drawn the same way in both. */

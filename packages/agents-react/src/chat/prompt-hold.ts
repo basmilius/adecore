@@ -10,14 +10,6 @@ export interface HoldInput {
 
 export type HoldRelease = 'pause' | 'send' | 'blur' | 'show';
 
-export function holdsPrompt(input: HoldInput, now: number): boolean {
-    if (input.composing) {
-        return true;
-    }
-
-    return input.typedAt !== null && now - input.typedAt < PROMPT_HOLD_PAUSE_MS;
-}
-
 /* The milliseconds until the hold lifts by itself; null when it holds until something else lifts it, or does not hold. */
 export function holdLiftsIn(input: HoldInput, now: number): number | null {
     if (input.composing || input.typedAt === null) {

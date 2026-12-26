@@ -31,8 +31,8 @@ function localTime(at: string): string {
     return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
 }
 
-function oneLine(text: string): string {
-    return text.replace(/\s*\n\s*/g, ' ');
+export function oneLine(text: string): string {
+    return text.replace(/\s*[\r\n]\s*/g, ' ');
 }
 
 function descriptionLines(description: string | undefined, indent: string): string[] {
@@ -80,7 +80,7 @@ function sentences(parts: string[]): string {
  */
 export function renderPlanText(plan: Plan, options: PlanTextOptions = {}): string {
     const formatTime = options.formatTime ?? localTime;
-    const lines = [`Plan "${plan.meta.title}" (${plan.id}, ${plan.meta.kind}, rev ${plan.rev}): ${progressText(plan)}`];
+    const lines = [`Plan "${oneLine(plan.meta.title)}" (${plan.id}, ${plan.meta.kind}, rev ${plan.rev}): ${progressText(plan)}`];
     const second: string[] = [];
 
     if (plan.meta.summary) {
@@ -88,17 +88,17 @@ export function renderPlanText(plan: Plan, options: PlanTextOptions = {}): strin
     }
 
     if (plan.meta.status) {
-        second.push(`Status: ${plan.meta.status}`);
+        second.push(`Status: ${oneLine(plan.meta.status)}`);
     }
 
     const active = leafSteps(plan.items).filter((step) => step.state === 'active');
 
     if (active.length > 0) {
-        second.push(`Now: ${active.map((step) => `"${step.title}" [${step.id}]`).join(', ')}`);
+        second.push(`Now: ${active.map((step) => `"${oneLine(step.title)}" [${step.id}]`).join(', ')}`);
     }
 
     if (options.others?.length) {
-        const others = options.others.map((other) => `${other.id} "${other.meta.title}" (${other.meta.kind}, ${counter(planProgress(other.items))})`);
+        const others = options.others.map((other) => `${other.id} "${oneLine(other.meta.title)}" (${other.meta.kind}, ${counter(planProgress(other.items))})`);
         second.push(`Also in this chat: ${others.join(', ')}`);
     }
 
@@ -107,7 +107,7 @@ export function renderPlanText(plan: Plan, options: PlanTextOptions = {}): strin
     }
 
     const stepLine = (step: PlanStep, number: string, indent: string): void => {
-        let line = `${indent}${PLAN_STATE_MARKERS[stepState(step)]} ${number} ${step.title} [${step.id}]`;
+        let line = `${indent}${PLAN_STATE_MARKERS[stepState(step)]} ${number} ${oneLine(step.title)} [${step.id}]`;
 
         if (isParentStep(step)) {
             line += ` ${counter(planProgress(step.steps!))}`;
@@ -144,7 +144,7 @@ export function renderPlanText(plan: Plan, options: PlanTextOptions = {}): strin
 
         for (const item of items) {
             if (item.type === 'text') {
-                lines.push(`${indent}${item.title} [${item.id}]${item.description ? `: ${oneLine(item.description)}` : ''}`);
+                lines.push(`${indent}${oneLine(item.title)} [${item.id}]${item.description ? `: ${oneLine(item.description)}` : ''}`);
             } else if (item.type === 'step') {
                 number++;
                 stepLine(item, String(number), indent);
@@ -171,7 +171,11 @@ export function renderPlanText(plan: Plan, options: PlanTextOptions = {}): strin
 
         flushLoose();
         const progress = planProgress(item.items);
-        lines.push('', `## ${item.title} [${item.id}]${progress.total > 0 ? ` ${counter(progress)}` : ''}`, ...descriptionLines(item.description, '  '));
+        lines.push(
+            '',
+            `## ${oneLine(item.title)} [${item.id}]${progress.total > 0 ? ` ${counter(progress)}` : ''}`,
+            ...descriptionLines(item.description, '  ')
+        );
         itemLines(item.items, '  ');
     }
 

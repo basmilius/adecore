@@ -25,6 +25,9 @@ const NO_TASKS: readonly ChatThreadBackgroundTask[] = [];
 
 const NO_ITEMS: readonly string[] = [];
 
+const CHIP =
+    'pointer-events-auto inline-flex h-7.5 max-w-full min-w-0 items-center gap-1.5 rounded-full px-3 text-xs text-text-muted tabular-nums hover:text-text';
+
 const ROW_BODY = 'flex min-h-9 min-w-0 grow items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left';
 
 /*
@@ -45,20 +48,14 @@ export function ChatActivity({ chatId, workflows: showsWorkflows = true }: { cha
     // The infos of these sub-agents' own chats, so the info of any other chat changing does not draw this again.
     const children = useChats(useShallow((s) => subagents.map((item) => (item.childId === undefined ? undefined : s.statusByKey[keyOf(item.childId)]?.info))));
 
-    const progress = progressOf(
-        subagents.map((item, index) => {
-            const taskId = taskIdOfRow(item);
-
-            return taskRowStateOf(item, taskId === null ? null : (tasks?.[taskId] ?? null), children[index]);
-        })
-    );
-
-    const words = subagents.map((item) => {
+    const subagentTasks = subagents.map((item) => {
         const taskId = taskIdOfRow(item);
 
-        return statusWordOf(item, taskId === null ? null : (tasks?.[taskId] ?? null));
+        return taskId === null ? null : (tasks?.[taskId] ?? null);
     });
 
+    const progress = progressOf(subagents.map((item, index) => taskRowStateOf(item, subagentTasks[index], children[index])));
+    const words = subagents.map((item, index) => statusWordOf(item, subagentTasks[index]));
     const background = useChatRow(chatId, (row) => row?.info.background) ?? NO_TASKS;
 
     if (subagents.length === 0 && workflows.length === 0 && background.length === 0) {
@@ -125,10 +122,7 @@ export function StatusIcon({ word }: { word: StatusWord }) {
 function Flyout({ icon, label, heading = label, children }: { icon: ReactNode; label: ReactNode; heading?: ReactNode; children: ReactNode }) {
     return (
         <Popover.Root>
-            <Surface
-                render={<Popover.Trigger />}
-                className="pointer-events-auto inline-flex h-7.5 max-w-full min-w-0 items-center gap-1.5 rounded-full px-3 text-xs text-text-muted tabular-nums hover:text-text"
-            >
+            <Surface render={<Popover.Trigger />} className={CHIP}>
                 {icon}
                 {label}
             </Surface>
@@ -154,10 +148,7 @@ function BackgroundFlyout({ chatId, tasks, icon, label }: { chatId: string; task
 
     return (
         <Popover.Root onOpenChange={onOpenChange}>
-            <Surface
-                render={<Popover.Trigger />}
-                className="pointer-events-auto inline-flex h-7.5 max-w-full min-w-0 items-center gap-1.5 rounded-full px-3 text-xs text-text-muted tabular-nums hover:text-text"
-            >
+            <Surface render={<Popover.Trigger />} className={CHIP}>
                 {icon}
                 {label}
             </Surface>
@@ -193,10 +184,7 @@ function WorkflowFlyout({ chatId, calls }: { chatId: string; calls: readonly Wor
 
     return (
         <Popover.Root open={open} onOpenChange={setOpen}>
-            <Surface
-                render={<Popover.Trigger />}
-                className="pointer-events-auto inline-flex h-7.5 max-w-full min-w-0 items-center gap-1.5 rounded-full px-3 text-xs text-text-muted tabular-nums hover:text-text"
-            >
+            <Surface render={<Popover.Trigger />} className={CHIP}>
                 <WorkflowIcon word={pill.word} />
                 <span className="truncate">{pill.label}</span>
                 {calls.length === 1 && <span className="sr-only">, {t(`rows.workflow.${pill.word}`)}</span>}

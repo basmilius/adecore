@@ -7,9 +7,7 @@ export interface MarkdownBlock {
 }
 
 export interface MarkdownFence {
-    /* The run of backticks or tildes that opens it. */
-    marker: string;
-    /* What follows the marker on its line, trimmed. Its first word is the language. */
+    /* What follows the opening marker on its line, trimmed. Its first word is the language. */
     info: string;
     /* The lines between the fences, less the indentation of the opening fence. */
     body: string;
@@ -116,13 +114,8 @@ function hasOpenLabel(previous: boolean, settled: string): boolean {
         return previous || OPEN_LABEL_LINE.test(settled);
     }
 
-    const nextLine = settled.indexOf('\n', lastClose);
-
-    if (nextLine === -1) {
-        return false;
-    }
-
-    return OPEN_LABEL_LINE.test(settled.slice(nextLine + 1));
+    // Settled text ends at a line feed, so one always follows the bracket.
+    return OPEN_LABEL_LINE.test(settled.slice(settled.indexOf('\n', lastClose) + 1));
 }
 
 /* The source may be replaced as well as appended; only cuts with a complete, independent context line can survive an append. */
@@ -182,8 +175,7 @@ function scanMarkdownBlocks(text: string, checkpoints = false): MarkdownScan {
     let start = 0;
     let offset = 0;
     // The fence as a reading line by line sees it, blind to lists and indented code. The split cuts
-    // at a blank line only where this reading agrees, so it made every such cut before it followed
-    // fences any further.
+    // at a blank line only where this reading has no fence open.
     let lineFence: OpenFence | null = null;
     let afterBlank = false;
     // A fence inside a list item.
@@ -199,25 +191,13 @@ function scanMarkdownBlocks(text: string, checkpoints = false): MarkdownScan {
     let known = true;
     // Where the line above starts when it is blank.
     let blankAbove: number | null = null;
-    let completeLine = false;
     let independentLine = false;
     let lineStart = 0;
     let checkpoint: MarkdownCheckpoint | null = null;
 
     const remember = (end: number): void => {
-        if (
-            !checkpoints ||
-            !completeLine ||
-            !independentLine ||
-            end !== lineStart ||
-            !known ||
-            lineFence !== null ||
-            fence !== null ||
-            top !== null ||
-            closed !== null ||
-            item !== null ||
-            html !== null
-        ) {
+        // Read again, because the line itself may have opened a fence since `independentLine` was set.
+        if (!independentLine || end !== lineStart || lineFence !== null) {
             return;
         }
 
@@ -236,11 +216,10 @@ function scanMarkdownBlocks(text: string, checkpoints = false): MarkdownScan {
     for (const [index, line] of lines.entries()) {
         const at = offset;
         lineStart = at;
-        completeLine = index < lines.length - 1;
         independentLine =
             checkpoints &&
-            completeLine &&
             index > 0 &&
+            index < lines.length - 1 &&
             known &&
             lineFence === null &&
             fence === null &&
@@ -485,7 +464,7 @@ function fenceBlock(text: string, fence: TopFence, source: string, closed: boole
         return { text, openFence: !closed };
     }
 
-    return { text, openFence: !closed, fence: { marker: fence.marker, info: fence.info, body: fence.body, closed, source } };
+    return { text, openFence: !closed, fence: { info: fence.info, body: fence.body, closed, source } };
 }
 
 /* The list item a line that is neither blank nor a fence leaves open, as far as a fence needs to know. */

@@ -1,9 +1,9 @@
-import type { FoldHints, FoldRangeHint, FoldRole, FoldingRange } from './fold-types.ts';
+import type { FoldHints, FoldRangeHint, FoldRole, FoldSymbolHint, FoldingRange } from './fold-types.ts';
 import { isImportLine, rangeOf } from './lexical-folds.ts';
+import { isPlainScript } from './lexical.ts';
 import { isBlank, textStart } from './line-text.ts';
 import type { DocumentLine } from './rope.ts';
 
-const SCRIPT_LANGUAGES = /^(typescript|javascript|typescriptreact|javascriptreact|tsx|jsx|ts|js|mjs|cjs|mts|cts)$/i;
 /* How far back from a bracket the text before it is read. */
 const LOOK_BEHIND = 200;
 /* A file header sits at the top, behind at most a shebang or an open tag and a blank line or two. */
@@ -28,7 +28,7 @@ export function bracketRole(slice: (from: number, to: number) => string, from: n
         return opener === '[' && before.endsWith('#') ? 'attribute' : undefined;
     }
 
-    if (!SCRIPT_LANGUAGES.test(language) || (opener !== '{' && opener !== '[')) {
+    if (!isPlainScript(language) || (opener !== '{' && opener !== '[')) {
         return undefined;
     }
 
@@ -161,7 +161,7 @@ function edgesOf(hint: FoldRangeHint): Pick<FoldingRange, 'head' | 'tail'> {
 /* The fold that is the body of a symbol, and what kind of body it is. */
 function bodyOf(
     ranges: FoldingRange[],
-    symbol: { from: number; to: number; body: 'function' | 'method' | 'class' | 'value' },
+    symbol: FoldSymbolHint,
     startLine: number,
     endLine: number,
     slice: (from: number, to: number) => string

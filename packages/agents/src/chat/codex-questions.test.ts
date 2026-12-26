@@ -1,23 +1,19 @@
 import { describe, expect, test } from 'bun:test';
 import type { RuntimeMode } from '@adecore/agent-contracts';
 import { isRecord } from '@adecore/utils/record';
-import { CodexBackend } from '../backends/codex-backend.ts';
-import { DEFAULT_CODEX_CLIENT } from '../backends/codex-transport.ts';
 import { inProcess } from '../testing/fake-cli.ts';
-import { fakeCodexWith } from '../testing/fake-codex.ts';
-import { codexProvider } from '../testing/providers.ts';
-import { info, flush } from './chat-session.fixture.test.ts';
-import { ChatSession } from './chat-session.ts';
+import { fakeCodexWith, type FakeCodexOptions } from '../testing/fake-codex.ts';
+import { codexSession, flush } from './chat-session.fixture.test.ts';
 
 type Frame = Record<string, unknown>;
 
 test.each(['answer', 'stop'] as const)('an asynchronous Codex question survives the turn until a person chooses to %s', async (action) => {
-    const requests: Array<{ method?: string; params?: Record<string, unknown> }> = [];
+    const requests: NonNullable<FakeCodexOptions['requests']> = [];
 
     let complete = () => {};
 
-    const fake = inProcess((io) => {
-        const program = fakeCodexWith({})({
+    const fake = inProcess((io) =>
+        fakeCodexWith({ requests })({
             ...io,
             out: (frame) => {
                 if (isRecord(frame) && frame.method === 'turn/started') {
@@ -29,27 +25,10 @@ test.each(['answer', 'stop'] as const)('an asynchronous Codex question survives 
 
                 io.out(frame);
             }
-        });
+        })
+    );
 
-        return {
-            onLine: (line) => {
-                requests.push(JSON.parse(line));
-                program.onLine(line);
-            }
-        };
-    });
-
-    const session = new ChatSession({
-        info: { ...info(), provider: 'codex', selection: codexProvider.catalog.normalize(undefined) },
-        provider: {
-            ...codexProvider,
-            createBackend: (launch, host) => new CodexBackend({ ...launch, spawn: fake.spawn }, host, { client: DEFAULT_CODEX_CLIENT })
-        },
-        env: () => ({}),
-        emit: () => undefined,
-        persist: () => undefined,
-        persistSoon: () => undefined
-    });
+    const session = codexSession(fake.spawn);
 
     try {
         session.send('async: Which color?');
@@ -94,18 +73,7 @@ function codexChat(runtimeMode: RuntimeMode, version: string | null) {
         };
     });
 
-    const session = new ChatSession({
-        info: { ...info(), provider: 'codex', runtimeMode, selection: codexProvider.catalog.normalize(undefined) },
-        provider: {
-            ...codexProvider,
-            createBackend: (launch, host) => new CodexBackend({ ...launch, spawn: fake.spawn }, host, { client: DEFAULT_CODEX_CLIENT, version })
-        },
-        env: () => ({}),
-        emit: () => undefined,
-        persist: () => undefined,
-        persistSoon: () => undefined
-    });
-
+    const session = codexSession(fake.spawn, version, { runtimeMode });
     const policy = () => requests.find((frame) => frame.method === 'thread/start')?.params as Frame | undefined;
     const replies = () => requests.filter((frame) => frame.method === undefined && frame.result !== undefined).map((frame) => frame.result);
     const cards = () => session.thread.list().filter((item) => item.kind === 'approval');

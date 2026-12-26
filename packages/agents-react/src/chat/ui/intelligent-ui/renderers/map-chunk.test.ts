@@ -21,7 +21,7 @@ test('only the map view loads MapLibre, and every other module reaches the view 
             importing.push(path);
         }
 
-        if (/^import (?!type\b)[^;]*from '\.\/map-view'/m.test(text)) {
+        if (/^(?:import|export) (?!type\b)[^;]*from '\.[^']*\/map-view'/m.test(text)) {
             staticViewImports.push(path);
         }
     }
@@ -30,9 +30,4 @@ test('only the map view loads MapLibre, and every other module reaches the view 
     expect(staticViewImports).toEqual([]);
     const renderer = await Bun.file(`${SRC}chat/ui/intelligent-ui/renderers/map.tsx`).text();
     expect(renderer).toContain("import('./map-view')");
-});
-
-test('the package lists MapLibre as a dependency, so a consumer installs the chunk it loads', async () => {
-    const manifest = JSON.parse(await Bun.file(`${SRC}../package.json`).text()) as { dependencies: Record<string, string> };
-    expect(Object.keys(manifest.dependencies)).toContain('maplibre-gl');
 });

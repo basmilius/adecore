@@ -2,28 +2,10 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { appendFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { ChatEvent, ChatInfo, ChatItem } from '@adecore/agent-contracts';
+import type { ChatEvent, ChatItem } from '@adecore/agent-contracts';
 import { ChatLog } from './chat-log.ts';
+import { info } from './chat-session.fixture.test.ts';
 import { ChatStore } from './chat-store.ts';
-
-function info(patch: Partial<ChatInfo> = {}): ChatInfo {
-    return {
-        chatId: 'chat',
-        provider: 'claude',
-        cwd: '/',
-        agentSessionId: null,
-        model: null,
-        selection: { model: 'claude-sonnet-5', options: {} },
-        runtimeMode: 'full-access',
-        status: 'idle',
-        running: false,
-        activeTurnId: null,
-        slashCommands: [],
-        usage: { contextTokens: 0, contextWindow: null, costUsd: 0, turns: 0 },
-        createdAt: 0,
-        ...patch
-    };
-}
 
 function user(id: string, text: string): ChatItem {
     return { id, kind: 'user', createdAt: 1, turnId: null, text };

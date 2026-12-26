@@ -306,7 +306,6 @@ interface UiSourceCitationProps {
     url?: string;
     /* Shows the Source row the number stands for. Without it the number is no button. */
     onReveal?: () => void;
-    className?: string;
 }
 
 /*
@@ -314,7 +313,7 @@ interface UiSourceCitationProps {
  * a tap reveals the row in the list of sources; only that row opens the address, so nothing loads
  * before a person asks for it.
  */
-export function UiSourceCitation({ number, title, url, onReveal, className }: UiSourceCitationProps) {
+export function UiSourceCitation({ number, title, url, onReveal }: UiSourceCitationProps) {
     const { t } = useTranslation('agent-chat');
 
     return (
@@ -326,8 +325,7 @@ export function UiSourceCitation({ number, title, url, onReveal, className }: Ui
                 aria-label={onReveal === undefined ? undefined : t('blocks.citation', { number: formatNumber(number), title })}
                 className={clsx(
                     'inline-flex h-4 min-w-4.5 items-center justify-center rounded-sm bg-text/7 px-1 align-[1px] text-2xs leading-4 text-text-muted tabular-nums',
-                    onReveal !== undefined && 'cursor-pointer hover:bg-text/12 hover:text-text',
-                    className
+                    onReveal !== undefined && 'cursor-pointer hover:bg-text/12 hover:text-text'
                 )}
                 onClick={onReveal}
             >

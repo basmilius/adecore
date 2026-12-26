@@ -3,16 +3,11 @@ import type { ChatToolItem, ChatTurnItem } from '@adecore/agent-contracts';
 import { parseHTML } from 'linkedom';
 import { createElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { ChatScopeContext, type ChatScope } from '../../../scope';
+import { ChatScopeContext } from '../../../scope';
+import { testScope } from '../../../scope.fixture.test';
 import { ToolBody, TurnFoldRow, WorkGroupRow, WorkingRow, WorkRow } from './WorkRows';
 
-const scope: ChatScope = {
-    id: 'work-rows-test',
-    keyOf: (chatId) => `work-rows-test/${chatId}`,
-    owns: (key) => key.startsWith('work-rows-test/'),
-    transport: {} as ChatScope['transport'],
-    chats: {} as ChatScope['chats']
-};
+const scope = testScope('work-rows-test');
 
 function render(node: ReactNode): Document {
     return parseHTML(renderToStaticMarkup(createElement(ChatScopeContext.Provider, { value: scope }, node))).document;

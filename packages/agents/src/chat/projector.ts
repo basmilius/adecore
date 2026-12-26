@@ -14,7 +14,7 @@ import { isRecord } from '@adecore/utils/record';
 import type { BackendEvent, UnavailableMcpServer } from '../backends/backend.ts';
 import { str } from '../fields.ts';
 import { estimateContextBreakdown } from './context-breakdown.ts';
-import type { ChatThread } from './thread.ts';
+import { refreshStatus, type ChatThread } from './thread.ts';
 
 /*
  * Content of the main conversation, which the CLI only writes inside a turn it closes with a `result`.
@@ -187,6 +187,8 @@ export class ThreadProjector {
     private thinking: { id: string; refs: Set<string>; last: string | null } | null = null;
     // The same stretch from its first block, which may hold no text: when it began, and the estimate of its tokens with when the thread last said it.
     private stretch: { startedAt: number; tokens: number; saidAt: number | null } | null = null;
+    // What the chat had cost when the running turn first reported a cost of its own; null while it reported none.
+    private costBeforeTurn: number | null = null;
 
     constructor(thread: ChatThread, options: ProjectorOptions) {
         this.thread = thread;
@@ -206,6 +208,7 @@ export class ThreadProjector {
         this.unplacedCalls.clear();
         this.thinking = null;
         this.stretch = null;
+        this.costBeforeTurn = null;
     }
 
     project(generation: number, event: BackendEvent): ChatEvent[] {
@@ -506,6 +509,11 @@ export class ThreadProjector {
                 // Only a real count ends the wait a compaction without a size left; a turn that reports 0 has counted nothing.
                 const pending = contextPending === true && !(event.contextTokens !== undefined && event.contextTokens > 0);
 
+                // A cost without a context is the result of a turn the CLI ran beside this one, which this one does not pay for.
+                if (event.costUsd !== undefined && event.contextTokens !== undefined && info.activeTurnId !== null) {
+                    this.costBeforeTurn ??= usage.costUsd;
+                }
+
                 const next = {
                     ...usage,
                     ...(pending ? { contextPending: true as const } : {}),
@@ -645,9 +653,10 @@ export class ThreadProjector {
 
     /*
      * Whatever was open when the turn or the process ended: nobody is going to answer it now. A
-     * background subagent is the exception, since it outlives the turn that launched it on purpose;
-     * only a process that is gone takes it down too. A request is another: the CLI takes one of its own
-     * turn back itself, and one of work running beside the turn waits until a person stops the turn.
+     * background subagent is the exception, with the calls it makes, since it outlives the turn that
+     * launched it on purpose; only a process that is gone takes it down too. A request is another: the
+     * CLI takes one of its own turn back itself, and one of work running beside the turn waits until a
+     * person stops the turn.
      */
     private settleOpenItems(events: ChatEvent[], processGone = false, dropRequests = processGone): void {
         this.thinking = null;
@@ -662,7 +671,7 @@ export class ThreadProjector {
                 events.push(this.thread.upsert({ ...item, decision: 'cancelled' }));
             } else if (item.kind === 'question' && item.state === 'pending' && dropRequests) {
                 events.push(this.thread.upsert({ ...item, state: 'cancelled' }));
-            } else if (item.kind === 'tool' && item.state === 'running' && (processGone || !this.backgroundCalls.has(item.id))) {
+            } else if (item.kind === 'tool' && item.state === 'running' && (processGone || !this.callOutlivesTurn(item))) {
                 events.push(this.thread.upsert(this.ended({ ...item, state: 'error' })));
             } else if (item.kind === 'subagent' && item.status === 'running' && (processGone || !this.outlivesTurn(item))) {
                 events.push(this.thread.upsert({ ...item, status: 'failed', finishedAt: this.now() }));
@@ -672,12 +681,15 @@ export class ThreadProjector {
 
     /* A background agent, or one working for an agent that still does, since the turn ending does not end its parent either. */
     private outlivesTurn(item: ChatSubagentItem): boolean {
-        if (item.background) {
-            return true;
-        }
+        return item.background || this.parentOutlivesTurn(item.parentToolUseId);
+    }
 
-        const parentRef = item.parentToolUseId;
-        const parent = parentRef === undefined ? undefined : this.thread.find('subagent', (candidate) => candidate.toolUseId === parentRef);
+    private callOutlivesTurn(call: ChatToolItem): boolean {
+        return this.backgroundCalls.has(call.id) || this.parentOutlivesTurn(call.parentToolUseId);
+    }
+
+    private parentOutlivesTurn(parentRef: string | null | undefined): boolean {
+        const parent = parentRef ? this.thread.find('subagent', (candidate) => candidate.toolUseId === parentRef) : undefined;
 
         return parent?.status === 'running' && this.outlivesTurn(parent);
     }
@@ -1074,7 +1086,7 @@ export class ThreadProjector {
             return;
         }
 
-        if (item && item.model !== event.model) {
+        if (item.model !== event.model) {
             events.push(this.thread.upsert({ ...item, model: event.model }));
         }
     }
@@ -1107,22 +1119,21 @@ export class ThreadProjector {
         const id = this.itemId(generation, ref);
         const existing = this.thread.get(id);
 
-        if (!existing && !this.takeChildSlot(parent, text.length, events)) {
-            return;
+        if (existing || this.takeChildSlot(parent, text.length, events)) {
+            events.push(
+                this.thread.upsert({
+                    id,
+                    kind: 'assistant',
+                    createdAt: existing?.createdAt ?? this.now(),
+                    turnId: parent.turnId,
+                    text,
+                    streaming: false,
+                    parentToolUseId: parentRef
+                })
+            );
         }
 
-        events.push(
-            this.thread.upsert({
-                id,
-                kind: 'assistant',
-                createdAt: existing?.createdAt ?? this.now(),
-                turnId: parent.turnId,
-                text,
-                streaming: false,
-                parentToolUseId: parentRef
-            })
-        );
-
+        // Past the cap as well, or an early remark would stand as the report.
         const open = this.subagent(generation, parentRef);
 
         if (open && text.trim() !== '') {
@@ -1135,7 +1146,7 @@ export class ThreadProjector {
         const output = event.output ?? '';
 
         if (output.startsWith(LAUNCH_PLACEHOLDER)) {
-            const outputFile = /output_file:\s*(\S+)/.exec(output)?.[1];
+            const outputFile = /output_file: *(\S.*)/.exec(output)?.[1];
             events.push(this.thread.upsert({ ...item, background: true, ...(outputFile ? { outputFile } : {}) }));
 
             return;
@@ -1160,6 +1171,7 @@ export class ThreadProjector {
             return;
         }
 
+        this.settleCallsOf(item, events);
         const full = event.summary?.trim() ?? '';
         const line = full === '' ? null : summaryLine(full);
         // The row says in one line what the agent did. When the CLI put its whole report in the
@@ -1184,6 +1196,15 @@ export class ThreadProjector {
                 ...(event.outputFile ? { outputFile: event.outputFile } : {})
             })
         );
+    }
+
+    /* The calls a background agent that ended, as one that was stopped, left open; the end of a turn passed them by. */
+    private settleCallsOf(agent: ChatSubagentItem, events: ChatEvent[]): void {
+        for (const item of this.thread.list()) {
+            if (item.kind === 'tool' && item.state === 'running' && item.parentToolUseId === agent.toolUseId && !this.backgroundCalls.has(item.id)) {
+                events.push(this.thread.upsert(this.ended({ ...item, state: 'error' })));
+            }
+        }
     }
 
     /*
@@ -1265,14 +1286,14 @@ export class ThreadProjector {
 
         if (approval?.kind === 'approval' && approval.decision === 'pending') {
             events.push(this.thread.upsert({ ...approval, decision: 'cancelled' }));
-            events.push(this.thread.setStatus(this.thread.statusFor(this.thread.info.activeTurnId)));
+            events.push(refreshStatus(this.thread));
         }
 
         const question = this.thread.get(`question-${requestId}`);
 
         if (question?.kind === 'question' && question.state === 'pending') {
             events.push(this.thread.upsert({ ...question, state: 'cancelled' }));
-            events.push(this.thread.setStatus(this.thread.statusFor(this.thread.info.activeTurnId)));
+            events.push(refreshStatus(this.thread));
         }
     }
 
@@ -1337,6 +1358,8 @@ export class ThreadProjector {
     ): void {
         const turnId = this.thread.info.activeTurnId;
         const turn = turnId ? this.thread.get(turnId) : undefined;
+        const costBefore = this.costBeforeTurn ?? this.thread.info.usage.costUsd;
+        this.costBeforeTurn = null;
 
         if (turn?.kind !== 'turn') {
             return;
@@ -1348,7 +1371,7 @@ export class ThreadProjector {
                 ...turn,
                 state,
                 endedAt: this.now(),
-                costUsd: Math.max(0, costUsd - this.thread.info.usage.costUsd),
+                costUsd: Math.max(0, costUsd - costBefore),
                 ...(native === undefined ? {} : { native }),
                 ...(limit === undefined || state !== 'error' ? {} : { limit })
             })

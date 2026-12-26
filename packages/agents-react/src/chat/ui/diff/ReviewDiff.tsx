@@ -14,7 +14,7 @@ export function ReviewDiff({ entry, maxHeight = 480 }: { entry: ReviewEntry; max
                 {entry.change.kind === 'edit' ? (
                     <EditDiff change={entry.change.edit} maxHeight={maxHeight} />
                 ) : (
-                    <UnifiedDiff change={entry.change.patch} contents={entry.change.contents} maxHeight={maxHeight} />
+                    <UnifiedDiff change={entry.change.patch} maxHeight={maxHeight} />
                 )}
             </LazyBoundary>
         </div>

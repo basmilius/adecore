@@ -1,12 +1,6 @@
 import type { UsageProvider, UsageRate } from '@adecore/agent-contracts';
-import { formatDay, formatHour, formatWeekdayDay, formatMoney, formatNumber, formatTokens } from '@adecore/ui/format';
+import { formatDay, formatHour, formatWeekdayDay, formatMoney } from '@adecore/ui/format';
 import type { UsageCurrency } from '../state/usage';
-
-export function formatCount(value: number): string {
-    return formatNumber(value);
-}
-
-export { formatTokens };
 
 /*
  * What a call cost, in the currency the page is set to. Prices are in dollars, so anything else is
@@ -75,10 +69,6 @@ export function slotAxisLabel(slot: string): string {
     const hour = hourOfSlot(slot);
 
     return hour === null ? formatDay(dateOfSlot(slot)) : formatHour(atHour(slot, hour));
-}
-
-export function formatDate(at: number): string {
-    return formatDay(at);
 }
 
 /* The bank's day of a rate (`YYYY-MM-DD`), read in UTC so no zone moves it to the day before. */

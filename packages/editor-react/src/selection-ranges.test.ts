@@ -1,30 +1,11 @@
 import './test-setup.ts';
-import { afterEach, describe, expect, test } from 'bun:test';
-import { FakeEditorEngine } from '@adecore/editor/fake';
-import { EditorLanguage } from './editor-language.ts';
-import { ProjectLanguage } from './project-language.ts';
-import { selectionChainOf } from './selection-ranges.ts';
-import { FakeLanguageService, ManualTimers } from './testing.ts';
+import { describe, expect, test } from 'bun:test';
+import { at, range, mountLanguage } from './test-support.ts';
+import { FakeLanguageService } from './testing.ts';
 
 const uri = 'file:///work/src/a.ts';
 
-function at(line: number, character: number) {
-    return { line, character };
-}
-
-function range(line: number, start: number, end: number) {
-    return { start: at(line, start), end: at(line, end) };
-}
-
 const CHAIN = { range: range(0, 4, 9), parent: { range: range(0, 0, 14), parent: { range: range(0, 0, 20) } } };
-
-const open: Array<{ dispose(): void }> = [];
-
-afterEach(() => {
-    for (const item of open.splice(0).reverse()) {
-        item.dispose();
-    }
-});
 
 async function setup(answer: (() => unknown) | null) {
     const service = new FakeLanguageService();
@@ -33,11 +14,7 @@ async function setup(answer: (() => unknown) | null) {
         service.respond('textDocument/selectionRange', answer);
     }
 
-    const project = new ProjectLanguage(service);
-    const editor = new FakeEditorEngine().mount({} as HTMLElement, { text: 'let value = 1;\nnext', theme: 'light' });
-    const language = new EditorLanguage(project, editor, uri, 'typescript', new ManualTimers());
-    open.push(project, language);
-    await language.document.ready;
+    const { editor, language } = await mountLanguage(service, { text: 'let value = 1;\nnext', uri });
 
     const asked = () => service.calls.filter((call) => call.method === 'textDocument/selectionRange');
 
@@ -72,10 +49,5 @@ describe('selection ranges', () => {
         answer = [CHAIN];
 
         expect(await editor.selectionRanges?.([at(0, 5), at(1, 2)])).toBeNull();
-    });
-
-    test('reads a chain from the smallest range out', () => {
-        expect(selectionChainOf({ range: range(1, 0, 4) })).toEqual([range(1, 0, 4)]);
-        expect(selectionChainOf(CHAIN)).toEqual([range(0, 4, 9), range(0, 0, 14), range(0, 0, 20)]);
     });
 });

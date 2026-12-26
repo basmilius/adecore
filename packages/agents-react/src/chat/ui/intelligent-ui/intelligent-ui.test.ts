@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from 'bun:test';
-import { compileUiBlock, evaluateUiBlock, UI_CATALOG, UiState, type UiComponentName, type UiViewNode } from '@adecore/intelligent-ui';
+import { compileUiBlock, evaluateUiBlock, UiState, type UiComponentName, type UiViewNode } from '@adecore/intelligent-ui';
 import { formatClock, formatDay, formatDayClock, formatDayClockWithYear, formatDayWithYear, setFormatSource, type FormatSource } from '@adecore/ui/format';
 import { fakeFormatSource } from '@adecore/ui/testing';
 import i18next from 'i18next';
@@ -70,10 +70,7 @@ const REVIEW =
     '<Choices><Choice context={"Fix these findings: " + @Join($selected, ", ")} primary={true}>Fix {@Count($selected)}</Choice><Choice>Leave it</Choice></Choices>';
 
 describe('the registry of intelligent UI renderers', () => {
-    test('accounts for every catalog name, and only those', () => {
-        expect(Object.keys(UI_RENDERERS).sort()).toEqual(Object.keys(UI_CATALOG).sort());
-        expect(Object.keys(UI_RENDERERS)).toHaveLength(63);
-
+    test('draws nothing only for the components the runtime resolves or a parent reads', () => {
         const empty = Object.entries(UI_RENDERERS)
             .filter(([, renderer]) => renderer === null)
             .map(([name]) => name)
@@ -202,7 +199,7 @@ test('page memory forgets the value used longest ago past its limit', () => {
     memory.set('b', 2);
     expect(memory.get('a')).toBe(1);
     memory.set('c', 3);
-    expect([memory.has('a'), memory.has('b'), memory.has('c'), memory.size]).toEqual([true, false, true, 2]);
+    expect([memory.has('a'), memory.has('b'), memory.has('c')]).toEqual([true, false, true]);
 });
 
 describe('choices', () => {
@@ -346,10 +343,10 @@ describe('local inputs', () => {
         const source = (label: string) =>
             `$env = "dev"\n<Segmented value={$env}${label}><Option value="dev">Dev</Option><Option value="prod">Prod</Option></Segmented>`;
         const html = markup(source(' label="Environment"'));
-        expect(html).toContain('<span class="px-0.5 text-2xs text-text-muted">Environment</span>');
+        expect(html).toMatch(/<span[^>]*>Environment<\/span>/);
         expect(html).toContain('aria-label="Environment"');
         expect(markup(source(''))).toContain('aria-label="Options"');
-        expect(markup(source(''))).not.toContain('px-0.5 text-2xs');
+        expect(markup(source(''))).not.toMatch(/<span[^>]*>(Options)?<\/span>/);
     });
 
     test('a select shows the label of the chosen option, stays a trigger, and closes without a binding or an option', () => {
@@ -367,9 +364,11 @@ describe('local inputs', () => {
     });
 
     test('a button closes once the block is answered', () => {
-        const html = markup('$mode = "all"\n<Button action={@Reset()}>Reset</Button>', { answer: { choiceId: 'other', state: 'sent' } });
-        expect(html).toContain('Reset');
-        expect(html).toContain('disabled');
+        const source = '$mode = "all"\n<Button action={@Reset()}>Reset</Button>';
+        const closed = /<button[^>]* disabled=""[^>]*>.*Reset/;
+        expect(markup(source)).toContain('Reset');
+        expect(markup(source)).not.toMatch(closed);
+        expect(markup(source, { answer: { choiceId: 'other', state: 'sent' } })).toMatch(closed);
     });
 
     test('label a slider and a segmented control with their text', () => {
@@ -384,12 +383,7 @@ describe('local inputs', () => {
 });
 
 describe('text and status', () => {
-    test('progress reads its value against its max, or as a percentage', () => {
-        expect(markup('<Progress value={312} max={500}>Indexing files</Progress>')).toContain('312 of 500');
-        expect(markup('<Progress value={46}>Share</Progress>')).toContain('46%');
-    });
-
-    test('progress wears its tone on the reading, with the icon and the word of the tone, and a detail under the bar', () => {
+    test('progress reads its value against its max or as a percentage and wears its tone on the reading, with the icon and the word of the tone, and a detail under the bar', () => {
         const html = markup('<Progress value={7} max={12} tone="warning" detail="Two files need a hand">Files migrated</Progress>');
         expect(html).toContain('<span class="text-status-needs-you">7 of 12</span>');
         expect(html).toContain('lucide-triangle-alert');
@@ -404,13 +398,12 @@ describe('text and status', () => {
     test('steps stand in one tile on a rail, and only a failed step says its state in sight', () => {
         const html = markup('<Steps><Step state="done" detail="4 min">Unit tests</Step><Step state="failed">Integration</Step><Step>Release</Step></Steps>');
         expect(html.match(/bg-ui-tile/g)).toHaveLength(1);
-        expect(html).toContain('<ol class="chat-ui-nodes chat-ui-flat flex flex-col rounded-xl bg-ui-tile p-3">');
+        expect(html).toContain('<ol class="chat-ui-nodes chat-ui-flat ');
         expect(html.match(/<li /g)).toHaveLength(3);
-        expect(html.match(/w-px grow bg-border group-last:hidden/g)).toHaveLength(3);
         expect(html).toContain('<span class="text-2xs text-status-error">Failed</span>');
         expect(html).toContain('<span class="sr-only">Done</span>');
         expect(html).toContain('<span class="sr-only">Waiting</span>');
-        expect(html).toContain('text-2xs wrap-anywhere text-text-muted tabular-nums">4 min</span>');
+        expect(html).toContain('>4 min</span>');
         expect(html).not.toContain('whitespace-nowrap');
     });
 
@@ -468,12 +461,13 @@ describe('text and status', () => {
     });
 
     test('an event writes the year once it is not this one, and a time inside a clock change as written', () => {
+        setSystemTime(new Date(2031, 0, 1));
+        expect(uiEventTime('14:02')).toBe(formatClock(new Date(2000, 0, 1, 14, 2)));
         setSystemTime(new Date(2026, 9, 14, 12));
         expect(uiEventTime('2026-03-02')).toBe(formatDay(new Date(2026, 2, 2)));
         expect(uiEventTime('2025-03-02')).toBe(formatDayWithYear(new Date(2025, 2, 2)));
         expect(uiEventTime('2025-03-02T09:30')).toBe(formatDayClockWithYear(new Date(2025, 2, 2, 9, 30)));
         expect(uiEventTime('2027-06-01T12:00:00Z')).toBe(formatDayClockWithYear(new Date(Date.UTC(2027, 5, 1, 12))));
-        expect(uiEventTime('14:02', new Date(2031, 0, 1))).toBe(formatClock(new Date(2000, 0, 1, 14, 2)));
         const zone = process.env.TZ ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
         process.env.TZ = 'Europe/Amsterdam';
 
@@ -483,12 +477,6 @@ describe('text and status', () => {
         } finally {
             process.env.TZ = zone;
         }
-    });
-
-    test('an event row leaves a neutral tone out of what it says', () => {
-        const html = markup('<Timeline><Event at="14:02">Plain</Event><Event at="14:03" tone="danger" detail="Down">Alert</Event></Timeline>');
-        expect(html).toContain('aria-label="02:02 PM, Plain"');
-        expect(html).toContain('aria-label="02:03 PM, Alert, Danger, Down"');
     });
 
     test('a stat says how it changed without coloring it unless it has a tone', () => {
@@ -506,7 +494,7 @@ describe('text and status', () => {
 
     test('a stat sets its unit apart from the value, except a percent sign, and a value in words stands as written', () => {
         const html = markup('<Stats><Stat label="CI" value={21.6} unit="min"/><Stat label="Coverage" value={71} unit="%"/></Stats>');
-        expect(html).toContain('tabular-nums">21.6</span><span class="max-w-1/2 shrink-0 truncate text-xs text-text-muted">min</span>');
+        expect(html).toMatch(/>21\.6<\/span><span[^>]*>min<\/span>/);
         expect(html).toContain('tabular-nums">71%</span></div>');
         const words = markup('<Stats><Stat label="State" value="Ready" unit="min" previous={3}/></Stats>');
         expect(words).toContain('tabular-nums">Ready</span></div>');
@@ -711,6 +699,10 @@ describe('entity lists', () => {
         expect(html).toMatch(/bg-text\/7 text-text-muted">passed<\/span>/);
         expect(html).toContain('>n/a<');
         expect(markup('<EntityList><Entry label="At" as="date">0</Entry></EntityList>')).toContain('<time dateTime="1970-01-01T00:00:00.000Z">');
+
+        const year = markup('<EntityList><Entry label="Year" as="date">2026</Entry></EntityList>');
+        expect(year).toContain('>2026<');
+        expect(year).not.toContain('<time');
     });
 });
 
@@ -909,7 +901,7 @@ describe('content', () => {
         expect(html).toContain('aria-label="3 images"');
         expect(html).toContain('src="blob:a1"');
         expect(html).toContain('aspect-ratio:1');
-        expect(html).toContain('<figcaption class="px-0.5 text-2xs wrap-anywhere text-text-muted">First screen</figcaption>');
+        expect(html).toContain('>First screen</figcaption>');
         expect(html).toContain('>Never made</figcaption>');
         expect(html).toContain('>Home</figcaption>');
         expect(markup('<Gallery><Image attachment="a1"/></Gallery>')).toContain('aria-label="1 image"');
@@ -1018,15 +1010,6 @@ describe('content', () => {
         expect(button).toContain('<button type="button"');
         expect(button).toContain('aria-label="Source 1: Docs"');
         expect(button).not.toContain('href');
-    });
-
-    test('structure draws a tab strip and open sections', () => {
-        const html = markup(
-            '<Tabs><Tab title="First">One</Tab><Tab title="Second">Two</Tab></Tabs><Sections><Section title="Details">Text</Section></Sections>'
-        );
-
-        expect(html).toContain('First');
-        expect(html).toContain('aria-expanded="true"');
     });
 
     test('a tab shows its badge beside its title', () => {

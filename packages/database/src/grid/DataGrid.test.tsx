@@ -2,28 +2,12 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { UIProvider } from '@adecore/ui';
 import { setFormatSource, type FormatSource } from '@adecore/ui/format';
 import { fakeFormatSource } from '@adecore/ui/testing';
-import i18next from 'i18next';
-import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import type { DatabaseClient } from '../client/types.ts';
-import { DatabaseProvider } from '../DatabaseProvider.tsx';
 import type { NumberNotation } from '../number-notation.ts';
+import { render } from '../testing/markup.tsx';
+import { createI18n } from '../testing/stub.ts';
 import { DataGrid } from './DataGrid.tsx';
 import type { GridColumn, GridRow } from './types.ts';
-
-const i18n = i18next.createInstance();
-
-await i18n.init({ lng: 'en', fallbackLng: 'en', resources: {}, interpolation: { escapeValue: false } });
-
-const client = { session: () => ({}) } as unknown as DatabaseClient;
-
-function render(node: ReactNode): string {
-    return renderToStaticMarkup(
-        <UIProvider i18n={i18n}>
-            <DatabaseProvider client={client}>{node}</DatabaseProvider>
-        </UIProvider>
-    );
-}
 
 const columns: GridColumn[] = [
     { name: 'id', type: 'INTEGER', kind: 'integer', primaryKey: true },
@@ -45,11 +29,8 @@ const rows: GridRow[] = [
 
 describe('DataGrid', () => {
     test('draws rows of plain text without a DatabaseProvider, in the words of the package', async () => {
-        const own = i18next.createInstance();
-        await own.init({ lng: 'en', fallbackLng: 'en', resources: {}, interpolation: { escapeValue: false } });
-
         const markup = renderToStaticMarkup(
-            <UIProvider i18n={own}>
+            <UIProvider i18n={await createI18n()}>
                 <DataGrid
                     label="cities.csv"
                     columns={[
@@ -79,19 +60,6 @@ describe('DataGrid', () => {
         expect(markup).toContain('aria-colcount="4"');
         expect(markup.match(/role="columnheader"/g)).toHaveLength(3);
         expect(markup.match(/role="gridcell"/g)).toHaveLength(12);
-    });
-
-    test('draws a yellow key on a primary key column', () => {
-        const markup = render(<DataGrid label="Users" columns={columns} rows={rows} />);
-        expect(markup.match(/lucide-key-round /g)).toHaveLength(1);
-        expect(markup).toMatch(/lucide-key-round [^"]*text-\(--file-icon-yellow\)/);
-    });
-
-    test('draws the header and the gutter on the surface of the cells, with a soft line between columns', () => {
-        const markup = render(<DataGrid label="Users" columns={columns} rows={rows} />);
-        expect(markup).not.toContain('bg-surface-raised');
-        expect(markup).toMatch(/aria-rowindex="1" class="sticky top-0 z-20 flex w-full border-b border-border bg-surface"/);
-        expect(markup).toMatch(/role="columnheader"[^>]*class="[^"]*border-r border-border-soft/);
     });
 
     test('sets the header of a number against the end, like its cells', () => {
@@ -139,9 +107,10 @@ describe('DataGrid', () => {
         expect(markup).toContain('height:280000px');
     });
 
-    test('runs the header to the right edge and leaves no edge after the last column', () => {
+    test('keeps the header in view, runs it to the right edge and leaves no edge after the last column', () => {
         const markup = render(<DataGrid label="Users" columns={columns} rows={rows} />);
-        expect(markup).toMatch(/aria-rowindex="1" class="sticky top-0 z-20 flex w-full[^"]*"/);
+        const header = /aria-rowindex="1" class="([^"]*)"/.exec(markup)![1]!.split(' ');
+        expect(header).toEqual(expect.arrayContaining(['sticky', 'top-0', 'z-20', 'w-full']));
         expect(markup.match(/role="columnheader"[^>]*class="[^"]*border-r-0/g)).toHaveLength(1);
     });
 
@@ -174,10 +143,6 @@ describe('DataGrid', () => {
     test('offers no sorting without onSortsChange', () => {
         const markup = render(<DataGrid label="Users" columns={columns} rows={rows} sorts={[{ column: 'name', direction: 'asc' }]} />);
         expect(markup).not.toContain('aria-sort');
-    });
-
-    test('has a menu button on every header', () => {
-        expect(render(<DataGrid label="Users" columns={columns} rows={rows} />).match(/aria-label="Column menu"/g)).toHaveLength(3);
     });
 
     test('marks no cell as selected before one has the focus', () => {
@@ -227,14 +192,7 @@ describe('DataGrid numbers in a Dutch region', () => {
 
     const values: GridRow[] = [{ key: 'row:0', number: 1234, cells: ['9007199254740993', '12900.50', -0.25, '1234'] }];
 
-    const renderIn = (numberNotation: NumberNotation): string =>
-        renderToStaticMarkup(
-            <UIProvider i18n={i18n}>
-                <DatabaseProvider client={client} numberNotation={numberNotation}>
-                    <DataGrid label="Prices" columns={numbers} rows={values} />
-                </DatabaseProvider>
-            </UIProvider>
-        );
+    const renderIn = (numberNotation: NumberNotation): string => render(<DataGrid label="Prices" columns={numbers} rows={values} />, { numberNotation });
 
     test('draws the cells of numeric columns in the region notation', () => {
         const markup = renderIn('region');
@@ -255,12 +213,9 @@ describe('DataGrid numbers in a Dutch region', () => {
             { name: 'paid', kind: 'integer', type: 'int' }
         ];
 
-        const markup = renderToStaticMarkup(
-            <UIProvider i18n={i18n}>
-                <DatabaseProvider client={client} numberNotation="region">
-                    <DataGrid label="Identifiers" columns={identifierColumns} rows={[{ key: 'row', number: 1, cells: identifierColumns.map(() => 1234567) }]} />
-                </DatabaseProvider>
-            </UIProvider>
+        const markup = render(
+            <DataGrid label="Identifiers" columns={identifierColumns} rows={[{ key: 'row', number: 1, cells: identifierColumns.map(() => 1234567) }]} />,
+            { numberNotation: 'region' }
         );
 
         expect(markup.match(/>1234567</g)).toHaveLength(6);

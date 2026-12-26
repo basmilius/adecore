@@ -74,7 +74,8 @@ export function sameDropPreview(left: DropPreviewShape | null, right: DropPrevie
  * One closed path, so no line runs between tab and body. The commands are the same whatever the
  * numbers (an arc of radius 0 is a straight line), so a transition on `d` can move one outline into another.
  */
-export function dropPreviewPath({ x, y, width, height, barHeight, tabLeft, tabWidth, tabTop, radius }: DropPreviewShape, inset = DROP_STROKE / 2): string {
+export function dropPreviewPath({ x, y, width, height, barHeight, tabLeft, tabWidth, tabTop, radius }: DropPreviewShape): string {
+    const inset = DROP_STROKE / 2;
     const left = inset;
     const right = width - inset;
     const bottom = height - inset;

@@ -12,7 +12,7 @@ interface EnterKeys {
     alt?: boolean;
 }
 
-export interface ListItem {
+interface ListItem {
     /* The indentation, the marker and the space after it, a task's box included. */
     prefix: string;
     /* The prefix the next item starts with: the next number, and an unchecked box for a task. */

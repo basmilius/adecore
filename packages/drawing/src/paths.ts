@@ -108,7 +108,7 @@ function freehandOutline(element: DrawingElement & { kind: 'freehand' }): string
         thinning: 0.6,
         smoothing: 0.5,
         streamline: 0.5,
-        // A pressure of exactly 0.5 on every point is a mouse; the stroke gets its taper from speed.
+        // No pressure on any point is a mouse; the stroke gets its taper from speed.
         simulatePressure
     });
 
@@ -165,10 +165,7 @@ export function pathsOfElement(element: DrawingElement): ElementPath[] {
             case 'ellipse':
                 return generator.ellipse(element.w / 2, element.h / 2, element.w, element.h, options);
             case 'line':
-                return generator.linearPath(
-                    element.points.map(([x, y]) => [x, y] as [number, number]),
-                    options
-                );
+                return generator.linearPath(element.points, options);
         }
     })();
 

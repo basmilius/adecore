@@ -42,7 +42,7 @@ One of a model's options, such as effort, drawn from its `ModelOptionDescriptor`
 
 ## Names
 
-`modelName(slug, models)` returns a model's name from the catalog, or derives one from the slug. `useModelName(provider, slug)` reads the scope's CLIs. `shortModelName(name, models)` drops the prefix a CLI's models share. `agentChipOf` and `modelNameFromSlug` are the parts. `AgentModelLabel({ provider, model?, scopeId?, size?, className? })` draws who answered or will answer in one line: the CLI's mark and the model, named as the machine's catalog names it.
+`modelName(slug, models)` returns a model's name from the catalog, or derives one from the slug. `useModelName(provider, slug)` reads the scope's CLIs. `shortModelName(name, models)` drops the prefix a CLI's models share. `AgentModelLabel({ provider, model?, scopeId?, size?, className? })` draws who answered or will answer in one line: the CLI's mark and the model, named as the machine's catalog names it.
 
 ## Run settings and accounts
 

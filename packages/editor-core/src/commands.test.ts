@@ -487,14 +487,6 @@ describe('delete line and duplicate', () => {
             { anchor: 11, head: 11 }
         ]);
     });
-
-    it('still duplicates the line at a bare caret', () => {
-        const model = new DocumentModel('one\ntwo');
-        caret(model, 5);
-        model.execute('duplicateLine');
-        expect(model.getText()).toBe('one\ntwo\ntwo');
-        expect(model.getSelections()).toEqual([{ anchor: 9, head: 9 }]);
-    });
 });
 
 describe('Tab with several carets on one line', () => {

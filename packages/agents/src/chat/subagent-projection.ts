@@ -5,7 +5,7 @@ import { ChatThread } from './thread.ts';
 // A subagent's conversation has no turns of its own; the projector is kept inside this one so it never opens any.
 const READING_TURN = 'subagent-reading';
 
-/* The info a thread needs to exist. Nothing reads it: a subagent's conversation is only ever its items. */
+/* The info a thread needs to exist. None of it reaches a reader: a subagent's conversation is only ever its items. */
 function readingInfo(): ChatInfo {
     return {
         chatId: 'subagent',

@@ -107,7 +107,7 @@ function NavTab({ section }: { section: SettingsSectionEntry }) {
     );
 }
 
-function SettingsNav({ groups, footer, account }: Pick<SettingsDialogProps, 'groups' | 'footer' | 'account'>) {
+function SettingsNav({ groups, footer, account }: Required<Pick<SettingsDialogProps, 'groups' | 'footer'>> & Pick<SettingsDialogProps, 'account'>) {
     const { t } = useTranslation('ui');
     const list = useRef<HTMLDivElement>(null);
 
@@ -147,9 +147,9 @@ function SettingsNav({ groups, footer, account }: Pick<SettingsDialogProps, 'gro
                     </div>
                 ))}
             </ScrollArea>
-            {(footer?.length || account) && (
+            {(footer.length > 0 || account) && (
                 <div className="mt-auto flex flex-col gap-3 pt-3.5">
-                    {footer?.map((section) => (
+                    {footer.map((section) => (
                         <NavTab key={section.id} section={section} />
                     ))}
                     {account && <div className="-mx-3 -mb-1 border-t border-border px-3 pt-3">{account.tab}</div>}
@@ -191,6 +191,11 @@ function SearchField({ search, query, onQuery, onPick }: SearchFieldProps) {
                 autoComplete="off"
                 onChange={(event) => onQuery(event.target.value)}
                 onKeyDown={(event) => {
+                    // Enter and Escape belong to the input method while it composes.
+                    if (event.nativeEvent.isComposing) {
+                        return;
+                    }
+
                     // Escape clears the search first; the dialog only closes on an empty field.
                     if (event.key === 'Escape' && query) {
                         event.stopPropagation();

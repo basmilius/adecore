@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { DocumentModel, scanBrackets } from '@adecore/editor-core';
 import { describeHeader, headerLabel, Outline, scopeChain, stickyCover, stickyPlacements, structuralEntries } from './outline.ts';
 
-function outlineOf(text: string, language = 'typescript'): Outline {
+function outlineOf(text: string, language = 'typescript'): Outline & { model: DocumentModel } {
     const model = new DocumentModel(text);
     const outline = new Outline();
     const pairs = scanBrackets(text, language).pairs;
@@ -50,6 +50,17 @@ describe('describeHeader', () => {
         expect(describeHeader('if (a > b) {')).toEqual({});
         expect(describeHeader('} else if (x) {')).toEqual({});
         expect(describeHeader('items.map((item) => {')).toEqual({});
+        expect(describeHeader('foreach ($items as $item) {')).toEqual({});
+        expect(describeHeader('match ($x) {')).toEqual({});
+        expect(describeHeader('using (var x = y) {')).toEqual({});
+        expect(describeHeader('lock (this) {')).toEqual({});
+        expect(describeHeader('func (s *Server) Run() {')).toEqual({});
+        expect(describeHeader('impl<T> Foo<T> {')).toEqual({});
+    });
+
+    test('names a method after a word that is control flow elsewhere', () => {
+        expect(describeHeader('match(path: string) {')).toEqual({ name: 'match', kind: 'method' });
+        expect(describeHeader('async lock() {')).toEqual({ name: 'lock', kind: 'method' });
     });
 
     test('shortens a header to a label', () => {
@@ -61,7 +72,7 @@ describe('describeHeader', () => {
 describe('structuralEntries', () => {
     test('headers the braces of a document and takes a signature from where its parameters open', () => {
         const outline = outlineOf(SOURCE);
-        const model = (outline as unknown as { model: DocumentModel }).model;
+        const model = outline.model;
 
         expect(outline.blocks(model).map((block) => [block.startLine, block.endLine, block.name ?? null])).toEqual([
             [0, 9, 'Matcher'],
@@ -72,7 +83,7 @@ describe('structuralEntries', () => {
 
     test('has no block for an array and takes indented stretches as blocks in python', () => {
         const python = outlineOf('def a():\n    b = 1\n    if b:\n        c = 2\nz = 1', 'python');
-        const model = (python as unknown as { model: DocumentModel }).model;
+        const model = python.model;
 
         expect(python.blocks(model).map((block) => [block.startLine, block.endLine, block.name ?? null])).toEqual([
             [0, 3, 'a'],
@@ -82,7 +93,7 @@ describe('structuralEntries', () => {
 
     test('keeps the ends on their lines through an edit', () => {
         const outline = outlineOf(SOURCE);
-        const model = (outline as unknown as { model: DocumentModel }).model;
+        const model = outline.model;
         model.subscribe((snapshot) => outline.edited(snapshot.changes ?? []));
         model.applyEdits([{ from: 0, to: 0, text: '// head\n' }]);
 
@@ -97,7 +108,7 @@ describe('structuralEntries', () => {
 describe('provided blocks', () => {
     test('stand in for the structure until they are taken away', () => {
         const outline = outlineOf(SOURCE);
-        const model = (outline as unknown as { model: DocumentModel }).model;
+        const model = outline.model;
 
         outline.setProvided(
             [
@@ -121,7 +132,7 @@ describe('declarationStops', () => {
     test('stop at the name of a declaration, also where the name is a piece of its keyword', () => {
         const source = 'function on() {\n}\nclass Item {\n    $get() {\n    }\n}';
         const outline = outlineOf(source);
-        const model = (outline as unknown as { model: DocumentModel }).model;
+        const model = outline.model;
 
         expect(outline.declarationStops(model).toSorted((left, right) => left - right)).toEqual([
             source.indexOf('on('),

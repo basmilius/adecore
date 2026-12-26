@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import type { ChatTurnItem, Task } from '@adecore/agent-contracts';
 import { z } from 'zod';
 import { BACKGROUND_COMMAND_LIMIT_MS } from '../chat/background-work.ts';
+import { chatWatch } from '../chat/chat-session.fixture.test.ts';
 import { AgentHost } from '../host/agent-host.ts';
 import { NoticeStore } from '../messages/notice-store.ts';
 import { OutboxWorker } from '../outbox/outbox-worker.ts';
@@ -26,30 +27,10 @@ let notices: NoticeStore;
 let worker: OutboxWorker<TaskWork>;
 let wiring: TaskWiring;
 let changed: Task[];
-let watchers: Array<{ check(): boolean; resolve(): void }>;
+let until: ReturnType<typeof chatWatch>['until'];
 let clock: ManualClock;
 let claude: InProcessCli;
 let unreadable: Set<string>;
-
-/* Settles once `check` holds, looked at after every chat event and every task written; no clock is involved. */
-function until(check: () => boolean): Promise<void> {
-    if (check()) {
-        return Promise.resolve();
-    }
-
-    return new Promise((resolve) => {
-        watchers.push({ check, resolve });
-    });
-}
-
-function look(): void {
-    for (const watcher of [...watchers]) {
-        if (watcher.check()) {
-            watchers.splice(watchers.indexOf(watcher), 1);
-            watcher.resolve();
-        }
-    }
-}
 
 beforeEach(async () => {
     dataDir = await mkdtemp(join(tmpdir(), 'agents-tasks-'));
@@ -62,7 +43,6 @@ beforeEach(async () => {
     const outbox = new OutboxStore<TaskWork>({ dataDir, work: WorkSchema });
     await outbox.load();
     changed = [];
-    watchers = [];
     unreadable = new Set();
     const chats = host.chats;
 
@@ -92,8 +72,10 @@ beforeEach(async () => {
 
     worker = new OutboxWorker({ store: outbox, clock, handlers: wiring.handlers, onParked: (entry, error) => wiring.onParked(entry, error) });
     worker.start();
-    host.chats.observe(() => queueMicrotask(look));
-    tasks.onChange(() => queueMicrotask(look));
+    const watch = chatWatch();
+    until = watch.until;
+    watch.observe(host.chats);
+    tasks.onChange(watch.look);
     await host.chats.create({ chatId: 'lead', provider: 'claude', cwd: dataDir });
     await host.chats.create({ chatId: 'child', provider: 'claude', cwd: dataDir });
 });

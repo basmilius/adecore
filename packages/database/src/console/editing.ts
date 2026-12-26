@@ -7,7 +7,7 @@ export interface TextEdit {
     readonly selectionEnd: number;
 }
 
-export const INDENT = '    ';
+const INDENT = '    ';
 
 export function applyEdit(value: string, edit: TextEdit): string {
     return value.slice(0, edit.from) + edit.insert + value.slice(edit.to);
@@ -67,6 +67,9 @@ export function outdentEdit(value: string, start: number, end: number): TextEdit
     });
 
     const total = removed.reduce((sum, count) => sum + count, 0);
+    const lastLine = to - lines.at(-1)!.length;
+    // What goes from the last line behind the end of the selection leaves that end where it is.
+    const behindEnd = Math.max(0, removed.at(-1)! - (end - lastLine));
 
     if (total === 0) {
         return null;
@@ -77,7 +80,7 @@ export function outdentEdit(value: string, start: number, end: number): TextEdit
         to,
         insert: lines.map((line, index) => line.slice(removed[index]!)).join('\n'),
         selectionStart: Math.max(from, start - removed[0]!),
-        selectionEnd: Math.max(from, end - total)
+        selectionEnd: end - total + behindEnd
     };
 }
 

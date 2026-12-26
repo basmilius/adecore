@@ -285,6 +285,17 @@ describe('planning a rename', () => {
         }
     });
 
+    it('plans a rename that only changes letter case as a plain one, though the disk answers for the new name', async () => {
+        const text = { text: 'a', version: null, open: false };
+        const source: WorkspaceEditSource = { operations: ['rename'], read: async (uri) => (uri.toLowerCase() === a ? text : null) };
+        const upper = 'file:///work/A.ts';
+
+        for (const options of [undefined, { overwrite: true }, { ignoreIfExists: true }]) {
+            const plan = await planWorkspaceOperations({ documentChanges: [{ kind: 'rename', oldUri: a, newUri: upper, options }] }, source);
+            expect(plan.steps).toEqual([{ kind: 'rename', oldUri: a, newUri: upper, overwrite: false }]);
+        }
+    });
+
     it('replaces a folder that is there when a rename may overwrite', async () => {
         const { source } = rig({ [a]: { text: 'a' } }, [dir]);
         const plan = await planWorkspaceOperations({ documentChanges: [{ kind: 'rename', oldUri: a, newUri: dir, options: { overwrite: true } }] }, source);

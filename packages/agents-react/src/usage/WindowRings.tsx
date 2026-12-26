@@ -2,13 +2,10 @@ import type { UsageWindow } from '@adecore/agent-contracts';
 import clsx from 'clsx';
 import { Fragment } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ringWindows } from './limit-groups';
+import { ringWindows, usageLevel, type UsageLevel } from './limit-groups';
 
 const RING_RADII = [8.75, 5.25, 1.75];
-
-function strokeToneOf(used: number): string {
-    return used >= 0.9 ? 'stroke-status-error' : used >= 0.7 ? 'stroke-status-needs-you' : 'stroke-text';
-}
+const STROKE_TONES: Record<UsageLevel, string> = { spent: 'stroke-status-error', low: 'stroke-status-needs-you', ok: 'stroke-text' };
 
 /* A ring per window, what an account keeps of its bars where there is no room for them. The largest is the first window. */
 export function WindowRings({ windows, empty = false, className }: { windows: readonly UsageWindow[]; empty?: boolean; className?: string }) {
@@ -42,7 +39,7 @@ export function WindowRings({ windows, empty = false, className }: { windows: re
                                 r={radius}
                                 strokeDasharray={`${Math.min(1, window.used) * circumference} ${circumference}`}
                                 transform="rotate(-90 10 10)"
-                                className={strokeToneOf(window.used)}
+                                className={STROKE_TONES[usageLevel(window.used)]}
                             />
                         )}
                     </Fragment>

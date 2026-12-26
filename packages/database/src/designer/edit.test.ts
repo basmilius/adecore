@@ -1,10 +1,11 @@
 import { describe, expect, test } from 'bun:test';
-import { draftOf, emptyDraft, type TableDraft } from '../ddl/index.ts';
+import { dialectOf, draftOf, emptyDraft, type TableDraft } from '../ddl/index.ts';
 import type { TableStructure } from '../protocol/index.ts';
 import {
     addColumn,
     addForeignKey,
     addIndex,
+    columnReference,
     moveColumn,
     patchColumn,
     patchOptions,
@@ -44,7 +45,9 @@ const structure: TableStructure = {
     ddl: null
 };
 
-const base = draftOf(structure);
+const mysql = dialectOf({ flavor: 'mysql', version: '8.0.36' });
+
+const base = draftOf(mysql, structure);
 
 function keyOf(draft: TableDraft, name: string): string {
     return draft.columns.find((column) => column.name === name)!.key;
@@ -70,6 +73,48 @@ describe('editing columns', () => {
         expect(next.columns[1]).toMatchObject({ name: 'buyer_id', originalName: 'user_id' });
     });
 
+    test('a name typed through the name of another column leaves the key, the indexes and the foreign keys on that one', () => {
+        const added = addColumn(base, 'int');
+        const typed = (draft: TableDraft, key: string, steps: string[]): TableDraft => steps.reduce((next, name) => patchColumn(next, key, { name }), draft);
+        const key = added.columns[3]!.key;
+
+        const next = typed(added, key, ['', 'user_id', 'user_id2']);
+        expect(next.primaryKey).toEqual(['id']);
+        expect(next.indexes).toEqual(added.indexes);
+        expect(next.foreignKeys).toEqual(added.foreignKeys);
+        expect(typed(added, key, ['id', 'identifier']).primaryKey).toEqual(['id']);
+    });
+
+    test('a column that shares its name for a moment keeps its own place in the lists', () => {
+        const total = keyOf(base, 'total');
+        const clash = patchColumn(base, total, { name: 'user_id' });
+        expect(clash.indexes[0]!.columns).toEqual(clash.columns.slice(1).map((column) => columnReference(clash.columns, column)));
+        expect(patchColumn(clash, total, { name: 'sum' }).indexes[0]!.columns).toEqual(['user_id', 'sum']);
+        expect(patchColumn(clash, keyOf(base, 'user_id'), { name: 'buyer_id' }).indexes[0]!.columns).toEqual(['buyer_id', 'user_id']);
+        expect(removeColumn(clash, total).indexes[0]!.columns).toEqual(['user_id']);
+        expect(togglePrimaryKey(clash, total).primaryKey).toEqual(['id', columnReference(clash.columns, clash.columns[2]!)]);
+    });
+
+    test('a column named like the key of another is never taken for it', () => {
+        const id = keyOf(base, 'id');
+        const total = keyOf(base, 'total');
+        const named = patchColumn(base, keyOf(base, 'user_id'), { name: id });
+        const keyed: TableDraft = { ...named, primaryKey: ['id', id], indexes: [{ ...named.indexes[0]!, columns: ['id', id] }] };
+        const next = [{ name: 'id' }, { name: 'sum' }].reduce<TableDraft>((draft, patch) => patchColumn(draft, total, patch), keyed);
+        expect(next.primaryKey).toEqual(['id', id]);
+        expect(next.indexes[0]!.columns).toEqual(['id', id]);
+    });
+
+    test('a rename follows a foreign key to the table itself, and a removal takes it along', () => {
+        const reference = { ...structure.foreignKeys[0]!, name: 'fk_parent', referencedTable: 'orders' };
+        const elsewhere = { ...reference, name: 'fk_elsewhere', referencedSchema: 'auth' };
+        const draft = draftOf(mysql, { ...structure, foreignKeys: [reference, elsewhere] });
+
+        const renamed = patchColumn(draft, keyOf(draft, 'id'), { name: 'order_id' });
+        expect(renamed.foreignKeys.map((foreignKey) => foreignKey.referencedColumns)).toEqual([['order_id'], ['id']]);
+        expect(removeColumn(draft, keyOf(draft, 'id')).foreignKeys.map((foreignKey) => foreignKey.name)).toEqual(['fk_elsewhere']);
+    });
+
     test('a column in the primary key stays not null', () => {
         expect(patchColumn(base, keyOf(base, 'id'), { nullable: true }).columns[0]!.nullable).toBe(false);
         expect(patchColumn(base, keyOf(base, 'total'), { nullable: false }).columns[2]!.nullable).toBe(false);
@@ -82,6 +127,12 @@ describe('editing columns', () => {
         expect(next.foreignKeys).toEqual([]);
         expect(removeColumn(removeColumn(base, keyOf(base, 'user_id')), keyOf(base, 'total')).indexes).toEqual([]);
         expect(removeColumn(base, keyOf(base, 'id')).primaryKey).toEqual([]);
+    });
+
+    test('removing a column leaves an index that never named it, also one without columns', () => {
+        const expression = { name: 'idx_lower', columns: [], unique: false, primary: false };
+        const draft = addIndex(draftOf(mysql, { ...structure, indexes: [...structure.indexes, expression] }));
+        expect(removeColumn(draft, keyOf(draft, 'id')).indexes).toEqual(draft.indexes);
     });
 
     test('moves a column one place and stops at the ends', () => {

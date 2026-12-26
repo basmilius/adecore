@@ -1,9 +1,6 @@
 import { expect, test } from 'bun:test';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-
-const frame = 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))';
+import { frame, specifier, withFixturePage } from './browser-page.fixture.test';
 
 interface Box {
     top: number;
@@ -32,27 +29,16 @@ async function compileStyles(candidates: string[]): Promise<string> {
 }
 
 test('every chip shares one box and one baseline, centered on its line, in a message, a reply and the composer', async () => {
-    const directory = await mkdtemp(join(tmpdir(), 'adecore-chips-'));
-    let view: InstanceType<typeof Bun.WebView> | null = null;
-    let server: ReturnType<typeof Bun.serve> | null = null;
-
-    const resolve = (name: string) => JSON.stringify(Bun.resolveSync(name, import.meta.dir));
-
     const source = (path: string) => JSON.stringify(join(import.meta.dir, path));
 
-    try {
-        const entry = join(directory, 'entry.tsx');
-
-        await writeFile(
-            entry,
-            `
-            import React from ${resolve('react')};
-            import { createRoot } from ${resolve('react-dom/client')};
-            import i18next from ${resolve('i18next')};
-            import { EditorView } from ${resolve('@codemirror/view')};
-            import { EditorState } from ${resolve('@codemirror/state')};
-            import { UIProvider } from ${resolve('@adecore/ui')};
-            import { ChatHostProvider } from ${source('../../host.ts')};
+    const entry = `
+            import React from ${specifier('react')};
+            import { createRoot } from ${specifier('react-dom/client')};
+            import i18next from ${specifier('i18next')};
+            import { EditorView } from ${specifier('@codemirror/view')};
+            import { EditorState } from ${specifier('@codemirror/state')};
+            import { UIProvider } from ${specifier('@adecore/ui')};
+            import { ChatHostProvider } from ${source('../../host/host.ts')};
             import { MessageMarkdown, ReplyMarkdown } from ${source('Markdown.tsx')};
             import { ReferenceLookupContext } from ${source('reference-lookup.ts')};
             import { composerEditorExtensions } from ${source('composer/editor.ts')};
@@ -125,46 +111,11 @@ test('every chip shares one box and one baseline, centered on its line, in a mes
                 for(const element of document.querySelectorAll('.chat-markdown, #composer')){element.style.fontSize=size;}
             };
             window.ready=true;
-        `
-        );
+        `;
 
-        const build = await Bun.build({
-            entrypoints: [entry],
-            target: 'browser',
-            conditions: ['source'],
-            plugins: [
-                {
-                    name: 'fixture-react',
-                    setup(builder) {
-                        builder.onResolve({ filter: /^react(\/.*)?$/ }, ({ path }) => ({ path: Bun.resolveSync(path, import.meta.dir) }));
-                    }
-                }
-            ]
-        });
+    const html = `<!doctype html><body class="bg-bg p-4"><div id="root" class="w-[640px]"></div><div id="composer" class="composer-input mt-4 w-[640px] text-sm leading-normal text-text"></div><script type="module" src="/entry.js"></script></body>`;
 
-        if (!build.success) {
-            throw new AggregateError(build.logs, 'Could not bundle the chip fixture');
-        }
-
-        const script = await build.outputs[0]!.text();
-
-        server = Bun.serve({
-            hostname: '127.0.0.1',
-            port: 0,
-            fetch(request) {
-                return new URL(request.url).pathname === '/entry.js'
-                    ? new Response(script, { headers: { 'Content-Type': 'text/javascript' } })
-                    : new Response(
-                          `<!doctype html><body class="bg-bg p-4"><div id="root" class="w-[640px]"></div><div id="composer" class="composer-input mt-4 w-[640px] text-sm leading-normal text-text"></div><script type="module" src="/entry.js"></script></body>`,
-                          { headers: { 'Content-Type': 'text/html' } }
-                      );
-            }
-        });
-
-        view = new Bun.WebView({ backend: { type: 'chrome', url: false }, headless: true, dataStore: { directory: join(directory, 'profile') } });
-        const browser = view;
-        await browser.navigate(`http://127.0.0.1:${server.port}`);
-        await browser.resize(900, 700);
+    await withFixturePage({ name: 'chips', entry, html }, async (browser) => {
         const deadline = Date.now() + 5000;
 
         while (!(await browser.evaluate<boolean>('window.ready===true&&document.querySelectorAll("#reply [data-chip]").length>0'))) {
@@ -204,8 +155,6 @@ test('every chip shares one box and one baseline, centered on its line, in a mes
             }
         };
 
-        const measured: Record<string, Record<string, LineMeasure>> = {};
-
         // The message's own size, then the size of the chip's own text.
         for (const size of ['', '14px']) {
             await browser.evaluate<unknown>(`window.setTextSize(${JSON.stringify(size)})`);
@@ -214,11 +163,6 @@ test('every chip shares one box and one baseline, centered on its line, in a mes
             const still = await browser.evaluate<LineMeasure>('window.measure("still")');
             const reply = await browser.evaluate<LineMeasure>('window.measure("reply")');
             const composer = await browser.evaluate<LineMeasure>('window.measureComposer()');
-            measured[size || 'message'] = { clickable, still, reply, composer };
-
-            if (process.env.CHIPS_REPORT === '1') {
-                console.log(JSON.stringify(measured));
-            }
 
             expectAligned(clickable, 4);
             expectAligned(still, 4);
@@ -228,9 +172,5 @@ test('every chip shares one box and one baseline, centered on its line, in a mes
             expect(Math.abs(reply.chips[0]!.height - clickable.chips[0]!.height)).toBeLessThanOrEqual(1);
             expect(Math.abs(still.chips[2]!.height - clickable.chips[2]!.height)).toBeLessThanOrEqual(1);
         }
-    } finally {
-        view?.close();
-        await server?.stop(true);
-        await rm(directory, { recursive: true, force: true });
-    }
+    });
 });

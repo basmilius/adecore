@@ -17,13 +17,12 @@ interface AccountOrderListProps {
 export function AccountOrderList({ entries, providerName, login, onReorder, onPickAccount }: AccountOrderListProps) {
     const { t } = useTranslation('agent-providers');
     const top = topAccountEntry(entries);
-    const reorder = entries.length >= 2 ? onReorder : null;
 
     const order = useListReorder({
         count: entries.length,
         handle: true,
         onReorder: (from, to) =>
-            reorder?.(
+            onReorder?.(
                 moveItem(
                     entries.map((entry) => entry.id),
                     from,
@@ -42,9 +41,9 @@ export function AccountOrderList({ entries, providerName, login, onReorder, onPi
                     <div
                         key={entry.id}
                         className={`flex w-full min-w-0 items-center first:rounded-t-xl last:rounded-b-xl hover:bg-surface-hover ${order.dragging === index ? 'opacity-50' : ''}`}
-                        {...(reorder === null ? {} : order.rowProps(index))}
+                        {...(onReorder === null ? {} : order.rowProps(index))}
                     >
-                        {reorder !== null && (
+                        {onReorder !== null && (
                             <Tooltip label={t('cli.reorderHandle', { account: name })}>
                                 <span
                                     aria-hidden
@@ -57,8 +56,8 @@ export function AccountOrderList({ entries, providerName, login, onReorder, onPi
                         )}
                         <button
                             type="button"
-                            aria-keyshortcuts={reorder === null ? undefined : 'Alt+ArrowUp Alt+ArrowDown'}
-                            className={`flex min-w-0 grow items-center gap-3 py-3 pr-4.5 text-left ${reorder === null ? 'pl-4.5' : 'pl-2.5'}`}
+                            aria-keyshortcuts={onReorder === null ? undefined : 'Alt+ArrowUp Alt+ArrowDown'}
+                            className={`flex min-w-0 grow items-center gap-3 py-3 pr-4.5 text-left ${onReorder === null ? 'pl-4.5' : 'pl-2.5'}`}
                             onClick={() => onPickAccount(entry.id)}
                         >
                             <AccountDot color={entry.account.color} />

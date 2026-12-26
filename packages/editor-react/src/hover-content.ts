@@ -1,5 +1,5 @@
-import type { Hover, Location, LocationLink, MarkedString, NavigationResult } from '@adecore/lsp';
-import { dedent } from './doc-comment-model.ts';
+import type { Hover, MarkedString } from '@adecore/lsp';
+import { decodeEntities, dedent, replaceOutsideCode } from './doc-comment-model.ts';
 
 export interface SignatureBlock {
     readonly language: string;
@@ -70,21 +70,6 @@ export function isEmptyHover(text: HoverText): boolean {
     return text.signatures.length === 0 && text.markdown === '';
 }
 
-function isLink(entry: Location | LocationLink): entry is LocationLink {
-    return 'targetUri' in entry;
-}
-
-/* Where a navigation result leads, as plain locations: the part of a link that names the symbol is the one to land on. */
-export function locationsOf(result: NavigationResult): Location[] {
-    if (result === null) {
-        return [];
-    }
-
-    const list = Array.isArray(result) ? (result as (Location | LocationLink)[]) : [result];
-
-    return list.map((entry) => (isLink(entry) ? { uri: entry.targetUri, range: entry.targetSelectionRange } : entry));
-}
-
 /* One `@tag` of a docblock, the way a server writes it into a hover: `_@since_ 1.0` or `*@param* `name` - what it is`. */
 export interface DocTag {
     readonly name: string;
@@ -96,6 +81,9 @@ const TAG_LINE = /^(?:_@([\w-]+)_|\*@([\w-]+)\*|@([\w-]+))(?:\s+|$)([\s\S]*)$/;
 /* Tags whose text is a block of its own, which a row of the tag list has no room for. */
 const BLOCK_TAGS = new Set(['example']);
 
+/* Where a fenced block opens or closes. A line with more backticks behind the first ones holds a code span. */
+const FENCE_LINE = /^\s*```+[^`]*$/;
+
 /*
  * The docblock tags of hover prose apart from the rest, so a card can list them as rows instead of a
  * paragraph each. Only a paragraph that holds nothing but tag lines is taken; prose that mentions an
@@ -104,13 +92,18 @@ const BLOCK_TAGS = new Set(['example']);
 export function splitDocTags(markdown: string): { readonly markdown: string; readonly tags: readonly DocTag[] } {
     const tags: DocTag[] = [];
     const kept: string[] = [];
+    let fenced = false;
 
     for (const paragraph of markdown.split(/\n{2,}/)) {
         const lines = paragraph.split('\n');
+        const code = fenced;
+
+        fenced = lines.reduce((open, line) => (FENCE_LINE.test(line) ? !open : open), fenced);
+
         const matches = lines.map((line) => TAG_LINE.exec(line.trim()));
         const names = matches.map((match) => (match === null ? null : (match[1] ?? match[2] ?? match[3])!));
 
-        if (paragraph.trim() === '' || names.some((name) => name === null || BLOCK_TAGS.has(name))) {
+        if (code || paragraph.trim() === '' || names.some((name) => name === null || BLOCK_TAGS.has(name))) {
             kept.push(paragraph);
 
             continue;
@@ -163,6 +156,7 @@ function takeBaseline(markdown: string): { baseline: Baseline | null; rest: stri
 }
 
 const RULE = /^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/m;
+const FENCED = /(^[ \t]*```[^`\n]*\n[\s\S]*?^[ \t]*```)/m;
 const TITLE = /^(?:__(.+)__|\*\*(.+)\*\*)\s*(?:\n|$)/;
 const ANY_FENCE = /```([\w+#.-]*)[^\n]*\n([\s\S]*?)\n```[ \t]*(?:\n|$)/;
 
@@ -174,28 +168,19 @@ function withoutOpenTag(block: SignatureBlock): SignatureBlock {
 const HTML_CODE = /<(code|pre)>([\s\S]*?)<\/\1>/g;
 const INLINE_TAG = /\{@(see|link|linkplain)\s+([^}\s]+)(?:\s+([^}]+?))?\s*\}/g;
 
-function decodeEntities(text: string): string {
-    return text
-        .replace(/&lt;/g, '<')
-        .replace(/&gt;/g, '>')
-        .replace(/&quot;/g, '"')
-        .replace(/&#0?39;/g, "'")
-        .replace(/&amp;/g, '&');
-}
-
 /*
  * What a docblock writes for a reader of its source, written for one of a hover: a `<code>` or `<pre>`
  * example as a block in the symbol's language, and an inline `{@see Name}` or `{@link Name label}` as
  * the name in code. Servers pass both on as they are, and markdown would show the tags as text.
  */
 export function docblockMarkdown(markdown: string, language: string): string {
-    return markdown
-        .replace(HTML_CODE, (_match, _tag: string, body: string) => {
-            const code = decodeEntities(body);
+    const blocks = replaceOutsideCode(markdown, HTML_CODE, (_tag, body) => {
+        const code = decodeEntities(body!);
 
-            return code.includes('\n') ? `\n\n\`\`\`${language}\n${dedent(code)}\n\`\`\`\n\n` : `\`${code.trim()}\``;
-        })
-        .replace(INLINE_TAG, (_match, _tag: string, target: string, label: string | undefined) => (label === undefined ? `\`${target}\`` : label))
+        return code.includes('\n') ? `\n\n\`\`\`${language}\n${dedent(code)}\n\`\`\`\n\n` : `\`${code.trim()}\``;
+    });
+
+    return replaceOutsideCode(blocks, INLINE_TAG, (_tag, target, label) => label ?? `\`${target}\``)
         .replace(/\n{3,}/g, '\n\n')
         .trim();
 }
@@ -239,8 +224,8 @@ function sectionOf(chunk: string, leading: readonly SignatureBlock[]): HoverSect
     }
 
     const signatures = [...leading];
-    // A section's own snippet is its first block; one further down after the prose, such as an example, stays prose.
-    const fence = ANY_FENCE.exec(rest);
+    // A section without a leading signature has its own snippet as its first block; any other block, such as an example, stays prose.
+    const fence = leading.length === 0 ? ANY_FENCE.exec(rest) : null;
 
     if (fence !== null && !/@example/.test(rest.slice(0, fence.index))) {
         signatures.push({ language: fence[1] || 'text', code: fence[2]! });
@@ -259,9 +244,22 @@ function sectionOf(chunk: string, leading: readonly SignatureBlock[]): HoverSect
     };
 }
 
+/* The markdown cut at its rules; a line in a fenced block that looks like one is code. */
+function splitAtRules(markdown: string): string[] {
+    const chunks = [''];
+
+    markdown.split(FENCED).forEach((part, index) => {
+        const [head = '', ...tail] = index % 2 === 1 ? [part] : part.split(RULE);
+
+        chunks.push(chunks.pop()! + head, ...tail);
+    });
+
+    return chunks;
+}
+
 /* The symbols of a hover apart, split where a server draws a rule between them, each described once. */
 export function hoverSectionsOf(text: HoverText): HoverSection[] {
-    const chunks = text.markdown === '' ? [''] : text.markdown.split(RULE);
+    const chunks = splitAtRules(text.markdown);
     const sections = chunks.map((chunk, index) => sectionOf(chunk, index === 0 ? text.signatures : []));
     const seen = new Set<string>();
 

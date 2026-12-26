@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { Cell, ResultColumn, TableStructure } from '../protocol/index.ts';
 import {
-    addInsert,
     addInsertWith,
     describeKey,
     emptyPending,
@@ -85,7 +84,7 @@ describe('setEdit', () => {
 
 describe('inserts and deletes', () => {
     test('an inserted row gets an id and takes values', () => {
-        const added = addInsert(addInsert(emptyPending));
+        const added = addInsertWith(addInsertWith(emptyPending, {}), {});
         expect(added.inserts.map((row) => row.id)).toEqual([1, 2]);
         const filled = setInsertValue(added, 2, 'name', 'New');
         expect(filled.inserts[1]!.values).toEqual({ name: 'New' });
@@ -103,7 +102,7 @@ describe('inserts and deletes', () => {
     });
 
     test('counts every kind of change', () => {
-        const pending = markDeleted(addInsert(setEdit(emptyPending, 0, 'name', 'A', 'Ada')), [1]);
+        const pending = markDeleted(addInsertWith(setEdit(emptyPending, 0, 'name', 'A', 'Ada'), {}), [1]);
         expect(pendingCount(pending)).toBe(3);
         expect(isPendingEmpty(pending)).toBe(false);
     });
@@ -137,7 +136,7 @@ describe('toRowChanges', () => {
         let pending = setEdit(emptyPending, 1, 'name', 'G.', 'Grace');
         pending = setEdit(pending, 0, 'name', 'A.', 'Ada');
         pending = markDeleted(pending, [1]);
-        pending = setInsertValue(addInsert(pending), 1, 'name', 'New');
+        pending = setInsertValue(addInsertWith(pending, {}), 1, 'name', 'New');
 
         expect(toRowChanges(structure(['id']), loaded, pending)).toEqual([
             { kind: 'update', key: { id: 1 }, values: { name: 'A.' } },
@@ -170,7 +169,7 @@ describe('describeKey', () => {
 
 describe('addInsertWith', () => {
     test('adds a row that starts from the given values', () => {
-        const next = addInsertWith(addInsert(emptyPending), { name: 'Ada' });
+        const next = addInsertWith(addInsertWith(emptyPending, {}), { name: 'Ada' });
 
         expect(next.inserts).toEqual([
             { id: 1, values: {} },
@@ -181,7 +180,7 @@ describe('addInsertWith', () => {
 
 describe('revertRows', () => {
     const changed = markDeleted(
-        setInsertValue(addInsert(addInsert(setEdit(setEdit(emptyPending, 0, 'name', 'x', 'a'), 1, 'name', 'y', 'b'))), 1, 'name', 'z'),
+        setInsertValue(addInsertWith(addInsertWith(setEdit(setEdit(emptyPending, 0, 'name', 'x', 'a'), 1, 'name', 'y', 'b'), {}), {}), 1, 'name', 'z'),
         [0, 2]
     );
 
@@ -201,7 +200,7 @@ describe('revertRows', () => {
 });
 
 describe('hasRowChanges', () => {
-    const changed = markDeleted(addInsert(setEdit(emptyPending, 0, 'name', 'x', 'a')), [3]);
+    const changed = markDeleted(addInsertWith(setEdit(emptyPending, 0, 'name', 'x', 'a'), {}), [3]);
 
     test('is true for a row with an edit, a deletion mark or an insert', () => {
         expect(hasRowChanges(changed, { loaded: [0], inserted: [] })).toBe(true);

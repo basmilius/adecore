@@ -20,6 +20,7 @@ import type {
 } from '@adecore/agent-contracts';
 import type { EditorEngine } from '@adecore/editor';
 import { isApplePlatform, syncAnimations } from '@adecore/ui';
+import { isRecord } from '@adecore/utils/record';
 import type { Extension } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
 import type { LucideIcon } from 'lucide-react';
@@ -487,11 +488,6 @@ export interface UiModelViewProps {
     caption: string;
 }
 
-/*
- * What the app around the chat decides and the chat cannot, handed to the views by a `ChatHostProvider`.
- * Whatever an app leaves out keeps the default here, which is the chat without that part. One host may
- * serve several scopes, so a function that is about one host of chats is told its scope id.
- */
 /* A CLI's mark, drawn in the current text color. */
 export interface AgentMark {
     /* Read by a screen reader. */
@@ -525,6 +521,11 @@ export interface UnknownItemWords {
     readonly request: string;
 }
 
+/*
+ * What the app around the chat decides and the chat cannot, handed to the views by a `ChatHostProvider`.
+ * Whatever an app leaves out keeps the default here, which is the chat without that part. One host may
+ * serve several scopes, so a function that is about one host of chats is told its scope id.
+ */
 export interface ChatHost {
     /*
      * The marks of the kinds the app adds, and any it draws differently. Every place the shared UI draws an agent's
@@ -556,7 +557,7 @@ export interface ChatHost {
     /* A tool call the host draws itself, under its line; null leaves it to the thread. */
     renderToolResult?(tool: { name: string; input: unknown; output: string | null; state: string }, chatId: string | undefined): ReactNode;
 
-    /* Beside a message's own actions. */
+    /* Beside a message's own actions, which like them show once the reply is whole. */
     renderMessageActions?(message: { chatId: string; id: string; kind: 'user' | 'assistant'; text: string }): ReactNode;
 
     /* A fenced block the host draws itself, by its language; null leaves it to the code block. */
@@ -826,8 +827,9 @@ type PartOf<Member> = Member extends (...args: never[]) => unknown ? never : Mem
 /* What a provider hands: any member of the host, and for a member that is a bundle of members, such as `attachments` or `prompts`, only some of its own. */
 export type ChatHostLayer = { [Member in keyof ChatHost]?: ChatHost[Member] | PartOf<ChatHost[Member]> };
 
-function isBundle(value: unknown): value is Record<string, unknown> {
-    return typeof value === 'object' && value !== null && !Array.isArray(value);
+/* Copies a getter as a getter, so one such as `code.custom` is read again by whoever reads it. */
+function overlaid(before: Record<string, unknown>, value: Record<string, unknown>): unknown {
+    return Object.defineProperties({}, { ...Object.getOwnPropertyDescriptors(before), ...Object.getOwnPropertyDescriptors(value) });
 }
 
 function layered(parent: ChatHost, layer: ChatHostLayer): ChatHost {
@@ -835,7 +837,7 @@ function layered(parent: ChatHost, layer: ChatHostLayer): ChatHost {
 
     for (const [member, value] of Object.entries(layer)) {
         const before = merged[member];
-        merged[member] = isBundle(before) && isBundle(value) ? { ...before, ...value } : value;
+        merged[member] = isRecord(before) && isRecord(value) ? overlaid(before, value) : value;
     }
 
     return merged as unknown as ChatHost;

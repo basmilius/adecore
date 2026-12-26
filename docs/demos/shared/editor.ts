@@ -75,8 +75,7 @@ function tokenizeLine(text: string, state: unknown): TokenizedLine {
     return { tokens, state: inComment };
 }
 
-export const demoTokenizer: TokenizerSource = async (language) =>
-    language === 'typescript' ? { tokenizeLine, sameState: (left, right) => left === right } : null;
+const demoTokenizer: TokenizerSource = async (language) => (language === 'typescript' ? { tokenizeLine, sameState: (left, right) => left === right } : null);
 
 export const demoEngine = createSmartEditorEngine({ tokenizer: demoTokenizer });
 
@@ -150,7 +149,8 @@ export function useDemoLanguage(configure: (service: FakeLanguageService) => voi
     const [project] = useState(() => {
         const service = new FakeLanguageService();
         configure(service);
-        return { service, language: new ProjectLanguage(service, { folder: '/shop', files: demoFiles }) };
+
+        return new ProjectLanguage(service, { folder: '/shop', files: demoFiles });
     });
     const [language, setLanguage] = useState<EditorLanguage | null>(null);
     const onMount = useCallback((_editor: Editor, attached: EditorLanguage | null) => {
@@ -158,9 +158,9 @@ export function useDemoLanguage(configure: (service: FakeLanguageService) => voi
         return () => setLanguage(null);
     }, []);
 
-    useEffect(() => () => project.language.dispose(), [project]);
+    useEffect(() => () => project.dispose(), [project]);
 
-    return { service: project.service, project: project.language, language, onMount };
+    return { project, language, onMount };
 }
 
 export const DEMO_URI = 'file:///shop/src/order.ts';

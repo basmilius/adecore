@@ -4,6 +4,7 @@ import { CLAUDE_CAPABILITIES, CLAUDE_RESUME_COMMAND } from '../backends/claude.t
 import { claudeMcpAllowArgs, claudeMcpArgs } from '../backends/cli-mcp.ts';
 import { probeClaude, type ClaudeEffortCapSource } from '../backends/limits-probe.ts';
 import type { SpawnChatProcess } from '../chat-process.ts';
+import { Listeners } from '../listeners.ts';
 import { askClaudeAccount } from './accounts/status.ts';
 import { ModelCatalog } from './catalog.ts';
 import { capEffortChoices } from './claude-effort-cap.ts';
@@ -39,17 +40,15 @@ export function createClaudeProvider(options: ClaudeProviderOptions = {}): ChatP
     let version: string | null = null;
     // Per config folder, so each account's user settings count once; the picker is shared, so the lowest of them all labels it.
     const caps = new Map<string, ClaudeEffortCapSource[]>();
-    const listeners = new Set<() => void>();
+    const listeners = new Listeners();
     const catalog = new CappedModelCatalog(() => [...caps.values()].flat());
 
-    const takeCaps = (env: Record<string, string>, sources: ClaudeEffortCapSource[]): void => {
+    const changeCaps = (change: () => void): void => {
         const before = JSON.stringify(catalog.list());
-        caps.set(env.CLAUDE_CONFIG_DIR ?? '', sources);
+        change();
 
         if (JSON.stringify(catalog.list()) !== before) {
-            for (const listener of [...listeners]) {
-                listener();
-            }
+            listeners.notify();
         }
     };
 
@@ -110,14 +109,12 @@ export function createClaudeProvider(options: ClaudeProviderOptions = {}): ChatP
         },
         askAccount: askClaudeAccount,
         probeLimits: (probeCommand, env) =>
-            probeClaude(probeCommand, env, { ...(probeSpawn ? { spawn: probeSpawn } : {}), onEffortCaps: (sources) => takeCaps(env, sources) }),
-        onChange: (listener) => {
-            listeners.add(listener);
-
-            return () => {
-                listeners.delete(listener);
-            };
-        },
+            probeClaude(probeCommand, env, {
+                ...(probeSpawn ? { spawn: probeSpawn } : {}),
+                onEffortCaps: (sources) => changeCaps(() => caps.set(env.CLAUDE_CONFIG_DIR ?? '', sources))
+            }),
+        forgetHome: (folder) => changeCaps(() => caps.delete(folder)),
+        onChange: (listener) => listeners.add(listener),
         oneShotArgs: (prompt) => ['-p', prompt, '--output-format', 'text'],
         // `-p` without a prompt argument reads the prompt from stdin.
         oneShotStdinArgs: ['-p', '--output-format', 'text'],

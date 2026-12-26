@@ -68,8 +68,7 @@ interface WaitingObserverDeps {
 /*
  * Notes that a child with an open task asked something, and owes its parent one note in the outbox,
  * due once the request waited out `WAITING_GRACE_MS`. It never writes the note itself, since it runs
- * inside the broadcast of the child it heard, and it never wakes the parent: a finished task and a
- * message are the only things that wake a chat.
+ * inside the broadcast of the child it heard, and it never wakes the parent.
  */
 export class WaitingObserver {
     private readonly deps: WaitingObserverDeps;

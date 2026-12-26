@@ -10,16 +10,11 @@ import { ChangeReview } from './ChangeReview.tsx';
 import { EditorLanguage } from './editor-language.ts';
 import { ProjectLanguage } from './project-language.ts';
 import { SignatureCard } from './SignatureCard.tsx';
-import { FakeLanguageService, ManualTimers } from './testing.ts';
+import { FakeLanguageService, ManualTimers, settle } from './testing.ts';
 
 const uri = 'file:///work/src/example.ts';
 const position = { line: 0, character: 0 };
 const range = { start: position, end: { line: 0, character: 3 } };
-
-// The fake language service has no I/O; one event-loop turn drains its promise chains.
-async function settle(): Promise<void> {
-    await new Promise<void>((resolve) => setImmediate(resolve));
-}
 
 function editor(text: string) {
     return new FakeEditorEngine().mount({} as HTMLElement, { text, theme: 'light' });
@@ -28,16 +23,8 @@ function editor(text: string) {
 describe('language host seam', () => {
     test('queues edits while opening and stops them after release', async () => {
         const service = new FakeLanguageService();
-
-        let opened = (): void => undefined;
-
-        service.respond(
-            'open',
-            () =>
-                new Promise<void>((resolve) => {
-                    opened = resolve;
-                })
-        );
+        const { promise, resolve: opened } = Promise.withResolvers<void>();
+        service.respond('open', () => promise);
 
         const project = new ProjectLanguage(service);
         const view = editor('a');
@@ -65,16 +52,8 @@ describe('language host seam', () => {
 
     test('does not send queued edits when released before opening finishes', async () => {
         const service = new FakeLanguageService();
-
-        let opened = (): void => undefined;
-
-        service.respond(
-            'open',
-            () =>
-                new Promise<void>((resolve) => {
-                    opened = resolve;
-                })
-        );
+        const { promise, resolve: opened } = Promise.withResolvers<void>();
+        service.respond('open', () => promise);
 
         const project = new ProjectLanguage(service);
         const view = editor('a');

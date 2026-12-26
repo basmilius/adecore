@@ -78,7 +78,7 @@ export function scanStructure(text: string): StructureRange[] {
 
             for (offset++; offset < text.length; offset++) {
                 if (text[offset] === '\\') {
-                    offset++;
+                    offset += text.startsWith('\r\n', offset + 1) ? 2 : 1;
                 } else if (text[offset] === character) {
                     result.push({ from: start, to: offset + 1, innerFrom: start + 1, innerTo: offset, kind: 'string' });
 
@@ -142,8 +142,8 @@ export function deriveFoldingRanges(
     lineAt: (offset: number) => number,
     lineCount: number,
     getLine: (line: number) => DocumentLine,
-    options: FoldingOptions = {},
-    slice?: (from: number, to: number) => string
+    options: FoldingOptions,
+    slice: (from: number, to: number) => string
 ): FoldingRange[] {
     const minimum = Number.isFinite(options.minLines) ? Math.max(1, Math.trunc(options.minLines!)) : 1;
     const result: FoldingRange[] = [];
@@ -157,12 +157,7 @@ export function deriveFoldingRanges(
         const endLine = lineAt(range.to - 1);
 
         if (endLine - startLine >= minimum) {
-            const role =
-                slice === undefined
-                    ? undefined
-                    : range.kind === 'comment'
-                      ? commentRole(slice, range.from, range.to)
-                      : bracketRole(slice, range.from, options.language ?? '');
+            const role = range.kind === 'comment' ? commentRole(slice, range.from, range.to) : bracketRole(slice, range.from, options.language ?? '');
 
             result.push({ from: range.from, to: range.to, startLine, endLine, kind: range.kind, ...(role === undefined ? {} : { role }) });
         }

@@ -1,5 +1,5 @@
 import type { Dialect } from './dialect.ts';
-import type { TableDraft } from './draft.ts';
+import type { IndexDraft, TableDraft } from './draft.ts';
 
 /* What stops a draft from becoming SQL. `subject` names the item it is about, empty for the table itself. */
 export interface DraftProblem {
@@ -7,7 +7,13 @@ export interface DraftProblem {
     readonly subject: string;
 }
 
-export function validateDraft(dialect: Dialect, draft: TableDraft): DraftProblem[] {
+/* An index on expressions alone has no columns to show. It is fine as the table has it, which `original` tells. */
+function isExpressionIndex(original: TableDraft | null, index: IndexDraft): boolean {
+    return original?.indexes.some((before) => before.key === index.key && before.columns.length === 0 && before.unique === index.unique) ?? false;
+}
+
+/* `original` is the draft of the table as it is, `null` for one that does not exist yet. */
+export function validateDraft(dialect: Dialect, draft: TableDraft, original: TableDraft | null = null): DraftProblem[] {
     const problems: DraftProblem[] = [];
 
     if (draft.name.trim() === '') {
@@ -37,7 +43,7 @@ export function validateDraft(dialect: Dialect, draft: TableDraft): DraftProblem
     }
 
     for (const index of draft.indexes) {
-        if (index.columns.length === 0) {
+        if (index.columns.length === 0 && !isExpressionIndex(original, index)) {
             problems.push({ code: 'indexColumns', subject: index.name });
         }
 

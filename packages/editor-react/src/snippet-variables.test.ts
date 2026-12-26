@@ -60,6 +60,13 @@ test('built-in values use the insertion context and cache random values', () => 
     expect(randomCalls).toBe(2);
 });
 
+test('the offset of the time zone reads as in ISO 8601', () => {
+    const now = new Date(2026, 9, 12);
+    now.getTimezoneOffset = () => 210;
+
+    expect(createSnippetResolver(context, undefined, { now })('CURRENT_TIMEZONE_OFFSET')).toBe('-03:30');
+});
+
 test('host overrides are synchronous and undefined preserves built-ins', () => {
     const resolve = createSnippetResolver(context, (name, at) => (name === 'LINE_COMMENT' ? '//' : name === 'CUSTOM' ? String(at.cursorCount) : undefined));
 

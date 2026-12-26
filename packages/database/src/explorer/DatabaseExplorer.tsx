@@ -1,11 +1,11 @@
-import { Button, ContextMenu, EmptyState, Icon, Input, ScrollArea, Spinner, Tooltip, Tree } from '@adecore/ui';
+import { Banner, Button, ContextMenu, EmptyState, Icon, Input, ScrollArea, Spinner, Tooltip, Tree } from '@adecore/ui';
 import { formatNumber } from '@adecore/ui/format';
 import clsx from 'clsx';
 import { CircleAlert, Columns2, Database, Eye, Folder, KeyRound, ListOrdered, Lock, Search, ShieldCheck, Table, Zap, type LucideIcon } from 'lucide-react';
 import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode, type Ref } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { ExplorerSelection } from '../actions.ts';
-import { useDatabaseAction, useDatabaseClient } from '../client-context.ts';
+import type { DatabaseNotice, ExplorerSelection } from '../actions.ts';
+import { useDatabaseAction, useDatabaseClient, useDatabaseNotice } from '../client-context.ts';
 import type { Connection, TableRef } from '../client/types.ts';
 import { keyLabelOf, type ColumnKeys } from '../column-keys.ts';
 import { EngineIcon } from '../connections/EngineIcon.tsx';
@@ -22,9 +22,9 @@ import {
     isExpandable,
     startsOpen,
     isSelectable,
+    loadKey,
     navigate,
     neededLoads,
-    selectionKey,
     selectionOf,
     tabStop,
     openedTableOf,
@@ -80,6 +80,9 @@ export function DatabaseExplorer({
     const loads = useExplorerLoads(connections);
     const [own, setOwn] = useState<ExplorerSelection | null>(defaultValue);
     const [request, setRequest] = useState<TableRequest | null>(null);
+    // What the explorer shows itself when the app takes no notices.
+    const [notice, setNotice] = useState<DatabaseNotice | null>(null);
+    const onNotice = useDatabaseNotice() ?? setNotice;
     const { expanded, collapsed, setExpanded, setCollapsed } = useStoredExpansion(connections);
     const pressedInPopup = usePopupPress();
     const [filter, setFilter] = useState('');
@@ -87,7 +90,7 @@ export function DatabaseExplorer({
     const rowElements = useRef(new Map<string, HTMLElement>());
     const focusAfterRender = useRef(false);
     const selected = value === undefined ? own : value;
-    const selectedKey = selected === null ? null : selectionKey(selected);
+    const selectedKey = selected === null ? null : loadKey(selected);
 
     const input = {
         connections,
@@ -281,7 +284,7 @@ export function DatabaseExplorer({
             row.kind === 'appItem' ? (
                 (row.item.menu ?? null)
             ) : connection !== undefined && hasMenu(row) ? (
-                <RowMenu row={row} connection={connection} onRefresh={loads.reset} onDisconnect={disconnect} onRequest={setRequest} />
+                <RowMenu row={row} connection={connection} onRefresh={loads.reset} onDisconnect={disconnect} onRequest={setRequest} onNotice={onNotice} />
             ) : null;
 
         const selectedRow = isSelected(row);
@@ -355,6 +358,13 @@ export function DatabaseExplorer({
                     }}
                 />
             </div>
+            {notice !== null && (
+                <Banner icon={CircleAlert} tone="error" message={notice.description ?? notice.title} className="shrink-0 pt-2">
+                    <Button size="xs" onClick={() => setNotice(null)}>
+                        {t('explorer.dismiss')}
+                    </Button>
+                </Banner>
+            )}
             {connections.length === 0 ? (
                 <EmptyState icon={Database}>{t('explorer.noConnections')}</EmptyState>
             ) : rows.length === 0 ? (

@@ -49,7 +49,7 @@ It reads JavaScript, TypeScript and PHP code and returns nothing in a string, co
 
 `document.unwrapTargets(offset, language, indentUnit)` lists what can be unwrapped or removed around an offset in script and PHP code, innermost first, as `UnwrapTarget` values. Each has a `kind`, the construct's `range` and the `edits` that do it. The `UnwrapKind` is one of `if`, `else`, `removeElse`, `for`, `while`, `do`, `try`, `removeCatch`, `removeFinally` or `braces`.
 
-An unwrap keeps the body at the header's indentation and drops the header, the closing brace and the clauses that follow. A `remove` kind drops one clause with its body. `indentUnit` is the indentation removed when a body is not deeper than its header. Functions, classes, object literals and `switch` give no targets.
+An unwrap keeps the body at the header's indentation and drops the header, the closing brace and the clauses that follow. Where only one statement can stand, as after `else`, a longer body keeps its braces. An `if` with an `else` that has no braces gives no target. A `remove` kind drops one clause with its body. `indentUnit` is the indentation removed when a body is not deeper than its header. Functions, classes, object literals and `switch` give no targets.
 
 ```ts
 const document = new DocumentModel('if (ready) {\n    start();\n}\n');

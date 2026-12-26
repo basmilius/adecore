@@ -7,7 +7,7 @@ import { Icon } from './Icon.tsx';
 import { MENU_LABEL } from './menu/parts.tsx';
 import { renderPositioner } from './popup-layer.ts';
 import { RowContent, RowFrame } from './select-row.tsx';
-import { isGroup, rowClassName, triggerClassName, type SelectGroup, type SelectItem, type SelectProps } from './select-shared.ts';
+import { optionsOf, rowClassName, triggerClassName, type SelectProps } from './select-shared.ts';
 import { useOverlayScrollbars } from './useOverlayScrollbars.tsx';
 
 /* The `Select` with a search field on top of its options, for lists too long to scan. A combobox of Base UI brings the filtering and the keyboard. */
@@ -28,8 +28,7 @@ export function SelectSearch<T extends string>({
 }: SelectProps<T>) {
     const { t } = useTranslation('ui');
     const [query, setQuery] = useState('');
-    const groups = items.length > 0 && isGroup(items[0]!) ? (items as SelectGroup<T>[]) : null;
-    const flat = groups ? groups.flatMap((group) => group.items) : (items as SelectItem<T>[]);
+    const { groups, flat } = optionsOf(items);
     const byValue = new Map(flat.map((item) => [item.value, item]));
     const selected = value === null ? null : (byValue.get(value) ?? null);
 

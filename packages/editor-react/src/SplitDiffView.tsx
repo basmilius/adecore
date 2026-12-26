@@ -1,14 +1,13 @@
 import type { EditorLineHighlight } from '@adecore/editor';
-import { parseChord } from '@adecore/editor/keymap';
 import { sourceLineOf, type DiffLineRow, type DiffSplit } from '@adecore/merge';
 import { useOverlayScrollbars } from '@adecore/ui';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { DiffOverlays, type MountedDiff } from './diff-overlays.tsx';
+import { DiffOverlays } from './diff-overlays.tsx';
 import { repaintOnTokens, type DiffSourceSide } from './diff-syntax.ts';
 import type { DiffViewProps } from './diff-view-props.ts';
 import { wordMarks } from './diff-wordmarks.ts';
-import { RowHost, LineActionHost } from './row-host.ts';
+import { applyDiffSettings, mountDiffEditor, type MountedDiff } from './mounted-diff.ts';
 import { splitAlignment } from './split-alignment.ts';
 import { SplitScroll } from './split-scroll.ts';
 
@@ -19,7 +18,6 @@ const NO_SCROLLERS: Record<DiffSourceSide, HTMLElement | null> = { old: null, ne
 interface MountedSplit {
     old: MountedDiff;
     new: MountedDiff;
-    align(): void;
     drive(side: DiffSourceSide): void;
     update(run: () => void): void;
 }
@@ -73,30 +71,11 @@ export function SplitDiffView({
             return;
         }
 
-        const initial = current.current;
-        applied.current = { theme: initial.theme, wrap: initial.wrap, label: initial.label };
+        const { display, theme, wrap, label } = current.current;
+        applied.current = { theme, wrap, label };
 
-        const mount = (side: DiffSourceSide, host: HTMLElement): MountedDiff => {
-            const initial = current.current;
-
-            const editor = engine.mount(host, {
-                text: initial.display[side].text,
-                theme: initial.theme,
-                wrap: initial.wrap,
-                label: initial.label,
-                readOnly: true,
-                partial: true,
-                handBack: [parseChord('Mod+Enter')]
-            });
-
-            editor.setLineTokens((line) => {
-                const row = current.current.display[side].rows[line];
-
-                return row === undefined ? null : current.current.tokens?.get(side, row[side]!.index);
-            });
-
-            return { engine, editor, rows: new RowHost(editor, 'diff-alignment'), actions: new LineActionHost(editor, 'diff-status') };
-        };
+        const mount = (side: DiffSourceSide, host: HTMLElement): MountedDiff =>
+            mountDiffEditor(engine, host, display[side].text, { theme, wrap, label }, 'diff-alignment');
 
         const old = mount('old', oldHost);
         let fresh: MountedDiff;
@@ -195,7 +174,7 @@ export function SplitDiffView({
             })
         ]);
 
-        setMounted({ old: sides.old, new: sides.new, align, update, drive: (side) => scroll.drive(side) });
+        setMounted({ old: sides.old, new: sides.new, update, drive: (side) => scroll.drive(side) });
         setScrollers({ old: oldHost.querySelector<HTMLElement>('.se-viewport'), new: newHost.querySelector<HTMLElement>('.se-viewport') });
         measure();
 
@@ -283,25 +262,15 @@ export function SplitDiffView({
             return;
         }
 
+        const next = { theme, wrap, label };
+
         mounted.update(() => {
             for (const side of SIDES) {
-                const previous = applied.current;
-
-                if (previous.theme !== theme) {
-                    mounted[side].editor.setTheme(theme);
-                }
-
-                if (previous.wrap !== wrap) {
-                    mounted[side].editor.setWrap(wrap);
-                }
-
-                if (previous.label !== label) {
-                    mounted[side].editor.setLabel(label);
-                }
+                applyDiffSettings(mounted[side].editor, applied.current, next);
             }
         });
 
-        applied.current = { theme, wrap, label };
+        applied.current = next;
     }, [mounted, engine, theme, wrap, label]);
 
     useLayoutEffect(() => {

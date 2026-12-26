@@ -45,11 +45,8 @@ export interface ShellSimpleCommand {
     readonly heredocs: readonly ShellHeredoc[];
 }
 
-type Span = ShellSpan;
-type Word = ShellWord;
-
 interface SimpleCommand {
-    readonly words: Word[];
+    readonly words: ShellWord[];
     readonly redirects: ShellRedirect[];
     readonly heredocs: ShellHeredoc[];
 }
@@ -107,8 +104,22 @@ const INTERPRETERS: Record<string, Interpreter> = {
     sqlite3: { language: 'sql', client: true, script: () => false, takesValue: new Set(['-cmd', '-separator', '-newline', '-nullvalue']), positional: 1 }
 };
 
-// Programs that run the next word as the command; their own options are skipped along with them.
-const WRAPPERS = new Set(['sudo', 'env', 'exec', 'nohup', 'time', 'command', 'nice']);
+// Programs that run the next word as the command, each with its options that take the word after them as a value.
+const WRAPPERS = new Map<string, ReadonlySet<string>>([
+    [
+        'sudo',
+        new Set([
+            ...['-u', '-g', '-h', '-p', '-C', '-D', '-R', '-T', '-U', '-r', '-t'],
+            ...['--user', '--group', '--host', '--prompt', '--close-from', '--chdir', '--chroot', '--command-timeout', '--other-user', '--role', '--type']
+        ])
+    ],
+    ['env', new Set(['-u', '-C', '-P', '--unset', '--chdir'])],
+    ['exec', new Set(['-a'])],
+    ['nohup', new Set()],
+    ['time', new Set(['-f', '-o', '--format', '--output'])],
+    ['command', new Set()],
+    ['nice', new Set(['-n', '--adjustment'])]
+]);
 // Tools that run a program of a project's environment as `<tool> run <program>`.
 const RUNNERS = new Set(['uv', 'poetry', 'pipenv']);
 
@@ -149,7 +160,7 @@ function programOf(word: string): string {
 function parseCommands(source: string, from: number, to: number): SimpleCommand[] {
     const commands: SimpleCommand[] = [];
     let current: SimpleCommand = { words: [], redirects: [], heredocs: [] };
-    const pending: { command: SimpleCommand; delimiter: string; strip: boolean; operator: Span }[] = [];
+    const pending: { command: SimpleCommand; delimiter: string; strip: boolean; operator: ShellSpan }[] = [];
     // The start of the `2` of a `2>&1` just read, which the redirect after it begins at.
     let descriptorStart: number | null = null;
 
@@ -170,10 +181,10 @@ function parseCommands(source: string, from: number, to: number): SimpleCommand[
         return index;
     };
 
-    const readWord = (start: number): Word => {
+    const readWord = (start: number): ShellWord => {
         let index = start;
         let text = '';
-        let quoted: Span | null = null;
+        let quoted: ShellSpan | null = null;
         let parts = 0;
         let bare = true;
 
@@ -229,7 +240,7 @@ function parseCommands(source: string, from: number, to: number): SimpleCommand[
         return { start, end, text, body };
     };
 
-    const readHeredoc = (start: number, delimiter: string, strip: boolean): { body: Span; next: number } => {
+    const readHeredoc = (start: number, delimiter: string, strip: boolean): { body: ShellSpan; next: number } => {
         let index = start;
 
         while (index < to) {
@@ -353,19 +364,20 @@ function closingParen(source: string, open: number, to: number): number {
 }
 
 /* The index of the word a command runs, past variable assignments, wrappers and runners; -1 for none. */
-function programIndex(words: readonly Word[]): number {
+function programIndex(words: readonly ShellWord[]): number {
     let index = 0;
 
     while (index < words.length) {
         const text = words[index]!.text;
+        const takesValue = WRAPPERS.get(programOf(text));
 
         if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(text)) {
             index++;
-        } else if (WRAPPERS.has(programOf(text))) {
+        } else if (takesValue !== undefined) {
             index++;
 
             while (index < words.length && words[index]!.text.startsWith('-')) {
-                index++;
+                index += takesValue.has(words[index]!.text) ? 2 : 1;
             }
         } else if (RUNNERS.has(programOf(text)) && words[index + 1]?.text === 'run') {
             index += 2;
@@ -382,7 +394,7 @@ function codeOf(command: SimpleCommand): EmbeddedCode[] {
     const found: EmbeddedCode[] = [];
     const at = programIndex(command.words);
     const program = at === -1 ? '' : programOf(command.words[at]!.text);
-    const interpreter = INTERPRETERS[program];
+    const interpreter = Object.hasOwn(INTERPRETERS, program) ? INTERPRETERS[program] : undefined;
     let readsFile = false;
 
     if (interpreter !== undefined) {
@@ -453,10 +465,10 @@ function writtenLanguage(command: SimpleCommand, program: string): string | null
 
     for (const target of targets) {
         const dot = target.lastIndexOf('.');
-        const language = dot === -1 ? undefined : EXTENSIONS[target.slice(dot + 1).toLowerCase()];
+        const extension = target.slice(dot + 1).toLowerCase();
 
-        if (language !== undefined) {
-            return language;
+        if (dot !== -1 && Object.hasOwn(EXTENSIONS, extension)) {
+            return EXTENSIONS[extension]!;
         }
     }
 

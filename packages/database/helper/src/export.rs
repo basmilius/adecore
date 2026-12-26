@@ -1,14 +1,15 @@
 //! Writes the rows of a query to a file in one of the export formats.
 
 use std::borrow::Cow;
+use std::collections::HashSet;
 use std::fs::{File, OpenOptions};
 use std::io::ErrorKind;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::cells::to_hex;
 use crate::error::{DatabaseError, Result};
-use crate::protocol::{Cell, CellObject, FileFormat, ResultColumn, ValueKind};
+use crate::protocol::{Cell, CellObject, FileFormat, ValueKind};
 use crate::quoting::{Dialect, mysql_string_literal};
 
 const FLUSH_AT: usize = 64 * 1024;
@@ -58,10 +59,6 @@ impl PartialFile {
         }
     }
 
-    pub fn partial_path(&self) -> &Path {
-        &self.partial
-    }
-
     /// Moves the finished file into place, replacing an existing one.
     pub fn commit(&mut self) -> Result<()> {
         std::fs::rename(&self.partial, &self.destination)?;
@@ -83,7 +80,11 @@ impl Drop for PartialFile {
 pub struct Exporter {
     format: FileFormat,
     dialect: Dialect,
-    columns: Vec<ResultColumn>,
+    names: Vec<String>,
+
+    /// Per column, whether the server computes it. No INSERT may name such a column.
+    generated: Vec<bool>,
+
     insert_head: String,
     buffer: Vec<u8>,
     rows: u64,
@@ -91,14 +92,28 @@ pub struct Exporter {
 }
 
 impl Exporter {
-    pub fn new(format: FileFormat, dialect: Dialect, columns: Vec<ResultColumn>, header: bool, table_name: &str) -> Exporter {
-        let names: Vec<String> = columns.iter().map(|column| dialect.quote_ident(&column.name)).collect();
-        let insert_head = format!("INSERT INTO {} ({}) VALUES (", dialect.quote_ident(table_name), names.join(", "));
+    pub fn new(format: FileFormat, dialect: Dialect, names: Vec<String>, generated: &[String], header: bool, table_name: &str) -> Exporter {
+        let generated: Vec<bool> = names.iter().map(|name| generated.contains(name)).collect();
+
+        let names = match format {
+            FileFormat::Csv | FileFormat::Tsv => names,
+            FileFormat::Json | FileFormat::Sql => unique_names(names),
+        };
+
+        let inserted: Vec<String> = names
+            .iter()
+            .zip(&generated)
+            .filter(|(_, generated)| !**generated)
+            .map(|(name, _)| dialect.quote_ident(name))
+            .collect();
+
+        let insert_head = format!("INSERT INTO {} ({}) VALUES (", dialect.quote_ident(table_name), inserted.join(", "));
 
         let mut exporter = Exporter {
             format,
             dialect,
-            columns,
+            names,
+            generated,
             insert_head,
             buffer: Vec::with_capacity(BUFFER_CAPACITY),
             rows: 0,
@@ -107,7 +122,7 @@ impl Exporter {
 
         match format {
             FileFormat::Csv | FileFormat::Tsv if header => {
-                let line = exporter.columns.iter().map(|column| Cell::Text(column.name.clone())).collect::<Vec<_>>();
+                let line = exporter.names.iter().cloned().map(Cell::Text).collect::<Vec<_>>();
                 exporter.write_delimited(&line);
                 exporter.rows -= 1;
             }
@@ -118,11 +133,12 @@ impl Exporter {
         exporter
     }
 
-    pub fn push(&mut self, row: &[Cell]) {
+    /// Adds a row. `kinds` says what each cell holds, which in SQLite can differ from row to row.
+    pub fn push(&mut self, row: &[Cell], kinds: &[ValueKind]) {
         match self.format {
             FileFormat::Csv | FileFormat::Tsv => self.write_delimited(row),
             FileFormat::Json => self.write_json(row),
-            FileFormat::Sql => self.write_insert(row),
+            FileFormat::Sql => self.write_insert(row, kinds),
         }
     }
 
@@ -166,6 +182,14 @@ impl Exporter {
             }
         }
 
+        // A reader skips an empty line, and with it a row whose only field is empty.
+        if let [cell] = row
+            && !tab
+            && plain_text(cell).is_empty()
+        {
+            self.buffer.extend_from_slice(b"\"\"");
+        }
+
         self.buffer.extend_from_slice(if tab { b"\n" } else { b"\r\n" });
         self.rows += 1;
     }
@@ -205,12 +229,12 @@ impl Exporter {
         self.buffer.extend_from_slice(if self.rows == 0 { b"\n" } else { b",\n" });
         self.buffer.push(b'{');
 
-        for (index, (column, cell)) in self.columns.iter().zip(row).enumerate() {
+        for (index, (name, cell)) in self.names.iter().zip(row).enumerate() {
             if index > 0 {
                 self.buffer.push(b',');
             }
 
-            self.buffer.extend_from_slice(json_string(&column.name).as_bytes());
+            self.buffer.extend_from_slice(json_string(name).as_bytes());
             self.buffer.push(b':');
 
             match cell {
@@ -225,20 +249,44 @@ impl Exporter {
         self.rows += 1;
     }
 
-    fn write_insert(&mut self, row: &[Cell]) {
+    fn write_insert(&mut self, row: &[Cell], kinds: &[ValueKind]) {
         self.buffer.extend_from_slice(self.insert_head.as_bytes());
+        let inserted = row.iter().zip(kinds).zip(&self.generated).filter(|(_, generated)| !**generated);
 
-        for (index, (column, cell)) in self.columns.iter().zip(row).enumerate() {
+        for (index, ((cell, kind), _)) in inserted.enumerate() {
             if index > 0 {
                 self.buffer.extend_from_slice(b", ");
             }
 
-            self.buffer.extend_from_slice(sql_literal(self.dialect, column.kind, cell).as_bytes());
+            self.buffer.extend_from_slice(sql_literal(self.dialect, *kind, cell).as_bytes());
         }
 
         self.buffer.extend_from_slice(b");\n");
         self.rows += 1;
     }
+}
+
+/// The names with a number behind each repeated one, since a JSON reader keeps one value per key and an INSERT takes a column once.
+fn unique_names(names: Vec<String>) -> Vec<String> {
+    let mut taken: HashSet<String> = names.iter().cloned().collect();
+    let mut seen = HashSet::new();
+
+    names
+        .into_iter()
+        .map(|name| {
+            if seen.insert(name.clone()) {
+                return name;
+            }
+
+            let mut number = 2;
+
+            while !taken.insert(format!("{name}_{number}")) {
+                number += 1;
+            }
+
+            format!("{name}_{number}")
+        })
+        .collect()
 }
 
 /// The text of a cell as a file shows it: binary values as lowercase hex.
@@ -254,7 +302,7 @@ fn plain_text(cell: &Cell) -> Cow<'_, str> {
 }
 
 fn json_string(text: &str) -> String {
-    serde_json::to_string(text).unwrap_or_else(|_| "\"\"".to_string())
+    serde_json::to_string(text).expect("a string serializes")
 }
 
 /// Digits with an optional sign, fraction and exponent, which a SQL literal can leave unquoted.
@@ -295,6 +343,9 @@ pub fn sql_literal(dialect: Dialect, kind: ValueKind, cell: &Cell) -> String {
         Cell::Bool(value) => if *value { "1" } else { "0" }.to_string(),
         Cell::Number(number) => number.to_string(),
         Cell::Text(text) if matches!(kind, ValueKind::Integer | ValueKind::Decimal | ValueKind::Float) && is_plain_number(text) => text.clone(),
+        // SQLite has no name for an infinity, but a literal beyond the range of a double becomes one.
+        Cell::Text(text) if dialect == Dialect::Sqlite && kind == ValueKind::Float && text == "Infinity" => "9e999".to_string(),
+        Cell::Text(text) if dialect == Dialect::Sqlite && kind == ValueKind::Float && text == "-Infinity" => "-9e999".to_string(),
         Cell::Text(text) => string_literal(dialect, text),
         Cell::Object(CellObject::LongText { preview, .. }) => string_literal(dialect, preview),
         // MySQL has no empty `0x` literal; its column keeps the type. SQLite has no column type to keep, so an empty string would read back as text.
@@ -311,13 +362,8 @@ mod tests {
     use super::*;
     use serde_json::Number;
 
-    fn column(name: &str, kind: ValueKind) -> ResultColumn {
-        ResultColumn {
-            name: name.to_string(),
-            column_type: String::new(),
-            kind,
-            source: None,
-        }
+    fn names(names: &[&str]) -> Vec<String> {
+        names.iter().map(|name| name.to_string()).collect()
     }
 
     fn text(value: &str) -> Cell {
@@ -336,11 +382,16 @@ mod tests {
     }
 
     fn encode(format: FileFormat, dialect: Dialect, header: bool, rows: &[Vec<Cell>]) -> String {
-        let columns = vec![column("id", ValueKind::Integer), column("note", ValueKind::Text)];
-        let mut exporter = Exporter::new(format, dialect, columns, header, "users");
+        written(
+            Exporter::new(format, dialect, names(&["id", "note"]), &[], header, "users"),
+            rows,
+            &[ValueKind::Integer, ValueKind::Text],
+        )
+    }
 
+    fn written(mut exporter: Exporter, rows: &[Vec<Cell>], kinds: &[ValueKind]) -> String {
         for row in rows {
-            exporter.push(row);
+            exporter.push(row, kinds);
         }
 
         exporter.finish();
@@ -367,6 +418,16 @@ mod tests {
     #[test]
     fn csv_can_leave_out_the_header() {
         assert_eq!(encode(FileFormat::Csv, Dialect::Sqlite, false, &[vec![number(1), text("x")]]), "1,x\r\n");
+    }
+
+    #[test]
+    fn csv_quotes_a_row_that_is_one_empty_field() {
+        let exporter = Exporter::new(FileFormat::Csv, Dialect::Sqlite, names(&["nickname"]), &[], true, "users");
+
+        assert_eq!(
+            written(exporter, &[vec![Cell::Null], vec![text("")], vec![text("x")]], &[ValueKind::Text]),
+            "nickname\r\n\"\"\r\n\"\"\r\nx\r\n"
+        );
     }
 
     #[test]
@@ -410,6 +471,22 @@ mod tests {
     }
 
     #[test]
+    fn json_and_sql_number_a_repeated_name() {
+        let export = |format: FileFormat| {
+            let exporter = Exporter::new(format, Dialect::Sqlite, names(&["id", "id", "id_2", "id"]), &[], true, "result");
+
+            written(exporter, &[vec![number(1), number(7), number(8), number(9)]], &[ValueKind::Integer; 4])
+        };
+
+        assert_eq!(export(FileFormat::Json), "[\n{\"id\":1,\"id_3\":7,\"id_2\":8,\"id_4\":9}\n]\n");
+        assert_eq!(
+            export(FileFormat::Sql),
+            "INSERT INTO \"result\" (\"id\", \"id_3\", \"id_2\", \"id_4\") VALUES (1, 7, 8, 9);\n"
+        );
+        assert_eq!(export(FileFormat::Csv), "id,id,id_2,id\r\n1,7,8,9\r\n");
+    }
+
+    #[test]
     fn json_without_rows_is_still_valid() {
         let output = encode(FileFormat::Json, Dialect::Sqlite, true, &[]);
 
@@ -431,6 +508,27 @@ mod tests {
     }
 
     #[test]
+    fn sql_leaves_out_generated_columns() {
+        let exporter = Exporter::new(
+            FileFormat::Sql,
+            Dialect::Mysql,
+            names(&["id", "total", "note"]),
+            &names(&["total"]),
+            true,
+            "orders",
+        );
+
+        assert_eq!(
+            written(
+                exporter,
+                &[vec![number(1), number(20), text("x")]],
+                &[ValueKind::Integer, ValueKind::Integer, ValueKind::Text]
+            ),
+            "INSERT INTO `orders` (`id`, `note`) VALUES (1, 'x');\n"
+        );
+    }
+
+    #[test]
     fn sql_literals_follow_the_dialect() {
         assert_eq!(sql_literal(Dialect::Sqlite, ValueKind::Binary, &binary("89504e")), "X'89504e'");
         assert_eq!(sql_literal(Dialect::Mysql, ValueKind::Binary, &binary("89504e")), "0x89504e");
@@ -446,6 +544,8 @@ mod tests {
         assert_eq!(sql_literal(Dialect::Mysql, ValueKind::Integer, &text("9007199254740993")), "9007199254740993");
         assert_eq!(sql_literal(Dialect::Mysql, ValueKind::Float, &text("NaN")), "'NaN'");
         assert_eq!(sql_literal(Dialect::Mysql, ValueKind::Text, &text("12")), "'12'");
+        assert_eq!(sql_literal(Dialect::Sqlite, ValueKind::Float, &text("-Infinity")), "-9e999");
+        assert_eq!(sql_literal(Dialect::Sqlite, ValueKind::Text, &text("Infinity")), "'Infinity'");
         assert_eq!(
             sql_literal(Dialect::Mysql, ValueKind::Datetime, &text("2026-10-01 10:00:00")),
             "'2026-10-01 10:00:00'"
@@ -465,8 +565,8 @@ mod tests {
 
     #[test]
     fn counts_bytes_as_they_are_taken() {
-        let mut exporter = Exporter::new(FileFormat::Csv, Dialect::Sqlite, vec![column("a", ValueKind::Text)], false, "t");
-        exporter.push(&[text("abc")]);
+        let mut exporter = Exporter::new(FileFormat::Csv, Dialect::Sqlite, names(&["a"]), &[], false, "t");
+        exporter.push(&[text("abc")], &[ValueKind::Text]);
 
         assert_eq!(exporter.rows(), 1);
         assert_eq!(exporter.take().len(), 5);
@@ -481,9 +581,9 @@ mod tests {
         {
             let (partial, _) = PartialFile::create(target.to_str().unwrap()).unwrap();
 
-            assert!(partial.partial_path().exists());
+            assert!(partial.partial.exists());
 
-            let path = partial.partial_path().to_path_buf();
+            let path = partial.partial.clone();
             drop(partial);
 
             assert!(!path.exists());
@@ -513,7 +613,7 @@ mod tests {
         let (mut first, mut first_file) = PartialFile::create(target.to_str().unwrap()).unwrap();
         let (mut second, mut second_file) = PartialFile::create(target.to_str().unwrap()).unwrap();
 
-        assert_ne!(first.partial_path(), second.partial_path());
+        assert_ne!(first.partial, second.partial);
 
         std::io::Write::write_all(&mut second_file, b"second").unwrap();
         second.commit().unwrap();
@@ -559,7 +659,7 @@ mod tests {
 
         let (mut partial, mut file) = PartialFile::create(target.to_str().unwrap()).unwrap();
 
-        assert_ne!(partial.partial_path(), collision);
+        assert_ne!(partial.partial, collision);
 
         std::io::Write::write_all(&mut file, b"exported").unwrap();
         partial.commit().unwrap();

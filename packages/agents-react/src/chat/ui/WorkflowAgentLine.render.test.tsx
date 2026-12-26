@@ -3,40 +3,23 @@ import type { ChatWorkflowAgent } from '@adecore/agent-contracts';
 import { createPage } from '@adecore/editor/testing';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { lendPage } from '../../page-globals.fixture.test';
 import type { WorkflowAgentView } from '../logic/workflow';
 import { WorkflowAgentLine } from './WorkflowAgentLine';
 
-const FROM_PAGE = ['window', 'document', 'Node', 'Element', 'HTMLElement'] as const;
-const NAMES = [...FROM_PAGE, 'IS_REACT_ACT_ENVIRONMENT'] as const;
-
 let page: ReturnType<typeof createPage>;
 let root: Root;
-let previous: (PropertyDescriptor | undefined)[];
+let restoreGlobals: () => void;
 
 beforeEach(() => {
     page = createPage();
-    previous = NAMES.map((name) => Object.getOwnPropertyDescriptor(globalThis, name));
-
-    for (const name of FROM_PAGE) {
-        Object.defineProperty(globalThis, name, { value: name === 'window' ? page.window : page.window[name], configurable: true });
-    }
-
-    Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { value: true, configurable: true });
+    restoreGlobals = lendPage(page);
     root = createRoot(page.host);
 });
 
 afterEach(async () => {
     await act(async () => root.unmount());
-
-    NAMES.forEach((name, index) => {
-        const descriptor = previous[index];
-
-        if (descriptor === undefined) {
-            Reflect.deleteProperty(globalThis, name);
-        } else {
-            Object.defineProperty(globalThis, name, descriptor);
-        }
-    });
+    restoreGlobals();
 });
 
 function viewOf(agentId: string | null): WorkflowAgentView {

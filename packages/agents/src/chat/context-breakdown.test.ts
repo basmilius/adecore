@@ -46,7 +46,8 @@ describe('estimateContextBreakdown', () => {
         const items = [
             user('u1', text(100)),
             tool('r1', 'Read', text(5000)),
-            tool('r2', 'filesystem/read_file', text(2000)),
+            tool('r2', 'filesystem/read_file', text(1000)),
+            tool('r3', 'mcp__filesystem__read_file', text(999)),
             tool('b1', 'Bash', text(1000)),
             assistant('a1', text(200))
         ];

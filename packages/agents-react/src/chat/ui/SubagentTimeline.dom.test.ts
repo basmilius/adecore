@@ -2,7 +2,8 @@ import { expect, test } from 'bun:test';
 import { workflowAgentRef, type ChatApprovalItem, type ChatSubagentResult } from '@adecore/agent-contracts';
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ChatScopeContext, type ChatScope } from '../../scope';
+import { ChatScopeContext } from '../../scope';
+import { testScope } from '../../scope.fixture.test';
 import type { ChatTransport } from '../../transport';
 import { MAIN_AGENT, useSubagentView, type SubagentStep } from '../subagent-view';
 import { SubagentTimeline } from './SubagentTimeline';
@@ -44,13 +45,7 @@ test('a child transcript leaves its waiting prompts to the main composer', async
         subscribeStatus: () => () => {}
     } as ChatTransport;
 
-    const scope: ChatScope = {
-        id: 'child-approval-test',
-        keyOf: (id) => `child-approval-test/${id}`,
-        owns: (key) => key.startsWith('child-approval-test/'),
-        transport,
-        chats: {} as ChatScope['chats']
-    };
+    const scope = testScope('child-approval-test', { transport });
 
     const element = document.createElement('div');
     document.body.append(element);
@@ -107,13 +102,7 @@ test('drawn beside the chat it leaves out the way back and opens a child in a tr
         subscribeStatus: () => () => {}
     } as ChatTransport;
 
-    const scope: ChatScope = {
-        id: 'beside-test',
-        keyOf: (id) => `beside-test/${id}`,
-        owns: (key) => key.startsWith('beside-test/'),
-        transport,
-        chats: {} as ChatScope['chats']
-    };
+    const scope = testScope('beside-test', { transport });
 
     const opened: SubagentStep[] = [];
     const element = document.createElement('div');

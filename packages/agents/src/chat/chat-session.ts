@@ -56,7 +56,7 @@ import { messageWaitNote, shortLabel } from './message-wait.ts';
 import { isMainAgentOutput, ThreadProjector } from './projector.ts';
 import type { SubagentSettlement } from './subagent-settlement.ts';
 import { subagentSummaries } from './subagent-summary.ts';
-import { ChatThread } from './thread.ts';
+import { ChatThread, refreshStatus } from './thread.ts';
 import { UiReplies, type UiReplyHost } from './ui-replies.ts';
 
 /* What a host keeps of a chat's turns in git (or anything like it), so a turn can show what it changed. */
@@ -258,6 +258,29 @@ function newId(prefix: string): string {
 /* The note of what the agent heard in front of a prompt, which a person reads in the turn it opened. */
 function saidNote(turnId: string, now: number, text: string): ChatNoteItem {
     return { id: newId('note'), kind: 'note', createdAt: now, turnId, level: 'info', text, said: true };
+}
+
+/* What goes in front of a prompt as one text, or null when nothing does. */
+function joinedParts(parts: readonly (string | null)[]): string | null {
+    const said = parts.filter((part) => part !== null);
+
+    return said.length === 0 ? null : said.join('\n\n');
+}
+
+/* What a person picked with a message, as the queue keeps it: without the fields that hold nothing. */
+function queuedPicks(extras: ChatSendExtras): Pick<ChatQueuedMessage, 'mentions' | 'skills' | 'chats' | 'quoteSource' | 'attachments' | 'references'> {
+    return {
+        ...(extras.mentions?.length ? { mentions: extras.mentions } : {}),
+        ...(extras.skills?.length ? { skills: extras.skills } : {}),
+        ...(extras.chats?.length ? { chats: extras.chats } : {}),
+        ...(extras.quoteSource ? { quoteSource: extras.quoteSource } : {}),
+        ...(extras.attachments?.length ? { attachments: extras.attachments } : {}),
+        ...(extras.references?.length ? { references: extras.references } : {})
+    };
+}
+
+function quotedAgent(row: ChatSubagentItem): string {
+    return `"${row.description || row.subagentType || 'Sub-agent'}"`;
 }
 
 /*
@@ -706,12 +729,7 @@ export class ChatSession {
                 text,
                 createdAt: Date.now(),
                 ...(extras.uiChoice ? { uiChoice: extras.uiChoice } : {}),
-                ...(extras.mentions?.length ? { mentions: extras.mentions } : {}),
-                ...(extras.skills?.length ? { skills: extras.skills } : {}),
-                ...(extras.chats?.length ? { chats: extras.chats } : {}),
-                ...(extras.quoteSource ? { quoteSource: extras.quoteSource } : {}),
-                ...(extras.attachments?.length ? { attachments: extras.attachments } : {}),
-                ...(extras.references?.length ? { references: extras.references } : {}),
+                ...queuedPicks(extras),
                 ...(extras.requestId === undefined ? {} : { requestId: extras.requestId })
             };
 
@@ -881,11 +899,7 @@ export class ChatSession {
         return this.options.references({ chats: extras.chats, references: extras.references });
     }
 
-    sendInput(text: string, extras: ChatSendExtras = {}): Promise<{ queued: boolean; turnId: string }> {
-        return this.submitInput(text, extras);
-    }
-
-    private async submitInput(text: string, sent: ChatSendExtras): Promise<{ queued: boolean; turnId: string }> {
+    async sendInput(text: string, sent: ChatSendExtras = {}): Promise<{ queued: boolean; turnId: string }> {
         const extras = this.vetted(sent);
         const backend = this.backend;
         const turnId = this.info.activeTurnId;
@@ -949,12 +963,10 @@ export class ChatSession {
         try {
             const attached = this.attached(text, extras);
 
-            const said = [attached.note, ...this.heardFrom(text)].filter((part): part is string => part !== null);
-
             const accepted = await steerTurn({
                 promptId: message.id,
                 text,
-                preamble: said.length === 0 ? null : said.join('\n\n'),
+                preamble: joinedParts([attached.note, ...this.heardFrom(text), extras.brief ?? null]),
                 attachments: extras.attachments ?? [],
                 mentions: extras.mentions ?? [],
                 skills: this.cliSkills(extras.skills),
@@ -984,6 +996,7 @@ export class ChatSession {
                 this.thread.patchInfo({ queue: this.queue.filter((entry) => entry.id !== message.id) })
             ]);
 
+            this.queuedBriefs.delete(message.id);
             this.options.persist();
 
             return { queued: false, turnId };
@@ -1035,12 +1048,7 @@ export class ChatSession {
             createdAt: old.createdAt,
             ...(old.requestId === undefined ? {} : { requestId: old.requestId }),
             ...(old.uiChoice ? { uiChoice: old.uiChoice } : {}),
-            ...(extras.mentions?.length ? { mentions: extras.mentions } : {}),
-            ...(extras.skills?.length ? { skills: extras.skills } : {}),
-            ...(extras.chats?.length ? { chats: extras.chats } : {}),
-            ...(extras.quoteSource ? { quoteSource: extras.quoteSource } : {}),
-            ...(extras.attachments?.length ? { attachments: extras.attachments } : {}),
-            ...(extras.references?.length ? { references: extras.references } : {})
+            ...queuedPicks(extras)
         };
 
         this.setQueue(queue.map((entry) => (entry.id === messageId ? message : entry)));
@@ -1175,11 +1183,9 @@ export class ChatSession {
             ? `The person chose ${JSON.stringify(extras.uiChoice.label)} from your UI reply. Their message is the visible context of that choice.`
             : null;
 
-        const said = [preamble, attached.note, choiceNote].filter((part): part is string => part !== null);
-
         const input = {
             text: prompt,
-            preamble: said.length === 0 ? null : said.join('\n\n'),
+            preamble: joinedParts([preamble, attached.note, choiceNote]),
             attachments: extras.attachments ?? [],
             mentions: extras.mentions ?? [],
             skills: this.cliSkills(extras.skills)
@@ -1235,7 +1241,7 @@ export class ChatSession {
         }
 
         if (!this.backend || turnId === null) {
-            if (turnId === null && this.backend) {
+            if (this.backend) {
                 for (const item of this.thread.pending()) {
                     if (this.backend.declineRequest?.(item.requestId, 'The user stopped the turn')) {
                         this.receive(this.generation, { type: 'request.withdrawn', requestId: item.requestId });
@@ -1250,7 +1256,6 @@ export class ChatSession {
 
         // A held Codex send has no turn in the CLI to interrupt; stopping it lets it go.
         if (this.lostSend?.turnId === turnId) {
-            this.lostSend = null;
             this.receive(this.generation, { type: 'turn.done', state: 'aborted', costUsd: 0 });
 
             return;
@@ -1347,14 +1352,21 @@ export class ChatSession {
     }
 
     /* Answers a pending approval; false when nothing waits under that id. */
-    approve(requestId: string, decision: 'allow' | 'allow-always' | 'deny', message?: string): boolean {
+    approve(requestId: string, answer: 'allow' | 'allow-always' | 'deny', message?: string): boolean {
         const item = this.thread.get(`approval-${requestId}`);
 
-        if (item?.kind !== 'approval' || item.decision !== 'pending' || this.backend?.respondApproval(requestId, decision, message) !== true) {
+        if (item?.kind !== 'approval' || item.decision !== 'pending') {
             return false;
         }
 
-        this.emit([this.thread.upsert({ ...item, decision }), this.thread.setStatus(this.thread.statusFor(this.thread.info.activeTurnId))]);
+        // The CLI remembers nothing for a request that offers no "always", so the thread may not say it does.
+        const decision = answer === 'allow-always' && !item.canAllowAlways ? 'allow' : answer;
+
+        if (this.backend?.respondApproval(requestId, decision, message) !== true) {
+            return false;
+        }
+
+        this.emit([this.thread.upsert({ ...item, decision }), refreshStatus(this.thread)]);
 
         return true;
     }
@@ -1367,7 +1379,7 @@ export class ChatSession {
             return false;
         }
 
-        this.emit([this.thread.upsert({ ...item, answers, state: 'answered' }), this.thread.setStatus(this.thread.statusFor(this.thread.info.activeTurnId))]);
+        this.emit([this.thread.upsert({ ...item, answers, state: 'answered' }), refreshStatus(this.thread)]);
 
         return true;
     }
@@ -1384,7 +1396,7 @@ export class ChatSession {
         }
 
         this.backend?.dismissRequest?.(item.requestId);
-        this.emit([this.thread.upsert({ ...item, state: 'dismissed' }), this.thread.setStatus(this.thread.statusFor(this.thread.info.activeTurnId))]);
+        this.emit([this.thread.upsert({ ...item, state: 'dismissed' }), refreshStatus(this.thread)]);
 
         return true;
     }
@@ -1395,13 +1407,13 @@ export class ChatSession {
      */
     holdForPerson(key: string): void {
         if (this.thread.hold(key)) {
-            this.emit([this.thread.setStatus(this.thread.statusFor(this.thread.info.activeTurnId))]);
+            this.emit([refreshStatus(this.thread)]);
         }
     }
 
     releaseHold(key: string): void {
         if (this.thread.release(key) && this.thread.info.status === 'needs-you') {
-            this.emit([this.thread.setStatus(this.thread.statusFor(this.thread.info.activeTurnId))]);
+            this.emit([refreshStatus(this.thread)]);
         }
     }
 
@@ -2124,7 +2136,13 @@ export class ChatSession {
         this.backend = null;
         this.starting = null;
         this.backgroundReport = null;
-        void backend?.dispose();
+        this.dropLostSend();
+        this.queuedBriefs.clear();
+
+        if (backend !== null) {
+            void this.letGo(backend);
+        }
+
         const now = Date.now();
         const turnId = this.thread.info.activeTurnId;
         const events: ChatEvent[] = [];
@@ -2414,7 +2432,7 @@ export class ChatSession {
                 createdAt: Date.now(),
                 turnId: null,
                 level: 'warning',
-                text: `"${row.description || row.subagentType || 'Sub-agent'}" could not be stopped: ${message}`
+                text: `${quotedAgent(row)} could not be stopped: ${message}`
             })
         ]);
 
@@ -2441,7 +2459,7 @@ export class ChatSession {
                 createdAt: now,
                 turnId: null,
                 level: 'warning',
-                text: `"${row.description || row.subagentType || 'Sub-agent'}" could not be stopped and works on: ${message}`
+                text: `${quotedAgent(row)} could not be stopped and works on: ${message}`
             })
         ]);
 
@@ -2479,7 +2497,7 @@ export class ChatSession {
                 createdAt: now,
                 turnId: null,
                 level: 'info',
-                text: `"${row.description || row.subagentType || 'Sub-agent'}" was stopped.`
+                text: `${quotedAgent(row)} was stopped.`
             })
         ]);
 
@@ -2530,9 +2548,7 @@ export class ChatSession {
             this.orphans.delete(row.toolUseId);
         }
 
-        const namesOf = (named: readonly ChatSubagentItem[]): string =>
-            named.map((row) => `"${row.description || row.subagentType || 'Sub-agent'}"`).join(', ');
-
+        const namesOf = (named: readonly ChatSubagentItem[]): string => named.map(quotedAgent).join(', ');
         const isEnded = (row: ChatSubagentItem): boolean => row.native?.threadId !== undefined && ended.includes(row.native.threadId);
         const stopped = rows.filter(isEnded);
         const marked = rows.filter((row) => !isEnded(row));
@@ -2779,13 +2795,10 @@ export class ChatSession {
         const hints = this.pendingHints;
         this.pendingHints = [];
         const read = [...preambles, ...held, ...host.shown];
-
-        const joined = (parts: string[]): string | null => (parts.length === 0 ? null : parts.join('\n\n'));
-
         // A prompt that goes out again left what its text brings up in a preamble the chat kept.
         const heard = this.heardFrom(text).filter((part) => !preambles.some((preamble) => preamble.includes(part)));
 
-        return { preamble: joined([...read, ...heard, ...host.heard, ...hints]), note: joined(read) };
+        return { preamble: joinedParts([...read, ...heard, ...host.heard, ...hints]), note: joinedParts(read) };
     }
 
     private heardFrom(text: string): readonly string[] {
@@ -2965,43 +2978,25 @@ export class ChatSession {
             });
     }
 
-    private startAgain(turnId: string, work: (backend: ChatBackend) => void): void {
-        this.emit([
-            this.thread.upsert({
-                id: newId('note'),
-                kind: 'note',
-                createdAt: this.clock.now(),
-                turnId,
-                level: 'warning',
-                text: `${this.options.provider.name} did not finish starting in time, so it starts once more.`
-            })
-        ]);
-
+    private warnInTurn(turnId: string, text: string): void {
+        this.emit([this.thread.upsert({ id: newId('note'), kind: 'note', createdAt: this.clock.now(), turnId, level: 'warning', text })]);
         this.options.persist();
+    }
+
+    private startAgain(turnId: string, work: (backend: ChatBackend) => void): void {
+        this.warnInTurn(turnId, `${this.options.provider.name} did not finish starting in time, so it starts once more.`);
         this.run(work);
     }
 
     private watchStart(turnId: string): PendingStart {
         this.clearStartWarning();
-        const clock = this.clock;
 
         const pending: PendingStart = {
             turnId,
             waiting: [],
-            warning: clock.setTimeout(() => {
+            warning: this.clock.setTimeout(() => {
                 if (this.pendingStart?.turnId === turnId && this.info.activeTurnId === turnId && !this.frozen) {
-                    this.emit([
-                        this.thread.upsert({
-                            id: newId('note'),
-                            kind: 'note',
-                            createdAt: clock.now(),
-                            turnId,
-                            level: 'warning',
-                            text: 'The agent is still starting. You can stop this turn and try again.'
-                        })
-                    ]);
-
-                    this.options.persist();
+                    this.warnInTurn(turnId, 'The agent is still starting. You can stop this turn and try again.');
                 }
             }, 30_000)
         };
@@ -3022,9 +3017,7 @@ export class ChatSession {
             return;
         }
 
-        const clock = this.clock;
-
-        this.quietWatch = clock.setTimeout(() => {
+        this.quietWatch = this.clock.setTimeout(() => {
             this.quietWatch = null;
 
             if (this.info.activeTurnId !== turnId || this.frozen) {
@@ -3032,19 +3025,7 @@ export class ChatSession {
             }
 
             this.quietTurnId = turnId;
-
-            this.emit([
-                this.thread.upsert({
-                    id: newId('note'),
-                    kind: 'note',
-                    createdAt: clock.now(),
-                    turnId,
-                    level: 'warning',
-                    text: 'No word from the agent for 3 minutes. The turn stays open until it answers or you stop it.'
-                })
-            ]);
-
-            this.options.persist();
+            this.warnInTurn(turnId, 'No word from the agent for 3 minutes. The turn stays open until it answers or you stop it.');
         }, QUIET_TURN_MS);
     }
 
@@ -3113,8 +3094,9 @@ export class ChatSession {
         return this.options.projectConfig?.() !== false;
     }
 
-    private hasNativeWork(): boolean {
-        return runningInBackground(this.thread.list()).length > 0 || (this.info.background?.length ?? 0) > 0;
+    /* Work the CLI opens a turn about once it ends. A wakeup it scheduled counts only with `wakeups`. */
+    private hasNativeWork(wakeups: boolean): boolean {
+        return runningInBackground(this.thread.list()).length > 0 || (this.info.background ?? []).some((task) => wakeups || scheduledWakeupAt(task) === null);
     }
 
     private processInUse(): boolean {
@@ -3137,11 +3119,11 @@ export class ChatSession {
     }
 
     /*
-     * Whether messages wait for the new process. A change of the host alone holds none: they go to the process
-     * there is, which is replaced once it is free.
+     * Whether messages wait for the new process, as they do behind a held Codex send. A change of the host alone
+     * holds none: they go to the process there is, which is replaced once it is free.
      */
     private holdsMessages(): boolean {
-        return this.changedByPick() && this.replacementWaits();
+        return this.lostSend !== null || (this.changedByPick() && this.replacementWaits());
     }
 
     /* The work a held message waits for, a command a person can stop first, and that command's task. */
@@ -3235,6 +3217,11 @@ export class ChatSession {
 
     /* The process the next turn runs on. `replacing` starts one in a new session, and is what the thread says about the old one. */
     private ensureBackend(replacing: string | null = null): Promise<ChatBackend> {
+        // A process started now would outlive the host.
+        if (this.frozen) {
+            return Promise.reject(new Error('The host is going down'));
+        }
+
         if (this.reconfiguring !== null && this.reconfiguring.backend === this.backend) {
             return this.reconfiguring.done;
         }
@@ -3453,7 +3440,7 @@ export class ChatSession {
      * Claude Code answers a `--resume` whose transcript is gone the same way every time, and the API refuses a
      * Codex thread's encrypted history on every turn, so the chat forgets that session and the next one hears the
      * thread as text. Claude Code refuses before it reads the send, so that send goes on in the new session once;
-     * a Codex send fails with a note saying why, since a new thread may have to wait for work the old one runs.
+     * a Codex send waits in its open turn until the old session runs nothing in the background, and then goes on too.
      * Null when the event is spent on the send going on.
      */
     private forgetLostConversation(event: BackendEvent): BackendEvent | null {
@@ -3607,6 +3594,25 @@ export class ChatSession {
         this.sendInNewSession(lost.turnId, lost.input, lost.handoff, rejectedHistoryNote());
     }
 
+    /*
+     * Lets go of a held Codex send whose turn is over. The next prompt goes to a new session and hears what the send
+     * carried, with the message itself in the handoff, since nothing sends that one again.
+     */
+    private dropLostSend(): void {
+        const lost = this.lostSend;
+
+        if (lost === null) {
+            return;
+        }
+
+        const handoff = lostConversationHandoff(this.thread.list(), null);
+        this.lostSend = null;
+        this.replaceProcess = true;
+        this.pendingPreambles = [...this.pendingPreambles, handoff, lost.input.preamble].filter((part): part is string => Boolean(part));
+        this.pendingHistory ||= handoff !== null;
+        this.options.promptNotes?.reset();
+    }
+
     /* The turn stays open and its send goes to a new session behind the handoff, so the thread shows the message once. */
     private sendInNewSession(turnId: string, input: TurnInput, handoff: string | null, note: string): void {
         // The refusing process read nothing and exits on its own; its exit must not end the turn that goes on.
@@ -3624,9 +3630,8 @@ export class ChatSession {
             ...(handoff === null ? [] : [this.thread.upsert(saidNote(turnId, now, handoff))])
         ]);
 
-        const preamble = [handoff, input.preamble].filter((part): part is string => part !== null).join('\n\n');
         this.pendingHistory ||= handoff !== null;
-        this.submit(turnId, { ...input, preamble: preamble === '' ? null : preamble });
+        this.submit(turnId, { ...input, preamble: joinedParts([handoff, input.preamble]) });
     }
 
     private receive(generation: number, event: BackendEvent): void {
@@ -3778,7 +3783,9 @@ export class ChatSession {
             }
         }
 
-        const hadNativeWork = (event.type === 'task.done' || event.type === 'tool.done' || event.type === 'background.ended') && this.hasNativeWork();
+        // A wakeup is reported on when it ends itself, and says nothing about other work that ends beside it.
+        const wakeup = event.type === 'background.ended' && scheduledWakeupAt({ id: event.taskId }) !== null;
+        const hadNativeWork = (event.type === 'task.done' || event.type === 'tool.done' || event.type === 'background.ended') && this.hasNativeWork(wakeup);
         const projected = this.projector.project(generation, event);
 
         if (event.type === 'turn.done') {
@@ -3789,13 +3796,17 @@ export class ChatSession {
             this.backgroundReport = null;
         } else if (event.type === 'background.ended' && event.stoppedByAgent === true) {
             // The agent ended this work itself and already knows; the CLI opens no turn to report on it.
-        } else if (event.type !== 'exit' && event.type !== 'failed' && hadNativeWork && !this.hasNativeWork() && this.reportsOnBackgroundWork) {
+        } else if (event.type !== 'exit' && event.type !== 'failed' && hadNativeWork && !this.hasNativeWork(wakeup) && this.reportsOnBackgroundWork) {
             // A wakeup that ends inside a turn is that turn's, which is the one it woke.
-            const wakeup = event.type === 'background.ended' && scheduledWakeupAt({ id: event.taskId }) !== null;
             this.backgroundReport = openTurnId !== null && !wakeup ? 'after-turn' : 'owed';
         }
 
         this.emit(projected);
+
+        if (this.lostSend !== null && this.lostSend.turnId !== this.info.activeTurnId) {
+            this.dropLostSend();
+        }
+
         this.trackSubagentOwner(generation, event);
         this.watchWorkflows(generation, event);
 
@@ -3982,16 +3993,11 @@ export class ChatSession {
 
         void this.options
             .readTitle(agentSessionId)
-            .then((read) => {
-                const title = read === null ? null : this.cliTitle(read);
-
+            .then((title) => {
                 // A clear in between started another session, whose name this is not.
-                if (title === null || title === this.thread.info.suggestedTitle || this.generation !== generation || this.prefersGeneratedTitle()) {
-                    return;
+                if (title !== null && this.generation === generation && !this.prefersGeneratedTitle()) {
+                    this.applyTitle(this.cliTitle(title));
                 }
-
-                this.emit([this.thread.patchInfo({ suggestedTitle: title })]);
-                this.options.persistSoon();
             })
             .catch(() => undefined);
     }

@@ -4,6 +4,7 @@ import { renderAsync } from 'pele/lazy';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { ChatHostProvider, type ChatHost } from '../../host/host';
+import { lendPage } from '../../page-globals.fixture.test';
 import { CodeStreamingContext } from './code-streaming';
 import type { Highlighter } from './highlighter';
 import { forgetDiagramLayouts } from './mermaid';
@@ -63,19 +64,7 @@ function textSizeOf(element: Element): number {
     return Number(element.closest('[data-text-size]')?.getAttribute('data-text-size') ?? 14);
 }
 
-const GLOBALS = [
-    'window',
-    'document',
-    'Node',
-    'Element',
-    'HTMLElement',
-    'IS_REACT_ACT_ENVIRONMENT',
-    'getComputedStyle',
-    'requestAnimationFrame',
-    'cancelAnimationFrame'
-];
-
-let previous: (PropertyDescriptor | undefined)[];
+let restoreGlobals: () => void;
 let page: ReturnType<typeof createPage>;
 let root: Root;
 // The page's canvas class is shared by every page of the run, so its own `getContext` goes back after each test.
@@ -103,9 +92,7 @@ beforeEach(() => {
     ownContext = canvas.prototype.getContext;
     canvas.prototype.getContext = () => probeContext();
 
-    const values: Record<string, unknown> = {
-        window: page.window,
-        IS_REACT_ACT_ENVIRONMENT: true,
+    restoreGlobals = lendPage(page, {
         getComputedStyle: (element: Element) => {
             if (styleThrows) {
                 throw new Error('no style');
@@ -127,14 +114,7 @@ beforeEach(() => {
             return nextFrame++;
         },
         cancelAnimationFrame: (handle: number) => frames.delete(handle)
-    };
-
-    previous = GLOBALS.map((name) => Object.getOwnPropertyDescriptor(globalThis, name));
-
-    for (const name of GLOBALS) {
-        const value = name in values ? values[name] : page.window[name as keyof Window];
-        Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
-    }
+    });
 
     root = createRoot(page.host);
 });
@@ -143,16 +123,7 @@ afterEach(async () => {
     await act(async () => root.unmount());
     canvas.prototype.getContext = ownContext;
     forgetDiagramLayouts();
-
-    GLOBALS.forEach((name, index) => {
-        const descriptor = previous[index];
-
-        if (descriptor === undefined) {
-            Reflect.deleteProperty(globalThis, name);
-        } else {
-            Object.defineProperty(globalThis, name, descriptor);
-        }
-    });
+    restoreGlobals();
 });
 
 async function settle(): Promise<void> {

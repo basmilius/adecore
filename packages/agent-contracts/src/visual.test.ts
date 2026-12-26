@@ -162,10 +162,12 @@ describe('the bridge', () => {
     });
 
     test('refuses malformed viewport and scroll messages', () => {
-        for (const params of [{ top: -1, height: 400 }, { top: 0, height: 0 }, { top: Infinity, height: 400 }, null]) {
-            if (params !== null) {
-                expect(parseVisualMessage({ jsonrpc: '2.0', method: VISUAL_BRIDGE_METHODS.viewportChanged, params })).toBeUndefined();
-            }
+        for (const params of [
+            { top: -1, height: 400 },
+            { top: 0, height: 0 },
+            { top: Infinity, height: 400 }
+        ]) {
+            expect(parseVisualMessage({ jsonrpc: '2.0', method: VISUAL_BRIDGE_METHODS.viewportChanged, params })).toBeUndefined();
         }
 
         for (const params of [{ by: NaN }, { to: -1 }, { by: '20' }, { edge: 'elsewhere' }]) {

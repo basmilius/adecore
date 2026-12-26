@@ -14,7 +14,7 @@ import { PathText } from './PathText.tsx';
 import { distinguishingFolders, highlightedLinesOf, visualColumnOf, type NameRange, type PeekFile, type PeekPlace } from './peek-model.ts';
 import { PEEK_HEIGHT } from './peek.ts';
 import type { PeekView } from './popups.ts';
-import { useEditorRendering } from './rendering-context.ts';
+import { useEditorRendering, useHighlightedHtml } from './rendering-context.ts';
 import { usePanelBody } from './use-panel-body.ts';
 
 const TAB_SIZE = 4;
@@ -24,27 +24,9 @@ const CODE =
 
 /* The code around the active reference, drawn like the editor's own rows: its gutter, the line the reference is on and the name marked. */
 export function Preview({ preview }: { preview: PeekView['preview'] }) {
-    const { theme, highlight } = useEditorRendering();
     const scroller = useRef<HTMLDivElement>(null);
-    const [html, setHtml] = useState<{ key: string; html: string } | null>(null);
-    const path = preview === null ? null : fileUriToPath(preview.uri);
-    const key = preview === null ? '' : `${theme}\0${path}\0${preview.text}`;
-
-    useEffect(() => {
-        if (preview === null || highlight === undefined) {
-            return;
-        }
-
-        let alive = true;
-
-        highlight(preview.text, shikiLanguageOfPath(path ?? preview.uri), theme)
-            .then((result) => alive && setHtml({ key, html: result }))
-            .catch(() => undefined);
-
-        return () => {
-            alive = false;
-        };
-    }, [preview, path, theme, key, highlight]);
+    const uri = preview?.uri ?? '';
+    const html = useHighlightedHtml(preview?.text ?? null, shikiLanguageOfPath(fileUriToPath(uri) ?? uri));
 
     useEffect(() => {
         scroller.current?.scrollTo(0, 0);
@@ -86,10 +68,10 @@ export function Preview({ preview }: { preview: PeekView['preview'] }) {
                             }}
                         />
                     )}
-                    {html?.key === key ? (
-                        <div className={`relative ${CODE}`} dangerouslySetInnerHTML={{ __html: html.html }} />
-                    ) : (
+                    {html === null ? (
                         <div className={`relative ${CODE} whitespace-pre`}>{preview.text}</div>
+                    ) : (
+                        <div className={`relative ${CODE}`} dangerouslySetInnerHTML={{ __html: html }} />
                     )}
                 </div>
             </div>
@@ -157,13 +139,15 @@ function PlaceText({ place, html }: { place: PeekPlace; html: string | undefined
     const { name } = place;
 
     if (html !== undefined) {
+        const mark = name === null ? null : columnsOf(place.text, name);
+
         return (
-            <span className="relative min-w-0 truncate whitespace-pre">
-                {name !== null && (
+            <span className="relative min-w-0 truncate [tab-size:4] whitespace-pre">
+                {mark !== null && (
                     <span
                         aria-hidden
                         className="absolute inset-y-0 rounded-sm bg-(--editor-occurrence)"
-                        style={{ left: `${name.start}ch`, width: `${name.end - name.start}ch` }}
+                        style={{ left: `${mark.start}ch`, width: `${mark.end - mark.start}ch` }}
                     />
                 )}
                 <span className="relative" dangerouslySetInnerHTML={{ __html: html }} />
@@ -226,7 +210,6 @@ function Places({ language, view }: { language: EditorLanguage; view: PeekView }
                                     data-active={place.id === view.active}
                                     className="flex h-[22px] w-full items-center pr-3 pl-9 text-left font-mono text-code hover:bg-surface-hover data-[active=true]:bg-accent-soft"
                                     onClick={() => (place.id === view.active ? language.peek.go(place.id) : language.peek.select(place.id))}
-                                    onDoubleClick={() => language.peek.go(place.id)}
                                 >
                                     <PlaceText place={place} html={highlighted.get(place.id)} />
                                 </button>

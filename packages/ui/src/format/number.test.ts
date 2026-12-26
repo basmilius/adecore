@@ -71,6 +71,12 @@ describe('a token count', () => {
         expect(formatTokens(11_900_000)).toBe('12M');
     });
 
+    test('moves up a unit where it would round to a thousand', () => {
+        inRegion('en-US');
+        expect(formatTokens(999_499)).toBe('999K');
+        expect(formatTokens(999_500)).toBe('1M');
+    });
+
     test('writes its decimal the way the region does', () => {
         inRegion('nl-NL');
         expect(formatTokens(1_240_000)).toBe('1,2M');
@@ -93,6 +99,12 @@ describe('an amount of money', () => {
         inRegion('nl-NL');
         expect(formatMoney(0.0032, 'USD', 4)).toBe('$\u00a00,0032');
     });
+
+    test('takes none where the caller asks for none', () => {
+        inRegion('en-US');
+        expect(formatMoney(5.5, 'USD', 0)).toBe('$6');
+        expect(formatMoney(5.5, 'USD')).toBe('$5.50');
+    });
 });
 
 describe('a size', () => {
@@ -100,6 +112,12 @@ describe('a size', () => {
         inRegion('nl-NL');
         expect(formatBytes(1536)).toBe('1,5 KB');
         expect(formatBytes(1024 * 1024 * 42)).toBe('42 MB');
+    });
+
+    test('moves up a unit where it would round to 1024', () => {
+        inRegion('en-US');
+        expect(formatBytes(1024 * 1023)).toBe('1,023 KB');
+        expect(formatBytes(1024 * 1024 - 1)).toBe('1 MB');
     });
 
     test('is whole bytes below a kilobyte, whatever the region', () => {

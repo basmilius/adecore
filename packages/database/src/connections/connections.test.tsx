@@ -1,27 +1,8 @@
 import { describe, expect, test } from 'bun:test';
-import { UIProvider } from '@adecore/ui';
-import i18next from 'i18next';
-import type { ReactNode } from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
 import type { Connection } from '../client/types.ts';
-import { DatabaseProvider } from '../DatabaseProvider.tsx';
-import { stubClient } from '../testing/stub.ts';
+import { render } from '../testing/markup.tsx';
 import { ConnectionForm } from './ConnectionForm.tsx';
 import { ConnectionManager } from './ConnectionManager.tsx';
-
-const i18n = i18next.createInstance();
-
-await i18n.init({ lng: 'en', fallbackLng: 'en', resources: {}, interpolation: { escapeValue: false } });
-
-const client = stubClient();
-
-function render(node: ReactNode): string {
-    return renderToStaticMarkup(
-        <UIProvider i18n={i18n}>
-            <DatabaseProvider client={client}>{node}</DatabaseProvider>
-        </UIProvider>
-    );
-}
 
 const sqlite: Connection = { id: 'one', name: 'Notes', config: { engine: 'sqlite', path: '/var/data/notes.sqlite' } };
 const mysql: Connection = { id: 'two', name: 'Shop', config: { engine: 'mysql', host: 'db.test', port: 3307, user: 'root', tls: 'prefer' } };
@@ -159,7 +140,7 @@ describe('ConnectionForm', () => {
     });
 
     test('takes a class name and keeps one root', () => {
-        expect(render(<ConnectionForm value={sqlite} onValueChange={() => undefined} className="extra" />)).toContain('class="flex flex-col gap-4 extra"');
+        expect(render(<ConnectionForm value={sqlite} onValueChange={() => undefined} className="extra" />)).toMatch(/^<div class="[^"]*\bextra"/);
     });
 });
 
@@ -178,7 +159,7 @@ describe('ConnectionManager', () => {
         expect(list).toBeGreaterThan(-1);
         expect(markup.indexOf('root@db.test:3307')).toBeGreaterThan(list);
         expect(markup.indexOf('New connection')).toBeGreaterThan(markup.indexOf('root@db.test:3307'));
-        expect(markup).toMatch(/<nav aria-label="Connections" data-axis="y" class="ade-scroll-viewport[^"]*p-2"/);
+        expect(markup).toMatch(/<nav(?=[^>]*aria-label="Connections")[^>]*class="[^"]*\bade-scroll-viewport\b/);
     });
 
     test('shows the connection it is told to select', () => {

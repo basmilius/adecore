@@ -1,7 +1,7 @@
 import type { ProviderAccounts } from '@adecore/agent-contracts';
 import { create } from 'zustand';
 import { useChatScope } from '../scope';
-import { whenOpen, type ChatTransport } from '../transport';
+import { errorCode, whenOpen, type ChatTransport } from '../transport';
 
 export interface ProviderAccountsRow {
     /* Null until the host answered, and for a host too old to keep accounts. */
@@ -64,9 +64,9 @@ export function watchProviderAccounts(scopeId: string, transport: ChatTransport)
                     store.set(scopeId, accounts);
                 }
             })
-            .catch(() => {
-                // A host from before accounts never answers; it has only each CLI's own login.
-                if (changes === asked && !providerAccountsOf(scopeId).loaded) {
+            .catch((e: unknown) => {
+                // Only a host from before accounts refuses the request itself; any other failure says nothing about what it keeps.
+                if (changes === asked && errorCode(e) === 'unknown-request' && !providerAccountsOf(scopeId).loaded) {
                     store.set(scopeId, null);
                 }
             });
@@ -80,5 +80,9 @@ export function watchProviderAccounts(scopeId: string, transport: ChatTransport)
         whenOpen(transport, load)
     ];
 
-    return () => off.forEach((stop) => stop());
+    return () => {
+        // A list still on its way would bring back the row of a host the app forgets after this.
+        changes += 1;
+        off.forEach((stop) => stop());
+    };
 }

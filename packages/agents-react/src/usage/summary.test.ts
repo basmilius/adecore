@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { UsageBucket, UsageSummaryResult, UsageTotals } from '@adecore/agent-contracts';
-import { formatTokens, moneyFormat, shortPath } from './format';
+import { moneyFormat, shortPath } from './format';
 import { deriveDays, deriveUsage, enumerateSlots, labelEveryFor } from './summary.ts';
 
 function totals(patch: Partial<UsageTotals> = {}): UsageTotals {
@@ -148,13 +148,6 @@ describe('the day table', () => {
 
 /* The page formats in the region of the machine, so these pin the rules and not one region's commas. */
 describe('the formatters', () => {
-    test('a token count reads as a size', () => {
-        expect(formatTokens(640)).toBe('640');
-        expect(formatTokens(412_000)).toBe('412K');
-        expect(formatTokens(1_240_000)).toMatch(/^1[.,]2M$/);
-        expect(formatTokens(11_900_000)).toBe('12M');
-    });
-
     test('an amount under a cent keeps enough decimals to not read as zero', () => {
         const dollars = moneyFormat('USD', null);
         expect(dollars(142.181)).toMatch(/142[.,]18$/);

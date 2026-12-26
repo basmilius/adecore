@@ -16,6 +16,8 @@ interface SqlStatement {
 }
 
 const WHITESPACE = /\s/;
+/* The opening of a comment whose inside the MySQL server runs, or the MariaDB server for `/*M!`, with its version number. */
+const EXECUTABLE_COMMENT = /^\/\*M?!\d*/;
 
 function isWordCode(code: number): boolean {
     return (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 95 || code === 36 || code >= 128;
@@ -92,7 +94,20 @@ export function tokenize(text: string, engine: Engine): SqlToken[] {
         } else if (char === '/' && text[i + 1] === '*') {
             const close = text.indexOf('*/', i + 2);
             const end = close === -1 ? text.length : close + 2;
-            tokens.push({ kind: 'comment', start: i, end });
+            const opening = engine === 'mysql' ? EXECUTABLE_COMMENT.exec(text.slice(i, end))?.[0] : undefined;
+
+            if (opening === undefined) {
+                tokens.push({ kind: 'comment', start: i, end });
+            } else {
+                const bodyStart = i + opening.length;
+                const bodyEnd = close === -1 ? text.length : close;
+
+                for (const token of tokenize(text.slice(bodyStart, bodyEnd), engine)) {
+                    const kind = token.kind === 'semicolon' ? 'punct' : token.kind;
+                    tokens.push({ kind, start: bodyStart + token.start, end: bodyStart + token.end });
+                }
+            }
+
             i = end;
         } else if (char === ';') {
             tokens.push({ kind: 'semicolon', start: i, end: i + 1 });
@@ -174,8 +189,8 @@ function trimmed(text: string, from: number, to: number): SqlStatement {
 
 /*
  * Splits a script at the semicolons outside strings, quoted names and comments, with the rules of the
- * helper's splitter (`helper/src/splitter.rs`). A statement of nothing but comments is dropped, and
- * MySQL's client-side `DELIMITER` command is not understood.
+ * helper's splitter (`helper/src/splitter.rs`). A statement of nothing but comments is dropped, unless
+ * MySQL runs one of them. MySQL's client-side `DELIMITER` command is not understood.
  */
 export function splitStatements(text: string, engine: Engine): SqlStatement[] {
     const statements: SqlStatement[] = [];

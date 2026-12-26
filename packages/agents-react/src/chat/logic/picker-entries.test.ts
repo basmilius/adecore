@@ -83,8 +83,8 @@ describe('a provider with many models', () => {
     });
 
     test('models with no maker keep the order they came in', () => {
-        const plain = provider(many(3));
-        expect(pickerEntriesOf([plain], '', false).map((entry) => (entry.kind === 'model' ? entry.model.slug : ''))).toEqual(['m00', 'm01', 'm02']);
+        const plain = provider([model('m01'), model('m02'), model('m00')]);
+        expect(pickerEntriesOf([plain], '', false).map((entry) => (entry.kind === 'model' ? entry.model.slug : ''))).toEqual(['m01', 'm02', 'm00']);
     });
 
     test('each provider folds on its own, and the legacy row still comes last', () => {

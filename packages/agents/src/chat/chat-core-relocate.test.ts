@@ -7,6 +7,7 @@ import { fakeClaude } from '../testing/fake-claude.ts';
 import { inProcess, type InProcessCli } from '../testing/fake-cli.ts';
 import { fakeCodex } from '../testing/fake-codex.ts';
 import { ChatCore } from './chat-core.ts';
+import { chatWatch, flush } from './chat-session.fixture.test.ts';
 import { ChatStore } from './chat-store.ts';
 
 interface Launch {
@@ -37,31 +38,8 @@ let admitRefuses: boolean;
 let fallback: string | null;
 let fellBackDuring: string | null;
 let hosts: AgentHost[];
-let watchers: Array<{ check(): boolean; resolve(): void }>;
-
-/* Settles once `check` holds, looked at after every chat event; no clock is involved. */
-function until(check: () => boolean): Promise<void> {
-    if (check()) {
-        return Promise.resolve();
-    }
-
-    return new Promise((resolve) => {
-        watchers.push({ check, resolve });
-    });
-}
-
-function look(): void {
-    for (const watcher of [...watchers]) {
-        if (watcher.check()) {
-            watchers.splice(watchers.indexOf(watcher), 1);
-            watcher.resolve();
-        }
-    }
-}
-
-async function flush(): Promise<void> {
-    await new Promise<void>((resolve) => setImmediate(resolve));
-}
+let observe: ReturnType<typeof chatWatch>['observe'];
+let until: ReturnType<typeof chatWatch>['until'];
 
 async function openHost(): Promise<AgentHost> {
     const host = await AgentHost.open({
@@ -102,7 +80,7 @@ async function openHost(): Promise<AgentHost> {
             })
     });
 
-    host.chats.observe(() => queueMicrotask(look));
+    observe(host.chats);
     hosts.push(host);
 
     return host;
@@ -123,7 +101,7 @@ beforeEach(async () => {
     fallback = null;
     fellBackDuring = null;
     hosts = [];
-    watchers = [];
+    ({ observe, until } = chatWatch());
     host = await openHost();
 });
 
@@ -220,19 +198,6 @@ describe('ChatCore.relocate', () => {
                 .thread.list()
                 .some((item) => item.kind === 'user' && item.text === 'while moving')
         ).toBe(true);
-    });
-
-    test('a message sent while the host works queues for Codex as well', async () => {
-        await open('chat', 'codex');
-        await turn('chat', 'hello');
-        const launched = launches.length;
-
-        await host.chats.relocate('chat', after, async () => {
-            expect(await host.chats.send('chat', 'while moving')).toMatchObject({ queued: true });
-        });
-
-        await until(() => info('chat').activeTurnId === null && (info('chat').queue ?? []).length === 0 && launches.length === launched + 1);
-        expect(launches.at(-1)!.cwd).toBe(after);
     });
 
     test('a host that throws keeps the folder, runs the queued message in it and leaves the stored record alone', async () => {

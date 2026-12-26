@@ -57,24 +57,71 @@ describe('a row of the host', () => {
     });
 });
 
+/* A view on a page whose animation frames wait until the test runs them, drawn once. */
+function mountWithFrames(text: string) {
+    const page = createPage();
+    const frames: FrameRequestCallback[] = [];
+
+    const scoped = new Proxy(page.window, {
+        get: (target, key) => {
+            if (key === 'requestAnimationFrame') {
+                return (callback: FrameRequestCallback) => frames.push(callback);
+            }
+
+            return key === 'cancelAnimationFrame' ? () => {} : Reflect.get(target, key);
+        }
+    });
+
+    Object.defineProperty(page.document, 'defaultView', { value: scoped });
+    const model = new DocumentModel(text);
+    const view = new EditorView(page.host, model, SETTINGS);
+
+    const runFrames = (): void => frames.splice(0).forEach((callback) => callback(0));
+
+    runFrames();
+
+    return { page, frames, model, view, runFrames };
+}
+
+describe('edits above what is read', () => {
+    test('keep the same line on top, also two of them in one frame', () => {
+        const { model, view, runFrames } = mountWithFrames(Array.from({ length: 400 }, (_, line) => `line ${line}`).join('\n'));
+        view.viewport.scrollTop = 2000;
+        view.render();
+        model.applyEdits([{ from: 0, to: 0, text: 'new\n'.repeat(10) }]);
+        model.applyEdits([{ from: 0, to: 0, text: 'x' }]);
+        expect(view.viewport.scrollTop).toBe(2200);
+        runFrames();
+        expect(view.viewport.scrollTop).toBe(2200);
+        view.dispose();
+    });
+});
+
+describe('an edit that takes a suggestion away', () => {
+    test('lays the text out once, with the changes', () => {
+        const { model, view } = mountWithFrames('one\ntwo\nthree');
+        view.setGhost({ at: 3, text: ' a\nb\nc', accessory: undefined });
+        const configure = spyOn(view.layout, 'configure');
+        model.applyEdits([{ from: 0, to: 0, text: 'x' }]);
+        expect(configure).toHaveBeenCalledTimes(1);
+        expect(view.layout.rows.map((row) => row.key)).toEqual(['line:0', 'line:1', 'line:2']);
+        view.dispose();
+    });
+
+    test('keeps the geometry of the lines below right on a page without frames', () => {
+        const { model, view } = mount(Array.from({ length: 12 }, (_, line) => `line ${line}`).join('\n'));
+        view.setGhost({ at: 3, text: ' a\nb\nc', accessory: undefined });
+        model.applyEdits([{ from: 3, to: 3, text: 'a\nbb\n' }]);
+        const last = model.getLine(model.getLineCount() - 1);
+        const geometry = view.layout.geometry(view.layout.rows.at(-1) as never);
+        expect([geometry.start, geometry.end]).toEqual([last.start, last.end]);
+        view.dispose();
+    });
+});
+
 describe('what a host hands an editor in one go', () => {
     test('draws once, after the code that hands it over', async () => {
-        const page = createPage();
-        const frames: FrameRequestCallback[] = [];
-
-        const scoped = new Proxy(page.window, {
-            get: (target, key) => {
-                if (key === 'requestAnimationFrame') {
-                    return (callback: FrameRequestCallback) => frames.push(callback);
-                }
-
-                return key === 'cancelAnimationFrame' ? () => {} : Reflect.get(target, key);
-            }
-        });
-
-        Object.defineProperty(page.document, 'defaultView', { value: scoped });
-        const view = new EditorView(page.host, new DocumentModel('one\ntwo\nthree'), SETTINGS);
-        frames.splice(0).forEach((callback) => callback(0));
+        const { page, frames, view } = mountWithFrames('one\ntwo\nthree');
         const render = spyOn(view, 'render');
         view.applySettings();
         view.setLineNumbers((line) => String(line + 10));

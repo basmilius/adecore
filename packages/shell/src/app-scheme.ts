@@ -5,7 +5,7 @@ import type { CustomScheme } from 'electron';
 import { appWindowNavigation, isAppSender, originOf, type NavigationVerdict, type SenderFrame } from './web-guards.ts';
 
 /* Standard and secure give the page a real origin and a secure context (WebCrypto); a service worker needs its own privilege. */
-export const APP_SCHEME_PRIVILEGES: NonNullable<CustomScheme['privileges']> = {
+const APP_SCHEME_PRIVILEGES: NonNullable<CustomScheme['privileges']> = {
     standard: true,
     secure: true,
     supportFetchAPI: true,

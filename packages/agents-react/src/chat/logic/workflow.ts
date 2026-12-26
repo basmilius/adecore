@@ -198,8 +198,24 @@ export function liveWorkflowPhase(phases: WorkflowPhaseView[], workflowRunning: 
 }
 
 const META_START = /export\s+const\s+meta\s*=\s*\{/;
-const DESCRIPTION = /\bdescription\s*:\s*(['"`])((?:\\.|(?!\1)[^\\])*)\1/;
+const DESCRIPTION = /\bdescription\s*:\s*(['"`])((?:\\[\s\S]|(?!\1)[^\\])*)\1/;
+const COMMENT = /\/\/.*|\/\*[\s\S]*?\*\//y;
+// An escape of a string literal; a code point past the last one is no valid script and stays as it is written.
+const ESCAPE = /\\(?:u\{0*((?:10|[0-9a-fA-F])?[0-9a-fA-F]{1,4})\}|u([0-9a-fA-F]{4})|x([0-9a-fA-F]{2})|(\r\n|[\s\S]))/g;
+const ESCAPED_CHARS = new Map([
+    ['n', '\n'],
+    ['r', '\r'],
+    ['t', '\t'],
+    ['b', '\b'],
+    ['f', '\f'],
+    ['v', '\v'],
+    ['0', '\0'],
+    // A backslash at the end of a line joins it to the next one.
+    ['\n', ''],
+    ['\r\n', '']
+]);
 
+/* The literal behind `meta`, without the comments in it. */
 function metaLiteral(script: string): string | null {
     const start = META_START.exec(script);
 
@@ -207,16 +223,19 @@ function metaLiteral(script: string): string | null {
         return null;
     }
 
-    const from = start.index + start[0].length - 1;
+    let literal = '';
     let depth = 0;
     let quote: string | null = null;
 
-    for (let i = from; i < script.length; i++) {
+    for (let i = start.index + start[0].length - 1; i < script.length; i++) {
         const char = script[i]!;
 
         if (quote !== null) {
+            literal += char;
+
             if (char === '\\') {
                 i++;
+                literal += script[i] ?? '';
             } else if (char === quote) {
                 quote = null;
             }
@@ -224,16 +243,35 @@ function metaLiteral(script: string): string | null {
             continue;
         }
 
+        COMMENT.lastIndex = i;
+        const comment = COMMENT.exec(script);
+
+        if (comment !== null) {
+            i += comment[0].length - 1;
+
+            continue;
+        }
+
+        literal += char;
+
         if (char === "'" || char === '"' || char === '`') {
             quote = char;
         } else if (char === '{') {
             depth++;
         } else if (char === '}' && --depth === 0) {
-            return script.slice(from, i + 1);
+            return literal;
         }
     }
 
     return null;
+}
+
+function unescaped(text: string): string {
+    return text.replace(ESCAPE, (_escape, point?: string, unit?: string, byte?: string, char?: string) => {
+        const code = point ?? unit ?? byte;
+
+        return code === undefined ? (ESCAPED_CHARS.get(char!) ?? char!) : String.fromCodePoint(Number.parseInt(code, 16));
+    });
 }
 
 /* The script's `meta` is a pure literal by the CLI's own rule, so its description reads without running anything. A saved workflow called by name has no script here. */
@@ -241,5 +279,5 @@ export function workflowDescription(input: unknown): string | null {
     const script = typeof input === 'object' && input !== null && 'script' in input ? input.script : undefined;
     const meta = typeof script === 'string' ? metaLiteral(script) : null;
 
-    return (meta === null ? undefined : DESCRIPTION.exec(meta)?.[2]?.replace(/\\(.)/g, '$1').trim()) || null;
+    return unescaped((meta === null ? undefined : DESCRIPTION.exec(meta)?.[2]) ?? '').trim() || null;
 }

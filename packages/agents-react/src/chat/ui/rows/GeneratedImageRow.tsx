@@ -3,7 +3,7 @@ import { Button, ButtonGroup, copyText, ErrorBoundary, FileIcon, Icon, IconButto
 import clsx from 'clsx';
 import type { TFunction } from 'i18next';
 import { Check, Copy, Ellipsis, ExternalLink, FolderDown, ImageIcon, Maximize2 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { useChatHost } from '../../../host/host';
 import { useHostAttachmentUrl } from '../../../host/host-hooks';
@@ -17,29 +17,13 @@ import { useFileLinkCwd, useOpenFileLink } from '../file-links';
 import { HostMenuItems } from '../HostMenuItems';
 import { ROW_GUTTER } from '../icons';
 import { ImageThumb } from '../ImageView';
+import { useFlash } from '../use-flash';
 import { RunningFor, WorkRow } from './WorkRows';
 
 const SAVED_FLASH_MS = 2000;
 
 // Where each image went, so a row the thread unmounts while scrolling still says so when it comes back.
 const savedPaths = new Map<string, string>();
-
-/* True for `ms` after `start()`, for a check mark that says an action landed. */
-function useFlash(ms: number): [boolean, () => void] {
-    const [on, setOn] = useState(false);
-
-    useEffect(() => {
-        if (!on) {
-            return;
-        }
-
-        const timer = setTimeout(() => setOn(false), ms);
-
-        return () => clearTimeout(timer);
-    }, [on, ms]);
-
-    return [on, () => setOn(true)];
-}
 
 function failureText(failure: GeneratedImageFailure, t: TFunction<'agent-chat'>): string | undefined {
     switch (failure.kind) {

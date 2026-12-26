@@ -1,4 +1,4 @@
-import { afterEach, expect, jest, test } from 'bun:test';
+import { afterEach, describe, expect, jest, test } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,35 +7,33 @@ import { ProviderRegistry } from '../providers/registry.ts';
 import { claudeProvider } from '../testing/providers.ts';
 import { AttachmentStore } from './attachment-store.ts';
 import { ChatCore } from './chat-core.ts';
+import { idleProviders } from './chat-session.fixture.test.ts';
 import { ChatStore } from './chat-store.ts';
 
-const providers = new ProviderRegistry({
-    detect: async () => ({ installed: true, version: 'test' }),
-    providers: [
-        {
-            ...claudeProvider,
-            createBackend: () => ({
-                running: true,
-                pid: null,
-                start: async () => undefined,
-                sendTurn: () => undefined,
-                compact: () => undefined,
-                interrupt: () => undefined,
-                respondApproval: () => false,
-                respondQuestion: () => false,
-                stop: () => undefined,
-                dispose: async () => undefined
-            })
-        }
-    ]
-});
+const providers = idleProviders();
 
 const homes: string[] = [];
 
-async function coreIn(unloadAfterMs?: number, registry: ProviderRegistry = providers, releaseProcessAfterMs?: number): Promise<ChatCore> {
+/* Writes an upload only once the test lets it. */
+class HeldAttachments extends AttachmentStore {
+    readonly written = Promise.withResolvers<void>();
+
+    override async save(...args: Parameters<AttachmentStore['save']>): ReturnType<AttachmentStore['save']> {
+        await this.written.promise;
+
+        return super.save(...args);
+    }
+}
+
+async function coreIn(
+    unloadAfterMs?: number,
+    registry: ProviderRegistry = providers,
+    releaseProcessAfterMs?: number,
+    storeIn = (home: string) => new AttachmentStore(home)
+): Promise<ChatCore> {
     const home = await mkdtemp(join(tmpdir(), 'adecore-unload-'));
     homes.push(home);
-    const attachments = new AttachmentStore(home);
+    const attachments = storeIn(home);
 
     return new ChatCore({
         attachments,
@@ -219,6 +217,44 @@ test('an idle chat nobody reads ends its CLI when it leaves memory, and not whil
     expect(core.list()).toMatchObject([{ chatId: 'chat', running: false, status: 'idle' }]);
 
     await core.shutdown();
+});
+
+describe('a message whose upload is still being written', () => {
+    const upload = { name: 'notes.txt', mime: 'text/plain', data: Buffer.from('notes').toString('base64') };
+
+    const sending = async () => {
+        const { run, registry } = withProcess();
+        let attachments: HeldAttachments | null = null;
+        const core = await coreIn(undefined, registry, undefined, (home) => (attachments = new HeldAttachments(home)));
+        await core.create({ chatId: 'chat', cwd: tmpdir() });
+
+        return { run, core, message: core.send('chat', 'hello', {}, [upload]), write: () => attachments!.written.resolve() };
+    };
+
+    test('is refused when the chat is removed meanwhile, and starts no CLI', async () => {
+        const { run, core, message, write } = await sending();
+        await core.kill('chat');
+        write();
+
+        await expect(message).rejects.toThrow('No chat chat');
+        expect(run.sent).toBe(0);
+
+        await core.shutdown();
+    });
+
+    test('goes to the chat loaded again when it left memory meanwhile', async () => {
+        const { run, core, message, write } = await sending();
+        expect(await core.unloadIdle('chat')).toBe(true);
+        write();
+        await message;
+        await sent(core, run);
+
+        expect(run.sent).toBe(1);
+        expect(core.get('chat')!.thread.find('user', () => true)).toMatchObject({ text: 'hello', attachments: [{ name: 'notes.txt' }] });
+
+        await core.shutdown();
+        expect(run.disposed).toBe(1);
+    });
 });
 
 test('releasing the process of an idle chat ends its CLI and keeps the chat, and a running turn keeps its CLI', async () => {

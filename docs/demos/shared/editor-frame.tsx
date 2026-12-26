@@ -1,4 +1,4 @@
-import type { Editor, EditorOptions } from '@adecore/editor';
+import type { Editor } from '@adecore/editor';
 import { EditorView, type EditorLanguage, type ProjectLanguage } from '@adecore/editor-react';
 import type { ReactNode, RefObject } from 'react';
 import { DEMO_OPTIONS, DEMO_URI, demoEngine } from './editor.ts';
@@ -27,20 +27,18 @@ export function LanguageFrame({
     project,
     onMount,
     toolbar,
-    options = DEMO_OPTIONS,
     className = 'h-72'
 }: {
     project: ProjectLanguage;
     onMount(editor: Editor, language: EditorLanguage | null): void | (() => void);
     toolbar?: ReactNode;
-    options?: EditorOptions;
     className?: string;
 }) {
     return (
         <Framed toolbar={toolbar}>
             <EditorView
                 engine={demoEngine}
-                options={options}
+                options={DEMO_OPTIONS}
                 project={project}
                 uri={DEMO_URI}
                 languageId="typescript"

@@ -4,17 +4,11 @@ import { mountEditor, type MountedEditor } from '@adecore/editor/testing';
 import type { ProviderOptions, TextEdit } from '@adecore/lsp';
 import { EditorLanguage } from './editor-language.ts';
 import { ProjectLanguage } from './project-language.ts';
-import { FakeLanguageService, ManualTimers, type LanguageCall } from './testing.ts';
+import { FakeLanguageService, ManualTimers, type LanguageCall, settle } from './testing.ts';
 
 const uri = 'file:///work/src/format.ts';
 const METHOD = 'textDocument/onTypeFormatting';
 const TRIGGERS: ProviderOptions = { firstTriggerCharacter: '}', moreTriggerCharacter: [';', '\n'] };
-
-async function settle(): Promise<void> {
-    for (let i = 0; i < 4; i++) {
-        await new Promise<void>((resolve) => setImmediate(resolve));
-    }
-}
 
 const open: EditorLanguage[] = [];
 
@@ -65,6 +59,22 @@ describe('format on type in the real editor', () => {
 
         expect(editor.getText()).toBe('  if (a) {\n  }');
         expect(questions()).toEqual(['}']);
+    });
+
+    test('applies an insertion and a replacement that start at the same place, in either order', async () => {
+        const insertion: TextEdit = { range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } }, newText: '    ' };
+        const replacement: TextEdit = { range: { start: { line: 0, character: 0 }, end: { line: 0, character: 3 } }, newText: 'bar' };
+
+        for (const edits of [
+            [insertion, replacement],
+            [replacement, insertion]
+        ]) {
+            const { type, editor } = await setup('foo()', () => edits);
+            type(';');
+            await settle();
+
+            expect(editor.getText()).toBe('    bar();');
+        }
     });
 
     test('takes the formatting and the typed character back in one undo', async () => {

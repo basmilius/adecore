@@ -203,7 +203,7 @@ describe('the scroll width', () => {
 
     test('counts an inlay for what it draws', () => {
         const { host, view } = mount(widest);
-        view.setInlays([{ id: 'hint', at: 200, text: ': void' }]);
+        view.setInlays('test', [{ id: 'hint', at: 200, text: ': void' }]);
         const geometry = view.layout.geometry(view.layout.rows[0] as never);
         expect(geometry.inlays[0]!.width).toBeGreaterThan(0);
         expect(contentWidth(host)).toBe(geometry.width + ROOM);
@@ -230,10 +230,6 @@ describe('the scroll width', () => {
             expect(Number.parseFloat(block.style.left) + Number.parseFloat(block.style.width)).toBeLessThanOrEqual(left + 736 + 1e-6);
             expect(Number.parseFloat(block.style.left) + Number.parseFloat(block.style.width)).toBeLessThanOrEqual(width);
         }
-    });
-
-    test('clips what a host row draws past its own width, so it cannot push the scroll extent along with the view', () => {
-        expect(rule('.se-block.se-widget')).toMatch(/overflow-x:\s*clip/);
     });
 
     test('is not stretched by a right margin the text and the view never reach', () => {

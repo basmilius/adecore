@@ -1,4 +1,5 @@
 import { createWorkerRequestClient, WorkerRequestError, type WorkerRequestPort } from '@adecore/editor/worker-client';
+import { messageOf } from './error-message.ts';
 import { validateSnippetTransformJobs } from './snippet-transform-format.ts';
 import { MAX_TRANSFORM_CHARACTERS, type SnippetTransformInput, type SnippetTransformOutput, type SnippetTransformJob } from './snippet-transform-protocol.ts';
 
@@ -41,10 +42,7 @@ export function createSnippetTransformClient(options: SnippetTransformClientOpti
             ? error
             : error instanceof WorkerRequestError
               ? new SnippetTransformError(error.kind, error.message)
-              : new SnippetTransformError(
-                    error instanceof SyntaxError ? 'syntax' : error instanceof RangeError ? 'range' : 'error',
-                    error instanceof Error ? error.message : String(error)
-                );
+              : new SnippetTransformError(error instanceof SyntaxError ? 'syntax' : error instanceof RangeError ? 'range' : 'error', messageOf(error));
 
     return {
         transform(jobs) {

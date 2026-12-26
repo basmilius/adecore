@@ -2,6 +2,55 @@ export function uiPlainText(value: unknown): string {
     return value == null ? '' : typeof value === 'object' ? JSON.stringify(value) : String(value);
 }
 
+interface FallbackChild {
+    readonly type: string;
+    readonly props: Readonly<Record<string, unknown>>;
+    readonly children: readonly FallbackChild[];
+    readonly fallback: string;
+    readonly error?: string;
+}
+
+/*
+ * The children of a Map: each Place that drew is numbered, also inside a Show or an Each, in order, and anything else is as it is.
+ * A Show or an Each that failed while it was evaluated has no children, so its own text stands for them.
+ */
+function numberedPlaces(children: readonly FallbackChild[]): string {
+    let number = 0;
+
+    const visit = (nodes: readonly FallbackChild[]): string =>
+        nodes
+            .map((child) =>
+                child.type === 'Place' && !child.error
+                    ? `${++number}. ${child.fallback}`
+                    : (child.type === 'Show' || child.type === 'Each') && (!child.error || child.children.length > 0)
+                      ? visit(child.children)
+                      : child.fallback
+            )
+            .join('');
+
+    return visit(children);
+}
+
+/* The fallbacks of a node's children as one text, the way its kind joins them. */
+export function uiChildrenFallback(type: string, props: Readonly<Record<string, unknown>>, children: readonly FallbackChild[]): string {
+    if (type === 'Map') {
+        return numberedPlaces(children);
+    }
+
+    // A reader of the fallback has no control to look at, so the option a dropdown or a segmented control starts on says it is chosen.
+    const chosen = type === 'Select' || type === 'Segmented' || type === 'Radio' ? props.value : undefined;
+
+    return children
+        .map((child) =>
+            type === 'Select' && child.type === '$text' && child.fallback.trim() !== ''
+                ? `${child.fallback.trim()}\n`
+                : chosen !== undefined && child.type === 'Option' && !child.error && child.props.value === chosen
+                  ? `${child.fallback.trimEnd()} (chosen)\n`
+                  : child.fallback
+        )
+        .join('');
+}
+
 function given(value: unknown): boolean {
     return value !== undefined && value !== null && value !== '';
 }
@@ -120,7 +169,7 @@ export function uiNodeFallback(type: string, props: Readonly<Record<string, unkn
             return `${children.trim()}${point}${address}${detail}`.replace(/\s+/g, ' ').trim() + '\n';
         }
         case 'Map':
-            // The places are numbered where the compiler joins them, since only it knows which of the children drew.
+            // `uiChildrenFallback` numbered the places, since only it sees which of them drew.
             return children;
         case 'Image':
             return `[Image: ${uiPlainText(props.alt ?? props.attachment ?? props.generated ?? 'unavailable')}]${children}\n`;

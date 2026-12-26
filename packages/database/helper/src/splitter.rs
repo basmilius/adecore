@@ -2,8 +2,8 @@ use crate::quoting::Dialect;
 
 /// Splits a script at semicolons that sit outside strings, quoted names and comments.
 ///
-/// A statement that holds nothing but comments is dropped. SQLite trigger bodies keep their inner
-/// semicolons. MySQL's client-side `DELIMITER` command is not understood.
+/// A statement that holds nothing but comments is dropped, unless MySQL runs one of them (`/*! ... */`). SQLite trigger
+/// bodies keep their inner semicolons. MySQL's client-side `DELIMITER` command is not understood.
 pub fn split_statements(sql: &str, dialect: Dialect) -> Vec<String> {
     let bytes = sql.as_bytes();
     let mut statements = Vec::new();
@@ -21,7 +21,7 @@ pub fn split_statements(sql: &str, dialect: Dialect) -> Vec<String> {
             }
             b'\'' | b'"' | b'`' => {
                 has_content = true;
-                i = skip_quoted(bytes, i, dialect);
+                i = skip_quoted(bytes, i, dialect == Dialect::Mysql);
             }
             b'[' if dialect == Dialect::Sqlite => {
                 has_content = true;
@@ -34,6 +34,7 @@ pub fn split_statements(sql: &str, dialect: Dialect) -> Vec<String> {
                 i = skip_past(bytes, i, b'\n');
             }
             b'/' if bytes.get(i + 1) == Some(&b'*') => {
+                has_content |= dialect == Dialect::Mysql && executable_comment(bytes, i).is_some();
                 i = skip_block_comment(bytes, i);
             }
             b';' => {
@@ -75,7 +76,7 @@ pub fn split_statements(sql: &str, dialect: Dialect) -> Vec<String> {
 
 /// The words of a statement outside parentheses, strings, quoted names and comments, in upper case.
 ///
-/// MySQL runs the inside of a `/*! ... */` comment, so its words count.
+/// The server runs the inside of `/*! ... */` and `/*M! ... */`, so those words count.
 pub fn top_level_words(sql: &str, dialect: Dialect) -> Vec<String> {
     let bytes = sql.as_bytes();
     let mut words = Vec::new();
@@ -87,7 +88,7 @@ pub fn top_level_words(sql: &str, dialect: Dialect) -> Vec<String> {
 
         match byte {
             b'\'' | b'"' | b'`' => {
-                i = skip_quoted(bytes, i, dialect);
+                i = skip_quoted(bytes, i, dialect == Dialect::Mysql);
             }
             b'[' if dialect == Dialect::Sqlite => {
                 i = skip_past(bytes, i, b']');
@@ -98,14 +99,11 @@ pub fn top_level_words(sql: &str, dialect: Dialect) -> Vec<String> {
             b'#' if dialect == Dialect::Mysql => {
                 i = skip_past(bytes, i, b'\n');
             }
-            b'/' if dialect == Dialect::Mysql && bytes.get(i + 1) == Some(&b'*') && bytes.get(i + 2) == Some(&b'!') => {
-                i = skip_digits(bytes, i + 3);
-            }
             b'*' if dialect == Dialect::Mysql && bytes.get(i + 1) == Some(&b'/') => {
                 i += 2;
             }
             b'/' if bytes.get(i + 1) == Some(&b'*') => {
-                i = skip_block_comment(bytes, i);
+                i = skip_plain_comment(bytes, i, dialect);
             }
             b'(' => {
                 depth += 1;
@@ -133,8 +131,8 @@ pub fn top_level_words(sql: &str, dialect: Dialect) -> Vec<String> {
     words
 }
 
-/// The first word of a statement in upper case, skipping whitespace and comments.
-pub fn first_keyword(sql: &str) -> String {
+/// The first word of a statement in upper case, skipping whitespace and comments the server does not run.
+pub fn first_keyword(sql: &str, dialect: Dialect) -> String {
     let bytes = sql.as_bytes();
     let mut i = 0;
 
@@ -143,7 +141,7 @@ pub fn first_keyword(sql: &str) -> String {
             b' ' | b'\t' | b'\r' | b'\n' | b'(' => i += 1,
             b'-' if bytes.get(i + 1) == Some(&b'-') => i = skip_past(bytes, i, b'\n'),
             b'#' => i = skip_past(bytes, i, b'\n'),
-            b'/' if bytes.get(i + 1) == Some(&b'*') => i = skip_block_comment(bytes, i),
+            b'/' if bytes.get(i + 1) == Some(&b'*') => i = skip_plain_comment(bytes, i, dialect),
             _ => break,
         }
     }
@@ -161,8 +159,16 @@ const ACCESS_MODE_VARIABLES: [&str; 2] = ["TRANSACTION_READ_ONLY", "TX_READ_ONLY
 
 /// Whether a MySQL statement could take a read only session out of read only: it makes a transaction read write, or it
 /// runs text that only the server gets to see (`PREPARE`, `EXECUTE`).
-pub fn escapes_read_only(statement: &str) -> bool {
-    let tokens = mysql_tokens(statement);
+///
+/// `backslash_escapes` is off under `NO_BACKSLASH_ESCAPES`. The server then ends a string where [`split_statements`] reads
+/// on, so what looks like one statement can be several to it.
+pub fn escapes_read_only(statement: &str, backslash_escapes: bool) -> bool {
+    let statements = mysql_tokens(statement, backslash_escapes);
+
+    let [tokens] = statements.as_slice() else {
+        return statements.len() > 1;
+    };
+
     let assigns = tokens.iter().any(|token| token == "SET" || token == "SET_VAR");
 
     matches!(tokens.first().map(String::as_str), Some("PREPARE" | "EXECUTE"))
@@ -170,12 +176,14 @@ pub fn escapes_read_only(statement: &str) -> bool {
         || (assigns && tokens.iter().any(|token| ACCESS_MODE_VARIABLES.contains(&token.as_str())))
 }
 
-/// The words, quoted names and punctuation of a MySQL statement in upper case, without its strings and comments.
+/// The words, quoted names and punctuation of each statement the MySQL server finds in `sql`, in upper case, without the
+/// strings and comments.
 ///
 /// The server runs the inside of `/*! */`, `/*M! */` and `/*+ */`, so those words count. A name may be quoted with double
 /// quotes under `ANSI_QUOTES`, so a double-quoted string counts as a name too.
-fn mysql_tokens(sql: &str) -> Vec<String> {
+fn mysql_tokens(sql: &str, backslash_escapes: bool) -> Vec<Vec<String>> {
     let bytes = sql.as_bytes();
+    let mut statements = Vec::new();
     let mut tokens = Vec::new();
     let mut i = 0;
 
@@ -189,10 +197,10 @@ fn mysql_tokens(sql: &str) -> Vec<String> {
             b'\'' => {
                 // A string is no word, but it still keeps the words on either side of it apart.
                 tokens.push("'".to_string());
-                i = skip_quoted(bytes, i, Dialect::Mysql);
+                i = skip_quoted(bytes, i, backslash_escapes);
             }
             b'`' | b'"' => {
-                let end = skip_quoted(bytes, i, Dialect::Mysql);
+                let end = skip_quoted(bytes, i, backslash_escapes);
                 let inner_end = if end > i + 1 && bytes[end - 1] == byte { end - 1 } else { end };
                 tokens.push(sql[i + 1..inner_end].to_uppercase());
                 i = end;
@@ -204,14 +212,18 @@ fn mysql_tokens(sql: &str) -> Vec<String> {
                 i = skip_past(bytes, i, b'\n');
             }
             b'/' if bytes.get(i + 1) == Some(&b'*') => {
-                i = match (bytes.get(i + 2), bytes.get(i + 3)) {
-                    (Some(b'!' | b'+'), _) => skip_digits(bytes, i + 3),
-                    (Some(b'M'), Some(b'!')) => skip_digits(bytes, i + 4),
-                    _ => skip_block_comment(bytes, i),
+                i = match executable_comment(bytes, i) {
+                    Some(code) => code,
+                    None if bytes.get(i + 2) == Some(&b'+') => i + 3,
+                    None => skip_block_comment(bytes, i),
                 };
             }
             b'*' if bytes.get(i + 1) == Some(&b'/') => {
                 i += 2;
+            }
+            b';' => {
+                statements.push(std::mem::take(&mut tokens));
+                i += 1;
             }
             _ if is_word_byte(byte) => {
                 let end = word_end(bytes, i);
@@ -225,7 +237,10 @@ fn mysql_tokens(sql: &str) -> Vec<String> {
         }
     }
 
-    tokens
+    statements.push(tokens);
+    statements.retain(|tokens| !tokens.is_empty());
+
+    statements
 }
 
 fn is_word_byte(byte: u8) -> bool {
@@ -264,6 +279,14 @@ fn skip_digits(bytes: &[u8], mut at: usize) -> usize {
     at
 }
 
+/// Where the code of the comment at `at` starts, behind its version number, when the server runs it: `/*! */`, or
+/// `/*M! */` on MariaDB. `None` for a plain comment.
+fn executable_comment(bytes: &[u8], at: usize) -> Option<usize> {
+    let marker = [b"/*!".as_slice(), b"/*M!"].into_iter().find(|marker| bytes[at..].starts_with(marker))?;
+
+    Some(skip_digits(bytes, at + marker.len()))
+}
+
 /// The index after the `*/` that closes the comment opened at `at`, or the end of the input.
 fn skip_block_comment(bytes: &[u8], at: usize) -> usize {
     bytes
@@ -272,10 +295,17 @@ fn skip_block_comment(bytes: &[u8], at: usize) -> usize {
         .map_or(bytes.len(), |offset| at + 2 + offset + 2)
 }
 
+/// The index after the comment at `at`, or where its code starts when the server runs it.
+fn skip_plain_comment(bytes: &[u8], at: usize, dialect: Dialect) -> usize {
+    executable_comment(bytes, at)
+        .filter(|_| dialect == Dialect::Mysql)
+        .unwrap_or_else(|| skip_block_comment(bytes, at))
+}
+
 /// Returns the index after the closing quote, or the end of the input for an unterminated one.
-fn skip_quoted(bytes: &[u8], at: usize, dialect: Dialect) -> usize {
+fn skip_quoted(bytes: &[u8], at: usize, backslash_escapes: bool) -> usize {
     let quote = bytes[at];
-    let backslash_escapes = dialect == Dialect::Mysql && quote != b'`';
+    let backslash_escapes = backslash_escapes && quote != b'`';
     let mut i = at + 1;
 
     while i < bytes.len() {
@@ -386,6 +416,16 @@ mod tests {
     }
 
     #[test]
+    fn keeps_a_statement_that_is_only_an_executable_comment() {
+        assert_eq!(
+            mysql("/*!40014 SET FOREIGN_KEY_CHECKS=0 */; DROP TABLE parent;\n/*M!100100 SET @a = 1 */;"),
+            vec!["/*!40014 SET FOREIGN_KEY_CHECKS=0 */", "DROP TABLE parent", "/*M!100100 SET @a = 1 */"]
+        );
+        assert_eq!(mysql("/* plain */; /*+ hint */"), Vec::<String>::new());
+        assert_eq!(sqlite("/*!40014 SET FOREIGN_KEY_CHECKS=0 */;"), Vec::<String>::new());
+    }
+
+    #[test]
     fn mysql_dashes_need_whitespace_to_comment() {
         assert_eq!(mysql("SELECT 1--1; SELECT 2"), vec!["SELECT 1--1", "SELECT 2"]);
         assert_eq!(mysql("SELECT 1 -- x;y\n; SELECT 2"), vec!["SELECT 1 -- x;y", "SELECT 2"]);
@@ -437,6 +477,11 @@ mod tests {
             top_level_words("SELECT 1 /*!50000 LIMIT 1 */", Dialect::Mysql),
             vec!["SELECT", "1", "LIMIT", "1"]
         );
+        assert_eq!(
+            top_level_words("SELECT 1 /*M!100100 LIMIT 1 */", Dialect::Mysql),
+            vec!["SELECT", "1", "LIMIT", "1"]
+        );
+        assert_eq!(top_level_words("SELECT 1 /*! LIMIT 1 */", Dialect::Sqlite), vec!["SELECT", "1"]);
         assert_eq!(top_level_words("SELECT [limit] FROM a", Dialect::Sqlite), vec!["SELECT", "FROM", "A"]);
     }
 
@@ -463,7 +508,7 @@ mod tests {
             "EXECUTE s",
             "EXECUTE IMMEDIATE 'DELETE FROM t'",
         ] {
-            assert!(escapes_read_only(statement), "{statement}");
+            assert!(escapes_read_only(statement, true), "{statement}");
         }
 
         for statement in [
@@ -481,15 +526,33 @@ mod tests {
             "DEALLOCATE PREPARE s",
             "SELECT 'it''s', \"unterminated",
         ] {
-            assert!(!escapes_read_only(statement), "{statement}");
+            assert!(!escapes_read_only(statement, true), "{statement}");
         }
     }
 
     #[test]
+    fn finds_statements_hidden_behind_a_backslash_the_server_does_not_escape_with() {
+        for statement in [
+            "SELECT '\\'; SET SESSION TRANSACTION READ WRITE; DELETE FROM users; -- '",
+            "SELECT \"\\\"; DELETE FROM users; -- \"",
+        ] {
+            assert_eq!(mysql(statement), vec![statement]);
+            assert!(!escapes_read_only(statement, true), "{statement}");
+            assert!(escapes_read_only(statement, false), "{statement}");
+        }
+
+        assert!(escapes_read_only("/*! SELECT 1; SET sql_mode = ''; SELECT 2 */", true));
+
+        assert!(!escapes_read_only("SELECT 'C:\\', 'a;b', \";\"", false));
+    }
+
+    #[test]
     fn finds_the_first_keyword() {
-        assert_eq!(first_keyword("  insert into a values (1)"), "INSERT");
-        assert_eq!(first_keyword("-- hi\n/* x */ Replace into a"), "REPLACE");
-        assert_eq!(first_keyword("(select 1)"), "SELECT");
-        assert_eq!(first_keyword(""), "");
+        assert_eq!(first_keyword("  insert into a values (1)", Dialect::Sqlite), "INSERT");
+        assert_eq!(first_keyword("-- hi\n/* x */ Replace into a", Dialect::Sqlite), "REPLACE");
+        assert_eq!(first_keyword("(select 1)", Dialect::Sqlite), "SELECT");
+        assert_eq!(first_keyword("", Dialect::Sqlite), "");
+        assert_eq!(first_keyword("/*!50003 DROP */ SELECT 1", Dialect::Mysql), "DROP");
+        assert_eq!(first_keyword("/*!50003 DROP */ SELECT 1", Dialect::Sqlite), "SELECT");
     }
 }
