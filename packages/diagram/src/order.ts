@@ -242,8 +242,7 @@ export function orderLayers(layering: Layering): void {
 
     const snapshot = () => ({
         items: items.map((row) => row.slice()),
-        members: bands.map((band) => band.members.map((slot) => slot.slice())),
-        ranks: bands.map((band) => band.rank)
+        members: bands.map((band) => band.members.map((slot) => slot.slice()))
     });
 
     items.forEach((_, layer) => flatten(layer));
@@ -285,6 +284,5 @@ export function orderLayers(layering: Layering): void {
 
     bands.forEach((band, index) => {
         band.members = best.members[index]!;
-        band.rank = best.ranks[index]!;
     });
 }

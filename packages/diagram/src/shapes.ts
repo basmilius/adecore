@@ -1,10 +1,7 @@
-import { CYLINDER_LID, EDGE_LABEL_PADDING, type EdgeLabelBox, type NodeBox, type Point, type Rect } from './layout.ts';
+import { CYLINDER_LID, EDGE_LABEL_PADDING, LID_RATIO, ROUND_RADIUS, type EdgeLabelBox, type NodeBox, type Point, type Rect } from './layout.ts';
 import type { DiagramEdgeStyle, DiagramShape } from './protocol.ts';
 import { LABEL_LINE, LABEL_SIZE, SUB_LINE, SUB_SIZE } from './text.ts';
 
-const ROUND_RADIUS = 10;
-/* How deep the lid of a cylinder is, as a share of its height. */
-const LID_RATIO = 0.18;
 const HEAD_LENGTH = 10;
 const HEAD_WIDTH = 6;
 

@@ -1,4 +1,4 @@
-import { centerOf, intersects, roundPoint, type Point, type Rect } from '@adecore/utils/geometry';
+import { centerOf, intersects, roundPoint, unionOf, type Point, type Rect } from '@adecore/utils/geometry';
 import { placeAcross } from './across.ts';
 import { DUMMY_MARGIN, NODE_MARGIN, bandCode, type Band, type Hop, type Layering, type Unit } from './graph.ts';
 import { orderLayers } from './order.ts';
@@ -57,7 +57,10 @@ const TEXT_MAX_WIDTH = NODE_MAX_WIDTH - NODE_PADDING_X * 2;
 /* A diamond holds its text in the middle of its box, so its lines are shorter and the box is twice their size. */
 const DIAMOND_TEXT_MAX_WIDTH = 160;
 const DIAMOND_MIN = { w: 168, h: 72 };
+export const ROUND_RADIUS = 10;
 export const CYLINDER_LID = 10;
+/* How deep the lid of a cylinder is, as a share of its height. */
+export const LID_RATIO = 0.18;
 const EDGE_LABEL_MAX_WIDTH = 160;
 export const EDGE_LABEL_PADDING = { x: 4, y: 2 };
 const GROUP_PADDING = 20;
@@ -221,8 +224,8 @@ export function layersOf(nodes: readonly Pick<DiagramNode, 'id'>[], edges: reado
 }
 
 /* The layout works in the frame of a diagram that runs to the right; one that runs down is that frame mirrored across the diagonal. */
-function flip<T extends Rect>(box: T, down: boolean): T {
-    return down ? { ...box, x: box.y, y: box.x, w: box.h, h: box.w } : box;
+function flip(box: Rect, down: boolean): Rect {
+    return down ? { x: box.y, y: box.x, w: box.h, h: box.w } : box;
 }
 
 function flipSize(size: { w: number; h: number }, down: boolean): { w: number; h: number } {
@@ -236,19 +239,6 @@ function flipPoint(point: Point, down: boolean): Point {
 /* Rounded, because a diagram lays its boxes and its lines out on a whole-pixel grid. */
 function center(box: Rect): Point {
     return roundPoint(centerOf(box));
-}
-
-function unionOf(rects: readonly Rect[]): Rect {
-    if (rects.length === 0) {
-        return { x: 0, y: 0, w: 0, h: 0 };
-    }
-
-    const left = Math.min(...rects.map((rect) => rect.x));
-    const top = Math.min(...rects.map((rect) => rect.y));
-    const right = Math.max(...rects.map((rect) => rect.x + rect.w));
-    const bottom = Math.max(...rects.map((rect) => rect.y + rect.h));
-
-    return { x: left, y: top, w: right - left, h: bottom - top };
 }
 
 function simplify(points: readonly Point[]): Point[] {
@@ -288,7 +278,7 @@ function insetOf(shape: DiagramShape | undefined, box: Rect, offset: number, dow
 
     switch (shape ?? 'rect') {
         case 'round':
-            return rounded(Math.min(10, box.w / 2, half));
+            return rounded(Math.min(ROUND_RADIUS, box.w / 2, half));
         case 'pill':
             return rounded(Math.min(box.w, box.h) / 2);
         case 'diamond':
@@ -300,7 +290,7 @@ function insetOf(shape: DiagramShape | undefined, box: Rect, offset: number, dow
             }
 
             const radiusX = Math.round(box.h / 2);
-            const radiusY = Math.round(Math.round(box.w * 0.18) / 2);
+            const radiusY = Math.round(Math.round(box.w * LID_RATIO) / 2);
             const share = Math.min(1, away / radiusX);
 
             return Math.round(radiusY - radiusY * Math.sqrt(1 - share * share));
@@ -454,7 +444,6 @@ function bandsOf(groups: readonly DiagramGroup[], units: Unit[], unitOf: Readonl
         }
 
         bands.push({
-            group: groupIndex,
             first,
             last,
             members: Array.from({ length: last - first + 1 }, () => []),
@@ -996,11 +985,12 @@ export function layoutOf(document: Pick<DiagramDocument, 'meta' | 'nodes' | 'gro
             }
         }
 
-        if (rects.length === 0) {
+        const rect = unionOf(rects);
+
+        if (!rect) {
             return [];
         }
 
-        const rect = unionOf(rects);
         const labelBox = { x: rect.x + GROUP_LABEL_INSET, y: rect.y + 4, w: estimateTextWidth(group.label, SUB_SIZE, true), h: SUB_LINE };
 
         return [{ id: group.id, ...rect, labelBox }];
@@ -1010,6 +1000,7 @@ export function layoutOf(document: Pick<DiagramDocument, 'meta' | 'nodes' | 'gro
     const corners = edges.flatMap((edge) => edge.points.map((point) => ({ ...point, w: 0, h: 0 })));
     const labels = edges.flatMap((edge) => (edge.label ? [edge.label] : []));
     const groupLabels = groups.map((group) => group.labelBox);
+    const bounds = unionOf([...nodes, ...groups, ...groupLabels, ...corners, ...labels]) ?? { x: 0, y: 0, w: 0, h: 0 };
 
-    return { nodes, groups, edges, bounds: unionOf([...nodes, ...groups, ...groupLabels, ...corners, ...labels]) };
+    return { nodes, groups, edges, bounds };
 }

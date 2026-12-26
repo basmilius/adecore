@@ -51,11 +51,11 @@ export function diagramScene(document: Pick<DiagramDocument, 'rev' | 'meta' | 'n
     for (const route of layout.edges) {
         const edge = document.edges[route.index]!;
         const tone = sceneColor(edge.tone ?? DEFAULT_EDGE_TONE);
-        const paths: ScenePath[] = [{ d: edgePath(route.points), stroke: tone, fill: null, strokeWidth: LINE_WIDTH, dash: dashLengthsOf(edge.style) }];
 
-        if (route.points.length > 0) {
-            paths.push({ d: arrowHeadPath(route.points), stroke: null, fill: tone, strokeWidth: 0, dash: null });
-        }
+        const paths: ScenePath[] = [
+            { d: edgePath(route.points), stroke: tone, fill: null, strokeWidth: LINE_WIDTH, dash: dashLengthsOf(edge.style) },
+            { d: arrowHeadPath(route.points), stroke: null, fill: tone, strokeWidth: 0, dash: null }
+        ];
 
         elements.push(elementAtOrigin(`edge:${route.index}`, paths, route.label ? edgeLabelLinesOf(route.label).map((line) => centeredText(line, tone)) : []));
     }
