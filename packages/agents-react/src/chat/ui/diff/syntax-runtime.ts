@@ -83,7 +83,13 @@ export function createDiffSyntaxRuntime(options: DiffSyntaxRuntimeOptions): Diff
     };
 
     const loadHighlighter = (): Promise<Highlighter> => {
-        highlighter ??= import('shiki').then(({ createHighlighter }) => createHighlighter({ langs: [], themes: [] }));
+        highlighter ??= import('shiki')
+            .then(({ createHighlighter }) => createHighlighter({ langs: [], themes: [] }))
+            .catch((error: unknown) => {
+                highlighter = undefined;
+
+                throw error;
+            });
 
         return highlighter;
     };
@@ -144,13 +150,15 @@ export function createDiffSyntaxRuntime(options: DiffSyntaxRuntimeOptions): Diff
     };
 
     const initialize = (): void => {
-        if (started || stopped) {
+        if (worker !== undefined || fallback !== undefined || stopped) {
             return;
         }
 
+        // Past the first start only a fallback that failed to load is missing; the worker already gave up.
+        const first = !started;
         started = true;
 
-        if (options.workerFactory !== undefined) {
+        if (first && options.workerFactory !== undefined) {
             try {
                 worker = options.workerFactory();
                 worker.addEventListener('message', onMessage);
@@ -207,6 +215,10 @@ export function createDiffSyntaxRuntime(options: DiffSyntaxRuntimeOptions): Diff
             if (worker !== undefined) {
                 startFallback();
             } else {
+                // The service holds on to its failed load, so the next request starts another service.
+                fallback?.dispose();
+                fallback = undefined;
+
                 for (const session of sessions.values()) {
                     settle(session);
                 }
@@ -258,11 +270,11 @@ export function createDiffSyntaxRuntime(options: DiffSyntaxRuntimeOptions): Diff
                     });
 
                     session.pending.set(index, { promise, resolve, resent: false });
-                    const initialized = started;
+                    const running = worker !== undefined || fallback !== undefined;
                     initialize();
 
-                    // Fallback initialization replays pending requests, including this first one.
-                    if (initialized || worker !== undefined) {
+                    // Fallback initialization replays pending requests, including this one.
+                    if (running || worker !== undefined) {
                         request(generation, session, index);
                     }
 

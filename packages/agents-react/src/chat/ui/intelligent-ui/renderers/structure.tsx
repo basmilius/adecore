@@ -2,19 +2,19 @@ import type { UiProps } from '@adecore/intelligent-ui';
 import { Icon, Pill, Tabs } from '@adecore/ui';
 import clsx from 'clsx';
 import { ChevronRight } from 'lucide-react';
-import { createContext, useContext, useId, useState } from 'react';
+import { createContext, useContext, useId } from 'react';
 import { useBlockLocal } from '../block-local';
 import { uiChildrenOf } from '../node-text';
 import type { UiRendererProps } from '../render-context';
 import { UI_TONE_PILL } from '../tones';
 
 interface SectionsFold {
-    /* Whether the person opened or closed a section of this set, after which nothing opens by itself. */
-    touched: boolean;
+    /* The sections that were here when the person first opened or closed one, after which nothing opens by itself. Null until then. */
+    arrived: readonly string[] | null;
     touch(): void;
 }
 
-const SectionsContext = createContext<SectionsFold>({ touched: false, touch: () => undefined });
+const SectionsContext = createContext<SectionsFold>({ arrived: null, touch: () => undefined });
 
 /* A tab that arrives while the block streams is not picked: the one that was open stays open. A badge is a small count or label beside the title. */
 export function TabsRenderer({ node, children, context }: UiRendererProps<UiProps<'Tabs'>>) {
@@ -50,10 +50,16 @@ export function TabRenderer({ node, children }: UiRendererProps<UiProps<'Tab'>>)
 }
 
 export function SectionsRenderer({ node, children, context }: UiRendererProps<UiProps<'Sections'>>) {
-    const [touched, setTouched] = useBlockLocal(context, node.id, () => false);
+    const [arrived, setArrived] = useBlockLocal<readonly string[] | null>(context, node.id, () => null);
+
+    const touch = (): void => {
+        if (arrived === null) {
+            setArrived(uiChildrenOf(node, 'Section').map((section) => section.id));
+        }
+    };
 
     return (
-        <SectionsContext value={{ touched, touch: () => setTouched(true) }}>
+        <SectionsContext value={{ arrived, touch }}>
             <div className="chat-ui-nodes flex flex-col gap-1.5">{children}</div>
         </SectionsContext>
     );
@@ -67,9 +73,8 @@ export function SectionsRenderer({ node, children, context }: UiRendererProps<Ui
 export function SectionRenderer({ node, children, context }: UiRendererProps<UiProps<'Section'>>) {
     const fold = useContext(SectionsContext);
     const { title, badge, tone } = node.props;
-    const [arrivedOpen] = useState(() => !fold.touched);
     const [chosen, setChosen] = useBlockLocal<boolean | null>(context, node.id, () => null);
-    const open = chosen ?? node.props.open ?? arrivedOpen;
+    const open = chosen ?? node.props.open ?? (fold.arrived === null || fold.arrived.includes(node.id));
     const contentId = useId();
 
     return (

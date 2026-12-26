@@ -127,6 +127,7 @@ exports[`the public API . exports these names 1`] = `
   "prefetcher",
   "readClipboardText",
   "rectDropPreview",
+  "renewFailedOpens",
   "sameDropPreview",
   "selectAllInList",
   "selectAllWithin",

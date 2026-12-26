@@ -4,6 +4,7 @@ import type { EditorEngine } from '@adecore/editor';
 import { FakeEditorEngine } from '@adecore/editor/fake';
 import { createPage } from '@adecore/editor/testing';
 import * as merge from '@adecore/merge';
+import { LazyBoundary, lazyNamed } from '@adecore/ui';
 import { act, createElement, lazy, Suspense, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { ChatHostProvider, type ChatHost } from '../../../host/host';
@@ -199,6 +200,73 @@ test('a rejected lazy diff chunk also retains the legacy review', async () => {
         );
 
         expect(page.host.textContent).toBe('Legacy');
+    });
+});
+
+test('a lazy diff chunk that failed is loaded again by the next diff', async () => {
+    await mounted(async (page, root) => {
+        let loads = 0;
+
+        const Diff = lazyNamed(
+            async () => {
+                loads++;
+
+                // The load and its one retry.
+                if (loads <= 2) {
+                    throw new TypeError('Failed to fetch');
+                }
+
+                return { Diff: () => 'Diff' };
+            },
+            'Diff',
+            { prefetch: false }
+        );
+
+        const render = (path: string) =>
+            act(async () =>
+                root.render(
+                    <DiffFallbackBoundary key={path} fallback="Unavailable" resetKeys={[]}>
+                        <LazyBoundary>
+                            <Diff />
+                        </LazyBoundary>
+                    </DiffFallbackBoundary>
+                )
+            );
+
+        await render('a.ts');
+        expect(page.host.textContent).toBe('Unavailable');
+        await render('b.ts');
+        expect(page.host.textContent).toBe('Diff');
+        expect(loads).toBe(3);
+    });
+});
+
+test('an engine that failed to load is asked for again by the next diff', async () => {
+    await mounted(async (page, root) => {
+        const engine = new FakeEditorEngine();
+        let loads = 0;
+
+        const loadEngine = async () => {
+            loads++;
+
+            if (loads === 1) {
+                throw new TypeError('Failed to fetch');
+            }
+
+            return engine;
+        };
+
+        const render = (path: string) =>
+            act(async () =>
+                root.render(<EditorEditDiff key={path} change={{ path, before: 'old', after: 'new' }} loadEngine={loadEngine} fallback="Unavailable" />)
+            );
+
+        await render('a.ts');
+        expect(page.host.textContent).toBe('Unavailable');
+        await render('b.ts');
+        expect(page.host.textContent).not.toContain('Unavailable');
+        expect(engine.last.getText()).toBe('old\nnew');
+        expect(loads).toBe(2);
     });
 });
 

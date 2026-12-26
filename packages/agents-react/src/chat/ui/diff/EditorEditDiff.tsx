@@ -15,7 +15,7 @@ import { useReviewSettled } from './review-settle';
 type EngineLoader = () => Promise<EditorEngine>;
 
 // Virtualized rows remount; retain the engine so their height does not return to the loading placeholder.
-const engines = new WeakMap<EngineLoader, EditorEngine | null>();
+const engines = new WeakMap<EngineLoader, EditorEngine>();
 
 function ReadyDiff({
     document,
@@ -109,8 +109,7 @@ export function EditorDocumentDiff({
                     }
                 },
                 () => {
-                    engines.set(loadEngine, null);
-
+                    // Kept out of `engines`, so the next diff to mount asks the loader again.
                     if (active) {
                         setLoaded({ load: loadEngine, engine: null });
                     }

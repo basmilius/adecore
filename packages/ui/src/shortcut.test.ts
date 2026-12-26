@@ -31,6 +31,7 @@ describe('shortcut', () => {
         expect(() => shortcut('Cmd+K')).toThrow();
         expect(() => shortcut('Mod+Return')).toThrow();
         expect(() => shortcut('Mod+K+L')).toThrow();
+        expect(() => shortcut('Mod+toString')).toThrow();
     });
 });
 

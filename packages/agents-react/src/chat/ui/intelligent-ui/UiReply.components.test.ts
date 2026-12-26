@@ -152,6 +152,10 @@ describe('Keys', () => {
         expect(uiKeyCaps('mod++', false)).toEqual(['Ctrl', '+']);
         expect(uiKeyCaps('g+g', true)).toEqual(['g', 'g']);
         expect(uiKeyCaps('mod+PageDown', true)).toEqual(['⌘', 'PageDown']);
+        expect(uiKeyCaps('cmd+shift+Home', true)).toEqual(['⌘', '⇧', 'Home']);
+        expect(uiKeyCaps('option+PageUp', false)).toEqual(['Alt', 'PageUp']);
+        expect(uiKeyCaps('constructor', true)).toEqual(['constructor']);
+        expect(uiKeyCaps('mod+toString', true)).toEqual(['⌘', 'toString']);
         expect(uiKeyCaps('  ', true)).toEqual([]);
     });
 

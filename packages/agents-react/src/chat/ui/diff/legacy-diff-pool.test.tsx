@@ -4,6 +4,7 @@ import { createPage } from '@adecore/editor/testing';
 import { WorkerPoolContext } from '@pierre/diffs/react';
 import { act, type ContextType, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { ChatHostProvider, type ChatHost } from '../../../host/host';
 import EditDiff from '../EditDiff';
 import { LegacyDiffPool } from './LegacyDiffPool';
@@ -163,6 +164,16 @@ test('a raw legacy patch leaves the worker factory idle', async () => {
         expect(worker.created).toHaveLength(0);
         expect(page.host.textContent).toBe('raw patch');
     });
+});
+
+test('a headerless legacy patch gets its file header also when it adds a line that starts with "++ "', async () => {
+    const html = renderToStaticMarkup(
+        <ChatHostProvider host={{ code: CODE }}>
+            <LegacyUnifiedDiff change={{ path: 'loop.c', kind: 'update', diff: '@@ -1,1 +1,2 @@\n a\n+++ i;\n' }} />
+        </ChatHostProvider>
+    );
+
+    expect(html).toContain('diffs-container');
 });
 
 test('an editor diff leaves the legacy worker factory idle', async () => {

@@ -711,6 +711,7 @@ describe('entity lists', () => {
         expect(html).toMatch(/bg-text\/7 text-text-muted">passed<\/span>/);
         expect(html).toContain('>n/a<');
         expect(markup('<EntityList><Entry label="At" as="date">0</Entry></EntityList>')).toContain('<time dateTime="1970-01-01T00:00:00.000Z">');
+        expect(markup('<EntityList><Entry label="Year" as="date">2026</Entry></EntityList>')).toContain('<time dateTime="2026-01-01T00:00:00.000Z">');
     });
 });
 

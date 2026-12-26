@@ -1,3 +1,4 @@
+import { renewFailedOpens } from '@adecore/ui';
 import { Component, type ReactNode } from 'react';
 
 interface Props {
@@ -25,6 +26,10 @@ export class DiffFallbackBoundary extends Component<Props, State> {
         }
 
         return null;
+    }
+
+    override componentDidCatch(error: unknown): void {
+        renewFailedOpens(error);
     }
 
     override render(): ReactNode {

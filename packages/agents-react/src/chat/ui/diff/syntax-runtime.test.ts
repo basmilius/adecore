@@ -266,6 +266,39 @@ describe('diff syntax runtime', () => {
         runtime.dispose();
     });
 
+    test('a highlighter that failed to load is loaded again by the next request', async () => {
+        using highlighter = await createHighlighter({ themes: [], langs: [] });
+        const load = fixture(highlighter);
+        let factories = 0;
+        let loads = 0;
+
+        const runtime = createDiffSyntaxRuntime({
+            themes: [],
+            workerFactory: () => {
+                factories++;
+
+                throw new Error('CSP blocked worker');
+            },
+            highlighter: async () => {
+                loads++;
+
+                if (loads === 1) {
+                    throw new TypeError('Failed to fetch');
+                }
+
+                return load();
+            }
+        });
+
+        const session = runtime.open(DOCUMENT);
+        expect(await session.request(0)).toBeNull();
+        expect((await session.request(0))?.type).toBe('tokens');
+        expect((await runtime.open(DOCUMENT).request(0))?.type).toBe('tokens');
+        expect(loads).toBe(2);
+        expect(factories).toBe(1);
+        runtime.dispose();
+    });
+
     test('initialization failure keeps literal rendering available and disposal settles pending requests', async () => {
         const runtime = createDiffSyntaxRuntime({
             themes: [],

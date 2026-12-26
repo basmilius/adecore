@@ -737,7 +737,8 @@ describe('CodexProtocol', () => {
 
         const changes = [
             { path: 'src/old.ts', kind: { type: 'update', move_path: 'src/new.ts' }, diff: '@@ -1 +1 @@\n-x\n+y\n\n\nMoved to: src/new.ts' },
-            { path: 'src/kept.ts', kind: { type: 'update', move_path: 'lib/kept.ts' }, diff: '\n\nMoved to: lib/kept.ts' }
+            { path: 'src/kept.ts', kind: { type: 'update', move_path: 'lib/kept.ts' }, diff: '\n\nMoved to: lib/kept.ts' },
+            { path: 'src/loop.c', kind: { type: 'update', move_path: 'lib/loop.c' }, diff: '@@ -1 +1,2 @@\n a\n+++ i;\n\n\nMoved to: lib/loop.c' }
         ];
 
         expect(
@@ -747,11 +748,12 @@ describe('CodexProtocol', () => {
                 type: 'tool.started',
                 ref: 'move',
                 name: 'ApplyPatch',
-                input: { summary: 'src/new.ts, lib/kept.ts' },
+                input: { summary: 'src/new.ts, lib/kept.ts, lib/loop.c' },
                 parentRef: null,
                 changes: [
                     { path: 'src/new.ts', kind: 'update', diff: '--- a/src/old.ts\n+++ b/src/new.ts\n@@ -1 +1 @@\n-x\n+y\n' },
-                    { path: 'lib/kept.ts', kind: 'update', diff: '--- a/src/kept.ts\n+++ b/lib/kept.ts\n' }
+                    { path: 'lib/kept.ts', kind: 'update', diff: '--- a/src/kept.ts\n+++ b/lib/kept.ts\n' },
+                    { path: 'lib/loop.c', kind: 'update', diff: '--- a/src/loop.c\n+++ b/lib/loop.c\n@@ -1 +1,2 @@\n a\n+++ i;\n' }
                 ]
             }
         ]);

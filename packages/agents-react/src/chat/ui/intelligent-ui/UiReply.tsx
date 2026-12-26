@@ -9,7 +9,7 @@ import {
     type UiNode,
     type UiViewNode
 } from '@adecore/intelligent-ui';
-import { ErrorBoundary, Tooltip } from '@adecore/ui';
+import { ErrorBoundary, renewFailedOpens, Tooltip } from '@adecore/ui';
 import {
     Component,
     createContext,
@@ -389,6 +389,10 @@ class UiNodeBoundary extends Component<UiNodeBoundaryProps, UiNodeBoundaryState>
 
     static getDerivedStateFromProps(props: UiNodeBoundaryProps, state: UiNodeBoundaryState): UiNodeBoundaryState | null {
         return props.node === state.node ? null : { failed: false, node: props.node };
+    }
+
+    override componentDidCatch(error: unknown): void {
+        renewFailedOpens(error);
     }
 
     override render(): ReactNode {

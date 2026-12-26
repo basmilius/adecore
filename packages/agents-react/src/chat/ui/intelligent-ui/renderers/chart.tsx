@@ -68,7 +68,7 @@ function unitApart(unit: string | undefined): boolean {
 function verticalLayout(chart: UiChartData, unit: string | undefined, width: number, character: number) {
     // uiChartData only hands over data whose range is finite.
     const { low, high } = uiChartRange(chart.min, chart.max)!;
-    const ticks = low === 0 ? [0, high / 2, high] : [low, 0, high];
+    const ticks = low < 0 && high > 0 ? [low, 0, high] : [low, (low + high) / 2, high];
     const tickUnit = unitApart(unit) ? undefined : unit;
 
     const { axisWidth, tickTexts } = uiChartAxis(

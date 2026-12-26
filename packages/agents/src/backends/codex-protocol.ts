@@ -238,7 +238,8 @@ function parseChanges(value: unknown): ChatFileChange[] {
 function movedDiff(from: string, to: string, diff: string): string {
     const hunks = diff.replace(/\n\nMoved to: [^\n]*$/, '');
 
-    if (/^\+\+\+ /m.test(hunks)) {
+    // Inside a hunk, `+++ ` is an added line that starts with `++ `.
+    if (/^\+\+\+ /m.test(hunks.split(/^@@/m, 1)[0]!)) {
         return hunks;
     }
 

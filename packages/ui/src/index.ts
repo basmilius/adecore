@@ -130,6 +130,7 @@ export { FILE_TREE_ICONS, setFileIconOverride } from './file-icon.ts';
 export { cameThroughPortal, isInFloatingLayer } from './floating.ts';
 export { LoadedComponent, lazyDialog, lazyNamed, onLazyOpenError } from './lazy.tsx';
 export type { LazyComponent } from './lazy.tsx';
+export { renewFailedOpens } from './lazy-failures.ts';
 export { LazyBoundary } from './LazyBoundary.tsx';
 export type { LazyBoundaryProps } from './LazyBoundary.tsx';
 export { UI_NAMESPACE, UI_RESOURCES } from './locales.ts';

@@ -45,7 +45,7 @@ const MODIFIER_FIELDS: Readonly<Record<string, 'mod' | 'ctrl' | 'meta' | 'alt' |
 };
 
 function isKey(word: string): boolean {
-    return /^[A-Za-z0-9]$/.test(word) || word in PUNCTUATION_CODES || CHARACTER_KEYS.has(word) || NAMED_KEYS.has(word) || FUNCTION_KEY.test(word);
+    return /^[A-Za-z0-9]$/.test(word) || Object.hasOwn(PUNCTUATION_CODES, word) || CHARACTER_KEYS.has(word) || NAMED_KEYS.has(word) || FUNCTION_KEY.test(word);
 }
 
 /**

@@ -808,7 +808,7 @@ export function AssistantRow({ chatId, item: derived }: { chatId: string; item: 
 
     if (item.ui?.length && !item.parentToolUseId && !(mode === 'whole' && item.streaming)) {
         return (
-            <div data-find-item={item.id} className="-mx-1 px-1 pb-2">
+            <div data-find-item={item.id} className="-mx-1 px-1 pb-2" onCopy={(e) => copySelectionWithChips(e.nativeEvent)}>
                 <ReplyHeading chatId={chatId} />
                 <div data-find-field="text" data-quote-answer className="contents">
                     <ReferenceLookupContext value={lookup}>

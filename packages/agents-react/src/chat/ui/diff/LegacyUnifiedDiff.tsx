@@ -18,7 +18,8 @@ function asPatch(change: ChatFileChange): string | null {
         return null;
     }
 
-    if (/^\+\+\+ /m.test(change.diff)) {
+    // Inside a hunk, `+++ ` is an added line that starts with `++ `.
+    if (/^\+\+\+ /m.test(change.diff.split(/^@@/m, 1)[0]!)) {
         return change.diff;
     }
 

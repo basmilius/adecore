@@ -21,7 +21,7 @@ test('only the map view loads MapLibre, and every other module reaches the view 
             importing.push(path);
         }
 
-        if (/^import (?!type\b)[^;]*from '\.\/map-view'/m.test(text)) {
+        if (/^(?:import|export) (?!type\b)[^;]*from '\.[^']*\/map-view'/m.test(text)) {
             staticViewImports.push(path);
         }
     }

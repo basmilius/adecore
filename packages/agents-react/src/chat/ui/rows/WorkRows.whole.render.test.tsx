@@ -155,6 +155,26 @@ test('an output past the clip shows the rest in place, without asking the host',
     expect(page.host.textContent).toContain('END');
 });
 
+test('structured data that only passes the clip once printed offers the rest', async () => {
+    const data = Array.from({ length: 150 }, (_, id) => ({ id, ok: true }));
+    const output = JSON.stringify({ content: [], structuredContent: [...data, 'END'] });
+    expect(output.length).toBeLessThan(4000);
+    await render({}, <ToolBody tool={{ ...stored, output, outputRef: undefined }} chatId="chat" />);
+    expect(page.host.textContent).not.toContain('END');
+
+    await click('Show full output');
+
+    expect(page.host.textContent).toContain('END');
+});
+
+test('an MCP result whose text fits offers no rest, however long the envelope around it', async () => {
+    const output = JSON.stringify({ content: [{ type: 'text', text: 'All of it' }], structuredContent: { log: 'x'.repeat(5000) } });
+    await render({}, <ToolBody tool={{ ...stored, output, outputRef: undefined }} chatId="chat" />);
+
+    expect(page.host.textContent).toContain('All of it');
+    expect(button('Show full output')).toBeNull();
+});
+
 test('a file whose diff the thread held back loads the whole diff of its turn', async () => {
     const preview: ChatCheckpointDiff = {
         files: [

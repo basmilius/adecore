@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import { compileUiBlock } from '@adecore/intelligent-ui';
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -222,6 +222,100 @@ test('a changed input reads once it rested, not after the refresh interval', asy
 
         expect(reads).toEqual([{ $flag: false }, { $flag: true }]);
         expect(view.choose().getAttribute('aria-disabled')).not.toBe('true');
+    } finally {
+        await view.unmount();
+        Object.defineProperty(globalThis, 'IntersectionObserver', { configurable: true, writable: true, value: observer });
+    }
+});
+
+test('an input back on a value whose read was cut short reads it once it rested', async () => {
+    const observer = globalThis.IntersectionObserver;
+    Object.defineProperty(globalThis, 'IntersectionObserver', { configurable: true, writable: true, value: undefined });
+    const reads: unknown[] = [];
+
+    let now = Date.now();
+    const clock = spyOn(Date, 'now').mockImplementation(() => now);
+    const start = globalThis.setTimeout;
+    let waiting: { at: number; run: () => void }[] = [];
+
+    // A timer that waits is held until the test moves the clock past it.
+    const timers = spyOn(globalThis, 'setTimeout').mockImplementation(((run: () => void, delay = 0) => {
+        if (delay < 100) {
+            return start(run, delay);
+        }
+
+        waiting.push({ at: now + delay, run });
+
+        return start(() => undefined, 0);
+    }) as typeof setTimeout);
+
+    const pass = (milliseconds: number) =>
+        act(async () => {
+            now += milliseconds;
+            const due = waiting.filter((timer) => timer.at <= now);
+            waiting = waiting.filter((timer) => timer.at > now);
+            due.forEach((timer) => timer.run());
+        });
+
+    const view = await mountQueryBlock('cut-short-test', async (_scope, payload) => {
+        reads.push(payload.values);
+
+        return reads.length === 2
+            ? new Promise(() => {})
+            : { state: 'fresh', value: { count: reads.length }, readId: `reading-${reads.length}`, readAt: Date.now() };
+    });
+
+    try {
+        const toggle = view.element.querySelector<HTMLElement>('[role="switch"]')!;
+        await act(async () => toggle.click());
+        await pass(300);
+        expect(reads).toEqual([{ $flag: false }, { $flag: true }]);
+        await act(async () => toggle.click());
+        await act(async () => toggle.click());
+        expect(reads).toHaveLength(2);
+        await pass(300);
+        expect(reads).toEqual([{ $flag: false }, { $flag: true }, { $flag: true }]);
+        expect(view.choose().getAttribute('aria-disabled')).not.toBe('true');
+    } finally {
+        await view.unmount();
+        timers.mockRestore();
+        clock.mockRestore();
+        Object.defineProperty(globalThis, 'IntersectionObserver', { configurable: true, writable: true, value: observer });
+    }
+});
+
+test('a block that scrolled in and out between two frames reads nothing', async () => {
+    const observer = globalThis.IntersectionObserver;
+    let crossed: (...inView: boolean[]) => void = () => {};
+
+    class FakeObserver {
+        constructor(callback: IntersectionObserverCallback) {
+            crossed = (...inView) =>
+                callback(
+                    inView.map((isIntersecting) => ({ isIntersecting }) as IntersectionObserverEntry),
+                    this as unknown as IntersectionObserver
+                );
+        }
+
+        observe(): void {}
+
+        disconnect(): void {}
+    }
+
+    Object.defineProperty(globalThis, 'IntersectionObserver', { configurable: true, writable: true, value: FakeObserver });
+    let reads = 0;
+
+    const view = await mountQueryBlock('crossing-test', async () => {
+        reads++;
+
+        return { state: 'fresh', value: { count: reads }, readId: `reading-${reads}`, readAt: Date.now() };
+    });
+
+    try {
+        await act(async () => crossed(true, false));
+        expect(reads).toBe(0);
+        await act(async () => crossed(false, true));
+        expect(reads).toBe(1);
     } finally {
         await view.unmount();
         Object.defineProperty(globalThis, 'IntersectionObserver', { configurable: true, writable: true, value: observer });

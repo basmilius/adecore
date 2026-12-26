@@ -91,6 +91,16 @@ describe('where a reply gets its header', () => {
         expect(replyHeader(user('u1'), null)).toBeNull();
     });
 
+    test('under a note the host said, dated by it, where the host draws that note as a message', () => {
+        const said: TimelineRow = { kind: 'note', id: 'n1', level: 'info', text: 'the linked context changed', said: true, createdAt: 3000 };
+
+        expect(replyHeader(said, opener('t1', 2000), true)).toBeNull();
+        expect(replyHeader(said, null, true)).toBeNull();
+        expect(replyHeader(prose('a1'), said, true)).toEqual({ at: 3000 });
+        expect(replyHeader(said, opener('t1', 2000))).toEqual({ at: 2000 });
+        expect(replyHeader(prose('a1'), said)).toBeNull();
+    });
+
     test('without a time on a thread that starts halfway through a reply', () => {
         expect(replyHeader(prose('a1'), null)).toEqual({ at: null });
     });

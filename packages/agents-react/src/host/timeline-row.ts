@@ -58,7 +58,7 @@ export type TimelineRow =
     | ({ kind: 'subagent' } & SubagentBranch)
     | { kind: 'approval'; id: string; item: ChatApprovalItem }
     | { kind: 'question'; id: string; item: ChatQuestionItem }
-    // `stays` is set for a note that holds beyond its turn, so the fold of that turn leaves it in sight.
+    // `stays` is set for a note that holds beyond its turn, so the fold of that turn leaves it in sight. `createdAt` comes with `said`.
     | {
           kind: 'note';
           id: string;
@@ -66,6 +66,7 @@ export type TimelineRow =
           text: string;
           from?: string;
           said?: true;
+          createdAt?: number;
           stops?: string;
           signIn?: { account: string };
           stays?: true;

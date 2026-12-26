@@ -36,8 +36,8 @@ export function rowRhythm(row: TimelineRow, previous: TimelineRow | null, hostSp
  * or the agent's own turn opener, whatever row that is, dated when that turn began. A thread that
  * starts halfway through a reply has no time to show.
  */
-export function replyHeader(row: TimelineRow, previous: TimelineRow | null): { at: number | null } | null {
-    if (saidToChat(row) || row.kind === 'turn-start') {
+export function replyHeader(row: TimelineRow, previous: TimelineRow | null, hostSpeaks = false): { at: number | null } | null {
+    if (saidToChat(row, hostSpeaks) || row.kind === 'turn-start') {
         return null;
     }
 
@@ -51,6 +51,10 @@ export function replyHeader(row: TimelineRow, previous: TimelineRow | null): { a
 
     if (previous.kind === 'message') {
         return { at: previous.createdAt };
+    }
+
+    if (previous.kind === 'note' && saidToChat(previous, hostSpeaks)) {
+        return { at: previous.createdAt ?? null };
     }
 
     if (previous.kind === 'turn-start') {

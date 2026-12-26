@@ -1,9 +1,9 @@
-import { afterEach, beforeEach, expect, setSystemTime, test } from 'bun:test';
+import { afterEach, beforeEach, expect, setSystemTime, spyOn, test } from 'bun:test';
 import type { ChatUiDiffPayload, ChatUiDiffReading } from '@adecore/agent-contracts';
 import { compileUi, type UiNode } from '@adecore/intelligent-ui';
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ChatHostProvider, type ChatHost } from '../../../host/host';
+import { ChatHostProvider, type ChatHost, type ChatToast } from '../../../host/host';
 import { UI_DIFF_LINES } from './renderers/diff';
 import { UiReply } from './UiReply';
 import { UI_OPEN_DIFFS } from './use-ui-diffs';
@@ -30,13 +30,13 @@ function recordPaths(nodes: readonly UiNode[]): void {
 }
 
 /* A finished block of `source` in a page, with `intelligentUi` as its host; every mount is a scope of its own, so no fold or input is remembered from another test. */
-async function mount(source: string, intelligentUi: Partial<UiHost> = {}) {
+async function mount(source: string, intelligentUi: Partial<UiHost> = {}, notify: ChatHost['notify'] = () => undefined) {
     const observer = globalThis.IntersectionObserver;
     Object.defineProperty(globalThis, 'IntersectionObserver', { configurable: true, writable: true, value: undefined });
     const text = '```ui\n' + source + '\n```';
     const compiled = (reply: string, final: boolean) => compileUi(reply, { id: 'components', final }).map((block) => ({ ...block, revision: 'revision' }));
     const blocks = compiled(text, true);
-    const host: Partial<ChatHost> = { intelligentUi: { sendChoice: async () => 'sent', ...intelligentUi } };
+    const host: Partial<ChatHost> = { intelligentUi: { sendChoice: async () => 'sent', ...intelligentUi }, notify };
     paths.clear();
     recordPaths(blocks[0]!.nodes);
     const element = document.createElement('div');
@@ -62,6 +62,11 @@ async function mount(source: string, intelligentUi: Partial<UiHost> = {}) {
         /* Draws the block again as a reply that has streamed in only as far as `partial`. */
         streamed: (partial: string) => draw('```ui\n' + partial, compiled('```ui\n' + partial, false), 'streaming'),
         finished: () => draw(text, blocks, 'final'),
+        /* Takes the block away and draws it again, as a thread does with a row that scrolls out and back in. */
+        remounted: async () => {
+            await act(async () => root.render(null));
+            await draw(text, blocks, 'final');
+        },
         button: (label: string) => [...element.querySelectorAll('button')].find((button) => button.textContent?.trim() === label),
         /* Lets a timer of no delay run, which is how a block first checks its links. */
         settle: () => act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0)))),
@@ -379,6 +384,129 @@ test('a section that arrives closed opens on a press, and leaves the one beside 
         expect(body('Details').hidden).toBe(false);
     } finally {
         await view.unmount();
+    }
+});
+
+test('a section nobody closed is still open once the thread draws the block again', async () => {
+    const view = await mount('<Sections><Section title="Risks">None found</Section><Section title="Details">Three handlers</Section></Sections>');
+
+    try {
+        const open = () => ['Risks', 'Details'].map((title) => view.button(title)!.getAttribute('aria-expanded'));
+
+        await act(async () => view.button('Risks')!.click());
+        expect(open()).toEqual(['false', 'true']);
+        await view.remounted();
+        expect(open()).toEqual(['false', 'true']);
+    } finally {
+        await view.unmount();
+    }
+});
+
+test('a section that streams in after the person folded one arrives closed', async () => {
+    const written = '<Sections><Section title="Risks">None found</Section><Section title="Details">Three handlers</Section></Sections>';
+    const view = await mount(written);
+
+    try {
+        await view.streamed(written.slice(0, written.indexOf('<Section title="Details"')));
+        await act(async () => view.button('Risks')!.click());
+        await view.finished();
+        expect(view.button('Risks')!.getAttribute('aria-expanded')).toBe('false');
+        expect(view.button('Details')!.getAttribute('aria-expanded')).toBe('false');
+    } finally {
+        await view.unmount();
+    }
+});
+
+/* Holds every timer of a second or longer until `run`, so no test waits one out. */
+function holdLongTimers() {
+    const start = globalThis.setTimeout;
+    const held: (() => void)[] = [];
+
+    const timers = spyOn(globalThis, 'setTimeout').mockImplementation(((run: () => void, delay = 0) => {
+        if (delay < 1000) {
+            return start(run, delay);
+        }
+
+        held.push(run);
+
+        return start(() => undefined, 0);
+    }) as typeof setTimeout);
+
+    return {
+        run: () => act(async () => held.splice(0).forEach((run) => run())),
+        restore: () => timers.mockRestore()
+    };
+}
+
+test('a link whose check failed is checked again, and a click that fails leaves it the chip it was', async () => {
+    const timers = holdLongTimers();
+    const toasts: ChatToast[] = [];
+    let calls = 0;
+    let down = true;
+
+    const view = await mount(
+        '<File path="src/a.ts"/>',
+        {
+            link: async () => {
+                calls++;
+
+                if (down) {
+                    throw new Error('Not connected');
+                }
+
+                return { state: 'chip', target: { type: 'File', path: 'src/a.ts' } };
+            },
+            openLink: () => {}
+        },
+        (toast) => toasts.push(toast)
+    );
+
+    try {
+        await view.settle();
+        expect(calls).toBe(1);
+        expect(view.button('a.ts')).toBeUndefined();
+        down = false;
+        await timers.run();
+        expect(calls).toBe(2);
+        expect(view.button('a.ts')).toBeDefined();
+        await timers.run();
+        expect(calls).toBe(2);
+        down = true;
+        await act(async () => view.button('a.ts')!.click());
+        expect(toasts).toMatchObject([{ kind: 'error', description: 'Not connected' }]);
+        expect(view.button('a.ts')).toBeDefined();
+    } finally {
+        await view.unmount();
+        timers.restore();
+    }
+});
+
+test('an open Diff whose request failed is asked for again', async () => {
+    const timers = holdLongTimers();
+    let calls = 0;
+
+    const view = await mount('<Diff path="src/a.ts" open/>', {
+        diff: async () => {
+            calls++;
+
+            if (calls === 1) {
+                throw new Error('Not connected');
+            }
+
+            return { state: 'patch', patch: PATCH };
+        }
+    });
+
+    try {
+        await view.settle();
+        expect(view.element.querySelector('figure')).toBeNull();
+        await timers.run();
+        expect(view.element.querySelector('figure')).not.toBeNull();
+        await timers.run();
+        expect(calls).toBe(2);
+    } finally {
+        await view.unmount();
+        timers.restore();
     }
 });
 

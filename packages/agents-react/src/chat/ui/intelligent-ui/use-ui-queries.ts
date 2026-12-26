@@ -60,7 +60,8 @@ export function useUiQueries(
     }, [memoryKey, readings]);
 
     const [busyInput, setBusyInput] = useState<string | null>(null);
-    const lastRead = useRef({ inputKey: '', at: 0 });
+    // `at` stays null until a read has answered every query, so one that was cut short holds back no other.
+    const lastRead = useRef<{ inputKey: string; at: number | null }>({ inputKey: '', at: null });
     const names = Object.keys(block.queries);
     const inputs = JSON.stringify(uiInputValues(block, state));
     const identity = JSON.stringify([context.scopeId, context.chatId, context.itemId, block.id, block.revision]);
@@ -125,8 +126,8 @@ export function useUiQueries(
         let busy = false;
 
         let timer: ReturnType<typeof setTimeout> | null = null;
-        // The first read of this block reads at once; a changed input waits until it rests.
-        const changed = lastRead.current.inputKey !== '' && lastRead.current.inputKey !== inputKey;
+        // The first read of this block reads at once; a changed input waits until it rests, also one back on a value whose read was cut short.
+        const changed = lastRead.current.inputKey !== '' && (lastRead.current.inputKey !== inputKey || lastRead.current.at === null);
         const settledAt = changed ? settleDeadline() : 0;
 
         const refresh = async () => {
@@ -134,9 +135,11 @@ export function useUiQueries(
                 return;
             }
 
+            const last = lastRead.current;
+
             const wait = Math.max(
                 settledAt - Date.now(),
-                lastRead.current.inputKey === inputKey ? UI_HOST_LIMITS.refreshMilliseconds - (Date.now() - lastRead.current.at) : 0
+                last.inputKey === inputKey && last.at !== null ? UI_HOST_LIMITS.refreshMilliseconds - (Date.now() - last.at) : 0
             );
 
             if (wait > 0) {
@@ -155,11 +158,15 @@ export function useUiQueries(
             }
 
             busy = true;
-            lastRead.current = { inputKey, at: Date.now() };
+            const startedAt = Date.now();
+            let whole = true;
+            lastRead.current = { inputKey, at: null };
             setBusyInput(inputKey);
 
             for (const name of Object.keys(block.queries).slice(0, UI_HOST_LIMITS.queries)) {
                 if (!visible || !documentVisible()) {
+                    whole = false;
+
                     break;
                 }
 
@@ -227,6 +234,13 @@ export function useUiQueries(
 
             setBusyInput(null);
 
+            // Coming back into view starts the next read.
+            if (!whole) {
+                return;
+            }
+
+            lastRead.current.at = startedAt;
+
             timer = setTimeout(() => {
                 timer = null;
                 void refresh();
@@ -237,7 +251,8 @@ export function useUiQueries(
             typeof IntersectionObserver === 'undefined'
                 ? null
                 : new IntersectionObserver((entries) => {
-                      visible = entries.some((entry) => entry.isIntersecting);
+                      // One callback may carry a crossing in and the one out after it.
+                      visible = entries.at(-1)?.isIntersecting ?? false;
 
                       if (visible) {
                           void refresh();
