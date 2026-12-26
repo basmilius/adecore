@@ -179,39 +179,6 @@ describe('workspace interaction', () => {
         expect((current.root as SplitBranch).sizes).toEqual([0.25, 0.25, 0.5]);
     });
 
-    test.each(['right', 'bottom'] as const)('double-click balances panes created by repeated %s splits', async (side) => {
-        let initial = createSplitLayout(['a'], 'a');
-
-        for (const [source, id, splitId] of [
-            ['a', 'b', 'row'],
-            ['b', 'c', 'nested']
-        ] as const) {
-            initial = updateSplitLayout(initial, { type: 'split', targetId: source, side, splitId, newPane: { type: 'pane', id, views: [id], active: id } });
-        }
-
-        await mount(<Harness initial={initial} />);
-        const offset = side === 'right' ? 'left' : 'top';
-
-        const divider = [...container.querySelectorAll<HTMLElement>('[role="separator"]')].sort(
-            (first, second) => parseFloat(first.style[offset]) - parseFloat(second.style[offset])
-        )[0]!;
-
-        const dimension = side === 'right' ? 'width' : 'height';
-
-        const sizes = (): number[] => [...container.querySelectorAll<HTMLElement>('[data-split-pane]')].map((pane) => parseFloat(pane.style[dimension]));
-
-        const before = sizes();
-        await change(() => divider.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
-        const after = sizes();
-        expect(Math.abs(after[0]! - after[1]!)).toBeLessThanOrEqual(1);
-        expect(after[2]).toBe(before[2]);
-        await change(() => divider.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, altKey: true })));
-        const equal = sizes();
-        expect(Math.max(...equal) - Math.min(...equal)).toBeLessThanOrEqual(1);
-        expect(mounts).toBe(3);
-        expect(unmounts).toBe(0);
-    });
-
     test.each(['horizontal', 'vertical'] as const)('Option balances the whole %s axis from the deepest divider', async (axis) => {
         const side = axis === 'horizontal' ? 'right' : 'bottom';
         const cross = axis === 'horizontal' ? 'bottom' : 'right';

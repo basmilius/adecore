@@ -9,6 +9,7 @@ import { IconButton } from '../IconButton.tsx';
 import * as Popover from '../popover/index.parts.ts';
 import { Separator } from '../Separator.tsx';
 import type { Shortcut } from '../shortcut.ts';
+import { hasNode } from './has-node.ts';
 
 /* What the bar holds that is not the bar: a press on one of these is not the start of a drag. */
 const CONTROLS = 'input, textarea, select, button, a, [contenteditable=""], [contenteditable="true"], [role="button"]';
@@ -114,10 +115,6 @@ function useFolded(
 
     // A pane that brings no actions has nothing to fold, whatever the bar measured before it changed.
     return enabled && foldedAt !== null;
-}
-
-function hasNode(node: ReactNode): boolean {
-    return node !== undefined && node !== null && node !== false;
 }
 
 export interface PaneBarProps extends Omit<ComponentProps<'header'>, 'title' | 'children' | 'onDragStart' | 'onDragEnd'> {

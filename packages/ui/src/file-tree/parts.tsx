@@ -10,7 +10,7 @@ import { Icon } from '../Icon.tsx';
 import { mergeRefs } from '../merge-refs.ts';
 import { useOverlayScrollbars } from '../useOverlayScrollbars.tsx';
 import type { FileTreeEmptyLabel } from './empty-lines.ts';
-import { directoryHandle, extendsSelection, followFocus, movesFocus, menuTargetsOf, rowPathOf, visibleRows } from './helpers.ts';
+import { directoryHandle, extendsSelection, followFocus, menuTargetsOf, mergeExpanded, movesFocus, newlyExpanded, rowPathOf, visibleRows } from './helpers.ts';
 import { useEmptyLines } from './use-empty-lines.ts';
 import { useFileTreeShift } from './use-file-tree-shift.tsx';
 import { useFileTreeScroller } from './use-scroller.ts';
@@ -122,16 +122,10 @@ export function FileTreeRoot({
 
             const rows = visibleRows(model).filter((row) => row.kind === 'directory');
             const known = new Set(rows.map((row) => row.path));
-            const expanded = new Set([...previous].filter((path) => !known.has(path)));
-
-            for (const row of rows) {
-                if (row.isExpanded) {
-                    expanded.add(row.path);
-                }
-            }
-
-            const opened = [...expanded].filter((path) => !previous.has(path));
-            const changed = opened.length > 0 || [...previous].some((path) => !expanded.has(path));
+            const reported = new Set(rows.filter((row) => row.isExpanded).map((row) => row.path));
+            const expanded = mergeExpanded(previous, reported, known);
+            const opened = newlyExpanded(previous, expanded);
+            const changed = opened.length > 0 || newlyExpanded(expanded, previous).length > 0;
             previous = expanded;
 
             if (changed) {
@@ -183,7 +177,7 @@ export function FileTreeRoot({
 
             if (movesFocus(event) && selectionFollowsFocus) {
                 cancelFocus.current?.();
-                // beta.6 stops the key in its own handler; selection must follow after that handler moves focus.
+                // The engine stops the key in its own handler; selection must follow after that handler moves focus.
                 cancelFocus.current = followFocus(model, onFocusMove);
             }
 

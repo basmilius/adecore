@@ -7,7 +7,7 @@ export function treeRowStyle(selector: string, selected = 'data-selected'): stri
             display: flex;
             position: relative;
             align-items: center;
-            height: var(--tree-row-height, 25px);
+            height: var(--tree-row-height, ${TREE_ROW_HEIGHT}px);
             min-width: 0;
             gap: var(--tree-row-gap, 6px);
             border: 0;
@@ -17,7 +17,7 @@ export function treeRowStyle(selector: string, selected = 'data-selected'): stri
             color: var(--text);
             font-family: var(--font-sans);
             font-size: var(--text-xs);
-            line-height: var(--tree-row-height, 25px);
+            line-height: var(--tree-row-height, ${TREE_ROW_HEIGHT}px);
             text-align: start;
             outline: none;
         }

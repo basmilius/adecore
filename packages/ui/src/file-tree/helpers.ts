@@ -55,11 +55,6 @@ export function applyExpansion(model: FileTree, collapsed: ReadonlySet<string>, 
 
 export function resetExpandedPaths(model: FileTree, paths: readonly string[], expanded: ReadonlySet<string>): void {
     model.resetPaths(paths, { initialExpandedPaths: [...expanded] });
-
-    // @pierre/trees beta.6 restores expansion with its default sort, so custom sorting needs a second pass.
-    for (const path of expanded) {
-        directoryHandle(model, path)?.expand();
-    }
 }
 
 export function rowPathOf(event: { nativeEvent: Event }): string | null {
@@ -190,11 +185,7 @@ export function dirPathOf(rowPath: string): string {
 
 export type FoldKeyOf = (rowPath: string) => string | null;
 
-function plainKey(rowPath: string): string | null {
-    return dirPathOf(rowPath);
-}
-
-export function collapsedPathsOf(rows: readonly FileTreeVisibleRow[], keyOf: FoldKeyOf = plainKey): string[] {
+export function collapsedPathsOf(rows: readonly FileTreeVisibleRow[], keyOf: FoldKeyOf = dirPathOf): string[] {
     const paths: string[] = [];
 
     for (const row of rows) {
@@ -208,7 +199,7 @@ export function collapsedPathsOf(rows: readonly FileTreeVisibleRow[], keyOf: Fol
     return paths;
 }
 
-export function mergeCollapsedPaths(current: string[], rows: readonly FileTreeVisibleRow[], keyOf: FoldKeyOf = plainKey): string[] {
+export function mergeCollapsedPaths(current: string[], rows: readonly FileTreeVisibleRow[], keyOf: FoldKeyOf = dirPathOf): string[] {
     const known = new Set<string | null>();
 
     for (const row of rows) {
@@ -234,7 +225,7 @@ export function mergeCollapsedPaths(current: string[], rows: readonly FileTreeVi
 export function expansionChanges(
     rows: readonly FileTreeVisibleRow[],
     collapsed: ReadonlySet<string>,
-    keyOf: FoldKeyOf = plainKey
+    keyOf: FoldKeyOf = dirPathOf
 ): { collapse: string[]; expand: string[] } {
     const changes: { collapse: string[]; expand: string[] } = { collapse: [], expand: [] };
 

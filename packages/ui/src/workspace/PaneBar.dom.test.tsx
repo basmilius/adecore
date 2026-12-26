@@ -12,27 +12,26 @@ await i18n.init({ lng: 'en', resources: {}, interpolation: { escapeValue: false 
 
 let root: Root | null = null;
 
-async function draw(count: number): Promise<HTMLElement> {
-    const host = document.createElement('div');
-
-    document.body.append(host);
-    root ??= createRoot(host);
-
-    const actions = Array.from({ length: count }, (_, index) => (
+function controls(count: number): ReactNode[] {
+    return Array.from({ length: count }, (_, index) => (
         <button key={index} type="button">
             Action {index}
         </button>
     ));
+}
 
-    await act(async () => {
-        root!.render(
-            <UIProvider i18n={i18n}>
-                <PaneBar title="Tabs" tabs actions={actions} onClose={() => undefined} closeLabel="Close cell" />
-            </UIProvider>
-        );
-    });
+async function render(node: ReactNode): Promise<HTMLElement> {
+    const host = document.createElement('div');
+
+    document.body.append(host);
+    root ??= createRoot(host);
+    await act(async () => root!.render(<UIProvider i18n={i18n}>{node}</UIProvider>));
 
     return document.body;
+}
+
+function draw(count: number): Promise<HTMLElement> {
+    return render(<PaneBar title="Tabs" tabs actions={controls(count)} onClose={() => undefined} closeLabel="Close cell" />);
 }
 
 // A bar that never settles renders without end, which would hang the run rather than fail it.
@@ -61,36 +60,18 @@ function SlottedPane({ count }: { count: number }): ReactNode {
         }
     });
 
-    const controls = Array.from({ length: count }, (_, index) => (
-        <button key={index} type="button">
-            Action {index}
-        </button>
-    ));
-
     return (
         <>
             <PaneBar title="Tabs" tabs actions={<div ref={mount} />} onClose={() => undefined} closeLabel="Close cell" />
-            {slot !== null && createPortal(controls, slot)}
+            {slot !== null && createPortal(controls(count), slot)}
         </>
     );
 }
 
-async function drawSlotted(count: number): Promise<HTMLElement> {
-    const host = document.createElement('div');
-
-    document.body.append(host);
-    root ??= createRoot(host);
+function drawSlotted(count: number): Promise<HTMLElement> {
     renders.count = 0;
 
-    await act(async () => {
-        root!.render(
-            <UIProvider i18n={i18n}>
-                <SlottedPane count={count} />
-            </UIProvider>
-        );
-    });
-
-    return document.body;
+    return render(<SlottedPane count={count} />);
 }
 
 afterEach(() => {

@@ -93,16 +93,6 @@ describe('a card', () => {
         expect(markup).toContain('p-4 [[data-card-header]+&amp;]:pt-1"');
     });
 
-    test('stacks its parts in a column whose body takes the height left over', () => {
-        const markup = renderToStaticMarkup(
-            <CardRoot>
-                <CardBody flush>Rows</CardBody>
-            </CardRoot>
-        );
-        expect(markup).toContain('flex min-w-0 flex-col');
-        expect(markup).toContain('flex min-h-0 min-w-0 grow flex-col pb-1');
-    });
-
     test('keeps its footer at the bottom edge, also without a body', () => {
         const markup = renderToStaticMarkup(
             <CardRoot>

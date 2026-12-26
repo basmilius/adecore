@@ -558,10 +558,6 @@ export function SplitView({
             };
         }
 
-        if (header === 0) {
-            return { target, shape: rectDropPreview(rect) };
-        }
-
         const tabWidth = Math.min(rect.width, (drag.current?.width ?? 128) / (measurement.scaleX || 1));
         const next = tabRects[index ?? tabRects.length];
         const left = next?.left ?? tabRects.at(-1)?.right ?? measurement.left + rect.x * measurement.scaleX;

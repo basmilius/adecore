@@ -30,7 +30,7 @@ export interface TabDragOptions {
     onReorder(key: string, landing: number): void;
 
     /**
-     * The tab leaves the strip while held: pulled `TEAR_DISTANCE` above or below it, or out of the window.
+     * The tab leaves the strip while held: pulled 24 pixels above or below it, or out of the window.
      * `center` is where it is held, at the start of the strip; `width` is its width. Without it a tab stays in the strip.
      */
     onTearOut?(key: string, center: { x: number; y: number }, width: number): void;

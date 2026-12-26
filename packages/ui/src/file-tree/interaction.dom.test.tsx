@@ -1,13 +1,9 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import i18next from 'i18next';
 import { FolderGit2 } from 'lucide-react';
 import { act, useLayoutEffect, useState, type ReactNode } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
 import { FileTree, Tree, UIProvider, useFileTree, type FileTreeModel, type FileTreeRootProps } from '../index.ts';
-
-const i18n = i18next.createInstance();
-
-await i18n.init({ lng: 'en', resources: {}, interpolation: { escapeValue: false } });
+import { testPage } from '../render.fixture.test.tsx';
 
 function Harness({
     onActivate,
@@ -70,27 +66,10 @@ function Harness({
 let exposed: FileTreeModel;
 
 describe('file tree interaction', () => {
-    let root: Root;
-    let container: HTMLDivElement;
-
-    beforeEach(() => {
-        container = document.createElement('div');
-        document.body.append(container);
-        root = createRoot(container);
-    });
-
-    afterEach(async () => {
-        await act(async () => {
-            root.unmount();
-        });
-
-        container.remove();
-    });
+    const { container, render } = testPage();
 
     const mount = async (node: ReactNode): Promise<void> => {
-        await act(async () => {
-            root.render(<UIProvider i18n={i18n}>{node}</UIProvider>);
-        });
+        await render(<UIProvider i18n={i18next}>{node}</UIProvider>);
     };
 
     const change = async (run: () => void): Promise<void> => {
@@ -109,6 +88,28 @@ describe('file tree interaction', () => {
         }
 
         return found;
+    };
+
+    // Selection follows focus on a timer, which runs here once the key is handled.
+    const press = async (from: string, key: string): Promise<void> => {
+        const original = window.setTimeout;
+        const deferred: (() => void)[] = [];
+
+        window.setTimeout = ((callback: TimerHandler) => {
+            if (typeof callback === 'function') {
+                deferred.push(callback as () => void);
+            }
+
+            return 1;
+        }) as typeof window.setTimeout;
+
+        try {
+            await change(() => row(from).dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, composed: true, cancelable: true })));
+        } finally {
+            window.setTimeout = original;
+        }
+
+        await change(() => deferred.forEach((callback) => callback()));
     };
 
     test('mounts named real checkboxes outside row buttons and isolates pointer changes from activation', async () => {
@@ -290,26 +291,7 @@ describe('file tree interaction', () => {
         const activated: string[] = [];
         await mount(<Harness onActivate={(path) => activated.push(path)} />);
         await change(() => FileTree.focusRow(exposed, 'src/one.ts'));
-        const original = window.setTimeout;
-        const deferred: (() => void)[] = [];
-
-        window.setTimeout = ((callback: TimerHandler) => {
-            if (typeof callback === 'function') {
-                deferred.push(callback as () => void);
-            }
-
-            return 1;
-        }) as typeof window.setTimeout;
-
-        try {
-            await change(() =>
-                row('src/one.ts').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, composed: true, cancelable: true }))
-            );
-        } finally {
-            window.setTimeout = original;
-        }
-
-        await change(() => deferred.forEach((callback) => callback()));
+        await press('src/one.ts', 'ArrowDown');
         expect(exposed.getFocusedPath()).toBe('src/two.ts');
         expect(exposed.getSelectedPaths()).toEqual(['src/two.ts']);
         await change(() => row('src/two.ts').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, composed: true, cancelable: true })));
@@ -527,28 +509,6 @@ describe('file tree interaction', () => {
         const emptyFolder: FileTreeRootProps['emptyLabel'] = (directory) => (directory.path === 'empty/' ? 'Empty folder' : undefined);
 
         const line = (): HTMLElement | null => exposed.getFileTreeContainer()?.shadowRoot?.querySelector<HTMLElement>('[data-empty-line="true"]') ?? null;
-
-        // Selection follows focus on a timer, which runs here once the key is handled.
-        const press = async (from: string, key: string): Promise<void> => {
-            const original = window.setTimeout;
-            const deferred: (() => void)[] = [];
-
-            window.setTimeout = ((callback: TimerHandler) => {
-                if (typeof callback === 'function') {
-                    deferred.push(callback as () => void);
-                }
-
-                return 1;
-            }) as typeof window.setTimeout;
-
-            try {
-                await change(() => row(from).dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, composed: true, cancelable: true })));
-            } finally {
-                window.setTimeout = original;
-            }
-
-            await change(() => deferred.forEach((callback) => callback()));
-        };
 
         test('draws nothing under an empty directory unless asked', async () => {
             await mount(<Harness paths={emptyPaths} />);
