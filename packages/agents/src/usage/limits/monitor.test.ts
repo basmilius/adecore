@@ -338,10 +338,10 @@ describe('the usage monitor', () => {
 
         const probed: string[] = [];
 
-        const monitorOf = (list: LimitAccount[], file?: string): UsageMonitor =>
+        const monitorOf = (file?: string): UsageMonitor =>
             new UsageMonitor({
                 providers: registry(['claude']),
-                accounts: accounts(list),
+                accounts: accounts(claudeAccounts),
                 now: () => now,
                 ...(file === undefined ? {} : { file }),
                 probe: (_kind, _command, env) => {
@@ -354,7 +354,7 @@ describe('the usage monitor', () => {
         test('lists the default account of a CLI first, and reads another only while it was used in the last day or when asked', async () => {
             probed.length = 0;
             used.clear();
-            const monitor = monitorOf(claudeAccounts);
+            const monitor = monitorOf();
             await monitor.refresh(false);
             expect(probed).toEqual(['claude']);
             expect(monitor.snapshot().providers.map((provider) => [provider.kind, provider.account?.id, provider.checkedAt > 0])).toEqual([
@@ -380,7 +380,7 @@ describe('the usage monitor', () => {
         test('reads an account nobody used here only while a usage page is open, and not after it closed', async () => {
             probed.length = 0;
             used.clear();
-            const monitor = monitorOf(claudeAccounts);
+            const monitor = monitorOf();
             await monitor.refresh(false);
             expect(probed).toEqual(['claude']);
 
@@ -414,7 +414,7 @@ describe('the usage monitor', () => {
             const file = join(home, 'usage', 'limits.json');
 
             try {
-                const before = monitorOf(claudeAccounts, file);
+                const before = monitorOf(file);
                 await before.refresh(true);
                 await before.stop();
 
@@ -446,7 +446,7 @@ describe('the usage monitor', () => {
 
             try {
                 await writeFile(file, '{"version":1,"accounts":');
-                const monitor = monitorOf(claudeAccounts, file);
+                const monitor = monitorOf(file);
                 await monitor.restore();
                 expect(monitor.snapshot().providers.every((provider) => provider.checkedAt === 0)).toBe(true);
                 await monitor.stop();
@@ -456,7 +456,7 @@ describe('the usage monitor', () => {
         });
 
         test('a turn moves the bar of the account it ran under', async () => {
-            const monitor = monitorOf(claudeAccounts);
+            const monitor = monitorOf();
             await monitor.refresh(true);
             monitor.applyLive({ kind: 'claude', account: 'claude_work', windows: [{ id: 'five_hour', used: 0.9 }] });
             const [own, work] = monitor.snapshot().providers;

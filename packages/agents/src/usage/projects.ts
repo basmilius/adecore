@@ -29,12 +29,10 @@ async function mainCheckoutOf(gitPath: string): Promise<string | null> {
 
 /*
  * Which folder a directory's work belongs to: the repository it sits in, or the directory itself
- * when it is in none. Every answer is remembered, because one scan asks about the same handful of
- * directories tens of thousands of times.
+ * when it is in none.
  */
 export class ProjectResolver {
     private readonly known: Map<string, KnownProject>;
-    private readonly roots = new Map<string, string>();
 
     constructor(known: readonly KnownProject[]) {
         this.known = new Map(known.flatMap((project) => (project.folder === '' ? [] : [[project.folder, project] as const])));
@@ -48,27 +46,16 @@ export class ProjectResolver {
     }
 
     private async rootOf(cwd: string): Promise<string> {
-        const cached = this.roots.get(cwd);
-
-        if (cached !== undefined) {
-            return cached;
-        }
-
-        let root = cwd;
-
         for (let at = cwd; at !== dirname(at); at = dirname(at)) {
             try {
                 const info = await stat(join(at, '.git'));
-                root = (info.isFile() ? await mainCheckoutOf(join(at, '.git')) : null) ?? at;
 
-                break;
+                return (info.isFile() ? await mainCheckoutOf(join(at, '.git')) : null) ?? at;
             } catch {
                 // Not a checkout at this level; the one above it may be.
             }
         }
 
-        this.roots.set(cwd, root);
-
-        return root;
+        return cwd;
     }
 }

@@ -1,10 +1,10 @@
 import type { UsageRecord } from './record.ts';
-import { CURRENT_ROW, decodeRows, RowWriter, type RecordRow } from './rows.ts';
-import { decodeScan, encodeScan, type ScanState, type StateRow } from './scan-state.ts';
+import { CURRENT_ROW, decodeRows, type RecordRow } from './rows.ts';
+import { decodeScan, type ScanState, type StateRow } from './scan-state.ts';
 
 /*
  * The single index usage was kept in before history and scan state went apart. The store reads it
- * once to migrate it; nothing writes it any more but the tests that need one to migrate.
+ * once to migrate it, and nothing writes it any more.
  */
 const INDEX_VERSION = 3;
 /* Before accounts: every record was the default account's, so it reads as that without a scan. */
@@ -29,23 +29,6 @@ interface IndexFile {
     folders: string[];
     accounts?: string[];
     files: Record<string, FileRow>;
-}
-
-export function encodeIndex(index: UsageIndex): string {
-    const writer = new RowWriter();
-    const files: Record<string, FileRow> = {};
-
-    for (const [path, file] of index) {
-        files[path] = {
-            ...encodeScan(file),
-            r: file.records.map((record) => writer.row(record)),
-            t: file.tail.map((record) => writer.row(record))
-        };
-    }
-
-    const document: IndexFile = { version: INDEX_VERSION, ...writer.tables, files };
-
-    return JSON.stringify(document);
 }
 
 /*

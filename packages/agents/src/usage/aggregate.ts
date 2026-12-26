@@ -142,15 +142,6 @@ interface BucketAccumulator {
     sessions: Set<string>;
 }
 
-interface ModelAccumulator {
-    provider: UsageProvider;
-    model: string;
-    account: string | null;
-    totals: UsageTotals;
-    costUsd: number;
-    priced: boolean;
-}
-
 interface ProjectAccumulator {
     folder: string;
     name: string;
@@ -160,7 +151,13 @@ interface ProjectAccumulator {
     costUsd: number;
 }
 
-interface ModelRow extends ModelAccumulator {
+interface ModelRow {
+    provider: UsageProvider;
+    model: string;
+    account: string | null;
+    totals: UsageTotals;
+    costUsd: number;
+    priced: boolean;
     /* The basis of the first record of a model prices the whole row: a model has one price. */
     basis: UsagePriceBasis;
     pricedAs: string | null;
@@ -260,6 +257,7 @@ export async function aggregate(
     const projects = new Map<string, ProjectAccumulator>();
     const sessions = new Set<string>();
     const resolver = new ProjectResolver(known);
+    // The records name the same handful of directories tens of thousands of times, and resolving one reads the disk.
     const folders = new Map<string, string>();
     // A filter splits buckets and models per account; without one they fold the way they did before accounts.
     const only = payload.accounts === undefined ? null : new Set(payload.accounts);

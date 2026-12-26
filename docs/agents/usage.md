@@ -70,7 +70,7 @@ const usage = new UsageService({
 | --- | --- |
 | `usageRootsOf(accounts)` | The transcript folders of every account the machine has. |
 | `usageAccountsOf(accounts, nameOf)` | Every account the usage page may filter by, on or off, since what it spent still counts. |
-| `limitAccountsOf(accounts, nameOf, env)` | The `LimitAccounts` the monitor reads: the default account of every CLI and every other one that is on and signed in. Each is a `LimitAccount`, and a probe runs in its `ProbeEnv`. |
+| `limitAccountsOf(accounts, nameOf, env)` | The `LimitAccounts` the monitor reads, of the accounts that are on: the default one of every CLI and every other one that is signed in. Each is a `LimitAccount`, and a probe runs in its `ProbeEnv`. |
 | `chatSessionAccounts(chats)` | The account each CLI session of a chat ran under, for transcript folders that accounts share. |
 
 `knownProjects` returns the projects your app knows, so the usage page shows a folder under your project's name. `UsageMonitorOptions` lists every option of the monitor. Hand both services to `usageHandlers(usage, limits)` from `@adecore/agents/host` to answer the requests.

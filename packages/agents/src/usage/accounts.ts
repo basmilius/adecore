@@ -16,28 +16,15 @@ interface MachineAccount extends UsageAccount {
 
 /* The accounts of the CLIs whose usage the host reads; a default account nobody named is called after its CLI. */
 export function machineAccounts(snapshot: ProviderAccounts, nameOf: (kind: UsageProvider) => string): MachineAccount[] {
-    const entries = Object.entries(snapshot.accounts);
-    let states: Map<string, string> | null = null;
-
     const accounts: MachineAccount[] = [];
 
-    for (const [id, account] of entries) {
+    for (const [id, account] of Object.entries(snapshot.accounts)) {
         if (!isUsageProvider(account.kind)) {
             continue;
         }
 
-        if (states === null && entries.length >= 32 && snapshot.statuses.length >= 32) {
-            states = new Map();
-
-            for (const status of snapshot.statuses) {
-                if (!states.has(status.id)) {
-                    states.set(status.id, status.state);
-                }
-            }
-        }
-
         const isDefault = id === account.kind;
-        const state = states === null ? snapshot.statuses.find((status) => status.id === id)?.state : states.get(id);
+
         accounts.push({
             id,
             kind: account.kind,
@@ -45,7 +32,7 @@ export function machineAccounts(snapshot: ProviderAccounts, nameOf: (kind: Usage
             ...(account.color === undefined ? {} : { color: account.color }),
             isDefault,
             enabled: account.enabled !== false,
-            signedIn: state === 'ready'
+            signedIn: snapshot.statuses.find((status) => status.id === id)?.state === 'ready'
         });
     }
 

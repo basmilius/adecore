@@ -11,14 +11,13 @@ import { errorText } from '../../error-text.ts';
 import type { AgentEvent, AgentSink } from '../../events.ts';
 import { definedEnv } from '../../providers/accounts/launch.ts';
 import type { ProviderRegistry } from '../../providers/registry.ts';
+import { parseObject } from '../record.ts';
 
 /* Often enough that a bar is never far behind, rarely enough that two CLIs are not started all day. */
 const PROBE_INTERVAL_MS = 5 * 60_000;
 const MAX_BACKOFF_MS = 60 * 60_000;
 /* An account other than the default one that nobody started a CLI under for this long is read only while a usage page is open, or when a person asks. */
 const RECENT_USE_MS = 24 * 60 * 60_000;
-
-const PROVIDERS: readonly UsageProvider[] = USAGE_PROVIDERS;
 
 const KeptLimitsSchema = z.object({
     version: z.literal(1),
@@ -42,7 +41,7 @@ export interface LimitAccount {
 }
 
 export interface LimitAccounts {
-    /* The default account of every CLI, and every other account that is on and signed in. */
+    /* The accounts that are on: the default one of every CLI, and every other one that is signed in. */
     list(): LimitAccount[];
     /* The environment a probe of this account runs in. Throws for an account this machine cannot start. */
     envFor(kind: UsageProvider, id: string): ProbeEnv;
@@ -123,7 +122,7 @@ export class UsageMonitor {
         this.now = options.now ?? Date.now;
         this.file = options.file ?? null;
 
-        for (const kind of PROVIDERS) {
+        for (const kind of USAGE_PROVIDERS) {
             this.stateOf(kind, kind);
         }
     }
@@ -195,7 +194,7 @@ export class UsageMonitor {
             return;
         }
 
-        const kept = KeptLimitsSchema.safeParse(safeJson(text));
+        const kept = KeptLimitsSchema.safeParse(parseObject(text));
 
         // Numbers from an older or broken file are not worth an error; the first read draws new ones.
         if (!kept.success) {
@@ -283,9 +282,9 @@ export class UsageMonitor {
 
     /* Every account of a CLI whose plan is read, the default one first. */
     private listed(): LimitAccount[] {
-        const accounts = this.accounts?.list() ?? PROVIDERS.map((kind) => ({ id: kind, kind, label: kind, isDefault: true }));
+        const accounts = this.accounts?.list() ?? USAGE_PROVIDERS.map((kind) => ({ id: kind, kind, label: kind, isDefault: true }));
 
-        return PROVIDERS.flatMap((kind) => {
+        return USAGE_PROVIDERS.flatMap((kind) => {
             if (!this.canProbe(kind) && this.plans[kind] === undefined) {
                 return [];
             }
@@ -370,7 +369,7 @@ export class UsageMonitor {
                 continue;
             }
 
-            if (failed && 'unavailable' in result && state.published.windows.length > 0) {
+            if (failed && state.published.windows.length > 0) {
                 state.published = { ...state.published, unavailable: result.unavailable };
                 changed = true;
 
@@ -465,13 +464,5 @@ export class UsageMonitor {
         }
 
         return { version: 1, accounts };
-    }
-}
-
-function safeJson(text: string): unknown {
-    try {
-        return JSON.parse(text);
-    } catch {
-        return null;
     }
 }
