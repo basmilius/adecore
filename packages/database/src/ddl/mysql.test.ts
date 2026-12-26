@@ -221,6 +221,32 @@ describe('alterTableSql for MySQL', () => {
         expect(second).toContain('MODIFY COLUMN `id` bigint NOT NULL AFTER `state`');
     });
 
+    test('a column that keeps counting up does so again once its new key is there', () => {
+        const [id, userId, status, total, double] = base.columns;
+        const next = withColumns([id!, status!, { ...userId!, name: 'buyer_id' }, total!, double!], { primaryKey: ['id', 'status'], foreignKeys: [] });
+        const [first, second] = alterTableSql(mysql, 'shop', structure, next);
+        expect(first).toContain('DROP PRIMARY KEY');
+        expect(first).toContain('MODIFY COLUMN `id` bigint NOT NULL');
+        expect(first).not.toContain('AUTO_INCREMENT');
+        expect(second).toContain('MODIFY COLUMN `id` bigint NOT NULL AUTO_INCREMENT');
+        expect(second).toContain('ADD PRIMARY KEY (`id`, `status`)');
+    });
+
+    test('a column starts counting up only in the statement that adds its key', () => {
+        const [id, userId, status, total, double] = base.columns;
+        const columns = [
+            { ...id!, autoIncrement: false },
+            { ...total!, autoIncrement: true, nullable: false },
+            { ...status!, name: 'state' },
+            userId!,
+            double!
+        ];
+        const [first, second] = alterTableSql(mysql, 'shop', structure, withColumns(columns, { primaryKey: ['total'] }));
+        expect(first).not.toContain('AUTO_INCREMENT');
+        expect(second).toMatch(/`total` int NOT NULL AUTO_INCREMENT/);
+        expect(second).toContain('ADD PRIMARY KEY (`total`)');
+    });
+
     test('a rename leaves a text value in the check of a column that spells its old name', () => {
         const coded: TableStructure = {
             ...structure,

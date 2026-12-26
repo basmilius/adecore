@@ -4,7 +4,7 @@ import type { Dialect } from './dialect.ts';
 import { isSelfReference, type ColumnDraft, type ForeignKeyDraft, type IndexDraft, type TableDraft } from './draft.ts';
 import type { TableOptions } from './parse.ts';
 
-interface KeptColumn {
+export interface KeptColumn {
     readonly original: ColumnDraft;
     readonly column: ColumnDraft;
     readonly renamed: boolean;

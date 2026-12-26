@@ -320,6 +320,13 @@ function defineSuite(label: string, open: () => Promise<Target>, close: (target:
             await change(patchColumn(togglePrimaryKey(draft, keyOf('id')), keyOf('id'), { autoIncrement: !mysql }));
         });
 
+        test.skipIf(!mysql)('changes the key of a counting column while other columns get another name and place', async () => {
+            const renamed = patchColumn(moveColumn(draft, keyOf('priority'), -1), keyOf('subtitle'), { name: 'tagline' });
+            await change(togglePrimaryKey(renamed, keyOf('priority')));
+            const back = patchColumn(moveColumn(draft, keyOf('priority'), 1), keyOf('tagline'), { name: 'subtitle' });
+            await change(togglePrimaryKey(back, keyOf('priority')));
+        });
+
         test('sets the options of the table', async () => {
             if (mysql) {
                 await change(patchOptions(draft, { comment: 'Notes of a person' }));
