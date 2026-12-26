@@ -29,7 +29,15 @@ import type {
 import { ENDED_NOTE_PREFIX, HOST_TASK_ORIGIN, notResumedNote, scheduledWakeupAt } from '@adecore/agent-contracts';
 import { resolveUiChoice, UI_FENCE_LANGUAGE, UiFailure } from '@adecore/intelligent-ui';
 import { asError } from '@adecore/utils/errors';
-import { AgentTimeoutError, ResumeFailedError, type BackendEvent, type BackendLaunch, type ChatBackend, type TurnInput } from '../backends/backend.ts';
+import {
+    AgentTimeoutError,
+    ResumeFailedError,
+    type BackendEvent,
+    type BackendHost,
+    type BackendLaunch,
+    type ChatBackend,
+    type TurnInput
+} from '../backends/backend.ts';
 import type { LimitsUpdate } from '../backends/limits.ts';
 import { ChatError } from '../chat-error.ts';
 import type { SpawnChatProcess } from '../chat-process.ts';
@@ -38,6 +46,7 @@ import { errorText } from '../error-text.ts';
 import { runsClaudeCode, type ChatProvider } from '../providers/provider.ts';
 import { readableAssistantText } from '../readable-text.ts';
 import { cleanTitle } from '../title-file.ts';
+import type { BackendCalls, CarriedBackend } from './backend-runner.ts';
 import { outputTail } from './background-output.ts';
 import { isBackgroundWork, reportsOnBackgroundWork, runningInBackground, type BackgroundWork } from './background-work.ts';
 import type { ChatTitleInput } from './chat-title.ts';
@@ -54,6 +63,7 @@ import {
 import { lostWorkNote, lostWorkNoteId, toldLost, type LostWork } from './lost-work.ts';
 import { messageWaitNote, shortLabel } from './message-wait.ts';
 import { isMainAgentOutput, ThreadProjector } from './projector.ts';
+import { sessionCarry, type SessionCarry } from './session-carry.ts';
 import type { SubagentSettlement } from './subagent-settlement.ts';
 import { subagentSummaries } from './subagent-summary.ts';
 import { ChatThread } from './thread.ts';
@@ -122,6 +132,8 @@ export interface ChatSessionOptions {
     // The access a UI host captured per reply, from the record; never on the wire.
     uiAccess?: Readonly<Record<string, unknown>>;
     provider: ChatProvider;
+    /* Makes the backend of a launch, for a host that runs them elsewhere; absent makes the provider's own. */
+    createBackend?(launch: BackendLaunch, host: BackendHost): ChatBackend;
     /* The environment of the CLI under the chat's account, asked at every start; throws for an account that cannot start. */
     env(account: string | undefined): Record<string, string>;
     /* What a person calls an account of the CLI, for a note about its login; the provider's name without it. */
@@ -2193,14 +2205,142 @@ export class ChatSession {
         return backend === null ? Promise.resolve() : this.letGo(backend);
     }
 
-    /* Ends the process and stops listening to it, as the host goes down; the thread stays as it is. */
-    freeze(): void {
+    /*
+     * Whether the CLI can go on without this host, with work that is worth it: an idle one ends, since its next message
+     * resumes the conversation anyway. Not while an answer is on its way that only this session waits for.
+     */
+    get handsOver(): boolean {
+        return (
+            this.backend?.handOver !== undefined &&
+            this.backend.running &&
+            (this.info.activeTurnId !== null || this.processInUse()) &&
+            this.pendingStart === null &&
+            this.reconfiguring === null &&
+            this.fallingBack === null &&
+            !this.relocating &&
+            this.submission === null &&
+            this.lostSend === null &&
+            this.steering.size === 0
+        );
+    }
+
+    /*
+     * Stops listening to the process as the host goes down, and ends it unless the next host takes it up (`handOver`);
+     * the thread stays as it is. A second call changes nothing.
+     */
+    freeze(handOver = false): void {
+        const carry = handOver && !this.frozen && this.handsOver ? this.carry() : null;
         this.uiReplies.clear();
         this.clearStartWarning();
         this.clearQuietWatch();
         this.clearWorkflowWarnings();
         this.frozen = true;
+
+        if (carry !== null && this.backend?.handOver?.(carry) === true) {
+            this.backend = null;
+            this.starting = null;
+
+            return;
+        }
+
         this.backend?.stop();
+    }
+
+    private carry(): SessionCarry {
+        return sessionCarry({
+            generation: this.generation,
+            projector: this.projector.carry(),
+            backgroundReport: this.backgroundReport,
+            replaceProcess: this.replaceProcess,
+            launchedSelection: this.launchedSelection,
+            launchedAccount: this.launchedAccount,
+            launchedCwd: this.launchedCwd,
+            launchedRuntimeMode: this.launchedRuntimeMode,
+            launchedFolders: this.launchedFolders,
+            launchedProjectConfig: this.launchedProjectConfig,
+            launchedResume: this.launchedResume,
+            sentTurn: this.sentTurn,
+            streamedReply: this.streamedReply,
+            transcriptMark: this.transcriptMark,
+            startedAgain: this.startedAgain,
+            quietWatched: this.quietWatch !== null,
+            quietTurnId: this.quietTurnId,
+            sendAfterStop: this.sendAfterStop,
+            sendAfterReplacement: this.sendAfterReplacement,
+            staleResults: this.staleResults,
+            spokenTurnId: this.spokenTurnId,
+            namingFailed: this.namingFailed,
+            pendingNativeTitle: this.pendingNativeTitle,
+            resumedForNaming: this.resumedForNaming,
+            subagentOwners: [...this.subagentOwners],
+            runningAgents: [...this.runningAgents],
+            stopping: [...this.stopping],
+            orphans: [...this.orphans],
+            predicted: this.predicted,
+            stoppedSinceLoad: this.stoppedSinceLoad,
+            pendingHints: this.pendingHints,
+            queuedBriefs: [...this.queuedBriefs],
+            refusedResume: this.refusedResume,
+            replacing: this.replacing,
+            stopped: [...this.stopped]
+        });
+    }
+
+    /*
+     * Goes on with the CLI an earlier host left running, in place of `settleStored`: nothing that was open is closed, and
+     * what the CLI said in the meantime arrives as if it had just said it. For a session that was just made.
+     */
+    takeUp(carry: SessionCarry, carried: CarriedBackend): void {
+        this.generation = carry.generation;
+        this.projector.takeUp(carry.projector);
+        this.backgroundReport = carry.backgroundReport;
+        this.replaceProcess = carry.replaceProcess;
+        this.launchedSelection = carry.launchedSelection;
+        this.launchedAccount = carry.launchedAccount;
+        this.launchedCwd = carry.launchedCwd;
+        this.launchedRuntimeMode = carry.launchedRuntimeMode;
+        this.launchedFolders = carry.launchedFolders;
+        this.launchedProjectConfig = carry.launchedProjectConfig;
+        this.launchedResume = carry.launchedResume;
+        this.sentTurn = carry.sentTurn;
+        this.streamedReply = carry.streamedReply;
+        this.transcriptMark = carry.transcriptMark;
+        this.startedAgain = carry.startedAgain;
+        this.quietTurnId = carry.quietTurnId;
+        this.sendAfterStop = carry.sendAfterStop;
+        this.sendAfterReplacement = carry.sendAfterReplacement;
+        this.staleResults = carry.staleResults;
+        this.spokenTurnId = carry.spokenTurnId;
+        this.namingFailed = carry.namingFailed;
+        this.pendingNativeTitle = carry.pendingNativeTitle;
+        this.resumedForNaming = carry.resumedForNaming;
+        carry.subagentOwners.forEach(([ref, generation]) => this.subagentOwners.set(ref, generation));
+        carry.runningAgents.forEach(([agentId, generation]) => this.runningAgents.set(agentId, generation));
+        carry.stopping.forEach(([agentId, ref]) => this.stopping.set(agentId, ref));
+        carry.orphans.forEach((ref) => this.orphans.add(ref));
+        this.predicted = carry.predicted;
+        this.stoppedSinceLoad = carry.stoppedSinceLoad;
+        this.pendingHints = carry.pendingHints;
+        carry.queuedBriefs.forEach(([messageId, brief]) => this.queuedBriefs.set(messageId, brief));
+        this.refusedResume = carry.refusedResume;
+        this.replacing = carry.replacing;
+        carry.stopped.forEach(([threadId, ref]) => this.stopped.set(threadId, ref));
+
+        const made: { backend: ChatBackend | null } = { backend: null };
+        const backend = carried.adopt(this.backendCalls(), this.hostOf(carry.generation, made));
+        made.backend = backend;
+        this.backend = backend;
+        this.starting = Promise.resolve(backend);
+
+        if (carry.quietWatched) {
+            this.watchQuiet();
+        }
+
+        for (const item of this.thread.list()) {
+            if (item.kind === 'tool' && item.name === 'Workflow') {
+                this.watchWorkflow(item, false);
+            }
+        }
     }
 
     /* Ends the CLI and everything it started; settles once it exited or was sent the SIGKILL and no checkpoint asks git any more. */
@@ -2502,24 +2642,35 @@ export class ChatSession {
         }
 
         const threadId = row.native?.threadId;
-        this.markStopped([row], threadId === undefined ? [] : (this.backend?.stopSubagents?.([threadId]) ?? []));
+        this.markStopped((item) => item.toolUseId === toolUseId, threadId === undefined ? [] : this.backend?.stopSubagents?.([threadId]));
     }
 
     /* Marks every running subagent of the CLI's own as stopped, for a person stopping the turn together with them. */
     markSubagentsStopped(): void {
         // Asked for all of them, since an agent of an agent may have no row here.
-        const ended = this.backend?.stopSubagents?.() ?? [];
-
-        this.markStopped(
-            this.thread
-                .list()
-                .filter((item): item is ChatSubagentItem => item.kind === 'subagent' && item.status === 'running' && item.origin !== HOST_TASK_ORIGIN),
-            ended
-        );
+        this.markStopped((item) => item.origin !== HOST_TASK_ORIGIN, this.backend?.stopSubagents?.());
     }
 
     /* `ended` are the threads whose turn the CLI was told to end; a row of any other thread is only marked. */
-    private markStopped(rows: readonly ChatSubagentItem[], ended: readonly string[]): void {
+    private markStopped(picks: (item: ChatSubagentItem) => boolean, ended: ReturnType<NonNullable<ChatBackend['stopSubagents']>> = []): void {
+        if (ended instanceof Promise) {
+            const { backend } = this;
+
+            void ended
+                .catch(() => [])
+                .then((threadIds) => {
+                    // The end of a process settles its rows itself.
+                    if (!this.frozen && this.backend === backend) {
+                        this.markStopped(picks, threadIds);
+                    }
+                });
+
+            return;
+        }
+
+        // Read only now, since a subagent may have settled while the backend answered.
+        const rows = this.thread.list().filter((item): item is ChatSubagentItem => item.kind === 'subagent' && item.status === 'running' && picks(item));
+
         if (rows.length === 0) {
             return;
         }
@@ -3324,7 +3475,7 @@ export class ChatSession {
             generation,
             now: () => this.options.limitResume?.now() ?? this.clock.now(),
             clock: this.clock,
-            saveGeneratedImage: this.options.saveGeneratedImage,
+            ...this.backendCalls(),
             instructions: this.options.instructions?.() ?? null,
             resumeNote: this.options.resumeNote?.() ?? null,
             resumeInstructions: this.options.resumeInstructions?.() ?? null,
@@ -3334,7 +3485,6 @@ export class ChatSession {
             ...(projectConfig ? {} : { projectConfig }),
             ...(this.options.promptSuggestions?.() ? { promptSuggestions: true } : {}),
             ...(this.options.subagent?.() ? { subagent: true } : {}),
-            ...(this.options.owesWake ? { owesWake: this.options.owesWake } : {}),
             ...(this.options.spawn ? { spawn: this.options.spawn } : {})
         };
 
@@ -3343,15 +3493,8 @@ export class ChatSession {
         try {
             const launch = this.options.provider.launch?.(plain) ?? plain;
 
-            made.backend = this.options.provider.createBackend(launch, {
-                onEvent: (event) => {
-                    const kept = made.backend === this.backend ? this.forgetLostConversation(event) : null;
-
-                    if (kept !== null) {
-                        this.receive(generation, kept);
-                    }
-                }
-            });
+            const host = this.hostOf(generation, made);
+            made.backend = this.options.createBackend?.(launch, host) ?? this.options.provider.createBackend(launch, host);
         } catch (error) {
             return Promise.reject(asError(error));
         }
@@ -3396,6 +3539,26 @@ export class ChatSession {
             });
 
         return this.starting;
+    }
+
+    private backendCalls(): BackendCalls {
+        return {
+            saveGeneratedImage: this.options.saveGeneratedImage,
+            ...(this.options.owesWake ? { owesWake: this.options.owesWake } : {})
+        };
+    }
+
+    /* Hears a backend while the chat still runs on it; `made` names it once it exists. */
+    private hostOf(generation: number, made: { readonly backend: ChatBackend | null }): BackendHost {
+        return {
+            onEvent: (event) => {
+                const kept = made.backend === this.backend ? this.forgetLostConversation(event) : null;
+
+                if (kept !== null) {
+                    this.receive(generation, kept);
+                }
+            }
+        };
     }
 
     /* Whether an earlier turn met a refusal of this session too. A second try in the same turn does not count. */

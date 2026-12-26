@@ -53,6 +53,7 @@ import { readableAssistantText } from '../readable-text.ts';
 import { SkillIndex, type SkillListOptions } from '../skills.ts';
 import { defaultClaudeProjectsDir } from '../usage/roots.ts';
 import type { AttachmentStore } from './attachment-store.ts';
+import type { BackendRunner, CarriedBackend } from './backend-runner.ts';
 import { commandLabel, isBackgroundWork, runsInBackground, type BackgroundWork } from './background-work.ts';
 import type { BookmarkStore } from './bookmark-store.ts';
 import { ChatLog, COMPACT_ABOVE_BYTES } from './chat-log.ts';
@@ -74,6 +75,7 @@ import { findClaudeSession } from './claude-transcript.ts';
 import { ComposerPreferences } from './composer-preferences.ts';
 import { DeltaCoalescer } from './delta-coalescer.ts';
 import { toldLost, type LostWork } from './lost-work.ts';
+import { readSessionCarry } from './session-carry.ts';
 import { SubagentReader, type SubagentReaderOptions } from './subagent-reader.ts';
 import { clearedTaskIdsOf, clearedTasksExtras, DEFAULT_TASK_REMOVED_REASON, taskRowItems } from './task-rows.ts';
 import { ChatUiQueries, type ChatUiHost } from './ui-queries.ts';
@@ -252,6 +254,8 @@ export interface ChatCoreOptions {
     // What the agent is told once, at the start of every process, when the host has one note for every chat.
     instructions?: string;
     spawn?: SpawnChatProcess;
+    // Runs the backends outside this process, so a running turn goes on while the host is replaced; without it a CLI ends with the host.
+    runner?: BackendRunner;
     skills?: SkillIndex;
     attachments: AttachmentStore;
     bookmarks?: BookmarkStore;
@@ -346,6 +350,7 @@ export class ChatCore {
     private readonly skillIndex: SkillIndex;
     private readonly onLimits: ((update: LimitsUpdate) => void) | null;
     private readonly spawn: SpawnChatProcess | null;
+    private readonly runner: BackendRunner | null;
     // What `chat.status` last said about each chat, so the broadcast is one per change and not one per info event.
     private readonly announced = new Map<string, string>();
     private readonly logs = new Map<string, ChatLog>();
@@ -405,6 +410,7 @@ export class ChatCore {
         this.hooks = options.hooks ?? {};
 
         this.spawn = options.spawn ?? null;
+        this.runner = options.runner ?? null;
         this.env = definedEnv(options.env ?? process.env);
 
         // Only whoever reads the thread has anything to point a bookmark at or to place a visual in, so the lists go where the thread goes.
@@ -669,6 +675,22 @@ export class ChatCore {
     }
 
     private async createNow(payload: ChatCreatePayload): Promise<ChatInfo> {
+        const runner = this.runner;
+        const carried = runner?.carried(payload.chatId) ?? null;
+
+        try {
+            return await this.open(payload, carried);
+        } catch (e) {
+            // Nobody else will ask for it, and a CLI nobody hears must not go on.
+            if (this.chats.get(payload.chatId)?.running !== true) {
+                carried?.drop();
+            }
+
+            throw e;
+        }
+    }
+
+    private async open(payload: ChatCreatePayload, carried: CarriedBackend | null): Promise<ChatInfo> {
         const stored = await this.store?.read(payload.chatId);
 
         if (!stored && (await this.store?.unreadable(payload.chatId))) {
@@ -723,10 +745,17 @@ export class ChatCore {
                   createdAt: Date.now()
               };
 
-        const resume: ResumeDecision = stored ? await this.owedResume(payload.chatId, stored) : { resumeTurnId: null, reason: null };
+        const carry = stored ? readSessionCarry(carried?.state) : null;
+
+        if (carry === null) {
+            carried?.drop();
+        }
+
+        const resume: ResumeDecision = stored && carry === null ? await this.owedResume(payload.chatId, stored) : { resumeTurnId: null, reason: null };
         const claudeTitles = this.claudeTitles;
         const nameChat = this.nameChat;
         const titlePolicy = this.titlePolicy;
+        const runner = this.runner;
         const base = this.hooks.envFor ? this.hooks.envFor(payload.chatId, this.env) : this.env;
         this.logs.set(payload.chatId, await this.openLog(payload.chatId, stored ?? null));
         const promptNotes = this.hooks.promptNotesFor?.(payload.chatId);
@@ -742,6 +771,7 @@ export class ChatCore {
             uiAccess: stored?.uiAccess ?? {},
             provider,
             ...(this.spawn ? { spawn: this.spawn } : {}),
+            ...(runner ? { createBackend: (launch, host) => runner.create({ chatId: payload.chatId, provider }, launch, host) } : {}),
             env: (chatAccount) => {
                 const env = definedEnv(launchEnv(this.accounts, kind, chatAccount, base));
                 this.accounts?.launched?.(kind, chatAccount);
@@ -796,7 +826,9 @@ export class ChatCore {
         this.unloadedInfo.delete(session.id);
         session.refuseStarts(startRefusal);
 
-        if (stored) {
+        if (carry !== null && carried !== null) {
+            session.takeUp(carry, carried);
+        } else if (stored) {
             session.settleStored(selection, resume);
             session.settleOwedResume();
             const lost = await session.settleOrphanedSubagents();
@@ -2121,6 +2153,8 @@ export class ChatCore {
             return;
         }
 
+        await this.takeUpCarried();
+
         for (const chatId of await this.store.list()) {
             if (this.chats.has(chatId) || this.creating.has(chatId)) {
                 continue;
@@ -2143,13 +2177,37 @@ export class ChatCore {
         }
     }
 
+    /* Loads every chat whose CLI an earlier process left with the `runner`, so what it says is heard again. */
+    async takeUpCarried(): Promise<void> {
+        for (const chatId of this.runner?.carriedChats() ?? []) {
+            if (this.creating.has(chatId) || this.chats.has(chatId)) {
+                continue;
+            }
+
+            if ((await this.store?.has(chatId)) !== true) {
+                this.runner?.carried(chatId)?.drop();
+                continue;
+            }
+
+            await this.create({ chatId }).catch((e: unknown) => console.error(`Taking up chat ${chatId} failed:`, errorText(e)));
+        }
+    }
+
+    /* Whether the CLI of this chat goes on with its work when the host is replaced now. */
+    outlivesHost(chatId: string): boolean {
+        return this.chats.get(chatId)?.handsOver === true;
+    }
+
     /*
      * Writes every thread and ends every CLI, waiting for them as long as the grace of a SIGKILL. A
-     * turn that was running is taken up after the restart, never finished by a CLI nobody hears.
+     * turn that was running is taken up after the restart, never finished by a CLI nobody hears; one whose
+     * CLI the `runner` keeps goes on.
      */
     async shutdown(): Promise<void> {
+        const handOver = this.runner?.handsOver() === true;
+
         for (const session of this.chats.values()) {
-            session.freeze();
+            session.freeze(handOver);
         }
 
         for (const chatId of this.chats.keys()) {
@@ -2177,8 +2235,10 @@ export class ChatCore {
             return;
         }
 
+        const handOver = this.runner?.handsOver() === true;
+
         for (const session of this.chats.values()) {
-            session.freeze();
+            session.freeze(handOver);
         }
 
         for (const [chatId, session] of this.chats) {

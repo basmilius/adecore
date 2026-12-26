@@ -582,7 +582,7 @@ export class ClaudeBackend implements ChatBackend {
             // EnterWorktree moves the CLI without a `CwdChanged` hook (Claude Code 2.1.317), but every later hook carries the new `cwd`.
             hooks: {
                 PostToolUse: [{ hooks: [async (input) => this.followWorkdir(input)] }],
-                ...(this.launch.owesWake ? { Stop: [{ hooks: [async () => this.waitForWake()] }] } : {})
+                ...(this.launch.owesWake ? { Stop: [{ hooks: [() => this.waitForWake()] }] } : {})
             },
             // The echo of a message is what acknowledges a steer, and the SDK leaves the flag out.
             extraArgs: { 'replay-user-messages': null }
@@ -811,8 +811,8 @@ export class ClaudeBackend implements ChatBackend {
      * the chat a wake, the turn ends instead (`continue: false` outranks the check's block); the wake brings the result,
      * and the goal is checked again at the end of that turn.
      */
-    private waitForWake(): HookJSONOutput {
-        if (!this.protocol.goalActive || this.launch.owesWake?.() !== true) {
+    private async waitForWake(): Promise<HookJSONOutput> {
+        if (!this.protocol.goalActive || (await this.launch.owesWake?.()) !== true) {
             return {};
         }
 

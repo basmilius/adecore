@@ -131,6 +131,20 @@ Background work goes down with the host too. A chat that loads after a restart t
 
 A turn that was running when the host went down is an `InterruptedRun`: the chat, the turn and the attempt that would take it up. A session decides which turn it takes up, or why that turn ends. `ResumeWords` say how: what the CLI is told and the note a person reads. Let your own prompt tell the agent to check whether its last step went through before it repeats it, as the default one does.
 
+### Replacing the host during a turn
+
+A host that is replaced, such as by an update, can leave its CLIs running. Give the core a `runner` (`BackendRunner`) that runs the backends in a process of its own:
+
+- `create(chat, launch, host)` makes the backend of a chat. It relays the calls and the events, and has `handOver(state)`: keep the CLI and `state`, and hold back what the CLI says from then on.
+- `handsOver()` answers, as the host goes down, whether another one comes. `shutdown()` then hands over every chat with a running turn or background work and ends the idle CLIs, whose next message resumes the conversation anyway.
+- `carriedChats()` and `carried(chatId)` give the next host what was left. A `CarriedBackend` has the `state`, `adopt(calls, host)` to go on with it and `drop()` to end it. `BackendCalls` are the callbacks of the launch the CLI may still use. Events reach `host` after `adopt` returned, the missed ones first.
+
+`recoverInterrupted()` takes these chats up before it looks for interrupted turns, and `takeUpCarried()` does only that. The turn, its open tool calls and its requests go on where they were. A chat whose state came from an incompatible version, or whose CLI just got a prompt it did not confirm, falls back to the resume above. `outlivesHost(chatId)` says whether a chat would go on if the host were replaced now.
+
+Make the backend in the other process with `createClaudeProvider` or `createCodexProvider`. Both launch by the version of their CLI, which `detectedVersion()` of the host's own provider gives: pass it as `installedVersion` to Claude and as `version` to Codex.
+
+A runner passes errors on as they were, since a session acts on two of them. It starts a CLI once more after an `AgentTimeoutError`. A `ResumeFailedError` says the CLI did not take up its session, with what the CLI said as its `cause`; the second one for the same session starts a new session.
+
 `limitedTurn(items)` returns the last turn of a thread when it stopped on a limit. `limitResumeAt(items, turn, now)` returns when the host takes it up again, or `null`: a usage limit at its reset, an overload after 1, 5 and 15 minutes. A session also needs the host's switch, a clock and a way to owe the resume.
 
 ## A lost session

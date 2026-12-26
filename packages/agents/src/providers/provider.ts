@@ -145,6 +145,8 @@ export interface ChatProvider {
     /* The arguments that start this CLI interactively on a first prompt and then keep the session. */
     firstPromptArgs(prompt: string): string[];
     detect(command: string, env: Record<string, string | undefined>): Promise<CliDetection>;
+    /* The version `detect` last read, for a host that makes a backend of this CLI in another process; absent on a CLI whose backend needs none. */
+    detectedVersion?(): string | null;
     // Whether a person turned this provider on, for one that is off until they do; absent is always on.
     enabled?(): boolean;
     /* Asks the CLI, started in an account's environment, who is signed in there. Absent on a CLI that cannot say, whose accounts the host then lists as logins it cannot check. */
