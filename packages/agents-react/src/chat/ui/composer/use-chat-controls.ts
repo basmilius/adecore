@@ -8,7 +8,6 @@ import { useChatScope } from '../../../scope';
 import { errorCode } from '../../../transport';
 import { useChatActions } from '../../actions';
 import { rememberChatAccount } from '../../preferences';
-import { composerStopOf } from '../../subagent-list';
 import type { ComposerNotice } from './use-notice';
 
 interface ControlsInput {
@@ -72,8 +71,9 @@ export function useChatControls({ chatId, info, notice: { setNotice, showError }
         configure({ selection });
     };
 
+    /* Shift also ends the agents the chat opened, which stopping the turn alone leaves running. */
     const stop = (shiftKey: boolean): void => {
-        if (composerStopOf(shiftKey) === 'turn') {
+        if (!shiftKey) {
             void actions.stopTurn(chatId, false).catch(showError);
 
             return;
@@ -114,7 +114,7 @@ export function useChatControls({ chatId, info, notice: { setNotice, showError }
 
                 return true;
             case 'compact':
-                void actions.compact(chatId).catch(() => undefined);
+                compact();
 
                 return true;
             case 'clear':

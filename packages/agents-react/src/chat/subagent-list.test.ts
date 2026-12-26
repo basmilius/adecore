@@ -3,49 +3,11 @@ import { taskIdOfRow, type ChatSubagentItem } from '@adecore/agent-contracts';
 import { formatMoment } from '@adecore/ui/format';
 import type { ChatThreadInfo, ChatThreadItem } from '../chat-sink';
 import type { SubagentTask } from '../host/host';
-import {
-    badgeCountOf,
-    composerStopLabel,
-    composerStopOf,
-    entryTimeOf,
-    flyoutSubagents,
-    progressOf,
-    statusWordOf,
-    stopOf,
-    subagentTitle,
-    summaryWordOf,
-    taskRowStateOf
-} from './subagent-list';
-
-function subagent(id: string, patch: Partial<ChatSubagentItem> = {}): ChatSubagentItem {
-    return {
-        id,
-        kind: 'subagent',
-        createdAt: 0,
-        turnId: null,
-        toolUseId: `toolu_${id}`,
-        description: `Agent ${id}`,
-        subagentType: null,
-        prompt: null,
-        background: false,
-        status: 'running',
-        startedAt: 0,
-        finishedAt: null,
-        summary: null,
-        result: null,
-        usage: null,
-        lastTool: null,
-        itemsTruncated: false,
-        ...patch
-    };
-}
+import { badgeCountOf, entryTimeOf, flyoutSubagents, progressOf, statusWordOf, stopOf, subagentTitle, summaryWordOf, taskRowStateOf } from './subagent-list';
+import { note, subagent } from './subagent.fixture.test';
 
 function message(id: string): ChatThreadItem {
     return { id, kind: 'user', createdAt: 0, turnId: null, text: id };
-}
-
-function note(id: string): ChatThreadItem {
-    return { id, kind: 'note', createdAt: 0, turnId: null, level: 'info', text: id };
 }
 
 function task(status: SubagentTask['status']): SubagentTask {
@@ -197,14 +159,6 @@ describe('the time on the right of an entry', () => {
         const paused = { createdAt: noon - 65_000, settledAt: null, status: 'open', paused: { until: reset } } as SubagentTask;
         expect(entryTimeOf(row, paused, noon)).toBe(`paused until ${formatMoment(reset, noon)}`);
         expect(entryTimeOf(row, { ...paused, paused: {} }, noon)).toBe('paused');
-    });
-});
-
-describe("the composer's Stop", () => {
-    test('stops the turn alone on a plain click and its sub-agents too with Shift, and says so', () => {
-        expect(composerStopOf(false)).toBe('turn');
-        expect(composerStopOf(true)).toBe('turn-and-subagents');
-        expect(composerStopLabel()).toBe('Stop. Shift-click stops sub-agents too');
     });
 });
 

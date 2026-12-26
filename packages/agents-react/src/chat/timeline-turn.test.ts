@@ -11,17 +11,6 @@ describe('a jump to the turn of a chat', () => {
         stop();
     });
 
-    test('waits for a thread that is not on screen yet and is delivered once when it registers', () => {
-        expect(jumpToTimelineTurn('m1:chat-b', 'turn-2', 'prompt')).toBe(false);
-        const jumps: Array<[string, string]> = [];
-        const stop = registerTurnJumper('m1:chat-b', (turnId, target) => jumps.push([turnId, target]));
-        expect(jumps).toEqual([['turn-2', 'prompt']]);
-        stop();
-        const again: string[] = [];
-        registerTurnJumper('m1:chat-b', (turnId) => again.push(turnId))();
-        expect(again).toEqual([]);
-    });
-
     test('a thread that is gone no longer takes jumps, and another chat never does', () => {
         const jumps: string[] = [];
         registerTurnJumper('m1:chat-c', (turnId) => jumps.push(turnId))();

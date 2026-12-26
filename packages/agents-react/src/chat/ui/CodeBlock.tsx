@@ -1,4 +1,4 @@
-import { ButtonGroup, IconButton, ScrollArea } from '@adecore/ui';
+import { ButtonGroup, copyText, IconButton, ScrollArea } from '@adecore/ui';
 import clsx from 'clsx';
 import { Check, Copy } from 'lucide-react';
 import { Fragment, memo, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
@@ -143,15 +143,7 @@ export function CodeBlock({ code, lang, actions, view, lines }: { code: string; 
 
         copying.current = true;
         setCopyState('copying');
-
-        try {
-            // The best-effort clipboard helper cannot distinguish a refusal from success.
-            await navigator.clipboard.writeText(code);
-            setCopyState('copied');
-        } catch {
-            setCopyState('failed');
-        }
-
+        setCopyState((await copyText(code)) ? 'copied' : 'failed');
         copying.current = false;
     };
 

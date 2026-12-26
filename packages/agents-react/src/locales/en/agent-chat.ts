@@ -135,6 +135,7 @@ export default {
             retries: 'Retries at {{time}}.'
         },
         toggle: 'Resume at reset',
+        toggleFailed: 'Could not change Resume at reset',
         machineOff: 'Turned off for this machine. Turn it on in Settings, Agents.',
         continueOn: 'Continue on',
         continueOnAria: 'Continue on {{account}}',
@@ -434,6 +435,7 @@ export default {
             stashChatsDropped_one: 'Left out 1 chat from another project',
             stashChatsDropped_other: 'Left out {{count}} chats from other projects',
             compactFailed: 'Could not compact context',
+            expandFailed: 'Could not fill in /{{name}}',
             noAttachments: '{{agent}} takes no attachments',
             thisAgent: 'This agent',
             rejected: '{{name}}: {{reason}}',
@@ -473,6 +475,7 @@ export default {
             files: 'Files',
             noMatch: 'No files match',
             empty: 'No files here',
+            failed: 'Could not search files',
             models: 'Models',
             accounts: 'Accounts'
         },

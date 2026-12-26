@@ -9,7 +9,6 @@ import { useChatScope } from '../../../scope';
 import { useProviders } from '../../../state/providers';
 import { useAccountChoice, useAccountColorId } from '../../account-choice';
 import type { StashedPrompt } from '../../stash';
-import { composerStopLabel } from '../../subagent-list';
 import { RunSettings } from '../RunSettings';
 import { ComposerFooter } from './ComposerBox';
 import { ComposerPlusMenu, type PlusMenuSigils } from './ComposerPlusMenu';
@@ -167,7 +166,7 @@ export function ComposerControls({
             <div className="flex h-9 shrink-0 items-center gap-0.5 rounded-full bg-surface-hover">
                 <div ref={dictationToolbar} className="flex items-center pl-1 empty:hidden [&_.icon-btn]:rounded-full" />
                 {busy && (
-                    <Tooltip label={composerStopLabel()} name>
+                    <Tooltip label={t('composer.stop')} name>
                         <button
                             className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-status-error text-accent-text"
                             onClick={(event) => controls.stop(event.shiftKey)}

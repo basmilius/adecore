@@ -276,7 +276,7 @@ export function ComposerInput({
     useLayoutEffect(() => {
         viewRef.current?.dispatch({
             effects: [
-                // Spellcheck stays on, as it was on the textarea this editor replaced.
+                // CodeMirror turns spellcheck off by default.
                 compartments.attributes.reconfigure(EditorView.contentAttributes.of({ ...aria, spellcheck: 'true', tabindex: tabbable ? '0' : '-1' })),
                 compartments.editable.reconfigure([EditorView.editable.of(!disabled), EditorState.readOnly.of(disabled)]),
                 compartments.placeholder.reconfigure(placeholderText(placeholder)),

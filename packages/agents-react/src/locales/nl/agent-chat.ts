@@ -135,6 +135,7 @@ export default {
             retries: 'Probeert opnieuw om {{time}}.'
         },
         toggle: 'Verder na reset',
+        toggleFailed: 'Kon Verder na reset niet aanpassen',
         machineOff: 'Uitgezet voor deze machine. Zet het aan in Instellingen, Agents.',
         continueOn: 'Verder op',
         continueOnAria: 'Verder op {{account}}',
@@ -434,6 +435,7 @@ export default {
             stashChatsDropped_one: '1 chat uit een ander project weggelaten',
             stashChatsDropped_other: '{{count}} chats uit andere projecten weggelaten',
             compactFailed: 'Kon de context niet comprimeren',
+            expandFailed: 'Kon /{{name}} niet invullen',
             noAttachments: '{{agent}} neemt geen bijlagen aan',
             thisAgent: 'Deze agent',
             rejected: '{{name}}: {{reason}}',
@@ -473,6 +475,7 @@ export default {
             files: 'Bestanden',
             noMatch: 'Geen bestanden gevonden',
             empty: 'Hier staan geen bestanden',
+            failed: 'Kon niet in de bestanden zoeken',
             models: 'Modellen',
             accounts: 'Accounts'
         },
