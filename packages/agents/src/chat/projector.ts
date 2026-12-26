@@ -14,7 +14,7 @@ import { isRecord } from '@adecore/utils/record';
 import type { BackendEvent, UnavailableMcpServer } from '../backends/backend.ts';
 import { str } from '../fields.ts';
 import { estimateContextBreakdown } from './context-breakdown.ts';
-import type { ChatThread } from './thread.ts';
+import { refreshStatus, type ChatThread } from './thread.ts';
 
 /*
  * Content of the main conversation, which the CLI only writes inside a turn it closes with a `result`.
@@ -1086,7 +1086,7 @@ export class ThreadProjector {
             return;
         }
 
-        if (item && item.model !== event.model) {
+        if (item.model !== event.model) {
             events.push(this.thread.upsert({ ...item, model: event.model }));
         }
     }
@@ -1286,14 +1286,14 @@ export class ThreadProjector {
 
         if (approval?.kind === 'approval' && approval.decision === 'pending') {
             events.push(this.thread.upsert({ ...approval, decision: 'cancelled' }));
-            events.push(this.thread.setStatus(this.thread.statusFor(this.thread.info.activeTurnId)));
+            events.push(refreshStatus(this.thread));
         }
 
         const question = this.thread.get(`question-${requestId}`);
 
         if (question?.kind === 'question' && question.state === 'pending') {
             events.push(this.thread.upsert({ ...question, state: 'cancelled' }));
-            events.push(this.thread.setStatus(this.thread.statusFor(this.thread.info.activeTurnId)));
+            events.push(refreshStatus(this.thread));
         }
     }
 

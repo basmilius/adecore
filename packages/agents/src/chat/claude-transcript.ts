@@ -77,9 +77,6 @@ function coordinatorText(entry: Record<string, unknown>): string | null {
 export interface SubagentMeta {
     agentId: string;
     toolUseId: string | null;
-    // Set for an agent a subagent opened, which gets a file of its own in the same folder.
-    parentAgentId: string | null;
-    description: string | null;
     transcript: string;
 }
 
@@ -244,8 +241,6 @@ export async function readSubagentMetas(dir: string): Promise<SubagentMeta[]> {
         metas.push({
             agentId,
             toolUseId: str(parsed.toolUseId),
-            parentAgentId: str(parsed.parentAgentId),
-            description: str(parsed.description),
             transcript: join(dir, `agent-${agentId}.jsonl`)
         });
     }
@@ -276,7 +271,7 @@ export async function findWorkflowAgent(subagentsDir: string, agentId: string): 
         const transcript = join(dir, `agent-${agentId}.jsonl`);
 
         if (existsSync(transcript)) {
-            return { agentId, toolUseId: null, parentAgentId: null, description: null, transcript };
+            return { agentId, toolUseId: null, transcript };
         }
     }
 
@@ -363,10 +358,6 @@ export class TranscriptProjection {
     }
 
     private take(line: string): void {
-        if (line.trim() === '') {
-            return;
-        }
-
         let entry: unknown;
 
         try {

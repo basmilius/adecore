@@ -1,5 +1,5 @@
 import { mkdirSync } from 'node:fs';
-import { mkdir, open, readdir, readFile, rm, stat } from 'node:fs/promises';
+import { mkdir, open, readdir, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { ChatInfoSchema, ChatItemSchema, type ChatCheckpointDiff, type ChatInfo, type ChatItem } from '@adecore/agent-contracts';
 import { isNotFound } from '@adecore/utils/errors';
@@ -8,7 +8,7 @@ import { z } from 'zod';
 import { recordFileName } from '../record-directory.ts';
 import { migrateInlineAttachments, type AttachmentStore } from './attachment-store.ts';
 import { parseLog, type ChatLogLine } from './chat-log.ts';
-import { compactItems, PayloadStore, type PayloadSources } from './payload-store.ts';
+import { compactItems, existsAsync, PayloadStore, type PayloadSources } from './payload-store.ts';
 import { ChatThread } from './thread.ts';
 
 // zod strips what it does not know inside the info and the items, so a file written by an older build
@@ -27,7 +27,7 @@ const RecordSchema = z.looseObject({
     uiAccess: z.record(z.string(), z.unknown()).optional()
 });
 
-const OWN_KEYS = new Set(['info', 'items', 'seq', 'resetSeq', 'preambles', 'historyOwed', 'uiAccess']);
+const OWN_KEYS = new Set(Object.keys(RecordSchema.shape));
 
 /* What a host keeps in a chat's record beside the thread; it never reaches the wire. */
 export type ChatRecordExtras = Record<string, unknown>;
@@ -157,7 +157,7 @@ export class ChatStore {
 
     /* Whether anything of the chat is on disk, without reading it: a record or a log. */
     async has(chatId: string): Promise<boolean> {
-        const found = await Promise.all([exists(join(this.dir, recordFileName(chatId))), exists(this.logPath(chatId))]);
+        const found = await Promise.all([existsAsync(join(this.dir, recordFileName(chatId))), existsAsync(this.logPath(chatId))]);
 
         return found.includes(true);
     }
@@ -192,10 +192,7 @@ export class ChatStore {
         return body.length;
     }
 
-    /*
-     * The same write without a turn of the event loop. A `bun --watch` reload restarts the module
-     * before an awaited write comes back, so a shutdown has to put the threads down synchronously.
-     */
+    /* The same write without a turn of the event loop, for `ChatCore.persistAllSync`. */
     writeSync(
         chatId: string,
         info: ChatInfo,
@@ -251,21 +248,7 @@ export class ChatStore {
 
         const seq = snapshot.seq ?? 0;
         const thread = new ChatThread(snapshot.info, snapshot.items);
-        let resetSeq = snapshot.resetSeq ?? 0;
-
-        for (const line of lines) {
-            // A crash between writing a snapshot and folding the log into it leaves lines the snapshot already holds.
-            if (line.seq <= seq) {
-                continue;
-            }
-
-            thread.apply(line.event);
-
-            if (line.event.type === 'reset') {
-                resetSeq = line.seq;
-            }
-        }
-
+        const resetSeq = replay(thread, lines, { seq, resetSeq: snapshot.resetSeq ?? 0 });
         const { info, items } = thread.snapshot();
 
         return {
@@ -349,7 +332,7 @@ export class ChatStore {
 
         // Before the schema sees it: an image written inline no longer has a shape the schema knows.
         if (this.attachments) {
-            const migrated = await migrateInlineAttachments(chatId, record, this.attachments).catch(() => null);
+            const migrated = await migrateInlineAttachments(chatId, record, this.attachments);
 
             if (migrated !== null) {
                 record = migrated;
@@ -512,20 +495,6 @@ function parseOrUndefined(text: string): unknown {
     }
 }
 
-async function exists(path: string): Promise<boolean> {
-    try {
-        await stat(path);
-
-        return true;
-    } catch (e) {
-        if (isNotFound(e)) {
-            return false;
-        }
-
-        throw e;
-    }
-}
-
 async function readOrNull(path: string): Promise<string | null> {
     try {
         return await readFile(path, 'utf8');
@@ -536,6 +505,26 @@ async function readOrNull(path: string): Promise<string | null> {
 
         throw e;
     }
+}
+
+/* Plays the log over a thread that stands at `at`, and answers the seq of the last reset. */
+function replay(thread: ChatThread, lines: readonly ChatLogLine[], at: ChatSeq): number {
+    let resetSeq = at.resetSeq;
+
+    for (const line of lines) {
+        // A crash between writing a snapshot and folding the log into it leaves lines the snapshot already holds.
+        if (line.seq <= at.seq) {
+            continue;
+        }
+
+        thread.apply(line.event);
+
+        if (line.event.type === 'reset') {
+            resetSeq = line.seq;
+        }
+    }
+
+    return resetSeq;
 }
 
 /*
@@ -556,15 +545,7 @@ function fromLogAlone(lines: ChatLogLine[]): ChatRecord | null {
     }
 
     const thread = new ChatThread(first.info);
-    let resetSeq = 0;
-
-    for (const line of lines) {
-        thread.apply(line.event);
-
-        if (line.event.type === 'reset') {
-            resetSeq = line.seq;
-        }
-    }
+    const resetSeq = replay(thread, lines, { seq: 0, resetSeq: 0 });
 
     return { ...thread.snapshot(), seq: 0, resetSeq, preambles: [], uiAccess: {}, extras: {}, lines };
 }

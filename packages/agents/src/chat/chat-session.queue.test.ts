@@ -130,7 +130,7 @@ describe('Stop while a turn is starting', () => {
 
     test('warns about a stuck start without killing it or timing out an accepted turn', async () => {
         const clock = new ManualClock();
-        const blocked = rig({ clock } as Partial<ChatSessionOptions>, true);
+        const blocked = rig({ clock }, true);
         blocked.session.send('go');
         clock.advance(60000);
         expect(blocked.session.thread.list().some((item) => item.kind === 'note' && item.level === 'warning')).toBe(true);

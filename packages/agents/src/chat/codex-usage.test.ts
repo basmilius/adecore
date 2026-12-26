@@ -9,22 +9,10 @@ import { ManualClock } from '../testing/manual-clock.ts';
 import { codexProvider } from '../testing/providers.ts';
 import { flush } from './chat-session.fixture.test.ts';
 
-type Frame = { method?: string; params?: Record<string, unknown> };
-
 async function rig(options: FakeCodexOptions = {}, overrides: Partial<BackendLaunch> = {}) {
-    const requests: Frame[] = [];
+    const requests: NonNullable<FakeCodexOptions['requests']> = [];
     const events: BackendEvent[] = [];
-
-    const fake = inProcess((io) => {
-        const program = fakeCodexWith(options)(io);
-
-        return {
-            onLine: (line) => {
-                requests.push(JSON.parse(line));
-                program.onLine(line);
-            }
-        };
-    });
+    const fake = inProcess(fakeCodexWith({ ...options, requests }));
 
     const launch: BackendLaunch = {
         command: ['codex'],

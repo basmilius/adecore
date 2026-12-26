@@ -2,8 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { SUGGESTED_TITLE_LIMIT } from '@adecore/agent-contracts';
 import { createAntigravityProvider, createCopilotProvider, createGrokProvider } from '../providers/acp-vendors.ts';
 import type { ChatProvider } from '../providers/provider.ts';
-import { ProviderRegistry } from '../providers/registry.ts';
-import { codexProvider } from '../testing/providers.ts';
+import { codexProvider, registryWith } from '../testing/providers.ts';
 import { buildTitlePrompt, namedByOneShot, parseTitle, suggestChatTitle } from './chat-title.ts';
 
 describe('parseTitle', () => {
@@ -50,13 +49,6 @@ describe('namedByOneShot', () => {
         expect(namedByOneShot(createAntigravityProvider())).toBe(false);
     });
 });
-
-function registryWith(installed: string[], providers?: ChatProvider[]): ProviderRegistry {
-    return new ProviderRegistry({
-        ...(providers ? { providers } : {}),
-        detect: async (command) => ({ installed: installed.includes(command), version: installed.includes(command) ? '1.0.0' : null })
-    });
-}
 
 describe('suggestChatTitle', () => {
     const input = { cwd: process.cwd(), prompt: 'Why does the build fail?', answer: 'The lockfile is stale.' };

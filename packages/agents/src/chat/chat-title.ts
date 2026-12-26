@@ -56,15 +56,11 @@ export function parseTitle(output: string): string | null {
         return null;
     }
 
-    let parsed: unknown;
+    let parsed: { title: unknown };
 
     try {
-        parsed = JSON.parse(output.slice(start, end + 1));
+        parsed = JSON.parse(output.slice(start, end + 1)) as { title: unknown };
     } catch {
-        return null;
-    }
-
-    if (typeof parsed !== 'object' || parsed === null || !('title' in parsed)) {
         return null;
     }
 

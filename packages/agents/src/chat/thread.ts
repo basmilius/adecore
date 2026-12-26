@@ -54,7 +54,7 @@ export class ChatThread {
 
     find<K extends ChatItem['kind']>(kind: K, match: (item: Extract<ChatItem, { kind: K }>) => boolean): Extract<ChatItem, { kind: K }> | undefined {
         for (let i = this.order.length - 1; i >= 0; i--) {
-            const item = this.items.get(this.order[i]!);
+            const item = this.items.get(this.order[i]);
 
             if (item?.kind === kind && match(item as Extract<ChatItem, { kind: K }>)) {
                 return item as Extract<ChatItem, { kind: K }>;
@@ -239,7 +239,7 @@ export class ChatThread {
         let start = end;
 
         while (start > 0 && items.length < Math.min(100, Math.max(1, limit))) {
-            const item = this.items.get(this.order[start - 1]!)!;
+            const item = this.items.get(this.order[start - 1])!;
             const size = Buffer.byteLength(JSON.stringify(item));
 
             // An atomic item is never cut; an oversized item travels alone.
@@ -276,4 +276,9 @@ export class ChatThread {
     snapshot(): { info: ChatInfo; items: ChatItem[] } {
         return { info: this.info, items: this.list() };
     }
+}
+
+/* Sets the status again by the open turn and what the thread waits on, after either changed. */
+export function refreshStatus(thread: ChatThread): ChatEvent {
+    return thread.setStatus(thread.statusFor(thread.info.activeTurnId));
 }

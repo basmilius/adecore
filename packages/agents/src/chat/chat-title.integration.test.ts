@@ -1,18 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 import type { ChatProvider } from '../providers/provider.ts';
-import { ProviderRegistry } from '../providers/registry.ts';
-import { codexProvider } from '../testing/providers.ts';
+import { codexProvider, registryWith } from '../testing/providers.ts';
 import { suggestChatTitle } from './chat-title.ts';
 
 function scripted(script: string): ChatProvider {
     return { ...codexProvider, command: ['bun'], oneShotArgs: () => ['-e', script] };
-}
-
-function registryWith(installed: string[], providers: ChatProvider[]): ProviderRegistry {
-    return new ProviderRegistry({
-        providers,
-        detect: async (command) => ({ installed: installed.includes(command), version: installed.includes(command) ? '1.0.0' : null })
-    });
 }
 
 describe('suggestChatTitle', () => {
