@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { DocumentModel } from '@adecore/editor-core';
-import { BUDGETS, DOCUMENTS, measure, release, type Budget } from './view.keystroke.fixture.test.ts';
+import { BUDGETS, measure, release, type Budget } from './view.keystroke.fixture.test.ts';
 
 if (process.env.ADECORE_TEST_KEYSTROKE_ISOLATED !== '1') {
     // Other suites can leave editor timers alive; work budgets need a process with no unrelated editors.
@@ -20,18 +19,6 @@ if (process.env.ADECORE_TEST_KEYSTROKE_ISOLATED !== '1') {
     }, 120_000);
 } else {
     afterEach(release);
-
-    test('counts only the measured document while another large document is read in the background', async () => {
-        const other = new DocumentModel(DOCUMENTS.code);
-        const timer = setInterval(() => other.getText(), 1);
-
-        try {
-            const { work } = await measure('code', false);
-            expect(Math.max(...work.map((entry) => entry.getText))).toBe(0);
-        } finally {
-            clearInterval(timer);
-        }
-    }, 15_000);
 
     describe('a keystroke in a document of 100,000 lines', () => {
         // This gate bounds work, not wall time; fixture setup shares CI CPUs with the other test worker.

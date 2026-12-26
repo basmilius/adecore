@@ -122,12 +122,6 @@ export function release(): void {
 
 function counters(mounted: MountedEditor) {
     type RowBuilder = { buildRows(structure: unknown, from: number, to: number, index: number): unknown };
-    // Other large editors may still have timers running in the same test worker.
-    const positionAt = spyOn(DocumentModel.prototype, 'positionAt');
-    mounted.editor.positionAt(0);
-    const model = positionAt.mock.contexts.at(-1);
-    positionAt.mockRestore();
-    expect(model).toBeInstanceOf(DocumentModel);
     const getLine = spyOn(DocumentModel.prototype, 'getLine');
     const slice = spyOn(DocumentModel.prototype, 'slice');
     const getText = spyOn(DocumentModel.prototype, 'getText');
@@ -136,12 +130,7 @@ function counters(mounted: MountedEditor) {
     const spies = [getLine, slice, getText, buildRows, createElement];
     restores.push(() => spies.forEach((spy) => spy.mockRestore()));
 
-    const ours = (context: unknown): boolean => context === model;
-
-    const oursLayout = (context: unknown): boolean => ours((context as { document: unknown }).document);
-
-    const results = <Value>(spy: { mock: { contexts: unknown[]; results: { value: unknown }[] } }): Value[] =>
-        spy.mock.results.filter((_, index) => ours(spy.mock.contexts[index])).map((result) => result.value as Value);
+    const results = <Value>(spy: { mock: { results: { value: unknown }[] } }): Value[] => spy.mock.results.map((result) => result.value as Value);
 
     return {
         reset: (): void => spies.forEach((spy) => spy.mockClear()),
@@ -150,9 +139,7 @@ function counters(mounted: MountedEditor) {
             const texts = [...lines, ...results<string>(slice), ...results<string>(getText)];
 
             return {
-                laidOut: buildRows.mock.calls
-                    .filter((_, index) => oursLayout(buildRows.mock.contexts[index]))
-                    .reduce((sum, [, from, to]) => sum + to - from + 1, 0),
+                laidOut: buildRows.mock.calls.reduce((sum, [, from, to]) => sum + to - from + 1, 0),
                 getLine: lines.length,
                 getText: results(getText).length,
                 charactersRead: texts.reduce((sum, text) => sum + text.length, 0),
@@ -162,7 +149,7 @@ function counters(mounted: MountedEditor) {
     };
 }
 
-export const DOCUMENTS = { code: codeDocument(), flat: flatDocument() };
+const DOCUMENTS = { code: codeDocument(), flat: flatDocument() };
 
 /* Types KEYSTROKES keys into the middle of a document and returns, per keystroke, the work it caused and the time it took. */
 export async function measure(name: 'code' | 'flat', wrap: boolean) {

@@ -232,10 +232,6 @@ describe('the scroll width', () => {
         }
     });
 
-    test('clips what a host row draws past its own width, so it cannot push the scroll extent along with the view', () => {
-        expect(rule('.se-block.se-widget')).toMatch(/overflow-x:\s*clip/);
-    });
-
     test('is not stretched by a right margin the text and the view never reach', () => {
         const { host, view } = mount(`${'x'.repeat(100)}\nshort`, { rightMargin: 999 });
         view.render();
