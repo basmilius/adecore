@@ -112,7 +112,7 @@ describe('DesignerView', () => {
     });
 
     test('shows the columns of a table and No changes while nothing changed', () => {
-        const markup = view(draftOf(structure));
+        const markup = view(draftOf(mysql, structure));
         expect(markup).toContain('value="orders"');
 
         for (const word of ['value="bigint"', 'value="total"', 'In cents', 'Apply', 'No changes', 'GENERATED ALWAYS AS']) {
@@ -121,7 +121,7 @@ describe('DesignerView', () => {
     });
 
     test('shows what Apply would run, and enables it', () => {
-        const draft = { ...draftOf(structure), columns: [...draftOf(structure).columns, { ...emptyColumn('note'), type: 'text' }] };
+        const draft = { ...draftOf(mysql, structure), columns: [...draftOf(mysql, structure).columns, { ...emptyColumn('note'), type: 'text' }] };
         const markup = view(draft, { changed: true });
         expect(markup).toContain('ALTER TABLE `shop`.`orders`');
         expect(markup).toContain('ADD COLUMN `note` text NULL;');
@@ -129,21 +129,21 @@ describe('DesignerView', () => {
     });
 
     test('says why nothing can be edited on a read only connection', () => {
-        const markup = view(draftOf(structure), { readOnlyReason: 'This connection is read only.' });
+        const markup = view(draftOf(mysql, structure), { readOnlyReason: 'This connection is read only.' });
         expect(markup).toContain('This connection is read only.');
         expect(markup).toContain('disabled=""');
     });
 
     test('shows the message of a failed apply', () => {
-        expect(view(draftOf(structure), { failure: 'Duplicate column name' })).toContain('Duplicate column name');
+        expect(view(draftOf(mysql, structure), { failure: 'Duplicate column name' })).toContain('Duplicate column name');
     });
 
     test('takes a class name', () => {
-        expect(view(draftOf(structure), { className: 'extra' })).toContain('extra');
+        expect(view(draftOf(mysql, structure), { className: 'extra' })).toContain('extra');
     });
 
     test('draws the app’s own content before the name of the table, with a separator after it', () => {
-        const markup = view(draftOf(structure), { toolbarStart: <span>Shop › shop</span> });
+        const markup = view(draftOf(mysql, structure), { toolbarStart: <span>Shop › shop</span> });
         const start = markup.indexOf('>Shop › shop</span>');
         const separator = markup.search(/<span aria-hidden="true" class="[^"]*h-4 w-px/);
         expect(start).toBeGreaterThan(-1);
@@ -155,14 +155,14 @@ describe('the tabs of the designer', () => {
     const props = { disabled: false, onChange: () => undefined };
 
     test('the columns tab leaves out what SQLite has no word for', () => {
-        const draft = draftOf(structure);
+        const draft = draftOf(mysql, structure);
         expect(render(<ColumnsEditor draft={draft} dialect={mysql} {...props} />)).toContain('Comment');
         expect(render(<ColumnsEditor draft={draft} dialect={sqlite} {...props} />)).not.toContain('Comment');
         expect(render(<ColumnsEditor draft={draft} dialect={sqlite} {...props} />)).toContain('<option value="INTEGER">');
     });
 
     test('the indexes tab lists the indexes with the columns of the draft to pick from', () => {
-        const markup = render(<IndexesEditor draft={draftOf(structure)} dialect={mysql} {...props} />);
+        const markup = render(<IndexesEditor draft={draftOf(mysql, structure)} dialect={mysql} {...props} />);
         expect(markup).toContain('value="idx_total"');
         expect(markup).toContain('Add index');
         expect(render(<IndexesEditor draft={emptyDraft()} dialect={mysql} {...props} />)).toContain('No indexes');
@@ -171,7 +171,7 @@ describe('the tabs of the designer', () => {
     test('the foreign keys tab shows the key, its table and the columns to pick from', () => {
         const markup = render(
             <ForeignKeysEditor
-                draft={draftOf(structure)}
+                draft={draftOf(mysql, structure)}
                 dialect={mysql}
                 schema="shop"
                 tables={['users']}
@@ -184,12 +184,21 @@ describe('the tabs of the designer', () => {
         expect(markup).toContain('References table');
         expect(markup).toContain('email');
         expect(
-            render(<ForeignKeysEditor draft={draftOf(structure)} dialect={mysql} schema="shop" tables={['users']} referenceColumns={() => null} {...props} />)
+            render(
+                <ForeignKeysEditor
+                    draft={draftOf(mysql, structure)}
+                    dialect={mysql}
+                    schema="shop"
+                    tables={['users']}
+                    referenceColumns={() => null}
+                    {...props}
+                />
+            )
         ).toContain('Loading columns');
     });
 
     test('the options tab differs per engine', () => {
-        const draft = draftOf(structure);
+        const draft = draftOf(mysql, structure);
         const mysqlMarkup = render(<OptionsEditor draft={draft} dialect={mysql} {...props} />);
         expect(mysqlMarkup).toContain('value="InnoDB"');
         expect(mysqlMarkup).toContain('value="utf8mb4"');

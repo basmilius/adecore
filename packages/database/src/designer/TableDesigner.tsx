@@ -8,10 +8,11 @@ import type { Connection, ExecuteResult } from '../client/types.ts';
 import { dialectOf, draftOf, emptyDraft, type Dialect, type TableDraft } from '../ddl/index.ts';
 import type { TableStructure } from '../protocol/index.ts';
 import { useLoaded } from '../table/useLoaded.ts';
+import { useReportDirty } from '../use-report-dirty.ts';
 import { useSchemaChange } from '../use-schema-change.ts';
 import { DesignerView } from './DesignerView.tsx';
 import { planOf } from './plan.ts';
-import { recoverFrom } from './recover.ts';
+import { leftChanges, recoverFrom } from './recover.ts';
 import { useReferenceColumns } from './useReferenceColumns.ts';
 
 export interface TableDesignerProps {
@@ -21,6 +22,8 @@ export interface TableDesignerProps {
     table?: string;
     /* The app's own content at the start of the toolbar, before the name of the table, such as where it is. */
     toolbarStart?: ReactNode;
+    /* Told whether the draft holds changes that are not applied. The draft goes when the designer unmounts. */
+    onDirtyChange?(dirty: boolean): void;
     className?: string;
     ref?: Ref<HTMLDivElement>;
 }
@@ -39,20 +42,30 @@ interface Editing {
     readonly draft: TableDraft;
 }
 
+/* Why the draft no longer fits the table, and the table a reload opens. */
+interface Stale {
+    readonly reason: 'elsewhere' | 'halfway';
+    readonly table: string | null;
+}
+
 /* Creates a table or modifies one: its columns, indexes, foreign keys and options, with the SQL it will run shown before it runs. */
-export function TableDesigner({ connection, schema, table, toolbarStart, className, ref }: TableDesignerProps) {
+export function TableDesigner({ connection, schema, table, toolbarStart, onDirtyChange, className, ref }: TableDesignerProps) {
     const { t } = useTranslation('database');
     const client = useDatabaseClient();
     const onAction = useDatabaseAction();
-    const [subject, setSubject] = useState({ requested: table, current: table ?? null });
+    const requested = JSON.stringify([connection.id, schema, table]);
+    const [subject, setSubject] = useState({ requested, current: table ?? null });
     const [editing, setEditing] = useState<Editing>({ snapshot: null, baseline: emptyDraft(), draft: emptyDraft() });
     const [confirming, setConfirming] = useState(false);
     const [failure, setFailure] = useState<string | null>(null);
-    const [shapeChanged, setShapeChanged] = useState(false);
+    const [stale, setStale] = useState<Stale | null>(null);
     const applying = useRef(false);
 
-    if (subject.requested !== table) {
-        setSubject({ requested: table, current: table ?? null });
+    if (subject.requested !== requested) {
+        setSubject({ requested, current: table ?? null });
+        setConfirming(false);
+        setFailure(null);
+        setStale(null);
     }
 
     const loaded = useLoaded<Snapshot>(
@@ -78,26 +91,43 @@ export function TableDesigner({ connection, schema, table, toolbarStart, classNa
             return;
         }
 
-        if (editing.draft === editing.baseline) {
+        if (loaded.error !== null || editing.draft === editing.baseline) {
             loaded.reload();
         } else {
-            setShapeChanged(true);
+            setStale((now) => now ?? { reason: 'elsewhere', table: subject.current });
         }
     });
 
     if (snapshot !== null && editing.snapshot !== snapshot) {
-        const baseline = snapshot.structure === null ? emptyDraft() : draftOf(snapshot.structure);
+        const baseline = snapshot.structure === null ? emptyDraft() : draftOf(snapshot.dialect, snapshot.structure);
         setEditing({ snapshot, baseline, draft: baseline });
-        setShapeChanged(false);
+        setStale(null);
     }
 
     const draft = editing.draft;
+
+    useReportDirty(draft !== editing.baseline, onDirtyChange);
 
     const plan = useMemo(() => (snapshot === null ? null : planOf(snapshot.dialect, schema, snapshot.structure, draft)), [snapshot, schema, draft]);
     const referenceColumns = useReferenceColumns(client, connection, schema, draft);
 
     const readOnlyReason =
         connection.config.readOnly === true ? t('designer.readOnly.connection') : snapshot?.structure?.kind === 'view' ? t('designer.readOnly.view') : null;
+
+    function openTable(name: string): void {
+        setSubject({ requested, current: name });
+        onAction?.({ kind: 'edit-table', ref: { connectionId: connection.id, schema, table: name } });
+    }
+
+    function reloadStale(): void {
+        setFailure(null);
+
+        if (stale !== null && stale.table !== null && stale.table !== subject.current) {
+            openTable(stale.table);
+        } else {
+            loaded.reload();
+        }
+    }
 
     async function apply(): Promise<void> {
         if (snapshot === null || plan === null) {
@@ -132,6 +162,11 @@ export function TableDesigner({ connection, schema, table, toolbarStart, classNa
             await recoverFrom(session, statements, failed.sql, outcome.inTransaction);
             settle(failed.error.message);
 
+            if (leftChanges(statements, outcome.results)) {
+                // A rename is the last thing a script does, so only a new table goes by another name than it had.
+                setStale({ reason: 'halfway', table: wasNew ? draft.name : subject.current });
+            }
+
             return;
         }
 
@@ -139,8 +174,7 @@ export function TableDesigner({ connection, schema, table, toolbarStart, classNa
 
         // The client has told its listeners already: `execute` does for a statement that creates, alters or drops.
         if (wasNew || draft.name !== draft.originalName) {
-            setSubject({ requested: table, current: draft.name });
-            onAction?.({ kind: 'edit-table', ref: { connectionId: connection.id, schema, table: draft.name } });
+            openTable(draft.name);
         } else {
             loaded.reload();
         }
@@ -148,12 +182,12 @@ export function TableDesigner({ connection, schema, table, toolbarStart, classNa
 
     return (
         <div ref={ref} className={clsx('flex min-h-0 min-w-0 flex-col', className)}>
-            {(loaded.loading || snapshot === null) && loaded.error === null && (
+            {loaded.loading && (
                 <div className="grid grow place-items-center py-8 text-text-muted">
                     <Spinner size={20} label={t('designer.loading')} />
                 </div>
             )}
-            {loaded.error !== null && snapshot === null && (
+            {loaded.error !== null && (
                 <div className="p-3">
                     <Banner icon={CircleAlert} tone="error" className="w-full" message={loaded.error}>
                         <Button variant="secondary" size="sm" onClick={loaded.reload}>
@@ -162,16 +196,21 @@ export function TableDesigner({ connection, schema, table, toolbarStart, classNa
                     </Banner>
                 </div>
             )}
-            {shapeChanged && (
+            {stale !== null && loaded.error === null && (
                 <div className="shrink-0 px-3 pt-3">
-                    <Banner icon={RefreshCw} tone="neutral" className="w-full" message={t('designer.changed')}>
-                        <Button variant="secondary" size="sm" onClick={loaded.reload}>
+                    <Banner
+                        icon={RefreshCw}
+                        tone="neutral"
+                        className="w-full"
+                        message={t(stale.reason === 'halfway' ? 'designer.halfway' : 'designer.changed')}
+                    >
+                        <Button variant="secondary" size="sm" onClick={reloadStale}>
                             {t('designer.reload')}
                         </Button>
                     </Banner>
                 </div>
             )}
-            {!loaded.loading && snapshot !== null && plan !== null && (
+            {!loaded.loading && loaded.error === null && snapshot !== null && plan !== null && (
                 <DesignerView
                     className="grow"
                     dialect={snapshot.dialect}
@@ -192,6 +231,11 @@ export function TableDesigner({ connection, schema, table, toolbarStart, classNa
                     onRevert={() => {
                         setEditing({ ...editing, draft: editing.baseline });
                         setFailure(null);
+
+                        // What was loaded is not what the table is any more.
+                        if (stale !== null) {
+                            reloadStale();
+                        }
                     }}
                     onDismissFailure={() => setFailure(null)}
                     toolbarStart={toolbarStart}

@@ -62,7 +62,7 @@ const structure: TableStructure = {
     ddl: DDL
 };
 
-const base = draftOf(structure);
+const base = draftOf(mysql, structure);
 
 function alter(draft: TableDraft): string {
     return alterTableSql(mysql, 'shop', structure, draft).join('\n;\n');
@@ -119,7 +119,9 @@ describe('createTableSql for MySQL', () => {
                 added('a', 'char(36)', { defaultValue: 'uuid()' }),
                 added('b', 'timestamp', { defaultValue: 'CURRENT_TIMESTAMP(3)' }),
                 added('c', 'int', { defaultValue: '-1' }),
-                added('d', 'int', { defaultValue: '(1 + 1)' })
+                added('d', 'int', { defaultValue: '(1 + 1)' }),
+                added('e', 'int', { defaultValue: "(1) + (length(')'))" }),
+                added('f', 'date', { defaultValue: 'CURRENT_DATE' })
             ]
         };
 
@@ -128,7 +130,9 @@ describe('createTableSql for MySQL', () => {
                 '`a` char(36) NULL DEFAULT (uuid())',
                 '`b` timestamp NULL DEFAULT CURRENT_TIMESTAMP(3)',
                 '`c` int NULL DEFAULT -1',
-                '`d` int NULL DEFAULT (1 + 1)'
+                '`d` int NULL DEFAULT (1 + 1)',
+                "`e` int NULL DEFAULT ((1) + (length(')')))",
+                '`f` date NULL DEFAULT (CURRENT_DATE)'
             ].join(',\n    ')
         );
     });
@@ -211,6 +215,70 @@ describe('alterTableSql for MySQL', () => {
             'ALTER TABLE `shop`.`orders`\n    CHANGE COLUMN `id` `order_id` bigint NOT NULL AUTO_INCREMENT',
             'ALTER TABLE `shop`.`orders`\n    MODIFY COLUMN `total` int NULL AFTER `order_id`'
         ]);
+    });
+
+    test('adds a column before the one that moves behind it', () => {
+        const [id, userId, status, total, double] = base.columns;
+
+        expect(alter(withColumns([id!, status!, total!, double!, added('note', 'text'), userId!]))).toBe(
+            'ALTER TABLE `shop`.`orders`\n    ADD COLUMN `note` text NULL AFTER `double`,\n    MODIFY COLUMN `user_id` bigint NULL AFTER `note`'
+        );
+        expect(
+            alterTableSql(mysql, 'shop', structure, withColumns([id!, status!, { ...total!, name: 'sum' }, double!, added('note', 'text'), userId!]))[1]
+        ).toBe('ALTER TABLE `shop`.`orders`\n    ADD COLUMN `note` text NULL AFTER `double`,\n    MODIFY COLUMN `user_id` bigint NULL AFTER `note`');
+    });
+
+    test('a definition keeps what only the DDL says about the column', () => {
+        const events: TableStructure = {
+            ...structure,
+            name: 'events',
+            columns: [
+                column('code', 'varchar(20)'),
+                column('seen', 'timestamp(3)', { nullable: false, defaultValue: 'CURRENT_TIMESTAMP(3)' }),
+                column('data', 'longtext')
+            ],
+            primaryKey: [],
+            indexes: [],
+            foreignKeys: [],
+            ddl: [
+                'CREATE TABLE `events` (',
+                "  `code` varchar(20) CHARACTER SET latin1 COLLATE latin1_bin DEFAULT NULL /*!80023 INVISIBLE */ COMMENT 'COLLATE x',",
+                '  `seen` timestamp(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),',
+                '  `data` longtext CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL CHECK (json_valid(`data`))',
+                ') ENGINE=InnoDB'
+            ].join('\n')
+        };
+
+        const original = draftOf(mysql, events);
+
+        const changed = (name: string, rest: Partial<ColumnDraft>): string =>
+            alterTableSql(mysql, 'shop', events, {
+                ...original,
+                columns: original.columns.map((candidate) => (candidate.name === name ? { ...candidate, ...rest } : candidate))
+            })[0]!.split('\n    ')[1]!;
+
+        expect(changed('code', { name: 'sku' })).toBe('CHANGE COLUMN `code` `sku` varchar(20) CHARACTER SET latin1 COLLATE latin1_bin NULL INVISIBLE');
+        expect(changed('code', { type: 'varchar(20) COLLATE latin1_general_ci' })).toBe(
+            'MODIFY COLUMN `code` varchar(20) COLLATE latin1_general_ci NULL INVISIBLE'
+        );
+        expect(changed('code', { type: 'int' })).toBe('MODIFY COLUMN `code` int NULL INVISIBLE');
+        expect(changed('seen', { comment: 'x' })).toBe(
+            "MODIFY COLUMN `seen` timestamp(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) COMMENT 'x'"
+        );
+        expect(changed('seen', { type: 'datetime', defaultValue: null })).toBe('MODIFY COLUMN `seen` datetime NOT NULL ON UPDATE CURRENT_TIMESTAMP');
+        expect(changed('data', { name: 'payload' })).toBe(
+            'CHANGE COLUMN `data` `payload` longtext CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NULL CHECK (json_valid(`payload`))'
+        );
+    });
+
+    test('sees another case or spacing in the values of an ENUM and not in the words of a type', () => {
+        const enumerated: TableStructure = { ...structure, columns: [column('state', "enum('Open','On hold')")], primaryKey: [], indexes: [], foreignKeys: [] };
+        const original = draftOf(mysql, enumerated);
+        const retyped = (type: string): string[] => alterTableSql(mysql, 'shop', enumerated, { ...original, columns: [{ ...original.columns[0]!, type }] });
+
+        expect(retyped("ENUM('Open','On hold')")).toEqual([]);
+        expect(retyped("enum('open','On hold')")).toHaveLength(1);
+        expect(retyped("enum('Open','On  hold')")).toHaveLength(1);
     });
 
     test('adds, renames and drops an index', () => {

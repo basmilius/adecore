@@ -1,161 +1,205 @@
-import type { TableStructure } from '../protocol/index.ts';
+import type { Engine, TableStructure } from '../protocol/index.ts';
 
-const CLOSERS: Readonly<Record<string, string>> = { "'": "'", '"': '"', '`': '`', '[': ']' };
+const QUOTED: Readonly<Record<Engine, RegExp>> = {
+    sqlite: /'[^']*'|"[^"]*"|`[^`]*`|\[[^\]]*\]/g,
+    mysql: /'(?:[^'\\]|\\[\s\S])*'|"[^"]*"|`[^`]*`/g
+};
 
-interface Spot {
-    readonly index: number;
-    readonly char: string;
-    /* The number of parentheses open around it; a parenthesis counts for the level it sits in. */
-    readonly depth: number;
+// The quotes match along with the comments, so a comment mark inside one is left alone.
+const QUOTED_OR_COMMENT = /'[^']*'|"[^"]*"|`[^`]*`|\[[^\]]*\]|--[^\n]*|\/\*[\s\S]*?(?:\*\/|$)/g;
+
+/* SQLite keeps a statement as it was typed. A MySQL server writes its own, in which a comment mark holds an option such as `INVISIBLE`. */
+function withoutComments(sql: string, engine: Engine): string {
+    return engine === 'mysql' ? sql : sql.replace(QUOTED_OR_COMMENT, (part) => (part.startsWith('--') || part.startsWith('/*') ? ' ' : part));
 }
 
-/* The characters of SQL that are not inside a quote, for a scan that has to ignore a comma in a default or a comment. */
-function* unquoted(text: string, backslash: boolean): Generator<Spot> {
+/* The text with every quoted part blanked to `"`, character for character, so an index holds in both. */
+function unquoted(text: string, engine: Engine): string {
+    return text.replace(QUOTED[engine], (part) => '"'.repeat(part.length));
+}
+
+/* The text with what is inside parentheses blanked as well, so a pattern meets only the words of the definition itself. */
+export function outlineOf(text: string, engine: Engine): string {
     let depth = 0;
-    let closer: string | null = null;
 
-    for (let i = 0; i < text.length; i++) {
-        const char = text[i]!;
-
-        if (closer !== null) {
-            if (backslash && char === '\\' && closer === "'") {
-                i++;
-            } else if (char === closer) {
-                if (closer !== ']' && text[i + 1] === closer) {
-                    i++;
-                } else {
-                    closer = null;
-                }
-            }
-
-            continue;
-        }
-
-        if (char in CLOSERS) {
-            closer = CLOSERS[char]!;
-
-            continue;
-        }
-
+    return unquoted(text, engine).replace(/[\s\S]/g, (char) => {
         if (char === ')') {
             depth--;
         }
 
-        yield { index: i, char, depth };
+        const shown = depth === 0 ? char : '"';
 
         if (char === '(') {
             depth++;
         }
-    }
+
+        return shown;
+    });
 }
 
 export interface Definition {
-    /* The column and constraint definitions, each as written. */
+    /* The column and constraint definitions, each as written but for its comments. */
     readonly items: readonly string[];
     /* What follows the closing parenthesis: the table options. */
     readonly tail: string;
 }
 
-export function definitionOf(ddl: string | null): Definition | null {
+export function definitionOf(ddl: string | null, engine: Engine): Definition | null {
     if (ddl === null) {
         return null;
     }
 
-    // Only a MySQL statement reads a backslash as an escape, and only a MySQL statement quotes with backticks.
-    const backslash = ddl.includes('`');
-    let open = -1;
-    let close = -1;
-    const commas: number[] = [];
+    const text = withoutComments(ddl, engine);
+    const scanned = unquoted(text, engine);
+    const open = scanned.indexOf('(');
 
-    for (const { index, char, depth } of unquoted(ddl, backslash)) {
-        if (open < 0) {
-            if (char === '(' && depth === 0) {
-                open = index;
-            }
-        } else if (close < 0) {
-            if (char === ')' && depth === 0) {
-                close = index;
-            } else if (char === ',' && depth === 1) {
-                commas.push(index);
-            }
-        }
-    }
-
-    if (open < 0 || close < 0) {
+    if (open < 0) {
         return null;
     }
 
-    const bounds = [open, ...commas, close];
+    const items: string[] = [];
+    let start = open + 1;
+    let depth = 0;
+
+    for (let i = open; i < scanned.length; i++) {
+        const char = scanned[i];
+
+        if (char === '(') {
+            depth++;
+        } else if (char === ')') {
+            depth--;
+        }
+
+        if (depth === 0 || (char === ',' && depth === 1)) {
+            items.push(text.slice(start, i).trim());
+            start = i + 1;
+        }
+
+        if (depth === 0) {
+            return { items, tail: text.slice(start) };
+        }
+    }
+
+    return null;
+}
+
+const QUOTED_NAME = /^(?:'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\])/;
+
+function leadingName(item: string): string {
+    const quoted = QUOTED_NAME.exec(item)?.[0];
+
+    if (quoted === undefined) {
+        return /^[^\s(]*/.exec(item)![0];
+    }
+
+    const mark = quoted[0]!;
+    const name = quoted.slice(1, -1);
+
+    return mark === '[' ? name : name.replaceAll(mark + mark, mark);
+}
+
+/* What a column definition says and the structure leaves out. No field shows it, so it travels along unchanged. */
+export interface CarriedClauses {
+    /* `CHARACTER SET .. COLLATE ..`; empty for a column that follows its table. */
+    readonly collation: string;
+    /* `ON UPDATE CURRENT_TIMESTAMP`, whose precision has to be that of the type. */
+    readonly updatesClock: boolean;
+    /* Such as `INVISIBLE`. */
+    readonly attributes: string;
+    readonly checks: string;
+}
+
+export const NO_CLAUSES: CarriedClauses = { collation: '', updatesClock: false, attributes: '', checks: '' };
+
+export interface ColumnClauses {
+    /* `null` for a column that is not computed. */
+    readonly generated: string | null;
+    readonly carried: CarriedClauses;
+}
+
+const GENERATED = /\b(?:GENERATED\s+ALWAYS\s+)?AS\s*\("*\)(?:\s*(?:VIRTUAL|STORED|PERSISTENT)\b)?/gi;
+const COLLATION = /\b(?:CHARACTER\s+SET\s+\w+(?:\s+COLLATE\s+\w+)?|COLLATE\s+(?:\w+|"+))/gi;
+const ATTRIBUTE = /\b(?:INVISIBLE|SRID\s+\d+)\b/gi;
+const CHECK = /(?:\bCONSTRAINT\s+(?:\w+|"+)\s+)?\bCHECK\s*\("*\)/gi;
+
+function columnClausesIn(item: string, engine: Engine): ColumnClauses {
+    const outline = outlineOf(item, engine);
+    const written = (pattern: RegExp): string[] => [...outline.matchAll(pattern)].map((match) => item.slice(match.index, match.index + match[0].length));
 
     return {
-        items: bounds.slice(1).map((end, at) => ddl.slice(bounds[at]! + 1, end).trim()),
-        tail: ddl.slice(close + 1)
+        generated: written(GENERATED)[0] ?? null,
+        carried: {
+            collation: written(COLLATION)[0] ?? '',
+            updatesClock: /\bON\s+UPDATE\s+CURRENT_TIMESTAMP\b/i.test(outline),
+            attributes: written(ATTRIBUTE).join(' '),
+            checks: written(CHECK).join(' ')
+        }
     };
 }
 
-function leadingName(item: string): string | null {
-    const mark = item[0];
+export function columnClausesOf(ddl: string | null, engine: Engine): ReadonlyMap<string, ColumnClauses> {
+    const clauses = new Map<string, ColumnClauses>();
 
-    if (mark === '`' || mark === '"') {
-        const end = item.indexOf(mark, 1);
-
-        return end < 0 ? null : item.slice(1, end).replaceAll(mark + mark, mark);
-    }
-
-    if (mark === '[') {
-        const end = item.indexOf(']');
-
-        return end < 0 ? null : item.slice(1, end);
-    }
-
-    return /^[^\s(]+/.exec(item)?.[0] ?? null;
-}
-
-const AS_OPEN = /\b(?:GENERATED\s+ALWAYS\s+)?AS\s*\(/i;
-const AS_SUFFIX = /^\s*(?:VIRTUAL|STORED|PERSISTENT)\b/i;
-
-function generatedClauseOf(item: string): string | null {
-    // A default or a comment may hold the words, so the strings are blanked before the search.
-    const masked = item.replace(/'(?:[^']|'')*'/g, (text) => ' '.repeat(text.length));
-    const start = AS_OPEN.exec(masked);
-
-    if (start === null) {
-        return null;
-    }
-
-    const open = start.index + start[0].length - 1;
-    let end = -1;
-
-    for (const { index, char, depth } of unquoted(masked.slice(open), false)) {
-        if (char === ')' && depth === 0) {
-            end = open + index + 1;
-
-            break;
-        }
-    }
-
-    if (end < 0) {
-        return null;
-    }
-
-    const suffix = AS_SUFFIX.exec(masked.slice(end));
-
-    return item.slice(start.index, end + (suffix?.[0].length ?? 0)).trim();
-}
-
-export function generatedClausesOf(ddl: string | null): ReadonlyMap<string, string> {
-    const clauses = new Map<string, string>();
-
-    for (const item of definitionOf(ddl)?.items ?? []) {
+    for (const item of definitionOf(ddl, engine)?.items ?? []) {
         const name = leadingName(item);
-        const clause = name === null ? null : generatedClauseOf(item);
 
-        if (name !== null && clause !== null) {
-            clauses.set(name, clause);
+        // The columns come first, so a constraint never takes the place of a column named after its keyword.
+        if (!clauses.has(name)) {
+            clauses.set(name, columnClausesIn(item, engine));
         }
     }
 
     return clauses;
+}
+
+/* The `CHECK` constraints of the table itself, each as written. */
+export function tableChecksOf(ddl: string | null, engine: Engine): string[] {
+    const items = definitionOf(ddl, engine)?.items ?? [];
+
+    return items.filter((item) => /^(?:CONSTRAINT\s+(?:\w+|"+)\s+)?CHECK\s*\(/i.test(outlineOf(item, engine)));
+}
+
+interface ForeignKeyTiming {
+    readonly columns: readonly string[];
+    /* Such as `DEFERRABLE INITIALLY DEFERRED`. */
+    readonly clause: string;
+}
+
+const DEFERRABLE = /\b(?:NOT\s+)?DEFERRABLE(?:\s+INITIALLY\s+(?:DEFERRED|IMMEDIATE))?\b/i;
+
+export function foreignKeyTimingsOf(ddl: string | null, engine: Engine): ForeignKeyTiming[] {
+    return (definitionOf(ddl, engine)?.items ?? []).flatMap((item) => {
+        const outline = outlineOf(item, engine);
+        const clause = DEFERRABLE.exec(outline)?.[0];
+
+        if (clause === undefined) {
+            return [];
+        }
+
+        const listed = /\bFOREIGN\s+KEY\s*\(/i.test(outline) ? definitionOf(item, engine)!.items : [item];
+
+        return [{ columns: listed.map(leadingName), clause }];
+    });
+}
+
+/* Whether an SQLite table never hands out a rowid twice. Without the word an integer key still counts up, which is all a structure can tell. */
+export function declaresAutoIncrement(ddl: string): boolean {
+    return /\bAUTOINCREMENT\b/i.test(unquoted(withoutComments(ddl, 'sqlite'), 'sqlite'));
+}
+
+/* What an SQLite `CREATE INDEX` says from `ON`: the table, the columns or expressions, and the condition. */
+export function indexTargetOf(sql: string): string {
+    const text = withoutComments(sql, 'sqlite');
+
+    return text.slice(outlineOf(text, 'sqlite').search(/\bON\b/i)).trim();
+}
+
+/* The `WHERE ..` of a partial SQLite index; empty for one over every row. */
+export function indexConditionOf(sql: string): string {
+    const text = withoutComments(sql, 'sqlite');
+    const at = outlineOf(text, 'sqlite').search(/\bWHERE\b/i);
+
+    return at < 0 ? '' : text.slice(at).trim();
 }
 
 /* What the options of a table say, in the terms of both engines; the ones an engine has no word for stay empty. */
@@ -170,10 +214,14 @@ export interface TableOptions {
 
 export const NO_OPTIONS: TableOptions = { engine: '', charset: '', collation: '', comment: '', withoutRowid: false, strict: false };
 
-export function optionsOf(structure: Pick<TableStructure, 'ddl'>): TableOptions {
-    const tail = definitionOf(structure.ddl)?.tail ?? '';
+// The characters `SHOW CREATE TABLE` writes as an escape; it puts a backslash before no other but itself.
+const ESCAPED: Readonly<Record<string, string>> = { '0': '\0', n: '\n', r: '\r' };
 
-    const word = (pattern: RegExp): string => pattern.exec(tail)?.[1] ?? '';
+export function optionsOf(structure: Pick<TableStructure, 'ddl'>, engine: Engine): TableOptions {
+    const tail = definitionOf(structure.ddl, engine)?.tail ?? '';
+    const outline = outlineOf(tail, engine);
+
+    const word = (pattern: RegExp): string => pattern.exec(outline)?.[1] ?? '';
 
     const comment = /\bCOMMENT\s*=?\s*'((?:[^'\\]|''|\\.)*)'/i.exec(tail)?.[1] ?? '';
 
@@ -181,8 +229,8 @@ export function optionsOf(structure: Pick<TableStructure, 'ddl'>): TableOptions 
         engine: word(/\bENGINE\s*=\s*(\w+)/i),
         charset: word(/\b(?:DEFAULT\s+)?(?:CHARSET|CHARACTER\s+SET)\s*=?\s*(\w+)/i),
         collation: word(/\bCOLLATE\s*=?\s*(\w+)/i),
-        comment: comment.replaceAll("''", "'").replace(/\\(.)/g, '$1'),
-        withoutRowid: /\bWITHOUT\s+ROWID\b/i.test(tail),
-        strict: /\bSTRICT\b/i.test(tail)
+        comment: comment.replaceAll("''", "'").replace(/\\(.)/g, (_, char: string) => ESCAPED[char] ?? char),
+        withoutRowid: /\bWITHOUT\s+ROWID\b/i.test(outline),
+        strict: /\bSTRICT\b/i.test(outline)
     };
 }

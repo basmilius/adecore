@@ -2,7 +2,7 @@ import { sqlLiteral } from '../sql.ts';
 import { columnSql } from './column.ts';
 import { columnList, quote, sqliteSchemaPrefix, tableName, type Dialect } from './dialect.ts';
 import { isAutoIndex, type ForeignKeyDraft, type IndexDraft, type TableDraft } from './draft.ts';
-import type { TableOptions } from './parse.ts';
+import { indexConditionOf, indexTargetOf, type TableOptions } from './parse.ts';
 
 const INDENT = '    ';
 
@@ -27,6 +27,10 @@ export function foreignKeySql(dialect: Dialect, schema: string, foreignKey: Fore
 
     if (foreignKey.onDelete !== null) {
         parts.push(`ON DELETE ${foreignKey.onDelete}`);
+    }
+
+    if (foreignKey.timing !== undefined) {
+        parts.push(foreignKey.timing);
     }
 
     return parts.join(' ');
@@ -58,8 +62,20 @@ export function inlineIndexSql(dialect: Dialect, index: IndexDraft): string {
     ].join(' ');
 }
 
-export function createIndexSql(dialect: Dialect, schema: string, table: string, index: Pick<IndexDraft, 'name' | 'columns' | 'unique'>): string {
-    return `CREATE ${index.unique ? 'UNIQUE ' : ''}INDEX ${dialect.engine === 'sqlite' ? sqliteSchemaPrefix(dialect, schema) : ''}${quote(dialect, index.name)} ON ${tableName(dialect, dialect.engine === 'sqlite' ? '' : schema, table)} (${columnList(dialect, index.columns)})`;
+function createIndexHead(dialect: Dialect, schema: string, index: Pick<IndexDraft, 'name' | 'unique'>): string {
+    return `CREATE ${index.unique ? 'UNIQUE ' : ''}INDEX ${dialect.engine === 'sqlite' ? sqliteSchemaPrefix(dialect, schema) : ''}${quote(dialect, index.name)}`;
+}
+
+export function createIndexSql(dialect: Dialect, schema: string, table: string, index: Pick<IndexDraft, 'name' | 'columns' | 'unique' | 'sql'>): string {
+    const target = `ON ${tableName(dialect, dialect.engine === 'sqlite' ? '' : schema, table)} (${columnList(dialect, index.columns)})`;
+    const condition = index.sql === undefined ? '' : indexConditionOf(index.sql);
+
+    return `${createIndexHead(dialect, schema, index)} ${condition === '' ? target : `${target} ${condition}`}`;
+}
+
+/* An index whose columns the person left alone, made as it was: an expression, an order or a collation is only in its own statement. */
+export function recreateIndexSql(dialect: Dialect, schema: string, table: string, index: IndexDraft): string {
+    return index.sql === undefined ? createIndexSql(dialect, schema, table, index) : `${createIndexHead(dialect, schema, index)} ${indexTargetOf(index.sql)}`;
 }
 
 interface CreateParts {
@@ -99,6 +115,8 @@ export function createTableParts(dialect: Dialect, schema: string, draft: TableD
     for (const foreignKey of draft.foreignKeys) {
         lines.push(foreignKeySql(dialect, schema, foreignKey));
     }
+
+    lines.push(...draft.checks);
 
     const options = sqlite ? sqliteOptionsSql(draft.options).join(', ') : mysqlOptionsSql(draft.options).join(' ');
     const head = `CREATE TABLE ${tableName(dialect, schema, name)} (\n${lines.map((line) => INDENT + line).join(',\n')}\n)`;

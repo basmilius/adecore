@@ -33,6 +33,7 @@ import {
     emptyDraft,
     renameTableSql,
     truncateTableSql,
+    validateDraft,
     type ColumnDraft,
     type Dialect,
     type TableDraft
@@ -178,7 +179,7 @@ function defineSuite(label: string, open: () => Promise<Target>, close: (target:
             expectStatements?.(statements);
             await run(statements);
             current = await read(next.name);
-            draft = draftOf(current);
+            draft = draftOf(target.dialect, current);
             expect(shapeOf(target.dialect, draft)).toEqual(shapeOf(target.dialect, next));
             expect(alterTableSql(target.dialect, target.schema, current, draft)).toEqual([]);
 
@@ -248,7 +249,7 @@ function defineSuite(label: string, open: () => Promise<Target>, close: (target:
 
             await run(createTableSql(dialect, schema, draft));
             current = await read('notes');
-            expect(shapeOf(dialect, draftOf(current))).toEqual(shapeOf(dialect, draft));
+            expect(shapeOf(dialect, draftOf(target.dialect, current))).toEqual(shapeOf(dialect, draft));
             expect(current.primaryKey).toEqual(['id']);
             expect(current.columns.find((candidate) => candidate.name === 'title_length')?.generated).toBe(true);
 
@@ -258,7 +259,7 @@ function defineSuite(label: string, open: () => Promise<Target>, close: (target:
             ]);
 
             expectedRows = 3;
-            draft = draftOf(current);
+            draft = draftOf(target.dialect, current);
             expect(alterTableSql(dialect, schema, current, draft)).toEqual([]);
         });
 
@@ -411,7 +412,7 @@ function defineSuite(label: string, open: () => Promise<Target>, close: (target:
             ]);
 
             const before = await read('pages');
-            const original = draftOf(before);
+            const original = draftOf(dialect, before);
             expect(original.indexes.map((index) => index.name)).toEqual(['sqlite_autoindex_pages_1']);
 
             const renamed: TableDraft = {
@@ -422,11 +423,14 @@ function defineSuite(label: string, open: () => Promise<Target>, close: (target:
 
             await run(alterTableSql(dialect, schema, before, renamed));
             const middle = await read('pages');
-            expect(shapeOf(dialect, draftOf(middle))).toEqual(shapeOf(dialect, renamed));
+            expect(shapeOf(dialect, draftOf(dialect, middle))).toEqual(shapeOf(dialect, renamed));
             const duplicate = await target.session.execute(`INSERT INTO "pages" (handle) VALUES ('a')`);
             expect(duplicate.results[0]?.kind).toBe('error');
 
-            const dropped: TableDraft = removeColumn(draftOf(middle), draftOf(middle).columns.find((candidate) => candidate.name === 'handle')!.key);
+            const dropped: TableDraft = removeColumn(
+                draftOf(dialect, middle),
+                draftOf(dialect, middle).columns.find((candidate) => candidate.name === 'handle')!.key
+            );
             await run(alterTableSql(dialect, schema, middle, dropped));
             const after = await read('pages');
             expect(after.columns.map((candidate) => candidate.name)).toEqual(['id', 'title']);
@@ -434,11 +438,71 @@ function defineSuite(label: string, open: () => Promise<Target>, close: (target:
             expect(await target.session.count(schema, 'pages')).toBe(2);
         });
 
+        test.skipIf(mysql)('a rebuild keeps the triggers and the partial and expression indexes the helper reported', async () => {
+            const { dialect, schema, session } = target;
+            const index = 'CREATE UNIQUE INDEX people_name ON "people" (lower(name)) WHERE name <> \'\'';
+            const trigger = 'CREATE TRIGGER people_touch AFTER UPDATE ON "people" BEGIN SELECT 1; SELECT 2; END';
+            await run([`CREATE TABLE "people" (id INTEGER PRIMARY KEY, name TEXT, born TEXT)`, index, trigger]);
+
+            const before = await read('people');
+            const original = draftOf(dialect, before);
+            const retyped = patchColumn(original, original.columns[2]!.key, { type: 'INTEGER' });
+            expect(validateDraft(dialect, retyped, original)).toEqual([]);
+            const statements = alterTableSql(dialect, schema, before, retyped);
+            expect(statements[0]).toBe('PRAGMA foreign_keys=OFF');
+
+            await run(statements);
+            const after = await read('people');
+            expect(after.triggers).toEqual(before.triggers!);
+            expect(after.indexes).toEqual([{ ...before.indexes[0]!, sql: index.replace('people_name', '"people_name"') }]);
+            expect(after.ddl).not.toContain('AUTOINCREMENT');
+            await session.execute('DROP TABLE "people"');
+        });
+
+        test.skipIf(!mysql)('a changed column keeps its collation, its clock and its check, and a new one goes before the one moved behind it', async () => {
+            const { dialect, schema, session } = target;
+
+            await run([
+                [
+                    'CREATE TABLE `events` (',
+                    '`id` int NOT NULL,',
+                    '`code` varchar(20) CHARACTER SET latin1 COLLATE latin1_bin,',
+                    '`seen` timestamp(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),',
+                    "`day` date CHECK (`day` > '2000-01-01')) ENGINE=InnoDB"
+                ].join('\n')
+            ]);
+
+            const before = await read('events');
+            const original = draftOf(dialect, before);
+            const [id, code, seen, day] = original.columns;
+
+            const next: TableDraft = {
+                ...original,
+                columns: [
+                    id!,
+                    { ...day!, name: 'date' },
+                    column('added', 'date', { defaultValue: 'CURRENT_DATE' }),
+                    { ...code!, comment: 'Short' },
+                    { ...seen!, name: 'touched', type: 'timestamp', defaultValue: 'CURRENT_TIMESTAMP' }
+                ]
+            };
+
+            await run(alterTableSql(dialect, schema, before, next));
+            const after = await read('events');
+            const kept = draftOf(dialect, after);
+            expect(kept.columns.map((candidate) => candidate.name)).toEqual(['id', 'date', 'added', 'code', 'touched']);
+            expect(kept.columns[3]!.carried.collation).toBe('CHARACTER SET latin1 COLLATE latin1_bin');
+            expect(kept.columns[4]!.carried.updatesClock).toBe(true);
+
+            const refused = await session.execute("INSERT INTO `events` (`id`, `date`) VALUES (1, '1999-01-01')", { schema });
+            expect(refused.results[0]?.kind).toBe('error');
+        });
+
         test.skipIf(mysql)('puts the session back after a rebuild the data refuses', async () => {
             const { dialect, schema, session } = target;
             await run([`CREATE TABLE "guarded" (id INTEGER PRIMARY KEY, name TEXT)`, `INSERT INTO "guarded" (name) VALUES ('a'), (NULL)`]);
             const before = await read('guarded');
-            const original = draftOf(before);
+            const original = draftOf(dialect, before);
 
             const strict = {
                 ...original,
@@ -500,15 +564,15 @@ function defineSuite(label: string, open: () => Promise<Target>, close: (target:
             await run(createTableSql(dialect, schema, parent));
             await run(createTableSql(dialect, schema, child));
             const created = await read('line items');
-            expect(shapeOf(dialect, draftOf(created))).toEqual(shapeOf(dialect, parent));
-            expect(shapeOf(dialect, draftOf(await read('line notes'))).foreignKeys[0]!.columns).toEqual(['order', 'group']);
+            expect(shapeOf(dialect, draftOf(dialect, created))).toEqual(shapeOf(dialect, parent));
+            expect(shapeOf(dialect, draftOf(dialect, await read('line notes'))).foreignKeys[0]!.columns).toEqual(['order', 'group']);
 
             const quoted = (name: string): string => (mysql ? `\`${name}\`` : `"${name}"`);
 
             await run([`INSERT INTO ${quoted('line items')} (${quoted('order')}, ${quoted('group')}) VALUES (1, 1), (1, 2)`]);
             await run([`INSERT INTO ${quoted('line notes')} (${quoted('order')}, ${quoted('group')}, note) VALUES (1, 2, 'kept')`]);
 
-            const renamed = draftOf(created);
+            const renamed = draftOf(dialect, created);
 
             const next: TableDraft = {
                 ...renamed,
@@ -519,8 +583,8 @@ function defineSuite(label: string, open: () => Promise<Target>, close: (target:
 
             await run(alterTableSql(dialect, schema, created, next));
             const after = await read('line things');
-            expect(shapeOf(dialect, draftOf(after))).toEqual(shapeOf(dialect, next));
-            expect(alterTableSql(dialect, schema, after, draftOf(after))).toEqual([]);
+            expect(shapeOf(dialect, draftOf(dialect, after))).toEqual(shapeOf(dialect, next));
+            expect(alterTableSql(dialect, schema, after, draftOf(dialect, after))).toEqual([]);
             expect(await target.session.count(schema, 'line things')).toBe(2);
 
             const notes = await read('line notes');

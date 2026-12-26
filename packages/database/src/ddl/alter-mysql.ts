@@ -53,23 +53,21 @@ export function mysqlAlterSql(dialect: Dialect, schema: string, original: TableD
     }
 
     for (const kept of diff.keptColumns) {
-        const verb = kept.renamed ? 'CHANGE' : 'MODIFY';
-
-        if (split) {
-            if (kept.renamed || kept.redefined) {
-                early.push(column(verb, kept.column, kept.original.name, null));
-            }
-
-            if (kept.moved) {
-                late.push(column('MODIFY', kept.column, null, positionSql(dialect, kept.after)));
-            }
-        } else if (kept.renamed || kept.redefined || kept.moved) {
-            early.push(column(verb, kept.column, kept.original.name, kept.moved ? positionSql(dialect, kept.after) : null));
+        if (kept.renamed || (kept.redefined && !kept.moved)) {
+            early.push(column(kept.renamed ? 'CHANGE' : 'MODIFY', kept.column, kept.original.name, null));
         }
     }
 
-    for (const added of diff.addedColumns) {
-        late.push(column('ADD', added.column, null, added.placed ? positionSql(dialect, added.after) : null));
+    // The server looks a position up among the columns placed so far, so moves and adds go in the order of the draft.
+    for (const target of draft.columns) {
+        const moved = diff.keptColumns.find((kept) => kept.moved && kept.column === target);
+        const added = diff.addedColumns.find((candidate) => candidate.column === target);
+
+        if (moved !== undefined) {
+            late.push(column('MODIFY', target, null, positionSql(dialect, moved.after)));
+        } else if (added !== undefined) {
+            late.push(column('ADD', target, null, added.placed ? positionSql(dialect, added.after) : null));
+        }
     }
 
     if (diff.primaryKeyChanged && draft.primaryKey.length > 0) {

@@ -1,3 +1,4 @@
+import { Database } from 'bun:sqlite';
 import { describe, expect, test } from 'bun:test';
 import type { ColumnInfo, TableStructure } from '../protocol/index.ts';
 import { alterTableSql, createTableSql, dialectOf, draftOf, emptyColumn, emptyDraft, type ColumnDraft, type TableDraft } from './index.ts';
@@ -38,7 +39,7 @@ const structure: TableStructure = {
     ddl: 'CREATE TABLE notes (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, title TEXT NOT NULL, body TEXT UNIQUE, author_id INTEGER) STRICT'
 };
 
-const base = draftOf(structure);
+const base = draftOf(sqlite, structure);
 
 function alter(draft: TableDraft, schema = 'main', old = sqlite): string[] {
     return alterTableSql(old, schema, structure, draft);
@@ -167,16 +168,17 @@ describe('alterTableSql for SQLite', () => {
             [
                 'CREATE TABLE "new_notes" (',
                 '    "id" INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,',
-                '    "heading" VARCHAR(5) NOT NULL,',
+                '    "title" VARCHAR(5) NOT NULL,',
                 '    "body" TEXT,',
                 '    "author_id" INTEGER,',
                 '    UNIQUE ("body")',
                 ') STRICT'
             ].join('\n'),
-            'INSERT INTO "new_notes" ("id", "heading", "body", "author_id") SELECT "id", "title", "body", "author_id" FROM "notes"',
+            'INSERT INTO "new_notes" ("id", "title", "body", "author_id") SELECT "id", "title", "body", "author_id" FROM "notes"',
             'DROP TABLE "notes"',
             'ALTER TABLE "new_notes" RENAME TO "notes"',
             'CREATE INDEX "idx_title" ON "notes" ("title")',
+            'ALTER TABLE "notes" RENAME COLUMN "title" TO "heading"',
             'PRAGMA foreign_key_check',
             'COMMIT',
             'PRAGMA foreign_keys=ON'
@@ -248,5 +250,166 @@ describe('alterTableSql for SQLite', () => {
     test('rebuilds when a column of a UNIQUE constraint is dropped', () => {
         const draft: TableDraft = { ...base, columns: base.columns.filter((candidate) => candidate.name !== 'body'), indexes: [base.indexes[0]!] };
         expect(alter(draft)[0]).toBe('PRAGMA foreign_keys=OFF');
+    });
+});
+
+/* What the tabs of the designer do not show: comments, collations, checks, a computed column, an expression index with a condition and a trigger. */
+const PEOPLE = [
+    'CREATE TABLE people (',
+    "    id INTEGER PRIMARY KEY, -- the person's own number",
+    '    name TEXT NOT NULL COLLATE NOCASE CHECK (length(name) > 0),',
+    '    born INTEGER CONSTRAINT alive CHECK (born > 1900),',
+    '    -- computed',
+    '    age INTEGER GENERATED ALWAYS AS (2000 - born) STORED, /* not a "quote */',
+    '    parent INTEGER REFERENCES people (id) DEFERRABLE INITIALLY DEFERRED,',
+    '    CONSTRAINT past CHECK (born < 3000)',
+    ') STRICT'
+].join('\n');
+
+const LIVING = 'CREATE UNIQUE INDEX living ON people (lower(name), born DESC) WHERE born > 1950';
+const GREET = 'CREATE TRIGGER greet AFTER INSERT ON people BEGIN INSERT INTO greeted VALUES (new.name); END';
+
+const people: TableStructure = {
+    schema: 'main',
+    name: 'people',
+    kind: 'table',
+    columns: [
+        column('id', 'INTEGER', { nullable: false, autoIncrement: true }),
+        column('name', 'TEXT', { nullable: false }),
+        column('born', 'INTEGER'),
+        column('age', 'INTEGER', { generated: true }),
+        column('parent', 'INTEGER')
+    ],
+    primaryKey: ['id'],
+    rowKey: ['id'],
+    indexes: [{ name: 'living', columns: ['born'], unique: true, primary: false, sql: LIVING }],
+    foreignKeys: [
+        {
+            name: null,
+            columns: ['parent'],
+            referencedSchema: 'main',
+            referencedTable: 'people',
+            referencedColumns: ['id'],
+            onUpdate: null,
+            onDelete: null
+        }
+    ],
+    triggers: [{ name: 'greet', timing: 'AFTER', event: 'INSERT', sql: GREET }],
+    ddl: PEOPLE
+};
+
+const everyone = draftOf(sqlite, people);
+
+function peopleWith(changes: Readonly<Record<string, Partial<ColumnDraft>>>, rest: Partial<TableDraft> = {}): TableDraft {
+    const names = (list: readonly string[]): string[] => list.map((name) => changes[name]?.name ?? name);
+
+    return {
+        ...everyone,
+        columns: everyone.columns.map((candidate) => ({ ...candidate, ...changes[candidate.name] })),
+        primaryKey: names(everyone.primaryKey),
+        indexes: everyone.indexes.map((index) => ({ ...index, columns: names(index.columns) })),
+        foreignKeys: everyone.foreignKeys.map((key) => ({ ...key, columns: names(key.columns), referencedColumns: names(key.referencedColumns) })),
+        ...rest
+    };
+}
+
+/* The people, a table that references them and one the trigger fills, after the statements for `draft` ran. */
+function applied(draft: TableDraft): Database {
+    const db = new Database(':memory:', { strict: true });
+
+    const setup = [
+        // The SQLite of macOS turns this on, unlike the one in the helper.
+        'PRAGMA legacy_alter_table=OFF',
+        PEOPLE,
+        LIVING,
+        'CREATE TABLE greeted (name TEXT)',
+        GREET,
+        'CREATE TABLE pets (owner INTEGER REFERENCES people (id))',
+        "INSERT INTO people (name, born) VALUES ('Ada', 1815 + 100), ('Linus', 1969)",
+        'INSERT INTO pets VALUES (2)'
+    ];
+
+    for (const statement of [...setup, ...alterTableSql(sqlite, 'main', people, draft)]) {
+        db.run(statement);
+    }
+
+    return db;
+}
+
+function sqlIn(db: Database, name: string): string {
+    return db.query<{ sql: string }, [string]>('SELECT sql FROM sqlite_schema WHERE name = ?').get(name)!.sql;
+}
+
+describe('a table SQLite rebuilt', () => {
+    test('keeps its triggers, checks, collations, computed columns and the expressions and conditions of its indexes', () => {
+        const db = applied(peopleWith({ born: { type: 'ANY' } }));
+        expect(sqlIn(db, 'greet')).toBe(GREET);
+        expect(sqlIn(db, 'living')).toBe('CREATE UNIQUE INDEX "living" ON people (lower(name), born DESC) WHERE born > 1950');
+        expect(sqlIn(db, 'people')).toBe(
+            [
+                'CREATE TABLE "people" (',
+                '    "id" INTEGER NOT NULL,',
+                '    "name" TEXT COLLATE NOCASE NOT NULL CHECK (length(name) > 0),',
+                '    "born" ANY CONSTRAINT alive CHECK (born > 1900),',
+                '    "age" INTEGER GENERATED ALWAYS AS (2000 - born) STORED,',
+                '    "parent" INTEGER,',
+                '    PRIMARY KEY ("id"),',
+                '    FOREIGN KEY ("parent") REFERENCES "people" ("id") DEFERRABLE INITIALLY DEFERRED,',
+                '    CONSTRAINT past CHECK (born < 3000)',
+                ') STRICT'
+            ].join('\n')
+        );
+        expect(db.query('SELECT id, name, age FROM people ORDER BY id').values()).toEqual([
+            [1, 'Ada', 85],
+            [2, 'Linus', 31]
+        ]);
+    });
+
+    test('carries new names of the table and its columns into everything that names them', () => {
+        const db = applied(peopleWith({ id: { name: 'number' }, name: { name: 'id' }, born: { name: 'year', type: 'ANY' } }, { name: 'persons' }));
+        db.run('PRAGMA foreign_keys=ON');
+        db.run("INSERT INTO persons (id, year) VALUES ('Grace', 1960)");
+        db.run('INSERT INTO pets VALUES (3)');
+        expect(db.query('SELECT name FROM greeted').values()).toEqual([['Ada'], ['Linus'], ['Grace']]);
+        expect(sqlIn(db, 'pets')).toContain('REFERENCES "persons" ("number")');
+        expect(sqlIn(db, 'living')).toContain('(lower("id"), "year" DESC) WHERE "year" > 1950');
+        expect(db.query('SELECT age FROM persons WHERE number = 3').values()).toEqual([[40]]);
+        expect(() => db.run('INSERT INTO pets VALUES (9)')).toThrow('FOREIGN KEY');
+        expect(() => db.run("INSERT INTO persons (id) VALUES ('')")).toThrow('CHECK');
+    });
+
+    test('gives a new column the name a kept one had', () => {
+        const draft = peopleWith({ born: { name: 'year' } });
+        const db = applied({ ...draft, columns: [added('born', 'TEXT'), ...draft.columns] });
+        expect(db.query('SELECT born, year FROM people ORDER BY id').values()).toEqual([
+            [null, 1915],
+            [null, 1969]
+        ]);
+    });
+});
+
+describe('renaming columns in SQLite', () => {
+    test('passes names on and swaps them in an order the server takes', () => {
+        const chained = applied(peopleWith({ name: { name: 'born' }, born: { name: 'year' } }));
+        expect(chained.query('SELECT born, year FROM people WHERE id = 2').values()).toEqual([['Linus', 1969]]);
+
+        const swapped = applied(peopleWith({ name: { name: 'born' }, born: { name: 'name' } }));
+        expect(swapped.query('SELECT born, name FROM people WHERE id = 2').values()).toEqual([['Linus', 1969]]);
+        expect(alterTableSql(sqlite, 'main', people, peopleWith({ name: { name: 'born' }, born: { name: 'name' } }))).toEqual([
+            'ALTER TABLE "people" RENAME COLUMN "name" TO "new_born"',
+            'ALTER TABLE "people" RENAME COLUMN "born" TO "name"',
+            'ALTER TABLE "people" RENAME COLUMN "new_born" TO "born"'
+        ]);
+    });
+
+    test('renames an index without losing its expression or condition', () => {
+        const draft = peopleWith({ born: { name: 'year' } });
+        const db = applied({ ...draft, indexes: draft.indexes.map((index) => ({ ...index, name: 'alive' })) });
+        expect(sqlIn(db, 'alive')).toContain('(lower(name), "year" DESC) WHERE "year" > 1950');
+    });
+
+    test('keeps the condition of an index whose columns change', () => {
+        const [statement] = alterTableSql(sqlite, 'main', people, { ...everyone, indexes: [{ ...everyone.indexes[0]!, columns: ['name'] }] }).slice(1);
+        expect(statement).toBe('CREATE UNIQUE INDEX "living" ON "people" ("name") WHERE born > 1950');
     });
 });

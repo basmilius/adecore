@@ -10,17 +10,18 @@ export interface Plan {
 }
 
 export function planOf(dialect: Dialect, schema: string, structure: TableStructure | null, draft: TableDraft): Plan {
-    const problems = validateDraft(dialect, draft);
+    const original = structure === null ? null : draftOf(dialect, structure);
+    const problems = validateDraft(dialect, draft, original);
 
     if (problems.length > 0) {
         return { problems, statements: [], destructive: false };
     }
 
-    if (structure === null) {
+    if (structure === null || original === null) {
         return { problems, statements: createTableSql(dialect, schema, draft), destructive: false };
     }
 
-    return { problems, statements: alterTableSql(dialect, schema, structure, draft), destructive: dropsColumns(draftOf(structure), draft) };
+    return { problems, statements: alterTableSql(dialect, schema, structure, draft), destructive: dropsColumns(original, draft) };
 }
 
 export function scriptOf(statements: readonly string[]): string {
