@@ -75,6 +75,54 @@ export function fakeClaude(io: FakeIo): FakeProgram {
     const usage = { input_tokens: 10, cache_creation_input_tokens: 100, cache_read_input_tokens: 1000, output_tokens: 5 };
     const noUsage = { input_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 0 };
 
+    const init = (fields: Record<string, unknown> = {}): void => {
+        out({
+            type: 'system',
+            subtype: 'init',
+            session_id: sessionId,
+            model,
+            claude_code_version: FAKE_CLAUDE_VERSION,
+            cwd: io.cwd,
+            tools: ['Bash'],
+            slash_commands: [],
+            argv: args,
+            ...fields
+        });
+    };
+
+    const assistant = (content: unknown[], fields: Record<string, unknown> = {}): void => {
+        out({
+            type: 'assistant',
+            message: { id: `msg_${nonce}_${++messageCounter}`, model, role: 'assistant', content, usage },
+            ...fields,
+            session_id: sessionId
+        });
+    };
+
+    const toolResult = (toolUseId: string, content: string, isError = false, fields: Record<string, unknown> = {}): void => {
+        out({
+            type: 'user',
+            message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: toolUseId, content, is_error: isError }] },
+            ...fields,
+            session_id: sessionId
+        });
+    };
+
+    const taskStopped = (taskId: string, toolUseId: string): void => {
+        out({ type: 'system', subtype: 'task_updated', task_id: taskId, patch: { status: 'killed', end_time: 0 }, session_id: sessionId });
+
+        out({
+            type: 'system',
+            subtype: 'task_notification',
+            task_id: taskId,
+            tool_use_id: toolUseId,
+            status: 'stopped',
+            output_file: '',
+            summary: 'Stopped',
+            session_id: sessionId
+        });
+    };
+
     const assistantText = (text: string): void => {
         const id = `msg_${nonce}_${++messageCounter}`;
         out({ type: 'stream_event', event: { type: 'message_start', message: { id, model } }, session_id: sessionId });
@@ -169,29 +217,13 @@ export function fakeClaude(io: FakeIo): FakeProgram {
 
     // What a subagent's own work looks like on the wire: frames of its own, under the call that spawned it.
     const subagentWork = (agentToolUseId: string, report: string): void => {
-        const child = (content: unknown[]): void => {
-            out({
-                type: 'assistant',
-                message: { id: `msg_${nonce}_${++messageCounter}`, model, role: 'assistant', content, usage },
-                parent_tool_use_id: agentToolUseId,
-                subagent_type: 'general-purpose',
-                session_id: sessionId
-            });
-        };
+        const underCall = { parent_tool_use_id: agentToolUseId };
+        const underAgent = { ...underCall, subagent_type: 'general-purpose' };
 
-        const childResult = (toolUseId: string, content: string): void => {
-            out({
-                type: 'user',
-                message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: toolUseId, content, is_error: false }] },
-                parent_tool_use_id: agentToolUseId,
-                session_id: sessionId
-            });
-        };
-
-        child([{ type: 'tool_use', id: `${agentToolUseId}_read`, name: 'Read', input: { file_path: 'README.md' } }]);
-        childResult(`${agentToolUseId}_read`, '# Notes');
-        child([{ type: 'tool_use', id: `${agentToolUseId}_bash`, name: 'Bash', input: { command: 'ls', description: 'List files' } }]);
-        childResult(`${agentToolUseId}_bash`, 'README.md');
+        assistant([{ type: 'tool_use', id: `${agentToolUseId}_read`, name: 'Read', input: { file_path: 'README.md' } }], underAgent);
+        toolResult(`${agentToolUseId}_read`, '# Notes', false, underCall);
+        assistant([{ type: 'tool_use', id: `${agentToolUseId}_bash`, name: 'Bash', input: { command: 'ls', description: 'List files' } }], underAgent);
+        toolResult(`${agentToolUseId}_bash`, 'README.md', false, underCall);
 
         out({
             type: 'system',
@@ -205,7 +237,7 @@ export function fakeClaude(io: FakeIo): FakeProgram {
             session_id: sessionId
         });
 
-        child([{ type: 'text', text: report }]);
+        assistant([{ type: 'text', text: report }], underAgent);
     };
 
     // The footer the CLI appends to a foreground report, in its own words.
@@ -250,18 +282,7 @@ export function fakeClaude(io: FakeIo): FakeProgram {
         }
 
         backgroundAgents.delete(taskId);
-        out({ type: 'system', subtype: 'task_updated', task_id: taskId, patch: { status: 'killed', end_time: 0 }, session_id: sessionId });
-
-        out({
-            type: 'system',
-            subtype: 'task_notification',
-            task_id: taskId,
-            tool_use_id: toolUseId,
-            status: 'stopped',
-            output_file: '',
-            summary: 'Stopped',
-            session_id: sessionId
-        });
+        taskStopped(taskId, toolUseId);
     };
 
     // The two foreground subagents of `two subagents` that have not settled; the turn stays open until both have.
@@ -275,28 +296,10 @@ export function fakeClaude(io: FakeIo): FakeProgram {
         }
 
         if (stopped) {
-            out({ type: 'system', subtype: 'task_updated', task_id: name, patch: { status: 'killed', end_time: 0 }, session_id: sessionId });
-
-            out({
-                type: 'system',
-                subtype: 'task_notification',
-                task_id: name,
-                tool_use_id: toolUseId,
-                status: 'stopped',
-                output_file: '',
-                summary: 'Stopped',
-                session_id: sessionId
-            });
+            taskStopped(name, toolUseId);
         }
 
-        out({
-            type: 'user',
-            message: {
-                role: 'user',
-                content: [{ type: 'tool_result', tool_use_id: toolUseId, content: stopped ? 'Stopped' : `${name} done`, is_error: stopped }]
-            },
-            session_id: sessionId
-        });
+        toolResult(toolUseId, stopped ? 'Stopped' : `${name} done`, stopped);
 
         if (openTwo.size === 0) {
             assistantText('summarized B');
@@ -308,31 +311,11 @@ export function fakeClaude(io: FakeIo): FakeProgram {
     const finishBackgroundAgent = (command: string, allowed: boolean, message: string | undefined): void => {
         const toolUseId = 'toolu_bgask';
 
-        out({
-            type: 'user',
-            message: {
-                role: 'user',
-                content: [
-                    {
-                        type: 'tool_result',
-                        tool_use_id: `${toolUseId}_bash`,
-                        content: allowed ? `ran: ${command}` : (message ?? 'denied by user'),
-                        is_error: !allowed
-                    }
-                ]
-            },
-            parent_tool_use_id: toolUseId,
-            session_id: sessionId
-        });
+        toolResult(`${toolUseId}_bash`, allowed ? `ran: ${command}` : (message ?? 'denied by user'), !allowed, { parent_tool_use_id: toolUseId });
 
         const report = allowed ? `the agent ran ${command}` : 'the agent could not run it';
 
-        out({
-            type: 'assistant',
-            message: { id: `msg_${nonce}_${++messageCounter}`, model, role: 'assistant', content: [{ type: 'text', text: report }], usage },
-            parent_tool_use_id: toolUseId,
-            session_id: sessionId
-        });
+        assistant([{ type: 'text', text: report }], { parent_tool_use_id: toolUseId });
 
         out({
             type: 'system',
@@ -345,17 +328,7 @@ export function fakeClaude(io: FakeIo): FakeProgram {
             session_id: sessionId
         });
 
-        out({
-            type: 'system',
-            subtype: 'init',
-            session_id: sessionId,
-            model,
-            claude_code_version: FAKE_CLAUDE_VERSION,
-            cwd: io.cwd,
-            tools: ['Bash'],
-            slash_commands: [],
-            argv: args
-        });
+        init();
         assistantText(report);
         result();
     };
@@ -375,19 +348,7 @@ export function fakeClaude(io: FakeIo): FakeProgram {
                 ['a-one', 'toolu_two_a'],
                 ['a-two', 'toolu_two_b']
             ] as const) {
-                out({
-                    type: 'assistant',
-                    message: {
-                        id: `msg_${nonce}_${++messageCounter}`,
-                        model,
-                        role: 'assistant',
-                        content: [
-                            { type: 'tool_use', id: toolUseId, name: 'Agent', input: { description: name, subagent_type: 'general-purpose', prompt: name } }
-                        ],
-                        usage
-                    },
-                    session_id: sessionId
-                });
+                assistant([{ type: 'tool_use', id: toolUseId, name: 'Agent', input: { description: name, subagent_type: 'general-purpose', prompt: name } }]);
 
                 out({
                     type: 'system',
@@ -437,19 +398,7 @@ export function fakeClaude(io: FakeIo): FakeProgram {
             const command = first.slice(20).trim() || 'ls';
             const toolUseId = 'toolu_bgask';
 
-            out({
-                type: 'assistant',
-                message: {
-                    id: `msg_${nonce}_${++messageCounter}`,
-                    model,
-                    role: 'assistant',
-                    content: [
-                        { type: 'tool_use', id: toolUseId, name: 'Agent', input: { description: 'check files', prompt: command, run_in_background: true } }
-                    ],
-                    usage
-                },
-                session_id: sessionId
-            });
+            assistant([{ type: 'tool_use', id: toolUseId, name: 'Agent', input: { description: 'check files', prompt: command, run_in_background: true } }]);
 
             out({
                 type: 'system',
@@ -463,28 +412,10 @@ export function fakeClaude(io: FakeIo): FakeProgram {
                 session_id: sessionId
             });
 
-            out({
-                type: 'user',
-                message: {
-                    role: 'user',
-                    content: [{ type: 'tool_result', tool_use_id: toolUseId, content: 'Async agent launched successfully.', is_error: false }]
-                },
-                session_id: sessionId
-            });
+            toolResult(toolUseId, 'Async agent launched successfully.');
 
             const ask = (): void => {
-                out({
-                    type: 'assistant',
-                    message: {
-                        id: `msg_${nonce}_${++messageCounter}`,
-                        model,
-                        role: 'assistant',
-                        content: [{ type: 'tool_use', id: `${toolUseId}_bash`, name: 'Bash', input: { command } }],
-                        usage
-                    },
-                    parent_tool_use_id: toolUseId,
-                    session_id: sessionId
-                });
+                assistant([{ type: 'tool_use', id: `${toolUseId}_bash`, name: 'Bash', input: { command } }], { parent_tool_use_id: toolUseId });
 
                 backgroundAsk = { requestId: 'req-bg', command };
 
@@ -529,17 +460,7 @@ export function fakeClaude(io: FakeIo): FakeProgram {
         if (text.split('\n').some((line) => line === 'slow tools')) {
             slowTools = [`toolu_${nonce}_${++messageCounter}_running`, `toolu_${nonce}_${messageCounter}_failing`];
 
-            out({
-                type: 'assistant',
-                message: {
-                    id: `msg_${nonce}_${messageCounter}`,
-                    model,
-                    role: 'assistant',
-                    content: slowTools.map((id) => ({ type: 'tool_use', id, name: 'Bash', input: { command: 'sleep 60' } })),
-                    usage
-                },
-                session_id: sessionId
-            });
+            assistant(slowTools.map((id) => ({ type: 'tool_use', id, name: 'Bash', input: { command: 'sleep 60' } })));
 
             return;
         }
@@ -577,30 +498,11 @@ export function fakeClaude(io: FakeIo): FakeProgram {
             const bytes = Number(output.slice(7));
             const toolUseId = `toolu_${nonce}_${++messageCounter}`;
 
-            out({
-                type: 'assistant',
-                message: {
-                    id: `msg_${nonce}_${messageCounter}`,
-                    model,
-                    role: 'assistant',
-                    content: [{ type: 'tool_use', id: toolUseId, name: 'Bash', input: { command: 'cat build.log' } }],
-                    usage
-                },
-                session_id: sessionId
-            });
+            assistant([{ type: 'tool_use', id: toolUseId, name: 'Bash', input: { command: 'cat build.log' } }]);
 
             const line = 'build step finished without warnings\n';
 
-            out({
-                type: 'user',
-                message: {
-                    role: 'user',
-                    content: [
-                        { type: 'tool_result', tool_use_id: toolUseId, content: line.repeat(Math.ceil(bytes / line.length)).slice(0, bytes), is_error: false }
-                    ]
-                },
-                session_id: sessionId
-            });
+            toolResult(toolUseId, line.repeat(Math.ceil(bytes / line.length)).slice(0, bytes));
 
             assistantText(`read ${bytes} bytes of build log`);
             result();
@@ -662,17 +564,7 @@ export function fakeClaude(io: FakeIo): FakeProgram {
             sessionId = newSessionId();
             out({ type: 'conversation_reset', new_conversation_id: sessionId, uuid: `reset-${nonce}`, session_id: previous, trigger: 'clear' });
             out({ type: 'result', subtype: 'success', is_error: false, num_turns: 0, total_cost_usd: 0, usage: noUsage, session_id: sessionId });
-            out({
-                type: 'system',
-                subtype: 'init',
-                session_id: sessionId,
-                model,
-                claude_code_version: FAKE_CLAUDE_VERSION,
-                cwd: io.cwd,
-                tools: ['Bash'],
-                slash_commands: [],
-                argv: args
-            });
+            init();
 
             return;
         }
@@ -720,25 +612,10 @@ export function fakeClaude(io: FakeIo): FakeProgram {
             const content = `${rest.join(' ')}\n`;
             // Against the CLI's own folder: in a test the fake shares the test runner's working directory.
             writeFileSync(resolve(io.cwd, path), content);
-            const id = `msg_${nonce}_${++messageCounter}`;
 
-            out({
-                type: 'assistant',
-                message: {
-                    id,
-                    model,
-                    role: 'assistant',
-                    content: [{ type: 'tool_use', id: 'toolu_write', name: 'Write', input: { file_path: path, content } }],
-                    usage
-                },
-                session_id: sessionId
-            });
+            assistant([{ type: 'tool_use', id: 'toolu_write', name: 'Write', input: { file_path: path, content } }]);
 
-            out({
-                type: 'user',
-                message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_write', content: `wrote ${path}`, is_error: false }] },
-                session_id: sessionId
-            });
+            toolResult('toolu_write', `wrote ${path}`);
 
             assistantText('written');
             result();
@@ -753,24 +630,14 @@ export function fakeClaude(io: FakeIo): FakeProgram {
             const description = text.slice(text.indexOf(':') + 1).trim();
             const report = '# Report\n\n- one\n- two';
 
-            out({
-                type: 'assistant',
-                message: {
-                    id: `msg_${nonce}_${++messageCounter}`,
-                    model,
-                    role: 'assistant',
-                    content: [
-                        {
-                            type: 'tool_use',
-                            id: 'toolu_delegate',
-                            name: 'Agent',
-                            input: { description, subagent_type: 'general-purpose', prompt: `Do this: ${description}` }
-                        }
-                    ],
-                    usage
-                },
-                session_id: sessionId
-            });
+            assistant([
+                {
+                    type: 'tool_use',
+                    id: 'toolu_delegate',
+                    name: 'Agent',
+                    input: { description, subagent_type: 'general-purpose', prompt: `Do this: ${description}` }
+                }
+            ]);
 
             const taskStarted = (): void => {
                 out({
@@ -798,21 +665,7 @@ export function fakeClaude(io: FakeIo): FakeProgram {
                 taskStarted();
             }
 
-            out({
-                type: 'user',
-                message: {
-                    role: 'user',
-                    content: [
-                        {
-                            type: 'tool_result',
-                            tool_use_id: 'toolu_delegate',
-                            content: `${toolsUsedNote('Read, Bash')}${report}${agentFooter('agent_fake')}`,
-                            is_error: false
-                        }
-                    ]
-                },
-                session_id: sessionId
-            });
+            toolResult('toolu_delegate', `${toolsUsedNote('Read, Bash')}${report}${agentFooter('agent_fake')}`);
 
             assistantText('summarized');
             result();
@@ -832,28 +685,16 @@ export function fakeClaude(io: FakeIo): FakeProgram {
                 out({ type: 'system', session_id: sessionId, ...frame });
             };
 
-            const underMiddle = (message: Record<string, unknown>, type: 'assistant' | 'user'): void => {
-                out({ type, message, parent_tool_use_id: 'toolu_middle', session_id: sessionId });
-            };
+            const underMiddle = { parent_tool_use_id: 'toolu_middle' };
 
-            out({
-                type: 'assistant',
-                message: {
-                    id: `msg_${nonce}_${++messageCounter}`,
-                    model,
-                    role: 'assistant',
-                    content: [
-                        {
-                            type: 'tool_use',
-                            id: 'toolu_middle',
-                            name: 'Agent',
-                            input: { description: 'middle agent', subagent_type: 'general-purpose', prompt: summary, run_in_background: true }
-                        }
-                    ],
-                    usage
-                },
-                session_id: sessionId
-            });
+            assistant([
+                {
+                    type: 'tool_use',
+                    id: 'toolu_middle',
+                    name: 'Agent',
+                    input: { description: 'middle agent', subagent_type: 'general-purpose', prompt: summary, run_in_background: true }
+                }
+            ]);
 
             task({
                 subtype: 'task_started',
@@ -867,29 +708,13 @@ export function fakeClaude(io: FakeIo): FakeProgram {
                 prompt: summary
             });
 
-            out({
-                type: 'user',
-                message: {
-                    role: 'user',
-                    content: [{ type: 'tool_result', tool_use_id: 'toolu_middle', content: 'Async agent launched successfully.', is_error: false }]
-                },
-                session_id: sessionId
-            });
+            toolResult('toolu_middle', 'Async agent launched successfully.');
 
             assistantText('sent');
             result();
 
             io.later(() => {
-                underMiddle(
-                    {
-                        id: `msg_${nonce}_${++messageCounter}`,
-                        model,
-                        role: 'assistant',
-                        content: [{ type: 'tool_use', id: 'toolu_leaf', name: 'Agent', input: { description: 'leaf agent', prompt: 'echo PONG' } }],
-                        usage
-                    },
-                    'assistant'
-                );
+                assistant([{ type: 'tool_use', id: 'toolu_leaf', name: 'Agent', input: { description: 'leaf agent', prompt: 'echo PONG' } }], underMiddle);
 
                 task({
                     subtype: 'task_started',
@@ -906,19 +731,8 @@ export function fakeClaude(io: FakeIo): FakeProgram {
                 task({ subtype: 'task_updated', task_id: 'a-leaf', patch: { status: 'completed', end_time: 0 } });
                 task({ subtype: 'task_notification', task_id: 'a-leaf', tool_use_id: 'toolu_leaf', status: 'completed', output_file: '', summary: 'PONG' });
 
-                underMiddle(
-                    {
-                        role: 'user',
-                        content: [{ type: 'tool_result', tool_use_id: 'toolu_leaf', content: `${handBack('PONG')}${agentFooter('a-leaf')}`, is_error: false }]
-                    },
-                    'user'
-                );
-
-                underMiddle(
-                    { id: `msg_${nonce}_${++messageCounter}`, model, role: 'assistant', content: [{ type: 'text', text: `the leaf said PONG` }], usage },
-                    'assistant'
-                );
-
+                toolResult('toolu_leaf', `${handBack('PONG')}${agentFooter('a-leaf')}`, false, underMiddle);
+                assistant([{ type: 'text', text: 'the leaf said PONG' }], underMiddle);
                 task({ subtype: 'task_updated', task_id: 'a-middle', patch: { status: 'completed', end_time: 0 } });
 
                 task({
@@ -931,17 +745,7 @@ export function fakeClaude(io: FakeIo): FakeProgram {
                     usage: { total_tokens: 1500, tool_uses: 1, duration_ms: 250 }
                 });
 
-                out({
-                    type: 'system',
-                    subtype: 'init',
-                    session_id: sessionId,
-                    model,
-                    claude_code_version: FAKE_CLAUDE_VERSION,
-                    cwd: io.cwd,
-                    tools: ['Bash'],
-                    slash_commands: [],
-                    argv: args
-                });
+                init();
                 assistantText(`done: ${summary}`);
                 result();
             });
@@ -963,17 +767,7 @@ export function fakeClaude(io: FakeIo): FakeProgram {
                 ? { scheduledFor: 0, clampedDelaySeconds: 0, wasClamped: false, stopped: true, cancelledWakeups: 1 }
                 : { scheduledFor: Number(at), clampedDelaySeconds: 60, wasClamped: false };
 
-            out({
-                type: 'assistant',
-                message: {
-                    id: `msg_${nonce}_${++messageCounter}`,
-                    model,
-                    role: 'assistant',
-                    content: [{ type: 'tool_use', id: toolUseId, name: 'ScheduleWakeup', input }],
-                    usage
-                },
-                session_id: sessionId
-            });
+            assistant([{ type: 'tool_use', id: toolUseId, name: 'ScheduleWakeup', input }]);
 
             out({
                 type: 'user',
@@ -992,17 +786,7 @@ export function fakeClaude(io: FakeIo): FakeProgram {
                     }
 
                     pendingWakeup = null;
-                    out({
-                        type: 'system',
-                        subtype: 'init',
-                        session_id: sessionId,
-                        model,
-                        claude_code_version: FAKE_CLAUDE_VERSION,
-                        cwd: io.cwd,
-                        tools: ['Bash'],
-                        slash_commands: [],
-                        argv: args
-                    });
+                    init();
                     assistantText('the build is green');
                     result();
                 });
@@ -1013,21 +797,8 @@ export function fakeClaude(io: FakeIo): FakeProgram {
 
         if (text.startsWith('background:')) {
             const summary = text.slice(11).trim() || 'done';
-            const id = `msg_${nonce}_${++messageCounter}`;
 
-            out({
-                type: 'assistant',
-                message: {
-                    id,
-                    model,
-                    role: 'assistant',
-                    content: [
-                        { type: 'tool_use', id: 'toolu_agent', name: 'Agent', input: { description: summary, prompt: summary, run_in_background: true } }
-                    ],
-                    usage
-                },
-                session_id: sessionId
-            });
+            assistant([{ type: 'tool_use', id: 'toolu_agent', name: 'Agent', input: { description: summary, prompt: summary, run_in_background: true } }]);
 
             out({
                 type: 'system',
@@ -1041,14 +812,7 @@ export function fakeClaude(io: FakeIo): FakeProgram {
                 session_id: sessionId
             });
 
-            out({
-                type: 'user',
-                message: {
-                    role: 'user',
-                    content: [{ type: 'tool_result', tool_use_id: 'toolu_agent', content: 'Async agent launched successfully.', is_error: false }]
-                },
-                session_id: sessionId
-            });
+            toolResult('toolu_agent', 'Async agent launched successfully.');
 
             backgroundAgents.set('task-agent', 'toolu_agent');
             assistantText('I will report back');
@@ -1076,17 +840,7 @@ export function fakeClaude(io: FakeIo): FakeProgram {
                         session_id: sessionId
                     });
 
-                    out({
-                        type: 'system',
-                        subtype: 'init',
-                        session_id: sessionId,
-                        model,
-                        claude_code_version: FAKE_CLAUDE_VERSION,
-                        cwd: io.cwd,
-                        tools: ['Bash'],
-                        slash_commands: [],
-                        argv: args
-                    });
+                    init();
                     assistantText(`the subagent says: ${summary}`);
                     result();
                 });
@@ -1107,23 +861,7 @@ export function fakeClaude(io: FakeIo): FakeProgram {
             const agentUse = 'toolu_cmd_agent';
             const bashUse = 'toolu_cmd_bash';
 
-            const subagent = (content: unknown[]): void => {
-                out({
-                    type: 'assistant',
-                    message: { id: `msg_${nonce}_${++messageCounter}`, model, role: 'assistant', content, usage },
-                    parent_tool_use_id: agentUse,
-                    session_id: sessionId
-                });
-            };
-
-            const subagentResult = (toolUseId: string, content: string): void => {
-                out({
-                    type: 'user',
-                    message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: toolUseId, content, is_error: false }] },
-                    parent_tool_use_id: agentUse,
-                    session_id: sessionId
-                });
-            };
+            const underAgent = { parent_tool_use_id: agentUse };
 
             const agentNotified = (summary: string): void => {
                 out({
@@ -1137,30 +875,10 @@ export function fakeClaude(io: FakeIo): FakeProgram {
                     session_id: sessionId
                 });
 
-                out({
-                    type: 'system',
-                    subtype: 'init',
-                    session_id: sessionId,
-                    model,
-                    claude_code_version: FAKE_CLAUDE_VERSION,
-                    cwd: io.cwd,
-                    tools: ['Bash'],
-                    slash_commands: [],
-                    argv: args
-                });
+                init();
             };
 
-            out({
-                type: 'assistant',
-                message: {
-                    id: `msg_${nonce}_${++messageCounter}`,
-                    model,
-                    role: 'assistant',
-                    content: [{ type: 'tool_use', id: agentUse, name: 'Agent', input: { description: 'Run it', prompt: command, run_in_background: true } }],
-                    usage
-                },
-                session_id: sessionId
-            });
+            assistant([{ type: 'tool_use', id: agentUse, name: 'Agent', input: { description: 'Run it', prompt: command, run_in_background: true } }]);
 
             out({
                 type: 'system',
@@ -1174,20 +892,13 @@ export function fakeClaude(io: FakeIo): FakeProgram {
                 session_id: sessionId
             });
 
-            out({
-                type: 'user',
-                message: {
-                    role: 'user',
-                    content: [{ type: 'tool_result', tool_use_id: agentUse, content: 'Async agent launched successfully.', is_error: false }]
-                },
-                session_id: sessionId
-            });
+            toolResult(agentUse, 'Async agent launched successfully.');
 
             assistantText('started');
             result();
 
             io.later(() => {
-                subagent([{ type: 'tool_use', id: bashUse, name: 'Bash', input: { command, run_in_background: true } }]);
+                assistant([{ type: 'tool_use', id: bashUse, name: 'Bash', input: { command, run_in_background: true } }], underAgent);
 
                 out({
                     type: 'system',
@@ -1200,8 +911,8 @@ export function fakeClaude(io: FakeIo): FakeProgram {
                     session_id: sessionId
                 });
 
-                subagentResult(bashUse, 'Command running in background with ID: b-cmd.');
-                subagent([{ type: 'text', text: 'Command started in the background.' }]);
+                toolResult(bashUse, 'Command running in background with ID: b-cmd.', false, underAgent);
+                assistant([{ type: 'text', text: 'Command started in the background.' }], underAgent);
                 agentNotified('Agent "Run it" finished');
                 assistantText('the subagent says: Command started in the background.');
                 result();
@@ -1220,9 +931,9 @@ export function fakeClaude(io: FakeIo): FakeProgram {
                         session_id: sessionId
                     });
 
-                    subagent([{ type: 'tool_use', id: 'toolu_cmd_read', name: 'Read', input: { file_path: 'b-cmd.output' } }]);
-                    subagentResult('toolu_cmd_read', 'DONE');
-                    subagent([{ type: 'text', text: 'The command printed DONE.' }]);
+                    assistant([{ type: 'tool_use', id: 'toolu_cmd_read', name: 'Read', input: { file_path: 'b-cmd.output' } }], underAgent);
+                    toolResult('toolu_cmd_read', 'DONE', false, underAgent);
+                    assistant([{ type: 'text', text: 'The command printed DONE.' }], underAgent);
                     agentNotified('Agent "Run it" finished');
                     assistantText('the subagent reports: DONE');
                     result();
@@ -1258,17 +969,7 @@ export function fakeClaude(io: FakeIo): FakeProgram {
                 });
             };
 
-            out({
-                type: 'assistant',
-                message: {
-                    id: `msg_${nonce}_${++messageCounter}`,
-                    model,
-                    role: 'assistant',
-                    content: [{ type: 'tool_use', id: toolUseId, name: 'Bash', input: { command: 'make build', run_in_background: true } }],
-                    usage
-                },
-                session_id: sessionId
-            });
+            assistant([{ type: 'tool_use', id: toolUseId, name: 'Bash', input: { command: 'make build', run_in_background: true } }]);
 
             out({
                 type: 'system',
@@ -1283,14 +984,7 @@ export function fakeClaude(io: FakeIo): FakeProgram {
 
             shellOutputs.set('b-bash', 'compiling\n');
 
-            out({
-                type: 'user',
-                message: {
-                    role: 'user',
-                    content: [{ type: 'tool_result', tool_use_id: toolUseId, content: 'Command running in background with ID: b-bash.', is_error: false }]
-                },
-                session_id: sessionId
-            });
+            toolResult(toolUseId, 'Command running in background with ID: b-bash.');
 
             if (early) {
                 ended();
@@ -1304,17 +998,7 @@ export function fakeClaude(io: FakeIo): FakeProgram {
                     ended();
                 }
 
-                out({
-                    type: 'system',
-                    subtype: 'init',
-                    session_id: sessionId,
-                    model,
-                    claude_code_version: FAKE_CLAUDE_VERSION,
-                    cwd: io.cwd,
-                    tools: ['Bash'],
-                    slash_commands: [],
-                    argv: args
-                });
+                init();
 
                 if (how === 'refused') {
                     refusal('OAuth token has expired. Please run /login', 'authentication_failed', 401);
@@ -1361,17 +1045,7 @@ export function fakeClaude(io: FakeIo): FakeProgram {
                 });
             };
 
-            out({
-                type: 'assistant',
-                message: {
-                    id: `msg_${nonce}_${++messageCounter}`,
-                    model,
-                    role: 'assistant',
-                    content: [{ type: 'tool_use', id: 'toolu_wf', name: 'Workflow', input: { script: 'export const meta = { name: "write-and-read" }' } }],
-                    usage
-                },
-                session_id: sessionId
-            });
+            assistant([{ type: 'tool_use', id: 'toolu_wf', name: 'Workflow', input: { script: 'export const meta = { name: "write-and-read" }' } }]);
 
             out({
                 type: 'system',
@@ -1382,21 +1056,7 @@ export function fakeClaude(io: FakeIo): FakeProgram {
 
             task({ subtype: 'task_started', tool_use_id: 'toolu_wf', description: summary, task_type: 'local_workflow', workflow_name: 'write-and-read' });
 
-            out({
-                type: 'user',
-                message: {
-                    role: 'user',
-                    content: [
-                        {
-                            type: 'tool_result',
-                            tool_use_id: 'toolu_wf',
-                            content: `Workflow launched in background. Task ID: wf-task\nSummary: ${summary}\nRun ID: wf_fake`,
-                            is_error: false
-                        }
-                    ]
-                },
-                session_id: sessionId
-            });
+            toolResult('toolu_wf', `Workflow launched in background. Task ID: wf-task\nSummary: ${summary}\nRun ID: wf_fake`);
 
             progress('Write: write-file', [...phases, { ...writer, state: 'start' }]);
             assistantText('the workflow runs');
@@ -1418,17 +1078,7 @@ export function fakeClaude(io: FakeIo): FakeProgram {
                     usage: { total_tokens: 32403, tool_uses: 2, duration_ms: 9000 }
                 });
 
-                out({
-                    type: 'system',
-                    subtype: 'init',
-                    session_id: sessionId,
-                    model,
-                    claude_code_version: FAKE_CLAUDE_VERSION,
-                    cwd: io.cwd,
-                    tools: ['Bash'],
-                    slash_commands: [],
-                    argv: args
-                });
+                init();
                 assistantText('the workflow is done');
                 result();
             });
@@ -1438,13 +1088,8 @@ export function fakeClaude(io: FakeIo): FakeProgram {
 
         if (text.startsWith('run:')) {
             const command = text.slice(4).trim();
-            const id = `msg_${nonce}_${++messageCounter}`;
 
-            out({
-                type: 'assistant',
-                message: { id, model, role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_run', name: 'Bash', input: { command } }], usage },
-                session_id: sessionId
-            });
+            assistant([{ type: 'tool_use', id: 'toolu_run', name: 'Bash', input: { command } }]);
 
             // The frames the real CLI emits around a long Bash call, in its order and shape.
             out({
@@ -1479,11 +1124,7 @@ export function fakeClaude(io: FakeIo): FakeProgram {
                 session_id: sessionId
             });
 
-            out({
-                type: 'user',
-                message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_run', content: `ran: ${command}`, is_error: false }] },
-                session_id: sessionId
-            });
+            toolResult('toolu_run', `ran: ${command}`);
 
             assistantText('done');
             result();
@@ -1517,13 +1158,8 @@ export function fakeClaude(io: FakeIo): FakeProgram {
 
         if (text.startsWith('tool:')) {
             const command = text.slice(5).trim();
-            const id = `msg_${nonce}_${++messageCounter}`;
 
-            out({
-                type: 'assistant',
-                message: { id, model, role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_1', name: 'Bash', input: { command } }], usage },
-                session_id: sessionId
-            });
+            assistant([{ type: 'tool_use', id: 'toolu_1', name: 'Bash', input: { command } }]);
 
             pendingApproval = { command };
 
@@ -1630,42 +1266,19 @@ export function fakeClaude(io: FakeIo): FakeProgram {
         if (inner?.behavior === 'allow') {
             const always = Array.isArray(inner.updatedPermissions) && inner.updatedPermissions.length > 0;
 
-            out({
-                type: 'user',
-                message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: `ran: ${approval.command}`, is_error: false }] },
-                session_id: sessionId
-            });
+            toolResult('toolu_1', `ran: ${approval.command}`);
 
             assistantText(always ? 'done, remembered' : 'done');
         } else {
-            out({
-                type: 'user',
-                // The CLI hands the deny message to the model as the tool's result.
-                message: {
-                    role: 'user',
-                    content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: inner?.message ?? 'denied by user', is_error: true }]
-                },
-                session_id: sessionId
-            });
-
+            // The CLI hands the deny message to the model as the tool's result.
+            toolResult('toolu_1', inner?.message ?? 'denied by user', true);
             assistantText('denied');
         }
 
         result();
     };
 
-    out({
-        type: 'system',
-        subtype: 'init',
-        session_id: sessionId,
-        model,
-        claude_code_version: FAKE_CLAUDE_VERSION,
-        cwd: io.cwd,
-        tools: ['Bash'],
-        slash_commands: ['compact', 'review'],
-        argv: args,
-        compact_window: compactWindow(io)
-    });
+    init({ slash_commands: ['compact', 'review'], compact_window: compactWindow(io) });
 
     return {
         onLine: (line) => {
@@ -1683,17 +1296,7 @@ export function fakeClaude(io: FakeIo): FakeProgram {
                 // The CLI opens a turn with its init frame, which names the model a `set_model` switched to.
                 if (switched) {
                     switched = false;
-                    out({
-                        type: 'system',
-                        subtype: 'init',
-                        session_id: sessionId,
-                        model,
-                        claude_code_version: FAKE_CLAUDE_VERSION,
-                        cwd: io.cwd,
-                        tools: ['Bash'],
-                        slash_commands: ['compact', 'review'],
-                        argv: args
-                    });
+                    init({ slash_commands: ['compact', 'review'] });
                 }
 
                 const message = frame.message as { content: Array<{ text?: string }> };

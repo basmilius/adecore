@@ -2,9 +2,8 @@
  * Network-free ACP agent. Prompt commands exercise permissions, cancels, plans, edits and resumes
  * through the JSON-RPC shapes of the Agent Client Protocol, version 1.
  */
+import { acpWire, promptBlocks, promptText, type Frame } from './acp-wire.ts';
 import type { FakeCli } from './fake-cli.ts';
-
-type Frame = Record<string, unknown>;
 
 // The prompts of every session, outside any one process: a real agent keeps them on disk, so a later process loads them too.
 const sessionHistory = new Map<string, string[]>();
@@ -77,24 +76,10 @@ export function fakeAcpWith(options: FakeAcpOptions): FakeCli {
         let effort = 'low';
         let serverRequestId = 0;
         let callCounter = 0;
-        let prompt: { rpcId: number | string; cancelled: boolean } | null = null;
+        let prompt: { rpcId: number | string } | null = null;
         let permission: { rpcId: number; onAnswer(outcome: Frame): void } | null = null;
 
-        const send = (frame: Frame): void => {
-            io.out({ jsonrpc: '2.0', ...frame });
-        };
-
-        const respond = (id: unknown, result: unknown): void => {
-            send({ id, result });
-        };
-
-        const refuse = (id: unknown, code: number, message: string): void => {
-            send({ id, error: { code, message } });
-        };
-
-        const update = (fields: Frame): void => {
-            send({ method: 'session/update', params: { sessionId, update: fields } });
-        };
+        const { send, respond, refuse, update } = acpWire(io, () => sessionId);
 
         const listCommands = (): void => {
             if (options.commands !== undefined) {
@@ -198,17 +183,11 @@ export function fakeAcpWith(options: FakeAcpOptions): FakeCli {
         };
 
         const handlePrompt = (id: unknown, params: Frame): void => {
-            const blocks = Array.isArray(params.prompt) ? (params.prompt as Frame[]) : [];
-
-            const text = blocks
-                .filter((block) => block.type === 'text')
-                .map((block) => String(block.text))
-                .join('\n');
-
-            const images = blocks.filter((block) => block.type === 'image').length;
+            const text = promptText(params);
+            const images = promptBlocks(params).filter((block) => block.type === 'image').length;
             const history = sessionHistory.get(sessionId) ?? [];
             sessionHistory.set(sessionId, [...history, text]);
-            prompt = { rpcId: id as number | string, cancelled: false };
+            prompt = { rpcId: id as number | string };
             const last = text.split('\n\n').at(-1) ?? text;
 
             if (last === 'history?') {
@@ -617,12 +596,8 @@ export function fakeAcpWith(options: FakeAcpOptions): FakeCli {
 
                     return;
                 case 'session/cancel':
-                    if (prompt !== null && options.ignoresCancel !== true) {
-                        prompt.cancelled = true;
-
-                        if (permission === null) {
-                            endTurn('cancelled');
-                        }
+                    if (permission === null && options.ignoresCancel !== true) {
+                        endTurn('cancelled');
                     }
 
                     return;

@@ -6,7 +6,7 @@ import { notResumedNote, scheduledWakeupId, type ChatBackgroundTask, type ChatIt
 import { compileUi } from '@adecore/intelligent-ui';
 import { writeAtomic } from '@adecore/utils/fs';
 import type { AgentEvent } from '../events.ts';
-import { TaskCoordinator, resultOfTurn } from './task-coordinator.ts';
+import { TaskCoordinator, resultOfTurn, type TaskCoordinatorDeps } from './task-coordinator.ts';
 import { TaskStore } from './task-store.ts';
 
 // A stopped clock, so a slow runner cannot spend the time budget of a UI block before it is built.
@@ -23,7 +23,7 @@ let after: 'reports' | 'silent' | 'gone';
 let commands: Map<string, ChatBackgroundTask[]>;
 let limits: Map<string, { commands: readonly string[]; at: number }>;
 
-function makeCoordinator(): TaskCoordinator {
+function makeCoordinator(overrides: Partial<TaskCoordinatorDeps> = {}): TaskCoordinator {
     return new TaskCoordinator({
         tasks,
         now: () => 10,
@@ -46,7 +46,8 @@ function makeCoordinator(): TaskCoordinator {
             lapse: async (taskId) => {
                 limits.delete(taskId);
             }
-        }
+        },
+        ...overrides
     });
 }
 
@@ -144,21 +145,12 @@ describe('the coordinator', () => {
         const wake = Promise.withResolvers<void>();
         const waiting = Promise.withResolvers<void>();
 
-        coordinator = new TaskCoordinator({
-            tasks,
-            now: () => 10,
-            chatItems: (chatId) => threads.get(chatId) ?? null,
-            placed: () => true,
-            owedTurn: () => false,
+        coordinator = makeCoordinator({
             oweWake: async (task) => {
                 waiting.resolve();
                 await wake.promise;
                 owed.push(task.id);
-            },
-            alert: () => undefined,
-            afterBackgroundWork: () => 'gone',
-            commandsOf: () => [],
-            limit: { owed: () => false, owe: async () => undefined, lapse: async () => undefined }
+            }
         });
 
         const task = await open('parent', 'child');
@@ -392,18 +384,7 @@ describe('the coordinator', () => {
         const disk = new Map<string, { commands: readonly string[]; at: number }>();
         let settledYet = false;
 
-        coordinator = new TaskCoordinator({
-            tasks,
-            now: () => 10,
-            chatItems: (chatId) => threads.get(chatId) ?? null,
-            placed: () => true,
-            owedTurn: () => false,
-            oweWake: async (settled) => {
-                owed.push(settled.id);
-            },
-            alert: () => undefined,
-            afterBackgroundWork: () => after,
-            commandsOf: (chatId) => commands.get(chatId) ?? [],
+        coordinator = makeCoordinator({
             limit: {
                 owed: (taskId) => disk.has(taskId),
                 owe: async (owing, list, at) => {
