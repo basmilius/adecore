@@ -240,7 +240,7 @@ function stripTags(html: string): string {
 export function safeAddress(address: string): string | null {
     const trimmed = decodeEntities(address.trim());
 
-    return SAFE_SCHEME.test(trimmed) || trimmed.startsWith(DOC_LINK_PREFIX) ? trimmed.replace(/\s/g, '%20').replace(/\(/g, '%28').replace(/\)/g, '%29') : null;
+    return SAFE_SCHEME.test(trimmed) ? trimmed.replace(/\s/g, '%20').replace(/\(/g, '%28').replace(/\)/g, '%29') : null;
 }
 
 const PREFORMATTED = /<(pre)\b[^>]*>([\s\S]*?)<\/\1\s*>/gi;
@@ -403,6 +403,9 @@ export function parseDocComment(body: string, options: { php?: boolean } = {}): 
 
 /* Tags in the order a reader looks for them; every other tag follows in the order it was written. */
 const ORDER = ['deprecated', 'template', 'param', 'property', 'type', 'var', 'return', 'yield', 'throws', 'see', 'example', 'since', 'version', 'author'];
+
+/* The tags with a label of their own in the words. */
+export const LABELED_TAGS: ReadonlySet<string> = new Set(ORDER);
 
 export interface DocTagSection {
     readonly name: string;

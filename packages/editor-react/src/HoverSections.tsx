@@ -1,34 +1,14 @@
 import { Tooltip } from '@adecore/ui';
-import { useEffect, useState, type MouseEvent } from 'react';
+import type { MouseEvent } from 'react';
 import { BaselineStatus } from './BaselineStatus.tsx';
 import { hoverSectionsOf, markdownParts, type DocTag, type HoverSection, type HoverText } from './hover-content.ts';
 import { Markdown } from './Markdown.tsx';
-import { useEditorRendering } from './rendering-context.ts';
+import { useHighlightedHtml } from './rendering-context.ts';
 import { declaredNameOf, linkTypeNames } from './symbol-links.ts';
 
 /* Code as the viewer colors it, plain until the grammar is in so the card never changes size under the pointer by much. */
 export function Signature({ code, language, onName }: { code: string; language: string; onName?: (name: string) => void }) {
-    const { theme, highlight } = useEditorRendering();
-    const [html, setHtml] = useState<{ key: string; html: string } | null>(null);
-    const key = `${language}\0${theme}\0${code}\0${onName !== undefined}`;
-    // Only whether there are links goes into the highlighting; the handler is read when a name is pressed.
-    const linked = onName !== undefined;
-
-    useEffect(() => {
-        if (highlight === undefined) {
-            return;
-        }
-
-        let alive = true;
-
-        highlight(code, language, theme)
-            .then((result) => alive && setHtml({ key, html: linked ? linkTypeNames(result) : result }))
-            .catch(() => undefined);
-
-        return () => {
-            alive = false;
-        };
-    }, [code, language, theme, key, linked, highlight]);
+    const html = useHighlightedHtml(code, language);
 
     const className =
         'font-mono text-code break-words whitespace-pre-wrap [&_.line]:block [&_pre]:m-0 [&_pre]:bg-transparent! [&_pre]:whitespace-pre-wrap [&_code]:font-mono';
@@ -42,10 +22,10 @@ export function Signature({ code, language, onName }: { code: string; language: 
         }
     };
 
-    return html?.key === key ? (
-        <div className={className} onClick={follow} dangerouslySetInnerHTML={{ __html: html.html }} />
-    ) : (
+    return html === null ? (
         <div className={className}>{code}</div>
+    ) : (
+        <div className={className} onClick={follow} dangerouslySetInnerHTML={{ __html: onName === undefined ? html : linkTypeNames(html) }} />
     );
 }
 
@@ -111,39 +91,20 @@ function phpWithoutOpenTag(html: string): string {
 
 /* Where a suggestion comes from, such as a PHP `use` line, cut from its start so the end of the name stays readable. */
 export function SourceLine({ text, language }: { text: string; language: string }) {
-    const { theme, highlight } = useEditorRendering();
-    const [html, setHtml] = useState<{ key: string; html: string } | null>(null);
-    const highlighted = language === 'php' && text.startsWith('use ');
-    const key = `${theme}\0${text}`;
-
-    useEffect(() => {
-        if (!highlighted || highlight === undefined) {
-            return;
-        }
-
-        let alive = true;
-
-        highlight(`<?php ${text}`, 'php', theme)
-            .then((result) => alive && setHtml({ key, html: phpWithoutOpenTag(result) }))
-            .catch(() => undefined);
-
-        return () => {
-            alive = false;
-        };
-    }, [highlighted, text, theme, key, highlight]);
+    const html = useHighlightedHtml(language === 'php' && text.startsWith('use ') ? `<?php ${text}` : null, 'php');
 
     const className =
         'block overflow-hidden text-left font-mono text-code text-ellipsis whitespace-nowrap [direction:rtl] [&_code]:font-mono [&_pre]:m-0 [&_pre]:inline [&_pre]:bg-transparent! [&_pre]:p-0 [&_code]:inline [&_.line]:inline';
 
     return (
         <Tooltip label={text}>
-            {highlighted && html?.key === key ? (
-                <div className={className}>
-                    <bdi dangerouslySetInnerHTML={{ __html: html.html }} />
-                </div>
-            ) : (
+            {html === null ? (
                 <div className={`${className} text-text-muted`}>
                     <bdi>{text}</bdi>
+                </div>
+            ) : (
+                <div className={className}>
+                    <bdi dangerouslySetInnerHTML={{ __html: phpWithoutOpenTag(html) }} />
                 </div>
             )}
         </Tooltip>

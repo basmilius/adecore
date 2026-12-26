@@ -47,12 +47,10 @@ export function problemCountsOf(diagnostics: readonly Diagnostic[]): ProblemCoun
 export function problemsAt(problems: readonly Problem[], position: EditorPosition): Problem[] {
     const rank = (problem: Problem): number => problem.diagnostic.severity ?? 1;
 
-    return problems
-        .filter((problem) => (problem.diagnostic.severity ?? 1) < HINT && rangeHolds(problem.diagnostic.range, position))
-        .sort((left, right) => rank(left) - rank(right));
+    return problems.filter((problem) => rank(problem) < HINT && rangeHolds(problem.diagnostic.range, position)).sort((left, right) => rank(left) - rank(right));
 }
 
-/* The start of the first problem after the position, or the last one before it when `direction` is back; it wraps round the document. */
+/* The first problem after the position, or the last one before it when `direction` is back; it wraps round the document. */
 export function neighborProblem(problems: readonly Problem[], from: EditorPosition, direction: 1 | -1): Problem | null {
     const candidates = problems
         .filter((problem) => (problem.diagnostic.severity ?? 1) < HINT)

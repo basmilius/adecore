@@ -102,7 +102,7 @@ function Preview({ language, view }: { language: EditorLanguage; view: RenameVie
             <ScrollArea className="max-h-[320px]">
                 {view.files.map((file) => {
                     const path = fileUriToPath(file.uri);
-                    const shown = path === null ? file.uri : relativeTo(path, folder);
+                    const shown = shownPath(file.uri);
 
                     return (
                         <div key={file.uri} className="border-b border-border last:border-b-0">
