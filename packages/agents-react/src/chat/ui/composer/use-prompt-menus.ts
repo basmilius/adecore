@@ -196,12 +196,36 @@ export function usePromptMenus<D extends PromptDraft>({
 
     const commandQuery = text.startsWith('/') && !text.includes('\n') ? text.slice(1).trim().toLowerCase() : null;
 
-    const expanding = useHostExpandingCommands();
+    const hosted: ComposerCommand[] = useHostExpandingCommands().map((command) => ({
+        name: command.name,
+        hint: command.hint,
+        local: false,
+        skill: false,
+        expand: command.expand
+    }));
+
+    // The menu closes at the first argument, so a command of the host with arguments is found by its first word.
+    const typedName = /^\/(\S+)/.exec(text)?.[1]?.toLowerCase();
+    const typedExpanding = hosted.find((command) => command.name.toLowerCase() === typedName);
+
+    // The text a picked command leaves is a change from outside, which resets neither the index nor the list by itself.
+    const closeCommands = (): void => {
+        setMenuIndex(0);
+        setCommandsDismissed(true);
+    };
+
     const expandInto = (command: ComposerCommand): void => {
         const args = text.replace(/^\/\S*\s*/, '');
+        closeCommands();
 
-        void command.expand?.(args).then((expanded) => setText(expanded));
+        // Only the command makes way: what was typed after it since stays, and a box that no longer holds it is left alone.
+        void command
+            .expand?.(args)
+            .then((expanded) =>
+                setDraft((current) => (current.text.startsWith(text) ? { ...current, text: expanded + current.text.slice(text.length) } : current))
+            );
     };
+
     const commandsOf = (query: string): ComposerCommand[] => {
         const known = new Set(skills.map((skill) => skill.name));
         const own = localCommands.map((name) => ({ name, hint: t(`composer.commands.${name}`), local: true, skill: false }));
@@ -217,9 +241,7 @@ export function usePromptMenus<D extends PromptDraft>({
                 skill: known.has(name)
             }));
 
-        const hosted = expanding.map((command) => ({ name: command.name, hint: command.hint, local: false, skill: false, expand: command.expand }));
-
-        return [...hosted, ...own, ...goal, ...cli].filter((command) => command.name.startsWith(query)).slice(0, 8);
+        return [...hosted, ...own, ...goal, ...cli].filter((command) => command.name.toLowerCase().startsWith(query)).slice(0, 8);
     };
 
     const commands = commandQuery === null ? [] : commandsOf(commandQuery);
@@ -340,8 +362,23 @@ export function usePromptMenus<D extends PromptDraft>({
         const result = insertReference(text, referenceQuery, item.name);
 
         if (item.read !== undefined) {
+            const { start } = referenceQuery;
+            const token = `#${item.name}`;
+            let reading = true;
+            setText(result.text);
             setReferenceQuery(null);
-            void item.read().then((content) => setText(result.text.replace(`#${item.name}`, content)));
+            requestAnimationFrame(() => reading && inputRef.current?.setCaret(result.caret));
+
+            // The name holds the place of the content, so what is typed meanwhile stays and a box that was sent takes nothing.
+            void item.read().then((content) => {
+                reading = false;
+
+                setDraft((current) => {
+                    const at = current.text.startsWith(token, start) ? start : current.text.indexOf(token);
+
+                    return at === -1 ? current : { ...current, text: current.text.slice(0, at) + content + current.text.slice(at + token.length) };
+                });
+            });
 
             return;
         }
@@ -382,9 +419,7 @@ export function usePromptMenus<D extends PromptDraft>({
     };
 
     /* A clicked command; Tab completes one with a space after it instead. */
-    const pickCommand = (command: ComposerCommand, index: number): void => {
-        setMenuIndex(index);
-
+    const pickCommand = (command: ComposerCommand): void => {
         if (command.expand !== undefined) {
             expandInto(command);
 
@@ -397,6 +432,7 @@ export function usePromptMenus<D extends PromptDraft>({
             return;
         }
 
+        closeCommands();
         setText(`/${command.name}`);
         inputRef.current?.focus();
     };
@@ -415,6 +451,7 @@ export function usePromptMenus<D extends PromptDraft>({
             return;
         }
 
+        closeCommands();
         setText(`/${command.name} `);
     };
 
@@ -447,6 +484,7 @@ export function usePromptMenus<D extends PromptDraft>({
         hostSkills,
         commandQuery,
         commands,
+        typedExpanding,
         commandMenuOpen,
         skillMatches,
         skillMenuOpen,
@@ -471,6 +509,7 @@ export function usePromptMenus<D extends PromptDraft>({
         chooseReference,
         chooseReferenceAt,
         chooseSkill,
+        expandInto,
         pickCommand,
         completeCommand,
         moveInMenu

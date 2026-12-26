@@ -12,7 +12,7 @@ A schema says where a newer host may add something with a stamp. A stamp is meta
 | --- | --- | --- |
 | `openUnion(schema, name, { tag, base })` | A union a newer host may add a member to, or a value inside a member | Stays in its place as `{ [tag]: 'unknown', ...base, raw }`, if its tag is a string and every field in `base` reads |
 | `lossyItems(arraySchema)` | A list of which one element should not empty the page | Is left out |
-| `openValues(enumSchema, name, { words, known })` | A vocabulary a newer host may add a word to | Is kept as the word it is |
+| `openValues(enumSchema, name, { words, known })` | A vocabulary a newer host may add a word to | Is kept as the word it is, also as the key of a record |
 
 A list of an open union also leaves out a member without the `base` fields, because that member has no place to keep. `words` tells a typed client in another language how to model the known words: as `cases` beside an unknown case (the default), or as plain `strings`.
 

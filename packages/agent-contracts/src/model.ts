@@ -242,6 +242,6 @@ export function resumeCommandFor(template: string, agentSessionId: string, flags
 
     return template
         .split(' ')
-        .flatMap((word) => (word === '{flags}' ? flags : [word.replace('{id}', id)]))
+        .flatMap((word) => (word === '{flags}' ? flags : [word.replace('{id}', () => id)]))
         .join(' ');
 }

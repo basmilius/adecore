@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { AgentKindSchema, AgentStatusSchema, SuggestedTitleSchema } from './agent.ts';
 import { ModelSelectionSchema, RuntimeModeSchema } from './model.ts';
 import { ProviderAccountIdSchema } from './provider-accounts.ts';
+import { clipText } from './text.ts';
 import { ChatVisualsSchema } from './visual.ts';
 import { lossyItems, openUnion, openValues } from './wire-stamps.ts';
 import { WorktreeSchema } from './worktree.ts';
@@ -1056,7 +1057,7 @@ export function outlineItems(items: readonly ChatItem[], marked: ReadonlySet<str
         const { id, createdAt, turnId } = item;
 
         if (item.kind === 'user') {
-            const text = item.text.slice(0, CHAT_OUTLINE_TEXT_CHARS);
+            const text = clipText(item.text, CHAT_OUTLINE_TEXT_CHARS);
 
             outline.push({ id, createdAt, turnId, kind: 'user', text, ...(text === '' && item.attachments ? { attachments: item.attachments } : {}) });
 
@@ -1072,7 +1073,7 @@ export function outlineItems(items: readonly ChatItem[], marked: ReadonlySet<str
         }
 
         if (item.kind === 'assistant' && marked.has(id)) {
-            outline.push({ id, createdAt, turnId, kind: 'assistant', text: item.text.slice(0, CHAT_OUTLINE_TEXT_CHARS), streaming: false });
+            outline.push({ id, createdAt, turnId, kind: 'assistant', text: clipText(item.text, CHAT_OUTLINE_TEXT_CHARS), streaming: false });
         }
     }
 

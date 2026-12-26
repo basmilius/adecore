@@ -105,7 +105,7 @@ export function wireStampOf(schema: object): WireStamp | undefined {
     return stamps.get(schema);
 }
 
-/* Every stamp reachable from `schema`, with the path of the input it applies at (`[]` for an array element, `{}` for a record value). */
+/* Every stamp reachable from `schema`, with the path of the input it applies at (`[]` for an array element, `{}` for a record value, `{key}` for its key). */
 export function wireStampsIn(schema: z.core.$ZodType): WireStampAt[] {
     const found: WireStampAt[] = [];
     const seen = new Set<object>();
@@ -167,6 +167,7 @@ interface Def {
     readonly discriminator?: string;
     readonly keyType?: z.core.$ZodType;
     readonly valueType?: z.core.$ZodType;
+    readonly partial?: boolean;
     readonly entries?: Record<string, string | number>;
     readonly checks?: readonly unknown[];
     readonly getter?: () => z.core.$ZodType;
@@ -200,7 +201,12 @@ function childrenOf(schema: z.core.$ZodType): [string | number | null, z.core.$Z
         case 'array':
             return def.element === undefined ? [] : [['[]', def.element]];
         case 'record':
-            return def.valueType === undefined ? [] : [['{}', def.valueType]];
+            return def.keyType === undefined || def.valueType === undefined
+                ? []
+                : [
+                      ['{key}', def.keyType],
+                      ['{}', def.valueType]
+                  ];
         case 'union':
             return (def.options ?? []).map((option) => [null, option]);
         case 'optional':
@@ -431,10 +437,12 @@ function walkRecord(def: Def, input: unknown, path: (string | number)[], degrade
     }
 
     const output: Record<string, unknown> = {};
+    // As zod does: a record over a vocabulary reads every word of it, also one the input misses, unless it is partial.
+    const words = def.partial === true ? [] : [...(def.keyType._zod.values ?? [])].map(String);
 
-    for (const [key, value] of Object.entries(input)) {
-        const name = strictly(def.keyType, key);
-        const read = name === FAILED ? FAILED : walk(def.valueType, value, [...path, key], degraded);
+    for (const key of new Set([...words, ...Object.keys(input)])) {
+        const name = walk(def.keyType, key, [...path, key], degraded);
+        const read = name === FAILED ? FAILED : walk(def.valueType, input[key], [...path, key], degraded);
 
         if (name === FAILED || read === FAILED) {
             return FAILED;

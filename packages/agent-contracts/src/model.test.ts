@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { inPickerOrder, pickerGroupsOf, ProviderInstallSchema, separatesGroups } from './model.ts';
+import { inPickerOrder, pickerGroupsOf, ProviderInstallSchema, resumeCommandFor, separatesGroups } from './model.ts';
 
 describe('pickerGroupsOf', () => {
     const provider = (kind: string, name: string) => ({ kind, name });
@@ -69,5 +69,11 @@ describe('ProviderInstallSchema', () => {
     test('leaves out a way whose fields do not parse', () => {
         const install = ProviderInstallSchema.parse({ description: 'An agent', commands: {}, signIn: [{ kind: 'env' }] });
         expect(install.signIn).toEqual([]);
+    });
+});
+
+describe('resumeCommandFor', () => {
+    test('puts an id with dollar signs or a quote in the command as one literal word', () => {
+        expect(resumeCommandFor('codex resume {id} {flags}', "a$$b$'c", ['--sandbox'])).toBe("codex resume 'a$$b$'\\''c' --sandbox");
     });
 });
