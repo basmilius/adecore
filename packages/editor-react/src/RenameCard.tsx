@@ -111,8 +111,8 @@ function Preview({ language, view }: { language: EditorLanguage; view: RenameVie
                                 <span className="min-w-0 truncate text-text-faint">{shown}</span>
                             </div>
                             <div className="flex flex-col gap-px px-1 pb-1.5 font-mono text-code">
-                                {file.rows.map((row) => (
-                                    <div key={row.line} className="flex flex-col gap-px">
+                                {file.rows.map((row, index) => (
+                                    <div key={`${row.line}:${index}`} className="flex flex-col gap-px">
                                         <div className="flex gap-2 rounded-sm bg-status-error/10 px-1.5 whitespace-pre">
                                             <span className="w-8 shrink-0 text-right text-text-faint">{row.line}</span>
                                             <span className="min-w-0 truncate">{row.before}</span>

@@ -21,7 +21,7 @@ export function linkTypeNames(html: string): string {
     );
 }
 
-const DECLARES = /\b(?:class|interface|enum|trait|type|namespace|struct|function|const|let|var)\s+&?([A-Za-z_$][\w$]*)/;
+const DECLARES = /\b(?:(?:class|interface|enum|trait|type|namespace|struct|function|const|let|var)\s+)+&?([A-Za-z_$][\w$]*)/;
 
 /* The name a signature declares, such as `IssueTicketsMessage` in `final class IssueTicketsMessage implements MessageInterface`; null for one that declares nothing, such as a method of a class. */
 export function declaredNameOf(code: string): string | null {

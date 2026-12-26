@@ -278,6 +278,20 @@ describe('semantic tokens by range', () => {
         expect(service.lastLines()).toEqual([0, 11]);
     });
 
+    test('asks for the full answer when the server fails on the range', async () => {
+        const world = await setup({
+            text: lines,
+            options,
+            range: () => {
+                throw new Error('No ranges today');
+            },
+            full: () => ({ data: classOn(11) })
+        });
+
+        expect(world.calls(RANGE)).toHaveLength(1);
+        expect(world.lastLines()).toEqual([11]);
+    });
+
     test('goes straight to the full answer on a small document', async () => {
         const world = await setup({ options, range: () => ({ data: classOn(0) }), full: () => ({ data: classOn(0) }) });
 

@@ -9,6 +9,9 @@ import { realTimers, type Timers } from './timers.ts';
 const METHOD = 'textDocument/signatureHelp';
 const PAUSE_MS = 60;
 
+/* What the editor inserts for an opener it closes at once. */
+const PAIR = /^(?:\(\)|\[\]|\{\}|""|''|``)$/;
+
 /*
  * The parameters of the call the caret is in, while its arguments are typed. It opens on a trigger
  * character of the server, such as `(` and `,`, and asks again as the caret moves or the text changes,
@@ -126,7 +129,8 @@ export class SignatureFeature {
             return;
         }
 
-        const text = change.changes.length === 1 ? change.changes[0]!.text : '';
+        const inserted = change.changes.length === 1 ? change.changes[0]!.text : '';
+        const text = PAIR.test(inserted) ? inserted[0]! : inserted;
         const last = Array.from(text).at(-1) ?? '';
 
         if (text.length === 1 && options.triggers.includes(last)) {

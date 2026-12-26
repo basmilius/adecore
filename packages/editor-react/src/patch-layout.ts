@@ -69,7 +69,7 @@ interface Section {
     oldPath: string | null;
     newPath: string | null;
     git: boolean;
-    /* Whether the `diff --git` line showed `a/X b/Y`, which is the only time `a/` and `b/` are not part of the path. */
+    /* Whether the `diff --git` line showed `a/X b/Y`; in a git section `a/` and `b/` are part of the path otherwise. */
     prefixed: boolean;
     created: boolean;
     deleted: boolean;
@@ -146,16 +146,15 @@ function stripPrefix(path: string | null, prefix: 'a/' | 'b/'): string | null {
 
 /* The two names of a `diff --git a/x b/y` line; with spaces in an unquoted name, the split that gives both halves the same name wins. */
 function gitPaths(rest: string): { oldPath: string | null; newPath: string | null; prefixed: boolean } {
-    if (rest.startsWith('"')) {
-        const end = rest.indexOf('" ', 1);
+    // Git quotes only the side that needs it, and a bare name never holds a quote.
+    const space = rest.startsWith('"') ? rest.indexOf('" ', 1) + 1 : rest.indexOf(' "');
 
-        if (end !== -1) {
-            const oldName = unquote(rest.slice(0, end + 1));
-            const newName = unquote(rest.slice(end + 2));
-            const prefixed = oldName.startsWith('a/') && newName.startsWith('b/');
+    if (space > 0) {
+        const oldName = unquote(rest.slice(0, space));
+        const newName = unquote(rest.slice(space + 1));
+        const prefixed = oldName.startsWith('a/') && newName.startsWith('b/');
 
-            return prefixed ? { oldPath: oldName.slice(2), newPath: newName.slice(2), prefixed } : { oldPath: oldName, newPath: newName, prefixed };
-        }
+        return prefixed ? { oldPath: oldName.slice(2), newPath: newName.slice(2), prefixed } : { oldPath: oldName, newPath: newName, prefixed };
     }
 
     const middle = rest.indexOf(' b/');
@@ -406,7 +405,7 @@ function contentLine(line: string, hunk: OpenHunk, section: Section): PatchLayou
 function nameSides(section: Section, oldLine: string, newLine: string): void {
     const oldName = pathOf(oldLine.slice(4));
     const newName = pathOf(newLine.slice(4));
-    const prefixed = section.git ? section.prefixed : (oldName?.startsWith('a/') ?? false) && (newName?.startsWith('b/') ?? false);
+    const prefixed = section.git ? section.prefixed : (oldName?.startsWith('a/') ?? true) && (newName?.startsWith('b/') ?? true);
     section.oldPath = prefixed ? stripPrefix(oldName, 'a/') : oldName;
     section.newPath = prefixed ? stripPrefix(newName, 'b/') : newName;
     section.created ||= oldName === null;

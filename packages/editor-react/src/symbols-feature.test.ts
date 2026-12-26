@@ -100,6 +100,20 @@ describe('symbols feature', () => {
         expect(editor.blocks).toBeNull();
     });
 
+    test('goes back to the text when the servers stop offering symbols', async () => {
+        const { service, editor } = await setup(() => [{ name: 'a', kind: 12, range: range(0, 3), selectionRange: range(0, 0) }]);
+
+        expect(editor.blocks).toHaveLength(1);
+        expect(editor.declarations).toHaveLength(1);
+
+        service.providers.delete('textDocument/documentSymbol');
+        service.refresh(uri);
+        await settle();
+
+        expect(editor.blocks).toBeNull();
+        expect(editor.declarations).toBeNull();
+    });
+
     test('takes its blocks away and stops asking when the editor lets go of its document', async () => {
         const { editor, language, timers, asked } = await setup(() => [{ name: 'a', kind: 12, range: range(0, 3), selectionRange: range(0, 0) }]);
 

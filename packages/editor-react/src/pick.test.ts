@@ -266,6 +266,33 @@ describe('a row that is attempted first', () => {
 
         expect(accepted).toEqual([]);
     });
+
+    test('leaves the next list free while an attempt of a closed one is still out', async () => {
+        const { editor, accepted, openPick } = await setup();
+        const answers: Array<(reason: string | null) => void> = [];
+        const attempt = () => new Promise<string | null>((resolve) => answers.push(resolve));
+
+        openPick({ attempt });
+        editor.press({ key: 'Enter' });
+        editor.press({ key: 'Escape' });
+        openPick({ active: 'b' });
+        editor.press({ key: 'Enter' });
+
+        expect(accepted).toEqual(['b']);
+
+        openPick({ attempt, active: 'c' });
+        editor.press({ key: 'Enter' });
+        answers[0]!(null);
+        await settle();
+        editor.press({ key: 'Enter' });
+
+        expect(answers).toHaveLength(2);
+
+        answers[1]!(null);
+        await settle();
+
+        expect(accepted).toEqual(['b', 'c']);
+    });
 });
 
 describe('the preview of the active row', () => {
@@ -339,6 +366,16 @@ describe('the preview of the active row', () => {
         await settle();
 
         expect(asked).toEqual([]);
+    });
+
+    test('stays when a choice leaves the active row where it is', async () => {
+        const { editor, language, timers, openPick } = await setup();
+        openPick({ multiple: true, preview: async () => change });
+        timers.advance(120);
+        await settle();
+        editor.press({ key: 'ArrowUp', shiftKey: true });
+
+        expect(language.popups.slot('pick').get()?.preview).toEqual(change);
     });
 });
 

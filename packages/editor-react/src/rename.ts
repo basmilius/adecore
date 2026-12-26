@@ -185,16 +185,24 @@ export class RenameFeature {
     }
 
     private async apply(session: Session): Promise<void> {
-        const result = await this.language.project.applyWorkspaceEdit(session.edit!);
+        const failure = await this.language.project.applyWorkspaceEdit(session.edit!).then(
+            (result) => (result.applied ? null : (result.failureReason ?? this.say('refused'))),
+            (error: unknown) => messageOf(error)
+        );
 
         if (this.session !== session) {
+            // The edit's own change of this file closes the input, so a reason that comes later has no place there.
+            if (failure !== null) {
+                this.tell('error', this.say('failed', { message: failure }));
+            }
+
             return;
         }
 
-        if (result.applied) {
+        if (failure === null) {
             this.finish();
         } else {
-            this.fail(result.failureReason ?? this.say('refused'));
+            this.fail(failure);
         }
     }
 
@@ -304,7 +312,7 @@ export class RenameFeature {
                     continue;
                 }
 
-                texts.set(location.uri, (await project.readText(location.uri))?.split('\n') ?? null);
+                texts.set(location.uri, (await project.readText(location.uri))?.split(/\r\n|\r|\n/) ?? null);
             }
 
             const text = texts.get(location.uri)?.[location.range.start.line];

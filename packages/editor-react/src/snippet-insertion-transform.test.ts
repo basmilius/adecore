@@ -5,6 +5,7 @@ import type { WorkerRequestPort } from '@adecore/editor/worker-client';
 import { EditorLanguage } from './editor-language.ts';
 import type { LanguageHost } from './host-types.ts';
 import { ProjectLanguage } from './project-language.ts';
+import { insertSnippet } from './snippet-insert.ts';
 import type { SnippetTransformInput, SnippetTransformOutput } from './snippet-transform-protocol.ts';
 import { FakeLanguageService, ManualTimers } from './testing.ts';
 
@@ -226,6 +227,22 @@ test('a deterministic worker range refusal cannot insert raw values', async () =
 
     expect(mounted.editor.getText()).toBe('fo');
     expect(mounted.notices).toEqual(['Too large to insert']);
+});
+
+test('a refusal for an insertion the person typed past says nothing', async () => {
+    const mounted = await mount('');
+    const at = mounted.editor.getCaret();
+    const inserting = insertSnippet(mounted.language, mounted.language.snippets, '${TM_FILENAME/(.*)/$1/}', [{ range: { start: at, end: at } }]);
+    await settle();
+    mounted.type('x');
+
+    mounted.port.events.dispatchEvent(
+        Object.assign(new Event('message'), { data: { type: 'error', id: mounted.port.requests[0]!.id, kind: 'range', message: 'budget' } })
+    );
+
+    expect(await inserting).toBe(false);
+    expect(mounted.editor.getText()).toBe('fox');
+    expect(mounted.notices).toEqual([]);
 });
 
 test('an invalid transform pattern refuses the whole accept without starting a worker', async () => {

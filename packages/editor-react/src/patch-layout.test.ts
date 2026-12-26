@@ -147,6 +147,40 @@ describe('patchLayoutOf', () => {
         expect(layout.files[1]!.oldPath).toBe('my file.txt');
     });
 
+    test('strips the prefixes when git quotes only one of the two names', () => {
+        const hunk = ['@@ -1 +1 @@', '-old', '+new'];
+
+        const layout = patchLayoutOf(
+            [
+                'diff --git a/my old.ts "b/caf\\303\\251.ts"',
+                'rename from my old.ts',
+                'rename to "caf\\303\\251.ts"',
+                '--- a/my old.ts',
+                '+++ "b/caf\\303\\251.ts"',
+                ...hunk,
+                'diff --git "a/caf\\303\\251.ts" b/new.ts',
+                '--- "a/caf\\303\\251.ts"',
+                '+++ b/new.ts',
+                ...hunk
+            ].join('\n')
+        );
+
+        expect(layout.files.map((file) => [file.oldPath, file.newPath])).toEqual([
+            ['my old.ts', 'café.ts'],
+            ['café.ts', 'new.ts']
+        ]);
+    });
+
+    test('goes by the one name of an added or deleted file in a patch without git lines', () => {
+        const added = ['--- /dev/null', '+++ b/new.ts', '@@ -0,0 +1 @@', '+new'];
+        const deleted = ['--- a/old.ts', '+++ /dev/null', '@@ -1 +0,0 @@', '-old'];
+
+        expect(patchLayoutOf([...added, ...deleted].join('\n')).files.map((file) => [file.oldPath, file.newPath])).toEqual([
+            [null, 'new.ts'],
+            ['old.ts', null]
+        ]);
+    });
+
     test('marks a hunk inconsistent when lines were removed, added or counts changed, and keeps going', () => {
         const short = patchLayoutOf(['--- a', '+++ a', '@@ -1,3 +1,3 @@', ' x', '-y', '--- b', '+++ b', '@@ -1 +1 @@', '-p', '+q'].join('\n'));
 

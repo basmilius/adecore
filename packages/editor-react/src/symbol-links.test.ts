@@ -30,6 +30,8 @@ describe('type names in a snippet', () => {
     test('has a declared name when the signature declares one', () => {
         expect(declaredNameOf('final class IssueTicketsMessage implements MessageInterface { }')).toBe('IssueTicketsMessage');
         expect(declaredNameOf('const weights: Weights = {}')).toBe('weights');
+        expect(declaredNameOf('const enum Color')).toBe('Color');
+        expect(declaredNameOf('const type = 1')).toBe('type');
         expect(declaredNameOf('(method) Foo.bar(): void')).toBeNull();
         expect(declaredNameOf('public function __construct(Foo $foo)')).toBe('__construct');
     });

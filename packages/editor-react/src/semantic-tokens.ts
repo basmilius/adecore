@@ -144,7 +144,14 @@ export class SemanticTokensFeature {
         }
 
         if (!full || (range && !this.complete && this.held === null && this.isLarge())) {
-            await this.askRange(this.viewport(), legend, signal, true);
+            try {
+                await this.askRange(this.viewport(), legend, signal, true);
+            } catch (error) {
+                // Ahead of a full answer the range is only a first paint, so a server that fails on it is still asked in full.
+                if (!full || signal.aborted || error instanceof StaleResultError) {
+                    throw error;
+                }
+            }
 
             if (!full) {
                 return;

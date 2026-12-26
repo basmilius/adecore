@@ -172,28 +172,33 @@ export async function insertSnippet(
 
         return true;
     } catch (error) {
-        if (error instanceof LimitError || (error instanceof SnippetTransformError && error.kind === 'range')) {
-            project.host.notify?.({ id: TOAST_ID, kind: 'error', title: project.i18n.t('editor:language.completion.tooLarge') });
+        const refusal = refusalOf(error);
 
-            return false;
+        if (refusal === null) {
+            throw error;
         }
 
-        if (error instanceof SnippetTransformQueueError) {
-            project.host.notify?.({ id: TOAST_ID, kind: 'error', title: project.i18n.t('editor:language.completion.transformBusy') });
-
-            return false;
+        if (current()) {
+            project.host.notify?.({ id: TOAST_ID, kind: 'error', title: project.i18n.t(`editor:language.completion.${refusal}`) });
         }
 
-        if (error instanceof SnippetTransformError) {
-            project.host.notify?.({ id: TOAST_ID, kind: 'error', title: project.i18n.t('editor:language.completion.transformFailed') });
-
-            return false;
-        }
-
-        throw error;
+        return false;
     } finally {
         off();
     }
+}
+
+/* The words for an insertion that was refused; null for any other error. */
+function refusalOf(error: unknown): 'tooLarge' | 'transformBusy' | 'transformFailed' | null {
+    if (error instanceof LimitError || (error instanceof SnippetTransformError && error.kind === 'range')) {
+        return 'tooLarge';
+    }
+
+    if (error instanceof SnippetTransformQueueError) {
+        return 'transformBusy';
+    }
+
+    return error instanceof SnippetTransformError ? 'transformFailed' : null;
 }
 
 /* Runs the transforms of variables through the worker, once for all placements, and renders them again with the answers. */

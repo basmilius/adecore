@@ -1,5 +1,13 @@
 import type { EditorPosition, EditorRange } from '@adecore/editor';
-import type { DocumentSymbol, DocumentSymbolResult, Location, PrepareRenameResult, TextEdit, WorkspaceEdit } from '@adecore/lsp';
+import {
+    applyTextEdits,
+    type DocumentSymbol,
+    type DocumentSymbolResult,
+    type Location,
+    type PrepareRenameResult,
+    type TextEdit,
+    type WorkspaceEdit
+} from '@adecore/lsp';
 import { isIdentifierCharacter } from './completion-model.ts';
 import { rangeHolds } from './positions.ts';
 import { textEntriesOf } from './workspace-edit.ts';
@@ -206,8 +214,32 @@ export async function renamePreviewOf(edit: WorkspaceEdit, textOf: (uri: string)
 
     for (const [uri, list] of textEntriesOf(edit)) {
         const text = await textOf(uri);
-        files.push({ uri, rows: text === null ? [] : renameRowsOf(text, list.flat()) });
+        files.push({ uri, rows: text === null ? [] : rowsOfEntries(text, list) });
     }
 
     return files;
+}
+
+/* The rows of every entry a document has in an edit, each read from the text the entries before it leave. */
+function rowsOfEntries(text: string, entries: readonly (readonly TextEdit[])[]): RenameRow[] {
+    const rows: RenameRow[] = [];
+    let current = text;
+
+    for (const [index, edits] of entries.entries()) {
+        for (const row of renameRowsOf(current, edits)) {
+            const earlier = rows.findIndex((other) => other.line === row.line && other.after === row.before);
+
+            if (earlier === -1) {
+                rows.push(row);
+            } else {
+                rows[earlier] = { ...row, before: rows[earlier]!.before };
+            }
+        }
+
+        if (index < entries.length - 1) {
+            current = applyTextEdits(current, edits);
+        }
+    }
+
+    return rows.sort((left, right) => left.line - right.line);
 }

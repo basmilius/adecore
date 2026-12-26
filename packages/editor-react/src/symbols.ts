@@ -148,6 +148,9 @@ export class SymbolsFeature {
         this.refresher = new Refresher(
             async (signal) => {
                 if (!language.service.supports(METHOD, uri)) {
+                    editor.setBlocks(null);
+                    editor.setDeclarations?.(null);
+
                     return;
                 }
 

@@ -234,10 +234,10 @@ export function decoratePatch(editor: Editor, options: PatchDecorationOptions = 
 }
 
 /* Decorates a mounted editor as a patch for as long as it stands, in the editor namespace's words, and returns the layout for a file tree. */
-export function usePatchDecorations(editor: Editor | null, options: Omit<PatchDecorationOptions, 'labels' | 'onLayout'> = {}): PatchLayout | null {
+export function usePatchDecorations(editor: Editor | null, options: Omit<PatchDecorationOptions, 'labels' | 'onLayout' | 'timer'> = {}): PatchLayout | null {
     const { t } = useTranslation('editor');
     const [state, setState] = useState<{ editor: Editor; layout: PatchLayout } | null>(null);
-    const { numbers } = options;
+    const { numbers, delay, immediateBelow } = options;
     const { maxLines, maxCharacters } = options.limits ?? {};
 
     useEffect(() => {
@@ -247,6 +247,8 @@ export function usePatchDecorations(editor: Editor | null, options: Omit<PatchDe
 
         const decoration = decoratePatch(editor, {
             ...(numbers === undefined ? {} : { numbers }),
+            ...(delay === undefined ? {} : { delay }),
+            ...(immediateBelow === undefined ? {} : { immediateBelow }),
             limits: { ...(maxLines === undefined ? {} : { maxLines }), ...(maxCharacters === undefined ? {} : { maxCharacters }) },
             labels: {
                 added: (number) => t('diff.added', { number }),
@@ -257,7 +259,7 @@ export function usePatchDecorations(editor: Editor | null, options: Omit<PatchDe
         });
 
         return () => decoration.dispose();
-    }, [editor, numbers, maxLines, maxCharacters, t]);
+    }, [editor, numbers, delay, immediateBelow, maxLines, maxCharacters, t]);
 
     return state !== null && state.editor === editor ? state.layout : null;
 }
