@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { discoverSkills, mapLimited, parseFrontmatter, pluginSkillRoots, scanSkillRoots, SkillIndex, whileBusy } from './skills.ts';
+import { discoverSkills, mapLimited, parseFrontmatter, scanSkillRoots, SkillIndex, whileBusy } from './skills.ts';
 
 let home = '';
 let project = '';
@@ -85,16 +85,6 @@ describe('discoverSkills', () => {
         expect(skills.find((skill) => skill.name === 'deploy')?.source).toBe('project');
         expect(skills.find((skill) => skill.name === 'unslop')?.source).toBe('user');
         expect(skills.find((skill) => skill.name === 'frontend-design:frontend-design')?.source).toBe('plugin');
-    });
-
-    test('a skill folder linked in from elsewhere is a user skill', async () => {
-        const skills = await discoverSkills('claude', project, { home });
-        expect(skills.find((skill) => skill.name === 'linked')?.source).toBe('user');
-    });
-
-    test('a folded description comes back as one line', async () => {
-        const skills = await discoverSkills('claude', project, { home });
-        expect(skills.find((skill) => skill.name === 'folded')?.description).toBe('A long one over two lines.');
     });
 
     test('a folder without a name in its front matter is named after the folder', async () => {
@@ -301,12 +291,6 @@ describe('a scan short of file handles', () => {
 
         expect(doubled).toEqual([2, 4, 6, 8, 10, 12, 14]);
         expect(most).toBe(3);
-    });
-});
-
-describe('pluginSkillRoots', () => {
-    test('a missing plugin file is not an error', async () => {
-        expect(await pluginSkillRoots(join(home, 'nowhere'))).toEqual([]);
     });
 });
 

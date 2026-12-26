@@ -55,7 +55,7 @@ A line of the log is `{ seq, at, event }`. Once the log passes `COMPACT_ABOVE_BY
 
 Atomic writes, serializers and the error checks the stores use come from [`@adecore/utils`](/utils/).
 
-`RecordDirectory<T>` is a folder of JSON records, validated by a schema on load and written one at a time per id. A record that does not parse stays on disk. `keep` can rewrite or drop records on load. `write` and `remove` replace the file operations in tests.
+`RecordDirectory<T>` is a folder of JSON records, validated by a schema on load and written one at a time per id. A record that does not parse stays on disk. One that cannot be read is skipped and logged. `keep` can rewrite or drop records on load. `write` and `remove` replace the file operations in tests.
 
 ## Other helpers
 

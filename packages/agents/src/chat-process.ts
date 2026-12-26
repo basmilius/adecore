@@ -150,10 +150,6 @@ export function processGroupAlive(pid: number): boolean {
 }
 
 function runQuietly([command, ...args]: string[]): void {
-    if (command === undefined) {
-        return;
-    }
-
     const child = spawn(command, args, { stdio: 'ignore', windowsHide: true });
     // A tree that already ended makes taskkill fail, which is what the caller wanted anyway.
     child.on('error', () => undefined);
@@ -326,7 +322,6 @@ interface ChatChildOptions extends Omit<ChatSpawnOptions, 'onExit'> {
     spawn?: SpawnChatProcess;
     // `stderr` is the tail of what the CLI wrote there, for an exit with an error code only.
     onExit(exitCode: number | null, stderr: string | null, signal?: string | null): void;
-    onError?(error: Error): void;
 }
 
 /*

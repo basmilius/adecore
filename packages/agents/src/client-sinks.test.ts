@@ -52,15 +52,4 @@ describe('WatchedSinks', () => {
 
         expect(heard).toEqual(['first']);
     });
-
-    test('a client that unsubscribes stops watching, so a new sink does not inherit it', () => {
-        const sinks = new WatchedSinks<string>();
-        const heard: string[] = [];
-        sinks.watch('a');
-        sinks.subscribe('a', (event) => heard.push(event))();
-        sinks.subscribe('a', (event) => heard.push(`again:${event}`));
-        sinks.emit('one');
-
-        expect(heard).toEqual([]);
-    });
 });

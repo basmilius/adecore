@@ -203,7 +203,7 @@ function projectDirs(cwd: string, home: string): string[] {
 }
 
 /* The plugin folders Claude Code installed, each named the way its skills are addressed. */
-export async function pluginSkillRoots(configDir: string): Promise<SkillRoot[]> {
+async function pluginSkillRoots(configDir: string): Promise<SkillRoot[]> {
     let raw: string;
 
     try {
@@ -233,7 +233,7 @@ export async function pluginSkillRoots(configDir: string): Promise<SkillRoot[]> 
     const roots: SkillRoot[] = [];
 
     for (const [key, installs] of Object.entries(plugins as Record<string, unknown>)) {
-        const name = key.split('@')[0] ?? key;
+        const name = key.split('@')[0];
 
         for (const install of Array.isArray(installs) ? installs : []) {
             const path = typeof install === 'object' && install !== null ? (install as { installPath?: unknown }).installPath : undefined;
@@ -414,7 +414,7 @@ async function scanRoot(root: SkillRoot, limits: SkillScanLimits): Promise<ChatS
             const fresh = candidates.flatMap((candidate, index) => {
                 const real = reals[index];
 
-                return real === null || real === undefined || visited.has(real) ? [] : [{ ...candidate, real }];
+                return real === null || visited.has(real) ? [] : [{ ...candidate, real }];
             });
 
             const heads = await mapLimited(fresh, SCAN_CONCURRENCY, (candidate) => skillHead(candidate.path));
@@ -427,7 +427,7 @@ async function scanRoot(root: SkillRoot, limits: SkillScanLimits): Promise<ChatS
 
                 const head = heads[index];
 
-                if (head !== null && head !== undefined) {
+                if (head !== null) {
                     visited.add(candidate.real);
                     const skill = skillOf(root, candidate.name, head);
 
