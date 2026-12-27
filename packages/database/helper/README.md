@@ -4,7 +4,7 @@ The native helper of `@adecore/database`: a Rust binary that a host process spaw
 
 ## Build and test
 
-The helper needs Rust 1.88 or newer (edition 2024).
+The helper needs Rust 1.89 or newer (edition 2024).
 
 ```sh
 cargo build --release --locked      # target/release/adecore-database

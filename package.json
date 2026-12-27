@@ -26,20 +26,17 @@
     "release:publish": "bun scripts/release.ts publish"
   },
   "devDependencies": {
-    "@babel/core": "^7.29.20",
     "@happy-dom/global-registrator": "^21.0.4",
-    "@babel/plugin-transform-react-jsx": "^7.29.17",
-    "@types/babel__core": "^7.20.5",
-    "@types/bun": "^1.4.5",
+    "@types/bun": "^1.5.0",
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
-    "babel-plugin-react-compiler": "^1.0.0",
-    "i18next": "^27.2.15",
-    "oxc-parser": "^0.163.0",
+    "i18next": "^27.2.17",
+    "oxc-parser": "^0.164.0",
+    "oxc-transform-react": "0.164.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "react-i18next": "^18.0.3",
+    "react-i18next": "^18.0.5",
     "typescript": "^7.1.2"
   }
 }

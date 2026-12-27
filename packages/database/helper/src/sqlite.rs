@@ -75,7 +75,7 @@ impl SqliteEngine {
             return Err(DatabaseError::connect_failed(format!("The database file \"{}\" does not exist.", config.path)));
         }
 
-        let connection = Connection::open_with_flags(path, flags).map_err(connect_failed)?;
+        let mut connection = Connection::open_with_flags(path, flags).map_err(connect_failed)?;
         connection.busy_timeout(BUSY_TIMEOUT).map_err(connect_failed)?;
 
         if config.read_only {
@@ -546,8 +546,7 @@ fn result_columns(statement: &Statement<'_>) -> Vec<ResultColumn> {
 
     statement
         .columns()
-        .iter()
-        .zip(origins.iter())
+        .zip(origins)
         .map(|(column, origin)| {
             let declared = column.decl_type().unwrap_or_default();
 
@@ -870,7 +869,7 @@ fn export_file(connection: &Connection, params: &ExportParams, cancelled: &Atomi
         return Err(DatabaseError::unsupported("The statement returns no rows to export."));
     }
 
-    let names = statement.column_names().into_iter().map(str::to_string).collect();
+    let names = statement.column_names().map(str::to_string).collect();
 
     let generated = match &params.source {
         ExportSource::Table { schema, table, .. } => generated_columns(connection, schema, table)?,

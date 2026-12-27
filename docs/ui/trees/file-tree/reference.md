@@ -73,4 +73,4 @@ The wrapper replaces row styling, icon mapping, row and chevron sizes, truncatio
 
 ## Engine updates
 
-The wrapper depends on internals of `@pierre/trees` `1.4.0`, so it pins that version.
+The wrapper depends on internals of `@pierre/trees` `1.5.0`, so it pins that version.
