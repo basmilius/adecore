@@ -6,7 +6,25 @@ The packages with React views (UI, Charts, Terminal, Agent views and Editor view
 
 The `source` condition serves uncompiled TypeScript, which has no hand-written `useMemo` or `useCallback`. Without the compiler the views still work, but redraw whenever their parent does.
 
-To keep the memoization, run `babel-plugin-react-compiler` with `target: '19'` over these sources, in Vite through `reactCompilerPreset` of `@vitejs/plugin-react`. If your bundler setup skips `node_modules`, include the `src` of these packages. A production build without the `source` condition uses the compiled `dist`.
+To keep the memoization in Vite, install `@vitejs/plugin-react` and `oxc-transform-react` as development dependencies. Include your app and the ADE CORE sources in the React plugin. The native compiler skips `node_modules` by default, so set `sources` as well.
+
+```ts
+import { fileURLToPath } from 'node:url';
+import react from '@vitejs/plugin-react';
+import { normalizePath } from 'vite';
+
+const app = normalizePath(fileURLToPath(new URL('./src/', import.meta.url)));
+
+const packages = /\/(?:node_modules\/@adecore|adecore\/packages)\/(?:ui|charts|terminal|agents-react|editor-react)\/src\/.*\.tsx?$/;
+
+react({
+    include: [`${app}**/*.{ts,tsx}`, packages],
+    exclude: /\.test\.tsx?$/,
+    compiler: { target: '19', sources: [''] }
+});
+```
+
+Here `sources: ['']` lets the plugin's filters select the files. Adjust the paths to match your app and package manager. A production build without the `source` condition uses the compiled `dist`.
 
 ## What stays uncompiled
 
