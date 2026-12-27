@@ -128,7 +128,7 @@ describe('a mounted terminal view', () => {
         document.documentElement.removeAttribute('data-theme');
     });
 
-    const mount = async (props: { fontSize?: number; lineHeight?: number } = {}) => {
+    const mount = async (props: { fontSize?: number; lineHeight?: number; label?: string } = {}) => {
         const { createRoot } = await import('react-dom/client');
         const ref = createRef<TerminalViewHandle>();
         root = createRoot(container);
@@ -195,6 +195,20 @@ describe('a mounted terminal view', () => {
 
         expect(fitCalls).toHaveLength(5);
         expect(optionWrites).toEqual([{ key: 'lineHeight', value: 1.2 }]);
+    });
+
+    test('falls back to --font-mono when --term-font is unset or blank, and marks a named region only with a label', async () => {
+        document.documentElement.style.setProperty('--font-mono', '"Geist Mono", monospace');
+        document.documentElement.style.setProperty('--term-font', '  ');
+        const { ref } = await mount({ label: 'Build output' });
+        const terminal = ref.current?.terminal as unknown as FakeTerminal | null;
+        expect(terminal?.options.fontFamily).toBe('"Geist Mono", monospace');
+        expect(container.querySelector('[role="region"]')?.getAttribute('aria-label')).toBe('Build output');
+
+        await act(async () => {
+            root.render(<TerminalView ref={ref} />);
+        });
+        expect(container.querySelector('[role="region"]')).toBeNull();
     });
 
     test('clears the handle terminal getter after unmount', async () => {

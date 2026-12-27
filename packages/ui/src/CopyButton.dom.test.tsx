@@ -8,6 +8,7 @@ describe('a copy button under a click', () => {
     let root: Root;
     let written: string[];
     let refuse: boolean;
+    let originalClipboard: PropertyDescriptor | undefined;
 
     const mount = async (node: ReactNode): Promise<HTMLButtonElement> => {
         const { createRoot } = await import('react-dom/client');
@@ -22,6 +23,7 @@ describe('a copy button under a click', () => {
     beforeEach(() => {
         written = [];
         refuse = false;
+        originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
 
         Object.defineProperty(navigator, 'clipboard', {
             configurable: true,
@@ -43,6 +45,11 @@ describe('a copy button under a click', () => {
     afterEach(async () => {
         await act(async () => root.unmount());
         container.remove();
+        if (originalClipboard === undefined) {
+            delete (navigator as unknown as Record<string, unknown>).clipboard;
+        } else {
+            Object.defineProperty(navigator, 'clipboard', originalClipboard);
+        }
         jest.useRealTimers();
     });
 

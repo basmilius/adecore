@@ -16,7 +16,11 @@ const compilerPlugin = fileURLToPath(import.meta.resolve('babel-plugin-react-com
 const jsxPlugin = fileURLToPath(import.meta.resolve('@babel/plugin-transform-react-jsx'));
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url));
 const CACHE_DIR = join(REPO_ROOT, 'node_modules', '.cache', 'adecore-react-compiler');
-const CACHE_VERSION = 'v1';
+const CACHE_SALT = createHash('sha256')
+    .update(readFileSync(fileURLToPath(import.meta.url)))
+    .update('\0')
+    .update(readFileSync(join(REPO_ROOT, 'bun.lock')))
+    .digest('hex');
 
 let babelPromise: Promise<typeof import('@babel/core')> | null = null;
 let cacheDirReady = false;
@@ -29,7 +33,7 @@ function loadBabel(): Promise<typeof import('@babel/core')> {
 }
 
 function sourceCacheFile(path: string, code: string): string {
-    const digest = createHash('sha256').update(CACHE_VERSION).update('\0').update(path).update('\0').update(code).digest('hex');
+    const digest = createHash('sha256').update(CACHE_SALT).update('\0').update(path).update('\0').update(code).digest('hex');
     return join(CACHE_DIR, `${digest}.txt`);
 }
 

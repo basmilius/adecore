@@ -66,7 +66,7 @@ jobs:
       - name: 🎨 Check the formatting
         run: bun run format:check
 
-      # Each worker keeps its compiled module cache; DOM tests retain their separate processes.
+      # Each worker keeps its compiled module cache; DOM tests run in shared workers of their own.
       - name: 🧪 Test
         run: bun run test --parallel=2 --no-isolate
 
