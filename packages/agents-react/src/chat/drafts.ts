@@ -433,7 +433,7 @@ function spelledAlike(above: Spelled, below: ChatDraft): { below: Pick<ChatDraft
     const names: Record<string, string> = {};
 
     const give = (id: string, name: string): void => {
-        if (names[id] !== undefined) {
+        if (Object.hasOwn(names, id)) {
             return;
         }
 

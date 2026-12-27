@@ -201,7 +201,11 @@ describe('the page of a table', () => {
         expect((byLabel('Next page') as HTMLButtonElement).disabled).toBe(true);
 
         recorded.respond('rows', () => ({ ...pageOf([[2, 'Grace']]), hasMore: true }));
+        const release = hold('rows');
         await click(byText('button', 'Try again'));
+        expect((byLabel('Count rows') as HTMLButtonElement).disabled).toBe(true);
+        expect((byLabel('Next page') as HTMLButtonElement).disabled).toBe(true);
+        await release();
         await waitFor(() => expect(cells()).toEqual(['2', 'Grace']));
         await click(byLabel('Count rows'));
         expect(recorded.of('count').map((request) => request.params.where)).toEqual(['"id" > 1']);
@@ -217,6 +221,25 @@ describe('the page of a table', () => {
         await revertAll();
         await release();
         expect(cells()).toHaveLength(2);
+    });
+
+    test('keeps a copy that is still being read when a person reverts another row', async () => {
+        await showRows(
+            pageOf([
+                [1, { kind: 'longText', preview: 'cut', length: 9000 }],
+                [2, 'Grace']
+            ])
+        );
+        await edit('Grace', 'mine');
+        recorded.respond('cell', () => ({ value: 'cut whole' }));
+        const release = hold('cell');
+        await contextMenu(cellWith('1'));
+        await click(byText('[role=menuitem]', /^Duplicate row/));
+        await contextMenu(cellWith('mine'));
+        await click(byText('[role=menuitem]', /^Revert/));
+        await release();
+        expect(cells()).toHaveLength(6);
+        expect(cells()).toContain('Grace');
     });
 
     test('sends its changes once for two clicks in the same moment', async () => {

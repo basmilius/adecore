@@ -260,8 +260,8 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
         setReloadedFor(null);
     }
 
-    // The filters failed, so the page on screen is of others. A count or a page of the new ones would not belong to it.
-    const isOfOtherFilters = tablePage.error !== null && page !== null && (page.where !== applied.where || page.orderBy !== applied.orderBy);
+    // The page of these filters is not there yet, or failed. A count or a page of them would not belong to the one on screen.
+    const isOfOtherFilters = page !== null && (page.where !== applied.where || page.orderBy !== applied.orderBy);
 
     const readOnlyReason = readOnlyReasonOf(connection, structure, t);
     const editable = readOnlyReason === null && structure !== null && loaded !== null && tablePage.current && submitting === null;
@@ -709,7 +709,6 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
 
     const revertRowKeys = (keys: Iterable<string>): void => {
         if (editable && !refuseForDrafts(holdDrafts(keys))) {
-            reverts.current++;
             setPending((now) => revertRows(now, refsOf(keys)));
         }
     };

@@ -169,6 +169,10 @@ describe('a queued message taken back to edit', () => {
         const deleted = { ...EMPTY_DRAFT, text: '#Plan', references: ['one', 'two'], referenceNames: { one: 'Plan', two: 'Old' } };
         expect(idsIn(joinDrafts(deleted, plan).draft)).toEqual(['one', 'two']);
         expect(idsIn(joinDrafts(plan, { ...deleted, text: 'nothing' }).draft)).toEqual(['two']);
+
+        // An id is the host's own, whatever an object already calls by that name.
+        const named = { ...plan, references: ['constructor'], referenceNames: { constructor: 'Plan' } } as unknown as ChatDraft;
+        expect(joinDrafts({ ...EMPTY_DRAFT, text: 'first' }, named).draft.text).toBe('first\n\nsee #Plan');
     });
 
     test('gives two names of one thing the same spelling, and its files stay in place', () => {

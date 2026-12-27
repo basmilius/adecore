@@ -2128,14 +2128,19 @@ export class ChatSession {
     /*
      * Ends the CLI because the agent that opened this chat was stopped: whatever ran or waited is
      * closed with the reason in the thread, the queue goes, and the thread stays for a person to read
-     * or to carry on in, which starts the CLI again like any send.
+     * or to carry on in, which starts the CLI again like any send. A resume owed after a limit lapses
+     * too, unless `keepResume` says the chat is only put away.
      */
-    end(reason: string): void {
+    end(reason: string, { keepResume = false }: { keepResume?: boolean } = {}): void {
         this.clearStartWarning();
         this.clearWorkflowWarnings();
         this.sendAfterStop = false;
         this.sendAfterReplacement = false;
-        this.lapseResume();
+
+        if (!keepResume) {
+            this.lapseResume();
+        }
+
         const backend = this.backend;
         this.backend = null;
         this.starting = null;

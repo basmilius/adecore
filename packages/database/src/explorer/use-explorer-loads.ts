@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useDatabaseClient } from '../client-context.ts';
 import type { Connection, SchemaChange } from '../client/types.ts';
 import type { SchemaInfo, TableInfo, TableStructure } from '../protocol/index.ts';
+import { isSameName } from '../use-schema-change.ts';
 import { IDLE, loadKey, type Load, type LoadTarget } from './tree.ts';
 
 type Loaded = readonly SchemaInfo[] | readonly TableInfo[] | TableStructure;
@@ -41,7 +42,9 @@ function within(reset: LoadTarget, target: LoadTarget): boolean {
 
 /* A change to a schema also changes the schema list, and one without a schema changes every list of the connection. */
 function touches(change: SchemaChange, target: LoadTarget): boolean {
-    return change.connectionId === target.connectionId && (change.schema === undefined || target.schema === undefined || change.schema === target.schema);
+    return (
+        change.connectionId === target.connectionId && (change.schema === undefined || target.schema === undefined || isSameName(change.schema, target.schema))
+    );
 }
 
 export function useExplorerLoads(connections: readonly Connection[]): ExplorerLoads {

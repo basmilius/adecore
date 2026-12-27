@@ -2,7 +2,7 @@ use crate::cells::{MAX_SAFE_INTEGER, from_hex};
 use crate::error::{DatabaseError, ErrorCode, Result};
 use crate::protocol::{BinaryValue, ColumnInfo, EditValue, ExportSource, RowChange, RowKey, TableInfo, TableKind, TableStructure, Value};
 use crate::quoting::Dialect;
-use crate::splitter::{first_keyword, split_statements, top_level_words};
+use crate::splitter::{all_words, first_keyword, split_statements, top_level_words};
 
 const MAX_LIMIT: i64 = 10_000;
 const DEFAULT_ROWS_CELL_LIMIT: usize = 1024;
@@ -518,13 +518,9 @@ fn moves_a_row(structure: &TableStructure, changes: &[RowChange]) -> bool {
 /// and a later change meant for that row reaches the one that took its key. `OR ABORT` refuses such an update, but also decides
 /// for the statements of a trigger, so it is kept to the tables that need it.
 fn replaces_on_conflict(dialect: Dialect, structure: &TableStructure) -> bool {
-    let ddl = structure.ddl.as_deref().unwrap_or_default().to_ascii_lowercase();
-    let words: Vec<&str> = ddl
-        .split(|letter: char| !letter.is_alphanumeric() && letter != '_')
-        .filter(|word| !word.is_empty())
-        .collect();
+    let ddl = structure.ddl.as_deref().unwrap_or_default();
 
-    dialect == Dialect::Sqlite && words.windows(3).any(|run| run == ["on", "conflict", "replace"])
+    dialect == Dialect::Sqlite && all_words(ddl, dialect).windows(3).any(|run| run == ["ON", "CONFLICT", "REPLACE"])
 }
 
 /// What to check before the first statement runs when a change moves a row to another key. A row that is gone would

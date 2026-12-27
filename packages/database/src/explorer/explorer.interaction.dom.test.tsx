@@ -418,7 +418,7 @@ describe('DatabaseExplorer in a DOM', () => {
             ]
         }));
 
-        await perform(() => client.notifySchemaChange({ connectionId: 'one', schema: 'main' }));
+        await perform(() => client.notifySchemaChange({ connectionId: 'one', schema: 'MAIN' }));
         await waitFor(() => expect(labels()).toContain('invoices'));
 
         expect(labels()).not.toContain('orders');

@@ -104,8 +104,9 @@ export function useComposerSubmit({
             .catch(() => undefined);
     };
 
-    const { returned, generation, generationNow, version } = box;
+    const { returned, offeredUnder, generation, generationNow, version } = box;
     const saidFor = useRef(returned);
+    const saidUnderFor = useRef(offeredUnder);
 
     // A message the host did not take is back in the box. Said once per message that came back, whatever else drew again since.
     useEffect(() => {
@@ -114,6 +115,13 @@ export function useComposerSubmit({
             setNotice(t('composer.notice.notSent'), 'error');
         }
     }, [returned, setNotice, t]);
+
+    useEffect(() => {
+        if (offeredUnder !== saidUnderFor.current) {
+            saidUnderFor.current = offeredUnder;
+            setNotice(t('composer.notice.offeredUnderEdit'), 'info');
+        }
+    }, [offeredUnder, setNotice, t]);
 
     /*
      * Hands a message to the host and empties the box. What was in it is held until the host says it

@@ -1278,7 +1278,7 @@ async fn a_moved_row_replaces_none_that_another_change_is_meant_for() {
     let directory = tempfile::tempdir().unwrap();
     let mut client = Client::new();
     let mut db = scenario_db(&mut client, &directory).await;
-    db.script("CREATE TABLE r (id INTEGER PRIMARY KEY ON CONFLICT REPLACE, name TEXT); INSERT INTO r VALUES (1, 'A'), (2, 'B')")
+    db.script("CREATE TABLE r (id INTEGER PRIMARY KEY ON /* one row each */ CONFLICT REPLACE, name TEXT); INSERT INTO r VALUES (1, 'A'), (2, 'B')")
         .await;
 
     let to = |from: i64, id: i64| json!({ "kind": "update", "key": { "id": from }, "values": { "id": id } });
@@ -1303,7 +1303,7 @@ async fn a_name_that_reads_like_a_replacing_constraint_leaves_the_triggers_of_a_
     let directory = tempfile::tempdir().unwrap();
     let mut client = Client::new();
     let mut db = scenario_db(&mut client, &directory).await;
-    db.script("CREATE TABLE n (id INTEGER PRIMARY KEY, conflict_note TEXT, replacement TEXT); CREATE TABLE log (id INTEGER PRIMARY KEY); INSERT INTO n (id) VALUES (1); INSERT INTO log VALUES (2); CREATE TRIGGER n_log AFTER UPDATE ON n BEGIN INSERT OR IGNORE INTO log VALUES (NEW.id); END")
+    db.script("CREATE TABLE n (id INTEGER PRIMARY KEY, conflict_note TEXT DEFAULT 'on conflict replace', replacement TEXT); CREATE TABLE log (id INTEGER PRIMARY KEY); INSERT INTO n (id) VALUES (1); INSERT INTO log VALUES (2); CREATE TRIGGER n_log AFTER UPDATE ON n BEGIN INSERT OR IGNORE INTO log VALUES (NEW.id); END")
         .await;
 
     db.ok(

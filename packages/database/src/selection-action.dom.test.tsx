@@ -100,8 +100,11 @@ describe("the app's action on what is selected in a database view", () => {
             rowCount: 2
         });
 
+        expect(selection.connection).toEqual({ id: 'one', name: 'Shop', engine: 'sqlite' });
+
         if (selection.kind === 'rows') {
             expect(await selection.text('csv')).toEqual({ text: 'id,name\r\n1,Ada\r\n2,"Grace, H."', previews: 0 });
+            expect((await selection.text('csv', { maxRows: -1 })).text).toBe('id,name');
             expect((await selection.text('csv', { maxRows: 1 })).text).toBe('id,name\r\n1,Ada');
         }
     });
@@ -203,8 +206,7 @@ describe("the app's action on what is selected in a database view", () => {
         const { selection } = taken[0]!;
         expect(selection).toMatchObject({ origin: { schema: 'main' } });
         expect(selection.kind === 'rows' && (await selection.text('json')).previews).toBe(1);
-        expect(selection.kind === 'rows' && (await selection.text('json', { maxRows: -1 })).text).toBe('[]');
-        expect(document.body.textContent).not.toContain('Copied');
+        expect(document.body.textContent).not.toMatch(/copied/i);
     });
 
     test('takes the error of a statement together with its SQL', async () => {

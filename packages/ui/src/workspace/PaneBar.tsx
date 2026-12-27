@@ -155,7 +155,9 @@ function useFolded(
             // Controls that portal into the copy arrive a render after it, and an empty copy says nothing.
             copied.current = part?.offsetWidth || copied.current;
 
-            const need = fold.need + copied.current - fold.actions + (row ? totalWidth(others) - fold.others : 0);
+            const grown = row ? totalWidth(others) - fold.others : 0;
+            // The open popover holds the actions, so nobody knows whether they still fit the room the others give up.
+            const need = fold.need + copied.current - fold.actions + (menuOpen ? Math.max(grown, 0) : grown);
 
             if (width >= need + UNFOLD_MARGIN && width > fold.width + UNFOLD_MARGIN) {
                 setFold(null);
