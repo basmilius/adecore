@@ -147,4 +147,11 @@ describe('the keys of an editor language', () => {
 
         project.dispose();
     });
+
+    test('orders Tab consumers so suggestions and snippets run before templates and markup', () => {
+        expect(KEY_PRIORITY.suggestionAccept).toBeGreaterThan(KEY_PRIORITY.completion);
+        expect(KEY_PRIORITY.completion).toBeGreaterThan(KEY_PRIORITY.snippets);
+        expect(KEY_PRIORITY.snippets).toBeGreaterThan(KEY_PRIORITY.templates);
+        expect(KEY_PRIORITY.templates).toBeGreaterThan(KEY_PRIORITY.markup);
+    });
 });

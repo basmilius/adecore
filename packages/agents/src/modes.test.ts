@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { ToolRefusal } from './context/tool.ts';
-import { ceilingForOpening, narrowerMode } from './modes.ts';
+import { ceilingForOpening, modeField, narrowerMode } from './modes.ts';
 
 test('a mode is narrowed to its ceiling and never widened by it', () => {
     expect(narrowerMode('full-access', 'auto-accept-edits')).toBe('auto-accept-edits');
@@ -21,4 +21,9 @@ test('an opener hands down its own mode and refuses a wider one, naming what it 
     expect(refusal).toBeInstanceOf(ToolRefusal);
     expect((refusal as ToolRefusal).code).toBe('mode-above-parent');
     expect((refusal as ToolRefusal).lines).toEqual(['mode\tyou\tauto-accept-edits', 'mode\tsupervised\tallowed', 'mode\tauto-accept-edits\tallowed']);
+});
+
+test('the field takes a mode by name only', () => {
+    expect(modeField.parse('auto')).toBe('auto');
+    expect(modeField.safeParse('root').success).toBe(false);
 });
