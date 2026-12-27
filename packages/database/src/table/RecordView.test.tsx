@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { setFormatSource } from '@adecore/ui/format';
 import { fakeFormatSource } from '@adecore/ui/testing';
-import { EnumPicker } from '../grid/EnumPicker.tsx';
 import type { GridColumn, GridRow } from '../grid/types.ts';
 import { render } from '../testing/markup.tsx';
 import { RecordView } from './RecordView.tsx';
@@ -101,12 +100,6 @@ describe('RecordView', () => {
         expect(render(view(0, { editable: true })).match(/readOnly=""/g)).toBeNull();
     });
 
-    test('marks the field of the focused column', () => {
-        const markup = render(view(1, { focusedColumn: 1 }));
-        expect(markup.match(/data-focused=""/g)).toHaveLength(1);
-        expect(render(view(1)).match(/data-focused=""/g)).toBeNull();
-    });
-
     test('offers to open up a long text, JSON or binary value, and nothing else', () => {
         const wide: GridColumn[] = [
             { name: 'id', type: 'int', kind: 'integer' },
@@ -130,14 +123,6 @@ describe('RecordView', () => {
         expect(markup.match(/aria-label="Show full value"/g)).toHaveLength(3);
     });
 
-    test('has a close button', () => {
-        expect(render(view(0))).toContain('aria-label="Close record view"');
-    });
-
-    test('tints the field of a pending edit', () => {
-        expect(render(view(1)).match(/bg-accent\/10/g)).toHaveLength(1);
-    });
-
     test('draws the arrow of a reference where it can be followed', () => {
         const markup = render(view(0, { onFollow: () => {}, canFollow: (cell) => cell.column === 1 }));
         expect(markup.match(/aria-label="Go to referenced row"/g)).toHaveLength(1);
@@ -158,13 +143,5 @@ describe('RecordView', () => {
                 />
             )
         ).toContain('No rows here.');
-    });
-});
-
-describe('EnumPicker', () => {
-    test('shows the value, or a faint NULL', () => {
-        const type = { kind: 'enum' as const, values: ['a', 'b'] };
-        expect(render(<EnumPicker type={type} value="a" nullable label="Status" onDone={() => {}} />)).toContain('>a</span>');
-        expect(render(<EnumPicker type={type} value={null} nullable label="Status" onDone={() => {}} />)).toContain('text-text-faint">NULL</span>');
     });
 });

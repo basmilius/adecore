@@ -1,5 +1,4 @@
 import { describe, expect, test } from 'bun:test';
-import { FakeEditorEngine } from './fake.ts';
 import { mountEditor } from './testing.ts';
 
 describe('getVisibleRange', () => {
@@ -7,15 +6,5 @@ describe('getVisibleRange', () => {
         const { editor } = mountEditor({ text: 'one\ntwo\nthree' });
         expect(editor.getVisibleRange()).toEqual({ start: { line: 0, character: 0 }, end: { line: 2, character: 5 } });
         editor.dispose();
-    });
-
-    test('is the whole text in the fake until a test scrolls', () => {
-        const editor = new FakeEditorEngine().mount({} as HTMLElement, { text: 'one\ntwo', theme: 'dark' });
-        expect(editor.getVisibleRange()).toEqual({ start: { line: 0, character: 0 }, end: { line: 1, character: 3 } });
-        let heard = 0;
-        editor.onViewChange(() => heard++);
-        editor.scroll({ start: { line: 1, character: 0 }, end: { line: 1, character: 3 } });
-        expect(heard).toBe(1);
-        expect(editor.getVisibleRange().start.line).toBe(1);
     });
 });

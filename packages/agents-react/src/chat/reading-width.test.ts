@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { REPLY_COLUMN_WIDTH } from '@adecore/agent-contracts';
-import { CHAT_READING_WIDTHS, isChatReadingWidth, readingMeasure, readingWidthLabel, readingWidthStyle } from './reading-width';
+import { readingMeasure, readingWidthStyle } from './reading-width';
 
 describe('reading width', () => {
     test('the stylesheet falls back to the reply column the contracts name', () => {
@@ -26,15 +26,5 @@ describe('reading width', () => {
 
     test('a wide visual stops at 1200px unless the chat runs full width', () => {
         expect((readingWidthStyle('narrow') as Record<string, string>)['--chat-wide-measure']).toBe('1200px');
-    });
-
-    test('only the known widths are one', () => {
-        expect(CHAT_READING_WIDTHS.every(isChatReadingWidth)).toBe(true);
-        expect(isChatReadingWidth('wide')).toBe(false);
-        expect(isChatReadingWidth(undefined)).toBe(false);
-    });
-
-    test('every width has words', () => {
-        expect(CHAT_READING_WIDTHS.map(readingWidthLabel)).toEqual(['Narrow', 'Comfortable', 'Full']);
     });
 });

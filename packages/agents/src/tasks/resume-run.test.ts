@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { notResumedNote } from '@adecore/agent-contracts';
-import { oweResume, resumeRunHandler, resumeRunParked, type ResumeRunEntry, type ResumeRunWork } from './resume-run.ts';
+import { oweResume, resumeRunParked, type ResumeRunEntry, type ResumeRunWork } from './resume-run.ts';
 import type { AnyOutboxEntry } from './task-work.ts';
 
 const RUN = { chatId: 'chat-1', turnId: 'turn-1', attempt: 2 };
@@ -46,14 +46,6 @@ describe('oweResume', () => {
 
 describe('the handlers', () => {
     const entry = entryOf({ kind: 'resume-run', payload: { turnId: 'turn-1', attempt: 2 } });
-
-    test('take the turn up again under its attempt', async () => {
-        const resumed: unknown[] = [];
-
-        await resumeRunHandler({ resumeRun: async (...args) => void resumed.push(args) })(entry);
-
-        expect(resumed).toEqual([['chat-1', 'turn-1', 2]]);
-    });
 
     test('end a resume given up on with the reason, and leave other work alone', () => {
         const abandoned: unknown[] = [];

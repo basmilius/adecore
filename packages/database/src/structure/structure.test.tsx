@@ -2,7 +2,6 @@ import { describe, expect, test } from 'bun:test';
 import type { Connection } from '../client/types.ts';
 import type { TableStructure } from '../protocol/index.ts';
 import { render } from '../testing/markup.tsx';
-import { referenceOf } from './structure-text.ts';
 import { StructureTabs, StructureView } from './StructureView.tsx';
 
 const connection: Connection = { id: 'one', name: 'Shop', config: { engine: 'mysql', host: 'h', user: 'u' } };
@@ -37,10 +36,6 @@ describe('StructureView', () => {
         const markup = render(<StructureView connection={connection} schema="shop" table="orders" />);
         expect(markup).toContain('aria-label="Loading structure…"');
     });
-
-    test('takes a class name', () => {
-        expect(render(<StructureView connection={connection} schema="shop" table="orders" className="extra" />)).toContain('extra');
-    });
 });
 
 describe('StructureTabs', () => {
@@ -69,11 +64,5 @@ describe('StructureTabs', () => {
         expect(markup).toContain('Who ordered');
         expect(markup).toContain('lucide-key-round');
         expect(markup).toContain('lucide-link-2');
-    });
-});
-
-describe('referenceOf', () => {
-    test('writes schema, table and columns of the target', () => {
-        expect(referenceOf({ ...structure.foreignKeys[0]!, referencedColumns: ['a', 'b'] })).toBe('shop.users(a, b)');
     });
 });

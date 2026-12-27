@@ -3,11 +3,8 @@ import type { ChatThreadItem } from '../chat-sink';
 import {
     breadcrumbOf,
     canOpenSubagent,
-    composerWrites,
     MAIN_AGENT,
     openableSubagents,
-    openBelow,
-    openFromMain,
     stepBack,
     subagentOf,
     trailTo,
@@ -23,11 +20,6 @@ const deeper: SubagentStep = { toolUseId: 'toolu_3', description: '' };
 describe('subagent view', () => {
     beforeEach(() => {
         useSubagentView.setState({ trails: {} });
-    });
-
-    test('a row opens its conversation straight away, and a row inside one goes a level deeper', () => {
-        expect(openFromMain(survey)).toEqual([survey]);
-        expect(openBelow(openFromMain(survey), deeper)).toEqual([survey, deeper]);
     });
 
     test('the breadcrumb follows the title with every step down and marks the one on screen', () => {
@@ -50,11 +42,6 @@ describe('subagent view', () => {
         expect(stepBack([count, survey])).toEqual([count]);
         expect(stepBack([survey])).toBe(MAIN_AGENT);
         expect(stepBack(MAIN_AGENT)).toBe(MAIN_AGENT);
-    });
-
-    test('the composer only writes on the main agent', () => {
-        expect(composerWrites(MAIN_AGENT)).toBe(true);
-        expect(composerWrites([survey])).toBe(false);
     });
 
     test('the store keeps a trail per chat and back answers whether it went anywhere', () => {

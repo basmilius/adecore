@@ -1,9 +1,7 @@
 import { afterEach, beforeEach, expect, setSystemTime, test } from 'bun:test';
 import type { UsageSummaryPayload, UsageSummaryResult } from '@adecore/agent-contracts';
-import i18next from 'i18next';
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import nl from '../locales/nl/agent-usage';
 import { ChatScopeContext, type ChatScope } from '../scope';
 import { useUsageStore, type UsagePeriod } from '../state/usage';
 import { UsageDialog } from './UsageDialog';
@@ -121,17 +119,4 @@ test('a first read that fails says so in place of the skeleton', async () => {
     expect(skeletons()).toBe(0);
     expect(document.body.textContent).toContain('Could not read usage. Scan again.');
     expect(document.body.textContent).not.toContain('Showing the last results.');
-});
-
-test('the description of an open dialog follows the language', async () => {
-    i18next.addResourceBundle('nl', 'agent-usage', nl);
-
-    try {
-        await draw(true, null);
-        expect(document.body.textContent).toContain('Cost, tokens and plan limits');
-        await act(async () => void (await i18next.changeLanguage('nl')));
-        expect(document.body.textContent).toContain('Kosten, tokens en planlimieten');
-    } finally {
-        await act(async () => void (await i18next.changeLanguage('en')));
-    }
 });

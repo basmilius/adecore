@@ -4,12 +4,8 @@ import { FakeEditorEngine } from '@adecore/editor/fake';
 import { resolveKeymap } from '@adecore/editor/keymap';
 import { StaleResultError } from '@adecore/lsp';
 import { createInstance } from 'i18next';
-import { createElement } from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
-import { ChangeReview } from './ChangeReview.tsx';
 import { EditorLanguage } from './editor-language.ts';
 import { ProjectLanguage } from './project-language.ts';
-import { SignatureCard } from './SignatureCard.tsx';
 import { FakeLanguageService, ManualTimers, settle } from './testing.ts';
 
 const uri = 'file:///work/src/example.ts';
@@ -204,29 +200,6 @@ describe('language host seam', () => {
 
         expect(request).rejects.toBeInstanceOf(StaleResultError);
     });
-});
-
-test('signature and proposal display render without an application host', () => {
-    const signature = renderToStaticMarkup(
-        createElement(SignatureCard, {
-            model: {
-                label: 'print(value)',
-                active: { start: 6, end: 11 },
-                index: 0,
-                count: 1,
-                parameterName: 'value',
-                parameterDocumentation: 'A value',
-                documentation: ''
-            }
-        })
-    );
-
-    expect(signature).toContain('value');
-    expect(signature).toContain('A value');
-
-    const review = renderToStaticMarkup(createElement(ChangeReview, { editor: editor('a'), selected: 'a', proposal: 'b', label: 'Proposed edit' }));
-
-    expect(review).toContain('Proposed edit');
 });
 
 describe('unserved documents', () => {

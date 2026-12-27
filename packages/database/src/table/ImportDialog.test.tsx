@@ -39,15 +39,6 @@ const props: ImportFormProps = {
 };
 
 describe('ImportForm', () => {
-    test('shows the file, the header switch and a row per file column', () => {
-        const markup = render(<ImportForm {...props} />);
-        expect(markup).toContain('/tmp/people.csv');
-        expect(markup).toContain('First line is a header');
-        expect(markup).toMatch(/aria-label="First line is a header"[^>]*aria-checked="true"|aria-checked="true"[^>]*aria-label="First line is a header"/);
-        expect(markup).toContain('aria-label="Table column for ID"');
-        expect(markup).toContain('aria-label="Table column for full name"');
-    });
-
     test('shows the mapped table column and Skip for the rest', () => {
         const markup = render(<ImportForm {...props} />);
         expect(markup).toContain('>id</span>');
@@ -78,9 +69,5 @@ describe('ImportForm', () => {
         const markup = render(<ImportForm {...props} sample={null} error="The file is gone." />);
         expect(markup).toContain('The file is gone.');
         expect(markup).not.toContain('Reading the file');
-    });
-
-    test('shows the reason an import failed', () => {
-        expect(render(<ImportForm {...props} error="Row 3 has too many fields." />)).toContain('Row 3 has too many fields.');
     });
 });

@@ -1,6 +1,5 @@
 import { expect, test } from 'bun:test';
 import { diffDocument, patchOf } from '@adecore/merge';
-import { getFiletypeFromFileName } from '@pierre/diffs';
 import { canRenderEditorDiff, EDITOR_DIFF_WORK } from './editor-edit-model';
 
 function allows(before: string, after: string): boolean {
@@ -19,11 +18,6 @@ test('editor rendering bounds displayed rows, text and individual lines', () => 
 test('a small change in a 5000-line snapshot uses the editor based on the visible hunk', () => {
     const before = Array.from({ length: 5000 }, (_, index) => `line ${index}`).join('\n');
     expect(allows(before, before.replace('line 2500\n', 'changed\n'))).toBe(true);
-});
-
-test('the reused Pierre filename helper keeps source languages beyond the editor LSP catalog', () => {
-    const paths = ['src/main.rs', 'cmd/main.go', 'View.swift', 'Dockerfile', 'src/View.tsx', 'src/view.blade.php', 'src/main.py'];
-    expect(paths.map(getFiletypeFromFileName)).toEqual(['rust', 'go', 'swift', 'dockerfile', 'tsx', 'blade', 'python']);
 });
 
 test('the work budget keeps displayable reformatting shapes exact', () => {

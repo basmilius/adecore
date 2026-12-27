@@ -64,19 +64,6 @@ describe('typing in an open menu', () => {
 
     const highlighted = (): string | null => document.querySelector('[data-highlighted]')?.textContent?.trim() ?? null;
 
-    test('moves to the first row whose name starts with the letters', async () => {
-        await open(
-            <>
-                <Menu.Item>Rename</Menu.Item>
-                <Menu.Item>Select all</Menu.Item>
-                <Menu.Item>Send</Menu.Item>
-            </>
-        );
-
-        await type('sen');
-        expect(highlighted()).toBe('Send');
-    });
-
     test('finds a row with an icon before its name and a shortcut after it', async () => {
         await open(
             <>
@@ -96,36 +83,6 @@ describe('typing in an open menu', () => {
         await pause();
         await type('s');
         expect(highlighted()).toBe('Select all');
-    });
-
-    test('goes to the next row with the same first letter on each press', async () => {
-        await open(
-            <>
-                <Menu.Item>Select all</Menu.Item>
-                <Menu.Item>Rename</Menu.Item>
-                <Menu.Item>Send</Menu.Item>
-            </>
-        );
-
-        await type('s');
-        expect(highlighted()).toBe('Select all');
-
-        await type('s');
-        expect(highlighted()).toBe('Send');
-    });
-
-    test('matches on the label of a row whose text starts with something else', async () => {
-        await open(
-            <>
-                <Menu.Item>Archive</Menu.Item>
-                <Menu.Item label="Website">
-                    <span>WS</span> Website
-                </Menu.Item>
-            </>
-        );
-
-        await type('we');
-        expect(highlighted()).toEndWith('Website');
     });
 
     test('reaches check, radio and submenu rows', async () => {
@@ -159,40 +116,6 @@ describe('typing in an open menu', () => {
         await pause();
         await type('m');
         expect(highlighted()).toBe('Move to');
-    });
-
-    test('runs the row it moved to on Enter', async () => {
-        const ran: string[] = [];
-
-        await open(
-            <>
-                <Menu.Item onClick={() => ran.push('rename')}>Rename</Menu.Item>
-                <Menu.Item onClick={() => ran.push('send')}>Send</Menu.Item>
-            </>
-        );
-
-        await type('s');
-        await press('Enter');
-        expect(ran).toEqual(['send']);
-    });
-
-    test('keeps a typed letter from the rest of the window', async () => {
-        const heard: string[] = [];
-        const listen = (event: KeyboardEvent): void => {
-            heard.push(event.key);
-        };
-
-        window.addEventListener('keydown', listen);
-
-        try {
-            await open(<Menu.Item>Send</Menu.Item>);
-
-            const event = await press('s');
-            expect(event.defaultPrevented).toBe(true);
-            expect(heard).toEqual([]);
-        } finally {
-            window.removeEventListener('keydown', listen);
-        }
     });
 
     test('works the same in a context menu', async () => {

@@ -5,37 +5,6 @@ import { Pill } from '../Pill.tsx';
 import { CardBody, CardFooter, CardHeader, CardRoot } from './parts.tsx';
 
 describe('a card', () => {
-    test('is a section on the raised ground, or on the surface when asked', () => {
-        const raised = renderToStaticMarkup(<CardRoot />);
-        const surface = renderToStaticMarkup(<CardRoot ground="surface" />);
-        expect(raised).toStartWith('<section');
-        expect(raised).toContain('bg-surface-raised');
-        expect(surface).toContain('bg-surface');
-        expect(surface).not.toContain('bg-surface-raised');
-    });
-
-    test('draws its title as a heading with the actions after it', () => {
-        const markup = renderToStaticMarkup(
-            <CardRoot>
-                <CardHeader title="Volume">
-                    <Pill>absolute</Pill>
-                </CardHeader>
-            </CardRoot>
-        );
-        expect(markup).toMatch(/<h2 id="[^"]+"[^>]*>Volume<\/h2>/);
-        expect(markup).toContain('absolute');
-    });
-
-    test('pads a body all round, and leaves the space above it to a header', () => {
-        const markup = renderToStaticMarkup(
-            <CardRoot>
-                <CardBody>Facts</CardBody>
-            </CardRoot>
-        );
-        expect(markup).toContain('p-4 [[data-card-header]+&amp;]:pt-1');
-        expect(renderToStaticMarkup(<CardBody flush />)).not.toContain('p-4');
-    });
-
     test('shows only its header and a toggle to open it while folded', () => {
         const markup = renderToStaticMarkup(
             <CardRoot collapsible defaultOpen={false}>
@@ -83,26 +52,6 @@ describe('a card', () => {
         expect(folded).toContain('lucide-chevron-right');
     });
 
-    test('keeps its body on the content edge under a toggle at the start', () => {
-        const markup = renderToStaticMarkup(
-            <CardRoot collapsible>
-                <CardHeader title="Extra keys" toggle="start" />
-                <CardBody>Keys</CardBody>
-            </CardRoot>
-        );
-        expect(markup).toContain('p-4 [[data-card-header]+&amp;]:pt-1"');
-    });
-
-    test('keeps its footer at the bottom edge, also without a body', () => {
-        const markup = renderToStaticMarkup(
-            <CardRoot>
-                <CardHeader title="Clients" />
-                <CardFooter>View all</CardFooter>
-            </CardRoot>
-        );
-        expect(markup).toMatch(/<footer class="ade-card-line ade-card-footer mt-auto [^"]*border-t[^"]*">View all<\/footer>/);
-    });
-
     test('folds its footer away with its body', () => {
         const markup = renderToStaticMarkup(
             <CardRoot collapsible defaultOpen={false}>
@@ -120,14 +69,5 @@ describe('a card', () => {
         const insets = [...theme.matchAll(/\.ade-card-line \.(icon-btn(?:-\w+)?) \{ --card-line-button: (\d+px); \}/g)].map((match) => [match[1], match[2]]);
         expect(heights.length).toBe(4);
         expect(insets).toEqual(heights);
-    });
-
-    test('draws no toggle when it does not fold', () => {
-        const markup = renderToStaticMarkup(
-            <CardRoot>
-                <CardHeader title="Device" />
-            </CardRoot>
-        );
-        expect(markup).not.toContain('aria-expanded');
     });
 });

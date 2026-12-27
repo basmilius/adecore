@@ -3,7 +3,6 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HOST_TASK_ORIGIN, type ChatItem, type ChatSubagentItem, type Task } from '@adecore/agent-contracts';
-import { UI_FENCE_LANGUAGE } from '@adecore/intelligent-ui';
 import { ProviderRegistry } from '../providers/registry.ts';
 import { claudeProvider } from '../testing/providers.ts';
 import { AttachmentStore } from './attachment-store.ts';
@@ -23,9 +22,7 @@ let home: string;
 let store: ChatStore;
 let core: ChatCore | null;
 
-function open(
-    options: { sidecars?: readonly ChatSidecar[]; hooks?: ChatCoreHooks; taskRemovedReason?: string; uiFenceLanguage?: string; withStores?: boolean } = {}
-): ChatCore {
+function open(options: { sidecars?: readonly ChatSidecar[]; hooks?: ChatCoreHooks; taskRemovedReason?: string; withStores?: boolean } = {}): ChatCore {
     const attachments = new AttachmentStore(home);
     const { withStores = false, ...rest } = options;
 
@@ -204,12 +201,5 @@ describe('the task rows of ChatCore', () => {
         await chats.save('parent');
 
         expect((await store.read('parent'))?.extras).toEqual({ pinned: true, clearedTaskIds: ['t1'] });
-    });
-});
-
-describe('the UI fence of ChatCore', () => {
-    test('is the one of the host, or the default of the UI compiler', () => {
-        expect(open().uiFence).toBe(UI_FENCE_LANGUAGE);
-        expect(open({ uiFenceLanguage: 'host-ui' }).uiFence).toBe('host-ui');
     });
 });

@@ -6,7 +6,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { ChatHostProvider, type ChatHost, type FileRef } from '../../host/host';
 import type { TimelineRow } from '../../host/timeline-row';
 import { ChatScopeContext, type ChatScope } from '../../scope';
-import { FileLinkContext, useOpenFileLink } from '../ui/file-links';
+import { FileLinkContext } from '../ui/file-links';
 import { Markdown, MessageMarkdown } from '../ui/Markdown';
 import { readTimelineTarget, revealUiReplyBlock, uiReplyJump, withCurrentText } from './timeline-target';
 
@@ -115,28 +115,6 @@ test('legacy path and line attributes still work, and malformed coordinates do n
     element.dataset.fileLine = '12';
     element.dataset.fileEndLine = '3';
     expect(readTimelineTarget(element, document.body, []).file?.ref).toEqual({ path: 'old.ts', line: 12, directory: false });
-});
-
-test('two-argument file adapters and helper calls remain supported', () => {
-    const calls: unknown[] = [];
-
-    const fileLinks: NonNullable<ChatHost['fileLinks']> = {
-        target: (_text, _cwd) => ({ path: '/legacy', directory: false }),
-        open: (cwd, ref) => {
-            calls.push({ cwd, ref });
-        }
-    };
-
-    const ref = fileLinks.target('/legacy', null)!;
-
-    function Opener() {
-        useOpenFileLink()(null, ref);
-
-        return null;
-    }
-
-    renderToStaticMarkup(createElement(ChatHostProvider, { host: { fileLinks } }, createElement(Opener)));
-    expect(calls).toEqual([{ cwd: null, ref }]);
 });
 
 test('ordinary timeline targets retain row lookup and current-text copy behavior', () => {

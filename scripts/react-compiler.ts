@@ -1,7 +1,9 @@
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { transformAsync, type PluginItem, type PluginObj } from '@babel/core';
+import type { PluginItem, PluginObj } from '@babel/core';
 import type { LoggerEvent, PluginOptions } from 'babel-plugin-react-compiler';
 
 export interface ReactCompilerReport {
@@ -12,6 +14,24 @@ export interface ReactCompilerReport {
 
 const compilerPlugin = fileURLToPath(import.meta.resolve('babel-plugin-react-compiler'));
 const jsxPlugin = fileURLToPath(import.meta.resolve('@babel/plugin-transform-react-jsx'));
+const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url));
+const CACHE_DIR = join(REPO_ROOT, 'node_modules', '.cache', 'adecore-react-compiler');
+const CACHE_VERSION = 'v1';
+
+let babelPromise: Promise<typeof import('@babel/core')> | null = null;
+let cacheDirReady = false;
+
+function loadBabel(): Promise<typeof import('@babel/core')> {
+    if (babelPromise === null) {
+        babelPromise = import('@babel/core');
+    }
+    return babelPromise;
+}
+
+function sourceCacheFile(path: string, code: string): string {
+    const digest = createHash('sha256').update(CACHE_VERSION).update('\0').update(path).update('\0').update(code).digest('hex');
+    return join(CACHE_DIR, `${digest}.txt`);
+}
 
 function compilerOptions(file: string, report?: ReactCompilerReport): Partial<PluginOptions> {
     return {
@@ -80,6 +100,7 @@ async function* scripts(directory: string): AsyncGenerator<string> {
  * turns the JSX into `react/jsx-runtime` calls, so every `.jsx` becomes the `.js` the exports name.
  */
 export async function compileReactDist(directory: string): Promise<ReactCompilerReport> {
+    const { transformAsync } = await loadBabel();
     const report: ReactCompilerReport = { compiled: 0, skipped: [] };
     for await (const path of scripts(directory)) {
         const file = relative(directory, path);
@@ -109,6 +130,11 @@ export async function compileReactSource(code: string, path: string): Promise<st
     if (!compilable(code, path.endsWith('.tsx'))) {
         return code;
     }
+    const cacheFile = sourceCacheFile(path, code);
+    if (existsSync(cacheFile)) {
+        return readFileSync(cacheFile, 'utf8');
+    }
+    const { transformAsync } = await loadBabel();
     const result = await transformAsync(code, {
         filename: path,
         babelrc: false,
@@ -117,7 +143,19 @@ export async function compileReactSource(code: string, path: string): Promise<st
         parserOpts: { plugins: path.endsWith('.tsx') ? ['typescript', 'jsx'] : ['typescript'] },
         plugins: [[compilerPlugin, compilerOptions(path)]]
     });
-    return result?.code ?? code;
+    const compiled = result?.code ?? code;
+    try {
+        if (!cacheDirReady) {
+            mkdirSync(CACHE_DIR, { recursive: true });
+            cacheDirReady = true;
+        }
+        const temp = `${cacheFile}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
+        writeFileSync(temp, compiled);
+        renameSync(temp, cacheFile);
+    } catch {
+        // Cache writes are best-effort across concurrent workers.
+    }
+    return compiled;
 }
 
 /* For a build log: how much the compiler took, and each function it left as written, by module and why. */

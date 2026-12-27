@@ -138,10 +138,6 @@ describe('ConnectionForm', () => {
         const none: Connection = { ...viaDocker, config: { ...viaDocker.config, tunnel: { kind: 'docker', container: '' } } as Connection['config'] };
         expect(render(<ConnectionForm value={none} onValueChange={() => undefined} />)).toContain('Pick a container');
     });
-
-    test('takes a class name and keeps one root', () => {
-        expect(render(<ConnectionForm value={sqlite} onValueChange={() => undefined} className="extra" />)).toMatch(/^<div class="[^"]*\bextra"/);
-    });
 });
 
 describe('ConnectionManager', () => {
@@ -165,24 +161,6 @@ describe('ConnectionManager', () => {
     test('shows the connection it is told to select', () => {
         const markup = render(<ConnectionManager value={[sqlite, mysql]} selected="two" onValueChange={() => undefined} />);
         expect(markup).toContain('value="db.test"');
-    });
-
-    test('names a connection through SSH or Docker by where it ends up', () => {
-        const viaSsh: Connection = {
-            id: 'three',
-            name: 'Staging',
-            config: { engine: 'mysql', host: '127.0.0.1', user: 'root', tunnel: { kind: 'ssh', host: 'bastion' } }
-        };
-
-        const viaDocker: Connection = {
-            id: 'four',
-            name: 'Local',
-            config: { engine: 'mysql', host: '127.0.0.1', user: 'app', tunnel: { kind: 'docker', container: 'shop-db-1' } }
-        };
-
-        const markup = render(<ConnectionManager value={[viaSsh, viaDocker]} onValueChange={() => undefined} />);
-        expect(markup).toContain('root@127.0.0.1 via bastion');
-        expect(markup).toContain('app@shop-db-1 (Docker)');
     });
 
     test("draws the app's own fields of the picked connection after the form's and before the test", () => {

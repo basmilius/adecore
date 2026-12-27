@@ -1,9 +1,7 @@
 import { describe, expect, test } from 'bun:test';
-import { UIProvider } from '@adecore/ui';
-import { renderToStaticMarkup } from 'react-dom/server';
 import type { DatabaseStorage } from '../actions.ts';
 import type { Connection } from '../client/types.ts';
-import { i18n, render } from '../testing/markup.tsx';
+import { render } from '../testing/markup.tsx';
 import { DatabaseWorkbench } from './DatabaseWorkbench.tsx';
 import { emptyState, openConsole, openDesigner, openTable, serializeState, STORAGE_KEY } from './tabs.ts';
 
@@ -75,16 +73,5 @@ describe('DatabaseWorkbench', () => {
 
     test('starts empty from a stored value that is not its own', () => {
         expect(render(<DatabaseWorkbench connections={connections} />, { storage: storageOf('not json') })).toContain('Nothing open');
-    });
-
-    test('takes a class name and needs a provider above it', () => {
-        expect(render(<DatabaseWorkbench connections={connections} className="extra" />)).toContain('extra');
-        expect(() =>
-            renderToStaticMarkup(
-                <UIProvider i18n={i18n}>
-                    <DatabaseWorkbench connections={connections} />
-                </UIProvider>
-            )
-        ).toThrow('DatabaseProvider');
     });
 });

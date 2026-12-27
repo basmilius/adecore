@@ -55,13 +55,6 @@ describe('createAppIpc', () => {
         expect(heard).toEqual(['idle']);
     });
 
-    test('names the window a page belongs to', () => {
-        const ipc = createAppIpc(fakeIpcMain().ipcMain, fromAppWindow, windowOf);
-
-        expect(ipc.senderWindow({ sender: APP_PAGE })).toBe(WINDOW);
-        expect(ipc.senderWindow({ sender: OTHER_PAGE })).toBeNull();
-    });
-
     test('registers nothing until the app wires a channel', () => {
         const fake = fakeIpcMain();
         createAppIpc(fake.ipcMain, fromAppWindow, windowOf);

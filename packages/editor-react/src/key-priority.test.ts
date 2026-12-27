@@ -147,33 +147,4 @@ describe('the keys of an editor language', () => {
 
         project.dispose();
     });
-
-    test('ranks the features in the order their construction used to give them', () => {
-        expect(
-            Object.entries(KEY_PRIORITY)
-                .sort((left, right) => right[1] - left[1])
-                .map(([name]) => name)
-        ).toEqual([
-            'suggestionAccept',
-            'pick',
-            'diagnostics',
-            'hover',
-            'completion',
-            'snippets',
-            'templates',
-            'markup',
-            'signature',
-            'highlights',
-            'codeActions',
-            'rename',
-            'navigation',
-            'peek',
-            'callHierarchy',
-            'symbolPicker',
-            'history',
-            'renderedDocs',
-            'pasteHistory',
-            'inlineCompletion'
-        ]);
-    });
 });

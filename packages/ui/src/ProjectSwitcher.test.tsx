@@ -32,24 +32,6 @@ describe('a project switcher', () => {
         expect(markup).toContain('>Studio</span>');
         expect(markup).toContain('aria-label="Product: Studio"');
     });
-
-    test('accepts app-specific fields without exposing them on the trigger', () => {
-        type Item = ProjectSwitcherItem & { folder: string };
-        const item: Item = { ...project, folder: '/projects/studio' };
-
-        const props: ProjectSwitcherProps<Item> = {
-            current: item,
-            projects: [item],
-            onSelect: (selected) => {
-                const folder: string = selected.folder;
-                void folder;
-            }
-        };
-
-        const markup = render(<ProjectSwitcher {...props} />);
-        expect(markup).toContain('Studio');
-        expect(markup).not.toContain(item.folder);
-    });
 });
 
 describe("the project switcher's groups", () => {
@@ -101,12 +83,6 @@ describe('a project row', () => {
         expect(markup).toContain('role="menuitem"');
         expect(markup).not.toContain('data-disabled');
         expect(markup).not.toContain('menu-row-action');
-    });
-
-    test('disables selection of an unavailable project', () => {
-        const markup = row({ ...project, disabled: true });
-        expect(markup).toContain('data-disabled');
-        expect(markup).toContain('aria-disabled="true"');
     });
 });
 

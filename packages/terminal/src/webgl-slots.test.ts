@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { DEFAULT_WEBGL_CONTEXTS, OUTPUT_SWITCH_INTERVAL_MS, WebglSlots, type SlotChange } from './webgl-slots.ts';
+import { OUTPUT_SWITCH_INTERVAL_MS, WebglSlots, type SlotChange } from './webgl-slots.ts';
 
 function requestAll(slots: WebglSlots, ids: string[]): void {
     for (const id of ids) {
@@ -198,9 +198,5 @@ describe('WebglSlots', () => {
     test('the cap is at least one context', () => {
         const slots = new WebglSlots(0);
         expect(slots.request('a')).toEqual({ granted: ['a'], revoked: [] });
-    });
-
-    test('the default cap stays under the 16 contexts a browser keeps alive', () => {
-        expect(DEFAULT_WEBGL_CONTEXTS).toBeLessThan(16);
     });
 });

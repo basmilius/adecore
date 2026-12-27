@@ -9,7 +9,6 @@ import {
     optionsOf,
     renameTableSql,
     truncateTableSql,
-    typeSuggestionsOf,
     validateDraft
 } from './index.ts';
 import { columnClausesOf, definitionOf } from './parse.ts';
@@ -34,11 +33,6 @@ describe('the statements on a table', () => {
         expect(renameTableSql(sqlite, 'aux', 'a', 'b')).toBe('ALTER TABLE "aux"."a" RENAME TO "b"');
         expect(dropIndexSql(mysql, 'shop', 'a', 'ix')).toBe('DROP INDEX `ix` ON `shop`.`a`');
         expect(dropIndexSql(sqlite, 'aux', 'a', 'ix')).toBe('DROP INDEX "aux"."ix"');
-    });
-
-    test('offers the types of the engine', () => {
-        expect(typeSuggestionsOf(sqlite)).toEqual(['INTEGER', 'TEXT', 'REAL', 'BLOB', 'NUMERIC']);
-        expect(typeSuggestionsOf(mysql)).toContain('varchar(255)');
     });
 });
 

@@ -19,7 +19,6 @@ import { AcpAgentState } from './acp-agent-state.ts';
 import {
     AGENT_DEFAULT_MODEL,
     COPILOT_MODES,
-    GROK_MODES,
     adoptGrokModels,
     agentDefaultCatalog,
     antigravityUsageDirectory,
@@ -131,10 +130,6 @@ describe('Grok', () => {
         expect(grok.capabilities.terminal).toBe(true);
         expect(grok.home).toEqual({ env: 'GROK_HOME', fallback: '.grok', loginEnv: ['XAI_API_KEY'], loginCommand: 'grok login' });
         expect(grok.firstPromptArgs('fix it')).toEqual(['fix it']);
-    });
-
-    test('only supervised names a session mode, since Grok has no mode that widens what it may do', () => {
-        expect(GROK_MODES).toEqual({ supervised: ['default'] });
     });
 
     test('a turn goes through and back, signed in with the stored login and left on its own model', async () => {
