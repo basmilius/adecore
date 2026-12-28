@@ -50,8 +50,13 @@ function plainText(element: Element | null): string {
 
     const copy = element.cloneNode(true) as Element;
 
-    for (const hidden of copy.querySelectorAll('[aria-hidden="true"]')) {
-        hidden.remove();
+    // A control inside its own label is no part of its name.
+    for (const unheard of copy.querySelectorAll('[aria-hidden="true"], [hidden], button, input, select, textarea')) {
+        unheard.remove();
+    }
+
+    for (const image of copy.querySelectorAll('img')) {
+        image.replaceWith(image.alt);
     }
 
     return copy.textContent.replace(/\s+/g, ' ').trim();
@@ -65,11 +70,11 @@ function nameOf(element: HTMLElement): string {
         return labelledBy
             .split(/\s+/)
             .map((id) => plainText(element.ownerDocument.getElementById(id)))
-            .join(' ')
-            .trim();
+            .filter(Boolean)
+            .join(' ');
     }
 
-    const labels = [...((element as HTMLInputElement).labels ?? [])].map(plainText).join(' ');
+    const labels = [...((element as HTMLInputElement).labels ?? [])].map(plainText).filter(Boolean).join(' ');
 
     return element.getAttribute('aria-label')?.trim() || labels || plainText(element);
 }
@@ -78,31 +83,43 @@ function descriptionIds(element: HTMLElement): string[] {
     return element.getAttribute('aria-describedby')?.split(/\s+/).filter(Boolean) ?? [];
 }
 
-/* On the element rather than through a prop, which would replace the description a trigger gives itself, as an `Input` in a `Field` does. */
-function addDescription(element: HTMLElement, id: string): () => void {
-    const add = (): void => {
-        const ids = descriptionIds(element);
+/*
+ * Describes the trigger by what its open popup adds to its name: all of it, or only the key where the label repeats the name.
+ * On the element rather than through a prop, which would replace the description a trigger gives itself, as an `Input` in a `Field` does.
+ */
+function describeTrigger(trigger: HTMLElement, popup: HTMLElement, label: HTMLElement | null, kbdId: string | null): () => void {
+    const write = (id: string | null): void => {
+        const ids = descriptionIds(trigger);
+        const next = ids.filter((entry) => entry !== popup.id && entry !== kbdId);
 
-        if (!ids.includes(id)) {
-            element.setAttribute('aria-describedby', [...ids, id].join(' '));
+        if (id !== null) {
+            next.push(id);
+        }
+
+        if (next.join(' ') === ids.join(' ')) {
+            return;
+        }
+
+        if (next.length === 0) {
+            trigger.removeAttribute('aria-describedby');
+        } else {
+            trigger.setAttribute('aria-describedby', next.join(' '));
         }
     };
 
-    add();
+    const update = (): void => write(plainText(label) === nameOf(trigger) ? kbdId : popup.id);
 
-    // A field that gets an error writes the whole attribute again, without the tooltip.
-    const observer = new MutationObserver(add);
-    observer.observe(element, { attributeFilter: ['aria-describedby'] });
+    update();
+
+    // Both can change without the tooltip being drawn again, as a field does that gets an error and writes the whole attribute anew.
+    const observer = new MutationObserver(update);
+    const content = { childList: true, characterData: true, subtree: true };
+    observer.observe(popup, content);
+    observer.observe(trigger, { ...content, attributeFilter: ['aria-describedby', 'aria-label', 'aria-labelledby'] });
 
     return () => {
         observer.disconnect();
-        const rest = descriptionIds(element).filter((entry) => entry !== id);
-
-        if (rest.length === 0) {
-            element.removeAttribute('aria-describedby');
-        } else {
-            element.setAttribute('aria-describedby', rest.join(' '));
-        }
+        write(null);
     };
 }
 
@@ -127,20 +144,11 @@ export function Tooltip({
     const kbdId = `${popupId}-kbd`;
     const hasKbd = kbd !== undefined;
 
-    // Base UI leaves the description to us. No dependencies: the label and the trigger's name can change while the popup is open.
+    // Base UI leaves the description to us. No dependencies, since a draw can bring another trigger.
     useLayoutEffect(() => {
         const trigger = triggerRef.current;
 
-        if (popup === null || trigger === null) {
-            return;
-        }
-
-        if (plainText(labelRef.current) !== nameOf(trigger)) {
-            return addDescription(trigger, popupId);
-        }
-
-        // The name is heard already, the key is not.
-        return hasKbd ? addDescription(trigger, kbdId) : undefined;
+        return popup === null || trigger === null ? undefined : describeTrigger(trigger, popup, labelRef.current, hasKbd ? kbdId : null);
     });
 
     // Held Cmd (Ctrl off macOS) prints this shortcut under the trigger (`ShortcutHints`).

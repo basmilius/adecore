@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { act, useState, type ReactNode } from 'react';
+import { act, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
 import { Field } from './Field.tsx';
@@ -276,12 +276,27 @@ test('a label that repeats the name of its trigger is no description', async () 
                     <input id="field" />
                 </Tooltip>
             </label>
+            <label>
+                Role
+                <Tooltip label="Role">
+                    <select id="choice">
+                        <option>Admin</option>
+                    </select>
+                </Tooltip>
+            </label>
+            <Tooltip label="Photo">
+                <button type="button" id="image">
+                    <img alt="Photo" />
+                </button>
+            </Tooltip>
         </>
     );
 
     for (const [id, label] of [
         ['mark', 'Submit'],
         ['field', 'Email'],
+        ['choice', 'Role'],
+        ['image', 'Photo'],
         ['prop', 'Prop'],
         ['text', 'Text'],
         ['labelled', 'Labelled'],
@@ -316,6 +331,38 @@ test('the description follows a label that changes while the tooltip is open', a
 
     await render(hint('Copy'));
     expect(button.hasAttribute('aria-describedby')).toBe(false);
+});
+
+test('the description follows a label that draws itself again', async () => {
+    const listeners = new Set<() => void>();
+    let words = 'Save';
+
+    function Words() {
+        return useSyncExternalStore(
+            (onChange) => {
+                listeners.add(onChange);
+
+                return () => listeners.delete(onChange);
+            },
+            () => words
+        );
+    }
+
+    await render(
+        <Tooltip label={<Words />} open>
+            <button type="button">Save</button>
+        </Tooltip>
+    );
+
+    const button = container.querySelector('button')!;
+    expect(button.hasAttribute('aria-describedby')).toBe(false);
+
+    await act(async () => {
+        words = 'Saves in the project';
+        listeners.forEach((changed) => changed());
+    });
+
+    expect(descriptions(button)).toEqual(['Saves in the project']);
 });
 
 test('a tooltip without a trigger opens on its anchor and describes nothing', async () => {

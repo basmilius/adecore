@@ -115,6 +115,24 @@ describe('a pointer drag onto a drop target', () => {
         expect(clicks).toBe(0);
     });
 
+    test('handles the move that starts the drag once', async () => {
+        const { target, send } = await mount();
+        let looks = 0;
+
+        document.elementFromPoint = () => {
+            looks += 1;
+
+            return target;
+        };
+
+        await send(pointer('pointerdown'));
+        await send(pointer('pointermove', 20, 10));
+        expect(looks).toBe(1);
+
+        await send(pointer('pointermove', 21, 10));
+        expect(looks).toBe(2);
+    });
+
     test('lets a click from the keyboard through after a drag', async () => {
         const { send } = await mount();
 

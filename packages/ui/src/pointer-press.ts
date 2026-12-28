@@ -37,6 +37,9 @@ interface Press<K> {
     readonly pointerId: number;
     readonly start: { readonly x: number; readonly y: number };
     dragging: boolean;
+
+    /* The move that made it a drag, which reaches the element's own handler after the document's. */
+    startedBy?: Event;
 }
 
 /* A press that turns into a drag past the threshold and then holds the pointer, for every element `key` tells apart. */
@@ -113,6 +116,7 @@ export function usePointerPress<K>(options: PointerPressOptions<K>): (key: K) =>
             }
 
             pressed.dragging = true;
+            pressed.startedBy = event;
             stopListening.current?.();
             listenForEscape();
             // Captured only now, so a click on something inside the element still lands on it.
@@ -168,13 +172,19 @@ export function usePointerPress<K>(options: PointerPressOptions<K>): (key: K) =>
             swallowClick.current = false;
             stopListening.current?.();
 
-            const pressed = { key, element: event.currentTarget, pointerId: event.pointerId, start: { x: event.clientX, y: event.clientY }, dragging: false };
+            const pressed: Press<K> = {
+                key,
+                element: event.currentTarget,
+                pointerId: event.pointerId,
+                start: { x: event.clientX, y: event.clientY },
+                dragging: false
+            };
 
             press.current = pressed;
             listenForDrag(pressed);
         },
         onPointerMove: (event) => {
-            if (press.current?.dragging && press.current.pointerId === event.pointerId) {
+            if (press.current?.dragging && press.current.pointerId === event.pointerId && press.current.startedBy !== event.nativeEvent) {
                 latest.current.move(event);
             }
         },
