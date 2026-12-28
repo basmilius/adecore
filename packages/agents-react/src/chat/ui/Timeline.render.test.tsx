@@ -531,13 +531,13 @@ function shellThread(): ChatThreadItem[] {
     ];
 }
 
-/* The text of each tool line without its time, semibold in asterisks and what only a screen reader reads in parentheses. */
+/* The text of each tool line without its time, the brand in asterisks and what only a screen reader reads in parentheses. */
 function linesOf(host: HTMLElement): string[] {
     return [...host.querySelectorAll('.group\\/line')].map((line) => {
         const copy = line.cloneNode(true) as HTMLElement;
         copy.querySelector('time')?.remove();
 
-        for (const bold of copy.querySelectorAll('.font-semibold')) {
+        for (const bold of copy.querySelectorAll('.font-medium')) {
             bold.textContent = `*${bold.textContent}*`;
         }
 
@@ -554,12 +554,12 @@ test('tool groups keep the host program branding, and opening a single call reve
         { rowHeights: [40, 60, 40, 60, 40], composerHeight: 0 },
         null,
         async ({ page }) => {
-            expect(linesOf(page.host)).toEqual(['Used *Orbit* probe 1 times', 'Used *Orbit* link 2 times', 'Ran 1 command']);
+            expect(linesOf(page.host)).toEqual(['*Orbit* Probelaunch Main Deck(probe-1) --wait 5+ sleep, grep', 'Used Orbit link 2 times', '(Bash)ls -la']);
             expect(page.host.querySelectorAll('[data-mark="orbit"]')).toHaveLength(2);
-            const group = page.host.querySelector<HTMLButtonElement>('[aria-expanded="false"]')!;
+            const group = page.host.querySelectorAll<HTMLButtonElement>('[aria-expanded="false"]')[1]!;
             await act(async () => group.click());
             expect(group.getAttribute('aria-expanded')).toBe('true');
-            expect(linesOf(page.host)).toContain('*Orbit* Probelaunch Main Deck(probe-1) --wait 5+ sleep, grep');
+            expect(linesOf(page.host).filter((line) => line.startsWith('*Orbit* Link'))).toHaveLength(2);
         },
         { items: shellThread(), host: LOOKS_HOST }
     );
@@ -578,7 +578,7 @@ test('a turn that only compacted shows the divider, and no line of how long it w
         async ({ page }) => {
             const text = page.host.textContent ?? '';
             expect(text).toContain('Context compacted from');
-            expect(text).not.toContain('Worked for');
+            expect(text).not.toContain('Worked');
         },
         { items }
     );
@@ -651,7 +651,7 @@ test('without looks every shell run reads as a command group', async () => {
         { rowHeights: [40, 60, 40, 60, 40], composerHeight: 0 },
         null,
         async ({ page }) => {
-            expect(linesOf(page.host)).toEqual(['Ran 1 command', 'Ran 2 commands', 'Ran 1 command']);
+            expect(linesOf(page.host)).toEqual(['(Bash)sleep 1; orbit probe launch probe-1 --wait 5 2>&1 | grep ok', '2 commands', '(Bash)ls -la']);
             expect(page.host.querySelector('[data-mark]')).toBeNull();
         },
         { items: shellThread() }
@@ -684,8 +684,6 @@ test('a call of a tool look reads as its tool, with the host names for its value
         { rowHeights: [40], composerHeight: 0 },
         null,
         async ({ page }) => {
-            const group = page.host.querySelector<HTMLButtonElement>('[aria-expanded="false"]')!;
-            await act(async () => group.click());
             expect(linesOf(page.host)).toContain('*Orbit* Probelaunch probe=Main Deck(probe-1) wait=5');
             expect(page.host.querySelectorAll('[data-mark="orbit"]').length).toBeGreaterThan(0);
         },
@@ -727,7 +725,6 @@ test('a value a tool look names as a reference is the reference chip, which open
         { rowHeights: [40], composerHeight: 0 },
         null,
         async ({ page }) => {
-            await act(async () => page.host.querySelector<HTMLButtonElement>('[aria-expanded="false"]')!.click());
             const chip = page.host.querySelector<HTMLElement>('.group\\/line [data-chip="reference"]')!;
             expect(chip.getAttribute('data-chip-value')).toBe('deck-1');
             expect(chip.textContent).toBe('#Main Deck');
@@ -760,16 +757,16 @@ test('a failed call leaves its group and its line in their own tone and says so 
         null,
         async ({ page }) => {
             const group = page.host.querySelector<HTMLButtonElement>('[aria-expanded="false"]')!;
-            expect(linesOf(page.host)).toEqual(['Used *Orbit* link 3 times · 2 failed']);
+            expect(linesOf(page.host)).toEqual(['Used Orbit link 3 times2 failed']);
             expect(group.className).not.toContain('text-status-error');
-            expect(group.querySelector('.text-status-error')?.textContent).toBe(' · 2 failed');
+            expect(group.querySelector('.text-status-error')?.textContent).toBe('2 failed');
             await act(async () => group.click());
             const failed = [...page.host.querySelectorAll<HTMLElement>('[data-find-item] .group\\/line')].filter((line) =>
-                line.textContent?.includes('Failed')
+                line.textContent?.endsWith('failed')
             );
             expect(failed).toHaveLength(2);
             expect(failed.map((line) => line.className.includes('text-status-error'))).toEqual([false, false]);
-            expect(failed.map((line) => line.querySelector('.text-status-error')?.textContent)).toEqual(['Failed', 'Failed']);
+            expect(failed.map((line) => line.querySelector('span.text-status-error:last-of-type')?.textContent)).toEqual(['failed', 'failed']);
         },
         { items: [link('a', 'error', 1), link('b', 'done', 2), link('c', 'error', 3)], host: LOOKS_HOST }
     );

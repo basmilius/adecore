@@ -16,13 +16,15 @@ The timeline fills its parent and scrolls on its own. Every flex parent down to 
 
 ## What it draws
 
-- Consecutive tool calls fold into one line ("Read 2 files"). A finished turn folds behind its duration and a summary. A turn that failed before it said anything keeps its last error in sight.
+- A turn opens with a header: a spinner and the time while it runs, a pause while it waits on the person, and what it did once it is done ("Worked, 2m 12s", "7 steps · 1 thought · 1 error"). A finished turn folds behind it. A turn that failed before it said anything keeps its last error in sight, and one that only replied gets no header.
+- Consecutive settled calls fold into one line ("2 files, 1 command"), with the thought that led to them as its title. The running call stands on a line of its own with its output. A group with a failed call opens by itself while its turn runs.
+- Color is a status: red for an error, yellow for what waits on the person. Everything that went well is gray.
 - The files a turn changed gather in one card under its reply. A subagent's work hangs under its row.
 - The to-do list an agent keeps during a turn is one card, where the agent began it, that follows every change. It stays in sight after the turn and closes once every step is done. A long list folds the finished steps and the ones further on. An agent without a list gets no card. Codex and the agents on [ACP](/agents/acp) report one.
 - A page an agent published stands above its reply when the host draws [visuals](/agents-react/chat/visuals).
-- A folded thought shows its heading. While a turn runs, its latest thought stands over the call it led to.
+- A thought is one line, its heading or first sentence, and opens to the rest.
 - An unknown tool draws with a wrench and the first string of its input.
-- An opened call shows its input (a shell command as itself, other input as `key value` lines) and its output in muted monospace. A failure shows in the error color or names the exit code.
+- A call's line shows its command, file or pattern. Opened it shows its input (a shell command as itself, other input as `key value` lines) and its output in muted monospace. A failure says so in the error color, with the exit code where there is one.
 - A shell command draws in the code theme, and code embedded in it (`bash -lc`, `python3 -c`, a heredoc) in its own language. `embeddedCode(command)` finds those stretches.
 - A long path is cut in the middle ([`MiddleTruncate`](/ui/display/middle-truncate)), with the whole path on a tooltip.
 
@@ -108,7 +110,7 @@ A call of `site_deploy` reads `Deploy Site deploy site=Website message="Ship it"
 - `runCard` draws a run of calls as one card of your own instead of a line for each, such as everything an agent did in one window. See [A run as one card](#a-run-as-one-card).
 - A shell line goes to `commandLooks` first. `lookRunOf(item, commandLooks, toolLooks)` returns what a row draws for either.
 - `describe` returns a `ToolLookMatch`, and `sent` gets a `ToolLookCall`. `mcpCallOf` returns the call read out of an item. A `Look` is either kind of look.
-- `sentMessageOf(item, commandLooks, toolLooks?)` returns the message a call sent as its look reads it, or `null`. `summarizeGroup(tools, commandLooks?, toolLooks?)` returns the sentence for a run of calls: "Read 4 files", "Ran 2 commands", or the `sentence` of a look all of them are runs of.
+- `sentMessageOf(item, commandLooks, toolLooks?)` returns the message a call sent as its look reads it, or `null`. `summarizeGroup(tools, commandLooks?, toolLooks?)` returns the line for a run of calls: "4 files, 2 commands", or the `sentence` of a look all of them are runs of. In a mixed run each look's sentence stands between the counts, so keep it as short as they are.
 
 ### A run as one card
 
@@ -170,7 +172,9 @@ The `Timeline` draws each `TimelineRow` itself. These rows are exported from `@a
 
 <Demo src="agents/rows" />
 
-`WorkRow` takes an optional `icon`, `label` and `failed` to name a call in your own words. `toolSummary(name, input)` from `@adecore/agents-react/chat` is the one line that says what a call is about: the command, the file or the pattern.
+`WorkRow` takes an optional `icon`, `label` and `failed` to name a call in your own words. `toolLine(name, input)` from `@adecore/agents-react/chat` is what a call's line shows: the command, the file or the pattern. `toolSummary(name, input)` prefers the description an agent gave its command.
+
+`WorkingRow({ startedAt, counts?, thinkingTokens?, waitingSince? })` is the header of a running turn. `waitingSince` turns it into "Waiting for you" with the time since. `counts` are the steps, thoughts, questions, subagents, tasks, messages and errors so far.
 
 `TodosRow({ todos, running, expanded, onToggle })` draws a to-do list of `TodoItem`s, each a `text` and a `state` (`open`, `active` or `done`). With `running` false the active step shows a pause instead of a spinner. `todosOf(tool)` from `@adecore/agents-react/chat` reads the list out of a tool call, for a line of your own that says which step an agent is on. It returns `null` for a call that holds none.
 
@@ -180,7 +184,7 @@ A subagent's row is a `SubagentBranch`: its item, the work the thread kept of it
 
 ### Generated images
 
-`GeneratedImageRow({ chatId, tool })` draws a tool call named `ImageGeneration` (`IMAGE_GENERATION_TOOL`). It stays out of tool groups and out of a finished turn's fold. The row shows the image's size and dimensions over a thumbnail that opens in the lightbox. Its menu copies the revised prompt and holds the host's `attachments.actions`. Open and Save to project come from the host's [`attachments`](/agents-react/chat/attachments#stored-files) and the menu leaves them out without it. Missing bytes leave an empty square with the reason on a tooltip.
+`GeneratedImageRow({ chatId, tool })` draws a tool call named `ImageGeneration` (`IMAGE_GENERATION_TOOL`). It stays out of tool groups and out of a finished turn's fold. While it is made it is a line with a spinner, titled by the `thought` that led to it. Ready, it is a card with the image's size and dimensions over a thumbnail that opens in the lightbox, and it folds. Its menu copies the revised prompt and holds the host's `attachments.actions`. Open and Save to project come from the host's [`attachments`](/agents-react/chat/attachments#stored-files) and the menu leaves them out without it. Missing bytes leave an empty square with the reason on a tooltip.
 
 A failure is a failed tool line with the reason. `generatedImageView(tool)` returns `generating`, `failed` or `ready`, and `attachmentAspect(attachment)` the width over height.
 

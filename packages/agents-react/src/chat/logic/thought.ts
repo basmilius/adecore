@@ -5,6 +5,7 @@ const HEADING_LINE = /^[ \t]*\*\*([^*\n]+?)\*\*[ \t]*$/;
 const LIST_MARKER = /^[ \t]*(?:[-*+]|\d+[.)])[ \t]+/gm;
 // A sentence ends on a stop with white space after it, so `a.ts` and `1.5` stay whole.
 const SENTENCE_END = /[.!?]["'”’)\]]*(?=\s)/;
+const PARAGRAPH_END = /\n[ \t]*\n/;
 
 function flattenThought(text: string): string {
     return stripMarkdown(text.replace(LIST_MARKER, '')).replace(/\s+/g, ' ').trim();
@@ -14,11 +15,30 @@ function headingOf(line: string): string | null {
     return HEADING_LINE.exec(line)?.[1] ?? null;
 }
 
-/* What a folded thought shows on its one line: the heading it opens with, or the whole thought flattened for the row to cut off. */
-export function thoughtPreview(text: string): string {
-    const heading = headingOf(text.trimStart().split('\n', 1)[0] ?? '');
+/* Whether a cut leaves a mark open, which would show in the title and break the rest. */
+function cutsMark(text: string): boolean {
+    return ['**', '`'].some((mark) => text.split(mark).length % 2 === 0);
+}
 
-    return flattenThought(heading ?? text);
+/*
+ * A finished thought as the line it folds to and what opening that line adds: the heading it opens
+ * with or its first sentence, and the rest as Markdown. A thought of one sentence has nothing more to open.
+ */
+export function splitThought(text: string): { title: string; body: string } {
+    const words = text.trim();
+    const line = words.split('\n', 1)[0]!;
+    const heading = headingOf(line);
+
+    if (heading !== null) {
+        return { title: flattenThought(heading), body: words.slice(line.length).trim() };
+    }
+
+    const sentence = SENTENCE_END.exec(words);
+    const paragraph = PARAGRAPH_END.exec(words);
+    const end = Math.min(sentence === null ? words.length : sentence.index + sentence[0].length, paragraph?.index ?? words.length);
+    const lead = words.slice(0, end);
+
+    return { title: flattenThought(lead).replaceAll('**', ''), body: cutsMark(lead) ? words : words.slice(end).trim() };
 }
 
 /*

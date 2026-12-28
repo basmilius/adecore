@@ -2,9 +2,10 @@ import { ErrorBoundary } from '@adecore/ui';
 import { useTranslation } from 'react-i18next';
 import type { ThreadCard } from '../../../host/host';
 import type { TimelineRow } from '../../../host/timeline-row';
-import { useChatRow } from '../../../state/chats';
+import { useChatRow, waitingRequestsOf } from '../../../state/chats';
 import { isImageGeneration } from '../../logic/generated-image';
 import type { SubagentStep } from '../../subagent-view';
+import { ChangedFilesRow } from './ChangedFilesRow';
 import { ForksRow } from './ForksRow';
 import { GeneratedImageRow } from './GeneratedImageRow';
 import {
@@ -12,7 +13,6 @@ import {
     ApprovalHistoryRow,
     AssistantRow,
     CompactionRow,
-    LiveThoughtRow,
     NoteRow,
     QuestionHistoryRow,
     ReportRow,
@@ -26,10 +26,11 @@ import {
 } from './MessageRows';
 import { SubagentBranchRow } from './SubagentRow';
 import { TodosRow } from './TodosRow';
+import { TurnFoldRow, WorkingRow } from './TurnHeader';
 import { VisualRow } from './VisualRow';
 import { WorkCardRow } from './WorkCardRow';
 import { WorkflowRow } from './WorkflowRow';
-import { ChangedFilesRow, TurnFoldRow, WorkGroupRow, WorkLiveRow, WorkRow, WorkingRow } from './WorkRows';
+import { WorkGroupRow, WorkLiveRow, WorkRow } from './WorkRows';
 
 export interface RowProps {
     row: TimelineRow;
@@ -59,11 +60,12 @@ function AppCardRow({ card }: { card: ThreadCard }) {
     );
 }
 
-/* Reads the count itself, so a tick draws this line again and not the thread. */
+/* Reads the tokens and the requests itself, so a tick draws this line again and not the thread. */
 function TurnWorkingRow({ chatId, row }: { chatId: string; row: Extract<TimelineRow, { kind: 'working' }> }) {
     const tokens = useChatRow(chatId, (chat) => chat?.info.thinking?.tokens);
+    const waitingSince = useChatRow(chatId, (chat) => waitingRequestsOf(chat)[0]?.createdAt);
 
-    return <WorkingRow startedAt={row.startedAt} tool={row.tool} thinkingTokens={tokens} />;
+    return <WorkingRow startedAt={row.startedAt} counts={row.counts} thinkingTokens={tokens} waitingSince={waitingSince} />;
 }
 
 /* One row of a thread, the chat's own or a subagent's read back, drawn the same way in both. */
@@ -74,7 +76,14 @@ export function Row({ row, chatId, latestCard, toggleGroup, toggleTurn, toggleSu
         case 'turn-start': {
             const toolUseId = row.turn.taskToolUseId;
 
-            return <AgentTurnRow label={row.label} wakeup={row.turn.wakeup === true} onOpen={toolUseId ? () => openSubagent(toolUseId) : undefined} />;
+            return (
+                <AgentTurnRow
+                    label={row.label}
+                    wakeup={row.turn.wakeup === true || (row.turn.taskToolUseId === undefined && (row.turn.taskIds ?? row.turn.messageFrom) === undefined)}
+                    at={row.turn.createdAt}
+                    onOpen={toolUseId ? () => openSubagent(toolUseId) : undefined}
+                />
+            );
         }
         case 'assistant':
             return <AssistantRow chatId={chatId} item={row.item} />;
@@ -82,12 +91,18 @@ export function Row({ row, chatId, latestCard, toggleGroup, toggleTurn, toggleSu
             return <ReportRow id={row.id} text={row.text} />;
         case 'thinking':
             return <ThinkingRow chatId={chatId} item={row.item} />;
-        case 'live-thought':
-            return <LiveThoughtRow chatId={chatId} item={row.item} />;
         case 'work':
-            return isImageGeneration(row.tool) ? <GeneratedImageRow chatId={chatId} tool={row.tool} /> : <WorkRow chatId={chatId} tool={row.tool} />;
+            return isImageGeneration(row.tool) ? (
+                <GeneratedImageRow chatId={chatId} tool={row.tool} />
+            ) : (
+                <WorkRow chatId={chatId} tool={row.tool} nested={row.nested === true} />
+            );
         case 'work-live':
-            return isImageGeneration(row.tool) ? <GeneratedImageRow chatId={chatId} tool={row.tool} /> : <WorkLiveRow chatId={chatId} tool={row.tool} />;
+            return isImageGeneration(row.tool) ? (
+                <GeneratedImageRow chatId={chatId} tool={row.tool} thought={row.thought} />
+            ) : (
+                <WorkLiveRow chatId={chatId} tool={row.tool} />
+            );
         case 'workflow':
             return <WorkflowRow chatId={chatId} tool={row.tool} workflow={row.workflow} onOpenAgent={openConversation} />;
         case 'work-card':
@@ -102,7 +117,16 @@ export function Row({ row, chatId, latestCard, toggleGroup, toggleTurn, toggleSu
                 />
             );
         case 'work-group':
-            return <WorkGroupRow tools={row.tools} summary={row.summary} look={row.look} expanded={row.expanded} onToggle={() => toggleGroup(row.id)} />;
+            return (
+                <WorkGroupRow
+                    tools={row.tools}
+                    summary={row.summary}
+                    look={row.look}
+                    thought={row.thought}
+                    expanded={row.expanded}
+                    onToggle={() => toggleGroup(row.toggleId)}
+                />
+            );
         case 'todos':
             return <TodosRow todos={row.todos} running={row.running} expanded={row.expanded} onToggle={() => toggleGroup(row.toggleId)} />;
         case 'subagent':
@@ -112,7 +136,7 @@ export function Row({ row, chatId, latestCard, toggleGroup, toggleTurn, toggleSu
                 <TurnFoldRow
                     turn={row.turn}
                     label={row.label}
-                    work={row.work}
+                    counts={row.counts}
                     expanded={row.expanded}
                     expandable={row.expandable}
                     onToggle={() => toggleTurn(row.turn.id)}
@@ -138,10 +162,20 @@ export function Row({ row, chatId, latestCard, toggleGroup, toggleTurn, toggleSu
             return <QuestionHistoryRow item={row.item} />;
         case 'note':
             return (
-                <NoteRow id={row.id} level={row.level} text={row.text} from={row.from} said={row.said} chatId={chatId} stops={row.stops} signIn={row.signIn} />
+                <NoteRow
+                    id={row.id}
+                    level={row.level}
+                    text={row.text}
+                    from={row.from}
+                    said={row.said}
+                    at={row.createdAt}
+                    chatId={chatId}
+                    stops={row.stops}
+                    signIn={row.signIn}
+                />
             );
         case 'message':
-            return <SentMessageRow chatId={chatId} id={row.id} message={row.message} />;
+            return <SentMessageRow chatId={chatId} id={row.id} message={row.message} at={row.createdAt} />;
         case 'sent':
             return <SentByAgentRow chatId={chatId} id={row.id} tool={row.tool} sent={row.sent} />;
         case 'compaction':

@@ -7,7 +7,8 @@ import { ChatHostProvider, type ChatActions, type ChatHost } from '../../../host
 import { lendPage } from '../../../page-globals.fixture.test';
 import { ChatScopeContext } from '../../../scope';
 import { testScope } from '../../../scope.fixture.test';
-import { ChangedFilesRow, ToolBody } from './WorkRows';
+import { ChangedFilesRow } from './ChangedFilesRow';
+import { ToolBody } from './WorkRows';
 
 const scope = testScope('whole-test');
 

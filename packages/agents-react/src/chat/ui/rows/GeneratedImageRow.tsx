@@ -1,5 +1,5 @@
-import type { ChatAttachment, ChatToolItem } from '@adecore/agent-contracts';
-import { Button, ButtonGroup, copyText, ErrorBoundary, FileIcon, Icon, IconButton, Menu, Surface } from '@adecore/ui';
+import type { ChatAttachment, ChatThinkingItem, ChatToolItem } from '@adecore/agent-contracts';
+import { Button, ButtonGroup, copyText, ErrorBoundary, FileIcon, Icon, IconButton, Menu, Spinner, Surface } from '@adecore/ui';
 import clsx from 'clsx';
 import type { TFunction } from 'i18next';
 import { Check, Copy, Ellipsis, ExternalLink, FolderDown, ImageIcon, Maximize2 } from 'lucide-react';
@@ -11,6 +11,7 @@ import { useChatScope } from '../../../scope';
 import { useCurrentItem } from '../../../state/chats';
 import { formatBytes } from '../../attachments';
 import { attachmentAspect, generatedImageView, type GeneratedImageFailure } from '../../logic/generated-image';
+import { splitThought } from '../../logic/thought';
 import { toolStartedAt } from '../../logic/tools';
 import { CHIP_IN_MESSAGE, MENTION_TONE } from '../chips';
 import { useFileLinkCwd, useOpenFileLink } from '../file-links';
@@ -18,7 +19,10 @@ import { HostMenuItems } from '../HostMenuItems';
 import { ROW_GUTTER } from '../icons';
 import { ImageThumb } from '../ImageView';
 import { useFlash } from '../use-flash';
-import { RunningFor, WorkRow } from './WorkRows';
+import { Elapsed } from '../WorkflowAgentLine';
+import { Line, LineChevron } from './Line';
+import { CARD_FRAME, CARD_HEAD, LINE_NAME, LINE_QUIET } from './line-look';
+import { WorkRow } from './WorkRows';
 
 const SAVED_FLASH_MS = 2000;
 
@@ -36,21 +40,6 @@ function failureText(failure: GeneratedImageFailure, t: TFunction<'agent-chat'>)
         case 'too-large':
             return t('generatedImage.tooLarge', { size: formatBytes(failure.limit) });
     }
-}
-
-/* The line over the image, in the measures of a tool line but nothing to fold. */
-function HeadLine({ label, detail, live, startedAt }: { label: string; detail?: string; live?: boolean; startedAt?: number }) {
-    return (
-        <div className="-mx-1 mb-0.5 flex h-7 items-center gap-2 px-1 text-xs text-text-muted">
-            <span className={clsx(ROW_GUTTER, live && 'text-accent')}>
-                <Icon icon={ImageIcon} size={12} />
-            </span>
-            <span className={clsx('shrink-0', live && 'chat-live-text')}>{label}</span>
-            {detail && <span className="min-w-0 truncate text-text-faint">{detail}</span>}
-            <span className="grow" />
-            {startedAt !== undefined && <RunningFor startedAt={startedAt} />}
-        </div>
-    );
 }
 
 /* The file a saved image became, which opens where the app opens a file link. */
@@ -89,6 +78,7 @@ function ReadyImage({ chatId, attachment, prompt, transparent }: { chatId: strin
     const { attachments } = useChatHost();
     const source = useHostAttachmentUrl(scopeId, chatId, attachment.id);
     const savedKey = `${scopeId}\n${chatId}\n${attachment.id}`;
+    const [expanded, setExpanded] = useState(true);
     const [lightbox, setLightbox] = useState(false);
     const [saving, setSaving] = useState(false);
     const [savedPath, setSavedPath] = useState(() => savedPaths.get(savedKey) ?? null);
@@ -106,7 +96,7 @@ function ReadyImage({ chatId, attachment, prompt, transparent }: { chatId: strin
         transparent ? t('generatedImage.transparent') : null
     ]
         .filter((part) => part !== null)
-        .join(' · ');
+        .join(', ');
 
     const openFile = open === undefined ? undefined : () => open(scopeId, chatId, attachment.id, attachment.name);
 
@@ -138,10 +128,27 @@ function ReadyImage({ chatId, attachment, prompt, transparent }: { chatId: strin
         </>
     );
 
+    const head = (
+        <button type="button" className={clsx(CARD_HEAD, 'hover:bg-surface-hover')} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+            <span className={ROW_GUTTER}>
+                <Icon icon={ImageIcon} size={12} />
+            </span>
+            <span className="flex min-w-0 grow items-baseline gap-2">
+                <span className={LINE_NAME}>{t('generatedImage.label')}</span>
+                <span className={clsx(LINE_QUIET, 'tabular-nums')}>{detail}</span>
+            </span>
+            <LineChevron open={expanded} />
+        </button>
+    );
+
+    if (!expanded) {
+        return <div className={CARD_FRAME}>{head}</div>;
+    }
+
     return (
-        <div>
-            <HeadLine label={t('generatedImage.label')} detail={detail} />
-            <div className="flex max-w-90 flex-col gap-1.5">
+        <div className={CARD_FRAME}>
+            {head}
+            <div className="flex max-w-90 flex-col gap-2 pr-3 pb-3 pl-9">
                 <div
                     className={clsx(
                         'group/image relative',
@@ -232,24 +239,29 @@ function ReadyImage({ chatId, attachment, prompt, transparent }: { chatId: strin
 }
 
 /*
- * The row of an image generation. Not a fold like other tool calls: the image is the result a person
- * came for, so it stays open, opens large in the lightbox and offers what the host lets a person do
- * with it. A failure is an ordinary failed tool line, with the reason as its detail.
+ * The row of an image generation: a line while it is made, with the thought that led to it, and after that
+ * a card that stands open, since the image is the result a person came for. It opens large in the lightbox
+ * and offers what the host lets a person do with it. A failure is a failed tool line, with the reason as its detail.
  */
-export function GeneratedImageRow({ chatId, tool: derived }: { chatId: string; tool: ChatToolItem }) {
+export function GeneratedImageRow({ chatId, tool: derived, thought }: { chatId: string; tool: ChatToolItem; thought?: ChatThinkingItem | undefined }) {
     const { t } = useTranslation('agent-chat');
     const tool = useCurrentItem(chatId, derived);
     const view = generatedImageView(tool);
 
     switch (view.state) {
         case 'generating':
-            return <HeadLine label={t('generatedImage.generating')} live startedAt={toolStartedAt(tool)} />;
+            return (
+                <Line icon={<Spinner size={12} className="text-status-running" />} side={<Elapsed startedAt={toolStartedAt(tool)} />}>
+                    <span className={LINE_NAME}>{t('generatedImage.generating')}</span>
+                    {thought !== undefined && <span className={LINE_QUIET}>{splitThought(thought.text).title}</span>}
+                </Line>
+            );
         case 'failed':
             return (
                 <WorkRow
                     tool={tool}
                     icon={<Icon icon={ImageIcon} size={12} />}
-                    label={t('generatedImage.failed')}
+                    label={t('generatedImage.generating')}
                     detail={failureText(view.failure, t) ?? ''}
                     failed
                 />

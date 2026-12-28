@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { ChatAssistantItem, ChatToolItem, ChatTurnItem, ChatUserItem, ChatVisual } from '@adecore/agent-contracts';
 import type { TimelineRow } from '../../../host/timeline-row';
-import { replyHeader, rowRhythm, saidToChat } from './row-rhythm';
+import { replyGoesOn, replyHeader, rowRhythm, saidToChat } from './row-rhythm';
 
 function user(id: string, createdAt = 0): TimelineRow {
     return { kind: 'user', id, item: { id, kind: 'user', createdAt } as ChatUserItem };
@@ -28,9 +28,11 @@ function card(id: string): TimelineRow {
 }
 
 describe('the gaps a row wears', () => {
-    test('a question makes room for the answer under it', () => {
-        expect(rowRhythm(user('u1'), null)).toContain('pb-(--chat-answer-gap)');
-        expect(rowRhythm(prose('a1'), null)).toBe('');
+    test("a message another node opened a turn with makes room for the answer, and a person's has its actions there", () => {
+        const message = { kind: 'message', id: 'm1', opens: true } as TimelineRow;
+
+        expect(rowRhythm(message, null)).toContain('pb-(--chat-answer-gap)');
+        expect(rowRhythm(user('u1'), null)).toBe('');
     });
 
     test('the seam where tool lines meet prose gets the block gap', () => {
@@ -40,7 +42,11 @@ describe('the gaps a row wears', () => {
 
     test('two rows of one rhythm sit tight against each other', () => {
         expect(rowRhythm(call('w2'), call('w1'))).toBe('');
-        expect(rowRhythm(prose('a2'), prose('a1'))).toBe('');
+        expect(rowRhythm(visual('v2'), prose('a1'))).toBe('');
+    });
+
+    test('two texts after each other are paragraphs apart', () => {
+        expect(rowRhythm(prose('a2'), prose('a1'))).toBe('pt-(--chat-block-gap)');
     });
 
     test('the row under a visual gets the block gap', () => {
@@ -63,12 +69,21 @@ describe('the gaps a row wears', () => {
     // A question already carries the gap before it, and the row after one is its answer.
     test('nothing around a question counts as a seam', () => {
         expect(rowRhythm(prose('a1'), user('u1'))).toBe('');
-        expect(rowRhythm(user('u1'), prose('a1'))).toBe('pb-(--chat-answer-gap)');
+        expect(rowRhythm(user('u1'), prose('a1'))).toBe('');
     });
 
-    test('a note the host said is a question where the host draws it as a message, and a note line where it does not', () => {
-        const said: TimelineRow = { kind: 'note', id: 'n1', level: 'info', text: 'the linked context changed', said: true };
+    test('a text floats its actions only while the reply goes on after it', () => {
+        expect(replyGoesOn(prose('a1'), call('w1'))).toBe(true);
+        expect(replyGoesOn(prose('a1'), null)).toBe(false);
+        expect(replyGoesOn(prose('a1'), user('u2'))).toBe(false);
+        expect(replyGoesOn(prose('a1'), opener('t2', 0))).toBe(false);
+        expect(replyGoesOn(user('u1'), prose('a1'))).toBe(false);
+    });
 
+    test('a note the host opened a turn with is a question where the host draws it as a message, and a note line where it does not', () => {
+        const said: TimelineRow = { kind: 'note', id: 'n1', level: 'info', text: 'the linked context changed', said: true, opens: true };
+
+        expect(saidToChat({ kind: 'note', id: 'n1', level: 'info', text: 'the linked context changed', said: true }, true)).toBe(false);
         expect(rowRhythm(said, prose('a0'), true)).toBe('pb-(--chat-answer-gap)');
         expect(rowRhythm(call('w1'), said, true)).toBe('');
         expect(rowRhythm(said, prose('a0'))).toBe('pt-(--chat-block-gap)');
@@ -98,7 +113,7 @@ describe('where a reply gets its header', () => {
     });
 
     test('under a note the host said, dated by it, where the host draws that note as a message', () => {
-        const said: TimelineRow = { kind: 'note', id: 'n1', level: 'info', text: 'the linked context changed', said: true, createdAt: 3000 };
+        const said: TimelineRow = { kind: 'note', id: 'n1', level: 'info', text: 'the linked context changed', said: true, opens: true, createdAt: 3000 };
 
         expect(replyHeader(said, opener('t1', 2000), true)).toBeNull();
         expect(replyHeader(said, null, true)).toBeNull();

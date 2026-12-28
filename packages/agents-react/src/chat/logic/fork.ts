@@ -166,6 +166,7 @@ export function turnIdOfRow(row: TimelineRow): string | null {
         case 'turn-start':
         case 'turn-fold':
             return row.turn.id;
+        case 'working':
         case 'changed-files':
         case 'forks':
             return row.turnId;
@@ -183,7 +184,6 @@ export function turnIdOfRow(row: TimelineRow): string | null {
         case 'user':
         case 'assistant':
         case 'thinking':
-        case 'live-thought':
         case 'subagent':
         case 'approval':
         case 'question':

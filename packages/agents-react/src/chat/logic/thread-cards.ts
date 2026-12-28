@@ -11,8 +11,8 @@ interface TimedRow {
 
 /*
  * When what a row shows began, or null for a row that only follows the one before it: a turn's
- * changed files and forks, a note, a report. The working row closes the thread, so every timed row
- * goes above it.
+ * changed files and forks, a note, a report. The header of a turn stands where that turn began,
+ * whether it still runs or not.
  */
 function rowTime(row: TimelineRow): number | null {
     switch (row.kind) {
@@ -36,10 +36,8 @@ function rowTime(row: TimelineRow): number | null {
             return row.items[0]?.createdAt ?? null;
         case 'work-group':
             return row.tools[0]?.createdAt ?? null;
-        case 'live-thought':
-            return row.at;
         case 'working':
-            return Number.POSITIVE_INFINITY;
+            return row.startedAt;
         default:
             return null;
     }

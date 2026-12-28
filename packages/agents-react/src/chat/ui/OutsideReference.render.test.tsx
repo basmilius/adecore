@@ -44,6 +44,11 @@ test('a sender the host knows from outside wears its mark and name, and opens wh
             )
         );
 
+        const heads = [...page.host.querySelectorAll<HTMLButtonElement>('button[aria-expanded="false"]')];
+        expect(heads.map((head) => head.textContent)).toEqual(['Hosted botHello', 'Old nodeBye']);
+        expect(heads[0]?.querySelector('.lucide-plug')).not.toBeNull();
+        await act(async () => heads.forEach((head) => head.click()));
+
         const chips = [...page.host.querySelectorAll<HTMLElement>('[data-chip]')];
 
         expect(chips.map((chip) => [chip.textContent, chip.getAttribute('role')])).toEqual([

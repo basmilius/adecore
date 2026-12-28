@@ -79,8 +79,9 @@ function Rows() {
             <WorkRow tool={tools.find((tool) => tool.name === 'Bash')!} />
             <WorkGroupRow tools={reads} summary={summarizeGroup(reads)} expanded={expanded} onToggle={() => setExpanded(!expanded)} />
             <TodosRow todos={todos} running expanded={todosOpen} onToggle={() => setTodosOpen(!todosOpen)} />
-            <WorkingRow startedAt={NOW - 14_000} />
+            <WorkingRow startedAt={NOW - 14_000} counts={{ steps: 4, thoughts: 1, questions: 0, subagents: 0, tasks: 0, messages: 0, errors: 1 }} />
             <WorkingRow startedAt={NOW - 102_000} thinkingTokens={3_400} />
+            <WorkingRow startedAt={NOW - 160_000} waitingSince={NOW - 48_000} />
             <WorkflowRow chatId={DEMO_CHAT} tool={workflow} workflow={workflow.workflow!} />
             <WorkflowPhases />
             <div>

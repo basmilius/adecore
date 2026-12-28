@@ -1,11 +1,13 @@
 import { describe, expect, test } from 'bun:test';
-import type { ChatToolItem, ChatTurnItem } from '@adecore/agent-contracts';
+import type { ChatThinkingItem, ChatToolItem, ChatTurnItem } from '@adecore/agent-contracts';
 import { parseHTML } from 'linkedom';
 import { createElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { ChatScopeContext } from '../../../scope';
 import { testScope } from '../../../scope.fixture.test';
-import { ToolBody, TurnFoldRow, WorkGroupRow, WorkingRow, WorkRow } from './WorkRows';
+import { turnCounts } from '../../logic/timeline';
+import { TurnFoldRow, WorkingRow } from './TurnHeader';
+import { ToolBody, WorkGroupRow, WorkRow } from './WorkRows';
 
 const scope = testScope('work-rows-test');
 
@@ -51,16 +53,36 @@ describe('WorkRow', () => {
 });
 
 describe('WorkGroupRow', () => {
-    test.each(['running', 'done', 'error'] as const)('a group with a %s call shows its progress or settled summary', (state) => {
+    test.each(['done', 'error'] as const)('a group with a %s call shows its summary, and what failed in the error color', (state) => {
         const tools = [tool({ command: 'ls' }, null), { ...tool({ command: 'bun test' }, null), id: 'second', state }];
-        const document = render(createElement(WorkGroupRow, { tools, summary: 'Ran 2 commands', expanded: false, onToggle: () => undefined }));
+        const document = render(createElement(WorkGroupRow, { tools, summary: '2 commands', expanded: false, onToggle: () => undefined }));
         const button = document.querySelector('button')!;
 
         expect(button.getAttribute('aria-expanded')).toBe('false');
-        expect(button.textContent).toContain(state === 'running' ? '2 tool calls' : 'Ran 2 commands');
-        expect(button.textContent?.includes('1 running')).toBe(state === 'running');
+        expect(button.textContent).toContain('2 commands');
         expect(button.classList.contains('text-status-error')).toBe(false);
-        expect(button.querySelector('.text-status-error')?.textContent ?? null).toBe(state === 'error' ? ' · 1 failed' : null);
+        expect(button.querySelector('.text-status-error')?.textContent ?? null).toBe(state === 'error' ? '1 failed' : null);
+    });
+
+    test('a thought that led to the calls titles them, with the count after it', () => {
+        const thought: ChatThinkingItem = {
+            id: 'thought',
+            kind: 'thinking',
+            turnId: 't1',
+            createdAt: 1,
+            text: 'The entry is written first. The index follows.',
+            streaming: false,
+            endedAt: 2
+        };
+        const closed = render(
+            createElement(WorkGroupRow, { tools: [tool({}, null)], thought, summary: '1 command', expanded: false, onToggle: () => undefined })
+        );
+        const open = render(createElement(WorkGroupRow, { tools: [tool({}, null)], thought, summary: '1 command', expanded: true, onToggle: () => undefined }));
+
+        expect(closed.querySelector('[data-find-field="text"]')!.textContent).toBe('The entry is written first.');
+        expect(closed.querySelector('button')!.textContent).toContain('1 command');
+        expect(closed.documentElement.textContent).not.toContain('The index follows.');
+        expect(open.documentElement.textContent).toContain('The index follows.');
     });
 
     test('a call a person stopped does not count as failed', () => {
@@ -71,34 +93,25 @@ describe('WorkGroupRow', () => {
     });
 });
 
-describe('the mark of the call running last', () => {
-    const running = (id: string, name: string): ChatToolItem => ({ ...tool({}, null, name), id, toolUseId: id, state: 'running' });
+describe('WorkingRow', () => {
+    const startedAt = 1_700_000_000_000;
 
-    test('a group wears it in the accent color, and its own mark once nothing runs', () => {
-        const tools = [running('first', 'Bash'), running('second', 'Read'), { ...tool({}, null, 'Grep'), id: 'third' }];
-        const live = render(createElement(WorkGroupRow, { tools, summary: '3 calls', expanded: false, onToggle: () => undefined }));
-        const settled = render(createElement(WorkGroupRow, { tools: [tool({}, null, 'Read')], summary: '1 call', expanded: false, onToggle: () => undefined }));
+    test('says what the turn did so far, and how far the thinking got only while there is an estimate', () => {
+        const counts = { ...turnCounts([]), steps: 2, errors: 1 };
+        const working = render(createElement(WorkingRow, { startedAt, counts }));
+        const thinking = render(createElement(WorkingRow, { startedAt, counts, thinkingTokens: 3_400 }));
 
-        expect(live.querySelector('.text-accent svg.lucide-eye')).not.toBeNull();
-        expect(settled.querySelector('.text-accent')).toBeNull();
-        expect(settled.querySelector('svg.lucide-eye')).not.toBeNull();
+        expect(working.querySelector('span.truncate')?.textContent).toBe('2 steps · 1 error');
+        expect(working.querySelector('span.truncate .text-status-error')?.textContent).toBe('1 error');
+        expect(thinking.querySelector('span.truncate')?.textContent).toBe('2 steps · 1 error · thinking, ~3.4K tokens');
     });
 
-    test('the working row wears it too, and a spinner between calls', () => {
-        const live = render(createElement(WorkingRow, { startedAt: 1_700_000_000_000, tool: running('first', 'Read') }));
-        const between = render(createElement(WorkingRow, { startedAt: 1_700_000_000_000 }));
+    test('shows a pause and no thinking while it waits on the person', () => {
+        const waiting = render(createElement(WorkingRow, { startedAt, thinkingTokens: 3_400, waitingSince: startedAt + 1000 }));
 
-        expect(live.querySelector('.text-accent svg.lucide-eye')).not.toBeNull();
-        expect(between.querySelector('.text-accent')).toBeNull();
-        expect(between.querySelector('.text-status-running')).not.toBeNull();
-    });
-
-    test('the working row says how far the thinking got, only while there is an estimate', () => {
-        const thinking = render(createElement(WorkingRow, { startedAt: 1_700_000_000_000, thinkingTokens: 3_400 }));
-        const working = render(createElement(WorkingRow, { startedAt: 1_700_000_000_000 }));
-
-        expect(thinking.querySelector('span.truncate')?.textContent).toBe('· thinking, ~3.4K tokens');
-        expect(working.querySelector('span.truncate')).toBeNull();
+        expect(waiting.querySelector('.text-status-needs-you svg.lucide-circle-pause')).not.toBeNull();
+        expect(waiting.querySelector('.text-status-running')).toBeNull();
+        expect(waiting.documentElement.textContent).not.toContain('thinking');
     });
 });
 
@@ -107,19 +120,26 @@ describe('TurnFoldRow', () => {
 
     test('shows when the turn started', () => {
         const document = render(
-            createElement(TurnFoldRow, { turn, label: 'Worked for 2m', work: [], expanded: false, expandable: true, onToggle: () => undefined })
+            createElement(TurnFoldRow, { turn, label: 'Worked, 2m', counts: turnCounts([]), expanded: false, expandable: true, onToggle: () => undefined })
         );
         expect(document.querySelector('button time')).not.toBeNull();
     });
 
     test('a fold with nothing to open is a label, not a button', () => {
         const document = render(
-            createElement(TurnFoldRow, { turn, label: 'Worked for 2m', work: ['Read 2 files'], expanded: false, expandable: false, onToggle: () => undefined })
+            createElement(TurnFoldRow, {
+                turn,
+                label: 'Worked, 2m',
+                counts: { ...turnCounts([]), steps: 2 },
+                expanded: false,
+                expandable: false,
+                onToggle: () => undefined
+            })
         );
 
         expect(document.querySelector('button')).toBeNull();
         expect(document.querySelector('svg.lucide-chevron-right')).toBeNull();
-        expect(document.documentElement.textContent).toContain('Worked for 2m · Read 2 files');
+        expect(document.documentElement.textContent).toContain('Worked, 2m2 steps');
         expect(document.querySelector('time')).not.toBeNull();
     });
 });

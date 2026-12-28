@@ -145,9 +145,9 @@ test('a workflow offers Stop last, and only while it runs', async () => {
     const workflow: ChatWorkflow = { taskId: 'task', name: 'Release', agents: [], phases: [] };
 
     await mount(<WorkflowRow chatId="chat" tool={running} workflow={workflow} />);
-    expect(await menuOn(find('Workflow running'))).toEqual(['Copy', '---', 'Select all', '---', 'Stop']);
+    expect(await menuOn(find('Release'))).toEqual(['Copy', '---', 'Select all', '---', 'Stop']);
 
     await act(async () => root?.unmount());
     await mount(<WorkflowRow chatId="chat" tool={{ ...running, state: 'done' }} workflow={workflow} />);
-    expect(await menuOn(find('Workflow done'))).toEqual(['Copy', '---', 'Select all']);
+    expect(await menuOn(find('Release'))).toEqual(['Copy', '---', 'Select all']);
 });

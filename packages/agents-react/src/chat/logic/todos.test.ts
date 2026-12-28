@@ -46,7 +46,7 @@ describe('the to-do list of a turn', () => {
             { ...options, activeTurnId: 't1' }
         );
 
-        expect(rows.map((row) => row.kind)).toEqual(['work-group', 'todos', 'work-group', 'working']);
+        expect(rows.map((row) => row.kind)).toEqual(['working', 'work', 'todos', 'work-group']);
 
         expect(listOf(rows)).toMatchObject({
             id: 'p1',
@@ -59,12 +59,7 @@ describe('the to-do list of a turn', () => {
         });
 
         // The update between the two reads broke their run no more than a hidden line does.
-        expect(rows[2]).toMatchObject({ tools: [{ id: 'r2' }, { id: 'r3' }] });
-    });
-
-    test('is not the call a running turn says it works on', () => {
-        const rows = deriveTimelineRows([turn('running'), plan('p1', ['> Parse'], 'running')], { ...options, activeTurnId: 't1' });
-        expect(rows.at(-1)).not.toHaveProperty('tool');
+        expect(rows[3]).toMatchObject({ tools: [{ id: 'r2' }, { id: 'r3' }] });
     });
 
     test('is nothing for an agent that keeps none, or cleared its own', () => {
@@ -81,7 +76,7 @@ describe('the to-do list of a turn', () => {
         const rows = deriveTimelineRows(items, options);
 
         expect(rows.map((row) => row.kind)).toEqual(['turn-fold', 'todos', 'assistant']);
-        expect(rows[0]).toMatchObject({ work: [expect.any(String)], hiddenCount: 1 });
+        expect(rows[0]).toMatchObject({ counts: { steps: 1 }, hiddenCount: 1 });
 
         const list = listOf(rows);
         expect(list.expanded).toBe(false);

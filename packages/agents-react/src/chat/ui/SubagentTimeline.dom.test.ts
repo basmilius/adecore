@@ -127,9 +127,9 @@ test('drawn beside the chat it leaves out the way back and opens a child in a tr
 
         expect(element.querySelector('section')).toBeNull();
 
-        await act(async () => {
-            element.querySelector<HTMLButtonElement>('[data-workflow-agent="0"]')!.click();
-        });
+        for (const button of ['[aria-expanded="false"]', '[data-workflow-agent="0"]']) {
+            await act(async () => element.querySelector<HTMLButtonElement>(button)!.click());
+        }
 
         expect(opened).toEqual([{ toolUseId: workflowAgentRef('a1'), description: 'reader' }]);
         expect(useSubagentView.getState().trails['beside-test/parent'] ?? MAIN_AGENT).toEqual(MAIN_AGENT);

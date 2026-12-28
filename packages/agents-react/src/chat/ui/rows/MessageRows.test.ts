@@ -230,15 +230,15 @@ describe('a message another node sent', () => {
     const renderMessage = (message: ChatNoteMessage) =>
         drawRow(createElement(SentMessageRow, { chatId: 'parent', id: 'note-1', message }), { useReferables: () => referables, openReference: () => {} });
 
-    test('stands under a chip that names and opens its sender', () => {
-        const html = renderMessage({ from: 'chat-lead', title: 'Lead', text: 'Pick up RP-42' });
-        expect(html).toMatch(/<span[^>]*data-chip="reference"[^>]*role="button"[^>]*>.*<span class="sr-only">#<\/span>Commander<\/span>/);
-        expect(html.indexOf('Commander')).toBeLessThan(html.indexOf('Pick up RP-42'));
+    test('is a closed line under the name its sender has now', () => {
+        const html = renderMessage({ from: 'chat-lead', title: 'Lead', text: 'Pick up **RP-42**' });
+        expect(html).toContain('aria-expanded="false"');
+        expect(html).toMatch(/>Commander<\/span>.*>Pick up RP-42<\/span>/);
+        expect(html).not.toContain('Lead');
     });
 
     test('a sender gone since keeps the name it had', () => {
-        const html = renderMessage({ from: 'term-gone', title: 'Build shell', text: 'Green' });
-        expect(html).toMatch(/data-chip="gone"[^>]*>.*Build shell<\/span>/);
+        expect(renderMessage({ from: 'term-gone', title: 'Build shell', text: 'Green' })).toMatch(/>Build shell<\/span>.*>Green<\/span>/);
     });
 });
 
@@ -263,24 +263,20 @@ describe('a message this chat sent', () => {
             openReference: () => {}
         });
 
-    test('names where it went above the outlined text, and how it went below', () => {
+    test('is a framed line with what it says, and with its time once it arrived', () => {
         const html = renderSent({ to: 'chat-lead', text: 'Pick up RP-42', state: 'delivered' });
-        expect(html).toMatch(/data-chip="reference"[^>]*>.*Commander<\/span>/);
         expect(html).toContain('border border-border');
-        expect(html.indexOf('Commander')).toBeLessThan(html.indexOf('Pick up RP-42'));
-        expect(html.indexOf('Pick up RP-42')).toBeLessThan(html.indexOf('rows.sent.delivered'));
+        expect(html).toMatch(/>rows\.sent\.to<\/span>.*>Pick up RP-42<\/span>/);
+        expect(html).toContain('<time');
     });
 
-    test('a target gone since keeps the name it had', () => {
-        const html = renderSent({ to: 'term-gone', title: 'Build shell', text: 'Green', state: 'waiting' });
-        expect(html).toMatch(/data-chip="gone"[^>]*>.*Build shell<\/span>/);
-        expect(html).toContain('rows.sent.waiting');
-    });
+    test('one that waits or was not sent says so in the place of its time', () => {
+        const waiting = renderSent({ to: 'term-gone', title: 'Build shell', text: 'Green', state: 'waiting' });
+        const failed = renderSent({ to: 'chat-lead', text: 'Hello', state: 'failed', reason: 'That runs no agent' });
 
-    test('a failed one says why, and reads as not sent', () => {
-        const html = renderSent({ to: 'chat-lead', text: 'Hello', state: 'failed', reason: 'That runs no agent' });
-        expect(html).toContain('rows.sent.failed · That runs no agent');
-        expect(html).toContain('opacity-60');
+        expect(waiting).toContain('rows.sent.waiting');
+        expect(failed).toMatch(/class="[^"]*text-status-error[^"]*">rows\.sent\.failed</);
+        expect(waiting + failed).not.toContain('<time');
     });
 });
 
@@ -300,7 +296,7 @@ describe('what the host told the agent', () => {
 
     test('is said under the name of the host, which the text no longer leads with', () => {
         const html = renderNote({ name: 'Host', mark: createElement('svg', { 'data-mark': '' }) });
-        expect(html).toMatch(/<svg data-mark=""><\/svg>Host<\/span>/);
+        expect(html).toMatch(/<svg data-mark=""><\/svg><\/span>.*>Host<\/span>/);
         expect(html).toContain('you take over.');
         expect(html).not.toContain('Host: you');
     });

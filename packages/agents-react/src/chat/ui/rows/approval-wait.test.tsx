@@ -73,12 +73,13 @@ test('a call that waits on the person says so instead of counting the wait as ru
     useChats.getState().reset(scope.keyOf('chat'), info, [tool, approvalOf(null)]);
     const waiting = await render(<WorkLiveRow chatId="chat" tool={tool} />);
     expect(waiting.text).toContain('waiting for you');
-    expect(waiting.text).not.toContain('running for');
+    expect(waiting.text).not.toMatch(/\d/);
     await waiting.done();
 
     useChats.getState().reset(scope.keyOf('chat'), info, [tool, { ...approvalOf(null), decision: 'allow' } as ChatApprovalItem]);
     const running = await render(<WorkLiveRow chatId="chat" tool={tool} />);
-    expect(running.text).toContain('running for');
+    expect(running.text).not.toContain('waiting for you');
+    expect(running.text).toMatch(/\d/);
     await running.done();
 });
 

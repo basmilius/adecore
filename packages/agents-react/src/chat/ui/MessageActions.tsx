@@ -42,7 +42,14 @@ function hasVisibleText(item: ChatThreadItem): boolean {
     return visible;
 }
 
-function MessageActionsBody({ chatId, row, lookupRef }: { chatId: string; row: MessageRow; lookupRef: RefObject<ReferenceLookup> }) {
+interface MessageActionsProps {
+    chatId: string;
+    row: MessageRow;
+    /* Over the gap to the next row instead of on a line of their own, for a text the reply goes on after. */
+    floating?: boolean;
+}
+
+function MessageActionsBody({ chatId, row, floating = false, lookupRef }: MessageActionsProps & { lookupRef: RefObject<ReferenceLookup> }) {
     const { t } = useTranslation('agent-chat');
     useFormatLocale();
     const scope = useChatScope();
@@ -110,7 +117,9 @@ function MessageActionsBody({ chatId, row, lookupRef }: { chatId: string; row: M
             aria-label={t('timeline.actions.label')}
             className={clsx(
                 'flex h-7 items-center gap-2 opacity-0 transition-opacity group-has-focus-visible/message:opacity-100 group-hover/message:opacity-100',
-                row.kind === 'user' && 'mt-1.5 justify-end'
+                row.kind === 'user' && 'mt-1.5 justify-end',
+                floating &&
+                    'pointer-events-none absolute top-[calc(100%+var(--chat-block-gap)/2)] right-0 -translate-y-1/2 rounded-md bg-surface-raised px-1 shadow-raised group-has-focus-visible/message:pointer-events-auto group-hover/message:pointer-events-auto'
             )}
         >
             {!streaming && (
@@ -144,7 +153,7 @@ function MessageActionsBody({ chatId, row, lookupRef }: { chatId: string; row: M
     );
 }
 
-function StandaloneMessageActions({ chatId, row }: { chatId: string; row: MessageRow }) {
+function StandaloneMessageActions({ chatId, row, floating }: MessageActionsProps) {
     const lookup = useReferenceLookup(chatId);
     const lookupRef = useRef(lookup);
 
@@ -152,17 +161,17 @@ function StandaloneMessageActions({ chatId, row }: { chatId: string; row: Messag
         lookupRef.current = lookup;
     }, [lookup]);
 
-    return <MessageActionsBody chatId={chatId} row={row} lookupRef={lookupRef} />;
+    return <MessageActionsBody chatId={chatId} row={row} floating={floating} lookupRef={lookupRef} />;
 }
 
-/* Hidden actions keep their height, so hovering never forces the virtualizer to remeasure. */
-export function MessageActions({ chatId, row }: { chatId: string; row: MessageRow }) {
+/* Hidden actions keep their height, or float, so hovering never forces the virtualizer to remeasure. */
+export function MessageActions({ chatId, row, floating }: MessageActionsProps) {
     const { id } = useChatScope();
     const lookupRef = useProvidedReferenceLookupRef(id, chatId);
 
     if (lookupRef === null) {
-        return <StandaloneMessageActions chatId={chatId} row={row} />;
+        return <StandaloneMessageActions chatId={chatId} row={row} floating={floating} />;
     }
 
-    return <MessageActionsBody chatId={chatId} row={row} lookupRef={lookupRef} />;
+    return <MessageActionsBody chatId={chatId} row={row} floating={floating} lookupRef={lookupRef} />;
 }

@@ -1,36 +1,32 @@
 import { describe, expect, test } from 'bun:test';
-import { thoughtLine, thoughtPreview } from './thought';
+import { splitThought, thoughtLine } from './thought';
 
-describe('thoughtPreview', () => {
-    test('drops the marks and folds every line into one', () => {
-        expect(thoughtPreview('The test in `chat.test.ts` fails.\n\nIt **races** the [outbox](https://bas.dev).')).toBe(
-            'The test in chat.test.ts fails. It races the outbox.'
-        );
+describe('splitThought', () => {
+    test('folds to its first sentence and opens to the rest', () => {
+        expect(splitThought('The test in `chat.test.ts` fails.\n\nIt **races** the [outbox](https://bas.dev).')).toEqual({
+            title: 'The test in chat.test.ts fails.',
+            body: 'It **races** the [outbox](https://bas.dev).'
+        });
     });
 
-    test('drops list markers and heading marks', () => {
-        expect(thoughtPreview('## Plan\n- read it\n* fix it\n1. test it')).toBe('Plan read it fix it test it');
+    test('folds to the heading it opens with, also after blank lines', () => {
+        expect(splitThought('\n\n  **Reading the outbox**  \nIt holds two entries.')).toEqual({ title: 'Reading the outbox', body: 'It holds two entries.' });
     });
 
-    test('is the heading a thought opens with', () => {
-        expect(thoughtPreview('**Checking the failing test**\n\nThe test fails because the entry is written first.')).toBe('Checking the failing test');
+    test('has nothing to open when the line says it all', () => {
+        expect(splitThought('The entry is written first')).toEqual({ title: 'The entry is written first', body: '' });
+        expect(splitThought('  \n ')).toEqual({ title: '', body: '' });
     });
 
-    test('takes a heading after leading blank lines', () => {
-        expect(thoughtPreview('\n\n  **Reading the outbox**  \nIt holds two entries.')).toBe('Reading the outbox');
-    });
-
-    test('is the whole thought flattened when it opens without one', () => {
-        expect(thoughtPreview('The entry is written first.\n\n**Then** the task settles.')).toBe('The entry is written first. Then the task settles.');
+    test('keeps a sentence that ends inside a mark whole in what it opens to', () => {
+        expect(splitThought('**The outbox runs first. Then** the task settles.')).toEqual({
+            title: 'The outbox runs first.',
+            body: '**The outbox runs first. Then** the task settles.'
+        });
     });
 
     test('is not a heading when the bold is only part of the line', () => {
-        expect(thoughtPreview('**Note** that the outbox runs first.')).toBe('Note that the outbox runs first.');
-    });
-
-    test('is empty for an empty thought', () => {
-        expect(thoughtPreview('')).toBe('');
-        expect(thoughtPreview('  \n ')).toBe('');
+        expect(splitThought('**Note** that the outbox runs first.').title).toBe('Note that the outbox runs first.');
     });
 });
 

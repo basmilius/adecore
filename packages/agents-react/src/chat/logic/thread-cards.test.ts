@@ -61,15 +61,7 @@ describe('withThreadCards', () => {
 
     test('an open turn shows the card between the calls it came between', () => {
         const rows = deriveTimelineRows(settled, { ...options, expandedTurns: new Set(['t1']) });
-        expect(shape(withThreadCards(rows, [card('v1', 3500)]))).toEqual([
-            'user',
-            'turn-fold',
-            'work-group',
-            'assistant',
-            'app-card-v1',
-            'work-group',
-            'assistant'
-        ]);
+        expect(shape(withThreadCards(rows, [card('v1', 3500)]))).toEqual(['user', 'turn-fold', 'work', 'assistant', 'app-card-v1', 'work', 'assistant']);
     });
 
     test('a card from before the thread opens it, and one from after closes it', () => {
@@ -84,7 +76,7 @@ describe('withThreadCards', () => {
         ]);
     });
 
-    test('a running turn keeps its working row last, under every card', () => {
+    test('a running turn keeps its header over its work, with a card under it', () => {
         const running: ChatThreadItem[] = [
             { id: 't2', kind: 'turn', createdAt: 1000, turnId: 't2', state: 'running', endedAt: null, costUsd: 0 },
             { id: 'u2', kind: 'user', createdAt: 1000, turnId: 't2', text: 'again' },
@@ -92,7 +84,7 @@ describe('withThreadCards', () => {
         ];
 
         const rows = deriveTimelineRows(running, { ...options, activeTurnId: 't2' });
-        expect(shape(withThreadCards(rows, [card('v2', 50_000)]))).toEqual(['user', 'work-group', 'app-card-v2', 'working']);
+        expect(shape(withThreadCards(rows, [card('v2', 50_000)]))).toEqual(['user', 'working', 'work-live', 'app-card-v2']);
     });
 
     test('cards of the same moment keep the order the app gave them', () => {
@@ -106,16 +98,17 @@ describe('visuals among the rows', () => {
         { id: 't2', kind: 'turn', createdAt: 1000, turnId: 't2', state: 'running', endedAt: null, costUsd: 0 },
         { id: 'u2', kind: 'user', createdAt: 1000, turnId: 't2', text: 'chart it' },
         tool('b3', 2000, 't2'),
-        tool('b4', 4000, 't2', 'running')
+        tool('b4', 4000, 't2'),
+        tool('b5', 5000, 't2', 'running')
     ];
 
     test('a visual follows a closed tool group and keeps its place among the calls when opened', () => {
         const rows = deriveTimelineRows(running, { ...options, activeTurnId: 't2' });
 
         const timed = timedRowsOf([], [visual('early', 3000), visual('late', 9000)], null);
-        expect(shape(withTimedRows(rows, timed))).toEqual(['user', 'work-group', 'visual-early', 'visual-late', 'working']);
+        expect(shape(withTimedRows(rows, timed))).toEqual(['user', 'working', 'work-group', 'visual-early', 'work-live', 'visual-late']);
         const opened = deriveTimelineRows(running, { ...options, activeTurnId: 't2', expandedGroups: new Set(['group-b3']) });
-        expect(shape(withTimedRows(opened, timed))).toEqual(['user', 'work-group', 'work', 'visual-early', 'work-live', 'visual-late', 'working']);
+        expect(shape(withTimedRows(opened, timed))).toEqual(['user', 'working', 'work-group', 'work', 'visual-early', 'work', 'work-live', 'visual-late']);
     });
 
     test('a visual of the same moment as an app card comes first', () => {

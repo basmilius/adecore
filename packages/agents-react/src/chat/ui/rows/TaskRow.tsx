@@ -1,54 +1,51 @@
 import type { ChatSubagentItem } from '@adecore/agent-contracts';
-import { Icon, useNow } from '@adecore/ui';
+import { Icon, Spinner, useNow } from '@adecore/ui';
 import { formatElapsedShort, formatMoment } from '@adecore/ui/format';
-import clsx from 'clsx';
-import { Bot, ChevronRight } from 'lucide-react';
+import { Bot } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { AgentIcon } from '../../../agents/AgentIcon';
 import { modelName, shortModelName } from '../../../agents/model-name';
 import type { SubagentTask, TaskRowState } from '../../../host/host';
 import { useHostTaskRow } from '../../../host/host-hooks';
 import { useChatScope } from '../../../scope';
-import { useChats } from '../../../state/chats';
 import { useProviders } from '../../../state/providers';
 import { taskRowStateOf } from '../../subagent-list';
-import { ROW_GUTTER } from '../icons';
 import { Elapsed } from '../WorkflowAgentLine';
+import { Line } from './Line';
+import { LINE_NAME, LINE_QUIET, LINE_SIDE } from './line-look';
+import { useTaskChild } from './use-task-child';
 
-const DOT: Record<TaskRowState, string> = {
-    running: 'bg-status-running',
-    waiting: 'bg-status-needs-you',
-    paused: 'bg-text-faint',
-    done: 'bg-status-idle',
-    failed: 'bg-status-error',
-    cancelled: 'bg-text-faint'
-};
-
-const STATE_TONE: Record<TaskRowState, string> = {
-    running: 'text-text-muted chat-live-text',
-    waiting: 'text-status-needs-you',
-    paused: 'text-text-faint',
-    done: 'text-text-faint',
-    failed: 'text-status-error',
-    cancelled: 'text-text-faint'
-};
-
-function StateLine({ state, task, line }: { state: TaskRowState; task: SubagentTask | null; line: string | undefined }) {
+/* Where the task stands, at the right edge: the time while all is well, words once it is held up or went wrong. */
+function TaskSide({ state, item, task }: { state: TaskRowState; item: ChatSubagentItem; task: SubagentTask | null }) {
     const { t } = useTranslation('agent-chat');
     const until = state === 'paused' ? task?.paused?.until : undefined;
     const now = useNow(60_000, until !== undefined);
+    const startedAt = task?.createdAt ?? item.startedAt;
+    const finishedAt = task === null ? item.finishedAt : (task.settledAt ?? item.finishedAt);
+    const duration = startedAt > 0 && finishedAt !== null && finishedAt >= startedAt ? formatElapsedShort(finishedAt - startedAt) : null;
 
-    return (
-        <span className={clsx('truncate text-2xs', STATE_TONE[state])}>
-            {line ?? (until === undefined ? t(`rows.task.${state}`) : t('rows.task.pausedUntil', { time: formatMoment(until, now) }))}
-        </span>
-    );
-}
-
-function useTaskChild(item: ChatSubagentItem) {
-    const { keyOf } = useChatScope();
-
-    return useChats((s) => (item.childId === undefined ? undefined : s.statusByKey[keyOf(item.childId)]?.info));
+    switch (state) {
+        case 'running':
+            return startedAt > 0 ? <Elapsed startedAt={startedAt} /> : null;
+        case 'waiting':
+            return <span className="shrink-0 text-status-needs-you">{t('rows.task.waiting')}</span>;
+        case 'paused':
+            return (
+                <span className={LINE_SIDE}>
+                    {until === undefined ? t('rows.task.paused') : t('rows.task.pausedUntil', { time: formatMoment(until, now) })}
+                </span>
+            );
+        case 'failed':
+            return (
+                <span className="shrink-0 text-status-error tabular-nums">
+                    {duration === null ? t('common.status.failed') : t('rows.subagent.failedIn', { duration })}
+                </span>
+            );
+        case 'cancelled':
+            return <span className={LINE_SIDE}>{t('rows.task.cancelled')}</span>;
+        case 'done':
+            return <span className={LINE_SIDE}>{duration ?? t('common.status.done')}</span>;
+    }
 }
 
 interface TaskRowProps {
@@ -78,24 +75,15 @@ export function TaskRow({ chatId, item, task, open, onPress }: TaskRowProps) {
     return <TaskRowHead item={item} task={task} open={open} onPress={onPress} />;
 }
 
-/*
- * The line of a task's row on its own: the agent's mark with its state, the task, its time and the
- * way into its conversation. `line` takes the place of the words under the task, in the same tone,
- * for a host that knows better what the agent does now.
- */
-export function TaskRowHead({
-    item,
-    task,
-    open,
-    onPress,
-    line
-}: {
-    item: ChatSubagentItem;
-    task: SubagentTask | null;
-    open: boolean;
-    onPress(): void;
+interface TaskRowHeadProps extends Omit<TaskRowProps, 'chatId'> {
     line?: string;
-}) {
+}
+
+/*
+ * The line of a task's row on its own: the agent's mark, the task, its model and how it goes. `line`
+ * takes the place of the model, for a host that knows what the agent does now.
+ */
+export function TaskRowHead({ item, task, open, onPress, line }: TaskRowHeadProps) {
     const { t } = useTranslation('agent-chat');
     const child = useTaskChild(item);
     const provider = child?.provider;
@@ -112,30 +100,21 @@ export function TaskRowHead({
     });
 
     const state = taskRowStateOf(item, task, child);
-    const title = item.description || t('rows.subagent.task');
-    const startedAt = task?.createdAt ?? item.startedAt;
-    const finishedAt = task === null ? item.finishedAt : (task.settledAt ?? item.finishedAt);
-    const settled = state === 'done' || state === 'failed' || state === 'cancelled';
+    const aside = line ?? model;
+    const mark = provider === undefined ? <Icon icon={Bot} size={12} /> : <AgentIcon kind={provider} size={12} />;
 
     return (
-        <button className="-mx-1 mb-0.5 flex w-[calc(100%+8px)] items-start gap-2 rounded-md px-1 py-1 text-left hover:bg-surface-hover" onClick={onPress}>
-            <span className={clsx(ROW_GUTTER, 'relative text-text')}>
-                {provider === undefined ? <Icon icon={Bot} size={14} /> : <AgentIcon kind={provider} size={14} />}
-                <span className={clsx('absolute -right-0.75 bottom-0 size-2 rounded-full ring-2 ring-surface', DOT[state])} />
+        <Line
+            icon={state === 'running' ? <Spinner size={12} className="text-status-running" /> : mark}
+            tone={state === 'failed' ? 'failed' : undefined}
+            side={<TaskSide state={state} item={item} task={task} />}
+            open={open}
+            onToggle={onPress}
+        >
+            <span data-find-field="summary" className={LINE_NAME}>
+                {item.description || t('rows.subagent.task')}
             </span>
-            <span className="flex min-w-0 grow flex-col">
-                <span data-find-field="summary" className="truncate text-xs font-medium text-text">
-                    {model === null ? title : t('rows.task.named', { model, title })}
-                </span>
-                <StateLine state={state} task={task} line={line} />
-            </span>
-            <span className="flex h-5 shrink-0 items-center gap-2">
-                {(state === 'running' || state === 'waiting') && startedAt > 0 && <Elapsed startedAt={startedAt} />}
-                {settled && startedAt > 0 && finishedAt !== null && finishedAt >= startedAt && (
-                    <span className="shrink-0 text-xs text-text-faint tabular-nums">{formatElapsedShort(finishedAt - startedAt)}</span>
-                )}
-                <Icon icon={ChevronRight} size={12} className={clsx('shrink-0 text-text-faint transition-transform', open && 'rotate-90')} />
-            </span>
-        </button>
+            {aside !== null && <span className={LINE_QUIET}>{aside}</span>}
+        </Line>
     );
 }

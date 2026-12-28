@@ -171,20 +171,20 @@ export default {
         message: {
             heading: 'Bericht van {{name}}',
             unnamed: 'een andere node',
-            waiting: 'Wacht op de volgende turn',
-            dropped: 'Vervallen voordat de agent het las',
-            limited: 'Wacht. Berichten mogen deze chat dit uur niet meer wekken.',
+            waiting: 'Wacht op de volgende turn.',
+            dropped: 'Vervallen voordat de agent het las.',
+            limited: 'Berichten mogen deze chat dit uur niet meer wekken.',
             deliverNow: 'Nu bezorgen',
             deliverPrompt: 'Lees de wachtende berichten en handel ernaar.',
-            deliverFailed: 'Kon de berichten niet bezorgen'
+            deliverFailed: 'Kon de berichten niet bezorgen',
+            waits: 'wacht',
+            expired: 'vervallen'
         },
         sent: {
             heading: 'Bericht aan {{name}}',
-            to: 'Aan',
-            sending: 'Bezig met versturen',
-            delivered: 'Afgeleverd',
-            waiting: 'Wacht op de volgende turn',
-            failed: 'Niet verstuurd',
+            to: 'Aan {{name}}',
+            waiting: 'wacht',
+            failed: 'niet verstuurd',
             showCall: 'Aanroep tonen',
             hideCall: 'Aanroep verbergen'
         },
@@ -192,15 +192,13 @@ export default {
             heading: 'Rapport'
         },
         reply: {
-            agent: 'Agent',
-            writing: 'Schrijft…'
+            agent: 'Agent'
         },
         thinking: {
             live: 'Denkt na…',
             thoughtFor: 'Nagedacht, {{duration}}',
             stoppedFor: 'Gestopt met nadenken na {{duration}}',
-            stoppedAfter: 'Gestopt na {{duration}}',
-            thought: 'Gedachte'
+            stoppedAfter: 'gestopt na {{duration}}'
         },
         unknown: {
             item: 'Werk de app bij om dit te zien.',
@@ -216,44 +214,42 @@ export default {
         compaction: {
             plain: 'Context gecomprimeerd',
             from: 'Context gecomprimeerd vanaf {{tokens}} tokens',
-            to: 'Context gecomprimeerd tot {{tokens}} tokens',
-            fromTo: 'Context gecomprimeerd van {{from}} tot {{to}} tokens',
+            to: 'Context gecomprimeerd naar {{tokens}} tokens',
+            fromTo: 'Context gecomprimeerd van {{from}} naar {{to}} tokens',
             summary: 'Alles hierboven kent de agent alleen nog als samenvatting'
         },
         selectionSwitch: {
-            label: '{{from}} → {{to}}',
+            label: '{{from}} gewisseld naar {{to}}',
             summary: 'Model of denkniveau gewijzigd vóór deze turn'
         },
         approval: {
             allow: 'Toegestaan',
             'allow-always': 'Altijd toegestaan',
-            deny: 'Geweigerd',
-            cancelled: 'Niet meer nodig'
+            deny: 'geweigerd',
+            cancelled: 'niet meer nodig'
         },
         question: {
-            notAnswered: '(niet beantwoord)',
-            dismissed: '(weggeklikt)'
+            notAnswered: 'niet beantwoord',
+            dismissed: 'weggeklikt'
         },
         secret: {
-            saved: 'Opgeslagen',
-            declined: 'Geweigerd',
-            'timed-out': 'Niet op tijd beantwoord',
-            cancelled: 'Niet meer nodig'
+            saved: 'opgeslagen',
+            declined: 'geweigerd',
+            'timed-out': 'niet op tijd beantwoord',
+            cancelled: 'niet meer nodig'
         },
         subagent: {
             task: 'Taak',
             label: 'Sub-agent',
             background: 'achtergrond',
-            doneIn: 'klaar in {{duration}}',
             failedIn: 'mislukt na {{duration}}',
             nothingYet: 'Nog niets te zien.',
             truncated: 'Alleen het begin is bewaard.',
-            showResult: 'Resultaat tonen',
-            hideResult: 'Resultaat verbergen'
+            openChat: 'Chat openen'
         },
         todos: {
             title: 'Te doen',
-            progress: '{{done}} van {{total}} klaar',
+            progress: '{{done}} van {{total}}',
             done_one: '{{count}} klaar',
             done_other: '{{count}} klaar',
             more_one: 'Nog {{count}}',
@@ -266,28 +262,26 @@ export default {
             }
         },
         task: {
-            named: '{{model}}: {{title}}',
-            running: 'Bezig',
-            waiting: 'Wacht op jou',
-            paused: 'Gepauzeerd',
-            pausedUntil: 'Gepauzeerd tot {{time}}',
-            done: 'Klaar',
-            failed: 'Mislukt',
-            cancelled: 'Geannuleerd'
+            waiting: 'wacht op jou',
+            paused: 'gepauzeerd',
+            pausedUntil: 'gepauzeerd tot {{time}}',
+            cancelled: 'geannuleerd',
+            waitsThere: 'Hij wacht op een antwoord in zijn eigen chat.'
         },
         workflow: {
             notStarted: 'nog niet begonnen',
             waiting: 'wacht',
             stopped: 'gestopt',
-            stalled: 'Vijf minuten geen voortgang. Hij loopt nog, en je kunt hem stoppen.',
+            stalled: '5 minuten geen voortgang',
             running: 'Workflow loopt',
             done: 'Workflow klaar',
             failed: 'Workflow mislukt',
             agents_one: '{{count}} agent',
             agents_other: '{{count}} agents',
-            working: '{{count}} bezig',
-            finished: '{{count}} klaar',
-            failedCount: '{{count}} mislukt'
+            title: 'Workflow',
+            phase: '{{phase}}, {{done}} van {{total}}',
+            settled: '{{done}} van {{total}}',
+            stalledHint: 'Hij loopt nog, en je kunt hem stoppen.'
         }
     },
     work: {
@@ -297,24 +291,19 @@ export default {
         showDiff: 'Diff tonen',
         loadingDiff: 'Diff laden',
         diffUnavailable: 'Kon deze diff niet laden',
-        runningFor: 'loopt al {{elapsed}}',
-        failed: 'Mislukt',
+        failed: 'mislukt',
         awaitingApproval: 'wacht op jou',
-        forksAfter_one: 'Fork na deze turn',
+        forksAfter_one: '{{count}} fork na deze turn',
         forksAfter_other: '{{count}} forks na deze turn',
         omitted: {
             binary: 'Binair bestand, geen diff',
             tooLarge: 'Te groot om te tonen'
         },
-        changedFiles_one: '{{count}} gewijzigd bestand',
-        changedFiles_other: '{{count}} gewijzigde bestanden',
-        folderChanges_one: '{{count}} mapwijziging tijdens deze turn',
-        folderChanges_other: '{{count}} mapwijzigingen tijdens deze turn',
+        changedFiles_one: '{{count}} bestand gewijzigd',
+        changedFiles_other: '{{count}} bestanden gewijzigd',
         baseMoved: 'De branch ging in deze turn van {{from}} naar {{to}}. Wijzigingen die daarmee binnenkwamen tellen mee.',
-        andMore: 'en meer',
         edits_one: '{{count}} bewerking',
         edits_other: '{{count}} bewerkingen',
-        workingFor: 'Werkt al',
         thinkingTokens: 'denkt na, ~{{tokens}} tokens',
         exitCode: 'Exit code {{code}}',
         alsoRan: '+ {{programs}}',
@@ -326,7 +315,12 @@ export default {
         wholeSize: '{{size}} in totaal',
         fullOutputFailed: 'Kon de volledige output niet laden',
         fullDiffFailed: 'Kon de volledige diff niet laden',
-        retry: 'Opnieuw proberen'
+        retry: 'Opnieuw proberen',
+        exit: 'exit {{code}}',
+        interrupted: 'onderbroken',
+        changedFilesAtLeast_one: '{{count}}+ bestanden gewijzigd',
+        changedFilesAtLeast_other: '{{count}}+ bestanden gewijzigd',
+        branchMoved: 'de branch verschoof'
     },
     timeline: {
         welcome: {
@@ -362,60 +356,66 @@ export default {
         }
     },
     group: {
-        running_one: '{{count}} actief',
-        running_other: '{{count}} actief',
         failed_one: '{{count}} mislukt',
         failed_other: '{{count}} mislukt',
         tools: {
-            Read_one: '{{count}} bestand gelezen',
-            Read_other: '{{count}} bestanden gelezen',
-            Write_one: '{{count}} bestand geschreven',
-            Write_other: '{{count}} bestanden geschreven',
+            Read_one: '{{count}} bestand',
+            Read_other: '{{count}} bestanden',
             NotebookEdit_one: '{{count}} notebook bewerkt',
             NotebookEdit_other: '{{count}} notebooks bewerkt',
-            Bash_one: '{{count}} commando uitgevoerd',
-            Bash_other: "{{count}} commando's uitgevoerd",
-            Grep_one: '{{count}} patroon gezocht',
-            Grep_other: '{{count}} patronen gezocht',
-            Glob_one: '{{count}} patroon opgesomd',
-            Glob_other: '{{count}} patronen opgesomd',
-            WebFetch_one: '{{count}} pagina opgehaald',
-            WebFetch_other: "{{count}} pagina's opgehaald",
-            WebSearch_one: '{{count}} zoekopdracht op het web',
-            WebSearch_other: '{{count}} zoekopdrachten op het web',
-            Task_one: '{{count}} taak uitbesteed',
-            Task_other: '{{count}} taken uitbesteed',
-            Agent_one: '{{count}} taak uitbesteed',
-            Agent_other: '{{count}} taken uitbesteed',
-            Skill_one: '{{count}} skill gebruikt',
-            Skill_other: '{{count}} skills gebruikt',
-            TodoWrite_one: '{{count}} plan bijgewerkt',
-            TodoWrite_other: '{{count}} plannen bijgewerkt'
+            Bash_one: '{{count}} commando',
+            Bash_other: "{{count}} commando's",
+            Grep_one: '{{count}} zoekopdracht',
+            Grep_other: '{{count}} zoekopdrachten',
+            WebFetch_one: '{{count}} pagina',
+            WebFetch_other: "{{count}} pagina's",
+            Agent_one: '{{count}} sub-agent',
+            Agent_other: '{{count}} sub-agents',
+            Skill_one: '{{count}} skill',
+            Skill_other: '{{count}} skills',
+            TodoWrite_one: '{{count}} planwijziging',
+            TodoWrite_other: '{{count}} planwijzigingen'
         },
-        calls_one: '{{name}}, {{count}} aanroep',
-        calls_other: '{{name}}, {{count}} aanroepen',
         edited_one: '{{count}} bestand bewerkt',
         edited_other: '{{count}} bestanden bewerkt',
-        sent_one: '{{count}} bericht verstuurd',
-        sent_other: '{{count}} berichten verstuurd',
-        toolCalls_one: '{{count}} tool-aanroep',
-        toolCalls_other: '{{count}} tool-aanroepen',
-        otherCalls_one: '{{count}} andere tool-aanroep',
-        otherCalls_other: '{{count}} andere tool-aanroepen'
+        toolCalls_one: '{{count}} tool',
+        toolCalls_other: '{{count}} tools',
+        images_one: '{{count}} afbeelding',
+        images_other: '{{count}} afbeeldingen',
+        background_one: '{{count}} op de achtergrond',
+        background_other: '{{count}} op de achtergrond'
     },
     turn: {
-        about: '{{what}}: {{label}}',
-        wokenByTask_one: 'Gewekt door een taak',
-        wokenByTask_other: 'Gewekt door {{count}} taken',
-        wokenByMessage_one: 'Gewekt door een bericht',
-        wokenByMessage_other: 'Gewekt door {{count}} berichten',
-        subagentFinished: 'Sub-agent klaar: {{label}}',
-        backgroundFinished: 'Achtergrondtaak klaar: {{label}}',
-        continued: 'Zelf verdergegaan',
+        wokenByTask_one: 'Verder gegaan, {{count}} taak is klaar',
+        wokenByTask_other: 'Verder gegaan, {{count}} taken zijn klaar',
+        wokenByMessage_one: 'Verder gegaan na een bericht',
+        wokenByMessage_other: 'Verder gegaan na {{count}} berichten',
+        subagentFinished: 'Verder gegaan, "{{label}}" is klaar',
+        backgroundFinished: 'Verder gegaan, {{label}}',
+        continued: 'Zelf verder gegaan',
         stopped: 'Gestopt na {{duration}}',
-        youStopped: 'Jij stopte na {{duration}}',
+        youStopped: 'Door jou gestopt na {{duration}}',
         failed: 'Mislukt na {{duration}}',
-        worked: 'Gewerkt, {{duration}}'
+        worked: 'Gewerkt, {{duration}}',
+        working: 'Bezig, {{elapsed}}',
+        waiting: 'Wacht op jou, {{elapsed}}',
+        wokenByWakeup: 'Verder gegaan op een geplande wekker',
+        counts: {
+            steps_one: '{{count}} stap',
+            steps_other: '{{count}} stappen',
+            thoughts_one: '{{count}} gedachte',
+            thoughts_other: '{{count}} gedachten',
+            questions_one: '{{count}} vraag',
+            questions_other: '{{count}} vragen',
+            subagents_one: '{{count}} sub-agent',
+            subagents_other: '{{count}} sub-agents',
+            tasks_one: '{{count}} taak',
+            tasks_other: '{{count}} taken',
+            messages_one: '{{count}} bericht',
+            messages_other: '{{count}} berichten',
+            errors_one: '{{count}} fout',
+            errors_other: '{{count}} fouten'
+        }
     },
     composer: {
         slotFailed: 'Kon dit onderdeel niet tonen',
@@ -739,13 +739,12 @@ export default {
         position: '{{index}} van {{count}}'
     },
     generatedImage: {
-        label: 'Gegenereerde afbeelding',
-        generating: 'Afbeelding wordt gemaakt',
-        failed: 'Kon de afbeelding niet maken',
+        label: 'Afbeelding',
+        generating: 'Afbeelding maken',
         empty: 'Afbeelding is leeg',
         notImage: 'Geen afbeelding',
         tooLarge: 'Groter dan {{size}}',
-        dimensions: '{{width}} × {{height}}',
+        dimensions: '{{width}} bij {{height}}',
         transparent: 'transparant',
         actions: 'Acties voor de afbeelding',
         more: 'Meer acties',

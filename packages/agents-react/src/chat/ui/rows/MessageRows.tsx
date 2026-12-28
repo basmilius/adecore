@@ -12,8 +12,8 @@ import type {
     ModelSelection
 } from '@adecore/agent-contracts';
 import { isChatImage, numberedFiles, numberedImages, WAITING_NOTE_PREFIX, type ChatAttachmentKind } from '@adecore/agent-contracts';
-import { Button, Icon, IconButton, messageOf, MiddleTruncate, Tooltip, useTickingText } from '@adecore/ui';
-import { formatAgo, formatElapsedShort, formatMoment, formatNumber, formatTokens } from '@adecore/ui/format';
+import { Button, Icon, IconButton, messageOf, MiddleTruncate, Spinner, Tooltip, useTickingText } from '@adecore/ui';
+import { formatAgo, formatClock, formatElapsedShort, formatMoment, formatNumber, formatTokens, useFormatLocale } from '@adecore/ui/format';
 import clsx from 'clsx';
 import {
     ArrowUpRight,
@@ -21,18 +21,21 @@ import {
     Brain,
     ChevronDown,
     CircleAlert,
-    CircleCheck,
-    CircleMinus,
-    CircleX,
     Clock,
+    Cpu,
     Download,
     ExternalLink,
     File,
+    FileText,
     FolderDown,
+    GitFork,
+    Hand,
     Info,
     MessageCircleQuestionMark,
+    Minimize2,
     Reply,
     Send,
+    Shield,
     SquareTerminal,
     TriangleAlert
 } from 'lucide-react';
@@ -50,23 +53,24 @@ import {
     useHostUnknownItemWords
 } from '../../../host/host-hooks';
 import { useChatScope } from '../../../scope';
-import { useChatRow, useCurrentItem } from '../../../state/chats';
+import { useChatRow } from '../../../state/chats';
 import { useProviderAccounts } from '../../../state/provider-accounts';
 import { useProviders } from '../../../state/providers';
 import { useChatActions } from '../../actions';
 import { fileBadge, formatBytes } from '../../attachments';
 import { messageReferenceTokens, referencedBy } from '../../chat-references';
 import { selectionSwitchText } from '../../logic/selection-switch';
-import { thoughtLine, thoughtPreview } from '../../logic/thought';
+import { splitThought, thoughtLine } from '../../logic/thought';
 import { threadMenuActions, type ThreadMenuAction } from '../../logic/thread-menu-actions';
-import { toolStartedAt, toolSummary, toolSummaryIsPath } from '../../logic/tools';
+import { stripMarkdown } from '../../logic/timeline-copy';
+import { toolEntry } from '../../logic/tool-catalog';
+import { toolLine, toolStartedAt, toolSummaryIsPath } from '../../logic/tools';
 import { presentReferences } from '../../mentions';
 import { splitQuote } from '../../quote';
 import { useStopTask } from '../../stop-task';
 import { jumpToTimelineItem } from '../../timeline-scroll';
 import { copySelectionWithChips } from '../chip-clipboard';
-import { ATTACHMENT_LIT, ATTACHMENT_NUMBER, ATTACHMENT_TIMES, REFERENCE_TONE, TOKEN_IN_MESSAGE } from '../chips';
-import { FadingWords } from '../FadingWords';
+import { ATTACHMENT_LIT, ATTACHMENT_NUMBER, ATTACHMENT_TIMES } from '../chips';
 import { useOpenForFind } from '../find-reveal';
 import { ROW_GUTTER } from '../icons';
 import { FileChip, ImageChip } from '../ImageChip';
@@ -81,7 +85,10 @@ import { WHOLE_FADE_CLASS } from '../rehype-fade';
 import { ReplyContext, UiReplyNavigationContext } from '../reply-context';
 import { useRevealedText } from '../reveal';
 import { useReferenceLookup } from '../thread-references';
-import { RunningFor, ToolBody } from './WorkRows';
+import { Elapsed } from '../WorkflowAgentLine';
+import { Line, LineChevron } from './Line';
+import { CARD_FILL, CARD_FRAME, CARD_HEAD, LINE_BODY, LINE_NAME, LINE_SIDE } from './line-look';
+import { ToolBody } from './WorkRows';
 
 // A long prompt folds so the answer stays in view; the reader can open it.
 const USER_FOLD_LINES = 8;
@@ -464,27 +471,48 @@ export function UserRow({ chatId, item }: UserRowProps) {
     );
 }
 
-/*
- * A message another node sent the chat: a bubble like a person's, under a chip that names and opens the sender,
- * but on the left, since the person did not write it.
- */
-export function SentMessageRow({ chatId, id, message }: { chatId: string; id: string; message: ChatNoteMessage }) {
+/* A message another node sent the chat, as a filled card of one line that opens to the whole of it. */
+export function SentMessageRow({ chatId, id, message, at }: { chatId: string; id: string; message: ChatNoteMessage; at?: number | undefined }) {
     const { t } = useTranslation('agent-chat');
     const lookup = useReferenceLookup(chatId);
+    const { id: scopeId } = useChatScope();
+    const { outsideReference } = useChatHost();
+    // Under the name the node has now, as a reference to it is.
+    const name = (lookup.items.find((entry) => entry.id === message.from)?.name ?? message.title) || t('rows.message.unnamed');
+    const waiting = message.state === 'waiting';
+    const limited = waiting && message.limited === true;
+    let side: ReactNode;
+
+    if (waiting) {
+        side = <span className="shrink-0 text-status-needs-you">{t('rows.message.waits')}</span>;
+    } else if (message.state === 'dropped') {
+        side = <span className={LINE_SIDE}>{t('rows.message.expired')}</span>;
+    }
 
     return (
         <ReferenceLookupContext value={lookup}>
-            <SaidMessage
+            <MessageCard
                 id={id}
-                heading={t('rows.message.heading', { name: message.title || t('rows.message.unnamed') })}
-                chip={<ReferenceChip id={message.from} lastName={message.title} />}
+                heading={t('rows.message.heading', { name })}
+                icon={<Icon icon={outsideReference?.(scopeId, message.from)?.icon ?? Bot} size={12} />}
+                name={name}
                 text={message.text}
+                side={side}
+                at={at}
+                startsOpen={limited}
+                foot={
+                    <>
+                        {limited ? (
+                            <LimitedMessageState chatId={chatId} />
+                        ) : (
+                            message.state !== undefined && <div className="text-xs text-text-muted">{t(`rows.message.${message.state}`)}</div>
+                        )}
+                        <span className="flex">
+                            <ReferenceChip id={message.from} lastName={message.title} />
+                        </span>
+                    </>
+                }
             />
-            {message.limited === true && message.state === 'waiting' ? (
-                <LimitedMessageState chatId={chatId} />
-            ) : (
-                message.state !== undefined && <div className="mt-1 text-xs text-text-muted">{t(`rows.message.${message.state}`)}</div>
-            )}
         </ReferenceLookupContext>
     );
 }
@@ -517,7 +545,7 @@ function LimitedMessageState({ chatId }: { chatId: string }) {
     };
 
     return (
-        <div className="mt-1 flex items-center gap-2 text-xs text-text-muted">
+        <div className="flex flex-col items-start gap-1.5 text-xs text-text-muted">
             <span>{t('rows.message.limited')}</span>
             {send !== undefined && (
                 <Button size="xs" variant="secondary" disabled={sending} onClick={deliver}>
@@ -528,50 +556,69 @@ function LimitedMessageState({ chatId }: { chatId: string }) {
     );
 }
 
+/* How a message to another node went, at the end of its card; one that arrived has nothing to say. */
+function SentState({ tool, state }: { tool: ChatToolItem; state: CommandLookSent['state'] }) {
+    const { t } = useTranslation('agent-chat');
+
+    switch (state) {
+        case 'sending':
+            return <Elapsed startedAt={toolStartedAt(tool)} />;
+        case 'waiting':
+            return <span className={LINE_SIDE}>{t('rows.sent.waiting')}</span>;
+        case 'failed':
+            return <span className="shrink-0 text-status-error">{t('rows.sent.failed')}</span>;
+        default:
+            return null;
+    }
+}
+
 /*
- * A message this chat's agent sent another node: said by the agent, so outlined rather than filled like what is
- * said to it, under a chip that names and opens where it went, with how it went and its call below.
+ * A message this chat's agent sent another node: said by the agent, so the card has a frame where one said to it is
+ * filled. Opened, it leads to where it went and to the call that sent it.
  */
 export function SentByAgentRow({ chatId, id, tool, sent }: { chatId: string; id: string; tool: ChatToolItem; sent: CommandLookSent }) {
     const { t } = useTranslation('agent-chat');
     const lookup = useReferenceLookup(chatId);
-    const [open, setOpen] = useState(false);
-    const name = sent.title || t('rows.message.unnamed');
-    const status = t(`rows.sent.${sent.state}`);
+    const [showsCall, setShowsCall] = useState(false);
+    const name = (lookup.items.find((entry) => entry.id === sent.to)?.name ?? sent.title) || t('rows.message.unnamed');
 
     return (
         <ReferenceLookupContext value={lookup}>
-            <SaidMessage
+            <MessageCard
                 id={id}
                 heading={t('rows.sent.heading', { name })}
-                chip={
-                    <span className="flex items-center gap-1.5 text-xs text-text-muted">
-                        <Icon icon={Send} size={12} />
-                        {t('rows.sent.to')}
-                        <ReferenceChip id={sent.to} lastName={sent.title ?? ''} goneHint={sent.hint ?? sent.to} />
-                    </span>
-                }
+                icon={sent.state === 'sending' ? <Spinner size={12} className="text-status-running" /> : <Icon icon={Send} size={12} />}
+                name={t('rows.sent.to', { name })}
                 text={sent.text}
-                outlined
-                dimmed={sent.state === 'failed'}
+                side={sent.state === 'delivered' ? undefined : <SentState tool={tool} state={sent.state} />}
+                at={tool.createdAt}
+                framed
+                foot={
+                    <>
+                        {sent.reason !== undefined && <div className="text-xs text-text-muted">{sent.reason}</div>}
+                        <span className="flex items-center gap-1.5">
+                            <ReferenceChip id={sent.to} lastName={sent.title ?? ''} goneHint={sent.hint ?? sent.to} />
+                            <IconButton
+                                icon={SquareTerminal}
+                                size="sm"
+                                label={t(showsCall ? 'rows.sent.hideCall' : 'rows.sent.showCall')}
+                                onClick={() => setShowsCall((was) => !was)}
+                            />
+                        </span>
+                        {showsCall && (
+                            <div className="-ml-6">
+                                <ToolBody tool={tool} chatId={chatId} />
+                            </div>
+                        )}
+                    </>
+                }
             />
-            <div className="mt-1 flex items-center gap-1.5 text-xs text-text-muted">
-                <span>{sent.reason === undefined ? status : `${status} · ${sent.reason}`}</span>
-                {sent.state === 'sending' && <RunningFor startedAt={toolStartedAt(tool)} />}
-                <IconButton
-                    icon={SquareTerminal}
-                    size="sm"
-                    label={t(open ? 'rows.sent.hideCall' : 'rows.sent.showCall')}
-                    onClick={() => setOpen((was) => !was)}
-                />
-            </div>
-            {open && <ToolBody tool={tool} chatId={chatId} />}
         </ReferenceLookupContext>
     );
 }
 
 /* What the host told the agent in front of a prompt, said under the host's own name, which the text no longer has to lead with. */
-function HostSaidRow({ id, text, author }: { id: string; text: string; author: ReplyAuthor }) {
+function HostSaidRow({ id, text, author, at }: { id: string; text: string; author: ReplyAuthor; at: number | undefined }) {
     const { t } = useTranslation('agent-chat');
     const prefix = `${author.name}: `;
     const words = text
@@ -579,63 +626,56 @@ function HostSaidRow({ id, text, author }: { id: string; text: string; author: R
         .map((part) => (part.startsWith(prefix) ? part.slice(prefix.length) : part))
         .join('\n\n');
 
-    return (
-        <SaidMessage
-            id={id}
-            heading={t('rows.message.heading', { name: author.name })}
-            chip={
-                <span className={clsx(TOKEN_IN_MESSAGE, REFERENCE_TONE, 'inline-flex items-center gap-1')}>
-                    {author.mark}
-                    {author.name}
-                </span>
-            }
-            text={words}
-        />
-    );
+    return <MessageCard id={id} heading={t('rows.message.heading', { name: author.name })} icon={author.mark} name={author.name} text={words} at={at} />;
 }
 
-/* A message the person did not write: a bubble on the left, quieter than theirs, under a chip of who said it. A long one folds. */
-function SaidMessage({
-    id,
-    heading,
-    chip,
-    text,
-    outlined = false,
-    dimmed = false
-}: {
+interface MessageCardProps {
     id: string;
     heading: string;
-    chip: ReactNode;
+    icon: ReactNode;
+    name: string;
     text: string;
-    outlined?: boolean;
-    dimmed?: boolean;
-}) {
-    const { t } = useTranslation('agent-chat');
-    const [open, setOpen] = useState(false);
-    const long = text.split('\n').length > USER_FOLD_LINES || text.length > USER_FOLD_CHARS;
+    /* How the message stands, in the place of its time. */
+    side?: ReactNode;
+    at?: number | undefined;
+    /* A frame instead of a filled ground, for what the agent said itself. */
+    framed?: boolean;
+    startsOpen?: boolean;
+    /* Under the words of an opened message. */
+    foot?: ReactNode;
+}
+
+/* A message the person did not write: who said it and how it starts on one line, and the whole of it behind that. */
+function MessageCard({ id, heading, icon, name, text, side, at, framed = false, startsOpen = false, foot }: MessageCardProps) {
+    const [open, setOpen] = useState(startsOpen);
     useOpenForFind(id, 'text', setOpen);
+    useFormatLocale();
 
     return (
-        <div data-find-item={id} className="flex flex-col items-start">
+        <div data-find-item={id} className={framed ? CARD_FRAME : CARD_FILL}>
             <MessageHeading>{heading}</MessageHeading>
-            <div className="mb-1.5 flex max-w-[80%]">{chip}</div>
-            <div
-                className={clsx(
-                    'relative max-w-[80%] rounded-2xl px-3.5 py-2.5 text-sm wrap-anywhere text-text select-text',
-                    outlined ? 'border border-border' : 'bg-surface-hover',
-                    dimmed && 'opacity-60'
-                )}
-            >
-                <div data-find-field="text" className={clsx(long && !open && FOLD)}>
-                    <MessageMarkdown text={text} />
+            <button type="button" className={clsx(CARD_HEAD, 'hover:bg-surface-hover')} aria-expanded={open} onClick={() => setOpen((was) => !was)}>
+                <span className={clsx(ROW_GUTTER, 'text-text')}>{icon}</span>
+                <span className="flex min-w-0 grow items-baseline gap-2">
+                    <span className={LINE_NAME}>{name}</span>
+                    {!open && <span className="min-w-0 truncate">{stripMarkdown(text).replace(/\s+/g, ' ').trim()}</span>}
+                </span>
+                {side ??
+                    (at !== undefined && (
+                        <time dateTime={new Date(at).toISOString()} className={LINE_SIDE}>
+                            {formatClock(at)}
+                        </time>
+                    ))}
+                <LineChevron open={open} />
+            </button>
+            {open && (
+                <div className="flex flex-col gap-2 pr-3 pb-2.5 pl-9 text-sm wrap-anywhere text-text select-text">
+                    <div data-find-field="text">
+                        <MessageMarkdown text={text} />
+                    </div>
+                    {foot}
                 </div>
-                {long && (
-                    <button className="mt-1 flex items-center gap-1 text-xs text-text-muted hover:text-text" onClick={() => setOpen((o) => !o)}>
-                        <Icon icon={ChevronDown} size={12} className={clsx('transition-transform', open && 'rotate-180')} />{' '}
-                        {open ? t('rows.user.showLess') : t('rows.user.showAll')}
-                    </button>
-                )}
-            </div>
+            )}
         </div>
     );
 }
@@ -678,19 +718,27 @@ function MessageHeading({ children }: { children: ReactNode }) {
     return <h3 className="sr-only select-none">{children}</h3>;
 }
 
-/* The report a subagent handed back, drawn as a reply under a label of its own. */
+/* The report a subagent handed back: the result of its conversation, so a card that stands open. */
 export function ReportRow({ id, text }: { id: string; text: string }) {
     const { t } = useTranslation('agent-chat');
+    const [open, setOpen] = useState(true);
+    useOpenForFind(id, 'text', setOpen);
 
     return (
-        <div data-find-item={id} className="-mx-1 px-1 pb-2">
+        <div data-find-item={id} className={clsx(CARD_FRAME, 'mb-2')}>
             <MessageHeading>{t('rows.report.heading')}</MessageHeading>
-            <div aria-hidden className="mb-1 text-xs font-medium text-text-faint select-none">
-                {t('rows.report.heading')}
-            </div>
-            <div data-find-field="text" data-quote-answer className="contents">
-                <ReplyMarkdown text={text} streaming={false} />
-            </div>
+            <button type="button" className={clsx(CARD_HEAD, 'hover:bg-surface-hover')} aria-expanded={open} onClick={() => setOpen((was) => !was)}>
+                <span className={ROW_GUTTER}>
+                    <Icon icon={FileText} size={12} />
+                </span>
+                <span className="min-w-0 grow truncate font-medium text-text">{t('rows.report.heading')}</span>
+                <LineChevron open={open} />
+            </button>
+            {open && (
+                <div data-find-field="text" data-quote-answer className="pr-3 pb-2.5 pl-9">
+                    <ReplyMarkdown text={text} streaming={false} />
+                </div>
+            )}
         </div>
     );
 }
@@ -732,13 +780,6 @@ function ReplyAge({ at }: { at: number }) {
     return <span ref={ref} className="shrink-0 font-normal text-text-faint" />;
 }
 
-/* The line that stands where the next words will land; a component, so the word is read at render and not at import. */
-function Writing() {
-    const { t } = useTranslation('agent-chat');
-
-    return <span className="chat-live-text text-sm">{t('rows.reply.writing')}</span>;
-}
-
 type StreamingMode = ReturnType<typeof useHostStreaming>;
 
 function useAssistantItem(chatId: string, derived: ChatAssistantItem, mode: StreamingMode): ChatAssistantItem {
@@ -767,7 +808,8 @@ function useAssistantItem(chatId: string, derived: ChatAssistantItem, mode: Stre
     });
 }
 
-function useThinkingItem(chatId: string, derived: ChatThinkingItem, mode: StreamingMode, open: boolean): ChatThinkingItem {
+/* The thought as the thread holds it; while it is written its words come through `useThinkingLine`, so a delta draws no row. */
+function useThinkingItem(chatId: string, derived: ChatThinkingItem): ChatThinkingItem {
     return useChatRow(chatId, (row) => {
         const current = row?.items[derived.id];
 
@@ -775,17 +817,20 @@ function useThinkingItem(chatId: string, derived: ChatThinkingItem, mode: Stream
             return derived;
         }
 
-        if (!current.streaming || mode === 'blocks' || (mode === 'whole' && open)) {
-            return current;
-        }
-
         const structural = row?.structure[derived.id];
 
-        if (structural?.kind === 'thinking' && structural.streaming) {
-            return structural;
-        }
+        return current.streaming && structural?.kind === 'thinking' && structural.streaming ? structural : current;
+    });
+}
 
-        return current;
+/* What the thought under way is about now, in a line; empty while there is none, or where the host shows a text only whole. */
+function useThinkingLine(chatId: string, derived: ChatThinkingItem): string {
+    const mode = useHostStreaming();
+
+    return useChatRow(chatId, (row) => {
+        const current = row?.items[derived.id] ?? derived;
+
+        return mode !== 'whole' && current.kind === 'thinking' && current.streaming ? thoughtLine(current.text) : '';
     });
 }
 
@@ -839,18 +884,13 @@ export function AssistantRow({ chatId, item: derived }: { chatId: string; item: 
                         </ReferenceLookupContext>
                     </div>
                 )}
-                {item.streaming && <Writing />}
             </div>
         );
     }
 
+    // The header of the turn says it is at work, so nothing stands in for words that are still to come.
     if (mode === 'whole' && item.streaming) {
-        return (
-            <div className="-mx-1 px-1 pb-2">
-                <ReplyHeading chatId={chatId} />
-                <Writing />
-            </div>
-        );
+        return <ReplyHeading chatId={chatId} />;
     }
 
     return (
@@ -871,88 +911,45 @@ export function AssistantRow({ chatId, item: derived }: { chatId: string; item: 
 }
 
 /*
- * What the model thought before it answered. It shimmers while it streams and folds itself away
- * once the answer starts, because the thought is worth a glance and rarely worth reading twice:
- * folded, it shows the heading it opens with or itself on one line, and opened, it reads as Markdown.
+ * What the model thought before it answered, folded away once the answer starts, because the thought is
+ * worth a glance and rarely worth reading twice: its line is the heading or the first sentence it opens
+ * with, and opening that adds the rest as Markdown.
  */
 export function ThinkingRow({ chatId, item: derived }: { chatId: string; item: ChatThinkingItem }) {
     const { t } = useTranslation('agent-chat');
-    const mode = useHostStreaming();
     const [open, setOpen] = useState(false);
-    const item = useThinkingItem(chatId, derived, mode, open);
-    const scope = useChatScope();
-    const [split] = useState(createMarkdownBlockSplitter);
-    const reveal = useRevealedText(item.text, mode === 'words' && item.streaming, scope.keyOf(chatId), item.id);
-    // A block at a time, the paragraphs of the thought that closed are shown as they land.
-    const settled = mode === 'blocks' && item.streaming ? settledBlocksText(item.text, split) : null;
-    // Whole, the thought stays behind "Thinking…" until it is done and then folds like any other.
-    const shown = open || reveal.active || (settled !== null && settled !== '');
-    const text = settled ?? reveal.text;
-    const live = item.streaming && mode !== 'whole' ? thoughtLine(text) : '';
-    const preview = item.streaming ? '' : thoughtPreview(item.text);
+    const item = useThinkingItem(chatId, derived);
+    const live = useThinkingLine(chatId, derived);
+    const { title, body } = splitThought(item.streaming ? '' : item.text);
     const duration = formatElapsedShort((item.endedAt ?? item.createdAt) - item.createdAt);
+    const opens = !item.streaming && body !== '';
     useOpenForFind(item.id, 'text', setOpen);
 
-    return (
-        <div data-find-item={item.id} className="-mx-1 px-1 pb-2">
-            <button
-                className="flex w-full min-w-0 items-center gap-2 text-left text-xs text-text-muted hover:text-text"
-                disabled={item.streaming}
-                aria-expanded={item.streaming ? undefined : open}
-                onClick={() => setOpen((o) => !o)}
-            >
-                <span className={ROW_GUTTER}>
-                    <Icon icon={Brain} size={12} />
-                </span>
-                {item.streaming ? (
-                    <span className="chat-live-text min-w-0 truncate">{live || t('rows.thinking.live')}</span>
-                ) : preview === '' ? (
-                    <>
-                        <span>{t(item.stopped ? 'rows.thinking.stoppedFor' : 'rows.thinking.thoughtFor', { duration })}</span>
-                        <Icon icon={ChevronDown} size={12} className={clsx('shrink-0 transition-transform', open && 'rotate-180')} />
-                    </>
-                ) : (
-                    <>
-                        <span className="min-w-0 truncate">{open ? t('rows.thinking.thought') : preview}</span>
-                        <span className="grow" />
-                        <span className="shrink-0 text-text-faint tabular-nums">{item.stopped ? t('rows.thinking.stoppedAfter', { duration }) : duration}</span>
-                        <Icon icon={ChevronDown} size={12} className={clsx('shrink-0 transition-transform', open && 'rotate-180')} />
-                    </>
-                )}
-            </button>
-            {shown && text !== '' && (
-                <div data-find-field="text" className="mt-1 ml-1.75 border-l border-border pl-4 select-text">
-                    {reveal.active ? (
-                        <div className="text-sm whitespace-pre-wrap text-text-faint">
-                            <FadingWords text={reveal.text} />
-                        </div>
-                    ) : (
-                        <Markdown text={text} muted growing={item.streaming} />
-                    )}
-                </div>
-            )}
-        </div>
-    );
-}
-
-/*
- * The latest thought of a running turn over the call it led to, as its heading or first sentence,
- * so what the model found stays in view while it checks it. Nothing while the thought has no line yet.
- */
-export function LiveThoughtRow({ chatId, item: derived }: { chatId: string; item: ChatThinkingItem }) {
-    const item = useCurrentItem(chatId, derived);
-    const line = thoughtLine(item.text);
-
-    if (line === '') {
-        return null;
+    if (item.streaming) {
+        return (
+            <Line icon={<Spinner size={12} className="text-status-running" />} side={<Elapsed startedAt={item.createdAt} />}>
+                <span className="min-w-0 truncate text-text">{live || t('rows.thinking.live')}</span>
+            </Line>
+        );
     }
 
     return (
-        <div className="-mx-1 mb-0.5 flex min-h-7 items-start gap-2 px-1 py-1 text-xs text-text-muted">
-            <span className={ROW_GUTTER}>
-                <Icon icon={Brain} size={12} />
-            </span>
-            <span className="line-clamp-4 min-w-0 wrap-anywhere select-text">{line}</span>
+        <div data-find-item={item.id}>
+            <Line
+                icon={<Icon icon={Brain} size={12} />}
+                side={title !== '' && <span className={LINE_SIDE}>{item.stopped ? t('rows.thinking.stoppedAfter', { duration }) : duration}</span>}
+                open={open && opens}
+                onToggle={opens ? () => setOpen((was) => !was) : undefined}
+            >
+                <span data-find-field="text" className={clsx('min-w-0', opens ? 'truncate' : 'wrap-anywhere')}>
+                    {title === '' ? t(item.stopped ? 'rows.thinking.stoppedFor' : 'rows.thinking.thoughtFor', { duration }) : title}
+                </span>
+            </Line>
+            {open && opens && (
+                <div data-find-field="text" className={clsx(LINE_BODY, 'select-text')}>
+                    <Markdown text={body} muted />
+                </div>
+            )}
         </div>
     );
 }
@@ -969,6 +966,8 @@ interface NoteRowProps {
     text: string;
     from?: string;
     said?: true;
+    /* When the host said it. */
+    at?: number;
 
     /* The chat the note is in and the background task its message waits for, which the note offers to stop. */
     chatId?: string;
@@ -980,16 +979,25 @@ interface NoteRowProps {
 
 /*
  * A line from the machine in the thread. A note of more than one line (a summary a fork sent back)
- * shows its first line and folds the rest open as markdown; one that came from a fork leads to it.
+ * shows its first line and folds the rest open as markdown; one that came from a fork leads to it. One the
+ * person can do something about, a login that no longer works, is a card with a button.
  */
-export function NoteRow({ id, level, text, from, said, chatId, stops, signIn }: NoteRowProps) {
+export function NoteRow({ id, level, text, from, said, at, chatId, stops, signIn }: NoteRowProps) {
     const { saidBy } = useChatHost();
 
     if (said && saidBy !== undefined) {
-        return <HostSaidRow id={id} text={text} author={saidBy} />;
+        return <HostSaidRow id={id} text={text} author={saidBy} at={at} />;
     }
 
-    return <NoteLine id={id} level={level} text={text} from={from} chatId={chatId} stops={stops} signIn={signIn} />;
+    const line = <NoteLine id={id} level={level} text={text} from={from} chatId={chatId} stops={stops} />;
+
+    return chatId !== undefined && signIn !== undefined ? (
+        <SignInNote id={id} text={text} chatId={chatId} accountId={signIn.account}>
+            {line}
+        </SignInNote>
+    ) : (
+        line
+    );
 }
 
 /* An item of a newer host this version cannot read: one muted line in its place, with nothing on it to act on. */
@@ -999,52 +1007,51 @@ export function UnknownRow({ id, waits }: { id: string; waits: boolean }) {
     const text = waits ? (words?.request ?? t('rows.unknown.request')) : (words?.item ?? t('rows.unknown.item'));
 
     return (
-        <div data-find-item={id} className="-mx-1 mb-0.5 flex min-h-7 items-start gap-2 px-1 py-1 text-xs text-text-faint">
-            <span className={ROW_GUTTER}>{NOTE_ICON.info}</span>
-            <span data-find-field="summary" className="min-w-0 flex-1 select-text">
-                {text}
-            </span>
+        <div data-find-item={id}>
+            <Line icon={NOTE_ICON.info} tone={waits ? 'waiting' : undefined}>
+                <span data-find-field="summary" className="min-w-0 select-text">
+                    {text}
+                </span>
+            </Line>
         </div>
     );
 }
 
-function NoteLine({ id, level, text, from, chatId, stops, signIn }: Omit<NoteRowProps, 'said'>) {
-    const { t } = useTranslation('agent-chat');
-    const [open, setOpen] = useState(false);
+const NOTE_TONE = { info: undefined, warning: 'waiting', error: 'failed' } as const;
+
+function NoteLine({ id, level, text, from, chatId, stops }: Pick<NoteRowProps, 'id' | 'level' | 'text' | 'from' | 'chatId' | 'stops'>) {
+    // What a person can stop is offered at once, before they look for it.
+    const [open, setOpen] = useState(stops !== undefined);
     const breakAt = text.indexOf('\n');
     const head = breakAt === -1 ? text : text.slice(0, breakAt);
     const rest = breakAt === -1 ? '' : text.slice(breakAt + 1).trim();
+    const waits = from !== undefined && id.startsWith(WAITING_NOTE_PREFIX);
+    const opens = rest !== '' || from !== undefined || stops !== undefined;
     useOpenForFind(id, 'output', setOpen);
 
     return (
-        <div
-            data-find-item={id}
-            className={clsx(
-                '-mx-1 mb-0.5 flex min-h-7 items-start gap-2 px-1 py-1 text-xs',
-                level === 'error' ? 'text-status-error' : level === 'warning' ? 'text-status-needs-you' : 'text-text-faint'
-            )}
-        >
-            <span className={ROW_GUTTER}>{NOTE_ICON[level]}</span>
-            <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-x-2">
-                    <span data-find-field="summary" className="select-text">
-                        {head}
-                    </span>
+        <div data-find-item={id}>
+            <Line
+                icon={from === undefined ? NOTE_ICON[level] : <Icon icon={waits ? Bot : GitFork} size={12} />}
+                tone={waits ? 'waiting' : NOTE_TONE[level]}
+                open={open && opens}
+                onToggle={opens ? () => setOpen((was) => !was) : undefined}
+            >
+                <span data-find-field="summary" className={clsx('min-w-0 wrap-anywhere', !opens && 'select-text')}>
+                    {head}
+                </span>
+            </Line>
+            {open && opens && (
+                <div className={clsx(LINE_BODY, 'flex flex-col items-start gap-2 text-xs text-text-muted')}>
                     {rest !== '' && (
-                        <button className="text-text-muted hover:text-text" onClick={() => setOpen(!open)}>
-                            {open ? t('rows.note.hide') : t('rows.note.show')}
-                        </button>
+                        <div data-find-field="output" className="max-w-full select-text">
+                            <MessageMarkdown text={rest} />
+                        </div>
                     )}
-                    {from !== undefined && <OpenChatButton chatId={from} label={id.startsWith(WAITING_NOTE_PREFIX) ? 'openWaiting' : 'openFork'} />}
+                    {from !== undefined && <OpenChatButton chatId={from} label={waits ? 'openWaiting' : 'openFork'} />}
                     {chatId !== undefined && stops !== undefined && <StopTaskButton chatId={chatId} taskId={stops} />}
-                    {chatId !== undefined && signIn !== undefined && <LogInButton chatId={chatId} accountId={signIn.account} />}
                 </div>
-                {open && rest !== '' && (
-                    <div data-find-field="output" className="mt-1 text-text-muted select-text">
-                        <MessageMarkdown text={rest} />
-                    </div>
-                )}
-            </div>
+            )}
         </div>
     );
 }
@@ -1060,14 +1067,23 @@ function StopTaskButton({ chatId, taskId }: { chatId: string; taskId: string }) 
     }
 
     return (
-        <button className="text-text-muted hover:text-text" onClick={() => stop(taskId)}>
+        <Button size="xs" variant="secondary" onClick={() => stop(taskId)}>
             {t('activity.stop')}
-        </button>
+        </Button>
     );
 }
 
-/* "Log in" on a note about a login that no longer works, where the host can run the CLI's login and still has the account. */
-function LogInButton({ chatId, accountId }: { chatId: string; accountId: string }) {
+interface SignInNoteProps {
+    id: string;
+    text: string;
+    chatId: string;
+    accountId: string;
+    /* The note as a line, for a host that cannot run the login or no longer has the account. */
+    children: ReactNode;
+}
+
+/* A note about a login that no longer works, as a card that offers to log in again. */
+function SignInNote({ id, text, chatId, accountId, children }: SignInNoteProps) {
     const { t } = useTranslation('agent-chat');
     const { openLogin } = useChatHost();
     const scopeId = useChatScope().id;
@@ -1078,13 +1094,13 @@ function LogInButton({ chatId, accountId }: { chatId: string; accountId: string 
     const entry = kind === undefined ? undefined : accountsOfKind(accounts, kind).find((candidate) => candidate.id === accountId);
 
     if (openLogin === null || kind === undefined || entry === undefined || accountLoginOf(accounts, kind) !== 'terminal') {
-        return null;
+        return children;
     }
 
     const button = (
         <Button
-            size="xs"
-            variant="secondary"
+            size="sm"
+            variant="primary"
             disabled={blocked !== null}
             onClick={() => void openLogin(scopeId, kind, accountId, accountName(entry, providerName ?? kind))}
         >
@@ -1092,12 +1108,20 @@ function LogInButton({ chatId, accountId }: { chatId: string; accountId: string 
         </Button>
     );
 
-    return blocked === null ? (
-        button
-    ) : (
-        <Tooltip label={blocked}>
-            <span className="inline-flex">{button}</span>
-        </Tooltip>
+    return (
+        <div data-find-item={id} className="flex items-center gap-2 rounded-lg border border-status-needs-you/35 py-2 pr-2 pl-3 text-xs text-text">
+            <span className={clsx(ROW_GUTTER, 'text-status-error')}>{NOTE_ICON.error}</span>
+            <span data-find-field="summary" className="min-w-0 grow wrap-anywhere select-text">
+                {text}
+            </span>
+            {blocked === null ? (
+                button
+            ) : (
+                <Tooltip label={blocked}>
+                    <span className="inline-flex">{button}</span>
+                </Tooltip>
+            )}
+        </div>
     );
 }
 
@@ -1111,9 +1135,9 @@ function OpenChatButton({ chatId, label }: { chatId: string; label: 'openFork' |
     }
 
     return (
-        <button className="text-text-muted hover:text-text" onClick={place.go}>
+        <Button size="xs" variant="secondary" onClick={place.go}>
             {t(`rows.note.${label}`)}
-        </button>
+        </Button>
     );
 }
 
@@ -1121,26 +1145,34 @@ function OpenChatButton({ chatId, label }: { chatId: string; label: 'openFork' |
  * The header of a turn the agent started itself, in place of a message of the person. What the
  * sub-agent came back with lives on its own row, which the header opens when the CLI named it.
  */
-export function AgentTurnRow({ label, wakeup = false, onOpen }: { label: string; wakeup?: boolean; onOpen?: () => void }) {
+export function AgentTurnRow({ label, wakeup = false, at, onOpen }: { label: string; wakeup?: boolean; at?: number; onOpen?: () => void }) {
     const { t } = useTranslation('agent-chat');
-    const line = 'mb-0.5 flex h-7 w-full items-center gap-2 text-left text-xs text-text-muted';
+    useFormatLocale();
 
-    // A header with nowhere to go is text to read and copy; one that opens a row is a button.
     const content = (
         <>
             <span className={ROW_GUTTER}>
                 <Icon icon={wakeup ? Clock : Bot} size={12} />
             </span>
-            <span className={clsx('min-w-0 truncate', onOpen === undefined && 'select-text')}>{label}</span>
+            <span className={clsx('min-w-0 grow truncate', onOpen === undefined && 'select-text')}>{label}</span>
+            {at !== undefined && (
+                <time dateTime={new Date(at).toISOString()} className={LINE_SIDE}>
+                    {formatClock(at)}
+                </time>
+            )}
         </>
     );
 
+    const line = 'mb-3 flex w-full items-center gap-2 text-left text-xs text-text-muted';
+
+    // A header with nowhere to go is text to read and copy; one that opens a row is a button.
     if (onOpen === undefined) {
         return <div className={line}>{content}</div>;
     }
 
     return (
         <button
+            type="button"
             ref={threadMenuActions([{ id: 'subagent.open', group: 'open', label: t('common.action.open'), icon: ArrowUpRight, run: onOpen }])}
             className={clsx(line, 'hover:text-text')}
             onClick={onOpen}
@@ -1150,7 +1182,7 @@ export function AgentTurnRow({ label, wakeup = false, onOpen }: { label: string;
     );
 }
 
-/* A dashed line, since what stands above it is still there for the reader but only a summary to the agent. */
+/* Where the context was compacted: what stands above is still there for the reader, but only a summary to the agent. */
 export function CompactionRow({ preTokens, postTokens }: { preTokens: number | null; postTokens?: number }) {
     const { t } = useTranslation('agent-chat');
 
@@ -1164,17 +1196,15 @@ export function CompactionRow({ preTokens, postTokens }: { preTokens: number | n
           : t('rows.compaction.to', { tokens: formatTokens(postTokens) });
 
     return (
-        <div className="flex items-center gap-3 pb-3 text-xs text-text-faint">
-            <span className="grow border-t border-dashed border-border" />
+        <Line icon={<Icon icon={Minimize2} size={12} />}>
             <Tooltip label={t('rows.compaction.summary')}>
-                <span>{text}</span>
+                <span className="min-w-0 truncate">{text}</span>
             </Tooltip>
-            <span className="grow border-t border-dashed border-border" />
-        </div>
+        </Line>
     );
 }
 
-/* A solid line where the model or effort changed, so a reader can tell which answers came from which. */
+/* Where the model or effort changed, so a reader can tell which answers came from which. */
 export function SelectionSwitchRow({ chatId, from, to }: { chatId: string; from: ModelSelection; to: ModelSelection }) {
     const { t } = useTranslation('agent-chat');
     const provider = useChatRow(chatId, (row) => row?.info.provider);
@@ -1186,27 +1216,15 @@ export function SelectionSwitchRow({ chatId, from, to }: { chatId: string; from:
     }
 
     return (
-        <div className="flex items-center gap-3 pb-3 text-xs text-text-faint">
-            <span className="grow border-t border-border" />
+        <Line icon={provider === undefined ? <Icon icon={Cpu} size={12} /> : <CliMark kind={provider} size={12} />}>
             <Tooltip label={t('rows.selectionSwitch.summary')}>
-                <span className="flex items-center gap-1.5">
-                    {provider !== undefined && <CliMark kind={provider} size={12} />}
-                    {t('rows.selectionSwitch.label', { from: text.from, to: text.to })}
-                </span>
+                <span className="min-w-0 truncate">{t('rows.selectionSwitch.label', { from: text.from, to: text.to })}</span>
             </Tooltip>
-            <span className="grow border-t border-border" />
-        </div>
+        </Line>
     );
 }
 
-const DECISION_ICON: Record<Exclude<ChatApprovalItem['decision'], 'pending'>, ReactNode> = {
-    allow: <Icon icon={CircleCheck} size={12} className="text-positive" />,
-    'allow-always': <Icon icon={CircleCheck} size={12} className="text-positive" />,
-    deny: <Icon icon={CircleX} size={12} />,
-    cancelled: <Icon icon={CircleX} size={12} />
-};
-
-/* The outcome of a permission request, one quiet line; the request itself lived on the composer. */
+/* The outcome of a permission request, one quiet line; the request itself lived on the composer. Only a refusal has a color. */
 export function ApprovalHistoryRow({ item }: { item: ChatApprovalItem }) {
     const { t } = useTranslation('agent-chat');
 
@@ -1214,63 +1232,71 @@ export function ApprovalHistoryRow({ item }: { item: ChatApprovalItem }) {
         return null;
     }
 
+    const allowed = item.decision === 'allow' || item.decision === 'allow-always';
+    const denied = item.decision === 'deny';
+    const outcome = t(`rows.approval.${item.decision}`);
+    const summary = toolLine(item.toolName, item.input);
+
     return (
-        <div className="-mx-1 mb-0.5 flex h-7 items-center gap-2 px-1 text-xs text-text-faint">
-            <span className={clsx(ROW_GUTTER, item.decision === 'deny' && 'text-status-error')}>{DECISION_ICON[item.decision]}</span>
-            <span className={clsx(item.decision === 'deny' && 'text-status-error')}>{t(`rows.approval.${item.decision}`)}</span>
-            <span className="text-text-muted">{item.toolName}</span>
-            <span className="min-w-0 truncate font-mono text-code">
-                {toolSummaryIsPath(item.toolName, item.input) ? (
-                    <MiddleTruncate text={toolSummary(item.toolName, item.input)} />
-                ) : (
-                    toolSummary(item.toolName, item.input)
-                )}
-            </span>
-        </div>
+        <Line
+            icon={<Icon icon={Hand} size={12} />}
+            tone={denied ? 'failed' : undefined}
+            side={allowed ? undefined : <span className={denied ? 'shrink-0 text-status-error' : LINE_SIDE}>{outcome}</span>}
+        >
+            {allowed && <span className="shrink-0">{outcome}</span>}
+            {/* A command or a file says itself what was asked; anything else is named after its tool. */}
+            {(summary === '' || toolEntry(item.toolName) === undefined) && <span className="shrink-0">{item.toolName}</span>}
+            {summary !== '' && (
+                <span className="min-w-0 truncate font-mono text-code">
+                    {toolSummaryIsPath(item.toolName, item.input) ? <MiddleTruncate text={summary} /> : summary}
+                </span>
+            )}
+        </Line>
     );
 }
-
-const SECRET_ICON: Record<ChatSecretItem['outcome'], ReactNode> = {
-    saved: <Icon icon={CircleCheck} size={12} className="text-positive" />,
-    declined: <Icon icon={CircleMinus} size={12} />,
-    'timed-out': <Icon icon={Clock} size={12} />,
-    cancelled: <Icon icon={CircleX} size={12} />
-};
 
 /* What became of a request for a secret, one quiet line; the card that asked for it lived elsewhere and the value is never here. */
 export function SecretRow({ item }: { item: ChatSecretItem }) {
     const { t } = useTranslation('agent-chat');
 
     return (
-        <div data-find-item={item.id} className="-mx-1 mb-0.5 flex h-7 items-center gap-2 px-1 text-xs text-text-faint">
-            <span className={ROW_GUTTER}>{SECRET_ICON[item.outcome]}</span>
-            <span data-find-field="summary" className="min-w-0 truncate select-text">
-                <span className="text-text-muted">{item.label}</span> · {t(`rows.secret.${item.outcome}`)}
-            </span>
+        <div data-find-item={item.id}>
+            <Line
+                icon={<Icon icon={Shield} size={12} />}
+                tone={item.outcome === 'declined' ? 'failed' : undefined}
+                side={<span className={item.outcome === 'declined' ? 'shrink-0 text-status-error' : LINE_SIDE}>{t(`rows.secret.${item.outcome}`)}</span>}
+            >
+                <span data-find-field="summary" className="min-w-0 truncate select-text">
+                    {item.label}
+                </span>
+            </Line>
         </div>
     );
 }
 
+/* The questions a person was asked and what they answered, a line each; the form itself lived on the composer. */
 export function QuestionHistoryRow({ item }: { item: ChatQuestionItem }) {
     const { t } = useTranslation('agent-chat');
+    let outcome: string | null = null;
 
-    return (
-        <div>
-            {item.questions.map((question) => (
-                <div key={question.id} className="-mx-1 mb-0.5 flex min-h-7 items-start gap-2 px-1 py-1 text-xs text-text-faint">
-                    <span className={ROW_GUTTER}>
-                        <Icon icon={MessageCircleQuestionMark} size={12} />
-                    </span>
-                    <span className="min-w-0">
-                        <span className="text-text-muted">{question.question}</span>
-                        {item.state === 'answered' && item.answers?.[question.id] !== undefined && (
-                            <span className="ml-1.5 text-text">{item.answers[question.id]}</span>
-                        )}
-                        {item.state === 'cancelled' && <span className="ml-1.5">{t('rows.question.notAnswered')}</span>}
-                        {item.state === 'dismissed' && <span className="ml-1.5">{t('rows.question.dismissed')}</span>}
-                    </span>
-                </div>
-            ))}
-        </div>
-    );
+    if (item.state === 'cancelled') {
+        outcome = t('rows.question.notAnswered');
+    } else if (item.state === 'dismissed') {
+        outcome = t('rows.question.dismissed');
+    }
+
+    return item.questions.map((question) => (
+        <Line
+            key={question.id}
+            icon={<Icon icon={MessageCircleQuestionMark} size={12} />}
+            side={outcome === null ? undefined : <span className={LINE_SIDE}>{outcome}</span>}
+        >
+            <span className="min-w-0 select-text">
+                {question.question}
+                {item.state === 'answered' && item.answers?.[question.id] !== undefined && (
+                    <span className="ml-1.5 text-text">{item.answers[question.id]}</span>
+                )}
+            </span>
+        </Line>
+    ));
 }

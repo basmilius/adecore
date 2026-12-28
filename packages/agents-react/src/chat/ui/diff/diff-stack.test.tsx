@@ -5,7 +5,7 @@ import { FakeEditorEngine } from '@adecore/editor/fake';
 import type { createPage } from '@adecore/editor/testing';
 import { act, StrictMode } from 'react';
 import { ChatScopeContext, type ChatScope } from '../../../scope';
-import { ChangedFilesRow } from '../rows/WorkRows';
+import { ChangedFilesRow } from '../rows/ChangedFilesRow';
 import { CODE, mounted, setHost } from './diff-harness.fixture.test';
 import { DiffStack, ReviewStackView } from './DiffStack';
 import { reviewEntries, type ReviewEntry } from './review-plan';

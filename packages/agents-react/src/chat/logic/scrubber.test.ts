@@ -53,7 +53,7 @@ describe('ticksOf', () => {
         ]);
 
         expect(ticks.every((tick) => rows[tick.rowIndex]!.id === tick.id)).toBe(true);
-        expect(ticks[1]!.text).toBe('Woken by 2 tasks');
+        expect(ticks[1]!.text).toBe('Went on, 2 tasks are done');
     });
 
     test('a wake by a message is a place to return to as much as a wake by a task', () => {
@@ -74,7 +74,7 @@ describe('ticksOf', () => {
         ];
 
         const ticks = ticksOf(deriveTimelineRows(woken, options));
-        expect(ticks.map((tick) => [tick.id, tick.kind, tick.text])).toEqual([['start-t5', 'wake', 'Woken by a message: Message from Lexer']]);
+        expect(ticks.map((tick) => [tick.id, tick.kind, tick.text])).toEqual([['start-t5', 'wake', 'Went on after a message']]);
     });
 
     test('a wake whose turn stands under its messages lands on the first of them, and any other on its own line', () => {
@@ -160,7 +160,7 @@ describe('ticksOf', () => {
             ['u4', 'person', rows.findIndex((row) => row.id === 'u4'), null]
         ]);
 
-        expect(ticks[1]!.text).toBe('Woken by 2 tasks');
+        expect(ticks[1]!.text).toBe('Went on, 2 tasks are done');
     });
 });
 

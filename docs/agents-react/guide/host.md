@@ -110,7 +110,7 @@ Some fields take a type of their own:
 - `dictation` holds a `Textarea` that takes the props of a `textarea` plus a `buttonClassName`, and a composer control with `ComposerDictationProps`: the editor, the row it sits in and whether it is disabled.
 - `useChatPlace` returns a `ChatPlace`, `{ title, go() }`.
 - `tasks` returns a `SubagentTask` per row: its status, when it started and settled, and `paused` while it waits out a limit.
-- `useTaskRow` gets a `HostTaskRow`: the scope, the chat whose thread holds the row, the row's item, its `SubagentTask`, its `TaskRowState` (the task's state, or `waiting` while the agent waits on a person), whether it is `open` and `onPress`, which opens the agent's conversation. To keep the row's own line and add to it, draw `TaskRowHead` from `@adecore/agents-react/chat/ui`, whose `line` takes the place of the words under the task.
+- `useTaskRow` gets a `HostTaskRow`: the scope, the chat whose thread holds the row, the row's item, its `SubagentTask`, its `TaskRowState` (the task's state, or `waiting` while the agent waits on a person), whether it is `open` and `onPress`, which opens the agent's conversation. To keep the row's own line and add to it, draw `TaskRowHead` from `@adecore/agents-react/chat/ui`, whose `line` takes the place of the model after the task's name.
 - `useThreadCards` returns `ThreadCard`s, and `useReplyAuthor` a `ReplyAuthor`.
 - `accents` lists choices as `{ id, color }`.
 - `ComposerHeaderSlot` gets `ComposerHeaderSlotProps`, `SubagentSlot` gets `SubagentSlotProps`, and `BackgroundCommandSlot` gets `BackgroundCommandSlotProps` (`{ chatId, task }`).

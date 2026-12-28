@@ -47,21 +47,22 @@ const half: TodoItem[] = [
 
 test('spins on the step the agent is on, and shows a pause once the turn stopped', async () => {
     await draw(half, { running: true }, ({ host }) => {
-        expect(host.querySelectorAll('.animate-spin')).toHaveLength(1);
+        expect(host.querySelectorAll('.text-status-running')).toHaveLength(1);
         expect(host.querySelector('.lucide-circle-pause')).toBeNull();
     });
 
     await draw(half, { running: false }, ({ host }) => {
-        expect(host.querySelector('.animate-spin')).toBeNull();
+        expect(host.querySelector('.text-status-running')).toBeNull();
         expect(host.querySelectorAll('.lucide-circle-pause')).toHaveLength(1);
     });
 });
 
-test('a closed list shows its header alone, which opens it', async () => {
+test('a closed list names the step under way in its header alone, which opens it', async () => {
     let toggled = 0;
 
     await draw(half, { expanded: false, onToggle: () => toggled++ }, async ({ host, lines, press }) => {
         expect(lines()).toEqual([]);
+        expect(host.textContent).toContain('Test');
         expect(host.querySelector('button')!.getAttribute('aria-expanded')).toBe('false');
         await press('header');
         expect(toggled).toBe(1);

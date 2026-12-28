@@ -49,6 +49,23 @@ export function toolSummary(name: string, input: unknown): string {
     return '';
 }
 
+/*
+ * What the row of a call says after its icon: its command rather than what the agent called it, since the command is
+ * what ran. A command that went to the background keeps its description, which is what its end is announced with.
+ */
+export function toolLine(name: string, input: unknown): string {
+    const command = isRecord(input) && input.run_in_background === true ? null : shellCommand(name, input);
+
+    return command ?? toolSummary(name, input);
+}
+
+/* The server and the tool of an MCP call, or null for any other. */
+export function mcpToolOf(name: string): { server: string; tool: string } | null {
+    const match = /^mcp__(.+?)__(.+)$/.exec(name);
+
+    return match === null ? null : { server: match[1]!, tool: match[2]! };
+}
+
 const PATH_KEYS = new Set(['file_path', 'notebook_path']);
 
 /* Whether the one line of a call is the path of a file, which a row cuts in the middle so the name stays. */
@@ -122,6 +139,11 @@ export function exitCodeOf(output: string): { code: number | null; rest: string 
 /* A call a person stopped ended in error without failing, so it reads as neutral. */
 export function toolFailed(tool: ChatToolItem): boolean {
     return tool.state === 'error' && tool.stopped !== true;
+}
+
+/* Whether a call only started a command that goes on in the background, so its own end says nothing of the command's. */
+export function runsInBackground(tool: ChatToolItem): boolean {
+    return isRecord(tool.input) && tool.input.run_in_background === true;
 }
 
 const MCP_RESULT_KEYS = new Set(['content', 'structuredContent', '_meta', 'isError']);
@@ -252,6 +274,59 @@ export function approvalChanges(input: unknown): ChatFileChange[] {
 /* Whether a settled call is worth a row in the turn's changed files card. */
 export function hasFileChanges(tool: ChatToolItem): boolean {
     return unifiedChanges(tool).length > 0 || fileChanges(tool.name, tool.input).length > 0;
+}
+
+// Past this many lines a side, counting is not worth the time it takes a row to draw.
+const COUNTED_LINES = 400;
+
+function linesOf(text: string): string[] {
+    return text === '' ? [] : text.replace(/\n$/, '').split('\n');
+}
+
+/* How many lines the two texts have in common, in order. */
+function commonLines(before: readonly string[], after: readonly string[]): number {
+    let row = new Array<number>(after.length + 1).fill(0);
+
+    for (const line of before) {
+        const next = [0];
+
+        for (let index = 0; index < after.length; index++) {
+            next.push(line === after[index] ? row[index]! + 1 : Math.max(row[index + 1]!, next[index]!));
+        }
+
+        row = next;
+    }
+
+    return row.at(-1)!;
+}
+
+/* How many lines a call added and removed, or null for one that changed no file or too much to count. */
+export function changedLines(tool: ChatToolItem): { added: number; removed: number } | null {
+    const patches = unifiedChanges(tool);
+
+    if (patches.length > 0) {
+        const lines = patches.flatMap((patch) => patch.diff.split('\n'));
+
+        return {
+            added: lines.filter((line) => line.startsWith('+') && !line.startsWith('+++')).length,
+            removed: lines.filter((line) => line.startsWith('-') && !line.startsWith('---')).length
+        };
+    }
+
+    const changes = fileChanges(tool.name, tool.input).map((change) => ({ before: linesOf(change.before), after: linesOf(change.after) }));
+
+    if (changes.length === 0 || changes.some(({ before, after }) => before.length > 0 && Math.max(before.length, after.length) > COUNTED_LINES)) {
+        return null;
+    }
+
+    return changes.reduce(
+        (sum, { before, after }) => {
+            const common = before.length === 0 ? 0 : commonLines(before, after);
+
+            return { added: sum.added + after.length - common, removed: sum.removed + before.length - common };
+        },
+        { added: 0, removed: 0 }
+    );
 }
 
 /* When a running call started: what the CLI reported, or the moment the call appeared. */

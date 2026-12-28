@@ -1,30 +1,27 @@
-import { Icon } from '@adecore/ui';
+import { Icon, Spinner } from '@adecore/ui';
 import clsx from 'clsx';
-import { ChevronRight, Circle, CircleCheck, CirclePause, ListTodo, LoaderCircle, type LucideIcon } from 'lucide-react';
+import { ChevronRight, Circle, CircleCheck, CirclePause, ListTodo, type LucideIcon } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TodoItem } from '../../../host/timeline-row';
 import { shortTodos } from '../../logic/todos';
+import { ROW_GUTTER } from '../icons';
+import { LineChevron } from './Line';
+import { CARD_FRAME, CARD_HEAD, LINE_NAME, LINE_QUIET, LINE_SIDE } from './line-look';
 
 type Mark = TodoItem['state'] | 'paused';
 
-const MARKS: Record<Mark, { icon: LucideIcon; tone: string }> = {
-    open: { icon: Circle, tone: 'text-text-faint' },
-    active: { icon: LoaderCircle, tone: 'animate-spin text-accent' },
-    // A still ring would read as work, so a turn that stopped halfway shows a pause.
-    paused: { icon: CirclePause, tone: 'text-text-muted' },
-    done: { icon: CircleCheck, tone: 'text-positive' }
-};
+// A still spinner would read as work, so a turn that stopped halfway shows a pause.
+const MARKS: Record<Exclude<Mark, 'active'>, LucideIcon> = { open: Circle, paused: CirclePause, done: CircleCheck };
 
 function TodoLine({ todo, running }: { todo: TodoItem; running: boolean }) {
     const { t } = useTranslation('agent-chat');
     const mark: Mark = todo.state === 'active' && !running ? 'paused' : todo.state;
-    const { icon, tone } = MARKS[mark];
 
     return (
-        <li className="relative flex gap-2 px-3 py-1 text-sm">
-            <span className="flex h-lh shrink-0 items-center">
-                <Icon icon={icon} size={14} className={tone} />
+        <li className="relative flex gap-2 px-3 py-1 text-xs">
+            <span className={ROW_GUTTER}>
+                {mark === 'active' ? <Spinner size={12} className="text-status-running" /> : <Icon icon={MARKS[mark]} size={12} className="text-text-faint" />}
                 <span className="sr-only">{t(`rows.todos.state.${mark}`)}</span>
             </span>
             <span className={clsx('min-w-0 wrap-anywhere select-text', todo.state === 'done' ? 'text-text-muted' : 'text-text')}>{todo.text}</span>
@@ -35,9 +32,13 @@ function TodoLine({ todo, running }: { todo: TodoItem; running: boolean }) {
 function FoldLine({ children, onOpen }: { children: ReactNode; onOpen(): void }) {
     return (
         <li>
-            <button className="flex w-full gap-2 px-3 py-1 text-left text-sm text-text-muted tabular-nums hover:bg-surface-hover" onClick={onOpen}>
-                <span className="flex h-lh shrink-0 items-center">
-                    <Icon icon={ChevronRight} size={14} />
+            <button
+                type="button"
+                className="flex w-full gap-2 px-3 py-1 text-left text-xs text-text-muted tabular-nums hover:bg-surface-hover"
+                onClick={onOpen}
+            >
+                <span className={ROW_GUTTER}>
+                    <Icon icon={ChevronRight} size={12} />
                 </span>
                 {children}
             </button>
@@ -52,7 +53,7 @@ function TodoLines({ todos, running }: { todos: readonly TodoItem[]; running: bo
     const open = (): void => setWhole(true);
 
     return (
-        <ul className="border-t border-border py-1">
+        <ul className="pb-2">
             {short !== null && short.done > 0 && <FoldLine onOpen={open}>{t('rows.todos.done', { count: short.done })}</FoldLine>}
             {(short?.shown ?? todos).map((todo, index) => (
                 <TodoLine key={index} todo={todo} running={running} />
@@ -74,19 +75,20 @@ interface TodosRowProps {
 export function TodosRow({ todos, running, expanded, onToggle }: TodosRowProps) {
     const { t } = useTranslation('agent-chat');
     const done = todos.filter((todo) => todo.state === 'done').length;
+    const active = todos.find((todo) => todo.state === 'active');
 
     return (
-        <div className="mb-3 overflow-hidden rounded-lg border border-border bg-surface-raised">
-            <button
-                className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-text-muted hover:bg-surface-hover"
-                aria-expanded={expanded}
-                onClick={onToggle}
-            >
-                <Icon icon={ListTodo} size={14} className="shrink-0" />
-                <span className="shrink-0 font-medium text-text">{t('rows.todos.title')}</span>
-                <span className="min-w-0 truncate tabular-nums">{t('rows.todos.progress', { done, total: todos.length })}</span>
-                <span className="grow" />
-                <Icon icon={ChevronRight} size={12} className={clsx('shrink-0 text-text-faint transition-transform', expanded && 'rotate-90')} />
+        <div className={clsx(CARD_FRAME, 'mb-3')}>
+            <button type="button" className={clsx(CARD_HEAD, 'hover:bg-surface-hover')} aria-expanded={expanded} onClick={onToggle}>
+                <span className={ROW_GUTTER}>
+                    <Icon icon={ListTodo} size={12} />
+                </span>
+                <span className="flex min-w-0 grow items-baseline gap-2">
+                    <span className={LINE_NAME}>{t('rows.todos.title')}</span>
+                    {!expanded && active !== undefined && <span className={LINE_QUIET}>{active.text}</span>}
+                </span>
+                <span className={LINE_SIDE}>{t('rows.todos.progress', { done, total: todos.length })}</span>
+                <LineChevron open={expanded} />
             </button>
             {expanded && <TodoLines todos={todos} running={running} />}
         </div>

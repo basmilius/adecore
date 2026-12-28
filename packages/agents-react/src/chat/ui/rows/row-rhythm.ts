@@ -7,29 +7,52 @@ import { isBlock } from '../../logic/timeline';
 export const FOLLOW_THRESHOLD_PX = 40;
 
 /*
- * A person's message, or one another node sent: both are said to the chat and drawn the same way. So is a note
- * the host said, where `hostSpeaks` says the host draws it as a message (`ChatHost.saidBy`).
+ * What opens a turn: a person's message, or one another node sent before the work began. So does a note the
+ * host said, where `hostSpeaks` says the host draws it as a message (`ChatHost.saidBy`).
  */
 export function saidToChat(row: TimelineRow, hostSpeaks = false): boolean {
-    return row.kind === 'user' || row.kind === 'message' || (hostSpeaks && row.kind === 'note' && row.said === true);
+    return row.kind === 'user' || (row.kind === 'message' && row.opens === true) || (hostSpeaks && row.kind === 'note' && row.opens === true);
+}
+
+/* The messages to and from other nodes, which sit as tight as work lines so a run of them reads as one stretch. */
+function isMessage(row: TimelineRow, hostSpeaks: boolean): boolean {
+    return row.kind === 'message' || row.kind === 'sent' || (hostSpeaks && row.kind === 'note' && row.said === true);
 }
 
 /*
- * A seam where tool lines meet prose gets the block gap, and so does the row under a visual, an app's
- * card or the card of a run, which have no margin of their own, and each end of a run of sent messages,
- * which sit as tight as work lines so a fan-out reads as one stretch. A question and the answer after it
- * never take a seam.
+ * A seam where tool lines meet prose gets the block gap, and so does the row under a turn's header, a
+ * visual, an app's card or the card of a run, which have no margin of their own, and each end of a run
+ * of messages. A question and the answer after it never take a seam. The bar of actions under a person's
+ * message already makes room for the answer.
  */
 export function rowRhythm(row: TimelineRow, previous: TimelineRow | null, hostSpeaks = false): string {
     const question = saidToChat(row, hostSpeaks);
-    const bare = previous?.kind === 'visual' || previous?.kind === 'app-card' || previous?.kind === 'work-card';
+
+    const bare =
+        previous?.kind === 'visual' ||
+        previous?.kind === 'app-card' ||
+        previous?.kind === 'work-card' ||
+        previous?.kind === 'turn-fold' ||
+        previous?.kind === 'working';
+
     const seam =
         !question &&
         previous !== null &&
         !saidToChat(previous, hostSpeaks) &&
-        (isBlock(row) !== isBlock(previous) || bare || (row.kind === 'sent') !== (previous.kind === 'sent'));
+        (isBlock(row) !== isBlock(previous) ||
+            bare ||
+            (row.kind === 'assistant' && previous.kind === 'assistant') ||
+            isMessage(row, hostSpeaks) !== isMessage(previous, hostSpeaks));
 
-    return clsx(question && 'pb-(--chat-answer-gap)', seam && 'pt-(--chat-block-gap)');
+    return clsx(question && row.kind !== 'user' && 'pb-(--chat-answer-gap)', seam && 'pt-(--chat-block-gap)');
+}
+
+// What follows the closing answer of a turn, or opens the next one.
+const AFTER_REPLY = new Set<TimelineRow['kind']>(['changed-files', 'forks', 'turn-start', 'selection-switch']);
+
+/* Whether a reply goes on after this row, so the actions of a text in it float instead of taking a line. */
+export function replyGoesOn(row: TimelineRow, next: TimelineRow | null, hostSpeaks = false): boolean {
+    return row.kind === 'assistant' && next !== null && !AFTER_REPLY.has(next.kind) && !saidToChat(next, hostSpeaks);
 }
 
 /*

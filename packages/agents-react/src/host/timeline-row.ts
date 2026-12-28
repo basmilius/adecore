@@ -41,10 +41,21 @@ export interface BaseMoved {
     to: string;
 }
 
+/* What a turn did, counted for its header; a zero is left out of the line. */
+export interface TurnCounts {
+    steps: number;
+    thoughts: number;
+    questions: number;
+    subagents: number;
+    tasks: number;
+    messages: number;
+    errors: number;
+}
+
 /*
  * What the thread shows, row by row. Items are what the host knows; rows are what a reader
- * wants: one line per tool call, runs of tool calls folded into a summary, past turns folded
- * behind "Worked for 12s" and what the turn did, and the file changes of a turn gathered into one card.
+ * wants: one line per tool call, runs of tool calls folded into a summary, a header over the work
+ * of every turn that folds it once the turn is done, and the file changes of a turn gathered into one card.
  */
 export type TimelineRow =
     | { kind: 'user'; id: string; item: ChatUserItem }
@@ -53,24 +64,34 @@ export type TimelineRow =
     // A subagent's `SubagentHandback` call, drawn as the report it carries rather than as a tool call.
     | { kind: 'report'; id: string; text: string }
     | { kind: 'thinking'; id: string; item: ChatThinkingItem }
-    | { kind: 'work'; id: string; tool: ChatToolItem }
-    // `look` is set when every call is a run of that look and the summary is its sentence.
-    | { kind: 'work-group'; id: string; tools: ChatToolItem[]; summary: string; expanded: boolean; look?: Look }
-    | { kind: 'work-live'; id: string; tool: ChatToolItem }
+    // `nested` is set for a call listed under the group it belongs to.
+    | { kind: 'work'; id: string; tool: ChatToolItem; nested?: true }
+    // `look` is set when every call is a run of that look and the summary is its sentence. `thought` led to the calls and is the title. `toggleId` opens or closes it.
+    | {
+          kind: 'work-group';
+          id: string;
+          tools: ChatToolItem[];
+          summary: string;
+          expanded: boolean;
+          toggleId: string;
+          look?: Look;
+          thought?: ChatThinkingItem;
+      }
+    // `thought` is what led to an image generation, read on the line of that call.
+    | { kind: 'work-live'; id: string; tool: ChatToolItem; thought?: ChatThinkingItem }
     // A run of calls the host draws as one card, with the thoughts between them (`ToolLook.runCard`).
     | { kind: 'work-card'; id: string; card: ToolRunCard; items: Array<ChatToolItem | ChatThinkingItem>; expanded: boolean }
     // The agent's own to-do list, one per turn, as its last update left it; `tool` is the call that began it. `toggleId` opens or closes it.
     | { kind: 'todos'; id: string; tool: ChatToolItem; todos: TodoItem[]; running: boolean; expanded: boolean; toggleId: string }
-    // The latest thought of a running turn, repeated over the image generation it led to; `at` is when that call began.
-    | { kind: 'live-thought'; id: string; item: ChatThinkingItem; at: number }
     // A Workflow call the machine reports phases and agents for, drawn with them under it.
     | { kind: 'workflow'; id: string; tool: ChatToolItem; workflow: ChatWorkflow }
     | ({ kind: 'subagent' } & SubagentBranch)
     | { kind: 'approval'; id: string; item: ChatApprovalItem }
     | { kind: 'question'; id: string; item: ChatQuestionItem }
-    // `stays` is set for a note that holds beyond its turn, so the fold of that turn leaves it in sight. `createdAt` comes with `said`.
+    // `stays` is set for a note that holds beyond its turn, so the fold of that turn leaves it in sight. `createdAt` comes with `said`, and `opens` with one that opened its turn.
     | {
           kind: 'note';
+          opens?: true;
           id: string;
           level: 'info' | 'warning' | 'error';
           text: string;
@@ -81,8 +102,8 @@ export type TimelineRow =
           signIn?: { account: string };
           stays?: true;
       }
-    // A message another node sent the chat, drawn as said to it under the name of its sender.
-    | { kind: 'message'; id: string; message: ChatNoteMessage; createdAt: number }
+    // A message another node sent the chat, drawn under the name of its sender. `opens` is set for one that opened its turn, and not for one that came in while it ran.
+    | { kind: 'message'; id: string; message: ChatNoteMessage; createdAt: number; opens?: true }
     // A message this chat's agent sent another node with a command of a look, drawn as said instead of as its call.
     | { kind: 'sent'; id: string; tool: ChatToolItem; sent: CommandLookSent }
     | { kind: 'compaction'; id: string; preTokens: number | null; postTokens?: number }
@@ -103,9 +124,11 @@ export type TimelineRow =
           // Set when `diff` holds back the diffs past its first few, which the host answers whole.
           heldBack?: boolean;
       }
-    | { kind: 'turn-fold'; id: string; turn: ChatThreadTurn; label: string; work: string[]; hiddenCount: number; expanded: boolean; expandable: boolean }
+    // The header of a settled turn, which folds the work under it.
+    | { kind: 'turn-fold'; id: string; turn: ChatThreadTurn; label: string; counts: TurnCounts; hiddenCount: number; expanded: boolean; expandable: boolean }
     | { kind: 'forks'; id: string; turnId: string }
-    | { kind: 'working'; id: string; startedAt: number; tool?: ChatToolItem }
+    // The header of a running turn, in the place its `turn-fold` takes once it is done.
+    | { kind: 'working'; id: string; turnId: string; startedAt: number; counts: TurnCounts }
     // A card of the app's own (`thread-cards.ts`), never derived from an item.
     | { kind: 'app-card'; id: string; card: ThreadCard }
     // A page an agent published, placed by when it was published (`thread-cards.ts`), never derived from an item.

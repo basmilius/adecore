@@ -42,8 +42,8 @@ test('a message held by the limit says so, and Deliver now sends the person a pr
 
         const text = page.host.textContent ?? '';
 
-        expect(text).toContain('Waiting. Messages may not wake this chat again this hour.');
-        expect(text).toContain('Waiting for the next turn');
+        expect(text).toContain('Messages may not wake this chat again this hour.');
+        expect(text.match(/waiting/g)).toHaveLength(2);
 
         const buttons = [...page.host.querySelectorAll<HTMLButtonElement>('button')].filter((button) => button.textContent === 'Deliver now');
 

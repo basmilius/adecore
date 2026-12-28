@@ -48,6 +48,7 @@ export { GeneratedImageRow } from './rows/GeneratedImageRow';
 export { ReportRow, NoteRow, AgentTurnRow, CompactionRow } from './rows/MessageRows';
 export { TaskRow, TaskRowHead } from './rows/TaskRow';
 export { TodosRow } from './rows/TodosRow';
-export { WorkRow, WorkGroupRow, WorkingRow } from './rows/WorkRows';
+export { WorkingRow } from './rows/TurnHeader';
+export { WorkRow, WorkGroupRow } from './rows/WorkRows';
 export { WorkflowRow } from './rows/WorkflowRow';
 export { WorkflowAgentLine } from './WorkflowAgentLine';

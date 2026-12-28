@@ -64,11 +64,11 @@ test('a paused task says when it goes on in words that follow the day it is now'
         </ChatHostProvider>
     );
 
-    expect(page.text()).not.toContain(`Paused until ${formatClock(until)}`);
+    expect(page.text()).not.toContain(`paused until ${formatClock(until)}`);
 
     // Past midnight the same moment is today, written as a time alone.
     await act(async () => jest.advanceTimersByTime(2 * 60_000));
-    expect(page.text()).toContain(`Paused until ${formatClock(until)}`);
+    expect(page.text()).toContain(`paused until ${formatClock(until)}`);
 
     await page.close();
 });
