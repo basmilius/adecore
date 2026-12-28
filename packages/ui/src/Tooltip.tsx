@@ -42,8 +42,19 @@ export interface TooltipProps {
     children?: ReactElement<Record<string, unknown>>;
 }
 
+/* The text a screen reader hears. */
 function plainText(element: Element | null): string {
-    return element?.textContent.replace(/\s+/g, ' ').trim() ?? '';
+    if (element === null) {
+        return '';
+    }
+
+    const copy = element.cloneNode(true) as Element;
+
+    for (const hidden of copy.querySelectorAll('[aria-hidden="true"]')) {
+        hidden.remove();
+    }
+
+    return copy.textContent.replace(/\s+/g, ' ').trim();
 }
 
 /* Close enough to the accessible name to see whether a label repeats it. */
@@ -58,7 +69,9 @@ function nameOf(element: HTMLElement): string {
             .trim();
     }
 
-    return element.getAttribute('aria-label')?.trim() || plainText(element);
+    const labels = [...((element as HTMLInputElement).labels ?? [])].map(plainText).join(' ');
+
+    return element.getAttribute('aria-label')?.trim() || labels || plainText(element);
 }
 
 function descriptionIds(element: HTMLElement): string[] {
@@ -67,9 +80,22 @@ function descriptionIds(element: HTMLElement): string[] {
 
 /* On the element rather than through a prop, which would replace the description a trigger gives itself, as an `Input` in a `Field` does. */
 function addDescription(element: HTMLElement, id: string): () => void {
-    element.setAttribute('aria-describedby', [...descriptionIds(element), id].join(' '));
+    const add = (): void => {
+        const ids = descriptionIds(element);
+
+        if (!ids.includes(id)) {
+            element.setAttribute('aria-describedby', [...ids, id].join(' '));
+        }
+    };
+
+    add();
+
+    // A field that gets an error writes the whole attribute again, without the tooltip.
+    const observer = new MutationObserver(add);
+    observer.observe(element, { attributeFilter: ['aria-describedby'] });
 
     return () => {
+        observer.disconnect();
         const rest = descriptionIds(element).filter((entry) => entry !== id);
 
         if (rest.length === 0) {
@@ -125,17 +151,24 @@ export function Tooltip({
             return undefined;
         }
 
-        return registerShortcutHint(element, kbd);
+        const unregister = registerShortcutHint(element, kbd);
+
+        // React does not call a ref that has a cleanup with null.
+        return () => {
+            triggerRef.current = null;
+            unregister();
+        };
     };
 
     const change: ComponentProps<typeof BaseTooltip.Root>['onOpenChange'] = (next, details) => {
         if (details.reason === 'escape-key') {
-            const trigger = triggerRef.current;
-            const focused = trigger?.ownerDocument.activeElement;
+            const menu = triggerRef.current?.closest('[role="menu"]');
+            const focused = menu?.ownerDocument.activeElement;
+            const onMenuTrigger = focused?.closest('[aria-haspopup="menu"]')?.getAttribute('aria-controls') === menu?.id;
 
             // The arrow keys open the tooltip of every row they reach, so without this a menu takes two Escapes to close.
-            // A menu without the focus never hears the key, which would then reach whatever is behind it.
-            if (trigger?.closest('[role="menu"]') && focused?.closest('[role="menu"], [aria-haspopup="menu"]')) {
+            // A menu hears the key from inside it or from its own trigger; from elsewhere it would reach whatever is behind it.
+            if (menu && (focused?.closest('[role="menu"]') || onMenuTrigger)) {
                 details.allowPropagation();
             }
         }

@@ -85,7 +85,8 @@ export function usePointerPress<K>(options: PointerPressOptions<K>): (key: K) =>
         stopListening.current = () => window.removeEventListener('keydown', onKeyDown, true);
     };
 
-    // Heard on the document, since a fast press is already over something else by the time it passes the threshold.
+    // Heard on the document, since a fast press is already over something else by the time it passes the threshold
+    // or lets go. In the capture phase, so nothing in between can stop it.
     const listenForDrag = (pressed: Press<K>): void => {
         const { ownerDocument } = pressed.element;
 
@@ -94,7 +95,7 @@ export function usePointerPress<K>(options: PointerPressOptions<K>): (key: K) =>
                 return;
             }
 
-            // A release outside the element can be missed before it has pointer capture.
+            // A release outside the window is never heard.
             if (event.buttons === 0 || !pressed.element.isConnected) {
                 end(false);
 
@@ -112,15 +113,28 @@ export function usePointerPress<K>(options: PointerPressOptions<K>): (key: K) =>
             }
 
             pressed.dragging = true;
-            // Captured only now, so a click on something inside the element still lands on it.
-            pressed.element.setPointerCapture(event.pointerId);
             stopListening.current?.();
             listenForEscape();
+            // Captured only now, so a click on something inside the element still lands on it.
+            pressed.element.setPointerCapture(event.pointerId);
             latest.current.move(event);
         };
 
-        ownerDocument.addEventListener('pointermove', onMove);
-        stopListening.current = () => ownerDocument.removeEventListener('pointermove', onMove);
+        const onRelease = (event: globalThis.PointerEvent): void => {
+            if (pressed.pointerId === event.pointerId) {
+                end(false);
+            }
+        };
+
+        ownerDocument.addEventListener('pointermove', onMove, true);
+        ownerDocument.addEventListener('pointerup', onRelease, true);
+        ownerDocument.addEventListener('pointercancel', onRelease, true);
+
+        stopListening.current = () => {
+            ownerDocument.removeEventListener('pointermove', onMove, true);
+            ownerDocument.removeEventListener('pointerup', onRelease, true);
+            ownerDocument.removeEventListener('pointercancel', onRelease, true);
+        };
     };
 
     // A drag whose element goes away ends there, without a drop.

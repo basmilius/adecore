@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { act, type ReactNode } from 'react';
+import { act, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
 import { Field } from './Field.tsx';
@@ -96,6 +96,49 @@ test('an Escape on the tooltip of a menu without the focus stays with the toolti
     expect(await escapeReachesWindow()).toBe(false);
 });
 
+test('an Escape on the trigger of another menu stays with the tooltip', async () => {
+    await render(
+        <>
+            <Menu.Root defaultOpen modal={false}>
+                <Menu.Trigger>Open</Menu.Trigger>
+                <Menu.Popup>
+                    <Tooltip label="Hint" open>
+                        <Menu.Item>Row</Menu.Item>
+                    </Tooltip>
+                </Menu.Popup>
+            </Menu.Root>
+            <Menu.Root>
+                <Menu.Trigger id="other">Other</Menu.Trigger>
+                <Menu.Popup>
+                    <Menu.Item>Elsewhere</Menu.Item>
+                </Menu.Popup>
+            </Menu.Root>
+        </>
+    );
+
+    await focus('#other');
+    expect(document.activeElement?.id).toBe('other');
+    expect(tooltip()?.textContent).toBe('Hint');
+    expect(await escapeReachesWindow()).toBe(false);
+});
+
+test('an Escape on the trigger of the menu itself closes that menu', async () => {
+    await render(
+        <Menu.Root defaultOpen modal={false}>
+            <Menu.Trigger id="own">Open</Menu.Trigger>
+            <Menu.Popup>
+                <Tooltip label="Hint" open>
+                    <Menu.Item>Row</Menu.Item>
+                </Tooltip>
+            </Menu.Popup>
+        </Menu.Root>
+    );
+
+    await focus('#own');
+    await pressEscape();
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+});
+
 test('elsewhere an Escape closes the tooltip and nothing behind it', async () => {
     await render(
         <Tooltip label="Hint">
@@ -172,6 +215,40 @@ test('an input keeps the hint of its field', async () => {
     expect(descriptions(container.querySelector('input')!)).toEqual(['No spaces', 'Hint']);
 });
 
+test('an error the field gets while the tooltip is open joins its description', async () => {
+    // The tooltip is not drawn again with the field, as with an element an app keeps.
+    const control = (
+        <Tooltip label="Hint">
+            <Input />
+        </Tooltip>
+    );
+
+    function Branch() {
+        const [taken, setTaken] = useState(false);
+
+        return (
+            <>
+                <Field label="Branch" error={taken && 'Taken'}>
+                    {control}
+                </Field>
+                <button type="button" onClick={() => setTaken(!taken)} />
+            </>
+        );
+    }
+
+    await render(<Branch />);
+    await focus('input');
+    const input = container.querySelector('input')!;
+    expect(descriptions(input)).toEqual(['Hint']);
+
+    const toggle = container.querySelector('button')!;
+    await act(async () => toggle.click());
+    expect(descriptions(input)).toEqual(['Taken', 'Hint']);
+
+    await act(async () => toggle.click());
+    expect(descriptions(input)).toEqual(['Hint']);
+});
+
 test('a label that repeats the name of its trigger is no description', async () => {
     await render(
         <>
@@ -188,10 +265,23 @@ test('a label that repeats the name of its trigger is no description', async () 
                 <button type="button" id="labelled" aria-labelledby="words" />
             </Tooltip>
             <IconButton id="icon" label="Icon" />
+            <Tooltip label="Submit">
+                <button type="button" id="mark">
+                    <span aria-hidden="true">✓</span> Submit
+                </button>
+            </Tooltip>
+            <label>
+                Email
+                <Tooltip label="Email">
+                    <input id="field" />
+                </Tooltip>
+            </label>
         </>
     );
 
     for (const [id, label] of [
+        ['mark', 'Submit'],
+        ['field', 'Email'],
         ['prop', 'Prop'],
         ['text', 'Text'],
         ['labelled', 'Labelled'],
