@@ -307,7 +307,12 @@ function AccountRow({ group, account, now, folded, onToggle }: AccountRowProps) 
                 </span>
                 <span className="min-w-0 truncate font-medium">{account.name}</span>
                 {account.entry?.plan && <span className="shrink-0 text-text-muted capitalize">{account.entry.plan}</span>}
-                {folded && <WindowRings windows={windows.map((window) => currentWindow(window, now))} empty={empty.length > 0} className="ml-auto" />}
+                {folded &&
+                    (retained && note !== null ? (
+                        <span className="ml-auto shrink-0 text-xs text-status-needs-you">{t('limits.lastKnown')}</span>
+                    ) : (
+                        <WindowRings windows={windows.map((window) => currentWindow(window, now))} empty={empty.length > 0} className="ml-auto" />
+                    ))}
             </button>
             {!folded && (
                 <div className="flex flex-col gap-0.75 pt-0.5 pr-1.5 pb-2 pl-7">

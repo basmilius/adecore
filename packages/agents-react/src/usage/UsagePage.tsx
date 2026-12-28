@@ -258,7 +258,7 @@ export function UsagePage({ pickers, notice, projects = false, projectActions }:
     const reload = useSummary(scope.id, scope.transport, period, account);
     const answering = useAnswering(scope.transport);
     const limits = useUsageLimits();
-    const limitsRefresh = useLimitsRefresh(limits);
+    const limitsRefresh = useLimitsRefresh();
 
     const shown = summary !== null && asked === askedKey(summaryPayload(period, account)) ? summary : null;
     const before = useBefore(scope.transport, period, account, shown);

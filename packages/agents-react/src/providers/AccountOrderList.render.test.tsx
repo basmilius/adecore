@@ -12,6 +12,7 @@ function entry(id: string, label: string, enabled = true): AccountEntry {
 
 async function render(
     entries: AccountEntry[],
+    defaultId: string,
     onReorder: ((ids: string[]) => void) | null
 ): Promise<{ host: HTMLElement; window: ReturnType<typeof createPage>['window']; done(): void }> {
     const page = createPage();
@@ -19,7 +20,16 @@ async function render(
     const root = createRoot(page.host);
 
     await act(async () =>
-        root.render(<AccountOrderList entries={entries} providerName="Claude Code" login="terminal" onReorder={onReorder} onPickAccount={() => {}} />)
+        root.render(
+            <AccountOrderList
+                entries={entries}
+                providerName="Claude Code"
+                login="terminal"
+                defaultId={defaultId}
+                onReorder={onReorder}
+                onPickAccount={() => {}}
+            />
+        )
     );
 
     return {
@@ -33,9 +43,10 @@ async function render(
 }
 
 describe('the order of the accounts', () => {
-    test('tags the top account that is on as the default, and Alt+Down moves the focused one', async () => {
+    test('tags the default account, and Alt+Down moves the focused one', async () => {
         const reordered: string[][] = [];
-        const view = await render([entry('claude_off', 'Off', false), entry('claude_work', 'Work'), entry('claude', 'Mine')], (ids) => reordered.push(ids));
+        const entries = [entry('claude_off', 'Off', false), entry('claude_work', 'Work'), entry('claude', 'Mine')];
+        const view = await render(entries, 'claude_work', (ids) => reordered.push(ids));
 
         try {
             const rows = [...view.host.querySelectorAll('button')];
@@ -61,7 +72,7 @@ describe('the order of the accounts', () => {
     });
 
     test('draws no handles while the machine keeps no order, and no default for one account', async () => {
-        const unordered = await render([entry('claude_work', 'Work'), entry('claude', 'Mine')], null);
+        const unordered = await render([entry('claude_work', 'Work'), entry('claude', 'Mine')], 'claude', null);
 
         try {
             expect(unordered.host.querySelector('.lucide-grip-vertical')).toBeNull();
@@ -71,7 +82,7 @@ describe('the order of the accounts', () => {
             unordered.done();
         }
 
-        const single = await render([entry('claude', 'Mine')], null);
+        const single = await render([entry('claude', 'Mine')], 'claude', null);
 
         try {
             expect(single.host.textContent).not.toContain('Default');

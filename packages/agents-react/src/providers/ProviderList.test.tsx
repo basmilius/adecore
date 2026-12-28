@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import type { ProviderInfo } from '@adecore/agent-contracts';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import type { AccountEntry } from '../agents/accounts';
+import { topAccountEntry, type AccountEntry } from '../agents/accounts';
 import type { Picked } from './pane-target';
 import type { ProviderGroups, ProviderRow } from './provider-groups';
 import { ProviderList } from './ProviderList';
@@ -27,6 +27,7 @@ function render(groups: Partial<ProviderGroups>, current: Picked | null = null, 
         createElement(ProviderList, {
             groups: { ...emptyGroups, ...groups },
             current,
+            defaultOf: (_, entries) => topAccountEntry(entries)?.id ?? null,
             canAddAccount: () => true,
             canAddProvider,
             onPick: () => {},

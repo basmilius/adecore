@@ -146,9 +146,9 @@ export function resetAtLabel(resetsAt: number, now: number): string {
     return isSameDay(resetsAt, now) ? formatClock(resetsAt) : formatWeekdayClock(resetsAt);
 }
 
-/* The windows that hold an account back, as they stand now. */
-function runningWindows(account: LimitAccount, now: number): readonly UsageWindow[] {
-    return showsWindows(account.entry) ? account.entry!.windows.map((window) => currentWindow(window, now)) : [];
+/* The windows that hold an account back, as they stand now; none after a failed read, whose numbers are old. */
+function runningWindows({ entry }: LimitAccount, now: number): readonly UsageWindow[] {
+    return entry === null || entry.unavailable !== null ? [] : entry.windows.map((window) => currentWindow(window, now));
 }
 
 /* How many accounts have a window that is nearly spent. */

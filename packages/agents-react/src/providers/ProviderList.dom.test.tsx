@@ -4,6 +4,7 @@ import { UIProvider } from '@adecore/ui';
 import i18next from 'i18next';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { rememberChatAccount } from '../chat/preferences';
 import { ChatHostProvider } from '../host/host';
 import { ChatScopeContext, type ChatScope } from '../scope';
 import { useProviderAccountsStore } from '../state/provider-accounts';
@@ -181,6 +182,27 @@ test('a drag ends once the machine stops keeping an order, and the next one work
 
     await drag(2, 0);
     expect(names()).toEqual(['Work', 'Shared', 'Home']);
+});
+
+/* The accounts tagged as the default, in the list and in the detail beside it. */
+function defaults(): string[] {
+    const tags = [...container.querySelectorAll('button span')].filter((tag) => tag.children.length === 0 && tag.textContent === 'Default');
+
+    return tags.map((tag) => ['Shared', 'Home', 'Work'].find((name) => tag.closest('button')!.textContent?.includes(name)) ?? '');
+}
+
+test('Default stands on the account a new chat starts on, also while the machine keeps no order', async () => {
+    rememberChatAccount(SCOPE, 'claude', 'claude_work');
+
+    try {
+        await render(false);
+        expect(defaults()).toEqual(['Work', 'Work']);
+
+        await render(true);
+        expect(defaults()).toEqual(['Shared', 'Shared']);
+    } finally {
+        await act(async () => rememberChatAccount(SCOPE, 'claude', 'claude'));
+    }
 });
 
 test('nothing drags while the machine keeps no order', async () => {

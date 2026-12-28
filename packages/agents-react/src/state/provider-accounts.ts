@@ -1,4 +1,4 @@
-import type { AgentKind, ProviderAccounts } from '@adecore/agent-contracts';
+import { orderedAccountIds, type AgentKind, type ProviderAccounts } from '@adecore/agent-contracts';
 import { create } from 'zustand';
 import { useChatScope } from '../scope';
 import { errorCode, whenOpen, type ChatTransport } from '../transport';
@@ -20,15 +20,14 @@ export interface ProviderAccountsRow {
 /* One object for a host that has not answered yet, so a selector gets a stable snapshot. */
 const NONE: ProviderAccountsRow = { accounts: null, loaded: false };
 
+/* As the host does it: an account the order does not name yet goes after the ones it does. */
 function inOrder(said: ProviderAccounts, { kind, ids }: AccountOrder): ProviderAccounts {
     const accounts = { ...said.accounts };
+    const known = orderedAccountIds(accounts, kind);
+    const ordered = [...ids.filter((id) => known.includes(id)), ...known.filter((id) => !ids.includes(id))];
 
-    for (const [order, id] of ids.entries()) {
-        const account = accounts[id];
-
-        if (account?.kind === kind) {
-            accounts[id] = { ...account, order };
-        }
+    for (const [order, id] of ordered.entries()) {
+        accounts[id] = { ...accounts[id]!, order };
     }
 
     return { ...said, accounts };

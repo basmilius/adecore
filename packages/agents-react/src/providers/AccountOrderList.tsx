@@ -2,21 +2,22 @@ import { Icon, moveItem, Pill, Tooltip, useListReorder } from '@adecore/ui';
 import { ChevronRight, GripVertical } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { AccountDot } from '../agents/AccountDot';
-import { ACCOUNT_TONE_CLASSES, accountName, accountStatusLine, topAccountEntry, type AccountEntry, type AccountLogin } from '../agents/accounts';
+import { ACCOUNT_TONE_CLASSES, accountName, accountStatusLine, type AccountEntry, type AccountLogin } from '../agents/accounts';
 
 interface AccountOrderListProps {
     entries: readonly AccountEntry[];
     providerName: string;
     login: AccountLogin;
+    /* The account a new chat starts on, by id. */
+    defaultId: string | null;
     /* Null while the machine keeps no order, which draws the rows without handles. */
     onReorder: ((ids: string[]) => void) | null;
     onPickAccount(id: string): void;
 }
 
-/* The accounts of one CLI in the person's order, dragged by their handle or moved with Alt+Up and Alt+Down; the top one that is on is tagged as the default. */
-export function AccountOrderList({ entries, providerName, login, onReorder, onPickAccount }: AccountOrderListProps) {
+/* The accounts of one CLI in the person's order, dragged by their handle or moved with Alt+Up and Alt+Down. */
+export function AccountOrderList({ entries, providerName, login, defaultId, onReorder, onPickAccount }: AccountOrderListProps) {
     const { t } = useTranslation('agent-providers');
-    const top = topAccountEntry(entries);
 
     const order = useListReorder({
         count: entries.length,
@@ -62,7 +63,7 @@ export function AccountOrderList({ entries, providerName, login, onReorder, onPi
                         >
                             <AccountDot color={entry.account.color} />
                             <span className="min-w-0 truncate text-sm text-text">{name}</span>
-                            {entries.length >= 2 && entry.id === top?.id && <Pill size="sm">{t('cli.defaultTag')}</Pill>}
+                            {entries.length >= 2 && entry.id === defaultId && <Pill size="sm">{t('cli.defaultTag')}</Pill>}
                             <span className={`ml-auto shrink-0 text-xs ${ACCOUNT_TONE_CLASSES[status.tone]}`}>{status.text}</span>
                             <Icon icon={ChevronRight} size={14} className="shrink-0 text-text-faint" />
                         </button>

@@ -20,12 +20,17 @@ function hold(scope: ChatScope): Hold {
     const link = scope.transport;
     const scopeId = scope.id;
 
+    const known = (): UsageLimitsSnapshot | null => useUsageStore.getState().byScope[scopeId]?.limits ?? null;
+
     const offStatus = whenOpen(link, () => {
+        const before = known();
+
         link.request('usage.limits', {})
             .then((snapshot) => useUsageStore.getState().setLimits(scopeId, snapshot))
             .catch((error) => {
                 // A link that dropped asks again once it is back, so the read still counts as under way.
-                if (!isConnectionError(error)) {
+                // Numbers that came in since are newer than this read.
+                if (!isConnectionError(error) && known() === before) {
                     useUsageStore.getState().failLimits(scopeId);
                 }
             });
@@ -52,9 +57,10 @@ export function useAnswering(transport: ChatTransport): boolean {
     );
 }
 
-/* The snapshot of the host in scope, kept fresh for as long as anything shows it. */
+/* The snapshot of the host in scope, kept fresh for as long as anything shows it, its entries marked after a failed read. */
 export function useUsageLimits(): UsageLimitsSnapshot | null {
     const limits = useUsage((s) => s.limits);
+    const failed = useUsage((s) => s.limitsFailed);
     const scope = useChatScope();
 
     useEffect(() => {
@@ -72,7 +78,7 @@ export function useUsageLimits(): UsageLimitsSnapshot | null {
         };
     }, [scope]);
 
-    return limits;
+    return limits === null ? null : keptLimits(limits, failed);
 }
 
 export function useLimitGroups(limits: UsageLimitsSnapshot | null): LimitGroup[] {

@@ -8,13 +8,13 @@ import { accountName, offeredAccounts, type AccountEntry, type AccountLogin } fr
 import { carryOptions } from '../agents/model-options';
 import { ModelOptionControl } from '../agents/ModelOptionControl';
 import { optionWord } from '../agents/option-words';
-import { accountFor, forgetChatSelection, rememberChatAccount, rememberChatSelection, selectionFor, useChatPreferences } from '../chat/preferences';
+import { forgetChatSelection, rememberChatAccount, rememberChatSelection, selectionFor, useChatPreferences } from '../chat/preferences';
 import { useChatHost } from '../host/host';
 import { useHostCanReorderAccounts } from '../host/host-hooks';
 import { useChatScope } from '../scope';
-import { knownAccounts, useProviderAccounts } from '../state/provider-accounts';
 import { reorderAccounts } from './account-actions';
 import { AccountOrderList } from './AccountOrderList';
+import { useDefaultAccountOf } from './default-account';
 import { CliTile } from './parts';
 import { providerAbilities } from './provider-abilities';
 
@@ -61,10 +61,9 @@ export function CliDetail({ provider, entries, defaults, login, onAddAccount, on
     const model = provider.models.find((entry) => entry.slug === selection?.model);
     const canAddAccount = login !== null;
     const ordered = canReorder && entries !== null && entries.length >= 2;
+    const defaultId = useDefaultAccountOf()(provider.kind, entries ?? []);
     // A machine that keeps no order of its accounts starts a new chat on the account picked here.
-    const machineAccounts = useProviderAccounts(knownAccounts);
-    const picked = accountFor(preferences, scope.id, provider.kind, machineAccounts) ?? provider.kind;
-    const choosable = canReorder ? [] : offeredAccounts(entries ?? [], picked);
+    const choosable = canReorder ? [] : offeredAccounts(entries ?? [], defaultId ?? undefined);
 
     return (
         <>
@@ -92,7 +91,7 @@ export function CliDetail({ provider, entries, defaults, login, onAddAccount, on
                             label={t('cli.defaults.account')}
                             control={
                                 <Select
-                                    value={picked}
+                                    value={defaultId ?? provider.kind}
                                     label={t('cli.defaults.accountFor', { provider: provider.name })}
                                     align="end"
                                     items={choosable.map((entry) => ({
@@ -153,6 +152,7 @@ export function CliDetail({ provider, entries, defaults, login, onAddAccount, on
                         entries={entries}
                         providerName={provider.name}
                         login={login}
+                        defaultId={defaultId}
                         onReorder={ordered ? (ids) => void reorderAccounts(scope, host, provider.kind, ids) : null}
                         onPickAccount={onPickAccount}
                     />

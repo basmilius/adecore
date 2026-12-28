@@ -1,4 +1,4 @@
-import type { UsageLimitsSnapshot, UsageProvider } from '@adecore/agent-contracts';
+import type { UsageProvider } from '@adecore/agent-contracts';
 import { Button, FormError, Icon, SectionLabel, Segmented, Tooltip } from '@adecore/ui';
 import { ListRestart } from 'lucide-react';
 import { useState } from 'react';
@@ -32,7 +32,7 @@ export function UsageLimits() {
                 <SectionLabel render={<h2 />} className="grow">
                     {t('limits.title')}
                 </SectionLabel>
-                <LimitsRefresh key={scopeId} limits={limits} />
+                <LimitsRefresh key={scopeId} />
                 {filterable && (
                     <Segmented<Filter>
                         value={current}
@@ -52,10 +52,10 @@ export function UsageLimits() {
     );
 }
 
-function LimitsRefresh({ limits }: { limits: UsageLimitsSnapshot | null }) {
+function LimitsRefresh() {
     const { t } = useTranslation('agent-usage');
     const answering = useAnswering(useChatScope().transport);
-    const { busy, failed, read } = useLimitsRefresh(limits);
+    const { busy, failed, read } = useLimitsRefresh();
 
     return (
         <div className="flex flex-col items-end gap-1">

@@ -44,6 +44,16 @@ test('an account row keeps its bars after a failed read without exposing the tec
     expect(work).toContain('40%');
 });
 
+test('a folded account shows no ring after a failed read, only that its numbers are old', () => {
+    const groups = limitGroups({ providers: [entry('claude'), entry('work', failed)] }, null);
+    const folded = new Set(['claude:claude', 'claude:work']);
+    const html = renderToStaticMarkup(<AccountLimitsList groups={groups} now={NOW} folded={folded} onFoldedChange={() => {}} />);
+
+    expect(html.match(/role="img"/g)).toHaveLength(1);
+    expect(html.match(/Last known numbers/g)).toHaveLength(1);
+    expect(html.slice(html.indexOf('Work'))).toContain('Last known numbers');
+});
+
 test('a window past its reset is drawn empty, with no reset time and no pace', () => {
     const spent = entry('claude', { windows: [{ id: 'session', kind: 'session', label: 'Session', used: 1, durationMs: 18_000_000, resetsAt: NOW }] });
     const limits: UsageLimitsSnapshot = { providers: [spent] };

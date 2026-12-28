@@ -87,6 +87,19 @@ test('a refused order keeps a name that changed meanwhile', async () => {
     expect(shown()).toEqual(renamed);
 });
 
+test('an account that comes in during an order goes last, with a rank of its own', async () => {
+    const reordered = reorderAccounts(scope, host, 'claude', FIRST);
+    await settled();
+    says({ ...ACCOUNTS, claude_new: { kind: 'claude', label: 'New', order: 1 } });
+    expect(order()).toEqual([...FIRST, 'claude_new']);
+
+    const ranks = Object.values(shown()).map((account) => account.order);
+    expect(new Set(ranks).size).toBe(4);
+
+    asked[0]!.answer.reject(new Error('The disk is full'));
+    await reordered;
+});
+
 test('two quick orders never show the first answer', async () => {
     const seen: string[][] = [];
     const stop = useProviderAccountsStore.subscribe(() => seen.push(order()));

@@ -125,6 +125,7 @@ const LIMITS: UsageLimitsSnapshot = {
 
 let root: Root;
 let asked: string[];
+let refuses: boolean;
 
 interface Host {
     summary?: (payload: UsageSummaryPayload) => UsageSummaryResult;
@@ -136,6 +137,10 @@ interface Host {
 async function open(props: ComponentProps<typeof UsagePage> = {}, { summary = summaryOf, limits = NO_LIMITS, before }: Host = {}): Promise<void> {
     const request = (type: string, payload: UsageSummaryPayload): Promise<unknown> => {
         asked.push(type);
+
+        if (refuses && type === 'usage.refreshLimits') {
+            return Promise.reject(new Error('No answer'));
+        }
 
         if (type === 'usage.summary' && payload.to !== '2026-09-10') {
             const answer = summaryOf(payload);
@@ -179,6 +184,7 @@ const press = (key: string): Promise<void> =>
 beforeEach(() => {
     setSystemTime(NOW);
     asked = [];
+    refuses = false;
     closes = 0;
     const host = document.createElement('div');
     document.body.append(host);
@@ -253,6 +259,18 @@ describe('the tabs', () => {
         await click(document.querySelector('[aria-label="Scan again"]')!);
         expect(asked).toContain('usage.refreshLimits');
         expect(asked).toContain('usage.summary');
+    });
+
+    test('numbers from before a failed read warn of no account, and a failed refresh still says so', async () => {
+        await open({}, { limits: LIMITS });
+        await act(async () => useUsageStore.getState().failLimits(SCOPE));
+        expect(tabs()[2]).toBe('Limits');
+        expect(document.body.textContent).not.toContain('is at 93%');
+
+        await click(named('[role="tab"]', 'Limits'));
+        refuses = true;
+        await click(document.querySelector('[aria-label="Scan again"]')!);
+        expect(document.querySelector('[role="tabpanel"] [role="alert"]')).not.toBeNull();
     });
 
     test('a period of one model by one provider has nothing to choose', async () => {

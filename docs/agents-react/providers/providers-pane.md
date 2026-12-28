@@ -14,7 +14,7 @@ The list has three groups, each shown only when it has providers:
 - Needs setup: a provider `setupStatusOf` flags, or a CLI whose accounts are all signed out, failing or off.
 - Not installed: a CLI the host reports with `installed: false`. Picking it opens its install page.
 
-With several accounts, they sit under the provider with their plans, and the first one that is on, where a new chat starts, has a Default pill. A provider's detail shows its version, abilities, new-chat defaults and accounts. An account shows its state, name, color, folder and environment variables. The plus beside a provider adds an account, in a new folder or, under Advanced, an existing one.
+With several accounts, they sit under the provider with their plans, and the one a new chat starts on has a Default pill: the first one that is on, or the one picked under the new-chat defaults for a host that keeps no order. A provider's detail shows its version, abilities, new-chat defaults and accounts. An account shows its state, name, color, folder and environment variables. The plus beside a provider adds an account, in a new folder or, under Advanced, an existing one.
 
 Drag an account in the list, or by its handle in the provider's detail, to change the order. Alt+Up and Alt+Down move the focused account. The menus that pick an account and the usage limits follow this order. The accounts to continue on after a usage limit do not: there the one with the most room comes first. A new chat that names no account starts on the first one that is on. When the host's `useCanReorderAccounts` answers false, the accounts stay where they are.
 

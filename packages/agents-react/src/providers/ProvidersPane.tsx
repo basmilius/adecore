@@ -13,6 +13,7 @@ import { reorderAccounts } from './account-actions';
 import { AccountDetail } from './AccountDetail';
 import { AddAccountForm } from './AddAccountForm';
 import { CliDetail } from './CliDetail';
+import { useDefaultAccountOf } from './default-account';
 import type { ProviderInstallStep } from './install-steps';
 import { InstallPage } from './InstallPage';
 import { pickOfCli, pickOfTarget, type Picked } from './pane-target';
@@ -47,6 +48,7 @@ export function ProvidersPane({ target = null, detailOf, defaults = true, instal
     const { openLogin } = host;
     const loginBlocked = useHostLoginBlocked(scopeId);
     const canReorder = useHostCanReorderAccounts(scopeId);
+    const defaultOf = useDefaultAccountOf();
     const [picked, setPicked] = useState<Picked | null>(() => pickOfTarget(target, providers));
 
     const groups = groupProviders(providers, accounts, setupStatusOf);
@@ -115,6 +117,7 @@ export function ProvidersPane({ target = null, detailOf, defaults = true, instal
         <ProviderList
             groups={groups}
             current={current}
+            defaultOf={defaultOf}
             canAddAccount={(kind) => loginOf(kind) !== null}
             canAddProvider={addPage !== undefined}
             onPick={setPicked}

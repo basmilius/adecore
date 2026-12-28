@@ -1,7 +1,7 @@
 import type { UsageLimitsSnapshot } from '@adecore/agent-contracts';
 import { useEffect, useRef, useState } from 'react';
 import { useChatScope } from '../scope';
-import { useUsageStore } from '../state/usage';
+import { useUsage, useUsageStore } from '../state/usage';
 
 export interface LimitsRefresh {
     busy: boolean;
@@ -11,8 +11,9 @@ export interface LimitsRefresh {
 }
 
 /* Has the host ask every CLI for its limits again. One read at a time, since each starts the CLIs. */
-export function useLimitsRefresh(limits: UsageLimitsSnapshot | null): LimitsRefresh {
+export function useLimitsRefresh(): LimitsRefresh {
     const scope = useChatScope();
+    const limits = useUsage((usage) => usage.limits);
     const [busy, setBusy] = useState(false);
     const [failure, setFailure] = useState<{ snapshot: UsageLimitsSnapshot | null } | null>(null);
     const pending = useRef(false);
