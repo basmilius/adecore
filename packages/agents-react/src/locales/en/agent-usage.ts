@@ -26,6 +26,7 @@ export default {
         },
         even: 'Using it as fast as it resets.',
         resets: 'Resets {{at}}',
+        resetsIn: 'Resets in {{time}}',
         none: 'No limits reported yet.',
         notInstalled: 'Not installed on this machine.',
         noSubscription: 'API key, no plan limits.',

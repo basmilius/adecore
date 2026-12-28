@@ -220,6 +220,7 @@ const WINDOW_LINE = 'grid grid-cols-[104px_minmax(0,1fr)_34px_50px] items-center
 
 /* One window on one line. The columns are fixed, so the bars of every account line up, unless `className` sets others. */
 export function WindowLine({ window: read, now, className = WINDOW_LINE }: { window: UsageWindow; now: number; className?: string }) {
+    const { t } = useTranslation('agent-usage');
     const window = currentWindow(read, now);
     const percent = Math.round(window.used * 100);
     const resetsIn = window.resetsAt === null ? null : resetInLabel(window.resetsAt, now);
@@ -228,8 +229,14 @@ export function WindowLine({ window: read, now, className = WINDOW_LINE }: { win
         <div className={className}>
             <span className="truncate text-text-muted">{window.label}</span>
             <WindowTrack window={window} now={now} cut="bg-surface-raised" />
-            <span className={clsx('text-right tabular-nums', TEXT_TONES[usageLevel(window.used)])}>{formatPercent(percent)}</span>
-            <span className="text-right whitespace-nowrap text-text-faint tabular-nums">{resetsIn ?? '-'}</span>
+            {/* The bar already says the percent, and a bare countdown does not say what it counts to. */}
+            <span aria-hidden className={clsx('text-right tabular-nums', TEXT_TONES[usageLevel(window.used)])}>
+                {formatPercent(percent)}
+            </span>
+            <span className="relative text-right whitespace-nowrap text-text-faint tabular-nums">
+                <span aria-hidden>{resetsIn ?? '-'}</span>
+                {resetsIn !== null && <span className="sr-only">{t('limits.resetsIn', { time: resetsIn })}</span>}
+            </span>
         </div>
     );
 }

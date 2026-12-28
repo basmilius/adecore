@@ -78,8 +78,16 @@ function row(name: string): HTMLElement {
     return [...document.querySelectorAll<HTMLElement>('[role^="menuitem"]')].find((item) => item.textContent?.startsWith(name))!;
 }
 
+function textWithout(element: Element, selector: string): string {
+    const copy = element.cloneNode(true) as Element;
+    copy.querySelectorAll(selector).forEach((hidden) => hidden.remove());
+
+    return copy.textContent ?? '';
+}
+
+/* What a person sees in each open tooltip. */
 function tooltips(): string[] {
-    return [...document.querySelectorAll('[role="tooltip"]')].map((tooltip) => tooltip.textContent ?? '');
+    return [...document.querySelectorAll('[role="tooltip"]')].map((tooltip) => textWithout(tooltip, '.sr-only'));
 }
 
 async function hover(element: HTMLElement): Promise<void> {
@@ -131,6 +139,19 @@ test('the row ends in its fullest window, and hovering it shows every window wit
 
     await hover(row('Work'));
     expect(tooltips()).toEqual(['Session8%4h 3mWeekly · Claude and GPT71%-']);
+});
+
+test('a screen reader hears each percent once, and what the time counts to', async () => {
+    limits(WORK);
+    await draw(ROWS);
+    await hover(row('Work'));
+
+    const description = document.getElementById(row('Work').getAttribute('aria-describedby')!)!;
+    expect(textWithout(description, '[aria-hidden]')).toBe('SessionResets in 4h 3mWeekly · Claude and GPT');
+    expect([...description.querySelectorAll('[role="progressbar"]')].map((bar) => bar.getAttribute('aria-valuetext'))).toEqual([
+        '8% used, behind an even pace of 19%',
+        '71% used'
+    ]);
 });
 
 test('a window that resets while the menu is open turns empty without a new read', async () => {

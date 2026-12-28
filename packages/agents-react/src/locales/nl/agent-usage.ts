@@ -26,6 +26,7 @@ export default {
         },
         even: 'Even snel verbruikt als het vrijkomt.',
         resets: 'Reset {{at}}',
+        resetsIn: 'Reset over {{time}}',
         none: 'Nog geen limieten gemeld.',
         notInstalled: 'Niet geïnstalleerd op deze machine.',
         noSubscription: 'API-sleutel, geen planlimieten.',
