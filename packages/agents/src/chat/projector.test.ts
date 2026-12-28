@@ -103,6 +103,10 @@ describe('ThreadProjector', () => {
         project({ type: 'tool.started', ref: 'toolu_2', name: 'Bash', input: { command: 'sleep 60' }, parentRef: null });
         project({ type: 'tool.done', ref: 'toolu_2', output: 'rejected', state: 'error', stopped: true });
         expect(thread.get('1:toolu_2')).toMatchObject({ state: 'error', stopped: true });
+        project({ type: 'tool.started', ref: 'toolu_2', name: 'Bash', input: { command: 'sleep 60' }, parentRef: null });
+        expect(thread.get('1:toolu_2')).toMatchObject({ stopped: true });
+        project({ type: 'tool.done', ref: 'toolu_2', output: 'late', state: 'done' });
+        expect(thread.get('1:toolu_2')).not.toHaveProperty('stopped');
         expect(project({ type: 'tool.progress', ref: 'toolu_1', startedAt: 5, description: null })).toEqual([]);
     });
 

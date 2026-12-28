@@ -848,6 +848,10 @@ export class ThreadProjector {
             item.outputRef = previous.outputRef;
         }
 
+        if (previous?.stopped) {
+            item.stopped = previous.stopped;
+        }
+
         const changes = event.changes ?? previous?.changes;
 
         if (changes) {
@@ -874,8 +878,15 @@ export class ThreadProjector {
             }
         }
 
-        const settled: ChatToolItem = { ...tool, output: event.output ?? tool.output, state: event.state, ...(event.stopped ? { stopped: true } : {}) };
+        const settled: ChatToolItem = { ...tool, output: event.output ?? tool.output, state: event.state };
         delete settled.progress;
+
+        // Only this answer says whether the call was cut off, also for one that was marked so before it answered.
+        if (event.stopped) {
+            settled.stopped = true;
+        } else {
+            delete settled.stopped;
+        }
 
         // A stored whole of an earlier output would answer for this one.
         if (event.output != null) {
