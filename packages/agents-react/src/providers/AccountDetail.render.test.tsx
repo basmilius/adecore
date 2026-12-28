@@ -96,7 +96,7 @@ describe("AccountDetail sharing the default account's setup", () => {
         );
     };
 
-    const switchNamed = (): HTMLElement | null => page.host.querySelector('[role="switch"][aria-label="Use the setup of the default account"]');
+    const switchNamed = (): HTMLElement | null => page.host.querySelector('[role="switch"][aria-label="Use the setup of Claude Code\'s own account"]');
 
     // This page does not flip the hidden checkbox of a click on the switch, so the test flips it and sends the click itself.
     const flip = async (checked: boolean): Promise<void> => {
@@ -138,7 +138,7 @@ describe("AccountDetail sharing the default account's setup", () => {
         await draw(claude, entryOf('claude', 'claude_work'), { kinds: ['claude'] });
 
         expect(switchNamed()?.getAttribute('aria-checked')).toBe('false');
-        expect(page.host.textContent).toContain('Instructions, skills, agents and commands come from the default Claude Code account.');
+        expect(page.host.textContent).toContain("Instructions, skills, agents and commands come from Claude Code's own account.");
     });
 
     test('shows it on when the account holds the flag, and says what stayed apart', async () => {

@@ -72,7 +72,7 @@ export default {
     },
     cli: {
         addAccount: 'Add account',
-        onlyDefault: '{{provider}} supports only its default account.',
+        onlyDefault: '{{provider}} supports only its own account.',
         defaults: {
             title: 'Defaults for new chats',
             description: 'Picking a model in a chat also changes its default here.',
@@ -142,7 +142,7 @@ export default {
         remove: {
             label: 'Remove account',
             description: 'Chats that use it ask for another account on their next turn. The folder stays on disk.',
-            defaultNote: 'The default account cannot be removed. Turn it off above instead.',
+            defaultNote: "{{provider}}'s own account cannot be removed. Turn it off above instead.",
             button: 'Remove',
             confirmTitle: 'Remove {{account}}?',
             confirmDescription: 'Its folder and login stay at {{folder}}.',
@@ -152,8 +152,8 @@ export default {
         reorderFailed: 'Could not change the order of the accounts',
         shareConfigFailed: 'Could not change what this account shares',
         shareConfig: {
-            label: 'Use the setup of the default account',
-            description: 'Instructions, skills, agents and commands come from the default {{provider}} account. Login and history stay apart.'
+            label: "Use the setup of {{provider}}'s own account",
+            description: "Instructions, skills, agents and commands come from {{provider}}'s own account. Login and history stay apart."
         }
     },
     add: {

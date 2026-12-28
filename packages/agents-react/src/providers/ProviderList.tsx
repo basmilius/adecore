@@ -5,7 +5,7 @@ import { GripVertical, Plus } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AccountDot } from '../agents/AccountDot';
-import { accountName, type AccountEntry } from '../agents/accounts';
+import { accountName, topAccountEntry, type AccountEntry } from '../agents/accounts';
 import type { Picked } from './pane-target';
 import { CliMark } from './parts';
 import { accountNote, type ProviderGroups, type ProviderRow, type ProviderSetupStatus } from './provider-groups';
@@ -80,6 +80,7 @@ interface AccountRowsProps {
 /* The accounts of one CLI. The whole row drags, so the grip has no handlers of its own. */
 function AccountRows({ entries, providerName, picked, onReorder, onPick }: AccountRowsProps) {
     const { t } = useTranslation('agent-providers');
+    const top = topAccountEntry(entries);
 
     const order = useListReorder({
         count: entries.length,
@@ -121,7 +122,7 @@ function AccountRows({ entries, providerName, picked, onReorder, onPick }: Accou
                     <AccountDot color={entry.account.color} className="size-2.25" />
                 </span>
                 <span className="min-w-0 grow truncate text-sm text-text">{name}</span>
-                {entry.isDefault && <span className="shrink-0 rounded-md bg-surface-active px-1.5 text-xs text-text-muted">{t('list.default')}</span>}
+                {entry.id === top?.id && <span className="shrink-0 rounded-md bg-surface-active px-1.5 text-xs text-text-muted">{t('list.default')}</span>}
                 <Note note={accountNote(entry.status)} />
             </ListRow>
         );

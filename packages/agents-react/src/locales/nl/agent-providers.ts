@@ -72,7 +72,7 @@ export default {
     },
     cli: {
         addAccount: 'Account toevoegen',
-        onlyDefault: '{{provider}} kent alleen zijn standaardaccount.',
+        onlyDefault: '{{provider}} kent alleen zijn eigen account.',
         defaults: {
             title: 'Standaarden voor nieuwe chats',
             description: 'Een model kiezen in een chat verandert hier ook de standaard.',
@@ -142,7 +142,7 @@ export default {
         remove: {
             label: 'Account verwijderen',
             description: 'Chats die het gebruiken vragen bij hun volgende turn om een ander account. De map blijft op de schijf.',
-            defaultNote: 'Het standaardaccount kan niet weg. Zet het hierboven uit.',
+            defaultNote: 'Het eigen account van {{provider}} kan niet weg. Zet het hierboven uit.',
             button: 'Verwijderen',
             confirmTitle: '{{account}} verwijderen?',
             confirmDescription: 'De map en de login blijven in {{folder}}.',
@@ -152,8 +152,8 @@ export default {
         reorderFailed: 'Kon de volgorde van de accounts niet wijzigen',
         shareConfigFailed: 'Kon niet wijzigen wat dit account deelt',
         shareConfig: {
-            label: 'De opzet van het standaardaccount gebruiken',
-            description: "Instructies, skills, agents en commando's komen van het standaardaccount van {{provider}}. Login en geschiedenis blijven apart."
+            label: 'De opzet van het eigen account van {{provider}} gebruiken',
+            description: "Instructies, skills, agents en commando's komen van het eigen account van {{provider}}. Login en geschiedenis blijven apart."
         }
     },
     add: {

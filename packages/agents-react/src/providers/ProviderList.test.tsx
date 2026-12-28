@@ -63,14 +63,21 @@ describe('ProviderList', () => {
         expect(markup).not.toContain('2.1.0');
     });
 
-    test('several accounts sit under the provider, each with its plan, and only the default one wears the pill', () => {
-        const entries = [entryOf('claude', 'Work', 'max', true), entryOf('claude_private', 'Private', 'pro', false)];
+    test('several accounts sit under the provider, each with its plan, and only the top one that is on wears the Default pill', () => {
+        const off = entryOf('claude_old', 'Old', null, false);
+        const entries = [
+            { ...off, account: { ...off.account, enabled: false } },
+            entryOf('claude_private', 'Private', 'pro', false),
+            entryOf('claude', 'Work', 'max', true)
+        ];
+
         const markup = render({ ready: [{ provider: providerOf('claude', 'Claude Code'), entries, note: null }] });
         expect(markup).toContain('Work');
         expect(markup).toContain('Private');
         expect(markup).toContain('>max<');
         expect(markup).toContain('>pro<');
         expect(markup.match(/>Default</g)).toHaveLength(1);
+        expect(markup).toMatch(/>Private<\/span><span[^>]*>Default</);
     });
 
     test('the setup status reads in its tone', () => {
