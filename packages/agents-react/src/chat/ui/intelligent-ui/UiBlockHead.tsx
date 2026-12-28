@@ -2,69 +2,16 @@ import type { UiComponentName, UiProps, UiViewNode } from '@adecore/intelligent-
 import { Icon, Spinner } from '@adecore/ui';
 import { formatNumber } from '@adecore/ui/format';
 import clsx from 'clsx';
-import type { TFunction } from 'i18next';
-import { Activity, CircleCheck, FileDiff, Image, Info, ListTodo, Search, Workflow, type LucideIcon } from 'lucide-react';
 import type { MouseEvent, ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { LineCounts } from '../rows/ChangedFilesRow';
 import { LineChevron } from '../rows/Line';
-import { uiBaseName, uiLinkAction } from './link-action';
+import { uiFindingStates, uiKindIcon, uiKindTitle } from './block-kind';
+import { uiLinkAction } from './link-action';
 import { uiChildrenOf } from './node-text';
 import { uiPatchCounts } from './patch-clip';
 import type { UiRenderContext } from './render-context';
-import { uiFindingStates } from './renderers/findings';
 import { ShiftsLegend } from './renderers/shifts';
-
-/* What the block is about, as the icon of its head while its Summary has no tone. */
-const KIND_ICONS: Partial<Record<UiComponentName, LucideIcon>> = {
-    Stats: Activity,
-    Meter: Activity,
-    Parts: Activity,
-    Chart: Activity,
-    Shifts: Activity,
-    Progress: Activity,
-    Steps: ListTodo,
-    Alternatives: ListTodo,
-    Checklist: ListTodo,
-    Gallery: Image,
-    Compare: Image,
-    Image,
-    Flow: Workflow,
-    Changes: FileDiff,
-    Diff: FileDiff,
-    Checks: CircleCheck,
-    Findings: Search
-};
-
-export function uiKindIcon(kind: UiComponentName | null): LucideIcon {
-    return (kind === null ? undefined : KIND_ICONS[kind]) ?? Info;
-}
-
-/* The name a block without a Summary takes from the one component in it. */
-export function uiKindTitle(t: TFunction<'agent-chat'>, node: UiViewNode): string {
-    const count = node.children.filter((child) => child.type !== '$text').length;
-
-    switch (node.type) {
-        case 'Alternatives':
-            return t('blocks.head.alternatives', { count });
-        case 'Steps':
-            return t('blocks.progress.label');
-        case 'Gallery':
-            return t('blocks.gallery.label', { count });
-        case 'Compare':
-            return t('blocks.head.compare');
-        case 'Changes':
-            return t('blocks.head.changes', { count });
-        case 'Checks':
-            return t('blocks.head.checks');
-        case 'Findings':
-            return t('blocks.head.findings', { count });
-        case 'Diff':
-            return uiBaseName(String(node.props.path));
-        default:
-            return t('blocks.label');
-    }
-}
 
 /* A done step is gray, since good news needs no color; the accent is where the work is. */
 const SEGMENTS: Readonly<Record<UiProps<'Step'>['state'], string>> = {

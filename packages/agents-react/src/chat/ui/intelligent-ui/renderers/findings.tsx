@@ -1,34 +1,21 @@
-import type { UiProps, UiViewNode } from '@adecore/intelligent-ui';
+import type { UiProps } from '@adecore/intelligent-ui';
 import { Pill, type PillProps } from '@adecore/ui';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import type { UiFindingState } from '../block-kind';
 import { useBlockLocal } from '../block-local';
-import { uiChildrenOf, uiNodeLabel } from '../node-text';
+import { uiNodeLabel } from '../node-text';
 import type { UiRendererProps } from '../render-context';
 import { FoldRow } from './FoldRow';
 import { UiLinkChip } from './links';
 
-type FindingState = NonNullable<UiProps<'Finding'>['state']>;
-
 /* Yellow is what still needs an answer; a finding that is only known, or left as it is, stays gray. */
-const STATE_TONES: Readonly<Record<FindingState, NonNullable<PillProps['tone']>>> = {
+const STATE_TONES: Readonly<Record<UiFindingState, NonNullable<PillProps['tone']>>> = {
     confirmed: 'muted',
     unexplained: 'needsYou',
     accepted: 'muted',
     fixed: 'idle'
 };
-
-export function uiFindingStates(node: UiViewNode): Record<FindingState, number> {
-    const counts: Record<FindingState, number> = { confirmed: 0, unexplained: 0, accepted: 0, fixed: 0 };
-
-    for (const finding of uiChildrenOf(node, 'Finding')) {
-        if (finding.props.state !== undefined) {
-            counts[finding.props.state] += 1;
-        }
-    }
-
-    return counts;
-}
 
 export function FindingsRenderer({ children }: UiRendererProps<UiProps<'Findings'>>) {
     return <div className="chat-ui-nodes chat-ui-bleed">{children}</div>;

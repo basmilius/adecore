@@ -3,15 +3,16 @@ import { Icon, KEY_SHORTCUTS, matchesShortcut, Skeleton, Spinner, Tooltip } from
 import { formatMoment } from '@adecore/ui/format';
 import clsx from 'clsx';
 import { Clock, Info, Lock, TriangleAlert } from 'lucide-react';
-import { useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useChatHost } from '../../../host/host';
 import { CARD_FRAME } from '../rows/line-look';
+import { uiKindIcon, uiKindTitle } from './block-kind';
 import { useBlockLocal } from './block-local';
 import { uiBlockLayout, uiUnknownParts } from './block-parts';
 import { uiBlockHead, uiReasonText } from './node-text';
 import { UiDrawContext, UiHeadContext, type UiDraw, type UiLiveStatus, type UiRenderContext } from './render-context';
-import { UiBlockHeadLine, uiKindIcon, UiKindTitle, uiKindTitle, UiHeadTotals } from './UiBlockHead';
+import { UiBlockHeadLine, UiHeadTotals, UiKindTitle } from './UiBlockHead';
 import { UiLooseParts, UiParts } from './UiParts';
 import { useLater } from './use-later';
 
@@ -227,7 +228,9 @@ function PartsSkeleton() {
 
 /* Whether the card is folded, kept as long as the page lasts where the block says who it is. */
 function useFold(context: UiRenderContext | undefined): [boolean, (folded: boolean) => void] {
-    return useBlockLocal(context ?? { scopeId: '', chatId: '', itemId: '', blockId: useId() }, '$fold', () => false);
+    const id = useId();
+
+    return useBlockLocal(context ?? { scopeId: '', chatId: '', itemId: '', blockId: id }, '$fold', () => false);
 }
 
 /*
@@ -253,10 +256,7 @@ export function UiBlockFrame({ nodes, phase, draw, context, children, className,
     const badged = summary !== null && typeof summary.props.badge === 'string' && summary.props.badge !== '';
     // A badge already says where the block stands, so the totals keep to a head without one.
     const totalled = headed && main !== null && !badged;
-    const mainId = totalled ? main.id : null;
-    const summaryId = summary?.id ?? null;
-    const { kind } = layout;
-    const head = useMemo(() => ({ summaryId, mainId, icon: uiKindIcon(kind) }), [summaryId, mainId, kind]);
+    const head = { summaryId: summary?.id ?? null, mainId: totalled ? main.id : null, icon: uiKindIcon(layout.kind) };
 
     // Only while the focus is inside the block, so the composer keeps the same keys for sending.
     const pickPrimary = (event: KeyboardEvent<HTMLDivElement>): void => {

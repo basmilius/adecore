@@ -41,7 +41,7 @@ The host answers a target with a `UiLinkResolution`, which `UiLinkResolutionSche
 
 `state` is a closed set; `code` is open for host codes. A client words the codes it knows and shows `reason` for others.
 
-`status` is open text too, so a host may send a value this version does not list. A Node chip draws `running`, `needsYou` and `done` as a dot with the state in words, and ignores any other value. Leave it out for a target that has no such state.
+`status` is open text too, so a host may send a value this version does not list. A Node writes `running`, `needsYou` and `done` in words beside its chip, and ignores any other value. Leave it out for a target that has no such state.
 
 A component may link as another one. The catalog says so in its `link`: the name of the target type when the props carry the same names (`Leaf` and `Change`), or `{ type, props }` where they differ, as `CodeBlock` maps `file` to `path` and `start` to `line`.
 

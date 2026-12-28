@@ -6,7 +6,7 @@ An agent can answer with a block of components: a summary, a table, a checklist,
 
 ## Drawing a reply
 
-The assistant row of the `Timeline` draws a reply with UI blocks. It splits the text, so prose stays Markdown and each block becomes a card. A reply item carries its `ui` blocks, its `uiAnswers` and its `uiQueries`.
+The assistant row of the `Timeline` draws a reply with UI blocks. It splits the text, so prose stays Markdown and each block becomes one card. A Summary at the start of a block is the head of the card, hairlines separate the parts under it, and Choices are its foot. A block that holds only words, links, images or a callout stands in the text without a card. A reply item carries its `ui` blocks, its `uiAnswers` and its `uiQueries`.
 
 The persisted answers are `ChatUiAnswer` records; an answered block shows its choice and closes its inputs. The queries hold the first readings of a live block. Input state lasts for the page's lifetime.
 
@@ -54,11 +54,11 @@ A renderer gets `UiRendererProps`: the evaluated `UiViewNode`, its rendered `chi
 
 A renderer is a component for the props of its catalog entry. In the context, `link` answers a `chip` it can open or `plain` text, with a label, `diff(nodeId)` answers what the host read for an open Diff (`reading`, the `patch`, or `refused` with its reason) and is undefined where the Diff stays a chip, a Place's point is in decimal degrees, and `answer` is the choice and whether it is `sending`, `sent` or `queued`. A live value comes with the previous reading and whether it changed or went stale. `liveNode` answers a `UiLiveNodeState` for a node that reads live data: `live`, or `stale` while a failed read left its last value. The block dims every stale node itself, so a renderer only lights a value that changed.
 
-`UiBlockFrame` is the card around a block, with a footer for live status, the answer and compiler notes. A part this version cannot draw shows as its Markdown. Its props are `UiBlockFrameProps`. The footer takes the live status as a `UiLiveStatus` (fresh, reading, failed or refused, what it reads and when), the answer, and the notes as `UiBlockFix` records, `{ code, message }`.
+`UiBlockFrame` is the card around a block, with a footer for live status, the answer and compiler notes. A part this version cannot draw shows as its Markdown. Its props are `UiBlockFrameProps`. It takes the evaluated top-level nodes as `nodes` and lays them out itself, so it asks for the drawing with `draw(nodes, parent)`: some nodes to draw, and the type of the component they stand in, `$block` for the block itself. Pass the renderers' `context` too, so a fold is remembered and an open Diff has its patch. `children` stand in place of the nodes, for a block shown as its Markdown. The footer takes the live status as a `UiLiveStatus` (fresh, reading, failed or refused, what it reads and when), the answer, and the notes as `UiBlockFix` records, `{ code, message }`.
 
 A few helpers draw the data of a block for a renderer of your own:
 
-- `uiChartData(data, kind)` returns the series a chart can draw as `UiChartData`: the labels, a series per numeric key (the first six), and the axis range. It returns `null` without rows or series. `UiChartValues` is the labels and series alone.
+- `uiChartData(data, kind, target?)` returns the series a chart can draw as `UiChartData`: the labels, a series per numeric key (the first six), and the axis range, which holds the `target`. It returns `null` without rows or series. `UiChartValues` is the labels and series alone.
 - `uiTableColumns(node)` returns the `UiTableColumn`s a table can draw, each with its key, title, unit and kind.
 - `uiNodeLabel(node)` returns a node's text on one line, for a control or a screen reader that needs a string.
 

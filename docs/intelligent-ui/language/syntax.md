@@ -88,7 +88,9 @@ $fixed = ["links"]
 <Summary>Fixed {@Count($fixed)} of {@Count($found)} findings</Summary>
 ```
 
-Text between tags is a text node. A `{expression}` in text must give a string, a number, a boolean or `null`, written as text. Whitespace that holds only a line break is dropped, so tags may stand on lines of their own. A renderer writes text as inline Markdown at most; [agents-react](/agents-react/chat/intelligent-ui) allows emphasis, inline code and links.
+Text between tags is a text node. A `{expression}` in text must give a string, a number, a boolean or `null`, written as text. Whitespace that holds only a line break is dropped, so tags may stand on lines of their own. A `<` that opens no tag is text: a comparison, or the type argument in `Array<string>`.
+
+At the top of a block and inside a Tab, a Section and a Pane, a Markdown table compiles to a [Table](/intelligent-ui/components/data#table-and-column) and a list of tasks to [Steps](/intelligent-ui/components/status#steps-and-step). A renderer writes text as inline Markdown at most; [agents-react](/agents-react/chat/intelligent-ui) allows emphasis, inline code and links.
 
 ## CodeBlock
 
@@ -125,6 +127,7 @@ Every problem becomes a `UiDiagnostic` with a `code`, a `message`, a source rang
 | `duplicate_prop`, `refused_prop`, `invalid_props`                 | A prop written twice, unknown, or failing its schema                                          |
 | `renamed_prop`                                                    | A prop written under an alias from the catalog, or the words of a component written as a prop |
 | `renamed_value`, `renamed_component`                              | A synonym of an enum value or of a component name, read as the real one                       |
+| `gathered_component`                                              | Loose `Section`s that got a `Sections` around them                                            |
 | `coerced_prop`                                                    | A value written in another type, read as the type the schema asks for                         |
 | `dropped_prop`                                                    | An optional prop with a value nothing could read, left out                                    |
 | `too_many_series`                                                 | A Chart with more numeric series than a drawing holds; the rest stay in its values            |

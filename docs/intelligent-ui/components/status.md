@@ -26,7 +26,7 @@ Every `tone` is a `UiTone`: `neutral`, `info`, `success`, `warning` or `danger`.
 
 ## Summary
 
-The result in one sentence, as its children. The first Summary heads the block and names it for a screen reader; later ones are subheadings.
+The result in one sentence, as its children. A Summary that opens the block is the head of its card and names it for a screen reader; later ones are subheadings. A block without one takes its name from the component it is about, such as `Findings`, when there is one.
 
 | Prop     | Type     | Required | Notes                              |
 | -------- | -------- | -------- | ---------------------------------- |
@@ -42,10 +42,10 @@ A note that needs attention. Its children are the note.
 
 | Prop    | Type     | Required | Notes                                    |
 | ------- | -------- | -------- | ---------------------------------------- |
-| `tone`  | `UiTone` | No       | The surface and icon; `info` without one |
-| `title` | string   | No       | A line above the note                    |
+| `tone`  | `UiTone` | No       | The icon and its color; `info` without one |
+| `title` | string   | No       | The first words of the note, in bold     |
 
-A `warning` and a `danger` color the whole tile in their tone. The other tones keep the gray tile and color only the icon.
+Only the icon has the color of the tone. A screen reader hears a success, a warning and a danger as a word before the note.
 
 ## Tag
 
@@ -78,8 +78,11 @@ An ordered sequence. `Steps` has no props and holds only `Step`. A `Step` stands
 | -------- | ------ | -------- | -------------------------------------------------------------------------- |
 | `state`  | string | No       | `done`, `running`, `pending`, `failed` or `skipped`; `pending` without one |
 | `detail` | string | No       | Faint text at the end of the row, such as a file or a time                 |
+| `until`  | string | No       | What makes the step done, on a line under it                               |
 
-The steps share one tile. Each is a row with its state as an icon, on a line that runs down to the next step. A detail that does not fit beside the label moves under it. Only a `failed` step says its state in a word, under its label; a screen reader hears the state of every step. A `running` step spins while the block streams or reads live data, and is a still dot after that.
+Each step is a row with its state as an icon. A detail that does not fit beside the label moves under it. A `failed` step also says its state in a word; a screen reader hears the state of every step. A `running` step spins while the block streams or reads live data, and is a still dot after that. The instructions for the agent do not name `until` [yet](/intelligent-ui/host/compilation#components-the-agent-does-not-know).
+
+A list of tasks written as Markdown (`- [x] Build`) between the parts of a block reads as Steps.
 
 ## Timeline and Event
 
@@ -100,3 +103,65 @@ An `at` in no known format still draws as written, with an `unreadable_time` war
 A screen reader hears each row's time, title, tone (unless neutral) and detail. A `Timeline` that draws no `Event`, also after `Each` or `Show`, fails as a whole and shows as text.
 
 A host that draws an `Event` itself reads `at` with `parseUiEventTime(at)` from `@adecore/intelligent-ui/event-time`. It returns a `UiEventTime`, or `null` for unknown text, which the host shows as written. `kind` is `time`, `date` or `datetime`, and `date` is a `Date`. `seconds` is true when a lone time wrote seconds. When `written` is true there was no offset, and `date` holds the written parts in UTC: format it with `timeZone: 'UTC'` from `@adecore/ui/format`. When it is false, `date` is an instant for the reader's zone.
+
+The instructions for the agent do not name the components below [yet](/intelligent-ui/host/compilation#components-the-agent-does-not-know). A block that holds one compiles and draws.
+
+<Demo src="intelligent-ui/work" />
+
+## Flow and Hop
+
+How something works, as numbered hops in order. `Flow` has no props and holds only `Hop`, 1 to 32 of them. The children of a `Hop` are its title.
+
+| Hop prop | Type   | Required | Notes                                                |
+| -------- | ------ | -------- | ---------------------------------------------------- |
+| `at`     | string | No       | When it happens, as written, in a column of its own  |
+| `detail` | string | No       | What happens, under the title                        |
+| `aside`  | string | No       | The way it goes otherwise, on a line of its own      |
+
+```ui
+<Flow>
+<Hop at="0 s" detail="This happens on every train ride.">The phone reports a new network</Hop>
+<Hop at="+2 s" aside="With an answer nothing changes">The app asks whether the route still works</Hop>
+</Flow>
+```
+
+## Checks and Check
+
+What was checked after a piece of work, and what was not. `Checks` has no props and holds only `Check`, 1 to 100 of them. The children of a `Check` say what it covers.
+
+| Check prop | Type    | Required | Notes                               |
+| ---------- | ------- | -------- | ----------------------------------- |
+| `done`     | boolean | No       | `true` without it                   |
+| `detail`   | string  | No       | Why it was not done, or what it saw |
+
+```ui
+<Checks>
+<Check>Unit tests</Check>
+<Check done={false} detail="No machine at hand">Windows</Check>
+</Checks>
+```
+
+What was not done stands first, in sight. What was done folds under its count, unless nothing was left out.
+
+## Findings and Finding
+
+What a review or an investigation turned up. `Findings` has no props and holds only `Finding`, 1 to 50 of them. The children of a `Finding` describe it.
+
+| Finding prop | Type    | Required | Notes                                                      |
+| ------------ | ------- | -------- | ---------------------------------------------------------- |
+| `title`      | string  | Yes      | The finding in one line                                    |
+| `state`      | string  | No       | `confirmed`, `unexplained`, `accepted` or `fixed`          |
+| `fix`        | string  | No       | What solves it                                             |
+| `path`       | string  | No       | Where it is; a link like a [File](/intelligent-ui/components/links#file) |
+| `line`       | integer | No       | From 1                                                     |
+| `size`       | string  | No       | How much work the fix is                                   |
+| `open`       | boolean | No       | `true` for a finding that starts open                      |
+
+```ui
+<Findings>
+<Finding title="The picture shares a channel with the terminal" state="confirmed" fix="Send the picture over a channel of its own" path="src/channel.ts" line={40} size="M">A lost frame holds the terminal up.</Finding>
+<Finding title="The first reading is late" state="unexplained">Seen twice in ten runs.</Finding>
+</Findings>
+```
+
+Each finding is a line with its state, which opens on the rest.

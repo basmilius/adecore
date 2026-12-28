@@ -68,6 +68,8 @@ A chat attachment with an optional caption as its children. Give exactly one of 
 | `generated`  | `latest` | One of   | The image the agent generated last in this turn |
 | `alt`        | string   | No       | The text for a screen reader                    |
 
+An image between the prose needs no block. `![alt](attachment:shot-1 "caption")` on a line of its own compiles to an Image, and several in a row to a Gallery; `attachment:latest` is the last generated one. At most 8 of the 16 blocks of a reply come from such lines, and further ones stay Markdown.
+
 `generated="latest"` becomes an `attachment` once the backend knows which image it is (`latestAttachment` on [compile](/intelligent-ui/host/compilation)). An Image never takes a URL or a filesystem path.
 
 ## Gallery
@@ -136,3 +138,17 @@ Three conversations wait for your reply [1] [2].
 <Source title="Re: Q1 roadmap planning" node="mail:roadmap"/>
 </Sources>
 ```
+
+## Ref
+
+A pull request or an issue by its address. Its children say what it is about. The instructions for the agent do not name it [yet](/intelligent-ui/host/compilation#components-the-agent-does-not-know).
+
+| Prop  | Type   | Required | Notes                   |
+| ----- | ------ | -------- | ----------------------- |
+| `url` | string | Yes      | Starts with `https://`  |
+
+```ui
+<Ref url="https://github.com/acme/weather/pull/222">The network change</Ref>
+```
+
+The chip shows the repository and the number the address has, so words that name another number mislead nobody. Any other address shows its domain. It says nothing about the state of the pull request or the issue, and nothing is requested to draw it.

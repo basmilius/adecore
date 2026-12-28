@@ -12,6 +12,7 @@ import { CodeStreamingContext } from './code-streaming';
 import { CodeBlock } from './CodeBlock';
 import { DisplayImage } from './DisplayImage';
 import { useFileLinkCwd, useFileLinkScopeId, useFileLinkTarget, useOpenFileLink } from './file-links';
+import { linkText } from './link-text';
 import { fileUrlTransform, isFileHref, webUrlTransform } from './link-url';
 import { createMarkdownBlockSplitter } from './markdown-blocks';
 import { messageVariant, parseMarkdown } from './markdown-cache';
@@ -24,7 +25,7 @@ import { rehypeFadeWords } from './rehype-fade';
 import { remarkChatGfm } from './remark-chat-gfm';
 import { remarkHtmlAsText, remarkLineBreakTags } from './remark-html-as-text';
 import { repoLink } from './repo-link';
-import { linkText, RepoChip } from './RepoChip';
+import { RepoChip } from './RepoChip';
 
 type ShellCodeBlockReply = Pick<ShellCodeBlockContext, 'scopeId' | 'chatId' | 'itemId'> & { streaming: boolean };
 

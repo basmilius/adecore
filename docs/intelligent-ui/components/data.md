@@ -36,7 +36,7 @@ A small set of key numbers. `Stats` has no props and holds only `Stat`. A `Stat`
 | `tone`     | `UiTone`         | No       | Colors the change and the trend; without it both stay neutral                    |
 | `trend`    | array of numbers | No       | 2 to 64 numbers that say how the value moved, oldest first                       |
 
-The change stands at the end of the value's line: an arrow and the percentage with its sign, or the previous value when that was zero. Its tooltip says what the value changed from. A value in words shows no unit and no change. A `trend` draws as a line under the value, on a scale of its own, and a screen reader hears its first and last number.
+The change stands under the value, as the difference and what it changed from: `-0.48 from 1.9`. A value in words shows no unit and no change. A `trend` draws as a line under the value, on a scale of its own, and a screen reader hears its first and last number.
 
 ## Meter
 
@@ -103,6 +103,8 @@ Rows with named columns. `Table` holds only `Column`, which describes a field of
 | ------ | ---------------- | -------- | ---------------------------------------------------------- |
 | `rows` | array of records | Yes      | At most 1,000 rows                                         |
 | `sort` | string           | No       | A column key, with ` desc` behind it for the largest first |
+| `note` | string           | No       | The key of a note on each row, under its first cell        |
+| `total` | record          | No       | The last row, by column key; no sort moves it              |
 
 | Column prop | Type   | Required | Notes                                                                     |
 | ----------- | ------ | -------- | ------------------------------------------------------------------------- |
@@ -111,12 +113,26 @@ Rows with named columns. `Table` holds only `Column`, which describes a field of
 | `unit`      | string | No       | Written after each number                                                 |
 | `as`        | string | No       | `text`, `number`, `bytes`, `duration`, `date`, `file`, `tag` or `percent` |
 | `tones`     | record | No       | A `UiTone` per value of the column, such as `{"failed": "danger"}`        |
+| `check`     | boolean | No      | Draws yes, partly and no as marks                                         |
 
 A `duration` is in milliseconds. A `percent` is the number before the sign, so `12.5` reads as 12.5%. A `date` is milliseconds since the epoch or an ISO string. A `file` is a path in mono text. A value of the wrong kind reads as text, and a missing one as nothing.
 
 The table arrives in the order of `sort`; a key that is no column is ignored. A person sorts by any column from its heading, and a second press turns the order around. Numbers, bytes, durations, percentages and dates sort by value, and text by the reader's language. Empty cells come last in either direction. Every heading says its order to a screen reader with `aria-sort`.
 
 `tones` colors the tags of an `as="tag"` column by their text. A text it does not name stays gray.
+
+A column with `check` draws `yes`, `partly` and `no` as marks, also written as `true` and `false`. Words after a colon or a comma stand beside the mark, as in `partly: read only`. Any other value reads as text.
+
+```ui
+<Table note="why" total={{"feature": "Works", "phone": "1 of 2"}} rows={[{"feature": "Read", "phone": "yes"}, {"feature": "Write", "phone": "partly: notes only", "why": "The rest needs a keyboard."}]}>
+<Column key="feature" title="Feature"/>
+<Column key="phone" title="Phone" check/>
+</Table>
+```
+
+The instructions for the agent do not name `note`, `total` and `check` [yet](/intelligent-ui/host/compilation#components-the-agent-does-not-know), nor the `target` and `targetLabel` of a Chart.
+
+A table written as Markdown between the parts of a block reads as a Table. Its cells are plain text, so a link in one keeps only its words.
 
 ## Chart
 
@@ -129,6 +145,8 @@ Labeled numeric series. Each row of `data` has a `label` and up to six numeric s
 | `unit`  | string           | No       | Written after each value                                   |
 | `title` | string           | No       | What the chart shows                                       |
 | `tones` | record           | No       | A `UiTone` per series name, such as `{"failed": "danger"}` |
+| `target` | number          | No       | A dashed line across the plot, such as a goal or a limit   |
+| `targetLabel` | string     | No       | What the line is called; the number without one            |
 
 `title` stands above the chart. A series named in `tones` wears that tone in place of its palette color, and the legend shows the tone's icon beside its name.
 
@@ -140,3 +158,30 @@ Bars and `hbar` grow from zero in either direction, so negative values work. Sta
 $weeks = [{"label": "W1", "opened": 12, "closed": 9}, {"label": "W2", "opened": 8, "closed": 14}]
 <Chart kind="stacked" title="Issues per week" tones={{"closed": "success"}} data={$weeks}/>
 ```
+
+## Shifts and Shift
+
+Values before and after a change, each pair as two bars. `Shifts` holds only `Shift`, 1 to 24 of them. The children of a `Shift` are its label. The instructions for the agent do not name them [yet](/intelligent-ui/host/compilation#components-the-agent-does-not-know).
+
+| Shifts prop   | Type   | Required | Notes                             |
+| ------------- | ------ | -------- | --------------------------------- |
+| `unit`        | string | No       | Written in the legend             |
+| `beforeLabel` | string | No       | `before` without it               |
+| `afterLabel`  | string | No       | `after` without it                |
+
+| Shift prop | Type     | Required | Notes                                                   |
+| ---------- | -------- | -------- | ------------------------------------------------------- |
+| `before`   | number   | Yes      | Zero or more                                            |
+| `after`    | number   | Yes      | Zero or more                                            |
+| `detail`   | string   | No       | What it was measured under                              |
+| `change`   | string   | No       | What the difference comes down to, in the agent's words |
+| `tone`     | `UiTone` | No       | Colors the change                                       |
+
+```ui
+<Shifts unit="Mbit/s">
+<Shift before={6.3} after={16.9} detail="20 Mbit/s, 1% loss" change="2.7x as fast" tone="success">Bad wifi</Shift>
+<Shift before={48.2} after={48.1}>Cable</Shift>
+</Shifts>
+```
+
+The two bars of a pair share a scale, and no pair shares one with another, so pairs of very different sizes stay readable.
