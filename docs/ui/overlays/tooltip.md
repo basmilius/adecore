@@ -14,7 +14,7 @@ The child is the trigger and must take a ref. Base UI merges the tooltip's props
 
 `name` makes the label the trigger's accessible name too, as an icon-only button needs. [`IconButton`](/ui/actions/icon-button) does this with its `label`.
 
-A label wraps past 288 pixels.
+A label wraps past 288 pixels. One with a layout of its own, such as rows of numbers, takes `width="content"` and is as wide as it needs.
 
 ## Content without a DOM trigger
 
@@ -45,6 +45,7 @@ Tooltips share one delay through [`UIProvider`](/ui/utilities/ui-provider): 150 
 | `kbd` | `Shortcut \| string` | | Printed after the label. |
 | `side` | `TooltipSide` | `'top'` | `'top' \| 'bottom' \| 'left' \| 'right'` |
 | `sideOffset` | `number` | `6` | |
+| `width` | `'text' \| 'content'` | `'text'` | `'content'` drops the wrap at 288 pixels. |
 | `name` | `boolean` | `false` | Makes a string label the trigger's `aria-label`. |
 | `disabled` | `boolean` | `false` | Keeps the hint closed. |
 
