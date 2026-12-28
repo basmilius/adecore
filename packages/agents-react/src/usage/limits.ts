@@ -4,7 +4,7 @@ import { useChatScope, type ChatScope } from '../scope';
 import { useProviderAccounts } from '../state/provider-accounts';
 import { useUsage, useUsageStore } from '../state/usage';
 import { isConnectionError, whenOpen, type ChatTransport } from '../transport';
-import { limitGroups, type LimitGroup } from './limit-groups';
+import { keptLimits, limitGroups, type LimitGroup } from './limit-groups';
 
 interface Hold {
     /* How many things on screen show this host's plan windows; at zero it lets go. */
@@ -77,6 +77,7 @@ export function useUsageLimits(): UsageLimitsSnapshot | null {
 
 export function useLimitGroups(limits: UsageLimitsSnapshot | null): LimitGroup[] {
     const accounts = useProviderAccounts((row) => row.accounts);
+    const failed = useUsage((usage) => usage.limitsFailed);
 
-    return limits === null ? [] : limitGroups(limits, accounts);
+    return limits === null ? [] : limitGroups(keptLimits(limits, failed), accounts);
 }

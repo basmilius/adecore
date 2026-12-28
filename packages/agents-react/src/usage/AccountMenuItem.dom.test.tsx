@@ -159,6 +159,21 @@ test('after a failed read the row shows no ring, and the tooltip gives the last 
     expect(tooltips()[0]).not.toContain('ENOENT');
 });
 
+test('numbers kept after the host did not answer read as last known until new ones come in', async () => {
+    limits(WORK);
+    await draw(ROWS);
+    await hover(row('Work'));
+
+    await act(async () => useUsageStore.getState().failLimits(SCOPE));
+    expect(row('Work').textContent).toBe('Work');
+    expect(tooltips()[0]).toStartWith('Could not check the limits. Last known numbers, 15m ago.');
+    expect(tooltips()[0]).toContain('71%');
+
+    await act(async () => limits(WORK));
+    expect(row('Work').textContent).toBe('Work71%');
+    expect(tooltips()[0]).not.toContain('Last known numbers');
+});
+
 test('an account without numbers says why, and one the host does not read has no tooltip', async () => {
     limits({ ...WORK, windows: [], unavailable: { reason: 'no-subscription', message: null } });
     await draw(ROWS);

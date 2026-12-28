@@ -45,6 +45,27 @@ test('a read the host did not answer says so until limits come in', async () => 
     expect(document.body.textContent).not.toContain('Could not check the limits.');
 });
 
+test('numbers from before a failed read stay, and say they are the last known', async () => {
+    useUsageStore.getState().setLimits(SCOPE, {
+        providers: [
+            {
+                kind: 'claude',
+                plan: 'max',
+                checkedAt: Date.now(),
+                source: 'probe',
+                windows: [{ id: 'session', kind: 'session', label: 'Session', used: 0.4, resetsAt: null, durationMs: null }],
+                cost: null,
+                unavailable: null
+            }
+        ]
+    });
+
+    await draw(new Error('No answer'));
+    expect(document.body.textContent).toContain('40%');
+    expect(document.body.textContent).toContain('Last known numbers');
+    expect(document.body.textContent).toContain('Could not check the limits.');
+});
+
 test('a read a dropped link cut off still loads, since the reconnect asks again', async () => {
     await draw(new ChatTransportError('disconnected', 'The link is gone'));
     expect(document.body.textContent).toContain('Loading limits');

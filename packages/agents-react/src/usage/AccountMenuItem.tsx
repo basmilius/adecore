@@ -7,7 +7,7 @@ import { useTranslation } from 'react-i18next';
 import { limitsOfAccount } from '../agents/account-limits';
 import { useUsage } from '../state/usage';
 import { AccountUsage } from './AccountUsage';
-import { explain, lastKnownLabel, showsWindows } from './limit-groups';
+import { explain, keptLimits, lastKnownLabel, showsWindows } from './limit-groups';
 import { useUsageLimits } from './limits';
 import { WindowLine } from './LimitsList';
 
@@ -81,8 +81,9 @@ export interface AccountMenuItemProps {
  */
 export function AccountMenuItem({ kind, account = kind, mark, name, children, value, disabledReason = null, ...props }: AccountMenuItemProps) {
     const { t } = useTranslation('agent-usage');
-    const limits = useUsageLimits();
+    const read = useUsageLimits();
     const failed = useUsage((usage) => usage.limitsFailed);
+    const limits = read === null ? null : keptLimits(read, failed);
     const hint = disabledReason ?? limitsHint(kind, account, limits, failed, t);
     // Typing in the menu goes by the name, also past a mark with letters of its own.
     const item = { ...props, label: name, disabled: disabledReason !== null };

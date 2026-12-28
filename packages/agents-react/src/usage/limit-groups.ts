@@ -200,6 +200,13 @@ export function showsWindows(entry: UsageLimitsProvider | null): boolean {
     return entry !== null && entry.windows.length > 0 && (entry.unavailable === null || entry.unavailable.reason === 'failed');
 }
 
+/* A snapshot kept after the host did not answer: every entry reads as one whose own read failed. */
+export function keptLimits(limits: UsageLimitsSnapshot, failed: boolean): UsageLimitsSnapshot {
+    return failed
+        ? { providers: limits.providers.map((entry) => ({ ...entry, unavailable: entry.unavailable ?? { reason: 'failed', message: null } })) }
+        : limits;
+}
+
 /* When the numbers came in and from where: a read of the machine's own, or a turn that reported them. Null before the first read. */
 export function checkedLabel(entry: UsageLimitsProvider, now: number): string | null {
     const past = checkedAge(entry, now);
