@@ -38,6 +38,7 @@ export interface RowProps {
     /* The row of the last run a card draws, for a card that shows more while it is the latest. */
     latestCard: string | null;
     toggleGroup(id: string): void;
+    toggleCall(id: string): void;
     toggleTurn(id: string): void;
     toggleSubagent(id: string): void;
     openSubagent(toolUseId: string): void;
@@ -69,7 +70,7 @@ function TurnWorkingRow({ chatId, row }: { chatId: string; row: Extract<Timeline
 }
 
 /* One row of a thread, the chat's own or a subagent's read back, drawn the same way in both. */
-export function Row({ row, chatId, latestCard, toggleGroup, toggleTurn, toggleSubagent, openSubagent, openConversation }: RowProps) {
+export function Row({ row, chatId, latestCard, toggleGroup, toggleCall, toggleTurn, toggleSubagent, openSubagent, openConversation }: RowProps) {
     switch (row.kind) {
         case 'user':
             return <UserRow chatId={chatId} item={row.item} />;
@@ -95,13 +96,23 @@ export function Row({ row, chatId, latestCard, toggleGroup, toggleTurn, toggleSu
             return isImageGeneration(row.tool) ? (
                 <GeneratedImageRow chatId={chatId} tool={row.tool} />
             ) : (
-                <WorkRow chatId={chatId} tool={row.tool} nested={row.nested === true} />
+                <WorkRow
+                    chatId={chatId}
+                    tool={row.tool}
+                    nested={row.nested === true}
+                    fold={{ open: row.open === true, onToggle: () => toggleCall(row.tool.id) }}
+                />
             );
         case 'work-live':
             return isImageGeneration(row.tool) ? (
                 <GeneratedImageRow chatId={chatId} tool={row.tool} thought={row.thought} />
             ) : (
-                <WorkLiveRow chatId={chatId} tool={row.tool} nested={row.nested === true} />
+                <WorkLiveRow
+                    chatId={chatId}
+                    tool={row.tool}
+                    nested={row.nested === true}
+                    fold={{ open: row.open === true, onToggle: () => toggleCall(row.tool.id) }}
+                />
             );
         case 'workflow':
             return <WorkflowRow chatId={chatId} tool={row.tool} workflow={row.workflow} onOpenAgent={openConversation} />;

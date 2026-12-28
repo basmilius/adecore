@@ -1032,6 +1032,37 @@ test('a structural update in the live turn does not re-render an earlier app-car
     );
 });
 
+test('a call opened to watch its output stays open while others join it and once it settles', async () => {
+    const call = (id: string, state: 'done' | 'running'): ChatThreadItem => ({
+        id,
+        kind: 'tool',
+        createdAt: 40,
+        turnId: 'turn-3',
+        toolUseId: id,
+        name: 'Bash',
+        input: { command: id },
+        output: state === 'running' ? null : `${id} is through`,
+        state,
+        parentToolUseId: null
+    });
+
+    await mounted({ rowHeights: Array.from({ length: 12 }, () => 40), composerHeight: 0 }, 'turn-3', async ({ page }) => {
+        const apply = (item: ChatThreadItem) => act(async () => useChats.getState().apply(KEY, { type: 'item', item }));
+        const line = (words: string) => [...page.host.querySelectorAll('button')].find((button) => button.textContent!.includes(words));
+
+        await apply(call('make', 'running'));
+        await act(async () => line('make')!.click());
+        expect(line('make')!.getAttribute('aria-expanded')).toBe('true');
+
+        await apply(call('ls', 'running'));
+        expect(line('make')!.getAttribute('aria-expanded')).toBe('true');
+
+        await apply(call('make', 'done'));
+        expect(line('make')!.getAttribute('aria-expanded')).toBe('true');
+        expect(page.host.textContent).toContain('make is through');
+    });
+});
+
 test('a find opens a group that opened by itself and a person closed', async () => {
     const call = (id: string, state: 'done' | 'error'): ChatThreadItem => ({
         id,

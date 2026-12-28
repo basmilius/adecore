@@ -566,7 +566,11 @@ function SentState({ tool, state }: { tool: ChatToolItem; state: CommandLookSent
         case 'waiting':
             return <span className={LINE_SIDE}>{t('rows.sent.waiting')}</span>;
         case 'failed':
-            return <span className="shrink-0 text-status-error">{t('rows.sent.failed')}</span>;
+            return tool.stopped === true ? (
+                <span className={LINE_SIDE}>{t('work.interrupted')}</span>
+            ) : (
+                <span className="shrink-0 text-status-error">{t('rows.sent.failed')}</span>
+            );
         default:
             return null;
     }

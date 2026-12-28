@@ -339,8 +339,33 @@ function CallOutcome({ tool, failed }: { tool: ChatToolItem; failed: boolean }) 
     return lines === null ? null : <LineCounts {...lines} />;
 }
 
+/* Whether a call is open, kept by the thread, so it survives the call joining a group or settling. */
+interface CallFold {
+    open: boolean;
+    onToggle(): void;
+}
+
+/* The fold of a call: the thread's where it keeps one, and otherwise the row's own. */
+function useCallFold(fold: CallFold | undefined): [open: boolean, setOpen: (open: boolean) => void] {
+    const [own, setOwn] = useState(false);
+
+    if (fold === undefined) {
+        return [own, setOwn];
+    }
+
+    return [
+        fold.open,
+        (next) => {
+            if (next !== fold.open) {
+                fold.onToggle();
+            }
+        }
+    ];
+}
+
 interface WorkRowProps {
     tool: ChatToolItem;
+    fold?: CallFold;
     /* The chat the call is in, which names the words of a look's run. */
     chatId?: string;
     /* Listed under the line of the group it belongs to. */
@@ -355,9 +380,9 @@ interface WorkRowProps {
  * One settled tool call: a line, and what it was asked and answered behind it. An image the call
  * looked at is drawn under the line. `icon`, `label` and `failed` let a row that knows the call better name it.
  */
-export function WorkRow({ tool, chatId, nested, detail, icon, label, failed = toolFailed(tool) }: WorkRowProps) {
+export function WorkRow({ tool, fold, chatId, nested, detail, icon, label, failed = toolFailed(tool) }: WorkRowProps) {
     const { commandLooks, toolLooks, ReadImage } = useChatHost();
-    const [open, setOpen] = useState(false);
+    const [open, setOpen] = useCallFold(fold);
     const image = tool.state === 'done' ? readImagePath(tool.name, tool.input) : null;
     useOpenForFind(tool.id, 'output', setOpen);
     const opens = hasToolBody(tool);
@@ -372,7 +397,7 @@ export function WorkRow({ tool, chatId, nested, detail, icon, label, failed = to
                 side={<CallOutcome tool={tool} failed={failed} />}
                 time={tool.createdAt}
                 open={open && opens}
-                onToggle={opens ? () => setOpen((was) => !was) : undefined}
+                onToggle={opens ? () => setOpen(!open) : undefined}
             >
                 {run === null ? (
                     <CallWords tool={tool} detail={detail} label={label} live={false} />
@@ -394,8 +419,8 @@ export function WorkRow({ tool, chatId, nested, detail, icon, label, failed = to
  * A call still running: its time counts on the line, and what it prints stands under it once a person opens it, so a line
  * never grows by itself. One that waits for a permission says so, since the request itself stands at the composer.
  */
-export function WorkLiveRow({ chatId, tool: derived, nested }: { chatId: string; tool: ChatToolItem; nested?: boolean }) {
-    const [chosen, setChosen] = useState(false);
+export function WorkLiveRow({ chatId, tool: derived, nested, fold }: { chatId: string; tool: ChatToolItem; nested?: boolean; fold?: CallFold }) {
+    const [chosen, setChosen] = useCallFold(fold);
     const tool = useCurrentItem(chatId, derived);
     const tail = liveOutput(tool);
     const { commandLooks, toolLooks } = useChatHost();

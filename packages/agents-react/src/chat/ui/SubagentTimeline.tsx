@@ -60,6 +60,7 @@ export function SubagentTimeline({
     };
 
     const groups = useToggleSet(stopFollowing);
+    const calls = useToggleSet();
     const subagents = useToggleSet(stopFollowing);
     // The row being read when an earlier page was asked for, so it stays where it was once that page is in.
     const anchorRef = useRef<ReadingAnchor | null>(null);
@@ -90,6 +91,7 @@ export function SubagentTimeline({
 
     const rows = deriveTimelineRows(state.items, {
         expandedGroups: groups.ids,
+        openCalls: calls.ids,
         expandedTurns: NO_TURNS,
         expandedSubagents: subagents.ids,
         activeTurnId: null,
@@ -204,6 +206,7 @@ export function SubagentTimeline({
                                                     chatId={chatId}
                                                     latestCard={latestCard}
                                                     toggleGroup={groups.toggle}
+                                                    toggleCall={calls.toggle}
                                                     toggleTurn={() => undefined}
                                                     toggleSubagent={subagents.toggle}
                                                     openSubagent={() => undefined}

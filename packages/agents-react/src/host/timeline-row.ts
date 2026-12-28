@@ -65,7 +65,8 @@ export type TimelineRow =
     | { kind: 'report'; id: string; text: string }
     | { kind: 'thinking'; id: string; item: ChatThinkingItem }
     // `nested` is set for a call listed under the group it belongs to.
-    | { kind: 'work'; id: string; tool: ChatToolItem; nested?: true }
+    // `open` is set on a call a person opened, which stays so as it moves into a group and once it settles.
+    | { kind: 'work'; id: string; tool: ChatToolItem; nested?: true; open?: true }
     // `look` is set when every call is a run of that look and the summary is its sentence. `thought` led to the calls and is the title. `toggleId` opens or closes it.
     | {
           kind: 'work-group';
@@ -78,7 +79,7 @@ export type TimelineRow =
           thought?: ChatThinkingItem;
       }
     // `thought` is what led to an image generation, read on the line of that call.
-    | { kind: 'work-live'; id: string; tool: ChatToolItem; nested?: true; thought?: ChatThinkingItem }
+    | { kind: 'work-live'; id: string; tool: ChatToolItem; nested?: true; open?: true; thought?: ChatThinkingItem }
     // A run of calls the host draws as one card, with the thoughts between them (`ToolLook.runCard`).
     | { kind: 'work-card'; id: string; card: ToolRunCard; items: Array<ChatToolItem | ChatThinkingItem>; expanded: boolean }
     // The agent's own to-do list, one per turn, as its last update left it; `tool` is the call that began it. `toggleId` opens or closes it.

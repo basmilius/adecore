@@ -316,6 +316,8 @@ export function Timeline({
 
     const groups = useToggleSet(stopFollowing);
     const { add: addGroup, remove: removeGroup } = groups;
+    // Opened to watch what a call prints, so the thread goes on following its end.
+    const calls = useToggleSet();
     const turns = useToggleSet(stopFollowing);
     const subagents = useToggleSet(stopFollowing);
     const scrollGeometry = useRef({ top: 0, height: 0, viewport: 0 });
@@ -366,6 +368,7 @@ export function Timeline({
             order.map((id) => items[id]!),
             {
                 expandedGroups: groups.ids,
+                openCalls: calls.ids,
                 expandedTurns: turns.ids,
                 expandedSubagents: subagents.ids,
                 activeTurnId,
@@ -382,6 +385,7 @@ export function Timeline({
         order,
         items,
         groups.ids,
+        calls.ids,
         turns.ids,
         subagents.ids,
         activeTurnId,
@@ -1121,6 +1125,7 @@ export function Timeline({
                                                                     flashNonce={flash !== null && flashedRow === row.id ? flash.nonce : null}
                                                                     bookmark={marks.get(row.id) ?? null}
                                                                     toggleGroup={groups.toggle}
+                                                                    toggleCall={calls.toggle}
                                                                     toggleTurn={turns.toggle}
                                                                     toggleSubagent={subagents.toggle}
                                                                     openSubagent={openSubagent}

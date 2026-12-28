@@ -98,6 +98,27 @@ describe('deriveTimelineRows', () => {
         ]);
     });
 
+    test('a call a person opened stays open in the group it joins, until a person closes that', () => {
+        const calls = (first: ChatToolItem['state']): ChatThreadItem[] => [
+            tool('make', 'Bash', { command: 'make' }, first),
+            tool('ls', 'Bash', { command: 'ls' }, 'running')
+        ];
+        const derive = createTimelineDeriver();
+        const openCalls = new Set(['make']);
+        const rowsOf = (items: ChatThreadItem[], given: Partial<typeof options> = {}) => derive(items, { ...options, openCalls, ...given });
+
+        expect(rowsOf(calls('running').slice(0, 1)).find((row) => row.id === 'make')).toMatchObject({ kind: 'work-live', open: true });
+
+        for (const state of ['running', 'done'] as const) {
+            const rows = rowsOf(calls(state));
+            expect(rows.find((row) => row.kind === 'work-group')).toMatchObject({ expanded: true });
+            expect(rows.find((row) => row.id === 'make')).toMatchObject({ kind: state === 'running' ? 'work-live' : 'work', nested: true, open: true });
+        }
+
+        const group = rowsOf(calls('done')).find((row) => row.kind === 'work-group')!;
+        expect(rowsOf(calls('done'), { expandedGroups: new Set([group.toggleId]) }).some((row) => row.id === 'make')).toBe(false);
+    });
+
     test('a group with a failure opens by itself while its turn runs, until a person closes it, and folds with the turn', () => {
         const items = [thread[0]!, tool('ok', 'Bash', { command: 'ls' }), tool('bad', 'Bash', { command: 'bun test' }, 'error')];
         const live = { ...options, activeTurnId: 't1' };
@@ -922,6 +943,12 @@ describe('a message sent with a command of a look', () => {
     ])('%s stays a tool line', (_label, command) => {
         const rows = deriveTimelineRows([{ ...bash('1', command), turnId: null }], looked);
         expect(rows.map((row) => row.kind)).toEqual(['work']);
+    });
+
+    test('one that was cut off is no error of its turn', () => {
+        const call = bash('1', "chatter say chat-b 'hi'", 'error');
+        expect(turnCounts([call], LOOKS)).toMatchObject({ messages: 1, errors: 1 });
+        expect(turnCounts([{ ...call, stopped: true }], LOOKS)).toMatchObject({ messages: 1, errors: 0 });
     });
 
     test('a dollar in single quotes is text, and the body of a quoted heredoc is the message', () => {

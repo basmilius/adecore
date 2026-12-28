@@ -18,6 +18,8 @@ import { hasFileChanges, isFileChange, readImagePath, runsInBackground, toolFail
 
 interface TimelineOptions {
     expandedGroups: ReadonlySet<string>;
+    /* The calls a person opened, by item id. */
+    openCalls?: ReadonlySet<string>;
     expandedTurns: ReadonlySet<string>;
     expandedSubagents: ReadonlySet<string>;
     activeTurnId: string | null;
@@ -198,7 +200,8 @@ export function turnCounts(items: readonly ChatThreadItem[], looks?: readonly Co
             const sent = sentMessageOf(item, looks, toolLooks);
 
             counts[sent === null ? 'steps' : 'messages'] += 1;
-            counts.errors += toolFailed(item) || sent?.state === 'failed' ? 1 : 0;
+            // A look reads a call that was cut off as a message that failed.
+            counts.errors += toolFailed(item) || (sent?.state === 'failed' && item.stopped !== true) ? 1 : 0;
         }
     }
 
@@ -270,6 +273,7 @@ const EMPTY_ITEMS: readonly ChatThreadItem[] = [];
 
 interface TurnTrace {
     groupStates: Array<{ id: string; expanded: boolean }>;
+    callStates: Array<{ id: string; open: boolean }>;
     subagentStates: Array<{ id: string; expanded: boolean }>;
     subagentChildren: Array<{ toolUseId: string; items: readonly ChatThreadItem[] }>;
 }
@@ -367,8 +371,14 @@ export function opensByItself(toggleId: string): boolean {
     return toggleId.endsWith(OPEN_BY_ITSELF);
 }
 
-function callRow(tool: ChatToolItem): TimelineRow {
-    return tool.state === 'running' ? { kind: 'work-live', id: tool.id, tool } : { kind: 'work', id: tool.id, tool };
+function callRow(tool: ChatToolItem, options: TimelineOptions, nested: boolean): TimelineRow {
+    return {
+        kind: tool.state === 'running' ? 'work-live' : 'work',
+        id: tool.id,
+        tool,
+        ...(nested ? { nested } : {}),
+        ...(options.openCalls?.has(tool.id) === true ? { open: true } : {})
+    };
 }
 
 /*
@@ -381,6 +391,7 @@ function flushTools(run: ToolRun, rows: TimelineRow[], options: TimelineOptions,
     const tools = run.tools.splice(0);
     const [first] = tools;
     run.thought = null;
+    trace?.callStates.push(...tools.map(({ id }) => ({ id, open: options.openCalls?.has(id) === true })));
 
     if (first === undefined) {
         if (thought !== null) {
@@ -391,14 +402,15 @@ function flushTools(run: ToolRun, rows: TimelineRow[], options: TimelineOptions,
     }
 
     if (tools.length === 1 && thought === null) {
-        rows.push(callRow(first));
+        rows.push(callRow(first, options, false));
 
         return;
     }
 
     const id = `group-${first.id}`;
-    // While the turn runs a failure is worth seeing at once. A key per way it opens by itself, so what a person did then never opens it afterwards.
-    const opens = live && tools.some(toolFailed);
+    // While the turn runs a failure is worth seeing at once, and a call a person opened stays in sight when others join it.
+    // A key per way it opens by itself, so what a person did then never opens it afterwards.
+    const opens = (live && tools.some(toolFailed)) || tools.some((tool) => options.openCalls?.has(tool.id) === true);
     const toggleId = opens ? openByItself(id) : id;
     const toggled = options.expandedGroups.has(toggleId);
     const expanded = toggled !== opens;
@@ -418,7 +430,7 @@ function flushTools(run: ToolRun, rows: TimelineRow[], options: TimelineOptions,
     });
 
     if (expanded) {
-        rows.push(...tools.map((tool): TimelineRow => ({ ...callRow(tool), nested: true }) as TimelineRow));
+        rows.push(...tools.map((tool) => callRow(tool, options, true)));
     }
 }
 
@@ -1055,6 +1067,7 @@ interface CachedTurn {
     language: string | undefined;
     locale: string;
     groupStates: ReadonlyArray<{ id: string; expanded: boolean }>;
+    callStates: ReadonlyArray<{ id: string; open: boolean }>;
     subagentStates: ReadonlyArray<{ id: string; expanded: boolean }>;
     subagentChildren: ReadonlyArray<{ toolUseId: string; items: readonly ChatThreadItem[] }>;
     rows: TimelineRow[];
@@ -1089,6 +1102,12 @@ function cachedTurnMatches(
 
     for (const entry of cached.groupStates) {
         if (options.expandedGroups.has(entry.id) !== entry.expanded) {
+            return false;
+        }
+    }
+
+    for (const entry of cached.callStates) {
+        if ((options.openCalls?.has(entry.id) === true) !== entry.open) {
             return false;
         }
     }
@@ -1196,7 +1215,7 @@ export function createTimelineDeriver(): (items: ChatThreadItem[], options: Time
                 continue;
             }
 
-            const trace: TurnTrace = { groupStates: [], subagentStates: [], subagentChildren: [] };
+            const trace: TurnTrace = { groupStates: [], callStates: [], subagentStates: [], subagentChildren: [] };
             const raw = deriveSettledTurn(turnId, turn, chunk.items, previousSelection, underMessages, options, children, trace);
             const kept =
                 cached === undefined ? keepChunkRows(raw, uncachedById) : keepChunkRows(raw, new Map(cached.rows.map((row) => [row.id, row])), uncachedById);
@@ -1213,6 +1232,7 @@ export function createTimelineDeriver(): (items: ChatThreadItem[], options: Time
                 language,
                 locale,
                 groupStates: trace.groupStates,
+                callStates: trace.callStates,
                 subagentStates: trace.subagentStates,
                 subagentChildren: trace.subagentChildren,
                 rows: kept
