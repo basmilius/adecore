@@ -1,3 +1,4 @@
+import type { UiBudget } from './budget.ts';
 import { isUiComponent, UI_CATALOG } from './catalog.ts';
 import type { UiSyntaxNode } from './syntax.ts';
 
@@ -10,6 +11,9 @@ const IMAGE_LINE = new RegExp(`^ {0,3}(?:${IMAGE.source}[ \\t]*)+\\r?\\n?$`);
 /* One line of a list with a box in front, `- [x] Done`. */
 const TASK = /^ {0,3}(?:[-*+]|\d{1,9}[.)])[ \t]+\[([ xX])\][ \t]+(\S.*?)[ \t]*$/;
 const TABLE_RULE = /^ {0,3}\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
+
+// What a cell costs besides its text: making it, and reading its key and its value back out of the row.
+const VALUE_STEPS = 4;
 
 /* The components that stack what stands in them, where a table or a list of tasks written as Markdown is one. */
 const STACKS: ReadonlySet<string | undefined> = new Set([undefined, 'Tab', 'Section', 'Pane']);
@@ -86,13 +90,28 @@ function cellsOf(line: string): string[] {
 
 class Lowering {
     private readonly source: UiSyntaxNode;
+    private readonly budget: UiBudget;
     private count = 0;
 
-    constructor(source: UiSyntaxNode) {
+    constructor(source: UiSyntaxNode, budget: UiBudget) {
         this.source = source;
+        this.budget = budget;
+    }
+
+    /* Whether a part of so many nodes and values may be made. One that may not stays the text it is, and the rest of the block still draws. */
+    admits(nodes: number, characters: number, values = 0): boolean {
+        if (!this.budget.fits(nodes, nodes + characters + VALUE_STEPS * values)) {
+            return false;
+        }
+
+        this.budget.step(values);
+
+        return true;
     }
 
     node(type: string, from: number, to: number, rest: Partial<UiSyntaxNode> = {}): UiSyntaxNode {
+        this.budget.node();
+
         return {
             id: `${this.source.id}:md${this.count++}`,
             type,
@@ -110,8 +129,14 @@ class Lowering {
     }
 }
 
+/* What starts at a line and where it ends; the node is null for one too large to draw. */
+interface Lowered {
+    node: UiSyntaxNode | null;
+    next: number;
+}
+
 /* The table that starts at `index`, or null: a row of titles, a rule of as many cells, and every row after it. */
-function tableAt(lines: readonly Line[], index: number, lowering: Lowering): { node: UiSyntaxNode; next: number } | null {
+function tableAt(lines: readonly Line[], index: number, lowering: Lowering): Lowered | null {
     const head = lines[index]!;
     const rule = lines[index + 1];
 
@@ -125,14 +150,22 @@ function tableAt(lines: readonly Line[], index: number, lowering: Lowering): { n
         return null;
     }
 
-    const rows: Record<string, string>[] = [];
     let next = index + 2;
 
     while (next < lines.length && lines[next]!.text.includes('|')) {
-        const cells = cellsOf(lines[next]!.text);
-        rows.push(Object.fromEntries(titles.map((_, at) => [`c${at + 1}`, cells[at] ?? ''])));
         next += 1;
     }
+
+    // Every row gets all columns, however few it wrote, so the size counts before a row is made.
+    if (!lowering.admits(1 + titles.length, lines[next - 1]!.end - head.start, titles.length * (next - index - 2))) {
+        return { node: null, next };
+    }
+
+    const rows = lines.slice(index + 2, next).map((line) => {
+        const cells = cellsOf(line.text);
+
+        return Object.fromEntries(titles.map((_, at) => [`c${at + 1}`, cells[at] ?? '']));
+    });
 
     const node = lowering.node('Table', head.start, lines[next - 1]!.end, { props: { rows: { kind: 'literal', value: rows } } });
 
@@ -145,8 +178,8 @@ function tableAt(lines: readonly Line[], index: number, lowering: Lowering): { n
     return { node, next };
 }
 
-function stepsAt(lines: readonly Line[], index: number, lowering: Lowering): { node: UiSyntaxNode; next: number } | null {
-    const steps: UiSyntaxNode[] = [];
+function stepsAt(lines: readonly Line[], index: number, lowering: Lowering): Lowered | null {
+    const tasks: { line: Line; done: boolean; words: string }[] = [];
     let next = index;
 
     while (next < lines.length) {
@@ -157,24 +190,37 @@ function stepsAt(lines: readonly Line[], index: number, lowering: Lowering): { n
             break;
         }
 
-        const step = lowering.node('Step', line.start, line.end, { props: { state: { kind: 'literal', value: task[1] === ' ' ? 'pending' : 'done' } } });
-        step.children = [lowering.text(task[2]!, line.start, line.end)];
-        steps.push(step);
+        tasks.push({ line, done: task[1] !== ' ', words: task[2]! });
         next += 1;
     }
 
-    return steps.length === 0 ? null : { node: lowering.node('Steps', lines[index]!.start, lines[next - 1]!.end, { children: steps }), next };
+    if (tasks.length === 0) {
+        return null;
+    }
+
+    if (!lowering.admits(1 + 2 * tasks.length, lines[next - 1]!.end - lines[index]!.start)) {
+        return { node: null, next };
+    }
+
+    const steps = tasks.map(({ line, done, words }) =>
+        lowering.node('Step', line.start, line.end, {
+            props: { state: { kind: 'literal', value: done ? 'done' : 'pending' } },
+            children: [lowering.text(words, line.start, line.end)]
+        })
+    );
+
+    return { node: lowering.node('Steps', lines[index]!.start, lines[next - 1]!.end, { children: steps }), next };
 }
 
 /* The tables and the lists of tasks in a text, as the Table and the Steps they stand for, between the text around them. */
-function lowerText(source: UiSyntaxNode): UiSyntaxNode[] {
+function lowerText(source: UiSyntaxNode, budget: UiBudget): UiSyntaxNode[] {
     const text = source.text ?? '';
 
     if (!text.includes('|') && !text.includes('[')) {
         return [source];
     }
 
-    const lowering = new Lowering(source);
+    const lowering = new Lowering(source, budget);
     const lines = linesOf(text);
     const nodes: UiSyntaxNode[] = [];
     let index = 0;
@@ -197,6 +243,12 @@ function lowerText(source: UiSyntaxNode): UiSyntaxNode[] {
             continue;
         }
 
+        if (found.node === null) {
+            index = found.next;
+
+            continue;
+        }
+
         closeText(lines[index]!.start);
         nodes.push(found.node);
         index = found.next;
@@ -212,9 +264,9 @@ function lowerText(source: UiSyntaxNode): UiSyntaxNode[] {
     return nodes;
 }
 
-export function lowerUiMarkdown(children: readonly UiSyntaxNode[], parent: string | undefined): readonly UiSyntaxNode[] {
+export function lowerUiMarkdown(children: readonly UiSyntaxNode[], parent: string | undefined, budget: UiBudget): readonly UiSyntaxNode[] {
     return STACKS.has(parent) && children.some((child) => child.type === '$text')
-        ? children.flatMap((child) => (child.text === undefined ? [child] : lowerText(child)))
+        ? children.flatMap((child) => (child.text === undefined ? [child] : lowerText(child, budget)))
         : children;
 }
 
@@ -228,7 +280,7 @@ function isSection(node: UiSyntaxNode): boolean {
 }
 
 /* Every run of Section children written without their Sections, in one of their own. */
-export function gatherUiSections(children: readonly UiSyntaxNode[], parent: string | undefined): readonly UiSyntaxNode[] {
+export function gatherUiSections(children: readonly UiSyntaxNode[], parent: string | undefined, budget: UiBudget): readonly UiSyntaxNode[] {
     if (parent === 'Sections' || !children.some(isSection) || (parent !== undefined && !isUiComponent(parent))) {
         return children;
     }
@@ -239,6 +291,7 @@ export function gatherUiSections(children: readonly UiSyntaxNode[], parent: stri
     for (const child of children) {
         if (isSection(child)) {
             if (run === null) {
+                budget.node();
                 run = {
                     id: `${child.id}:sections`,
                     type: 'Sections',

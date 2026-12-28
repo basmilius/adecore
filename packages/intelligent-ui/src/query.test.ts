@@ -98,3 +98,20 @@ test('a host passes its own limits to every budget behind query arguments, links
     expect(resolveUiChoice(block, choiceId).context).toBe('Go');
     expect(() => resolveUiChoice(block, choiceId, {}, {}, tight)).toThrow(expect.objectContaining({ code: 'budget_exceeded' }));
 });
+
+test('a table over live rows reads as those rows, each column once', () => {
+    const block = compileUiBlock(
+        '$rows = @Query("rows", {limit: 3, repo: "."})\n<Table rows={$rows}><Column key="name" title="Name" /><Column key="name" title="Again" /><Column key="size" /></Table>',
+        { id: 'b', final: true, querySchemas: schemas }
+    );
+
+    expect(uiQueryFallback(block, { $rows: [{ name: 'core', size: 3 }] })).toBe('| Name | size |\n| --- | --- |\n| core | 3 |');
+});
+
+test('the text of a table stops growing at its cap', () => {
+    const columns = Array.from({ length: 100 }, (_, i) => `<Column key="c${i}" />`).join('');
+    const block = compileUiBlock(`<Table rows={[${Array(300).fill('{}').join(',')}]}>${columns}</Table>`, { id: 'b', final: true });
+
+    expect(block.nodes[0]!.type).toBe('Table');
+    expect(block.fallback.length).toBeLessThan(67_000);
+});

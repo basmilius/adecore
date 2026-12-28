@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { block } from './block.fixture.test.ts';
 import { UI_ANNOUNCED } from './catalog.ts';
-import { compileUi, UI_REPLY_LIMITS, uiMayDraw } from './compiler.ts';
+import { compileUi, compileUiBlock, UI_REPLY_LIMITS, uiMayDraw } from './compiler.ts';
 import type { UiNode } from './protocol.ts';
 import { uiReferenceText, uiSessionNote } from './text.ts';
 
@@ -78,6 +78,30 @@ describe('Markdown in a block', () => {
         expect(shape(block('left | right').nodes)).toEqual(['left | right']);
         expect(shape(block('<Callout tone="info">- [x] Done</Callout>').nodes)).toEqual([['Callout', '- [x] Done']]);
     });
+
+    test('a list or a table too large to draw stays its text, and the rest of the block still draws', () => {
+        const list = '- [ ] Task\n'.repeat(400);
+        const wide = `${'|a'.repeat(4000)}|\n${'|-'.repeat(4000)}|\n${'|\n'.repeat(16_000)}`;
+
+        for (const written of [list, wide]) {
+            const compiled = block(`<Summary>Left</Summary>\n${written}\n<Callout tone="info">Later</Callout>`);
+            expect(compiled.diagnostics).toEqual([]);
+            expect(compiled.nodes.map((node) => node.type).filter((type) => type !== '$text')).toEqual(['Summary', 'Callout']);
+            expect(compiled.fallback).toContain(written.trim());
+        }
+    });
+
+    test('a table as long as a reply writes one is drawn whole', () => {
+        const compiled = block(`| Name | Size | Note |\n|---|---|---|\n${'| something | 12 KB | nothing to add |\n'.repeat(500)}`);
+        expect(compiled.diagnostics).toEqual([]);
+        expect(compiled.nodes[0]!.props.rows).toHaveLength(500);
+    });
+
+    test('Sections made around loose ones count as nodes', () => {
+        const source = '<Section title="A">x</Section>\n<Callout tone="info">y</Callout>\n'.repeat(3);
+        expect(compileUiBlock(source, { id: 'b', final: true, limits: { nodes: 14 } }).diagnostics.map(({ code }) => code)).toContain('budget_exceeded');
+        expect(compileUiBlock(source, { id: 'b', final: true }).nodes.filter((node) => node.type === 'Sections')).toHaveLength(3);
+    });
 });
 
 describe('Markdown images of an attachment', () => {
@@ -91,6 +115,14 @@ describe('Markdown images of an attachment', () => {
         expect(found!.nodes[0]!.props).toEqual({ attachment: 'att_1', alt: 'The settings' });
         expect(found!.fallback).toContain('The settings');
         expect(found!.diagnostics).toEqual([]);
+    });
+
+    test('the last line of a reply still arriving is no image until it ends, since words may follow it', () => {
+        const line = '![The settings](attachment:att_1)';
+        expect(compileUi(line, { id: 'm1' })).toEqual([]);
+        expect(compileUi(`${line} shows it`, { id: 'm1' })).toEqual([]);
+        expect(compileUi(`${line}\n`, { id: 'm1' })).toHaveLength(1);
+        expect(compileUi(line, { id: 'm1', final: true })).toHaveLength(1);
     });
 
     test('several in a row become one Gallery, and latest is the last generated one', () => {

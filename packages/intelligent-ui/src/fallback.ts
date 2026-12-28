@@ -38,18 +38,24 @@ function cellText(value: unknown): string {
     return uiPlainText(value).replace(/\s+/g, ' ').replaceAll('|', '\\|').trim();
 }
 
+// A few columns under a long key repeat it for every row, so the text stops growing here.
+const TABLE_FALLBACK_CHARACTERS = 65536;
+
 /* The rows of a table as a Markdown table, which reads as one whether it is drawn or not. */
-export function uiTableFallback(props: Readonly<Record<string, unknown>>, children: readonly FallbackChild[]): string {
+function tableFallback(props: Readonly<Record<string, unknown>>, children: readonly FallbackChild[]): string {
     const rows = (Array.isArray(props.rows) ? props.rows : []).filter(isRecord);
     const declared = children.filter((child) => child.type === 'Column' && child.error === undefined && given(child.props.key));
 
-    const columns =
+    const named =
         declared.length > 0
             ? declared.map(({ props: column }) => ({
                   key: uiPlainText(column.key),
                   title: `${uiPlainText(column.title ?? column.key)}${given(column.unit) ? ` (${uiPlainText(column.unit)})` : ''}`
               }))
             : [...new Set(rows.flatMap((row) => Object.keys(row)))].map((key) => ({ key, title: key }));
+
+    // A column written twice says nothing the first did not.
+    const columns = named.filter(({ key }, i) => named.findIndex((column) => column.key === key) === i);
 
     if (columns.length === 0) {
         return '';
@@ -58,11 +64,24 @@ export function uiTableFallback(props: Readonly<Record<string, unknown>>, childr
     const note = given(props.note) ? uiPlainText(props.note) : undefined;
     const line = (cells: readonly string[]): string => `| ${cells.join(' | ')} |\n`;
 
-    const body = [...rows, ...(isRecord(props.total) ? [props.total] : [])].map((row) =>
-        line(columns.map(({ key }, i) => `${cellText(row[key])}${i === 0 && note !== undefined && given(row[note]) ? ` (${cellText(row[note])})` : ''}`))
-    );
+    let text = `\n${line(columns.map((column) => cellText(column.title)))}${line(columns.map(() => '---'))}`;
 
-    return `\n${line(columns.map((column) => cellText(column.title)))}${line(columns.map(() => '---'))}${body.join('')}\n`;
+    for (const row of [...rows, ...(isRecord(props.total) ? [props.total] : [])]) {
+        if (text.length > TABLE_FALLBACK_CHARACTERS) {
+            break;
+        }
+
+        text += line(
+            columns.map(({ key }, i) => `${cellText(row[key])}${i === 0 && note !== undefined && given(row[note]) ? ` (${cellText(row[note])})` : ''}`)
+        );
+    }
+
+    return `${text}\n`;
+}
+
+/* The readable text of a node over the children it has, which for a table are its columns and not its words. */
+export function uiFallback(type: string, props: Readonly<Record<string, unknown>>, children: readonly FallbackChild[]): string {
+    return type === 'Table' ? tableFallback(props, children) : uiNodeFallback(type, props, uiChildrenFallback(type, props, children));
 }
 
 /*

@@ -5,7 +5,7 @@ import { safeKey, UI_LIMITS, UiBudget, UiFailure, type UiLimits } from './budget
 import { isUiComponent, UI_ANNOUNCED, UI_CATALOG, UI_CATALOG_VERSION } from './catalog.ts';
 import { unreadableEventTime } from './event-warning.ts';
 import { evaluateUiExpression, type UiExpression, type UiValue } from './expression.ts';
-import { uiChildrenFallback, uiNodeFallback, uiPlainText, uiTableFallback } from './fallback.ts';
+import { uiChildrenFallback, uiFallback, uiPlainText } from './fallback.ts';
 import { evaluateInScope } from './interpreter.ts';
 import { gatherUiSections, isUiImageLine, lowerUiMarkdown, uiHasAttachedImage, uiImageSource } from './markdown.ts';
 import { clipped, normalizeUiProps, uiPropsMessage, uiSchemaDef, type UiNormalEntry } from './normalize.ts';
@@ -189,8 +189,8 @@ function offeredValues(children: readonly UiNode[]): UiValue[] {
 }
 
 /* The children of one parent as they are compiled: Markdown tables and tasks as components, and loose Section tags in a Sections. */
-function arranged(children: readonly UiSyntaxNode[], parent?: string): readonly UiSyntaxNode[] {
-    return gatherUiSections(lowerUiMarkdown(children, parent), parent);
+function arranged(children: readonly UiSyntaxNode[], budget: UiBudget, parent?: string): readonly UiSyntaxNode[] {
+    return gatherUiSections(lowerUiMarkdown(children, parent, budget), parent, budget);
 }
 
 /* The catalog component nearest to a name nobody knows, when one is near enough to be what was meant. */
@@ -578,7 +578,7 @@ export function compileUiBlock(source: string, options: UiCompileOptions): UiBlo
         }
 
         const effectiveParent = syntax.type === 'Show' || syntax.type === 'Each' ? parent : syntax.type;
-        node.children = arranged(children, effectiveParent).map((child) => compile(child, depth + 1, effectiveParent));
+        node.children = arranged(children, budget, effectiveParent).map((child) => compile(child, depth + 1, effectiveParent));
 
         for (const [prop, name] of node.error === undefined ? Object.entries(node.bindings) : []) {
             const offered = offeredValues(node.children).find((value) => !uiStateHolds(block.defaults[name], value));
@@ -590,7 +590,7 @@ export function compileUiBlock(source: string, options: UiCompileOptions): UiBlo
 
         const childText = uiChildrenFallback(syntax.type, fallbackProps, node.children);
 
-        node.fallback = syntax.type === 'Table' ? uiTableFallback(fallbackProps, node.children) : uiNodeFallback(syntax.type, fallbackProps, childText);
+        node.fallback = uiFallback(syntax.type, fallbackProps, node.children);
 
         // A part drawn as its text keeps the words written inside it, also where its kind reads only props.
         if (node.error !== undefined && childText.trim() !== '' && !node.fallback.includes(childText.trim())) {
@@ -627,7 +627,7 @@ export function compileUiBlock(source: string, options: UiCompileOptions): UiBlo
             }
         }
 
-        block.nodes = arranged(syntax.nodes).map((node) => compile(node, 0));
+        block.nodes = arranged(syntax.nodes, budget).map((node) => compile(node, 0));
 
         block.fallback = block.nodes
             .map((node) => node.fallback)
@@ -775,7 +775,8 @@ export class UiCompiler {
             const line = text.slice(position, end);
             const opening = /^ {0,3}(`{3,}|~{3,})([^\r\n]*)/.exec(line);
 
-            if (!fence && isUiImageLine(line)) {
+            // The last line of a reply still arriving may go on as a sentence, so it is no line of images yet.
+            if (!fence && (newline !== -1 || update.final === true) && isUiImageLine(line)) {
                 pictures = { start: pictures?.start ?? position, end };
                 position = end;
 
