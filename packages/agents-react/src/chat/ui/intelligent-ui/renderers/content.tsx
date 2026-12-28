@@ -16,8 +16,10 @@ import type { UiRendererProps } from '../render-context';
 import { useTruncated } from '../use-truncated';
 import { UiLinkChip } from './links';
 
-// The number of every source by its node id, which the list counts in its own order.
-const SourceNumbers = createContext<ReadonlyMap<string, number>>(new Map());
+const NO_NUMBERS: ReadonlyMap<string, number> = new Map();
+
+// The number of every source by its node id, which the list counts in its own order. Empty where they stand on one line.
+const SourceNumbers = createContext<ReadonlyMap<string, number>>(NO_NUMBERS);
 
 /* What a file is written in, by its extension, for code that names its file and no language. */
 function languageOfFile(path: string): string | undefined {
@@ -25,8 +27,9 @@ function languageOfFile(path: string): string | undefined {
 }
 
 /*
- * Plain text in the same measure until the node closes, so highlighting never makes it jump. With a file
- * the header is its chip, which opens the file at `start` once the host checked it, in place of the language.
+ * Plain text in the same measure until the node closes, so highlighting never makes it jump. The code reaches the
+ * edges of the card; its header names the file, which opens at `start` once the host checked it, or else the language,
+ * and holds the button to copy.
  */
 export function CodeBlockRenderer({ node, context }: UiRendererProps<UiProps<'CodeBlock'>>) {
     const { language, file, start, highlight } = node.props;
@@ -35,13 +38,13 @@ export function CodeBlockRenderer({ node, context }: UiRendererProps<UiProps<'Co
     const lined = start !== undefined || (highlight !== undefined && highlight.length > 0);
 
     return (
-        <div className="chat-ui-code chat-ui-flat flex flex-col rounded-xl bg-ui-tile p-1.5">
+        <div className={clsx('chat-ui-code chat-ui-bleed', (filed || labeled) && 'chat-ui-code-headed')}>
             {(filed || labeled) && (
-                <div className="chat-ui-flat-inner flex min-w-0 px-1.5 pt-0.5 pb-1.5">
+                <div className="flex min-h-9 min-w-0 items-center border-b border-border-soft py-1 pr-12 pl-3.5">
                     {filed ? (
                         <UiLinkChip target={{ type: 'File', path: file, line: start }} context={context} />
                     ) : (
-                        <span className="rounded-md bg-ui-inset px-1.5 font-mono text-2xs text-text shadow-[inset_0_0_0_1px_var(--border)]">{language}</span>
+                        <span className="min-w-0 truncate font-mono text-2xs text-text-muted">{language}</span>
                     )}
                 </div>
             )}
@@ -81,7 +84,7 @@ function AttachedImage({
     const source = useHostAttachmentUrl(scopeId, chatId, attachmentId);
 
     if (!cell) {
-        return <ImageThumb source={source} alt={alt} className="max-h-70 max-w-full rounded-xl object-contain" />;
+        return <ImageThumb source={source} alt={alt} className="max-h-70 max-w-full object-contain" />;
     }
 
     return (
@@ -110,7 +113,7 @@ export function ImageRenderer({ node, children, context }: UiRendererProps<UiPro
             ) : (
                 <AttachedImage scopeId={context.scopeId} chatId={context.chatId} attachmentId={attachment} alt={name} cell={cell} unnamed={caption === ''} />
             )}
-            {caption !== '' && <figcaption className="px-0.5 text-2xs wrap-anywhere text-text-muted">{children}</figcaption>}
+            {caption !== '' && <figcaption className="text-2xs wrap-anywhere text-text-muted">{children}</figcaption>}
             {cell && caption === '' && attachment === undefined && (
                 <figcaption className="text-xs wrap-anywhere text-text-faint">{alt ?? t('blocks.image.unavailable')}</figcaption>
             )}
@@ -168,7 +171,7 @@ export function CompareRenderer({ node, children, context }: UiRendererProps<UiP
         body = (
             // The frame keeps the picture's shape inside its tallest height: past it the width follows, so a portrait picture is not letterboxed.
             <div
-                className="relative max-h-96 overflow-hidden rounded-xl bg-ui-tile"
+                className="relative max-h-96 overflow-hidden rounded-lg bg-ui-tile"
                 style={{ aspectRatio: aspect, width: `min(100%, ${COMPARE_MAX_HEIGHT * aspect}px)` }}
             >
                 <Wipe
@@ -212,7 +215,7 @@ export function CompareRenderer({ node, children, context }: UiRendererProps<UiP
     return (
         <figure className="flex w-full flex-col items-start gap-1.5">
             {body}
-            {caption !== '' && <figcaption className="px-0.5 text-2xs text-text-muted">{children}</figcaption>}
+            {caption !== '' && <figcaption className="text-2xs text-text-muted">{children}</figcaption>}
         </figure>
     );
 }
@@ -247,7 +250,7 @@ export function ModelRenderer({ node, children, context }: UiRendererProps<UiPro
 
     if (View !== undefined && source.url !== null) {
         body = (
-            <div role="group" aria-label={label} className="relative h-80 w-full overflow-hidden rounded-xl bg-ui-tile">
+            <div role="group" aria-label={label} className="relative h-80 w-full overflow-hidden bg-ui-tile">
                 <ErrorBoundary label={t('blocks.model.crashed')} resetKeys={[attachment, source.url]} compact>
                     <View
                         scopeId={context.scopeId}
@@ -262,10 +265,10 @@ export function ModelRenderer({ node, children, context }: UiRendererProps<UiPro
             </div>
         );
     } else if (View !== undefined && source.failure === null) {
-        body = <div aria-busy="true" aria-label={label} className="h-80 w-full rounded-xl bg-ui-tile" />;
+        body = <div aria-busy="true" aria-label={label} className="h-80 w-full bg-ui-tile" />;
     } else {
         body = (
-            <div className="flex w-full min-w-0 items-center gap-2 rounded-xl bg-ui-tile px-3 py-2 text-xs">
+            <div className="flex w-full min-w-0 items-center gap-2.5 px-3.5 py-3">
                 <Icon icon={Box} size={14} className="shrink-0 text-text-muted" />
                 <span className="min-w-0 truncate text-text">{alt ?? attachment}</span>
                 <span className="ml-auto shrink-0 text-text-faint">{source.failure === null ? t('blocks.model.label') : t('blocks.model.unavailable')}</span>
@@ -274,25 +277,29 @@ export function ModelRenderer({ node, children, context }: UiRendererProps<UiPro
     }
 
     return (
-        <figure className="flex w-full flex-col items-start gap-1.5">
+        <figure className="chat-ui-bleed">
             {body}
-            {caption !== '' && <figcaption className="px-0.5 text-2xs text-text-muted">{children}</figcaption>}
+            {caption !== '' && <figcaption className="border-t border-border-soft px-3.5 py-2.5 text-2xs text-text-muted">{children}</figcaption>}
         </figure>
     );
 }
 
+/* From this many sources on each has a numbered line of its own; fewer stand beside the heading. */
+const SOURCE_LINES_FROM = 3;
+
 export function SourcesRenderer({ node, children }: UiRendererProps<UiProps<'Sources'>>) {
     const { t } = useTranslation('agent-chat');
     const headingId = useId();
-    const numbers = new Map(uiChildrenOf(node, 'Source').map((source, index) => [source.id, index + 1]));
+    const sources = uiChildrenOf(node, 'Source');
+    const lined = sources.length >= SOURCE_LINES_FROM;
 
     return (
-        <SourceNumbers value={numbers}>
-            <section aria-labelledby={headingId} className="chat-ui-flat flex flex-col rounded-xl bg-ui-tile p-1.5">
-                <span id={headingId} className="chat-ui-flat-inner px-1.5 pt-0.5 pb-1 text-2xs font-medium text-text-muted">
+        <SourceNumbers value={lined ? new Map(sources.map((source, index) => [source.id, index + 1])) : NO_NUMBERS}>
+            <section aria-labelledby={headingId} className={lined ? undefined : 'flex min-w-0 flex-wrap items-baseline gap-x-4 gap-y-1'}>
+                <span id={headingId} className={lined ? 'sr-only' : 'text-text-muted'}>
                     {t('blocks.sources')}
                 </span>
-                <ol className="chat-ui-nodes flex flex-col">{children}</ol>
+                <ol className={clsx('chat-ui-nodes flex min-w-0', lined ? 'flex-col gap-1.5' : 'flex-wrap gap-x-4 gap-y-1')}>{children}</ol>
             </section>
         </SourceNumbers>
     );
@@ -361,6 +368,8 @@ function sourceFace(props: UiProps<'Source'>, context: UiRendererProps<UiProps<'
     };
 }
 
+const SOURCE_LINE = 'flex max-w-full min-w-0 items-baseline gap-2.5';
+
 /*
  * Opens through the host and loads nothing before, not even an icon. The row itself takes focus
  * when a citation reveals it, apart from the button that opens it.
@@ -372,20 +381,29 @@ export function SourceRenderer({ node, context }: UiRendererProps<UiProps<'Sourc
 
     const face = (
         <>
-            <span className="grid size-5 shrink-0 place-items-center rounded-md bg-ui-inset text-2xs font-semibold text-text tabular-nums">{number}</span>
-            <span className="flex min-w-0 grow flex-col">
-                <span className="font-medium wrap-anywhere text-text">{title}</span>
-                {detail !== undefined && (
-                    <span ref={measureDomain} className="truncate text-text-muted">
-                        {detail}
-                    </span>
+            {number !== undefined && (
+                <span aria-hidden className="min-w-4 shrink-0 text-right text-text-muted tabular-nums">
+                    {formatNumber(number)}
+                </span>
+            )}
+            <span
+                className={clsx(
+                    'min-w-0 wrap-anywhere text-text',
+                    open !== undefined && 'underline decoration-border-strong underline-offset-3 group-hover/source:decoration-current'
                 )}
+            >
+                {title}
             </span>
+            {detail !== undefined && (
+                <span ref={measureDomain} className="max-w-1/2 shrink-0 truncate text-2xs text-text-muted">
+                    {detail}
+                </span>
+            )}
         </>
     );
 
     return (
-        <li data-ui-source={node.id} tabIndex={-1} className="chat-ui-source scroll-my-2 rounded-md">
+        <li data-ui-source={node.id} tabIndex={-1} className="chat-ui-source min-w-0 scroll-my-2 rounded-md">
             {/* The title wraps and the domain may be cut short, so the tooltip says both whole; a row that opens nothing takes focus only while it cuts. */}
             <Tooltip
                 label={
@@ -396,18 +414,11 @@ export function SourceRenderer({ node, context }: UiRendererProps<UiProps<'Sourc
                 }
             >
                 {open === undefined ? (
-                    <span
-                        tabIndex={domainCut ? 0 : undefined}
-                        className="chat-ui-flat-inner flex min-h-8 items-start gap-2.5 rounded-lg px-1.5 py-1.5 text-2xs"
-                    >
+                    <span tabIndex={domainCut ? 0 : undefined} className={SOURCE_LINE}>
                         {face}
                     </span>
                 ) : (
-                    <button
-                        type="button"
-                        className="chat-ui-flat-inner flex min-h-8 w-full items-start gap-2.5 rounded-lg px-1.5 py-1.5 text-left text-2xs hover:bg-text/4"
-                        onClick={open}
-                    >
+                    <button type="button" className={clsx(SOURCE_LINE, 'group/source rounded-sm text-left')} onClick={open}>
                         {face}
                     </button>
                 )}

@@ -22,6 +22,7 @@ export {
     compileUi,
     compileUiBlock,
     uiHasFence,
+    uiMayDraw,
     uiMayReferenceHost,
     type UiCompilerOptions,
     type UiCompileUpdate,

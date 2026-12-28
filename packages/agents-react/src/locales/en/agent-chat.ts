@@ -792,6 +792,16 @@ export default {
     },
     blocks: {
         label: 'Interactive block',
+        head: {
+            alternatives_one: '{{count}} option considered',
+            alternatives_other: '{{count}} options compared',
+            changes_one: '{{count}} file changed',
+            changes_other: '{{count}} files changed',
+            compare: 'Before and after',
+            checks: 'Checked',
+            findings_one: '{{count}} finding',
+            findings_other: '{{count}} findings'
+        },
         progress: {
             label: 'Progress',
             of: '{{value}} of {{max}}'
@@ -801,7 +811,39 @@ export default {
             running: 'Running',
             pending: 'Waiting',
             failed: 'Failed',
-            skipped: 'Skipped'
+            skipped: 'Skipped',
+            until: 'Done when {{until}}'
+        },
+        checks: {
+            done_one: '{{count}} done',
+            done_other: '{{count}} done',
+            open_one: '{{count}} not',
+            open_other: '{{count}} not',
+            left: 'Not done',
+            yes: 'Done:',
+            no: 'Not done:'
+        },
+        findings: {
+            state: {
+                confirmed: 'Confirmed',
+                unexplained: 'Unexplained',
+                accepted: 'Left as is',
+                fixed: 'Fixed'
+            },
+            tally: {
+                unexplained_one: '{{count}} unexplained',
+                unexplained_other: '{{count}} unexplained',
+                fixed_one: '{{count}} fixed',
+                fixed_other: '{{count}} fixed'
+            },
+            fix: 'Fix',
+            where: 'Where',
+            size: 'Size'
+        },
+        shifts: {
+            before: 'before',
+            after: 'after',
+            pair: 'from {{before}} to {{after}}'
         },
         event: {
             tone: {
@@ -827,7 +869,6 @@ export default {
         meter: {
             label: 'Meter',
             reading: '{{value}} of {{max}}',
-            of: 'of {{max}}',
             mark: 'mark at {{mark}}'
         },
         parts: {
@@ -836,7 +877,10 @@ export default {
         },
         table: {
             label: 'Table of {{columns}}',
-            showAll: 'Show all {{total}} rows'
+            showAll: 'Show all {{total}} rows',
+            yes: 'Yes',
+            partly: 'Partly',
+            no: 'No'
         },
         changes: {
             label_one: '{{count}} changed file',
@@ -863,6 +907,10 @@ export default {
             label_one: '{{count}} option',
             label_other: '{{count}} options',
             recommended: 'Recommended',
+            pros_one: '{{count}} for',
+            pros_other: '{{count}} for',
+            cons_one: '{{count}} against',
+            cons_other: '{{count}} against',
             pro: 'For:',
             con: 'Against:'
         },
@@ -879,6 +927,7 @@ export default {
             values: 'Values',
             summary: '{{count}} values, highest {{label}} at {{value}}',
             summarySeries: '{{count}} categories, highest {{series}} for {{label}} at {{value}}',
+            withTarget: '{{summary}}, with a line at {{target}}',
             rowsLeftOut: 'Showing {{shown}} of {{total}} rows.',
             seriesLeftOut_one: '{{series}} not shown.',
             seriesLeftOut_other: '{{series}} not shown.',
@@ -929,15 +978,17 @@ export default {
         notes_one: '{{count}} note',
         notes_other: '{{count}} notes',
         shownAsText: 'Shown as text',
+        partsAsText_one: 'One part stands here as text',
+        partsAsText_other: '{{count}} parts stand here as text',
         unknownComponent: 'This version cannot show {{component}}',
         renderFailed: 'Could not show this part',
         unreadable: 'Could not read block',
         openFailed: 'Could not open this link',
         live: {
-            label: 'Live',
-            read: 'read {{time}}',
+            read: 'Live, read at {{time}}',
+            kept: 'This is how it was at {{time}}.',
             sources: 'Reads {{sources}}',
-            failed: 'Could not read {{source}}',
+            failed: 'Could not read {{source}}.',
             refused: 'Not allowed to read {{source}}',
             notRead: 'Not read',
             reasons: {

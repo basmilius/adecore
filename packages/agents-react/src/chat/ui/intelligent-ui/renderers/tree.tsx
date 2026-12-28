@@ -4,20 +4,21 @@ import clsx from 'clsx';
 import { Folder, FolderOpen } from 'lucide-react';
 import { useId } from 'react';
 import { useTranslation } from 'react-i18next';
+import { LineChevron } from '../../rows/Line';
 import { useBlockLocal } from '../block-local';
 import { uiBaseName, uiLinkAction } from '../link-action';
 import { uiNodeLabel } from '../node-text';
 import type { UiRendererProps } from '../render-context';
 import { UI_TONE_TEXT } from '../tones';
 
-const ROW = 'flex min-h-7 min-w-0 items-center gap-2 font-mono text-code';
+const ROW = 'flex min-h-6.5 min-w-0 items-center gap-2';
 
 /* Nested lists, so a screen reader hears the depth and the count without a tree's own keyboard model. */
 export function TreeRenderer({ children }: UiRendererProps<UiProps<'Tree'>>) {
     const { t } = useTranslation('agent-chat');
 
     return (
-        <ul aria-label={t('blocks.tree.label')} className="chat-ui-nodes chat-ui-flat flex flex-col rounded-xl bg-ui-tile px-3 py-2">
+        <ul aria-label={t('blocks.tree.label')} className="chat-ui-nodes -my-1 flex flex-col">
             {children}
         </ul>
     );
@@ -35,13 +36,14 @@ export function BranchRenderer({ node, children, context }: UiRendererProps<UiPr
                 type="button"
                 aria-expanded={open}
                 aria-controls={contentId}
-                className={clsx(ROW, '-mx-1.5 rounded-md px-1.5 text-left text-text hover:bg-text/4')}
+                className={clsx(ROW, 'group/line -mx-1.5 rounded-md px-1.5 text-left text-text hover:bg-surface-hover')}
                 onClick={() => setChosen(!open)}
             >
+                <LineChevron open={open} />
                 <Icon icon={open ? FolderOpen : Folder} size={14} className="shrink-0 text-text-muted" />
                 <span className="min-w-0 truncate">{node.props.label}</span>
             </button>
-            <ul id={contentId} hidden={!open} className="chat-ui-nodes flex flex-col pl-4">
+            <ul id={contentId} hidden={!open} className="chat-ui-nodes flex flex-col pl-5">
                 {children}
             </ul>
         </li>
@@ -51,6 +53,7 @@ export function BranchRenderer({ node, children, context }: UiRendererProps<UiPr
 /*
  * Named by its children, or by its file without them. With a path the host can open, the name opens it
  * as a File link does; one it cannot stays the same text, since a tree shows a structure before it links.
+ * The tone colors the detail, which says what is up with the leaf, and the name only where there is none.
  */
 export function LeafRenderer({ node, children, context }: UiRendererProps<UiProps<'Leaf'>>) {
     const { t } = useTranslation('agent-chat');
@@ -58,10 +61,11 @@ export function LeafRenderer({ node, children, context }: UiRendererProps<UiProp
     const written = uiNodeLabel(node) !== '';
     const name = written ? children : path === undefined ? null : uiBaseName(path);
     const open = path === undefined ? null : uiLinkAction(t, { type: 'File', path }, context).open;
-    const look = clsx('min-w-0 truncate', tone === undefined ? 'text-text' : UI_TONE_TEXT[tone]);
+    const described = detail !== undefined && detail !== '';
+    const look = clsx('min-w-0 truncate', tone === undefined || described ? 'text-text' : UI_TONE_TEXT[tone]);
 
     return (
-        <li className={ROW}>
+        <li className={clsx(ROW, 'pl-5')}>
             {path === undefined ? (
                 <span aria-hidden className="grid size-3.5 shrink-0 place-items-center">
                     <span className="size-1 rounded-full bg-text-faint" />
@@ -77,9 +81,7 @@ export function LeafRenderer({ node, children, context }: UiRendererProps<UiProp
                 </button>
             )}
             {tone !== undefined && tone !== 'neutral' && <span className="sr-only">{t(`blocks.event.tone.${tone}`)}</span>}
-            {detail !== undefined && detail !== '' && (
-                <span className="ml-auto max-w-1/2 shrink-0 truncate pl-2 font-sans text-2xs text-text-muted">{detail}</span>
-            )}
+            {described && <span className={clsx('max-w-1/2 shrink-0 truncate', UI_TONE_TEXT[tone ?? 'neutral'])}>{detail}</span>}
         </li>
     );
 }

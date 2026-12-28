@@ -74,6 +74,7 @@ exports[`the public API . exports these names 1`] = `
   "uiHasFence",
   "uiInputValues",
   "uiLinkTargets",
+  "uiMayDraw",
   "uiMayReferenceHost",
   "uiNodeQueries",
   "uiQueryArguments",
@@ -104,6 +105,7 @@ exports[`the public API ./query exports these names 1`] = `
 
 exports[`the public API ./catalog exports these names 1`] = `
 [
+  "UI_ANNOUNCED",
   "UI_CATALOG",
   "UI_CATALOG_VERSION",
   "UI_GROUPS",
@@ -170,6 +172,7 @@ exports[`the public API ./compiler exports these names 1`] = `
   "type UiNode",
   "type UiQuery",
   "uiHasFence",
+  "uiMayDraw",
   "uiMayReferenceHost",
 ]
 `;

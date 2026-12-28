@@ -58,6 +58,18 @@ describe('UiReplies', () => {
         expect(repairs).toEqual([]);
     });
 
+    test('draws a picture written as Markdown, and leaves a reply that only mentions one as it came', () => {
+        const { thread, emitted, repairs, replies } = rig();
+        replies.pass(thread.upsert(reply('Look:\n\n![The settings](attachment:att_1)\n')));
+        const settled = emitted[0]!;
+        expect(settled.type === 'item' && settled.item.kind === 'assistant' && settled.item.ui?.map((block) => block.nodes[0]?.type)).toEqual(['Image']);
+
+        const mention = thread.upsert(reply('Write `![alt](attachment:id)` for a picture.', { id: 'reply-2' }));
+        replies.pass(mention);
+        expect(emitted[1]).toBe(mention);
+        expect(repairs).toEqual([]);
+    });
+
     test('asks for a repair when a block compiled with diagnostics', () => {
         const { thread, repairs, replies } = rig();
         replies.pass(thread.upsert(reply('```ui\n<Stats><Stat label="Tests"/></Stats>\n```')));

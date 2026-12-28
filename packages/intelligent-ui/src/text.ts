@@ -1,18 +1,16 @@
-import { UI_CATALOG, UI_GROUPS, type UiGroupName } from './catalog.ts';
+import { UI_ANNOUNCED, UI_CATALOG, UI_GROUPS, type UiGroupName } from './catalog.ts';
 import { UI_FENCE_LANGUAGE } from './compiler.ts';
 import { type UiBlock } from './compiler.ts';
 import { UI_TONES, uiPropList, uiRequirement } from './prop-list.ts';
 
 export function uiCompactCatalog(): string {
-    return Object.entries(UI_CATALOG)
-        .map(([name, entry]) => {
-            const props = uiPropList(entry)
-                .map((prop) => prop.replaceAll(' ', ''))
-                .join(',');
+    return UI_ANNOUNCED.map((name) => {
+        const props = uiPropList(UI_CATALOG[name])
+            .map((prop) => prop.replaceAll(' ', ''))
+            .join(',');
 
-            return `${name}${props ? `: ${props}` : ''}`;
-        })
-        .join(' · ');
+        return `${name}${props ? `: ${props}` : ''}`;
+    }).join(' · ');
 }
 
 export interface UiTextOptions {
@@ -40,7 +38,7 @@ function uiExample(language: string): string {
 }
 
 function uiGroupComponents(group: string) {
-    return Object.entries(UI_CATALOG).filter(([, entry]) => entry.group === group);
+    return UI_ANNOUNCED.map((name) => [name, UI_CATALOG[name]] as const).filter(([, entry]) => entry.group === group);
 }
 
 /* One line per group with its components and what each needs, for a host that hands the optional props out per group. */

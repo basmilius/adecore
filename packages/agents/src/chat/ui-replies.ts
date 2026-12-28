@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { generatedImageAttachment, type ChatAssistantItem, type ChatEvent, type ChatItem } from '@adecore/agent-contracts';
-import { uiHasFence, uiMayReferenceHost, type UiDiagnostic } from '@adecore/intelligent-ui';
+import { uiHasFence, uiMayDraw, uiMayReferenceHost, type UiDiagnostic } from '@adecore/intelligent-ui';
 import type { UiCompileOptions } from '@adecore/intelligent-ui/compiler';
 import { UiStream, type UiStreamPreview } from '@adecore/intelligent-ui/stream';
 import type { Clock } from '../clock.ts';
@@ -31,8 +31,8 @@ interface UiRepliesOptions {
 
 /*
  * The UI blocks in the replies of a chat's main agent: every event of the chat passes through here on
- * its way out, and a reply with a UI fence in it is compiled as it streams, with a preview per delta
- * and the finished blocks on the item once it settles.
+ * its way out, and a reply with a UI fence or an attached picture in it is compiled as it streams, with
+ * a preview per delta and the finished blocks on the item once it settles.
  */
 export class UiReplies {
     private readonly options: UiRepliesOptions;
@@ -98,7 +98,7 @@ export class UiReplies {
 
         let stream = this.streams.get(item.id);
 
-        if (!stream && !uiHasFence(tail, this.options.fenceLanguage)) {
+        if (!stream && !uiMayDraw(tail, this.options.fenceLanguage)) {
             this.forgetScan(item);
             emit(event);
 
@@ -140,6 +140,14 @@ export class UiReplies {
 
         this.streams.delete(item.id);
         this.compiled.delete(item.id);
+
+        // Words that only mention an attachment's address drew nothing, so the reply stays the plain one it is.
+        if (ui.length === 0 && !uiHasFence(item.text, this.options.fenceLanguage)) {
+            emit(event);
+
+            return;
+        }
+
         this.repair(ui.flatMap((block) => block.diagnostics));
         const current = thread.get(item.id);
         const completed = { ...item, ui, ...(current?.kind === 'assistant' && current.uiQueries ? { uiQueries: current.uiQueries } : {}) };

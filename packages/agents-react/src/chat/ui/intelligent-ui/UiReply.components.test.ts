@@ -39,7 +39,7 @@ test('Parts draws one bar with a share per part, in the palette or the tone of a
     expect(markup).not.toContain('var(--chart-2)');
     // Nothing to divide leaves an empty track and a legend a screen reader reads instead.
     const empty = drawn('<Parts><Part value={0}>Nothing</Part></Parts>');
-    expect(empty).toContain('>0%<');
+    expect(empty).toContain('0%');
     expect(empty).not.toContain('<ol');
     expect(empty).not.toContain('<ul aria-hidden');
 });
@@ -57,7 +57,10 @@ test('Changes lists each file with its state, its lines and a note, as text whil
     expect(markup).toContain('1 line added');
     expect(markup).toContain('>New<');
     expect(markup).toContain('Reads a number');
-    expect(markup).not.toContain('<button');
+    expect(markup).toContain('>2 files changed</span>');
+    expect(markup).toMatch(/>\+(<!-- -->)?49<.*>-(<!-- -->)?6</s);
+    // Only the head folds; no file opens.
+    expect(markup.match(/<button/g)).toHaveLength(1);
 });
 
 test('Alternatives marks the recommended one and says which points are for and against', () => {
@@ -67,11 +70,47 @@ test('Alternatives marks the recommended one and says which points are for and a
 
     expect(markup).toContain('aria-label="2 options"');
     expect(markup.match(/Recommended/g)).toHaveLength(1);
-    expect(markup.match(/ring-accent/g)).toHaveLength(1);
+    // The recommended one stands open; the other one is a line with its tally.
+    expect(markup.match(/ hidden=""/g)).toHaveLength(1);
+    expect(markup).toContain('>1 for, 1 against</span>');
     expect(markup).toContain('One <strong>place</strong>.');
     expect(markup).toMatch(/lucide-plus.*For:.*No schema changes/s);
     expect(markup).toMatch(/lucide-minus.*Against:.*One more step/s);
-    expect(markup).toContain('@min-[420px]:grid-cols-2');
+    const equal = drawn('<Alternatives><Alternative title="A">One.</Alternative><Alternative title="B">Two.</Alternative></Alternatives>');
+    expect(equal).not.toContain(' hidden=""');
+});
+
+test('Findings keeps each to a line with its state, and what solves it and where inside', () => {
+    const markup = drawn(
+        '<Findings><Finding title="Slow start" state="unexplained" fix="Read it once" path="src/start.ts" line={4} size="S" open>Seen twice.</Finding><Finding title="Old link" state="fixed">Gone.</Finding></Findings>'
+    );
+
+    expect(markup).toContain('>2 findings</span>');
+    expect(markup).toContain('1 fixed, 1 unexplained');
+    expect(markup).toMatch(/Slow start.*>Unexplained<.*Seen twice\..*>Fix<.*Read it once.*>Where<.*src\/start\.ts:4.*>Size<.*>S</s);
+    expect(markup.match(/ hidden=""/g)).toHaveLength(1);
+});
+
+test('Checks puts what was not done in sight and folds what was', () => {
+    const markup = drawn('<Checks><Check>Types</Check><Check done={false} detail="No machine">Windows</Check></Checks>');
+    expect(markup).toMatch(/>Not done<.*Windows.*No machine.*aria-expanded="false".*1 done.* hidden="".*Types/s);
+    expect(drawn('<Checks><Check>Types</Check></Checks>')).not.toContain(' hidden=""');
+});
+
+test('Flow numbers its hops and gives every one a place for the time once one has it', () => {
+    const markup = drawn('<Flow><Hop at="0 s">Ask</Hop><Hop detail="Then it counts" aside="Else it asks again">Answer</Hop></Flow>');
+    expect(markup).toMatch(/0 s.*>1<.*Ask.*>2<.*Answer.*Then it counts.*lucide-split.*Else it asks again/s);
+    expect(markup.match(/w-16/g)).toHaveLength(2);
+    expect(drawn('<Flow><Hop>Ask</Hop></Flow>')).not.toContain('w-16');
+});
+
+test('Shifts compares each pair within itself and says both numbers', () => {
+    const markup = drawn(
+        '<Shifts unit="ms"><Shift before={40} after={10} change="4x" tone="success">Cold</Shift><Shift before={0} after={0}>None</Shift></Shifts>'
+    );
+    expect(markup).toContain('aria-label="Cold, from 40 to 10, 4x"');
+    expect(markup).toMatch(/width:100%.*width:25%.*width:0%.*width:0%/s);
+    expect(markup).toContain('after, ms');
 });
 
 test('Columns stands its panes side by side, each stacking its children under its title', () => {
@@ -79,7 +118,7 @@ test('Columns stands its panes side by side, each stacking its children under it
     expect(markup).toContain('@min-[420px]:grid-cols-2');
     expect(markup).toContain('>Before<');
     expect(markup).toContain('>After<');
-    expect(markup).toMatch(/<div class="text-xs text-text">Slow /);
+    expect(markup).toMatch(/<div class="[^"]*text-text">Slow /);
     expect(drawn('<Columns><Pane>a</Pane><Pane>b</Pane><Pane>c</Pane></Columns>')).toContain('@min-[420px]:grid-cols-3');
 });
 
@@ -150,9 +189,7 @@ describe('Keys', () => {
     test('stands inline in the sentence around it, in a paragraph and in a Summary', () => {
         const apple: Partial<ChatHost> = { isApplePlatform: () => true };
         const markup = drawn('Open the palette with <Keys>mod+K</Keys> now', {}, apple);
-        expect(markup).toMatch(
-            /<div class="text-xs text-text">Open the palette with <span[^>]*inline-flex[^>]*><kbd[^>]*>⌘<\/kbd><kbd[^>]*>K<\/kbd><\/span> now/
-        );
+        expect(markup).toMatch(/<div class="[^"]*text-text">Open the palette with <span[^>]*inline-flex[^>]*><kbd[^>]*>⌘<\/kbd><kbd[^>]*>K<\/kbd><\/span> now/);
         expect(drawn('<Summary>Press <Keys>mod+K</Keys></Summary>', {}, { isApplePlatform: () => false })).toMatch(/Press <span[^>]*><kbd[^>]*>Ctrl<\/kbd>/);
     });
 });

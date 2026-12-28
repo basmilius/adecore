@@ -81,3 +81,24 @@ export function uiClipPatch(patch: string, limit: number): { patch: string; clip
 
     return { patch, clipped: false };
 }
+
+/* The lines a patch adds and removes, counted inside its hunks, where the names of the files never stand. */
+export function uiPatchCounts(patch: string): { added: number; removed: number } {
+    let inside = false;
+    let added = 0;
+    let removed = 0;
+
+    for (const line of patch.split('\n')) {
+        if (line.startsWith('@@')) {
+            inside = true;
+        } else if (line.startsWith('diff ')) {
+            inside = false;
+        } else if (inside && line.startsWith('+')) {
+            added += 1;
+        } else if (inside && line.startsWith('-')) {
+            removed += 1;
+        }
+    }
+
+    return { added, removed };
+}

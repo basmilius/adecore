@@ -62,9 +62,13 @@ export function DemoBlock({ nodes, context = {} }: { nodes: DemoNode[]; context?
 
     return (
         <div className="w-full max-w-xl">
-            <UiBlockFrame nodes={tree} phase={full.phase} answered={answer === null || chosen === undefined ? null : { label: textOf(chosen), at: answer.at }}>
-                {drawn(tree, full)}
-            </UiBlockFrame>
+            <UiBlockFrame
+                nodes={tree}
+                phase={full.phase}
+                draw={(parts) => drawn(parts, full)}
+                context={full}
+                answered={answer === null || chosen === undefined ? null : { label: textOf(chosen), at: answer.at }}
+            />
         </div>
     );
 }

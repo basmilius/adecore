@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { z } from 'zod';
 import { UiBudget } from './budget.ts';
-import { UI_CATALOG, UI_CATALOG_VERSION, UI_GROUPS, uiCatalogText } from './catalog.ts';
+import { UI_ANNOUNCED, UI_CATALOG, UI_CATALOG_VERSION, UI_GROUPS, uiCatalogText } from './catalog.ts';
 import { compileUi, compileUiBlock, uiHasFence, uiMayReferenceHost } from './compiler.ts';
 import { copyUiValue, evaluateUiExpression, parseUiExpression, sameUiValue } from './expression.ts';
 import { UiBlockSchema, UiNodeSchema } from './protocol.ts';
@@ -489,7 +489,8 @@ describe('open wire and agent text', () => {
         expect(names).toContain('TextField value (text: label)');
         expect(names).toContain('Option value (text: label)');
 
-        for (const [name, entry] of Object.entries(UI_CATALOG)) {
+        for (const name of UI_ANNOUNCED) {
+            const entry = UI_CATALOG[name];
             const line = names.split('\n').find((candidate) => candidate.startsWith(`${entry.group}: `))!;
             const own = new RegExp(`(?:: |, )${name}( [^,(]*)?(?: \\(text: \\w+\\))?(?:,|$)`).exec(line);
             expect(own, name).not.toBeNull();

@@ -23,6 +23,8 @@ import { CHIP_TAG, rehypeChips, rehypeNamedReferences, remarkImageChips, type Ch
 import { rehypeFadeWords } from './rehype-fade';
 import { remarkChatGfm } from './remark-chat-gfm';
 import { remarkHtmlAsText, remarkLineBreakTags } from './remark-html-as-text';
+import { repoLink } from './repo-link';
+import { linkText, RepoChip } from './RepoChip';
 
 type ShellCodeBlockReply = Pick<ShellCodeBlockContext, 'scopeId' | 'chatId' | 'itemId'> & { streaming: boolean };
 
@@ -228,6 +230,12 @@ function MarkdownLink({ href, children }: { href?: string; children?: ReactNode 
 }
 
 function ExternalLink({ href, children }: { href?: string; children?: ReactNode }) {
+    const repo = href === undefined ? null : repoLink(href);
+
+    if (repo !== null) {
+        return <RepoChip link={repo} url={href!} text={linkText(children)} />;
+    }
+
     return (
         <a href={href} target="_blank" rel="noreferrer">
             {children}

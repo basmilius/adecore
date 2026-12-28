@@ -95,7 +95,7 @@ test('keeps headings, lists, images and raw addresses out of prose', () => {
 
 test('joins a run of text and inline nodes into one padded paragraph between the cards of the block', () => {
     const markup = drawn('Before <Tag>t</Tag> after\n<Steps><Step state="done">One</Step></Steps>\n  ');
-    expect(markup).toMatch(/<div class="text-xs text-text">Before <span[^>]*>.*<\/span> after\s*<\/div><ol class="chat-ui-nodes/);
+    expect(markup).toMatch(/<div class="wrap-break-word text-text">Before <span[^>]*>t<\/span> after\s*<\/div><\/div><div[^>]*><ol class="chat-ui-nodes/);
 });
 
 test('sets prose and cards a block gap apart and draws no part for the newline between two fences', () => {
@@ -156,7 +156,9 @@ test('an answered block restores its selected input and closes every choice and 
     expect(answered).toContain('Build 4');
     expect(answered).toContain('aria-disabled="true"');
     expect(answered).toMatch(closedInput);
-    expect(answered).toMatch(/Answered|blocks\.answered/);
+    // The chosen line says it itself, so the foot does not repeat it.
+    expect(answered).toMatch(/>Sent<|>Queued</);
+    expect(answered).not.toContain('Answered with');
 });
 
 test('a jump highlights only its original block revision and leaves both blocks focusable', () => {

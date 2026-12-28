@@ -1,0 +1,271 @@
+import { isUiComponent, UI_CATALOG } from './catalog.ts';
+import type { UiSyntaxNode } from './syntax.ts';
+
+const GALLERY_IMAGES = UI_CATALOG.Gallery.count.max;
+
+/* A Markdown image that stands for a chat attachment, `![alt](attachment:id "caption")`; `latest` is the last generated one. */
+const IMAGE = /!\[((?:[^\]\\\r\n]|\\.)*)\]\(attachment:([^\s)]+)(?:[ \t]+"([^"\r\n]*)")?\)/g;
+const IMAGE_LINE = new RegExp(`^ {0,3}(?:${IMAGE.source}[ \\t]*)+\\r?\\n?$`);
+
+/* One line of a list with a box in front, `- [x] Done`. */
+const TASK = /^ {0,3}(?:[-*+]|\d{1,9}[.)])[ \t]+\[([ xX])\][ \t]+(\S.*?)[ \t]*$/;
+const TABLE_RULE = /^ {0,3}\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
+
+/* The components that stack what stands in them, where a table or a list of tasks written as Markdown is one. */
+const STACKS: ReadonlySet<string | undefined> = new Set([undefined, 'Tab', 'Section', 'Pane']);
+
+/* A cheap test for whether `text` may name an attachment as an image, before a compiler is worth creating. */
+export function uiHasAttachedImage(text: string): boolean {
+    return text.includes('](attachment:');
+}
+
+export function isUiImageLine(line: string): boolean {
+    return uiHasAttachedImage(line) && IMAGE_LINE.test(line);
+}
+
+function attribute(name: string, value: string): string {
+    return `${name}={${JSON.stringify(value)}}`;
+}
+
+/* The images of one or more lines as the block an agent could have written: one Image, or a Gallery of several. */
+export function uiImageSource(lines: string): string {
+    const images = [...lines.matchAll(IMAGE)].map(([, written = '', id = '', title]) => {
+        const alt = written.replace(/\\(.)/g, '$1').trim();
+        const caption = title?.trim() || alt;
+        const target = id === 'latest' ? 'generated="latest"' : attribute('attachment', id);
+
+        return `<Image ${target}${alt === '' ? '' : ` ${attribute('alt', alt)}`}>${caption === '' ? '' : `{${JSON.stringify(caption)}}`}</Image>`;
+    });
+
+    if (images.length === 1) {
+        return images[0]!;
+    }
+
+    const galleries = Array.from({ length: Math.ceil(images.length / GALLERY_IMAGES) }, (_, i) => images.slice(i * GALLERY_IMAGES, (i + 1) * GALLERY_IMAGES));
+
+    return galleries.map((gallery) => `<Gallery>${gallery.join('')}</Gallery>`).join('');
+}
+
+interface Line {
+    text: string;
+    start: number;
+    end: number;
+}
+
+function linesOf(text: string): Line[] {
+    const lines: Line[] = [];
+    let start = 0;
+
+    while (start < text.length) {
+        const feed = text.indexOf('\n', start);
+        const end = feed === -1 ? text.length : feed + 1;
+        lines.push({ text: text.slice(start, end).replace(/\r?\n$/, ''), start, end });
+        start = end;
+    }
+
+    return lines;
+}
+
+/* The cells of a table row as plain text, since a cell draws no Markdown: marks go and a link keeps its words. */
+function cellsOf(line: string): string[] {
+    const cells = line
+        .trim()
+        .replace(/^\|/, '')
+        .replace(/(?<!\\)\|$/, '')
+        .split(/(?<!\\)\|/);
+
+    return cells.map((cell) =>
+        cell
+            .replaceAll('\\|', '|')
+            .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+            .replace(/\*\*([^*]+)\*\*/g, '$1')
+            .replace(/`([^`]+)`/g, '$1')
+            .trim()
+    );
+}
+
+class Lowering {
+    private readonly source: UiSyntaxNode;
+    private count = 0;
+
+    constructor(source: UiSyntaxNode) {
+        this.source = source;
+    }
+
+    node(type: string, from: number, to: number, rest: Partial<UiSyntaxNode> = {}): UiSyntaxNode {
+        return {
+            id: `${this.source.id}:md${this.count++}`,
+            type,
+            props: {},
+            children: [],
+            complete: true,
+            start: this.source.start + from,
+            end: this.source.start + to,
+            ...rest
+        };
+    }
+
+    text(text: string, from: number, to: number): UiSyntaxNode {
+        return this.node('$text', from, to, { text });
+    }
+}
+
+/* The table that starts at `index`, or null: a row of titles, a rule of as many cells, and every row after it. */
+function tableAt(lines: readonly Line[], index: number, lowering: Lowering): { node: UiSyntaxNode; next: number } | null {
+    const head = lines[index]!;
+    const rule = lines[index + 1];
+
+    if (!head.text.includes('|') || rule === undefined || !rule.text.includes('|') || !TABLE_RULE.test(rule.text)) {
+        return null;
+    }
+
+    const titles = cellsOf(head.text);
+
+    if (titles.length !== cellsOf(rule.text).length) {
+        return null;
+    }
+
+    const rows: Record<string, string>[] = [];
+    let next = index + 2;
+
+    while (next < lines.length && lines[next]!.text.includes('|')) {
+        const cells = cellsOf(lines[next]!.text);
+        rows.push(Object.fromEntries(titles.map((_, at) => [`c${at + 1}`, cells[at] ?? ''])));
+        next += 1;
+    }
+
+    const node = lowering.node('Table', head.start, lines[next - 1]!.end, { props: { rows: { kind: 'literal', value: rows } } });
+
+    node.children = titles.map((title, at) =>
+        lowering.node('Column', head.start, head.end, {
+            props: { key: { kind: 'literal', value: `c${at + 1}` }, title: { kind: 'literal', value: title } }
+        })
+    );
+
+    return { node, next };
+}
+
+function stepsAt(lines: readonly Line[], index: number, lowering: Lowering): { node: UiSyntaxNode; next: number } | null {
+    const steps: UiSyntaxNode[] = [];
+    let next = index;
+
+    while (next < lines.length) {
+        const line = lines[next]!;
+        const task = TASK.exec(line.text);
+
+        if (task === null) {
+            break;
+        }
+
+        const step = lowering.node('Step', line.start, line.end, { props: { state: { kind: 'literal', value: task[1] === ' ' ? 'pending' : 'done' } } });
+        step.children = [lowering.text(task[2]!, line.start, line.end)];
+        steps.push(step);
+        next += 1;
+    }
+
+    return steps.length === 0 ? null : { node: lowering.node('Steps', lines[index]!.start, lines[next - 1]!.end, { children: steps }), next };
+}
+
+/* The tables and the lists of tasks in a text, as the Table and the Steps they stand for, between the text around them. */
+function lowerText(source: UiSyntaxNode): UiSyntaxNode[] {
+    const text = source.text ?? '';
+
+    if (!text.includes('|') && !text.includes('[')) {
+        return [source];
+    }
+
+    const lowering = new Lowering(source);
+    const lines = linesOf(text);
+    const nodes: UiSyntaxNode[] = [];
+    let index = 0;
+    let from = 0;
+
+    const closeText = (to: number) => {
+        const between = text.slice(from, to);
+
+        if (between.trim() !== '') {
+            nodes.push(lowering.text(between, from, to));
+        }
+    };
+
+    while (index < lines.length) {
+        const found = tableAt(lines, index, lowering) ?? stepsAt(lines, index, lowering);
+
+        if (found === null) {
+            index += 1;
+
+            continue;
+        }
+
+        closeText(lines[index]!.start);
+        nodes.push(found.node);
+        index = found.next;
+        from = lines[index - 1]!.end;
+    }
+
+    if (nodes.length === 0) {
+        return [source];
+    }
+
+    closeText(text.length);
+
+    return nodes;
+}
+
+export function lowerUiMarkdown(children: readonly UiSyntaxNode[], parent: string | undefined): readonly UiSyntaxNode[] {
+    return STACKS.has(parent) && children.some((child) => child.type === '$text')
+        ? children.flatMap((child) => (child.text === undefined ? [child] : lowerText(child)))
+        : children;
+}
+
+function isBlank(node: UiSyntaxNode): boolean {
+    return node.type === '$text' && node.expression === undefined && (node.text ?? '').trim() === '';
+}
+
+/* Whether a child is a Section for certain: one still arriving may yet turn out to be the start of a Sections tag. */
+function isSection(node: UiSyntaxNode): boolean {
+    return node.type === 'Section' && (node.complete || Object.keys(node.props).length > 0 || node.children.length > 0);
+}
+
+/* Every run of Section children written without their Sections, in one of their own. */
+export function gatherUiSections(children: readonly UiSyntaxNode[], parent: string | undefined): readonly UiSyntaxNode[] {
+    if (parent === 'Sections' || !children.some(isSection) || (parent !== undefined && !isUiComponent(parent))) {
+        return children;
+    }
+
+    const gathered: UiSyntaxNode[] = [];
+    let run: UiSyntaxNode | null = null;
+
+    for (const child of children) {
+        if (isSection(child)) {
+            if (run === null) {
+                run = {
+                    id: `${child.id}:sections`,
+                    type: 'Sections',
+                    props: {},
+                    children: [],
+                    complete: true,
+                    gathered: true,
+                    start: child.start,
+                    end: child.end
+                };
+                gathered.push(run);
+            }
+
+            run.children.push(child);
+            run.complete = child.complete;
+            run.end = child.end;
+
+            continue;
+        }
+
+        if (isBlank(child) && run !== null) {
+            continue;
+        }
+
+        run = null;
+        gathered.push(child);
+    }
+
+    return gathered;
+}

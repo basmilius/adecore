@@ -12,7 +12,12 @@ export interface UiTableColumn {
 
     /* The tone of a tag cell, by the text it shows. */
     tones?: Readonly<Record<string, UiTone>>;
+
+    /* Yes, partly and no as marks. */
+    check?: boolean;
 }
+
+export type UiTableMark = 'yes' | 'partly' | 'no';
 
 /* What one cell shows, decided before drawing so a value of the wrong kind never reaches a formatter. */
 export type UiTableCell =
@@ -21,7 +26,9 @@ export type UiTableCell =
     | { kind: 'number'; as: 'number' | 'bytes' | 'duration' | 'percent'; value: number }
     | { kind: 'date'; at: number }
     | { kind: 'file'; path: string }
-    | { kind: 'tag'; text: string };
+    | { kind: 'tag'; text: string }
+    /* `text` is what stands behind the mark, or empty. */
+    | { kind: 'check'; mark: UiTableMark; text: string };
 
 /* Rows shown before a person asks for all of them. */
 export const UI_TABLE_ROWS = 50;
@@ -56,7 +63,7 @@ export function uiTableColumns(node: UiViewNode<UiProps<'Table'>>): UiTableColum
 
             seen.add(props.key);
 
-            return [{ key: props.key, title: props.title ?? props.key, unit: props.unit, as: props.as ?? 'text', tones: props.tones }];
+            return [{ key: props.key, title: props.title ?? props.key, unit: props.unit, as: props.as ?? 'text', tones: props.tones, check: props.check }];
         });
     }
 
@@ -64,7 +71,8 @@ export function uiTableColumns(node: UiViewNode<UiProps<'Table'>>): UiTableColum
 
     for (const row of rows) {
         for (const key of Object.keys(row)) {
-            if (!keys.includes(key)) {
+            // The note already stands under the first cell of its row.
+            if (!keys.includes(key) && key !== node.props.note) {
                 keys.push(key);
             }
         }
@@ -96,6 +104,17 @@ function numberOf(value: unknown): number | null {
     return null;
 }
 
+/* Yes, partly or no, also as a boolean, with the words behind it. Null for anything else, such as "unknown". */
+function markOf(value: unknown): { mark: UiTableMark; text: string } | null {
+    if (typeof value === 'boolean') {
+        return { mark: value ? 'yes' : 'no', text: '' };
+    }
+
+    const [, mark, words = ''] = typeof value === 'string' ? (/^\s*(yes|partly|no)\s*(?:[:,]\s*(.*?)\s*)?$/is.exec(value) ?? []) : [];
+
+    return mark === undefined ? null : { mark: mark.toLowerCase() as UiTableMark, text: words };
+}
+
 /*
  * A duration is in milliseconds, a percent is the number before the sign (`12.5` reads 12.5%) and a date is
  * milliseconds since the epoch or an ISO string; anything else reads as text.
@@ -103,6 +122,12 @@ function numberOf(value: unknown): number | null {
 export function uiTableCell(value: unknown, column: UiTableColumn): UiTableCell {
     if (value === undefined || value === null || value === '') {
         return { kind: 'empty' };
+    }
+
+    if (column.check === true) {
+        const mark = markOf(value);
+
+        return mark === null ? { kind: 'text', text: textOf(value) } : { kind: 'check', ...mark };
     }
 
     switch (column.as) {
@@ -153,6 +178,8 @@ export function uiTableSort(sort: string | undefined, columns: readonly UiTableC
     return key !== undefined && drawn(key) ? { key, descending: direction!.toLowerCase() === 'desc' } : null;
 }
 
+const MARK_ORDER: Readonly<Record<UiTableMark, number>> = { yes: 2, partly: 1, no: 0 };
+
 function sortValue(cell: UiTableCell): number | string | null {
     switch (cell.kind) {
         case 'empty':
@@ -163,6 +190,8 @@ function sortValue(cell: UiTableCell): number | string | null {
             return cell.at;
         case 'file':
             return cell.path;
+        case 'check':
+            return MARK_ORDER[cell.mark];
         case 'text':
         case 'tag':
             return cell.text;

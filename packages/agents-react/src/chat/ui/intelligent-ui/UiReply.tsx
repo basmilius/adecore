@@ -30,13 +30,16 @@ import { DiffFallbackBoundary } from '../diff/DiffFallbackBoundary';
 import { ReplyMarkdown } from '../Markdown';
 import { rehypeFadeWords } from '../rehype-fade';
 import { UiReplyNavigationContext } from '../reply-context';
+import { repoLink } from '../repo-link';
+import { linkText, RepoChip } from '../RepoChip';
 import { UiPageMemory } from './block-local';
+import { uiIsBlank, uiIsInline } from './block-parts';
 import { uiChildrenOf, revealUiSource, uiLiveChoiceReason, uiUrlDomain } from './node-text';
 import { UI_RENDERERS } from './registry';
 import type { UiRenderContext, UiRenderer } from './render-context';
 import { UiSourceCitation } from './renderers/content';
 import { uiReplyParts } from './reply-parts';
-import { UiBlockFrame } from './UiBlockFrame';
+import { UI_BLOCK, UiBlockFrame } from './UiBlockFrame';
 import { UiFallbackPart } from './UiFallbackPart';
 import { useUiDiffs } from './use-ui-diffs';
 import { useUiLinks } from './use-ui-links';
@@ -62,24 +65,22 @@ function localState(key: string, block: UiBlock, answered?: ChatUiAnswer): UiSta
     return state;
 }
 
-/* The block itself, as the parent of its top-level nodes. */
-const BLOCK = '$block';
-
 /*
  * Parents whose text is read as written: a short tag, and the labels of controls, whose accessible
  * name and sent text are that same string.
  */
 const LITERAL_PARENTS = new Set(['Tag', 'Choice', 'Item', 'Switch', 'Button', 'Leaf']);
 
-/* Parents that stack their children, where a run of text and inline nodes is one paragraph. */
+/*
+ * Parents that stack their children, where a run of text and inline nodes is one paragraph. It takes its size
+ * from what it stands in: a card is a shade smaller than the text of the reply, and a loose block is that text.
+ */
 const PARAGRAPHS: Readonly<Record<string, string>> = {
-    [BLOCK]: 'text-xs text-text',
-    Tab: 'text-xs text-text',
-    Pane: 'text-xs text-text',
-    Section: 'text-xs text-text-muted'
+    [UI_BLOCK]: 'wrap-break-word text-text',
+    Tab: 'wrap-break-word text-text',
+    Pane: 'wrap-break-word text-text',
+    Section: 'wrap-break-word text-text-muted'
 };
-
-const LINKS = new Set(['File', 'Diff', 'Commit', 'Node']);
 
 /* Constructs that would start a block or load an image stay text; without GFM a table never forms. */
 const BLOCK_CONSTRUCTS = [
@@ -213,6 +214,12 @@ function ProseLink({ href, children }: { href?: string; children?: ReactNode }) 
         return children;
     }
 
+    const repo = repoLink(href);
+
+    if (repo !== null) {
+        return <RepoChip link={repo} url={href} text={linkText(children)} onOpen={() => openUrl(href)} />;
+    }
+
     return (
         <Tooltip label={uiUrlDomain(href)}>
             <button type="button" className="cursor-pointer text-accent underline underline-offset-2 select-text" onClick={() => openUrl(href)}>
@@ -276,25 +283,6 @@ function writtenTexts(nodes: readonly UiNode[], into = new Map<string, boolean>(
     return into;
 }
 
-function isInline(node: UiViewNode): boolean {
-    if (node.type === '$text') {
-        return true;
-    }
-
-    if (node.error !== undefined) {
-        return false;
-    }
-
-    // An open Diff is a tile of its own, also while its host has not answered or never will.
-    const chip = LINKS.has(node.type) && node.children.length === 0 && !(node.type === 'Diff' && node.props.open === true);
-
-    return node.type === 'Tag' || node.type === 'Keys' || chip;
-}
-
-function isBlank(node: UiViewNode): boolean {
-    return node.type === '$text' && String(node.props.text ?? '').trim() === '';
-}
-
 interface UiNodesProps {
     nodes: readonly UiViewNode[];
     parent: string;
@@ -343,7 +331,7 @@ function UiNodes({ nodes, parent, texts, context }: UiNodesProps): ReactNode {
     let run: UiViewNode[] = [];
 
     const close = () => {
-        if (run.some((node) => !isBlank(node))) {
+        if (run.some((node) => !uiIsBlank(node))) {
             output.push(
                 <div key={`run:${run[0]!.id}`} className={paragraph}>
                     {run.map(drawn)}
@@ -355,7 +343,7 @@ function UiNodes({ nodes, parent, texts, context }: UiNodesProps): ReactNode {
     };
 
     for (const node of nodes) {
-        if (isInline(node)) {
+        if (uiIsInline(node)) {
             run.push(node);
 
             continue;
@@ -391,12 +379,12 @@ function UiNodeBody({
         );
     }
 
-    if (node.error !== undefined) {
-        return <UiFallbackPart fallback={node.fallback} problem={{ kind: 'failed' }} />;
-    }
-
     if (!isUiComponent(node.type)) {
         return <UiFallbackPart fallback={node.fallback} problem={{ kind: 'unknown', component: node.type }} />;
+    }
+
+    if (node.error !== undefined) {
+        return <UiFallbackPart fallback={node.fallback} problem={{ kind: 'failed' }} />;
     }
 
     const Renderer = UI_RENDERERS[node.type] as UiRenderer<Record<string, unknown>> | null;
@@ -410,6 +398,10 @@ function UiNodeBody({
             <UiNodes nodes={node.children} parent={node.type} texts={texts} context={context} />
         </Renderer>
     );
+}
+
+function hasNode(nodes: readonly UiViewNode[], id: string): boolean {
+    return nodes.some((node) => node.id === id || hasNode(node.children, id));
 }
 
 /* What names a block and whether it still streams; the rest of its render context the block works out itself. */
@@ -542,6 +534,8 @@ function UiBlockBody({
                   : undefined
     };
 
+    // The row that was picked says so itself, so the foot only speaks for a choice the block no longer has.
+    const gone = answered !== undefined && !(answered.revision === block.revision && hasNode(evaluation.nodes, answered.choiceId));
     const unknown = block.catalogVersion !== UI_CATALOG_VERSION;
     const failed = !unknown && !block.nodes.length && block.diagnostics.length > 0;
     const shownAsText = unknown ? t('blocks.unreadable') : failed ? block.diagnostics[0].message : undefined;
@@ -549,22 +543,20 @@ function UiBlockBody({
     return (
         <div ref={setElement} className="relative" data-ui-block={block.id} data-ui-revision={block.revision} tabIndex={-1}>
             {flashing && <span key={flash.nonce} className="chat-flash pointer-events-none absolute inset-0 rounded-lg" aria-hidden />}
-            <UiBlockFrame
-                live={queries.live}
-                nodes={evaluation.nodes}
-                phase={context.phase}
-                fixes={[...block.diagnostics, ...evaluation.diagnostics].filter((diagnostic) => diagnostic.severity !== 'warning')}
-                shownAsText={shownAsText}
-                answered={answered}
-            >
-                {unknown || failed ? (
-                    <ReplyMarkdown text={block.fallback} streaming={false} />
-                ) : (
-                    <CitationContext value={citations}>
-                        <UiNodes nodes={evaluation.nodes} parent={BLOCK} texts={texts} context={rendering} />
-                    </CitationContext>
-                )}
-            </UiBlockFrame>
+            <CitationContext value={citations}>
+                <UiBlockFrame
+                    live={queries.live}
+                    nodes={evaluation.nodes}
+                    phase={context.phase}
+                    fixes={[...block.diagnostics, ...evaluation.diagnostics].filter((diagnostic) => diagnostic.severity !== 'warning')}
+                    shownAsText={shownAsText}
+                    answered={gone ? answered : null}
+                    context={rendering}
+                    draw={(nodes, parent) => <UiNodes nodes={nodes} parent={parent} texts={texts} context={rendering} />}
+                >
+                    {unknown || failed ? <ReplyMarkdown text={block.fallback} streaming={false} /> : undefined}
+                </UiBlockFrame>
+            </CitationContext>
         </div>
     );
 }

@@ -61,7 +61,9 @@ function markup(source: string, context: Partial<UiRenderContext> = {}, final = 
     const full = { ...CONTEXT, ...context };
     const { nodes } = evaluate(source, final);
 
-    return renderToStaticMarkup(createElement(ChatHostProvider, { host }, createElement(Frame, { nodes, phase: full.phase }, drawn(nodes, full))));
+    const frame = createElement(Frame, { nodes, phase: full.phase, context: full, draw: (some) => drawn(some, full) });
+
+    return renderToStaticMarkup(createElement(ChatHostProvider, { host }, frame));
 }
 
 const REVIEW =
@@ -99,14 +101,37 @@ describe('the frame of a block', () => {
     test('names the block by its Summary, gives only the head an icon, and says nothing in an empty footer', () => {
         const html = markup('<Summary tone="danger">Head</Summary><Summary tone="success">Sub</Summary>');
         expect(html).toContain('role="group" aria-label="Head"');
-        expect(html).toContain('lucide-octagon-alert');
+        expect(html).toContain('lucide-circle-x');
         expect(html).not.toContain('lucide-circle-check');
-        expect(html).not.toContain('border-t');
+        expect(html).not.toContain('Shown as text');
         expect(html).not.toContain('aria-busy');
     });
 
+    test('takes its name and total from the one component it is about, and folds the rest under them', () => {
+        const checks = markup('<Checks><Check>Types</Check><Check done={false}>Windows</Check></Checks>');
+        expect(checks).toContain('role="group" aria-label="Checked"');
+        expect(checks).toContain('>1 done, 1 not</span>');
+        expect(checks).toMatch(/<button type="button" aria-label="Checked" aria-expanded="true"/);
+
+        // Two of them share no name, so the card stands without a head.
+        const both = markup('<Checks><Check>Types</Check></Checks><Findings><Finding title="Slow">Seen once.</Finding></Findings>');
+        expect(both).toContain('role="group" aria-label="Interactive block"');
+        expect(both).not.toContain('1 finding');
+    });
+
+    test('a badge says where the block stands, so the head leaves the totals out', () => {
+        const steps = '<Steps><Step state="done">One</Step><Step>Two</Step></Steps>';
+        expect(markup(`<Summary>Release</Summary>${steps}`)).toContain('1 of 2');
+        expect(markup(`<Summary badge="Halfway">Release</Summary>${steps}`)).not.toContain('1 of 2');
+    });
+
+    test('words, links and pictures alone stand in the reply without a card', () => {
+        expect(markup('See <File path="src/http.ts"/>.')).not.toContain('border-border');
+        expect(markup('See <File path="src/http.ts"/>.<Stats><Stat label="Tests" value={3}/></Stats>')).toContain('border-border');
+    });
+
     test('holds a skeleton while the fence has no node yet, and is busy while it streams', () => {
-        const html = renderToStaticMarkup(createElement(Frame, { nodes: [], phase: 'streaming' }));
+        const html = renderToStaticMarkup(createElement(Frame, { nodes: [], phase: 'streaming', draw: () => null }));
         expect(html).toContain('aria-busy="true"');
         expect(html).toContain('animate-pulse');
         expect(html).toContain('aria-label="Interactive block"');
@@ -117,6 +142,7 @@ describe('the frame of a block', () => {
             createElement(Frame, {
                 nodes: [],
                 phase: 'final',
+                draw: () => null,
                 live: { state: 'fresh', sources: ['launch.status'], readAt: null },
                 answered: { label: 'Fix 2', at: Date.UTC(2026, 9, 9, 12, 7) },
                 fixes: [
@@ -127,7 +153,7 @@ describe('the frame of a block', () => {
             })
         );
 
-        const order = ['Live', 'Not read', 'Fix 2', '2 notes', 'Shown as text', 'The block is too large to draw'];
+        const order = ['Not read', 'Fix 2', '2 notes', 'Shown as text', 'The block is too large to draw'];
         expect(order.map((words) => html.indexOf(words))).toEqual([...order.map((words) => html.indexOf(words))].sort((a, b) => a - b));
         expect(order.every((words) => html.includes(words))).toBe(true);
         expect(html).toContain('unknown_prop');
@@ -160,7 +186,7 @@ test('closed choices of a live block say whether data is still read or why a rea
         'The chat that made this no longer has access.'
     );
 
-    expect(uiLiveChoiceReason(t, { state: 'failed', sources, readAt: null, source: 'status' })).toBe('Could not read status');
+    expect(uiLiveChoiceReason(t, { state: 'failed', sources, readAt: null, source: 'status' })).toBe('Could not read status.');
 });
 
 test('a checklist, a list of sources and a table each have a name', () => {
@@ -220,9 +246,8 @@ describe('choices', () => {
         const { nodes } = evaluate(REVIEW);
         const choiceId = nodes.find((node) => node.type === 'Choices')!.children.find((node) => node.type === 'Choice')!.id;
         const sent = markup(REVIEW, { onChoose: () => undefined, answer: { choiceId, state: 'sent' } });
-        expect(sent).toContain('Sent');
-        expect(sent).toContain('ring-accent');
-        expect(sent).toContain('opacity-50');
+        expect(sent).toContain('>Sent</span>');
+        expect(sent.match(/opacity-60/g)).toHaveLength(1);
         expect(markup(REVIEW, { onChoose: () => undefined, answer: { choiceId, state: 'queued' } })).toContain('Queued');
         const failed = markup(REVIEW, { onChoose: () => undefined, failedChoiceId: choiceId });
         expect(failed).toContain('role="alert"');
@@ -244,11 +269,10 @@ describe('long text', () => {
     test('a short badge of a summary is a tag in its tone at the end of the row, and its detail a muted line under the title', () => {
         const html = markup('<Summary tone="success" badge="v2.4.0" detail="Published 4 minutes ago">The release is live</Summary>');
         expect(html).toMatch(/<\/div><span class="[^"]*whitespace-nowrap[^"]*bg-status-idle\/15 text-status-idle[^"]*">v2\.4\.0<\/span><\/div>/);
-        // On the surface of a tone the detail is the full text color, which muted text does not read on.
-        expect(html).toContain('<p class="text-xs wrap-break-word text-text">Published 4 minutes ago</p>');
-        expect(markup('<Summary detail="Since Monday">Release overview</Summary>')).toContain(
-            '<p class="text-xs wrap-break-word text-text-muted">Since Monday</p>'
-        );
+        expect(html).toMatch(/<p class="[^"]*text-text-muted">Published 4 minutes ago<\/p>/);
+        // Good news keeps a gray icon, and says so in words.
+        expect(html).not.toMatch(/lucide-circle-check[^>]*text-(positive|status-idle)/);
+        expect(html).toContain('<span class="sr-only">Success: </span>');
         expect(markup('<Summary badge="Draft">Release overview</Summary>')).toMatch(/bg-text\/7 text-text-muted[^"]*">Draft<\/span>/);
     });
 });
@@ -316,7 +340,7 @@ describe('local inputs', () => {
         const field = (value: string, extra = '') => `$q = "${value}"\n<TextField value={$q} maxLength={10} placeholder="Name"${extra}>Who</TextField>`;
 
         const html = markup(field('Ada'));
-        expect(html).toMatch(/<label for="[^"]+" class="px-0.5 text-2xs text-text-muted">Who<\/label>/);
+        expect(html).toMatch(/<label for="[^"]+"[^>]*>Who<\/label>/);
         expect(html).toContain('maxLength="10"');
         expect(html).toContain('placeholder="Name"');
         expect(html).toContain('value="Ada"');
@@ -330,7 +354,7 @@ describe('local inputs', () => {
 
     test('a multiline text field is a textarea with the same label, limit and count', () => {
         const html = markup('$note = "Line one"\n<TextField value={$note} maxLength={10} placeholder="Why" multiline>Note</TextField>');
-        expect(html).toMatch(/<label for="([^"]+)" class="px-0.5 text-2xs text-text-muted">Note<\/label><textarea id="\1"/);
+        expect(html).toMatch(/<label for="([^"]+)"[^>]*>Note<\/label><span[^>]*><textarea id="\1"/);
         expect(html).toContain('maxLength="10"');
         expect(html).toContain('placeholder="Why"');
         expect(html).toContain('>Line one</textarea>');
@@ -385,22 +409,24 @@ describe('local inputs', () => {
 describe('text and status', () => {
     test('progress reads its value against its max or as a percentage and wears its tone on the reading, with the icon and the word of the tone, and a detail under the bar', () => {
         const html = markup('<Progress value={7} max={12} tone="warning" detail="Two files need a hand">Files migrated</Progress>');
-        expect(html).toContain('<span class="text-status-needs-you">7 of 12</span>');
+        expect(html).toMatch(/<span aria-hidden="true" class="[^"]*text-status-needs-you">.*7 of 12<\/span>/);
         expect(html).toContain('lucide-triangle-alert');
         expect(html).toContain('aria-valuetext="7 of 12, Warning"');
         expect(html).toContain('<p class="text-2xs wrap-anywhere text-text-muted">Two files need a hand</p>');
         const quiet = markup('<Progress value={46}>Share</Progress>');
-        expect(quiet).toContain('<span class="text-text-muted">46%</span>');
+        expect(quiet).toMatch(/<span aria-hidden="true" class="[^"]*text-text-muted">46%<\/span>/);
         expect(quiet).toContain('aria-valuetext="46%"');
         expect(quiet).not.toContain('lucide-');
     });
 
-    test('steps stand in one tile on a rail, and only a failed step says its state in sight', () => {
-        const html = markup('<Steps><Step state="done" detail="4 min">Unit tests</Step><Step state="failed">Integration</Step><Step>Release</Step></Steps>');
-        expect(html.match(/bg-ui-tile/g)).toHaveLength(1);
-        expect(html).toContain('<ol class="chat-ui-nodes chat-ui-flat ');
+    test('steps are one list, where a step that went another way says its state in sight, and what it waits for under it', () => {
+        const html = markup(
+            '<Steps><Step state="done" detail="4 min">Unit tests</Step><Step state="failed">Integration</Step><Step until="the build is green">Release</Step></Steps>'
+        );
+
         expect(html.match(/<li /g)).toHaveLength(3);
-        expect(html).toContain('<span class="text-2xs text-status-error">Failed</span>');
+        expect(html).toContain('<span class="text-2xs text-text-muted">Failed</span>');
+        expect(html).toContain('Done when the build is green');
         expect(html).toContain('<span class="sr-only">Done</span>');
         expect(html).toContain('<span class="sr-only">Waiting</span>');
         expect(html).toContain('>4 min</span>');
@@ -481,15 +507,10 @@ describe('text and status', () => {
 
     test('a stat says how it changed without coloring it unless it has a tone', () => {
         const html = markup('<Stats><Stat label="Cold start" value={1.42} previous={1.9} unit="s"/></Stats>');
-        expect(html).toContain('25% from 1.9 s');
-        expect(html).toContain('tabular-nums text-text-muted');
-        expect(html).toContain('<span aria-hidden="true">-25%</span>');
-        expect(html).toContain('lucide-arrow-down');
-        // A change from zero has no percentage, so it shows what it came from.
+        expect(html).not.toContain('25% from 1.9 s');
+        expect(html).toMatch(/tabular-nums text-text-muted">-0\.48 from 1\.9<\/span>/);
         const fromZero = markup('<Stats><Stat label="Tests" value={3} previous={0} tone="danger"/></Stats>');
-        expect(fromZero).toContain('tabular-nums text-status-error');
-        expect(fromZero).toContain('<span aria-hidden="true">0</span>');
-        expect(markup('<Stats><Stat label="Tests" value={6777} previous={6412}/></Stats>')).toContain('<span aria-hidden="true">+5.7%</span>');
+        expect(fromZero).toMatch(/tabular-nums text-status-error">\+3 from 0<\/span>/);
     });
 
     test('a stat sets its unit apart from the value, except a percent sign, and a value in words stands as written', () => {
@@ -498,16 +519,16 @@ describe('text and status', () => {
         expect(html).toContain('tabular-nums">71%</span></div>');
         const words = markup('<Stats><Stat label="State" value="Ready" unit="min" previous={3}/></Stats>');
         expect(words).toContain('tabular-nums">Ready</span></div>');
-        expect(words).not.toContain('lucide-arrow');
+        expect(words).not.toContain('from 3');
     });
 
     test('a stat draws its trend as a line in the color of its tone, named by its first and last value', () => {
         const html = markup('<Stats><Stat label="Latency" value={48} unit="ms" tone="success" trend={[60, 55, 48]}/></Stats>');
-        expect(html).toContain('<svg role="img" aria-label="Trend from 60 ms to 48 ms" viewBox="0 0 100 24"');
-        expect(html).toContain('class="h-6 w-full text-positive"');
-        expect(html).toContain('d="M0,2 L50,10.33 L100,22"');
+        expect(html).toContain('<svg role="img" aria-label="Trend from 60 ms to 48 ms" viewBox="0 0 100 20"');
+        expect(html).toMatch(/<svg role="img"[^>]*text-positive/);
+        expect(html).toContain('d="M0,2 L50,8.67 L100,18"');
         // A course that never moves is a level line, not a division by nothing.
-        expect(markup('<Stats><Stat label="Errors" value={0} trend={[0, 0]}/></Stats>')).toContain('d="M0,12 L100,12"');
+        expect(markup('<Stats><Stat label="Errors" value={0} trend={[0, 0]}/></Stats>')).toContain('d="M0,10 L100,10"');
         expect(markup('<Stats><Stat label="Errors" value={0}/></Stats>')).not.toContain('<svg role="img"');
     });
 
@@ -525,7 +546,7 @@ describe('text and status', () => {
 
         expect(asked.map(([, prop]) => prop)).toEqual(['value']);
         expect(changed).toMatch(/<span class="chat-ui-changed min-w-0 truncate text-lg font-semibold text-text tabular-nums">4<\/span>/);
-        expect(changed).toContain('100% from 2');
+        expect(changed).toContain('+2 from 2');
         expect(markup(source, { liveValue: () => ({ previous: 4.001, changed: true, stale: false }) })).not.toContain('chat-ui-changed');
         // The node around a stale value dims it; the value itself keeps its color.
         const stale = markup(source, { liveValue: () => ({ changed: true, stale: true }) });
@@ -683,10 +704,12 @@ describe('entity lists', () => {
     test('are tiles up to four entries and a list from five, unless layout says which', () => {
         const entries = (count: number) => Array.from({ length: count }, (_, index) => `<Entry label="k${index}">v${index}</Entry>`).join('');
 
-        expect(markup(`<EntityList>${entries(4)}</EntityList>`)).not.toContain('<dl');
-        expect(markup(`<EntityList>${entries(5)}</EntityList>`)).toContain('<dl');
-        expect(markup(`<EntityList layout="list">${entries(2)}</EntityList>`)).toContain('<dl');
-        expect(markup(`<EntityList layout="tiles">${entries(6)}</EntityList>`)).not.toContain('<dl');
+        const tiled = (source: string) => /<dl class="[^"]*\bgrid\b/.test(markup(source));
+
+        expect(tiled(`<EntityList>${entries(4)}</EntityList>`)).toBe(true);
+        expect(tiled(`<EntityList>${entries(5)}</EntityList>`)).toBe(false);
+        expect(tiled(`<EntityList layout="list">${entries(2)}</EntityList>`)).toBe(false);
+        expect(tiled(`<EntityList layout="tiles">${entries(6)}</EntityList>`)).toBe(true);
     });
 
     test('an entry formats its value as a table cell of its kind, and shows one that does not parse as written', () => {
@@ -752,6 +775,16 @@ describe('charts', () => {
         expect(negative).not.toContain('NaN');
         expect(negative).toContain('left:40%;width:60%');
         expect(negative).toContain('-3');
+    });
+
+    test('a target is always in the range, marked in the plot and named for a screen reader', () => {
+        expect(uiChartData([{ label: 'Mon', v: 3 }], 'line', 20)!.max).toBe(20);
+        expect(uiChartData([{ label: 'Mon', v: 3 }], 'bar', -4)!.min).toBe(-4);
+        const html = markup('<Chart kind="hbar" target={5} targetLabel="goal 5" data={[{"label": "Core", "v": 10}]}/>');
+        expect(html).toMatch(/border-dashed[^>]*style="left:50%"/);
+        expect(html).toContain('highest Core at 10, with a line at goal 5');
+        expect(markup('<Chart kind="stacked" target={4} unit="ms" data={[{"label": "Core", "a": 2, "b": 6}]}/>')).toContain('with a line at 4\u00a0ms');
+        expect(markup('<Chart kind="stacked" target={-4} data={[{"label": "Core", "a": 2, "b": 6}]}/>')).not.toContain('with a line at');
     });
 
     test('stacked data with a negative value stands side by side and says why', () => {
@@ -850,19 +883,24 @@ describe('links', () => {
         expect(markup('<Commit sha="47946f746"/>')).toContain('47946f7');
     });
 
-    test('a node chip shows the state its host knows as a dot with the state in words, and nothing for a state it does not know', () => {
+    test('a Ref is a chip with the repository and number of its address, or its domain, and says no state', () => {
+        const chip = markup('<Ref url="https://github.com/sam/weather-station/pull/222"/>', { openUrl: () => undefined });
+        expect(chip).toContain('weather-station#222');
+        expect(chip).not.toMatch(/open|merged|closed/i);
+        expect(markup('<Ref url="https://www.example.com/a/1">The report</Ref>')).toMatch(/example\.com<\/span>.*The report/);
+    });
+
+    test('a node chip says beside it what its host knows it is doing, and nothing for a state it does not know', () => {
         const chip = (status?: string) =>
             markup('<Node id="node_1"/>', { link: () => ({ state: 'chip', label: 'Research', status }), openLink: () => undefined });
 
-        expect(chip('running')).toContain(
-            '<span aria-hidden="true" class="size-1.5 shrink-0 rounded-full bg-status-running"></span><span class="sr-only">Running</span>'
-        );
-        expect(chip('needsYou')).toContain('bg-status-needs-you"></span><span class="sr-only">Needs you</span>');
-        expect(chip('done')).toContain('bg-status-idle"></span><span class="sr-only">Done</span>');
-        expect(chip('constructor')).not.toContain('rounded-full');
-        expect(chip()).not.toContain('rounded-full');
+        expect(chip('running')).toMatch(/<\/button><span[^>]*>Running<\/span>/);
+        expect(chip('needsYou')).toMatch(/<\/button><span[^>]*>Needs you<\/span>/);
+        expect(chip('done')).toMatch(/<\/button><span[^>]*>Done<\/span>/);
+        expect(chip('constructor')).not.toContain('</button><span');
+        expect(chip()).not.toContain('</button><span');
         // A file never wears the state of a node.
-        expect(markup('<File path="a.ts"/>', { link: () => ({ state: 'chip', status: 'running' }) })).not.toContain('rounded-full');
+        expect(markup('<File path="a.ts"/>', { link: () => ({ state: 'chip', status: 'running' }) })).not.toContain('Running');
     });
 });
 
@@ -1014,7 +1052,7 @@ describe('content', () => {
 
     test('a tab shows its badge beside its title', () => {
         const html = markup('<Tabs><Tab title="Failing" badge="3">One</Tab><Tab title="Passing">Two</Tab></Tabs>');
-        expect(html).toMatch(/Failing<span class="[^"]*bg-text\/7 text-text-muted tabular-nums">3<\/span><\/button>/);
+        expect(html).toMatch(/Failing<span class="[^"]*text-text-muted tabular-nums">3<\/span><\/button>/);
         expect(html).toMatch(/>Passing<\/button>/);
     });
 
@@ -1024,27 +1062,25 @@ describe('content', () => {
         );
 
         expect(html).toMatch(
-            /aria-expanded="false"[^>]*>.*?Risks<\/span><span class="[^"]*bg-status-needs-you\/15 text-status-needs-you">2 open<\/span><\/button><div id="[^"]+" hidden=""/
+            /aria-expanded="false"[^>]*>.*?Risks<\/span><span class="[^"]*bg-status-needs-you\/15 text-status-needs-you[^"]*">2 open<\/span><\/button><div id="[^"]+" hidden=""/
         );
         expect(html).toMatch(/aria-expanded="true"[^>]*>.*?Details<\/span><\/button>/);
     });
 
-    test('a callout takes the surface of its tone for a warning and a danger, and stays the quiet tile otherwise', () => {
-        for (const [tone, surface] of [
-            ['warning', 'bg-status-needs-you/12'],
-            ['danger', 'bg-status-error/10']
-        ]) {
-            const html = markup(`<Callout tone="${tone}">Careful</Callout>`);
-            expect(html).toContain(`<div class="text-xs flex items-start gap-3 rounded-xl p-3 ${surface}">`);
-            // A section flattens a quiet tile and leaves a tinted one its ground.
-            expect(html).not.toContain('chat-ui-flat');
+    test('a callout wears its tone on its icon alone and says a warning, a danger and a success in words', () => {
+        for (const [tone, color, word] of [
+            ['success', 'text-positive', 'Success'],
+            ['warning', 'text-status-needs-you', 'Warning'],
+            ['danger', 'text-status-error', 'Danger']
+        ] as const) {
+            const html = markup(`<Callout tone="${tone}" title="Careful">Look first.</Callout>`);
+            expect(html).toMatch(new RegExp(`<span class="[^"]*${color}"><svg`));
+            expect(html.match(new RegExp(color, 'g'))).toHaveLength(1);
+            expect(html).toContain(`<span class="sr-only">${word}: </span>`);
+            expect(html).toContain('>Careful. </span>Look first.');
         }
 
-        for (const tone of ['neutral', 'info', 'success']) {
-            expect(markup(`<Callout tone="${tone}">Note</Callout>`)).toContain(
-                '<div class="text-xs flex items-start gap-3 rounded-xl p-3 chat-ui-flat bg-ui-tile">'
-            );
-        }
+        expect(markup('<Callout tone="info">Note</Callout>')).not.toContain('sr-only');
     });
 
     test('a chart shows its title above the drawing and colors a series by the tone it is given', () => {
@@ -1052,11 +1088,11 @@ describe('content', () => {
             '<Chart kind="hbar" title="Tests per package" tones={{"failed": "danger"}} data={[{"label": "Core", "passed": 32, "failed": 1}]}/>'
         );
 
-        expect(html).toContain('<figcaption class="text-xs font-medium wrap-break-word text-text">Tests per package</figcaption>');
+        expect(html).toMatch(/<figcaption[^>]*>Tests per package<\/figcaption>.*role="img"/);
         expect(html).toContain('background-color:var(--chart-1)');
         expect(html).toContain('background-color:var(--status-error)');
         expect(html).not.toContain('var(--chart-2)');
-        expect(html).toContain('lucide-octagon-alert');
+        expect(html).toContain('lucide-circle-alert');
         expect(html).toContain('failed<span class="sr-only">, Danger</span>');
         // One toned series still names itself, since its color now means something.
         expect(markup('<Chart kind="hbar" tones={{"n": "success"}} data={[{"label": "a", "n": 1}]}/>')).toContain('lucide-circle-check');

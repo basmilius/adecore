@@ -1,4 +1,6 @@
+import { UI_COMPONENT_ALIASES } from './aliases.ts';
 import { safeKey, UiBudget, UiFailure } from './budget.ts';
+import { isUiComponent } from './catalog.ts';
 import { parseUiExpression, type UiExpression } from './expression.ts';
 import type { UiDiagnostic } from './protocol.ts';
 import { rethrowBudget } from './rethrow.ts';
@@ -15,6 +17,8 @@ export interface UiSyntaxNode {
     complete: boolean;
     /* Set when a prop could not be read, so the node draws as its text even though its tag closed. */
     invalid?: boolean;
+    /* Set on a Sections the compiler put around loose Section tags. */
+    gathered?: boolean;
     start: number;
     end: number;
 }
@@ -30,6 +34,7 @@ const WARNING_CODES = new Set([
     'renamed_prop',
     'renamed_value',
     'renamed_component',
+    'gathered_component',
     'coerced_prop',
     'dropped_prop',
     'too_many_series',
@@ -37,6 +42,9 @@ const WARNING_CODES = new Set([
     'unreadable_time',
     'unsettable_value'
 ]);
+
+// The most of a tag that is read to tell whether it is one; longer than any component name.
+const MAX_NAME = 128;
 
 // A number or a boolean written without quotes or braces, up to what ends a prop.
 const BARE_VALUE = /^(?:-?\d+(?:\.\d+)?|true|false)(?=[\s/>]|$)/;
@@ -85,7 +93,7 @@ class UiParser {
             const start = this.position;
 
             try {
-                if (this.source[this.position] === '<') {
+                if (this.source[this.position] === '<' && this.opensTag()) {
                     this.tag();
                 } else if (this.source[this.position] === '{') {
                     const body = this.balanced();
@@ -98,10 +106,14 @@ class UiParser {
 
                     this.append(node);
                 } else {
-                    while (this.position < this.source.length && !['<', '{'].includes(this.source[this.position])) {
+                    do {
                         this.position += 1;
                         this.budget.step();
-                    }
+                    } while (
+                        this.position < this.source.length &&
+                        this.source[this.position] !== '{' &&
+                        !(this.source[this.position] === '<' && this.opensTag())
+                    );
 
                     const value = this.source.slice(start, this.position);
 
@@ -200,6 +212,34 @@ class UiParser {
                 }
             }
         }
+    }
+
+    /*
+     * Whether the `<` here starts a tag. A comparison and the type argument in `Array<string>` are words:
+     * a name no component has, right behind another word or in lower case with nothing like a prop after
+     * it, that is never closed.
+     */
+    private opensTag(): boolean {
+        const rest = this.source.slice(this.position, this.position + MAX_NAME);
+        const match = /^<(\/?)([A-Za-z][A-Za-z\d]*)?/.exec(rest)!;
+        const [head, slash, name] = match;
+
+        if (name === undefined) {
+            return this.position + head.length === this.source.length && !this.final;
+        }
+
+        // More of the name may still arrive.
+        if ((this.position + head.length === this.source.length && !this.final) || isUiComponent(name) || Object.hasOwn(UI_COMPONENT_ALIASES, name)) {
+            return true;
+        }
+
+        if (slash !== '') {
+            return this.stack.some((node) => node.type === name);
+        }
+
+        const argument = /\w/.test(this.source[this.position - 1] ?? '') || (/^[a-z]/.test(name) && /^\s*[>,[|&.<)]/.test(rest.slice(head.length)));
+
+        return !argument || this.closingTag(name) !== null;
     }
 
     private tag(): void {

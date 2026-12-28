@@ -78,7 +78,13 @@ export const UI_CATALOG = {
     Step: {
         group: 'status',
         description: 'One step in a sequence.',
-        schema: z.strictObject({ state: z.enum(['done', 'running', 'pending', 'failed', 'skipped']).default('pending'), detail: text.optional() }),
+        schema: z.strictObject({
+            state: z.enum(['done', 'running', 'pending', 'failed', 'skipped']).default('pending'),
+            detail: text.optional(),
+            // What makes the step done, on a line under it.
+            until: text.optional()
+        }),
+        unannounced: ['until'],
         parent: 'Steps',
         needs: 'state=done|running|pending|failed|skipped',
         text: 'label',
@@ -104,6 +110,70 @@ export const UI_CATALOG = {
         parent: 'Timeline',
         text: 'title',
         aliases: { time: 'at', date: 'at' }
+    },
+    Flow: {
+        group: 'status',
+        description: 'How something works, as numbered hops in order.',
+        schema: empty,
+        unannounced: true,
+        children: ['Hop'],
+        count: { min: 1, max: 32 },
+        example:
+            '<Flow><Hop at="0 s" detail="This happens often.">The phone reports a new network</Hop><Hop aside="With an answer nothing changes">The app asks whether the route still works</Hop></Flow>'
+    },
+    Hop: {
+        group: 'status',
+        description: 'One hop of a Flow; at is when it happens, detail explains it and aside is the way it goes otherwise.',
+        schema: z.strictObject({ at: text.optional(), detail: text.optional(), aside: text.optional() }),
+        unannounced: true,
+        parent: 'Flow',
+        text: 'title',
+        aliases: { time: 'at', description: 'detail', branch: 'aside' }
+    },
+    Checks: {
+        group: 'status',
+        description: 'What was checked after a piece of work, and what was not.',
+        schema: empty,
+        unannounced: true,
+        children: ['Check'],
+        count: { min: 1, max: 100 },
+        example: '<Checks><Check>Unit tests</Check><Check done={false} detail="No machine at hand">Windows</Check></Checks>'
+    },
+    Check: {
+        group: 'status',
+        description: 'One check, done unless done is false; children say what it covers.',
+        schema: z.strictObject({ done: z.boolean().default(true), detail: text.optional() }),
+        unannounced: true,
+        parent: 'Checks',
+        text: 'label'
+    },
+    Findings: {
+        group: 'status',
+        description: 'What a review or an investigation turned up.',
+        schema: empty,
+        unannounced: true,
+        children: ['Finding'],
+        count: { min: 1, max: 50 },
+        example:
+            '<Findings><Finding title="The picture shares a channel with the terminal" state="confirmed" fix="Send the picture over a channel of its own" path="src/channel.ts" line={40} size="M">A lost frame holds the terminal up.</Finding></Findings>'
+    },
+    Finding: {
+        group: 'status',
+        description: 'One finding; children describe it, fix says what solves it, path where it is and size how much work that is.',
+        schema: z.strictObject({
+            title: text,
+            state: z.enum(['confirmed', 'unexplained', 'accepted', 'fixed']).optional(),
+            fix: text.optional(),
+            path: text.optional(),
+            line: number.int().positive().max(10000000).optional(),
+            size: text.optional(),
+            open: z.boolean().optional()
+        }),
+        unannounced: true,
+        parent: 'Findings',
+        text: 'description',
+        aliases: { label: 'title', name: 'title', solution: 'fix', file: 'path', effort: 'size' },
+        link: { type: 'File', props: { path: 'path', line: 'line' } }
     },
     Stats: {
         group: 'data',
@@ -176,7 +246,15 @@ export const UI_CATALOG = {
     Table: {
         group: 'data',
         description: 'Rows with named columns; sort is a column key, with " desc" behind it for the largest first.',
-        schema: z.strictObject({ rows, sort: text.max(256).optional() }),
+        schema: z.strictObject({
+            rows,
+            sort: text.max(256).optional(),
+            // The key of a note on each row, under its first cell.
+            note: name.optional(),
+            // The last row, by column key, which a sort never moves.
+            total: z.record(z.string(), z.unknown()).optional()
+        }),
+        unannounced: ['note', 'total'],
         children: ['Column'],
         aliases: { data: 'rows' },
         example:
@@ -190,8 +268,11 @@ export const UI_CATALOG = {
             title: text.optional(),
             unit: text.optional(),
             as: cell.optional(),
-            tones
+            tones,
+            // Reads yes, partly and no as marks, with any words after them, such as "partly: read only".
+            check: z.boolean().optional()
         }),
+        unannounced: ['check'],
         parent: 'Table',
         aliases: { label: 'title', name: 'title', field: 'key', type: 'as', format: 'as' }
     },
@@ -203,11 +284,34 @@ export const UI_CATALOG = {
             data: z.array(z.record(z.string(), scalar)).max(1000),
             unit: text.optional(),
             title: text.optional(),
-            tones
+            tones,
+            // A line across the plot, such as a goal or a limit, and what it is called.
+            target: number.optional(),
+            targetLabel: text.optional()
         }),
+        unannounced: ['target', 'targetLabel'],
         aliases: { type: 'kind', rows: 'data' },
         series: { prop: 'data', label: 'label', unit: 'unit' },
         example: '<Chart kind="stacked" data={[{"label": "Core", "passed": 32, "failed": 1}, {"label": "Client", "passed": 58, "failed": 4}]}/>'
+    },
+    Shifts: {
+        group: 'data',
+        description: 'Values before and after a change, each pair as two bars.',
+        schema: z.strictObject({ unit: text.optional(), beforeLabel: text.optional(), afterLabel: text.optional() }),
+        unannounced: true,
+        children: ['Shift'],
+        count: { min: 1, max: 24 },
+        example:
+            '<Shifts unit="Mbit/s"><Shift before={6.3} after={16.9} detail="20 Mbit/s, 1% loss" change="2.7x as fast" tone="success">Bad wifi</Shift></Shifts>'
+    },
+    Shift: {
+        group: 'data',
+        description: 'One value before and after; detail is what it was measured under and change what the difference comes down to.',
+        schema: z.strictObject({ before: number.nonnegative(), after: number.nonnegative(), detail: text.optional(), change: text.optional(), tone }),
+        unannounced: true,
+        parent: 'Shifts',
+        text: 'label',
+        aliases: { from: 'before', to: 'after', previous: 'before', value: 'after' }
     },
     Tabs: {
         group: 'structure',
@@ -369,6 +473,15 @@ export const UI_CATALOG = {
         parent: 'Sources',
         needs: 'title url|node',
         link: { type: 'Node', props: { id: 'node' } }
+    },
+    Ref: {
+        group: 'content',
+        description: 'A pull request or an issue by its address, named by what the address says; children say what it is about.',
+        schema: z.strictObject({ url: text.regex(/^https:\/\//i) }),
+        unannounced: true,
+        text: 'note',
+        aliases: { href: 'url' },
+        example: '<Ref url="https://github.com/acme/weather/pull/222">The network change</Ref>'
     },
     File: {
         group: 'links',
@@ -563,8 +676,19 @@ export function isUiComponent(name: string): name is UiComponentName {
     return Object.hasOwn(UI_CATALOG, name);
 }
 
+/*
+ * The components an agent is told about. A new one is drawn a release before that, with
+ * `unannounced`, so the clients a person has open can read it by the time an agent writes it.
+ * On a component that agents already know, `unannounced` lists the props they do not.
+ */
+export const UI_ANNOUNCED: readonly UiComponentName[] = (Object.keys(UI_CATALOG) as UiComponentName[]).filter((name) => {
+    const entry = UI_CATALOG[name];
+
+    return !('unannounced' in entry) || entry.unannounced !== true;
+});
+
 export function uiCatalogText(): string {
-    return Object.entries(UI_CATALOG)
+    return UI_ANNOUNCED.map((name) => [name, UI_CATALOG[name]] as const)
         .map(([name, entry]) => `${name}(${uiPropList(entry).join(', ')}): ${entry.description}`)
         .join('\n');
 }

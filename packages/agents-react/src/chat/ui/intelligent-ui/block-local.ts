@@ -39,7 +39,11 @@ export class UiPageMemory<Value> {
 const remembered = new UiPageMemory<unknown>(512);
 
 /* State of one node that lasts as long as the page, such as a fold; local input state belongs to the runtime instead. */
-export function useBlockLocal<Value>(context: UiRenderContext, nodeId: string, initial: () => Value): [Value, (next: Value) => void] {
+export function useBlockLocal<Value>(
+    context: Pick<UiRenderContext, 'scopeId' | 'chatId' | 'itemId' | 'blockId'>,
+    nodeId: string,
+    initial: () => Value
+): [Value, (next: Value) => void] {
     const key = `${context.scopeId}\n${context.chatId}\n${context.itemId}\n${context.blockId}\n${nodeId}`;
     const [value, setValue] = useState<Value>(() => (remembered.has(key) ? (remembered.get(key) as Value) : initial()));
 

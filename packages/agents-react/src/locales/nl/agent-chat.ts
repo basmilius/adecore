@@ -792,6 +792,16 @@ export default {
     },
     blocks: {
         label: 'Interactief blok',
+        head: {
+            alternatives_one: '{{count}} optie bekeken',
+            alternatives_other: '{{count}} opties vergeleken',
+            changes_one: '{{count}} bestand gewijzigd',
+            changes_other: '{{count}} bestanden gewijzigd',
+            compare: 'Voor en na',
+            checks: 'Nagekeken',
+            findings_one: '{{count}} bevinding',
+            findings_other: '{{count}} bevindingen'
+        },
         progress: {
             label: 'Voortgang',
             of: '{{value}} van {{max}}'
@@ -801,7 +811,39 @@ export default {
             running: 'Bezig',
             pending: 'Wacht',
             failed: 'Mislukt',
-            skipped: 'Overgeslagen'
+            skipped: 'Overgeslagen',
+            until: 'Klaar als {{until}}'
+        },
+        checks: {
+            done_one: '{{count}} gedaan',
+            done_other: '{{count}} gedaan',
+            open_one: '{{count}} niet',
+            open_other: '{{count}} niet',
+            left: 'Niet gedaan',
+            yes: 'Gedaan:',
+            no: 'Niet gedaan:'
+        },
+        findings: {
+            state: {
+                confirmed: 'Vastgesteld',
+                unexplained: 'Onverklaard',
+                accepted: 'Blijft zo',
+                fixed: 'Opgelost'
+            },
+            tally: {
+                unexplained_one: '{{count}} onverklaard',
+                unexplained_other: '{{count}} onverklaard',
+                fixed_one: '{{count}} opgelost',
+                fixed_other: '{{count}} opgelost'
+            },
+            fix: 'Oplossing',
+            where: 'Waar',
+            size: 'Omvang'
+        },
+        shifts: {
+            before: 'voor',
+            after: 'na',
+            pair: 'van {{before}} naar {{after}}'
         },
         event: {
             tone: {
@@ -827,7 +869,6 @@ export default {
         meter: {
             label: 'Meter',
             reading: '{{value}} van {{max}}',
-            of: 'van {{max}}',
             mark: 'markering bij {{mark}}'
         },
         parts: {
@@ -836,7 +877,10 @@ export default {
         },
         table: {
             label: 'Tabel van {{columns}}',
-            showAll: 'Alle {{total}} rijen tonen'
+            showAll: 'Alle {{total}} rijen tonen',
+            yes: 'Ja',
+            partly: 'Deels',
+            no: 'Nee'
         },
         changes: {
             label_one: '{{count}} gewijzigd bestand',
@@ -863,6 +907,10 @@ export default {
             label_one: '{{count}} optie',
             label_other: '{{count}} opties',
             recommended: 'Aanbevolen',
+            pros_one: '{{count}} voor',
+            pros_other: '{{count}} voor',
+            cons_one: '{{count}} tegen',
+            cons_other: '{{count}} tegen',
             pro: 'Voor:',
             con: 'Tegen:'
         },
@@ -879,6 +927,7 @@ export default {
             values: 'Waarden',
             summary: '{{count}} waarden, hoogste {{label}} met {{value}}',
             summarySeries: '{{count}} categorieën, hoogste {{series}} bij {{label}} met {{value}}',
+            withTarget: '{{summary}}, met een lijn op {{target}}',
             rowsLeftOut: '{{shown}} van {{total}} rijen getoond.',
             seriesLeftOut_one: '{{series}} niet getoond.',
             seriesLeftOut_other: '{{series}} niet getoond.',
@@ -929,15 +978,17 @@ export default {
         notes_one: '{{count}} opmerking',
         notes_other: '{{count}} opmerkingen',
         shownAsText: 'Als tekst getoond',
+        partsAsText_one: 'Eén onderdeel staat hier als tekst',
+        partsAsText_other: '{{count}} onderdelen staan hier als tekst',
         unknownComponent: 'Deze versie kan {{component}} niet tonen',
         renderFailed: 'Kon dit deel niet tonen',
         unreadable: 'Kon het blok niet lezen',
         openFailed: 'Kon deze link niet openen',
         live: {
-            label: 'Live',
-            read: 'gelezen {{time}}',
+            read: 'Live, gelezen om {{time}}',
+            kept: 'Dit is de stand van {{time}}.',
             sources: 'Leest {{sources}}',
-            failed: '{{source}} lezen lukte niet',
+            failed: '{{source}} lezen lukte niet.',
             refused: 'Geen toegang tot {{source}}',
             notRead: 'Niet gelezen',
             reasons: {

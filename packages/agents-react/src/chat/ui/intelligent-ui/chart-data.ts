@@ -81,10 +81,11 @@ export function uiChartRange(min: number, max: number): { low: number; high: num
 
 /*
  * The series a chart can draw: every key besides `label` with a finite number in some row, the
- * first six of them. A value that is missing or no finite number is a gap. Null when there is no
- * row or no series, or when the numbers are too large to scale, which draws the fallback.
+ * first six of them. A value that is missing or no finite number is a gap. The range reaches `target`, so its
+ * line is always in the plot. Null when there is no row or no series, or when the numbers are too large to scale,
+ * which draws the fallback.
  */
-export function uiChartData(data: UiProps<'Chart'>['data'], kind: ChartKind): UiChartData | null {
+export function uiChartData(data: UiProps<'Chart'>['data'], kind: ChartKind, target = 0): UiChartData | null {
     const rows = data.slice(0, UI_CHART_ROWS);
     const keys = numericKeys(rows);
 
@@ -101,8 +102,8 @@ export function uiChartData(data: UiProps<'Chart'>['data'], kind: ChartKind): Ui
             ? labels.map((_, index) => series.reduce((sum, { values }) => sum + (values[index] ?? 0), 0))
             : series.flatMap(({ values }) => values.filter((value) => value !== null));
 
-    const min = Math.min(0, ...extents);
-    const max = Math.max(0, ...extents);
+    const min = Math.min(0, target, ...extents);
+    const max = Math.max(0, target, ...extents);
 
     if (uiChartRange(min, max) === null) {
         return null;

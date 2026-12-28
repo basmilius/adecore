@@ -8,6 +8,8 @@ interface UiPrintedEntry {
     readonly action?: string;
     readonly needs?: string;
     readonly text?: string;
+    /* The props this version draws but no agent hears about yet, or true for a whole component. */
+    readonly unannounced?: true | readonly string[];
 }
 
 /* What a prop takes, as the catalog prints it: `text`, `number`, `boolean`, `list`, `scalar`, `tone` or the values of an enum. */
@@ -46,11 +48,15 @@ function defaultOf(schema: z.ZodType): string {
  * takes unless that is text, and the value it has when left out.
  */
 export function uiPropList(entry: UiPrintedEntry): string[] {
-    const props = Object.entries(entry.schema.shape).map(([key, schema]) => {
-        const type = uiPropType(schema);
+    const quiet = Array.isArray(entry.unannounced) ? entry.unannounced : [];
 
-        return `${key}${schema.isOptional() ? '?' : ''}${type === 'text' ? '' : `: ${type}`}${defaultOf(schema)}`;
-    });
+    const props = Object.entries(entry.schema.shape)
+        .filter(([key]) => !quiet.includes(key))
+        .map(([key, schema]) => {
+            const type = uiPropType(schema);
+
+            return `${key}${schema.isOptional() ? '?' : ''}${type === 'text' ? '' : `: ${type}`}${defaultOf(schema)}`;
+        });
 
     return entry.action ? [entry.action, ...props] : props;
 }

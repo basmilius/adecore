@@ -29,6 +29,42 @@ function given(value: unknown): boolean {
     return value !== undefined && value !== null && value !== '';
 }
 
+function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+    return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/* The words of one cell on one line, with a bar in them escaped so it does not end the cell. */
+function cellText(value: unknown): string {
+    return uiPlainText(value).replace(/\s+/g, ' ').replaceAll('|', '\\|').trim();
+}
+
+/* The rows of a table as a Markdown table, which reads as one whether it is drawn or not. */
+export function uiTableFallback(props: Readonly<Record<string, unknown>>, children: readonly FallbackChild[]): string {
+    const rows = (Array.isArray(props.rows) ? props.rows : []).filter(isRecord);
+    const declared = children.filter((child) => child.type === 'Column' && child.error === undefined && given(child.props.key));
+
+    const columns =
+        declared.length > 0
+            ? declared.map(({ props: column }) => ({
+                  key: uiPlainText(column.key),
+                  title: `${uiPlainText(column.title ?? column.key)}${given(column.unit) ? ` (${uiPlainText(column.unit)})` : ''}`
+              }))
+            : [...new Set(rows.flatMap((row) => Object.keys(row)))].map((key) => ({ key, title: key }));
+
+    if (columns.length === 0) {
+        return '';
+    }
+
+    const note = given(props.note) ? uiPlainText(props.note) : undefined;
+    const line = (cells: readonly string[]): string => `| ${cells.join(' | ')} |\n`;
+
+    const body = [...rows, ...(isRecord(props.total) ? [props.total] : [])].map((row) =>
+        line(columns.map(({ key }, i) => `${cellText(row[key])}${i === 0 && note !== undefined && given(row[note]) ? ` (${cellText(row[note])})` : ''}`))
+    );
+
+    return `\n${line(columns.map((column) => cellText(column.title)))}${line(columns.map(() => '---'))}${body.join('')}\n`;
+}
+
 /*
  * The readable text a node leaves behind where it cannot be drawn, from its props and its children's text.
  * Another agent reads a reply through it too, so every prop that says something (a state, a detail, a
@@ -107,7 +143,7 @@ export function uiNodeFallback(type: string, props: Readonly<Record<string, unkn
         case 'Keys':
             return children;
         case 'Step':
-            return `${children.trimEnd()}${given(props.state) ? ` (${uiPlainText(props.state)})` : ''}${given(props.detail) ? `: ${uiPlainText(props.detail)}` : ''}\n`;
+            return `${children.trimEnd()}${given(props.state) ? ` (${uiPlainText(props.state)})` : ''}${given(props.detail) ? `: ${uiPlainText(props.detail)}` : ''}${given(props.until) ? `, done when ${uiPlainText(props.until)}` : ''}\n`;
         case 'Event':
             return `${uiPlainText(props.at)} ${children.trimEnd()}${given(props.tone) ? ` (${uiPlainText(props.tone)})` : ''}${given(props.detail) ? `: ${uiPlainText(props.detail)}` : ''}\n`;
         case 'Progress':
@@ -122,16 +158,43 @@ export function uiNodeFallback(type: string, props: Readonly<Record<string, unkn
             return `${uiPlainText(label)}: ${uiPlainText(props.url ?? props.node)}\n`;
         case 'Column':
             return `${uiPlainText(props.title ?? props.key)}${given(props.unit) ? ` (${uiPlainText(props.unit)})` : ''}\n`;
-        case 'Table': {
-            const columns = children
-                .split('\n')
-                .map((column) => column.trim())
-                .filter(Boolean);
+        case 'Hop': {
+            const at = given(props.at) ? `${uiPlainText(props.at)}: ` : '';
+            const detail = given(props.detail) ? `: ${uiPlainText(props.detail)}` : '';
+            const aside = given(props.aside) ? ` (otherwise: ${uiPlainText(props.aside)})` : '';
 
-            return `${columns.length > 0 ? `Columns: ${columns.join(', ')}\n` : ''}${uiPlainText(props.rows ?? [])}\n`;
+            return `${at}${children.trim()}${detail}${aside}\n`;
         }
-        case 'Chart':
-            return `${given(props.title) ? `${uiPlainText(props.title)}\n` : ''}${uiPlainText(props.data ?? [])}${given(props.unit) ? ` (${uiPlainText(props.unit)})` : ''}\n`;
+        case 'Shift': {
+            const detail = given(props.detail) ? ` (${uiPlainText(props.detail)})` : '';
+            const change = given(props.change) ? `, ${uiPlainText(props.change)}` : '';
+
+            return `${children.trim()}${detail}: from ${uiPlainText(props.before)} to ${uiPlainText(props.after)}${change}\n`;
+        }
+        case 'Shifts':
+            return given(props.unit) ? `${children.trimEnd()}\n(${uiPlainText(props.unit)})\n` : children;
+        case 'Check':
+            return `${children.trim()} (${props.done === false ? 'not done' : 'done'})${given(props.detail) ? `: ${uiPlainText(props.detail)}` : ''}\n`;
+        case 'Finding': {
+            const place = given(props.path) ? `${uiPlainText(props.path)}${given(props.line) ? `:${uiPlainText(props.line)}` : ''}` : '';
+
+            const lines = [
+                `${uiPlainText(props.title)}${given(props.state) ? ` (${uiPlainText(props.state)})` : ''}`,
+                children.trim(),
+                given(props.fix) ? `Fix: ${uiPlainText(props.fix)}` : '',
+                place === '' ? '' : `Where: ${place}`,
+                given(props.size) ? `Size: ${uiPlainText(props.size)}` : ''
+            ];
+
+            return `${lines.filter(Boolean).join('\n')}\n`;
+        }
+        case 'Ref':
+            return `${uiPlainText(props.url)}${children.trim() ? ` ${children.trim()}` : ''}\n`;
+        case 'Chart': {
+            const target = given(props.target) ? `, ${uiPlainText(props.targetLabel || 'target')} ${uiPlainText(props.target)}` : '';
+
+            return `${given(props.title) ? `${uiPlainText(props.title)}\n` : ''}${uiPlainText(props.data ?? [])}${given(props.unit) ? ` (${uiPlainText(props.unit)})` : ''}${target}\n`;
+        }
         case 'Compare':
             return `[Compare: ${uiPlainText(props.beforeLabel || 'Before')} ${uiPlainText(props.before)}, ${uiPlainText(props.afterLabel || 'After')} ${uiPlainText(props.after)}]${children.trim() ? ` ${children.trim()}` : ''}\n`;
         case 'Image':
