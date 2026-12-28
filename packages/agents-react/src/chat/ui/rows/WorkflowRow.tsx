@@ -49,8 +49,8 @@ function PhaseBlock({ phase, provider, onOpen }: { phase: WorkflowPhaseView; pro
     );
 }
 
-/* At the right edge: that nothing moves any more or that it failed, and otherwise how many agents it has. */
-function WorkflowSide({ counts, stalled, failed }: { counts: WorkflowCounts; stalled: boolean; failed: boolean }) {
+/* At the right edge: that nothing moves any more, that it failed or was cut off, and otherwise how many agents it has. */
+function WorkflowSide({ counts, stalled, failed, stopped }: { counts: WorkflowCounts; stalled: boolean; failed: boolean; stopped: boolean }) {
     const { t } = useTranslation('agent-chat');
 
     if (stalled) {
@@ -59,6 +59,10 @@ function WorkflowSide({ counts, stalled, failed }: { counts: WorkflowCounts; sta
 
     if (failed) {
         return <span className="shrink-0 text-status-error">{t('work.failed')}</span>;
+    }
+
+    if (stopped) {
+        return <span className={LINE_SIDE}>{t('work.interrupted')}</span>;
     }
 
     if (counts.total === 0) {
@@ -133,7 +137,7 @@ export function WorkflowRow({
             <Line
                 icon={running ? <Spinner size={12} className="text-status-running" /> : mark}
                 tone={failed ? 'failed' : undefined}
-                side={<WorkflowSide counts={workflowCounts(phases)} stalled={stalled} failed={failed} />}
+                side={<WorkflowSide counts={workflowCounts(phases)} stalled={stalled} failed={failed} stopped={tool.stopped === true} />}
                 open={open}
                 onToggle={() => setOpen((was) => !was)}
             >

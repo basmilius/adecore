@@ -119,6 +119,22 @@ describe('deriveTimelineRows', () => {
         expect(rowsOf(calls('done'), { expandedGroups: new Set([group.toggleId]) }).some((row) => row.id === 'make')).toBe(false);
     });
 
+    test('folding the one call that held its group open leaves the group open', () => {
+        const calls = [tool('make', 'Bash', { command: 'make' }), tool('ls', 'Bash', { command: 'ls' }, 'running')];
+        const derive = createTimelineDeriver();
+        const held = derive(calls, { ...options, openCalls: new Set(['make']) }).find((row) => row.id === 'make');
+        expect(held).toMatchObject({ holds: 'group-make' });
+
+        // What a press on that call leaves behind.
+        const folded = derive(calls, { ...options, openCalls: new Set(), expandedGroups: new Set(['group-make']) });
+        expect(folded.find((row) => row.kind === 'work-group')).toMatchObject({ expanded: true, toggleId: 'group-make' });
+        expect(folded.find((row) => row.id === 'make')).not.toHaveProperty('open');
+
+        // A group with another reason to stay open keeps its own.
+        const both = derive(calls, { ...options, openCalls: new Set(['make', 'ls']) });
+        expect(both.some((row) => 'holds' in row)).toBe(false);
+    });
+
     test('a group with a failure opens by itself while its turn runs, until a person closes it, and folds with the turn', () => {
         const items = [thread[0]!, tool('ok', 'Bash', { command: 'ls' }), tool('bad', 'Bash', { command: 'bun test' }, 'error')];
         const live = { ...options, activeTurnId: 't1' };
@@ -1361,6 +1377,7 @@ type Loose = ChatThreadItem & Record<string, unknown>;
 
 interface DeriverOptions {
     expandedGroups: Set<string>;
+    openCalls: Set<string>;
     expandedTurns: Set<string>;
     expandedSubagents: Set<string>;
     forkedTurns: Set<string>;
@@ -1386,6 +1403,7 @@ async function firstDifference(seed: number, steps: number): Promise<string | nu
 
     let deriverOptions: DeriverOptions = {
         expandedGroups: new Set(),
+        openCalls: new Set(),
         expandedTurns: new Set(),
         expandedSubagents: new Set(),
         forkedTurns: new Set(),
@@ -1532,7 +1550,7 @@ async function firstDifference(seed: number, steps: number): Promise<string | nu
         }
     };
 
-    const toggle = (key: 'expandedGroups' | 'expandedTurns' | 'expandedSubagents' | 'forkedTurns', value: string | undefined): void => {
+    const toggle = (key: 'expandedGroups' | 'openCalls' | 'expandedTurns' | 'expandedSubagents' | 'forkedTurns', value: string | undefined): void => {
         if (value === undefined) {
             return;
         }
@@ -1582,7 +1600,9 @@ async function firstDifference(seed: number, steps: number): Promise<string | nu
             toggle('expandedTurns', pick(turnIds));
         } else if (roll < 0.86) {
             const calls = items.filter((item) => item.kind === 'tool');
-            toggle('expandedGroups', calls.length === 0 ? undefined : `group-${pick(calls).id}`);
+            const id = calls.length === 0 ? undefined : pick(calls).id;
+            const opens = chance(0.4);
+            toggle(opens ? 'openCalls' : 'expandedGroups', opens || id === undefined ? id : `group-${id}${chance(0.3) ? ':open' : ''}`);
         } else if (roll < 0.9) {
             toggle('expandedSubagents', pick(items.filter((item) => item.kind === 'subagent'))?.id);
         } else if (roll < 0.93) {

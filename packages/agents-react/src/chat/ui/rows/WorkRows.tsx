@@ -539,7 +539,7 @@ export function WorkGroupRow({ chatId, tools, summary, look, thought, expanded, 
                     <span className={clsx('tabular-nums', running.length > 0 ? 'shrink-0' : 'min-w-0 truncate')}>{summary}</span>
                 ) : (
                     <>
-                        <span data-find-field="text" className={clsx('min-w-0 truncate', expanded && 'font-medium text-text')}>
+                        <span data-find-field="text" className={clsx('min-w-0', expanded ? 'font-medium wrap-anywhere text-text' : 'truncate')}>
                             {reasoning.title}
                         </span>
                         <span className={clsx(LINE_QUIET, 'shrink-0 tabular-nums')}>{summary}</span>

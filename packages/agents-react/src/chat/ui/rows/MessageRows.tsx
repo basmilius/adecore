@@ -945,7 +945,7 @@ export function ThinkingRow({ chatId, item: derived }: { chatId: string; item: C
                 open={open && opens}
                 onToggle={opens ? () => setOpen((was) => !was) : undefined}
             >
-                <span data-find-field="text" className={clsx('min-w-0', opens ? 'truncate' : 'wrap-anywhere')}>
+                <span data-find-field="text" className={clsx('min-w-0', opens && !open ? 'truncate' : 'wrap-anywhere')}>
                     {title === '' ? t(item.stopped ? 'rows.thinking.stoppedFor' : 'rows.thinking.thoughtFor', { duration }) : title}
                 </span>
             </Line>

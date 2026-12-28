@@ -174,7 +174,7 @@ The `Timeline` draws each `TimelineRow` itself. These rows are exported from `@a
 
 `WorkRow` takes an optional `icon`, `label` and `failed` to name a call in your own words. `toolLine(name, input)` from `@adecore/agents-react/chat` is what a call's line shows: the command, the file or the pattern. `toolSummary(name, input)` prefers the description an agent gave its command.
 
-`WorkingRow({ startedAt, counts?, thinkingTokens?, waitingSince? })` is the header of a running turn. `waitingSince` turns it into "Waiting for you" with the time since. `counts` is a `TurnCounts`: the steps, thoughts, questions, subagents, tasks, messages and errors so far.
+`WorkingRow({ startedAt, counts?, thinkingTokens?, waitingSince? })` is the header of a running turn. `waitingSince` turns it into "Waiting for you" with the time since. `counts` is a `TurnCounts`: the steps, thoughts, questions, subagents, tasks, messages and errors so far. `failedTasks` names the tasks among the errors, and one the host's tasks call canceled is left out of the count.
 
 `TodosRow({ todos, running, expanded, onToggle })` draws a to-do list of `TodoItem`s, each a `text` and a `state` (`open`, `active` or `done`). With `running` false the active step shows a pause instead of a spinner. `todosOf(tool)` from `@adecore/agents-react/chat` reads the list out of a tool call, for a line of your own that says which step an agent is on. It returns `null` for a call that holds none.
 

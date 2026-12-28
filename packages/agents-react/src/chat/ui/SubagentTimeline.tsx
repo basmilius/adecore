@@ -21,7 +21,7 @@ import { FOLLOW_THRESHOLD_PX, rowRhythm } from './rows/row-rhythm';
 import { Row } from './rows/Rows';
 import { SubagentInfo } from './SubagentInfo';
 import { TimelineMenuPopup } from './TimelineMenu';
-import { useToggleSet } from './useToggleSet';
+import { useOpenCalls, useToggleSet } from './useToggleSet';
 
 const NO_TURNS = new Set<string>();
 
@@ -60,7 +60,7 @@ export function SubagentTimeline({
     };
 
     const groups = useToggleSet(stopFollowing);
-    const calls = useToggleSet();
+    const calls = useOpenCalls(groups.add);
     const subagents = useToggleSet(stopFollowing);
     // The row being read when an earlier page was asked for, so it stays where it was once that page is in.
     const anchorRef = useRef<ReadingAnchor | null>(null);

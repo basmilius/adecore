@@ -38,7 +38,8 @@ export interface RowProps {
     /* The row of the last run a card draws, for a card that shows more while it is the latest. */
     latestCard: string | null;
     toggleGroup(id: string): void;
-    toggleCall(id: string): void;
+    /* `holds` is the group to leave open when this folds the one call that kept it so. */
+    toggleCall(id: string, holds?: string): void;
     toggleTurn(id: string): void;
     toggleSubagent(id: string): void;
     openSubagent(toolUseId: string): void;
@@ -100,7 +101,7 @@ export function Row({ row, chatId, latestCard, toggleGroup, toggleCall, toggleTu
                     chatId={chatId}
                     tool={row.tool}
                     nested={row.nested === true}
-                    fold={{ open: row.open === true, onToggle: () => toggleCall(row.tool.id) }}
+                    fold={{ open: row.open === true, onToggle: () => toggleCall(row.tool.id, row.holds) }}
                 />
             );
         case 'work-live':
@@ -111,7 +112,7 @@ export function Row({ row, chatId, latestCard, toggleGroup, toggleCall, toggleTu
                     chatId={chatId}
                     tool={row.tool}
                     nested={row.nested === true}
-                    fold={{ open: row.open === true, onToggle: () => toggleCall(row.tool.id) }}
+                    fold={{ open: row.open === true, onToggle: () => toggleCall(row.tool.id, row.holds) }}
                 />
             );
         case 'workflow':

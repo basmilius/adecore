@@ -1,5 +1,5 @@
 import type { ChatApprovalItem, ChatSubagentItem, ChatThinkingItem, ChatToolItem, ModelSelection } from '@adecore/agent-contracts';
-import { abortedByMachine, HOST_TASK_ORIGIN } from '@adecore/agent-contracts';
+import { abortedByMachine, HOST_TASK_ORIGIN, taskIdOfRow } from '@adecore/agent-contracts';
 import { formatElapsedShort, formatLocale } from '@adecore/ui/format';
 import i18next from 'i18next';
 import type { ChatThreadItem, ChatThreadTurn } from '../../chat-sink';
@@ -195,7 +195,15 @@ export function turnCounts(items: readonly ChatThreadItem[], looks?: readonly Co
             counts.messages += 1;
         } else if (item.kind === 'subagent') {
             counts[item.origin === HOST_TASK_ORIGIN ? 'tasks' : 'subagents'] += 1;
-            counts.errors += item.status === 'failed' ? 1 : 0;
+
+            if (item.status === 'failed') {
+                const taskId = taskIdOfRow(item);
+                counts.errors += 1;
+
+                if (taskId !== null) {
+                    counts.failedTasks = [...(counts.failedTasks ?? []), taskId];
+                }
+            }
         } else if (item.kind === 'tool' && handbackReportOf(item) === null && todosOf(item) === null) {
             const sent = sentMessageOf(item, looks, toolLooks);
 
@@ -371,13 +379,14 @@ export function opensByItself(toggleId: string): boolean {
     return toggleId.endsWith(OPEN_BY_ITSELF);
 }
 
-function callRow(tool: ChatToolItem, options: TimelineOptions, nested: boolean): TimelineRow {
+function callRow(tool: ChatToolItem, options: TimelineOptions, nested: boolean, holds: string | null = null): TimelineRow {
     return {
         kind: tool.state === 'running' ? 'work-live' : 'work',
         id: tool.id,
         tool,
         ...(nested ? { nested } : {}),
-        ...(options.openCalls?.has(tool.id) === true ? { open: true } : {})
+        ...(options.openCalls?.has(tool.id) === true ? { open: true } : {}),
+        ...(holds === null ? {} : { holds })
     };
 }
 
@@ -410,13 +419,18 @@ function flushTools(run: ToolRun, rows: TimelineRow[], options: TimelineOptions,
     const id = `group-${first.id}`;
     // While the turn runs a failure is worth seeing at once, and a call a person opened stays in sight when others join it.
     // A key per way it opens by itself, so what a person did then never opens it afterwards.
-    const opens = (live && tools.some(toolFailed)) || tools.some((tool) => options.openCalls?.has(tool.id) === true);
+    const opened = tools.filter((tool) => options.openCalls?.has(tool.id) === true);
+    const opensForFailure = live && tools.some(toolFailed);
+    const opens = opensForFailure || opened.length > 0;
     const toggleId = opens ? openByItself(id) : id;
     const toggled = options.expandedGroups.has(toggleId);
     const expanded = toggled !== opens;
     const looked = lookSummary(tools, options.commandLooks, options.toolLooks);
 
-    trace?.groupStates.push({ id: toggleId, expanded: toggled });
+    const kept = options.expandedGroups.has(id);
+    const holder = opensForFailure || kept || opened.length > 1 ? undefined : opened[0];
+
+    trace?.groupStates.push({ id: toggleId, expanded: toggled }, { id, expanded: kept });
 
     rows.push({
         kind: 'work-group',
@@ -430,7 +444,7 @@ function flushTools(run: ToolRun, rows: TimelineRow[], options: TimelineOptions,
     });
 
     if (expanded) {
-        rows.push(...tools.map((tool) => callRow(tool, options, true)));
+        rows.push(...tools.map((tool) => callRow(tool, options, true, tool === holder ? id : null)));
     }
 }
 

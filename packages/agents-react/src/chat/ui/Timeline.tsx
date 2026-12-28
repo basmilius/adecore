@@ -86,7 +86,7 @@ import { Scrubber, type CardChat } from './Scrubber';
 import { ThreadReferenceContext, useThreadReferenceLookup } from './thread-references';
 import { useTimelineVirtualizer } from './timeline-virtualizer';
 import { TimelineMenuPopup } from './TimelineMenu';
-import { useToggleSet } from './useToggleSet';
+import { useOpenCalls, useToggleSet } from './useToggleSet';
 import { VisualDialogs } from './VisualDialogs';
 import { WelcomeGreeting } from './Welcome';
 
@@ -316,8 +316,7 @@ export function Timeline({
 
     const groups = useToggleSet(stopFollowing);
     const { add: addGroup, remove: removeGroup } = groups;
-    // Opened to watch what a call prints, so the thread goes on following its end.
-    const calls = useToggleSet();
+    const calls = useOpenCalls(addGroup);
     const turns = useToggleSet(stopFollowing);
     const subagents = useToggleSet(stopFollowing);
     const scrollGeometry = useRef({ top: 0, height: 0, viewport: 0 });

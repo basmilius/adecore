@@ -5,7 +5,9 @@ import { ChevronRight, CirclePause } from 'lucide-react';
 import { Fragment, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ChatThreadTurn } from '../../../chat-sink';
+import { useHostTasks } from '../../../host/host-hooks';
 import type { TurnCounts } from '../../../host/timeline-row';
+import { useChatScope } from '../../../scope';
 import { ROW_GUTTER } from '../icons';
 import { RowTime } from '../RowTime';
 import { LINE_QUIET } from './line-look';
@@ -18,8 +20,31 @@ const COUNTED = ['steps', 'thoughts', 'questions', 'subagents', 'tasks', 'messag
 // The hairline under it is what sets the work of a turn apart from the header over it.
 const HEADER = 'group/line flex w-full items-center gap-2 border-b border-border pb-2 text-left text-xs text-text-muted';
 
-/* What a turn did, or did so far. A zero is left out. */
-function Counts({ counts, thinkingTokens }: { counts: TurnCounts; thinkingTokens?: number | undefined }) {
+interface CountsProps {
+    counts: TurnCounts;
+    thinkingTokens?: number | undefined;
+}
+
+/* What a turn did, or did so far. */
+function Counts({ counts, thinkingTokens }: CountsProps) {
+    return counts.failedTasks === undefined ? (
+        <CountLine counts={counts} thinkingTokens={thinkingTokens} />
+    ) : (
+        <TaskCounts counts={counts} failedTasks={counts.failedTasks} thinkingTokens={thinkingTokens} />
+    );
+}
+
+/* A canceled task is no error, which only the host's tasks can say. */
+function TaskCounts({ counts, failedTasks, thinkingTokens }: CountsProps & { failedTasks: readonly string[] }) {
+    const { id } = useChatScope();
+    const tasks = useHostTasks(id);
+    const canceled = failedTasks.filter((taskId) => tasks?.[taskId]?.status === 'cancelled').length;
+
+    return <CountLine counts={{ ...counts, errors: counts.errors - canceled }} thinkingTokens={thinkingTokens} />;
+}
+
+/* A zero is left out. */
+function CountLine({ counts, thinkingTokens }: CountsProps) {
     const { t } = useTranslation('agent-chat');
 
     const parts: Array<{ key: string; words: ReactNode }> = COUNTED.filter((key) => counts[key] > 0).map((key) => ({

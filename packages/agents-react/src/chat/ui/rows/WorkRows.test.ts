@@ -1,12 +1,22 @@
 import { describe, expect, test } from 'bun:test';
-import type { ChatThinkingItem, ChatToolItem, ChatTurnItem } from '@adecore/agent-contracts';
+import {
+    HOST_TASK_ORIGIN,
+    taskRowId,
+    type ChatSubagentItem,
+    type ChatThinkingItem,
+    type ChatToolItem,
+    type ChatTurnItem,
+    type ChatWorkflow
+} from '@adecore/agent-contracts';
 import { parseHTML } from 'linkedom';
 import { createElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { ChatHostProvider, type ChatHostLayer } from '../../../host/host';
 import { ChatScopeContext } from '../../../scope';
 import { testScope } from '../../../scope.fixture.test';
 import { turnCounts } from '../../logic/timeline';
 import { TurnFoldRow, WorkingRow } from './TurnHeader';
+import { WorkflowRow } from './WorkflowRow';
 import { ToolBody, WorkGroupRow, WorkRow } from './WorkRows';
 
 const scope = testScope('work-rows-test');
@@ -83,12 +93,26 @@ describe('WorkGroupRow', () => {
         expect(closed.querySelector('button')!.textContent).toContain('1 command');
         expect(closed.documentElement.textContent).not.toContain('The index follows.');
         expect(open.documentElement.textContent).toContain('The index follows.');
+
+        // A first sentence too long for the line is read whole by opening it.
+        expect(closed.querySelector('[data-find-field="text"]')!.classList.contains('truncate')).toBe(true);
+        expect(open.querySelector('[data-find-field="text"]')!.classList.contains('truncate')).toBe(false);
     });
 
     test('a call a person stopped does not count as failed', () => {
         const tools = [tool({ command: 'ls' }, null), { ...tool({ command: 'sleep 60' }, 'rejected'), id: 'second', state: 'error' as const, stopped: true }];
         const document = render(createElement(WorkGroupRow, { tools, summary: 'Ran 2 commands', expanded: false, onToggle: () => undefined }));
 
+        expect(document.querySelector('.text-status-error')).toBeNull();
+    });
+});
+
+describe('WorkflowRow', () => {
+    test('one that was cut off says so, and not in the color of a failure', () => {
+        const call = { ...tool({}, null, 'Workflow'), state: 'error' as const, stopped: true };
+        const document = render(createElement(WorkflowRow, { tool: call, workflow: { phases: [], agents: [] } as unknown as ChatWorkflow }));
+
+        expect(document.documentElement.textContent).toContain('interrupted');
         expect(document.querySelector('.text-status-error')).toBeNull();
     });
 });
@@ -104,6 +128,18 @@ describe('WorkingRow', () => {
         expect(working.querySelector('span.truncate')?.textContent).toBe('2 steps · 1 error');
         expect(working.querySelector('span.truncate .text-status-error')?.textContent).toBe('1 error');
         expect(thinking.querySelector('span.truncate')?.textContent).toBe('2 steps · 1 error · thinking, ~3.4K tokens');
+    });
+
+    test('a canceled task is no error, and one that failed is', () => {
+        const failed = (id: string) =>
+            ({ ...tool({}, null), id: taskRowId(id), kind: 'subagent', origin: HOST_TASK_ORIGIN, status: 'failed' }) as unknown as ChatSubagentItem;
+        const counts = turnCounts([failed('canceled'), failed('broken')]);
+        const tasks = { canceled: { status: 'cancelled', createdAt: 1, settledAt: 2 }, broken: { status: 'failed', createdAt: 1, settledAt: 2 } } as const;
+        const host = { tasks: { useTasks: () => tasks, useTask: () => null } } as unknown as ChatHostLayer;
+        const document = render(createElement(ChatHostProvider, { host }, createElement(WorkingRow, { startedAt, counts })));
+
+        expect(counts.errors).toBe(2);
+        expect(document.querySelector('.text-status-error')?.textContent).toBe('1 error');
     });
 
     test('shows a pause and no thinking while it waits on the person', () => {
