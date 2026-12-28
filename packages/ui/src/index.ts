@@ -85,7 +85,7 @@ export { ListRow, type ListRowProps } from './ListRow.tsx';
 export { Meter, type MeterProps } from './Meter.tsx';
 export { MiddleTruncate, type MiddleTruncateProps } from './MiddleTruncate.tsx';
 export { PanelEmpty, type PanelEmptyProps } from './PanelEmpty.tsx';
-export { PanelHeader, type PanelHeaderProps } from './PanelHeader.tsx';
+export { PanelHeader, type PanelHeaderProps, type PanelHeaderVariant } from './PanelHeader.tsx';
 export { Pill, type PillProps } from './Pill.tsx';
 export { PromptDialog, type PromptDialogProps } from './PromptDialog.tsx';
 export { RelativeTime, type RelativeTimeProps } from './RelativeTime.tsx';

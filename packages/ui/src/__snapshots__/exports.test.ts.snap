@@ -250,6 +250,7 @@ exports[`the public API . exports these names 1`] = `
   "type PaneBarProps",
   "type PanelEmptyProps",
   "type PanelHeaderProps",
+  "type PanelHeaderVariant",
   "type PillProps",
   "type PointerDragHandlers",
   "type PointerDragOptions",

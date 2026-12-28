@@ -1,6 +1,6 @@
 import { useRender } from '@base-ui/react/use-render';
 import clsx from 'clsx';
-import { useState, type ReactNode } from 'react';
+import { useState, type CSSProperties, type ReactNode } from 'react';
 import { WindowControlsOffsetContext } from '../window-controls.ts';
 import { RAIL_WIDTH, RailPlacementContext, TopRowSlotContext, WorkspaceContext, type WorkspaceLayout, type WorkspaceRailPlacement } from './context.ts';
 import type { SplitCorners, SplitEdges } from './geometry.ts';
@@ -36,6 +36,15 @@ export interface WorkspaceProps extends useRender.ComponentProps<'div'> {
     /** With `rails`, the sidebar can stand outside the sheet, between the left rail and the sheet. */
     sidebarPlacement?: 'inside' | 'outside';
 
+    /**
+     * With `rails`, a soft light in this CSS color in the well, behind the start of the title bar. Another color fades
+     * in; `null` fades the light out, which leaving the prop out does not.
+     */
+    glow?: string | null;
+
+    /** How strong the glow is, from 0 to 1. Half by default; another strength fades in. */
+    glowStrength?: number;
+
     /** Auto-sized regions keep their own width, separators and opening animation. */
     sidebarWidth?: number | 'auto';
 
@@ -45,6 +54,19 @@ export interface WorkspaceProps extends useRender.ComponentProps<'div'> {
 }
 
 const SHEET_RADIUS = 12;
+
+type Corner = 'top-left' | 'top-right' | 'bottom-right' | 'bottom-left';
+
+function WorkspaceGlow({ color, strength }: { color: string | null; strength: number }) {
+    return (
+        <span
+            aria-hidden
+            className="ade-workspace-glow"
+            data-off={color === null || undefined}
+            style={{ '--workspace-glow': color ?? undefined, '--workspace-glow-strength': strength } as CSSProperties}
+        />
+    );
+}
 
 function ignore() {
     return undefined;
@@ -59,6 +81,8 @@ export function Workspace({
     rails,
     rail,
     sidebarPlacement = 'inside',
+    glow,
+    glowStrength = 0.5,
     sidebarWidth = 248,
     sidePanelWidth = 320,
     sidebarOpen,
@@ -78,6 +102,7 @@ export function Workspace({
     const hasSidebar = hasNode(sidebar);
     const hasPanel = hasNode(sidePanel);
     const hasRail = !framed && hasNode(rail);
+    const glowing = framed && glow !== undefined;
     const outside = framed && sidebarPlacement === 'outside';
     const leftOpen = hasSidebar && (sidebarOpen ?? true);
     const rightOpen = hasPanel && (sidePanelOpen ?? true);
@@ -149,8 +174,16 @@ export function Workspace({
             bottomLeft: rounded.bottomLeft && left
         };
 
+        const roundCorners: Corner[] = [
+            ...(rounded.topLeft ? (['top-left'] as const) : []),
+            ...(rounded.topRight ? (['top-right'] as const) : []),
+            ...(rounded.bottomRight ? (['bottom-right'] as const) : []),
+            ...(rounded.bottomLeft ? (['bottom-left'] as const) : [])
+        ];
+
         body = (
             <>
+                {glowing && <WorkspaceGlow color={glow} strength={glowStrength} />}
                 {hasTop && <TopRowSlotContext value={{ slot: topRowSlot, register: setTopRowSlot }}>{edge('top', rails.top)}</TopRowSlotContext>}
                 {hasLeft && edge('left', rails.left)}
                 <WindowControlsOffsetContext value={controlsOffset}>
@@ -160,6 +193,12 @@ export function Workspace({
                 {panelElement}
                 {hasRight && edge('right', rails.right)}
                 {hasBottom && edge('bottom', rails.bottom)}
+                {glowing &&
+                    roundCorners.map((corner) => (
+                        <span key={corner} aria-hidden className="ade-workspace-corner" data-corner={corner}>
+                            <WorkspaceGlow color={glow} strength={glowStrength} />
+                        </span>
+                    ))}
             </>
         );
     } else {
@@ -182,6 +221,7 @@ export function Workspace({
             style,
             'data-layout': layout,
             'data-rails': framed || undefined,
+            'data-glow': glowing || undefined,
             'data-toolbar': hasToolbar || undefined,
             'data-sidebar': leftOpen || undefined,
             'data-sidebar-placement': framed ? sidebarPlacement : undefined,

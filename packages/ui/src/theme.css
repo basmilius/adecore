@@ -108,6 +108,11 @@
     --media-handle-shadow: 0 2px 12px rgb(0 0 0 / 0.35);
     /* Around a workspace's sheet; light carries half the blur of dark. */
     --sheet-shadow: 0 0 7px rgb(30 30 50 / 0.06);
+    /* The sheet's hairline over a workspace's glow. An alpha, which on the bare well comes out as `--separator`. */
+    --workspace-edge: rgb(0 0 8 / 0.062);
+    /* The light and the grain of the glow at full strength, for light and dark apart. */
+    --workspace-glow-light: 18%;
+    --workspace-glow-grain: 0.48;
     /* The file type palette. A file icon is the one thing in the interface that is not tinted by the
        theme: TypeScript is blue and Vue is green wherever the file shows up, which is what makes a
        row readable before the name is. The sprite of the file icons reads these, inside a tree's
@@ -181,6 +186,8 @@
         0 1px 2px rgb(0 0 0 / 0.5),
         0 2px 4px -1px rgb(0 0 0 / 0.4);
     --sheet-shadow: 0 0 14px rgb(0 0 0 / 0.3);
+    --workspace-edge: rgb(255 255 255 / 0.068);
+    --workspace-glow-light: 30%;
     --status-running: #60a5fa;
     --status-needs-you: #fbbf24;
     --status-idle: #4ade80;
@@ -361,6 +368,20 @@
         background: var(--selection);
         color: var(--accent-text);
     }
+}
+
+/* Registered, since a gradient only fades to another color through a typed property. */
+@property --workspace-glow {
+    syntax: '<color>';
+    inherits: false;
+    initial-value: transparent;
+}
+
+/* Registered, since only a typed number fades. */
+@property --workspace-glow-strength {
+    syntax: '<number>';
+    inherits: true;
+    initial-value: 0.5;
 }
 
 /* How far a `Spinner` has come around its orbit. Registered, so its animation steps from angle to angle. */
@@ -1064,6 +1085,8 @@
         --overlay-height: env(titlebar-area-height, 0px);
         --overlay-end: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw));
         --overlay-beside: 0px;
+        /* The short line that closes the title bar. Under native controls nothing at the right is in that bar, so there it has no length. */
+        --workspace-title-line: max(0px, 20px - var(--overlay-height) * 99);
     }
     .ade-workspace[data-rails]:has(> [data-edge="right"]) { --overlay-beside: 48px; }
     /* The title bar, the rails and the status bar share the well, with no line between them. */
@@ -1146,6 +1169,75 @@
     }
     .ade-workspace[data-rails][data-layout="roomy"] > .ade-workspace-sheet::before { display: block; }
     .ade-workspace[data-rails][data-layout="roomy"] > .ade-workspace-side-panel:not([data-auto]) { margin-left: 0; }
+    /* The glow stands in the well, behind everything, so whatever lies in the well lets it through. */
+    .ade-workspace[data-glow] {
+        position: relative;
+        isolation: isolate;
+    }
+    .ade-workspace-glow {
+        position: absolute;
+        top: 0;
+        left: 0;
+        z-index: -1;
+        /* No larger than the light reaches, since every frame of a fade paints it again. */
+        width: 542px;
+        height: 383px;
+        pointer-events: none;
+        background: radial-gradient(circle 340px at 182px 23px, color-mix(in srgb, var(--workspace-glow) calc(var(--workspace-glow-light) * var(--workspace-glow-strength)), transparent), transparent);
+        transition: --workspace-glow 400ms ease, --workspace-glow-strength 400ms ease, opacity 400ms ease;
+    }
+    .ade-workspace-glow[data-off] { opacity: 0; }
+    /* Its grain. */
+    .ade-workspace-glow::before {
+        content: "";
+        position: absolute;
+        inset: 0;
+        --workspace-glow: inherit;
+        background: color-mix(in srgb, var(--workspace-glow) 70%, var(--text));
+        opacity: calc(var(--workspace-glow-grain) * var(--workspace-glow-strength));
+        mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' seed='0' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 3 0 0 0 -1.4'/%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23n)'/%3E%3C/svg%3E") intersect, radial-gradient(circle 360px at 182px 23px, black, transparent);
+    }
+    .ade-workspace[data-glow] > .ade-workspace-edge,
+    .ade-workspace[data-glow][data-sidebar-placement="outside"] > .ade-workspace-sidebar {
+        --separator: var(--workspace-edge);
+        --border: var(--workspace-edge);
+        --surface-hover: color-mix(in srgb, var(--text) 8%, transparent);
+        --surface-active: color-mix(in srgb, var(--text) 13%, transparent);
+        --text-muted: color-mix(in srgb, var(--text) 74%, transparent);
+    }
+    .ade-workspace[data-glow] > .ade-workspace-edge,
+    .ade-workspace[data-glow] > .ade-workspace-edge :is(.ade-workspace-rail, .ade-workspace-status-bar),
+    .ade-workspace[data-glow][data-sidebar-placement="outside"] > .ade-workspace-sidebar { background: transparent; }
+    /* What paints the sidebar's own surface, such as a sliding column, would cover the glow. */
+    .ade-workspace[data-glow][data-sidebar-placement="outside"] > .ade-workspace-sidebar { --surface: transparent; }
+    .ade-workspace[data-glow] > .ade-workspace-sheet { box-shadow: 0 0 0 1px var(--workspace-edge), var(--sheet-shadow); }
+    .ade-workspace[data-glow][data-layout="roomy"] > .ade-workspace-sheet { box-shadow: 0 0 0 1px var(--workspace-edge); }
+    /* The flat corners would cover the glow, and a clip of the sheet brings back the unpainted tiles. So a corner is an
+       element over the sheet that draws the well and the glow again, masked to what lies outside the arc. It is not
+       positioned: its glow then takes its place from the workspace and meets the one behind the sheet. */
+    .ade-workspace[data-glow] > .ade-workspace-sheet::before { background: none; }
+    .ade-workspace-corner {
+        grid-area: 2 / 3 / 3 / 4;
+        z-index: 1;
+        width: 12px;
+        height: 12px;
+        pointer-events: none;
+        background: var(--workspace-ground);
+        mask: radial-gradient(circle at var(--corner-center), transparent 11px, black 12px);
+    }
+    .ade-workspace-corner::after {
+        content: "";
+        display: block;
+        height: 100%;
+        background: radial-gradient(circle at var(--corner-center), transparent 11px, var(--workspace-edge) 12px, transparent 13px);
+    }
+    .ade-workspace-corner[data-corner="top-left"] { --corner-center: 100% 100%; place-self: start; }
+    .ade-workspace-corner[data-corner="top-right"] { --corner-center: 0 100%; place-self: start end; }
+    .ade-workspace-corner[data-corner="bottom-right"] { --corner-center: 0 0; place-self: end; }
+    .ade-workspace-corner[data-corner="bottom-left"] { --corner-center: 100% 0; place-self: end start; }
+    @media (prefers-reduced-motion: reduce) {
+        .ade-workspace-glow { transition: none; }
+    }
     .ade-split-view {
         position: relative;
         isolation: isolate;
