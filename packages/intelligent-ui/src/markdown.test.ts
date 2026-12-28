@@ -61,6 +61,12 @@ describe('Markdown in a block', () => {
         expect(String(text!.props.text).trim()).toBe('More text.');
     });
 
+    test('a table ends where a list starts, however many pipes its lines have', () => {
+        const compiled = block('| Name | Size |\n|---|---|\n| One | 1 |\n- [ ] Run `bun test | tee log`\n');
+        expect(compiled.nodes[0]!.props.rows).toHaveLength(1);
+        expect(shape(compiled.nodes.slice(1))).toEqual([['Steps', ['Step', 'Run `bun test | tee log`']]]);
+    });
+
     test('a list of tasks becomes Steps', () => {
         const compiled = block('What is left:\n- [x] Switch from **wifi**\n- [ ] Windows\n');
         expect(shape(compiled.nodes)).toEqual(['What is left:', ['Steps', ['Step', 'Switch from **wifi**'], ['Step', 'Windows']]]);
@@ -95,6 +101,7 @@ describe('Markdown in a block', () => {
     test.each([
         ['a table of more values than a block may read', `| A | B | C |\n|---|---|---|\n${'| a | b | c |\n'.repeat(501)}`],
         ['a list that leaves no node for the words around it', `before\n${'- [ ] a\n'.repeat(252)}after\n`],
+        ['a table whose titles alone cost too much', `${'| a '.repeat(350)}|\n${'|---'.repeat(350)}|\n${`${'| b '.repeat(350)}|\n`.repeat(4)}`],
         ['two tables that only fit apart', `${`| A | B | C |\n|---|---|---|\n${'| a | b | c |\n'.repeat(300)}\n`.repeat(2)}`]
     ])('%s takes nothing else with it, compiled or drawn', (_name, written) => {
         const compiled = block(`<Summary>Left</Summary>\n${written}<Callout tone="info">Later</Callout>`);

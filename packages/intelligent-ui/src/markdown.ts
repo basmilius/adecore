@@ -12,6 +12,9 @@ const IMAGE_LINE = new RegExp(`^ {0,3}(?:${IMAGE.source}[ \\t]*)+\\r?\\n?$`);
 const TASK = /^ {0,3}(?:[-*+]|\d{1,9}[.)])[ \t]+\[([ xX])\][ \t]+(\S.*?)[ \t]*$/;
 const TABLE_RULE = /^ {0,3}\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
 
+/* What ends a table without a blank line, as in GitHub's Markdown: a list, a heading, a quote or a fence. */
+const BLOCK_START = /^ {0,3}(?:(?:[-*+]|\d{1,9}[.)]|#{1,6})(?:[ \t]|$)|>|```|~~~)/;
+
 // What a cell costs besides its text: making it, and reading its key and its value back out of the row.
 const VALUE_STEPS = 4;
 
@@ -149,7 +152,7 @@ interface Lowered {
     next: number;
 }
 
-/* The table that starts at `index`, or null: a row of titles, a rule of as many cells, and every row after it. */
+/* The table that starts at `index`, or null: a row of titles, a rule of as many cells, and the rows after it until another block starts. */
 function tableAt(lines: readonly Line[], index: number, lowering: Lowering): Lowered | null {
     const head = lines[index]!;
     const rule = lines[index + 1];
@@ -166,17 +169,16 @@ function tableAt(lines: readonly Line[], index: number, lowering: Lowering): Low
 
     let next = index + 2;
 
-    while (next < lines.length && lines[next]!.text.includes('|')) {
+    while (next < lines.length && lines[next]!.text.includes('|') && !BLOCK_START.test(lines[next]!.text)) {
         next += 1;
     }
 
     const written = lines.slice(index + 2, next);
 
-    // Every row gets all columns, however few it wrote, so the size counts before a row is made.
-    if (
-        ![head, ...written].every((line) => lowering.holds(line.text)) ||
-        !lowering.admits(1 + titles.length, lines[next - 1]!.end - head.start, written.length * (1 + titles.length))
-    ) {
+    // Every row gets all columns, however few it wrote, so the size counts before a row is made. A column has a key and a title, and the table its rows.
+    const values = 1 + (2 + written.length) * titles.length + written.length;
+
+    if (![head, ...written].every((line) => lowering.holds(line.text)) || !lowering.admits(1 + titles.length, lines[next - 1]!.end - head.start, values)) {
         return { node: null, next };
     }
 
