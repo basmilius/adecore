@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import type { UsageLimitsProvider, UsageLimitsSnapshot } from '@adecore/agent-contracts';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { limitGroups } from './limit-groups';
-import { AccountLimitsList, LimitsList } from './LimitsList';
+import { AccountLimitsList, LimitsList, WindowMeter } from './LimitsList';
 
 const NOW = 1_800_000_000_000;
 
@@ -42,6 +42,30 @@ test('an account row keeps its bars after a failed read without exposing the tec
     expect(work).toContain('Could not check the limits.');
     expect(work).not.toContain('The CLI did not answer');
     expect(work).toContain('40%');
+});
+
+test('a window past its reset is drawn empty, with no reset time and no pace', () => {
+    const spent = entry('claude', { windows: [{ id: 'session', kind: 'session', label: 'Session', used: 1, durationMs: 18_000_000, resetsAt: NOW }] });
+    const limits: UsageLimitsSnapshot = { providers: [spent] };
+    const groups = limitGroups(limits, null);
+
+    const views = (now: number): string[] => [
+        renderToStaticMarkup(<LimitsList limits={limits} now={now} />),
+        renderToStaticMarkup(<AccountLimitsList groups={groups} now={now} folded={new Set()} onFoldedChange={() => {}} />),
+        renderToStaticMarkup(<AccountLimitsList groups={groups} now={now} folded={new Set(['claude:claude'])} onFoldedChange={() => {}} />),
+        renderToStaticMarkup(<WindowMeter window={spent.windows[0]!} now={now} />)
+    ];
+
+    for (const html of views(NOW - 60_000)) {
+        expect(html).toContain('Session, 100% used');
+    }
+
+    for (const html of views(NOW)) {
+        expect(html).toContain('Session, 0% used');
+        expect(html).not.toContain('100%');
+        expect(html).not.toContain('Resets');
+        expect(html).not.toContain('even pace');
+    }
 });
 
 test('numbers older than ten minutes say they may be out of date', () => {

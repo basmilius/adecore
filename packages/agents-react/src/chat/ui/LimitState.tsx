@@ -76,14 +76,14 @@ function ResumeAtResetToggle({ chatId, info }: { chatId: string; info: ChatThrea
  * Another account of the chat's CLI with room, only ever offered since it spends someone's other plan, and
  * never remembered. One that reads the chat's conversation takes it over; any other goes on in a fork.
  */
-function ContinueOn({ chatId, info, choice }: { chatId: string; info: ChatThreadInfo; choice: AccountChoice }) {
+function ContinueOn({ chatId, info, choice, now }: { chatId: string; info: ChatThreadInfo; choice: AccountChoice; now: number }) {
     const host = useChatHost();
     const { t } = useTranslation('agent-chat');
     const scope = useChatScope();
     const actions = useChatActions();
     const limits = useUsageLimits();
     const [busy, setBusy] = useState(false);
-    const targets = continueTargets(choice.accounts, limits, info.provider, info.account).filter((target) =>
+    const targets = continueTargets(choice.accounts, limits, info.provider, info.account, now).filter((target) =>
         choice.offered.some((entry) => entry.id === target.id)
     );
     const unread = limits !== null && hasUnreadAccount(choice.accounts, limits, info.provider, info.account);
@@ -222,7 +222,7 @@ export function LimitDock({ chatId, info }: { chatId: string; info: ChatThreadIn
                 </span>
             </span>
             <span className="ml-auto flex max-w-full min-w-0 items-center gap-2">
-                {choice !== null && info.limit?.kind === 'usage' && <ContinueOn chatId={chatId} info={info} choice={choice} />}
+                {choice !== null && info.limit?.kind === 'usage' && <ContinueOn chatId={chatId} info={info} choice={choice} now={now} />}
                 <span className="shrink-0 text-xs text-text-muted @max-lg/composer:hidden">{t('limit.toggle')}</span>
                 <ResumeAtResetToggle chatId={chatId} info={info} />
             </span>

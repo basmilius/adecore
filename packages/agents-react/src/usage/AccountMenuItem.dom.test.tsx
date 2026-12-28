@@ -133,6 +133,19 @@ test('the row ends in its fullest window, and hovering it shows every window wit
     expect(tooltips()).toEqual(['Session8%4h 3mWeekly · Claude and GPT71%-']);
 });
 
+test('a window that resets while the menu is open turns empty without a new read', async () => {
+    limits({ ...WORK, windows: [{ ...WORK.windows[0]!, used: 1, resetsAt: NOW + 30_000 }] });
+    await draw(ROWS);
+    await hover(row('Work'));
+    expect(row('Work').textContent).toBe('Work100%');
+    expect(tooltips()).toEqual(['Session100%1m']);
+
+    await act(async () => jest.advanceTimersByTime(MINUTE));
+    expect(row('Work').textContent).toBe('Work0%');
+    expect(row('Work').querySelector('[role="img"]')?.getAttribute('aria-label')).toBe('Session, 0% used');
+    expect(tooltips()).toEqual(['Session0%-']);
+});
+
 test('the arrow keys bring the tooltip of the row they land on', async () => {
     limits({ ...WORK, account: undefined, windows: [WORK.windows[0]!] }, WORK);
     await draw(ROWS);

@@ -10,7 +10,7 @@ import {
 } from '@adecore/agent-contracts';
 import { formatAgo, formatClock, formatWeekdayClock, isSameDay } from '@adecore/ui/format';
 import i18next from 'i18next';
-import { limitsAccountId } from '../agents/account-limits';
+import { currentWindow, limitsAccountId } from '../agents/account-limits';
 import { accountName, accountsOfKind, accountStatusLine } from '../agents/accounts';
 import { PROVIDER_LABELS } from './format';
 
@@ -146,9 +146,9 @@ export function resetAtLabel(resetsAt: number, now: number): string {
     return isSameDay(resetsAt, now) ? formatClock(resetsAt) : formatWeekdayClock(resetsAt);
 }
 
-/* The windows that hold an account back now. One that has reset since it was read is empty again. */
+/* The windows that hold an account back, as they stand now. */
 function runningWindows(account: LimitAccount, now: number): readonly UsageWindow[] {
-    return showsWindows(account.entry) ? account.entry!.windows.filter((window) => window.resetsAt === null || window.resetsAt > now) : [];
+    return showsWindows(account.entry) ? account.entry!.windows.map((window) => currentWindow(window, now)) : [];
 }
 
 /* How many accounts have a window that is nearly spent. */

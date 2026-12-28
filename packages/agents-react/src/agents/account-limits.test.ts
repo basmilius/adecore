@@ -2,6 +2,8 @@ import { describe, expect, test } from 'bun:test';
 import type { ProviderAccounts, ProviderAccountStatus, UsageLimitsProvider, UsageLimitsSnapshot } from '@adecore/agent-contracts';
 import { continueTargets, hasUnreadAccount, limitsOfAccount } from './account-limits';
 
+const NOW = 1_800_000_000_000;
+
 function status(id: string, state: ProviderAccountStatus['state'] = 'ready'): ProviderAccountStatus {
     return {
         id,
@@ -50,14 +52,14 @@ function snapshot(...providers: UsageLimitsProvider[]): UsageLimitsSnapshot {
 describe('going on under another account after a limit', () => {
     test('picks the account with the least of its session spent', () => {
         const read = snapshot(limits(null, 1), limits('claude_work', 0.6), limits('claude_home', 0.2));
-        expect(continueTargets(accounts, read, 'claude', undefined)[0]?.id).toBe('claude_home');
-        expect(continueTargets(accounts, read, 'claude', 'claude_home')[0]?.id).toBe('claude_work');
+        expect(continueTargets(accounts, read, 'claude', undefined, NOW)[0]?.id).toBe('claude_home');
+        expect(continueTargets(accounts, read, 'claude', 'claude_home', NOW)[0]?.id).toBe('claude_work');
     });
 
     test('lists every account with room, the least spent first', () => {
         const read = snapshot(limits(null, 0.4), limits('claude_work', 0.6), limits('claude_home', 0.2));
 
-        const ids = (current: string | undefined): string[] => continueTargets(accounts, read, 'claude', current).map((entry) => entry.id);
+        const ids = (current: string | undefined): string[] => continueTargets(accounts, read, 'claude', current, NOW).map((entry) => entry.id);
 
         expect(ids('claude_out')).toEqual(['claude_home', 'claude', 'claude_work']);
         expect(ids(undefined)).toEqual(['claude_home', 'claude_work']);
@@ -72,8 +74,8 @@ describe('going on under another account after a limit', () => {
             limits('claude_out', 0)
         );
 
-        expect(continueTargets(accounts, read, 'claude', undefined)).toEqual([]);
-        expect(continueTargets(accounts, null, 'claude', undefined)).toEqual([]);
+        expect(continueTargets(accounts, read, 'claude', undefined, NOW)).toEqual([]);
+        expect(continueTargets(accounts, null, 'claude', undefined, NOW)).toEqual([]);
 
         const someRoom = snapshot(
             limits(null, 1),
@@ -83,7 +85,21 @@ describe('going on under another account after a limit', () => {
             limits('claude_out', 0)
         );
 
-        expect(continueTargets(accounts, someRoom, 'claude', undefined).map((entry) => entry.id)).toEqual(['claude_work']);
+        expect(continueTargets(accounts, someRoom, 'claude', undefined, NOW).map((entry) => entry.id)).toEqual(['claude_work']);
+    });
+
+    test('a window past its reset counts as empty, also in the order', () => {
+        const resetting = (id: string, session: number): UsageLimitsProvider => {
+            const entry = limits(id, session);
+
+            return { ...entry, windows: entry.windows.map((window) => (window.kind === 'session' ? { ...window, resetsAt: NOW } : window)) };
+        };
+
+        const read = snapshot(limits(null, 1), limits('claude_work', 0.2), resetting('claude_home', 1));
+        const ids = (now: number): string[] => continueTargets(accounts, read, 'claude', undefined, now).map((entry) => entry.id);
+
+        expect(ids(NOW - 1)).toEqual(['claude_work']);
+        expect(ids(NOW)).toEqual(['claude_home', 'claude_work']);
     });
 
     test('knows which accounts still need a read', () => {
@@ -98,11 +114,11 @@ describe('going on under another account after a limit', () => {
         const failed = limits('claude_work', 0.2);
         failed.unavailable = { reason: 'failed', message: 'offline' };
         const read = snapshot(limits(null, 1), failed, limits('claude_home', 1));
-        expect(continueTargets(accounts, read, 'claude', undefined)).toEqual([]);
+        expect(continueTargets(accounts, read, 'claude', undefined, NOW)).toEqual([]);
         expect(hasUnreadAccount(accounts, read, 'claude', undefined)).toBe(true);
         failed.unavailable = null;
         expect(hasUnreadAccount(accounts, read, 'claude', undefined)).toBe(false);
-        expect(continueTargets(accounts, read, 'claude', undefined).map((entry) => entry.id)).toEqual(['claude_work']);
+        expect(continueTargets(accounts, read, 'claude', undefined, NOW).map((entry) => entry.id)).toEqual(['claude_work']);
     });
 
     test('an entry from a machine before accounts is the default account', () => {

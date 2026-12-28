@@ -10,18 +10,27 @@ export function limitsOfAccount(snapshot: UsageLimitsSnapshot | null, id: string
     return snapshot?.providers.find((entry) => limitsAccountId(entry) === id) ?? null;
 }
 
-function sessionWindow(entry: UsageLimitsProvider | null): UsageWindow | null {
-    return entry?.windows.find((window) => window.kind === 'session') ?? null;
+/* A window that has reset since it was read is empty again, and when it resets next is not known until the next read. */
+export function currentWindow(window: UsageWindow, now: number): UsageWindow {
+    return window.resetsAt === null || window.resetsAt > now ? window : { ...window, used: 0, resetsAt: null };
 }
 
 /* The numbers were read, and no window of the plan is spent. An account never read has no known room. */
-function hasRoom(entry: UsageLimitsProvider | null): entry is UsageLimitsProvider {
-    return entry !== null && entry.checkedAt > 0 && entry.unavailable === null && entry.windows.length > 0 && entry.windows.every((window) => window.used < 1);
+function hasRoom(entry: UsageLimitsProvider | null, now: number): entry is UsageLimitsProvider {
+    return (
+        entry !== null &&
+        entry.checkedAt > 0 &&
+        entry.unavailable === null &&
+        entry.windows.length > 0 &&
+        entry.windows.every((window) => currentWindow(window, now).used < 1)
+    );
 }
 
 /* What a turn of this account would run into first: its session window, else its fullest one. */
-function pressure(entry: UsageLimitsProvider): number {
-    return sessionWindow(entry)?.used ?? Math.max(...entry.windows.map((window) => window.used));
+function pressure(entry: UsageLimitsProvider, now: number): number {
+    const windows = entry.windows.map((window) => currentWindow(window, now));
+
+    return windows.find((window) => window.kind === 'session')?.used ?? Math.max(...windows.map((window) => window.used));
 }
 
 /* The other accounts of the CLI a chat could go on under right now: on, and signed in. */
@@ -40,12 +49,13 @@ export function continueTargets(
     accounts: ProviderAccounts | null,
     snapshot: UsageLimitsSnapshot | null,
     kind: AgentKind,
-    current: string | undefined
+    current: string | undefined,
+    now: number
 ): AccountEntry[] {
     const roomy = others(accounts, kind, current).flatMap((entry) => {
         const limits = limitsOfAccount(snapshot, entry.id);
 
-        return hasRoom(limits) ? [{ entry, pressure: pressure(limits) }] : [];
+        return hasRoom(limits, now) ? [{ entry, pressure: pressure(limits, now) }] : [];
     });
 
     roomy.sort((a, b) => a.pressure - b.pressure);
