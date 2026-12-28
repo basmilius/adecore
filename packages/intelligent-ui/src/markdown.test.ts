@@ -3,6 +3,7 @@ import { block } from './block.fixture.test.ts';
 import { UI_ANNOUNCED } from './catalog.ts';
 import { compileUi, compileUiBlock, UI_REPLY_LIMITS, uiMayDraw } from './compiler.ts';
 import type { UiNode } from './protocol.ts';
+import { evaluateUiBlock } from './runtime.ts';
 import { uiReferenceText, uiSessionNote } from './text.ts';
 
 function shape(nodes: readonly UiNode[]): unknown[] {
@@ -91,10 +92,29 @@ describe('Markdown in a block', () => {
         }
     });
 
-    test('a table as long as a reply writes one is drawn whole', () => {
-        const compiled = block(`| Name | Size | Note |\n|---|---|---|\n${'| something | 12 KB | nothing to add |\n'.repeat(500)}`);
+    test.each([
+        ['a table of more values than a block may read', `| A | B | C |\n|---|---|---|\n${'| a | b | c |\n'.repeat(501)}`],
+        ['a list that leaves no node for the words around it', `before\n${'- [ ] a\n'.repeat(252)}after\n`],
+        ['two tables that only fit apart', `${`| A | B | C |\n|---|---|---|\n${'| a | b | c |\n'.repeat(300)}\n`.repeat(2)}`]
+    ])('%s takes nothing else with it, compiled or drawn', (_name, written) => {
+        const compiled = block(`<Summary>Left</Summary>\n${written}<Callout tone="info">Later</Callout>`);
+        const drawn = evaluateUiBlock(compiled);
+        expect([...compiled.diagnostics, ...drawn.diagnostics]).toEqual([]);
+        expect(drawn.nodes.map((node) => node.type)).toEqual(expect.arrayContaining(['Summary', '$text', 'Callout']));
+    });
+
+    test('a table with a cell longer than a value may be stays its text', () => {
+        const compiled = block(`<Summary>Left</Summary>\n| A |\n|---|\n| ${'x'.repeat(17_000)} |\n<Callout tone="info">Later</Callout>`);
         expect(compiled.diagnostics).toEqual([]);
-        expect(compiled.nodes[0]!.props.rows).toHaveLength(500);
+        expect(compiled.nodes.map((node) => node.type).filter((type) => type !== '$text')).toEqual(['Summary', 'Callout']);
+        expect(evaluateUiBlock(compiled).nodes.at(-1)).toMatchObject({ type: 'Callout' });
+    });
+
+    test('a table as long as a reply writes one is drawn whole', () => {
+        const compiled = block(`| Name | Size | Note |\n|---|---|---|\n${'| something | 12 KB | nothing to add |\n'.repeat(300)}`);
+        const drawn = evaluateUiBlock(compiled);
+        expect([...compiled.diagnostics, ...drawn.diagnostics]).toEqual([]);
+        expect(drawn.nodes[0]!.props.rows).toHaveLength(300);
     });
 
     test('Sections made around loose ones count as nodes', () => {

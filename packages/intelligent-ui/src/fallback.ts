@@ -44,6 +44,7 @@ const TABLE_FALLBACK_CHARACTERS = 65536;
 /* The rows of a table as a Markdown table, which reads as one whether it is drawn or not. */
 function tableFallback(props: Readonly<Record<string, unknown>>, children: readonly FallbackChild[]): string {
     const rows = (Array.isArray(props.rows) ? props.rows : []).filter(isRecord);
+    const note = given(props.note) ? uiPlainText(props.note) : undefined;
     const declared = children.filter((child) => child.type === 'Column' && child.error === undefined && given(child.props.key));
 
     const named =
@@ -52,7 +53,7 @@ function tableFallback(props: Readonly<Record<string, unknown>>, children: reado
                   key: uiPlainText(column.key),
                   title: `${uiPlainText(column.title ?? column.key)}${given(column.unit) ? ` (${uiPlainText(column.unit)})` : ''}`
               }))
-            : [...new Set(rows.flatMap((row) => Object.keys(row)))].map((key) => ({ key, title: key }));
+            : [...new Set(rows.flatMap((row) => Object.keys(row)))].filter((key) => key !== note).map((key) => ({ key, title: key }));
 
     // A column written twice says nothing the first did not.
     const columns = named.filter(({ key }, i) => named.findIndex((column) => column.key === key) === i);
@@ -61,13 +62,12 @@ function tableFallback(props: Readonly<Record<string, unknown>>, children: reado
         return '';
     }
 
-    const note = given(props.note) ? uiPlainText(props.note) : undefined;
     const line = (cells: readonly string[]): string => `| ${cells.join(' | ')} |\n`;
 
     let text = `\n${line(columns.map((column) => cellText(column.title)))}${line(columns.map(() => '---'))}`;
 
     for (const row of [...rows, ...(isRecord(props.total) ? [props.total] : [])]) {
-        if (text.length > TABLE_FALLBACK_CHARACTERS) {
+        if (text.length >= TABLE_FALLBACK_CHARACTERS) {
             break;
         }
 
@@ -76,7 +76,7 @@ function tableFallback(props: Readonly<Record<string, unknown>>, children: reado
         );
     }
 
-    return `${text}\n`;
+    return `${text.slice(0, TABLE_FALLBACK_CHARACTERS - 1)}\n`;
 }
 
 /* The readable text of a node over the children it has, which for a table are its columns and not its words. */

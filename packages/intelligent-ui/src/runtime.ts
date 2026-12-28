@@ -73,6 +73,14 @@ export function evaluateUiBlock(block: UiBlock, state = new UiState(block), limi
                 throw new UiFailure(node.error ?? 'unknown_catalog', 'This part uses an unsupported UI definition.');
             }
 
+            // Words the block holds itself are as long as it is at most, and are no value an expression made.
+            if (node.type === '$text' && typeof node.props.text === 'string' && node.expressions.text === undefined) {
+                budget.step(node.props.text.length);
+                view.props = { text: node.props.text };
+
+                return [view];
+            }
+
             let props: Record<string, UiValue> = copyUiValue(node.props, budget) as Record<string, UiValue>;
             const actionProp = uiActionProp(node.type);
 

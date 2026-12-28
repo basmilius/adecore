@@ -108,10 +108,23 @@ test('a table over live rows reads as those rows, each column once', () => {
     expect(uiQueryFallback(block, { $rows: [{ name: 'core', size: 3 }] })).toBe('| Name | size |\n| --- | --- |\n| core | 3 |');
 });
 
+test('the reason under the first cell of a row is no column of its own', () => {
+    const block = compileUiBlock('<Table note="reason" rows={[{name: "A", reason: "New"}]} />', { id: 'b', final: true });
+
+    expect(block.fallback.trim()).toBe('| name |\n| --- |\n| A (New) |');
+});
+
+test('one row of a table does not take its text past the cap', () => {
+    const block = compileUiBlock('$rows = @Query("rows", {limit: 3, repo: "."})\n<Table rows={$rows} />', { id: 'b', final: true, querySchemas: schemas });
+    const rows = Array.from({ length: 3 }, () => ({ name: '|'.repeat(15_000), size: '|'.repeat(15_000) }));
+
+    expect(uiQueryFallback(block, { $rows: rows })!.length).toBeLessThanOrEqual(65_536);
+});
+
 test('the text of a table stops growing at its cap', () => {
     const columns = Array.from({ length: 100 }, (_, i) => `<Column key="c${i}" />`).join('');
     const block = compileUiBlock(`<Table rows={[${Array(300).fill('{}').join(',')}]}>${columns}</Table>`, { id: 'b', final: true });
 
     expect(block.nodes[0]!.type).toBe('Table');
-    expect(block.fallback.length).toBeLessThan(67_000);
+    expect(block.fallback.length).toBeLessThanOrEqual(65_536);
 });

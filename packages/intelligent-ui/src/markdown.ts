@@ -15,6 +15,9 @@ const TABLE_RULE = /^ {0,3}\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t
 // What a cell costs besides its text: making it, and reading its key and its value back out of the row.
 const VALUE_STEPS = 4;
 
+// The words before and after a table or a list, which become nodes of their own once it is taken out of its text.
+const AROUND = 2;
+
 /* The components that stack what stands in them, where a table or a list of tasks written as Markdown is one. */
 const STACKS: ReadonlySet<string | undefined> = new Set([undefined, 'Tab', 'Section', 'Pane']);
 
@@ -98,15 +101,26 @@ class Lowering {
         this.budget = budget;
     }
 
-    /* Whether a part of so many nodes and values may be made. One that may not stays the text it is, and the rest of the block still draws. */
-    admits(nodes: number, characters: number, values = 0): boolean {
-        if (!this.budget.fits(nodes, nodes + characters + VALUE_STEPS * values)) {
+    /*
+     * Whether a part of so many nodes and values may be made. One that may not stays the text it is, and the rest of the
+     * block still draws. Drawing reads every value and every prop of the block again on one budget, so an iteration for
+     * each node there may be stays free for the props of the others.
+     */
+    admits(nodes: number, characters: number, values: number): boolean {
+        const { nodes: spare } = this.budget.limits;
+
+        if (!this.budget.fits(nodes + AROUND, nodes + AROUND + characters + VALUE_STEPS * values, values + spare)) {
             return false;
         }
 
-        this.budget.step(values);
+        this.budget.iteration(values);
 
         return true;
+    }
+
+    /* Whether a text is short enough to be a value of its own. */
+    holds(text: string): boolean {
+        return text.length <= this.budget.limits.stringLength;
     }
 
     node(type: string, from: number, to: number, rest: Partial<UiSyntaxNode> = {}): UiSyntaxNode {
@@ -156,18 +170,23 @@ function tableAt(lines: readonly Line[], index: number, lowering: Lowering): Low
         next += 1;
     }
 
+    const written = lines.slice(index + 2, next);
+
     // Every row gets all columns, however few it wrote, so the size counts before a row is made.
-    if (!lowering.admits(1 + titles.length, lines[next - 1]!.end - head.start, titles.length * (next - index - 2))) {
+    if (
+        ![head, ...written].every((line) => lowering.holds(line.text)) ||
+        !lowering.admits(1 + titles.length, lines[next - 1]!.end - head.start, written.length * (1 + titles.length))
+    ) {
         return { node: null, next };
     }
 
-    const rows = lines.slice(index + 2, next).map((line) => {
+    const rows = written.map((line) => {
         const cells = cellsOf(line.text);
 
         return Object.fromEntries(titles.map((_, at) => [`c${at + 1}`, cells[at] ?? '']));
     });
 
-    const node = lowering.node('Table', head.start, lines[next - 1]!.end, { props: { rows: { kind: 'literal', value: rows } } });
+    const node = lowering.node('Table', head.start, lines[next - 1]!.end, { values: { rows } });
 
     node.children = titles.map((title, at) =>
         lowering.node('Column', head.start, head.end, {
@@ -198,7 +217,7 @@ function stepsAt(lines: readonly Line[], index: number, lowering: Lowering): Low
         return null;
     }
 
-    if (!lowering.admits(1 + 2 * tasks.length, lines[next - 1]!.end - lines[index]!.start)) {
+    if (!lowering.admits(1 + 2 * tasks.length, lines[next - 1]!.end - lines[index]!.start, 0)) {
         return { node: null, next };
     }
 

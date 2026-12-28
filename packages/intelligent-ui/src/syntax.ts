@@ -1,7 +1,7 @@
 import { UI_COMPONENT_ALIASES } from './aliases.ts';
 import { safeKey, UiBudget, UiFailure } from './budget.ts';
 import { isUiComponent } from './catalog.ts';
-import { parseUiExpression, type UiExpression } from './expression.ts';
+import { parseUiExpression, type UiExpression, type UiValue } from './expression.ts';
 import type { UiDiagnostic } from './protocol.ts';
 import { rethrowBudget } from './rethrow.ts';
 
@@ -17,6 +17,8 @@ export interface UiSyntaxNode {
     complete: boolean;
     /* Set when a prop could not be read, so the node draws as its text even though its tag closed. */
     invalid?: boolean;
+    /* Props the compiler made itself and counted against the budget as it did, so they are not read as an expression again. */
+    values?: Record<string, UiValue>;
     /* Set on a Sections the compiler put around loose Section tags. */
     gathered?: boolean;
     start: number;

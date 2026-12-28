@@ -381,6 +381,8 @@ export function compileUiBlock(source: string, options: UiCompileOptions): UiBlo
             const words = 'text' in entry ? entry.text : 'content' in entry ? entry.content : undefined;
             let wordsProp: string | undefined;
 
+            Object.assign(node.props, syntax.values);
+
             for (const [written, expression] of Object.entries(syntax.props)) {
                 safeKey(written);
                 const key = aliasedProp(entry, written, syntax.props);
