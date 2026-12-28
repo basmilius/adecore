@@ -16,6 +16,8 @@ The child is the trigger and must take a ref. Base UI merges the tooltip's props
 
 A label wraps past 288 pixels. One with a layout of its own, such as rows of numbers, takes `width="content"` and is as wide as it needs.
 
+Escape closes the tooltip and nothing behind it, except on a row of a menu: there the same Escape closes the menu too.
+
 ## Content without a DOM trigger
 
 For a link inside a terminal or a canvas, pass `open`, `onOpenChange` and an `anchor` with `getBoundingClientRect()` in viewport coordinates, and leave out `children`. The popup then ignores the pointer. The host decides when a link is hovered.

@@ -1,6 +1,6 @@
 import { Tooltip as BaseTooltip } from '@base-ui/react/tooltip';
 import clsx from 'clsx';
-import { type ComponentProps, type ReactElement, type ReactNode } from 'react';
+import { useRef, type ComponentProps, type ReactElement, type ReactNode } from 'react';
 import { Kbd } from './Kbd.tsx';
 import { registerShortcutHint } from './shortcut-hints.ts';
 import type { Shortcut } from './shortcut.ts';
@@ -56,8 +56,12 @@ export function Tooltip({
     disabled = false,
     children
 }: TooltipProps) {
+    const triggerRef = useRef<HTMLElement | null>(null);
+
     // Held Cmd (Ctrl off macOS) prints this shortcut under the trigger (`ShortcutHints`).
     const hintRef = (element: HTMLElement | null) => {
+        triggerRef.current = element;
+
         if (element === null || kbd === undefined || typeof kbd === 'string') {
             return undefined;
         }
@@ -65,8 +69,17 @@ export function Tooltip({
         return registerShortcutHint(element, kbd);
     };
 
+    const change: ComponentProps<typeof BaseTooltip.Root>['onOpenChange'] = (next, details) => {
+        // A row under the arrow keys always shows its tooltip, so an Escape that stopped there would take a second one to close the menu.
+        if (details.reason === 'escape-key' && triggerRef.current?.closest('[role="menu"]')) {
+            details.allowPropagation();
+        }
+
+        onOpenChange?.(next);
+    };
+
     return (
-        <BaseTooltip.Root disabled={disabled} open={open} onOpenChange={onOpenChange} disableHoverablePopup={children === undefined}>
+        <BaseTooltip.Root disabled={disabled} open={open} onOpenChange={change} disableHoverablePopup={children === undefined}>
             {children && <BaseTooltip.Trigger ref={hintRef} render={children} aria-label={name && typeof label === 'string' ? label : undefined} />}
             <BaseTooltip.Portal>
                 <BaseTooltip.Positioner anchor={anchor} side={side} sideOffset={sideOffset} className="tooltip-positioner">
