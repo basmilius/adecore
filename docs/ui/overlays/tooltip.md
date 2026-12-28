@@ -18,9 +18,15 @@ A label wraps past 288 pixels. One with a layout of its own, such as rows of num
 
 Escape closes the tooltip and nothing behind it, except on a row of a menu: there the same Escape closes the menu too.
 
+## Screen readers
+
+While the tooltip is open, its text is the description of the trigger (`aria-describedby`), after any description the trigger already has. A label that repeats the trigger's name, with `name` or without, is not read a second time; then only `kbd` is the description.
+
+A description is read as one run of plain text, without roles or structure. Write a rich label so that its text makes sense in order. The trigger must be the element that takes the focus: a description on a wrapper around a button is not read with the button.
+
 ## Content without a DOM trigger
 
-For a link inside a terminal or a canvas, pass `open`, `onOpenChange` and an `anchor` with `getBoundingClientRect()` in viewport coordinates, and leave out `children`. The popup then ignores the pointer. The host decides when a link is hovered.
+For a link inside a terminal or a canvas, pass `open`, `onOpenChange` and an `anchor` with `getBoundingClientRect()` in viewport coordinates, and leave out `children`. The popup then ignores the pointer. The host decides when a link is hovered. Without a trigger there is no element to describe, so a screen reader does not hear this text.
 
 ```tsx
 <Tooltip

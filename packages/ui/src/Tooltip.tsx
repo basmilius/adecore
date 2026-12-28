@@ -1,6 +1,6 @@
 import { Tooltip as BaseTooltip } from '@base-ui/react/tooltip';
 import clsx from 'clsx';
-import { useRef, type ComponentProps, type ReactElement, type ReactNode } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type ComponentProps, type ReactElement, type ReactNode } from 'react';
 import { Kbd } from './Kbd.tsx';
 import { registerShortcutHint } from './shortcut-hints.ts';
 import type { Shortcut } from './shortcut.ts';
@@ -42,6 +42,44 @@ export interface TooltipProps {
     children?: ReactElement<Record<string, unknown>>;
 }
 
+function plainText(element: Element | null): string {
+    return element?.textContent.replace(/\s+/g, ' ').trim() ?? '';
+}
+
+/* Close enough to the accessible name to see whether a label repeats it. */
+function nameOf(element: HTMLElement): string {
+    const labelledBy = element.getAttribute('aria-labelledby');
+
+    if (labelledBy !== null) {
+        return labelledBy
+            .split(/\s+/)
+            .map((id) => plainText(element.ownerDocument.getElementById(id)))
+            .join(' ')
+            .trim();
+    }
+
+    return element.getAttribute('aria-label')?.trim() || plainText(element);
+}
+
+function descriptionIds(element: HTMLElement): string[] {
+    return element.getAttribute('aria-describedby')?.split(/\s+/).filter(Boolean) ?? [];
+}
+
+/* On the element rather than through a prop, which would replace the description a trigger gives itself, as an `Input` in a `Field` does. */
+function addDescription(element: HTMLElement, id: string): () => void {
+    element.setAttribute('aria-describedby', [...descriptionIds(element), id].join(' '));
+
+    return () => {
+        const rest = descriptionIds(element).filter((entry) => entry !== id);
+
+        if (rest.length === 0) {
+            element.removeAttribute('aria-describedby');
+        } else {
+            element.setAttribute('aria-describedby', rest.join(' '));
+        }
+    };
+}
+
 /* Every hint in an app is one of these, never a `title`. */
 export function Tooltip({
     label,
@@ -57,6 +95,27 @@ export function Tooltip({
     children
 }: TooltipProps) {
     const triggerRef = useRef<HTMLElement | null>(null);
+    const labelRef = useRef<HTMLSpanElement | null>(null);
+    const [popup, setPopup] = useState<HTMLElement | null>(null);
+    const popupId = useId();
+    const kbdId = `${popupId}-kbd`;
+    const hasKbd = kbd !== undefined;
+
+    // Base UI leaves the description to us. No dependencies: the label and the trigger's name can change while the popup is open.
+    useLayoutEffect(() => {
+        const trigger = triggerRef.current;
+
+        if (popup === null || trigger === null) {
+            return;
+        }
+
+        if (plainText(labelRef.current) !== nameOf(trigger)) {
+            return addDescription(trigger, popupId);
+        }
+
+        // The name is heard already, the key is not.
+        return hasKbd ? addDescription(trigger, kbdId) : undefined;
+    });
 
     // Held Cmd (Ctrl off macOS) prints this shortcut under the trigger (`ShortcutHints`).
     const hintRef = (element: HTMLElement | null) => {
@@ -89,19 +148,25 @@ export function Tooltip({
             {children && <BaseTooltip.Trigger ref={hintRef} render={children} aria-label={name && typeof label === 'string' ? label : undefined} />}
             <BaseTooltip.Portal>
                 <BaseTooltip.Positioner anchor={anchor} side={side} sideOffset={sideOffset} className="tooltip-positioner">
-                    <BaseTooltip.Popup role="tooltip" className="tooltip-popup">
+                    <BaseTooltip.Popup ref={setPopup} id={popupId} role="tooltip" className="tooltip-popup">
                         {/* Not Base UI's Viewport: that one morphs between the triggers of one popup and
                             measures and clones its content to do so, while every hint here has a root of its own. */}
                         <div className={clsx('px-[9px] py-[5px] text-pretty', width === 'text' && 'max-w-72')}>
-                            <span className="wrap-anywhere">{label}</span>
-                            {kbd !== undefined &&
-                                (typeof kbd === 'string' ? (
-                                    <Kbd variant="inline" className="ml-2">
-                                        {kbd}
-                                    </Kbd>
-                                ) : (
-                                    <Kbd shortcut={kbd} variant="inline" className="ml-2" />
-                                ))}
+                            <span ref={labelRef} className="wrap-anywhere">
+                                {label}
+                            </span>
+                            {kbd !== undefined && (
+                                // Inline text would be glued to the label in the description ("Run⌘R").
+                                <span id={kbdId} className="inline-block">
+                                    {typeof kbd === 'string' ? (
+                                        <Kbd variant="inline" className="ml-2">
+                                            {kbd}
+                                        </Kbd>
+                                    ) : (
+                                        <Kbd shortcut={kbd} variant="inline" className="ml-2" />
+                                    )}
+                                </span>
+                            )}
                         </div>
                     </BaseTooltip.Popup>
                 </BaseTooltip.Positioner>

@@ -2,6 +2,9 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { act, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
+import { Field } from './Field.tsx';
+import { IconButton } from './IconButton.tsx';
+import { Input } from './Input.tsx';
 import * as Menu from './menu/index.parts.ts';
 import { Tooltip } from './Tooltip.tsx';
 
@@ -104,4 +107,130 @@ test('elsewhere an Escape closes the tooltip and nothing behind it', async () =>
     expect(tooltip()?.textContent).toBe('Hint');
     expect(await escapeReachesWindow()).toBe(false);
     expect(tooltip()).toBeNull();
+});
+
+/* What the trigger's description points at; an id without an element fails. */
+function descriptions(trigger: Element): string[] {
+    const ids = trigger.getAttribute('aria-describedby')?.split(' ') ?? [];
+
+    return ids.map((id) => document.getElementById(id)!.textContent);
+}
+
+function focus(selector: string): Promise<void> {
+    return act(async () => container.querySelector<HTMLElement>(selector)!.focus());
+}
+
+test('an open tooltip describes its trigger, a closed one does not', async () => {
+    await render(
+        <Tooltip label="Sign in first">
+            <button type="button">Work</button>
+        </Tooltip>
+    );
+
+    const button = container.querySelector('button')!;
+    expect(button.hasAttribute('aria-describedby')).toBe(false);
+
+    await focus('button');
+    expect(button.getAttribute('aria-describedby')).toBe(tooltip()!.id);
+    expect(descriptions(button)).toEqual(['Sign in first']);
+
+    await pressEscape();
+    expect(tooltip()).toBeNull();
+    expect(button.hasAttribute('aria-describedby')).toBe(false);
+});
+
+test('a trigger keeps the description it has', async () => {
+    await render(
+        <>
+            <p id="own">Own</p>
+            <Tooltip label="Hint">
+                <button type="button" aria-describedby="own">
+                    Button
+                </button>
+            </Tooltip>
+        </>
+    );
+
+    const button = container.querySelector('button')!;
+    await focus('button');
+    expect(descriptions(button)).toEqual(['Own', 'Hint']);
+
+    await pressEscape();
+    expect(descriptions(button)).toEqual(['Own']);
+});
+
+test('an input keeps the hint of its field', async () => {
+    await render(
+        <Field label="Branch" hint="No spaces">
+            <Tooltip label="Hint">
+                <Input />
+            </Tooltip>
+        </Field>
+    );
+
+    await focus('input');
+    expect(descriptions(container.querySelector('input')!)).toEqual(['No spaces', 'Hint']);
+});
+
+test('a label that repeats the name of its trigger is no description', async () => {
+    await render(
+        <>
+            <Tooltip label="Prop" name>
+                <button type="button" id="prop" />
+            </Tooltip>
+            <Tooltip label="Text">
+                <button type="button" id="text">
+                    Text
+                </button>
+            </Tooltip>
+            <span id="words">Labelled</span>
+            <Tooltip label="Labelled">
+                <button type="button" id="labelled" aria-labelledby="words" />
+            </Tooltip>
+            <IconButton id="icon" label="Icon" />
+        </>
+    );
+
+    for (const [id, label] of [
+        ['prop', 'Prop'],
+        ['text', 'Text'],
+        ['labelled', 'Labelled'],
+        ['icon', 'Icon']
+    ]) {
+        await focus(`#${id}`);
+        expect(tooltip()?.textContent).toBe(label);
+        expect(container.querySelector(`#${id}`)!.hasAttribute('aria-describedby')).toBe(false);
+    }
+});
+
+test('beside a repeated name only the key is the description', async () => {
+    await render(<IconButton label="Refresh" kbd="Shift skips the cache" />);
+
+    await focus('button');
+    expect(descriptions(container.querySelector('button')!)).toEqual(['Shift skips the cache']);
+});
+
+test('the description follows a label that changes while the tooltip is open', async () => {
+    const hint = (label: string) => (
+        <Tooltip label={label} open>
+            <button type="button">Copy</button>
+        </Tooltip>
+    );
+
+    await render(hint('Copy'));
+    const button = container.querySelector('button')!;
+    expect(button.hasAttribute('aria-describedby')).toBe(false);
+
+    await render(hint('Copies the path'));
+    expect(descriptions(button)).toEqual(['Copies the path']);
+
+    await render(hint('Copy'));
+    expect(button.hasAttribute('aria-describedby')).toBe(false);
+});
+
+test('a tooltip without a trigger opens on its anchor and describes nothing', async () => {
+    await render(<Tooltip label="Hint" open anchor={{ getBoundingClientRect: () => new DOMRect(0, 0, 0, 0) }} />);
+
+    expect(tooltip()?.textContent).toBe('Hint');
+    expect(document.querySelector('[aria-describedby]')).toBeNull();
 });
