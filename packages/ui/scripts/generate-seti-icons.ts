@@ -36,6 +36,19 @@ const HUE_BY_COLOR: Record<string, string | null> = {
 
 const DEFAULT_GLYPH = 'default';
 
+/* The partials Seti means as a file name of their own. It writes these words in capitals, or lets a
+   later extension rule win over them (`mix`). The tree ignores case and looks for a partial before
+   an extension, so as partials they would take `mixins.scss` and `TodoList.tsx` from their type. */
+const WHOLE_NAMES: Record<string, readonly string[]> = {
+    mix: ['mix.exs', 'mix.lock'],
+    license: ['license', 'license-apache', 'license-mit'],
+    licence: ['licence'],
+    copying: ['copying'],
+    compiling: ['compiling'],
+    contributing: ['contributing'],
+    todo: ['todo']
+};
+
 type Rule = { kind: 'set' | 'partial'; match: string; glyph: string; hue: string | null };
 
 async function fetchSource(path: string): Promise<Response> {
@@ -130,8 +143,16 @@ for (const rule of rules) {
     const id = symbolId(rule.glyph, rule.hue);
     pairs.set(id, { glyph: rule.glyph, hue: rule.hue });
 
+    const match = rule.match.toLowerCase();
+
     if (rule.kind === 'partial') {
-        byFileNameContains[rule.match.toLowerCase()] = id;
+        if (match in WHOLE_NAMES) {
+            for (const name of WHOLE_NAMES[match]) {
+                byFileName[name] = id;
+            }
+        } else {
+            byFileNameContains[match] = id;
+        }
     } else if (rule.match.startsWith('.')) {
         byFileExtension[rule.match.slice(1).toLowerCase()] = id;
     } else {

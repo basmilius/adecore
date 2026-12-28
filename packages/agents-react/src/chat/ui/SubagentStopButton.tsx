@@ -1,12 +1,12 @@
 import type { ChatSubagentItem } from '@adecore/agent-contracts';
-import { IconButton } from '@adecore/ui';
+import { IconButton, messageOf } from '@adecore/ui';
 import { Square } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useChatHost } from '../../host/host';
 import { useChatScope } from '../../scope';
 import { useChatRow } from '../../state/chats';
 import { useChatActions } from '../actions';
-import { stopLabel, stopOf, subagentTitle } from '../subagent-list';
+import { stopOf, subagentTitle } from '../subagent-list';
 
 /* Stops one active sub-agent of a chat, or says nothing when stopping it is not on offer. */
 export function SubagentStopButton({
@@ -34,7 +34,7 @@ export function SubagentStopButton({
     const send = (): void => {
         void actions.stopSubagent(chatId, item.toolUseId).catch((e: unknown) => {
             const stale = e instanceof Error && 'code' in e && e.code === 'subagent-stale';
-            const description = stale ? t('subagents.stale') : e instanceof Error ? e.message : t('subagents.noAnswer');
+            const description = stale ? t('subagents.stale') : messageOf(e, t('subagents.noAnswer'));
             host.notify({ kind: 'error', title: t('subagents.stopFailed'), description });
         });
     };
@@ -49,5 +49,5 @@ export function SubagentStopButton({
         send();
     };
 
-    return <IconButton icon={Square} size={size} label={stopLabel(stop)} className={className} onClick={run} />;
+    return <IconButton icon={Square} size={size} label={t(`subagents.stop.${stop}`)} className={className} onClick={run} />;
 }

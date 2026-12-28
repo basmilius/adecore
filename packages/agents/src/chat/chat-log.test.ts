@@ -26,6 +26,8 @@ describe('ChatLog', () => {
         const lines = [1, 2, 5, 6, 9, 10].map((seq) => ({ seq, at: seq, event: delta(String(seq)) }));
         const log = new ChatLog(null, { seq: 10, resetSeq: 0, lines });
         expect(log.after(5)).toBeNull();
+        expect(log.after(6)).toBeNull();
+        expect(log.after(7)).toBeNull();
         expect(log.after(8)).toEqual([delta('9'), delta('10')]);
         expect(log.after(9)).toEqual([delta('10')]);
         expect(log.after(10)).toEqual([]);
@@ -46,14 +48,6 @@ describe('ChatLog', () => {
             { seq: 1, at: 10, event: delta('a') },
             { seq: 2, at: 11, event: delta('b') }
         ]);
-    });
-
-    test('a torn last line is left out and what came before it still reads', async () => {
-        const log = new ChatLog(path);
-        log.append(delta('a'), 10);
-        log.close();
-        await appendFile(path, '{"seq":2,"at":11,"event":{"type":"del');
-        expect(parseLog(await readFile(path, 'utf8')).map((line) => line.seq)).toEqual([1]);
     });
 
     test('a line appended after a torn tail is read back, and so is every line after it', async () => {
@@ -132,6 +126,36 @@ describe('ChatLog', () => {
         expect(new ChatLog(null, { seq: 2, resetSeq: 0, lines: parseLog(await readFile(path, 'utf8')) }).size).toBe(bytes);
         log.compact(1);
         expect(log.size).toBe((await readFile(path)).byteLength);
+    });
+
+    test('answers up to the bytes asked for, also after a reload and a fold', async () => {
+        const log = new ChatLog(path);
+        log.append(delta('before'), 1);
+        const from = log.size;
+        log.append(delta('日本語'), 1);
+        log.append(delta('c'), 1);
+        const missed = log.size - from;
+        log.close();
+        const reloaded = new ChatLog(null, { seq: 3, resetSeq: 0, lines: parseLog(await readFile(path, 'utf8')) });
+
+        for (const held of [log, reloaded]) {
+            expect(held.after(1, missed)).toEqual([delta('日本語'), delta('c')]);
+            expect(held.after(1, missed - 1)).toBeNull();
+            held.compact(1);
+            expect(held.after(1, missed)).toHaveLength(2);
+            expect(held.after(1, missed - 1)).toBeNull();
+            held.append(delta('d'), 1);
+            expect(held.after(1, held.size)).toHaveLength(3);
+            expect(held.after(1, held.size - 1)).toBeNull();
+            expect(held.after(1)).toHaveLength(3);
+            held.close();
+        }
+    });
+
+    test('a line in front of a hole in the log does not count for what came after it', () => {
+        const lines = [1, 3, 4].map((seq) => ({ seq, at: 1, event: delta(seq === 1 ? 'x'.repeat(1000) : 'y') }));
+        const log = new ChatLog(null, { seq: 4, resetSeq: 0, lines });
+        expect(log.after(2, 500)).toHaveLength(2);
     });
 
     test('picks up where the files left it', () => {

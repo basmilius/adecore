@@ -29,7 +29,7 @@ test('source tokens keep old and new grammar states and immutable arrays, and re
     const old = '/* opening\nold */\nconst value = 1;\n';
     const fresh = '/* opening\nfresh */\nconst value = 2;\n';
     const document = diffDocument(patchOf(old, fresh), { old, new: fresh });
-    const base = createDiffSyntaxRuntime({ themes: [], highlighter: fixture(highlighter) });
+    const base = createDiffSyntaxRuntime({ themes: () => [], highlighter: fixture(highlighter) });
     let requests = 0;
 
     const runtime: DiffSyntaxRuntime = {
@@ -94,7 +94,6 @@ test('disposed sources suppress late replies and failed blocks remain plain with
 
                     return new Promise((resolve) => replies.push(resolve));
                 },
-                cancel: () => {},
                 dispose: () => {
                     disposed++;
                 }
@@ -138,7 +137,6 @@ test('an empty side never starts a syntax request', () => {
 
                     return null;
                 },
-                cancel: () => {},
                 dispose: () => {}
             };
         },
@@ -157,7 +155,7 @@ test('syntax at the source limits preserves comment state from the first through
     using highlighter = await createHighlighter({ langs: [], themes: [] });
     const lines = ['/*' + 'x'.repeat(9998), ...Array.from({ length: 19998 }, () => 'still comment'), 'closing */ const value = 1;'];
     const document: DiffDocument = { sides: { old: lines, new: [] }, hunks: [], offsets: [], snapshots: true, ignoreWhitespace: false, partial: false };
-    const runtime = createDiffSyntaxRuntime({ themes: [], highlighter: fixture(highlighter) });
+    const runtime = createDiffSyntaxRuntime({ themes: () => [], highlighter: fixture(highlighter) });
     const source = diffSourceTokens(document, diffSyntaxDocument(document, 'typescript', 'github-dark'), runtime);
     const ready = new Promise<void>((resolve) => source.subscribe(resolve));
     expect(source.get('old', 19999)).toBeUndefined();

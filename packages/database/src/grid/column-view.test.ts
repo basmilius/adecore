@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test';
-import { displayOrder, hideColumn, NO_COLUMN_VIEW, pinnedCount, showAllColumns, togglePin } from './column-view.ts';
+import { displayOrder, hideColumn, pinnedCount, showAllColumns, togglePin, type ColumnView } from './column-view.ts';
+
+const NO_COLUMN_VIEW: ColumnView = { hidden: new Set(), pinned: [] };
 
 describe('displayOrder', () => {
     test('is the natural order without a view', () => {

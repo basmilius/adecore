@@ -4,7 +4,7 @@ import type { TurnInput } from '../backends/backend.ts';
 import { ClaudeProtocol } from '../backends/claude-protocol.ts';
 import { ManualClock } from '../testing/manual-clock.ts';
 import { info, flush, rig } from './chat-session.fixture.test.ts';
-import { type ChatSessionOptions } from './chat-session.ts';
+import type { ChatSession, ChatSessionOptions } from './chat-session.ts';
 
 describe('a queue behind a usage limit', () => {
     test('an unknown reset preserves the queue without owing an automatic resume', async () => {
@@ -130,7 +130,7 @@ describe('Stop while a turn is starting', () => {
 
     test('warns about a stuck start without killing it or timing out an accepted turn', async () => {
         const clock = new ManualClock();
-        const blocked = rig({ clock } as Partial<ChatSessionOptions>, true);
+        const blocked = rig({ clock }, true);
         blocked.session.send('go');
         clock.advance(60000);
         expect(blocked.session.thread.list().some((item) => item.kind === 'note' && item.level === 'warning')).toBe(true);
@@ -459,6 +459,7 @@ describe('a resume owed after a limit', () => {
         await flush();
         expect(run.session.info.resumeAt).toBeUndefined();
         expect(run.session.info.limit).toBeUndefined();
+        expect(run.session.info.failure).toBeUndefined();
         expect(owed.lapsed).toBe(1);
         expect(run.session.wake({ text: 'A task you gave has settled.', label: 'Lexer', taskIds: [] })).not.toBeNull();
         await run.session.dispose();
@@ -477,9 +478,38 @@ describe('a resume owed after a limit', () => {
         run.session.continuedElsewhere('Continued in a fork');
         await flush();
         expect(run.session.info.limit).toBeUndefined();
+        expect(run.session.info.failure).toBeUndefined();
         expect(run.session.info.resumeAt).toBeUndefined();
         expect(owed.lapsed).toBe(1);
         expect(run.session.thread.list().find((item) => item.id === `continued-${limitedId}`)).toMatchObject({ text: 'Continued in a fork' });
+        await run.session.dispose();
+    });
+
+    test('lapses when the host ends the chat, unless the host keeps it, and then runs once', async () => {
+        const { owed, hooks } = owing();
+        const run = rig({ limitResume: hooks });
+        run.session.send('original');
+        await flush();
+        const limitedId = run.session.info.activeTurnId!;
+        run.event({ type: 'turn.done', state: 'error', costUsd: 0, limit: { kind: 'usage', resetsAt: 100000 }, error: 'limit' });
+        await flush();
+
+        run.session.end('The project was closed', { keepResume: true });
+        expect(run.session.info.resumeAt).toBe(100000);
+        expect(run.session.info.running).toBe(false);
+        expect(owed.lapsed).toBe(0);
+
+        expect(run.session.takeUpAfterLimit(limitedId)).toBe('opened');
+        expect(run.session.info.resumeAt).toBeUndefined();
+        expect(run.session.takeUpAfterLimit(limitedId)).toBe('lapsed');
+
+        run.event({ type: 'turn.done', state: 'error', costUsd: 0, limit: { kind: 'usage', resetsAt: 900000 }, error: 'limit' });
+        await flush();
+        expect(run.session.info.resumeAt).toBe(900000);
+        const lapsed = owed.lapsed;
+        run.session.end('Stopped');
+        expect(run.session.info.resumeAt).toBeUndefined();
+        expect(owed.lapsed).toBe(lapsed + 1);
         await run.session.dispose();
     });
 
@@ -515,7 +545,7 @@ describe('input during an active turn', () => {
         await flush();
         const turnId = run.session.info.activeTurnId!;
         expect(await run.session.sendInput('change direction', { delivery: 'steer' })).toEqual({ queued: false, turnId });
-        expect(steered.map((input) => input.text)).toEqual(['change direction']);
+        expect(steered).toMatchObject([{ text: 'change direction', byPerson: true }]);
         expect(run.session.info.queue).toEqual([]);
         expect(run.session.thread.list().filter((item) => item.kind === 'turn')).toHaveLength(1);
         expect(
@@ -525,6 +555,38 @@ describe('input during an active turn', () => {
                 .map((item) => item.text)
         ).toEqual(['original', 'change direction']);
 
+        await run.session.dispose();
+    });
+
+    test('a message that starts with a path steers with what it refers to, and a slash command waits', async () => {
+        const run = rig({ references: () => ({ chats: [], references: ['node-1'], note: 'Refers to node-1' }) });
+        const steered: TurnInput[] = [];
+
+        run.backend.steerTurn = async (input) => {
+            steered.push(input);
+
+            return true;
+        };
+
+        run.session.send('original');
+        await flush();
+        expect(await run.session.sendInput('/src/app.ts explain this', { delivery: 'steer', references: ['node-1'] })).toMatchObject({ queued: false });
+        expect(steered).toMatchObject([{ text: '/src/app.ts explain this', preamble: 'Refers to node-1' }]);
+        expect(await run.session.sendInput('/review src/app.ts', { delivery: 'steer' })).toMatchObject({ queued: true });
+        expect(steered).toHaveLength(1);
+        await run.session.dispose();
+    });
+
+    test('a command with a slash in its name stays a command, once the CLI listed it or by the skill it names', async () => {
+        const run = rig({ references: () => ({ chats: [], references: ['node-1'], note: 'Refers to node-1' }) });
+        run.backend.steerTurn = () => Promise.resolve(true);
+        run.session.send('/apps/web:deploy now', { references: ['node-1'] });
+        await flush();
+        run.event({ type: 'session', agentSessionId: 'session', model: null, slashCommands: ['tools/lint'] });
+
+        expect(await run.session.sendInput('/tools/lint now', { delivery: 'steer' })).toMatchObject({ queued: true });
+        expect(await run.session.sendInput('/tools/lint.ts:12 fails', { delivery: 'steer' })).toMatchObject({ queued: false });
+        expect(run.sent.map((input) => [input.text, input.preamble])).toEqual([['/apps/web:deploy now', null]]);
         await run.session.dispose();
     });
 
@@ -553,6 +615,7 @@ describe('input during an active turn', () => {
         const heard: string[] = [];
 
         run.backend.steerTurn = async (input) => {
+            expect(input.byPerson).toBeUndefined();
             heard.push(...run.sent.map((sent) => sent.text), input.text);
 
             return true;
@@ -1008,5 +1071,98 @@ describe('a change to the chat while a background shell runs', () => {
         expect(() => run.session.compact()).toThrow(expect.objectContaining({ code: 'chat-busy' }));
         expect(run.session.info.activeTurnId).toBeNull();
         await run.session.dispose();
+    });
+});
+
+describe('a new process on the session of the one before it', () => {
+    /* A chat whose processes end only when the test says so, with one turn behind it. */
+    async function withSlowExit() {
+        const starts: number[] = [];
+        const exits: Array<() => void> = [];
+        const run = rig();
+
+        run.backend.start = async () => {
+            starts.push(exits.length);
+        };
+
+        run.backend.dispose = () => new Promise((resolve) => exits.push(resolve));
+        run.session.send('one');
+        await flush();
+        run.event({ type: 'turn.done', state: 'done', costUsd: 0 });
+
+        return { run, starts, exits };
+    }
+
+    test.each([
+        ['a change replaced it', (session: ChatSession) => void session.setAccount('claude-work')],
+        ['it was let go', (session: ChatSession) => void session.dropProcess()],
+        ['the host ended it', (session: ChatSession) => session.end('Stopped')]
+    ])('starts once that one is gone, after %s', async (_shape, end) => {
+        const { run, starts, exits } = await withSlowExit();
+        end(run.session);
+        run.session.send('two');
+        await flush();
+        expect(exits).toHaveLength(1);
+        expect(starts).toEqual([0]);
+
+        exits[0]!();
+        await flush();
+        expect(starts).toEqual([0, 1]);
+        expect(run.sent.map((input) => input.text)).toEqual(['one', 'two']);
+    });
+
+    test('never starts when the turn it was for is stopped meanwhile', async () => {
+        const { run, starts, exits } = await withSlowExit();
+        run.session.setAccount('claude-work');
+        run.session.send('two');
+        await flush();
+        run.session.cancel();
+        exits[0]!();
+        await flush();
+        expect(starts).toEqual([0]);
+        expect(run.session.info).toMatchObject({ status: 'idle', activeTurnId: null });
+    });
+
+    test('waits for a process that was stopped while it started', async () => {
+        const run = rig({}, true);
+        const exits: Array<() => void> = [];
+        const { start } = run.backend;
+        let starts = 0;
+
+        run.backend.start = () => {
+            starts += 1;
+
+            return start();
+        };
+
+        run.backend.dispose = () => new Promise((resolve) => exits.push(resolve));
+        run.session.send('one');
+        await flush();
+        run.session.cancel();
+        run.session.send('two');
+        await flush();
+        expect(starts).toBe(1);
+
+        exits[0]!();
+        await flush();
+        expect(starts).toBe(2);
+    });
+
+    test('still waits for the first process after a stop of the one that waited for it', async () => {
+        const { run, starts, exits } = await withSlowExit();
+        run.session.setAccount('claude-work');
+        run.session.send('two');
+        await flush();
+        run.session.cancel();
+        run.session.send('three');
+        // The process that never started has nothing to end.
+        exits[1]!();
+        await flush();
+        expect(starts).toEqual([0]);
+
+        exits[0]!();
+        await flush();
+        expect(starts).toEqual([0, 2]);
+        expect(run.sent.map((input) => input.text)).toEqual(['one', 'three']);
     });
 });

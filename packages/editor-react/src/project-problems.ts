@@ -18,7 +18,7 @@ export interface ProblemFile {
 const SEVERITY_ORDER = { error: 0, warning: 1, info: 2, hint: 3 } as const;
 
 /* Worst first, then in the order of the file. */
-export function compareRows(left: ProblemRow, right: ProblemRow): number {
+function compareRows(left: ProblemRow, right: ProblemRow): number {
     return (
         SEVERITY_ORDER[severityOf(left.diagnostic)] - SEVERITY_ORDER[severityOf(right.diagnostic)] ||
         comparePositions(left.diagnostic.range.start, right.diagnostic.range.start)
@@ -32,7 +32,6 @@ export interface ProblemReport {
     readonly diagnostics: readonly Diagnostic[];
 }
 
-/* Hands every report to `listener` until the function it returns runs. */
 export interface ProblemsHost {
     /* Where `project.problems` reads its reports, such as a machine that also reports files no editor here holds; the service's diagnostics without one. */
     readonly problemSource?: ProblemSource;
@@ -40,6 +39,7 @@ export interface ProblemsHost {
     pullWorkspaceProblems?(uri: string, options: { readonly signal?: AbortSignal }): Promise<boolean>;
 }
 
+/* Hands every report to `listener` until the function it returns runs. */
 export type ProblemSource = (listener: (report: ProblemReport) => void) => () => void;
 
 /* The diagnostics a service reports, by the stored path `pathOf` gives each URI. */

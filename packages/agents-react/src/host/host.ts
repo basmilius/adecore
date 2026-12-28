@@ -20,6 +20,7 @@ import type {
 } from '@adecore/agent-contracts';
 import type { EditorEngine } from '@adecore/editor';
 import { isApplePlatform, syncAnimations } from '@adecore/ui';
+import { isRecord } from '@adecore/utils/record';
 import type { Extension } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
 import type { LucideIcon } from 'lucide-react';
@@ -213,6 +214,8 @@ export type TextareaProps = ComponentProps<'textarea'> & {
 export interface ResourceUrl {
     url: string | null;
     failure: string | null;
+    /* Names the bytes however often `url` changes, such as a blob URL made anew; left out, the URL does. */
+    key?: string;
 }
 
 /* What an app's own control in the composer's row gets. */
@@ -422,6 +425,41 @@ export interface ToolLookCall {
     readonly output: string | null;
 }
 
+/* One step of a run a card draws: a call, or what the agent thought between two of them. */
+export type ToolRunStep =
+    | {
+          readonly kind: 'call';
+          readonly id: string;
+          /* The tool's name on its server, without the server. */
+          readonly tool: string;
+          readonly input: Readonly<Record<string, unknown>>;
+          readonly state: 'running' | 'done' | 'error';
+          /* What the tool answered, out of any envelope the CLI wraps it in. */
+          readonly output: string | null;
+          readonly createdAt: number;
+      }
+    | { readonly kind: 'thought'; readonly id: string; readonly text: string; readonly createdAt: number };
+
+/* What the card of a run gets. The thread keeps whether it is open, so it stays that way while its row is out of view. */
+export interface ToolRunCardProps {
+    scopeId: string;
+    chatId: string;
+    /* In the order they came; the first and the last are always calls. */
+    steps: readonly ToolRunStep[];
+    /* Whether no run of the thread with a card of its own came after this one. */
+    latest: boolean;
+    expanded: boolean;
+    onToggle(): void;
+}
+
+/* A run of calls drawn as one card instead of a line for each, such as everything an agent did in a window. */
+export interface ToolRunCard {
+    /* Whether the card draws calls of this tool; a run ends at a call it does not, at a reply and at the end of a turn, and not at a thought. */
+    takes(tool: string): boolean;
+    /* Drawn in the thread's column, and only while it is on screen. */
+    Card: ComponentType<ToolRunCardProps>;
+}
+
 /*
  * An MCP server the app recognizes in a thread and draws as a tool of its own. A call of one of its tools
  * matches whichever shape the CLI gives it: `mcp__<server>__<tool>`, `<server>/<tool>`, or a generic ACP
@@ -442,31 +480,9 @@ export interface ToolLook {
     useNames?(scopeId: string, chatId: string): (word: string, option: string | null) => CommandName | null;
     /* The message a call sent; null leaves it a tool line. Asked again as the call goes on. */
     sent?(call: ToolLookCall): CommandLookSent | null;
+    /* Draws a run of some of its calls as a card, which folds away with its turn; left out, every call is a line. */
+    runCard?: ToolRunCard;
 }
-
-/*
- * Where the tiles of a Map come from. The host owns the service and whatever admits a request to it, so
- * a chat never knows an address, a key or a vendor: it asks for the style of the theme and lets the host
- * rewrite every address the map requests. `off` says why there are no tiles, and the map then draws its
- * built-in outline beside the list of places.
- */
-export type UiMapSource =
-    | {
-          state: 'tiles';
-          /* The style document of one theme. */
-          styleUrl(theme: 'light' | 'dark'): string;
-          /*
-           * Called for every address the map requests, such as to add a ticket or a header to those of the host's
-           * service. Rewrite only the addresses of your own origin and hand every other back as it came: the style
-           * and the tiles name other hosts too, and a ticket must not travel to them.
-           */
-          transformRequest?(url: string): { url: string; headers?: Record<string, string> };
-          /* The feature property that holds a label in `language` (such as `nl`); without it a label stays as the style writes it. */
-          labelField?(language: string): string;
-          /* The credit the tiles ask for, drawn under the map. */
-          attribution?: string;
-      }
-    | { state: 'off'; reason: 'disabled' | 'signed-out' | 'unavailable' };
 
 /*
  * What the host's view of a Model block gets. It is drawn only once the attachment has a URL, inside a frame
@@ -485,11 +501,6 @@ export interface UiModelViewProps {
     caption: string;
 }
 
-/*
- * What the app around the chat decides and the chat cannot, handed to the views by a `ChatHostProvider`.
- * Whatever an app leaves out keeps the default here, which is the chat without that part. One host may
- * serve several scopes, so a function that is about one host of chats is told its scope id.
- */
 /* A CLI's mark, drawn in the current text color. */
 export interface AgentMark {
     /* Read by a screen reader. */
@@ -514,6 +525,12 @@ export interface HostSkill {
     readonly icon: AgentMark;
 }
 
+export interface CommitLink {
+    readonly subject: string;
+
+    open(): void;
+}
+
 /* The words of the row an item of a newer host gets, such as naming the app a person updates. */
 export interface UnknownItemWords {
     /* For an item that only shows something. */
@@ -523,6 +540,11 @@ export interface UnknownItemWords {
     readonly request: string;
 }
 
+/*
+ * What the app around the chat decides and the chat cannot, handed to the views by a `ChatHostProvider`.
+ * Whatever an app leaves out keeps the default here, which is the chat without that part. One host may
+ * serve several scopes, so a function that is about one host of chats is told its scope id.
+ */
 export interface ChatHost {
     /*
      * The marks of the kinds the app adds, and any it draws differently. Every place the shared UI draws an agent's
@@ -554,7 +576,7 @@ export interface ChatHost {
     /* A tool call the host draws itself, under its line; null leaves it to the thread. */
     renderToolResult?(tool: { name: string; input: unknown; output: string | null; state: string }, chatId: string | undefined): ReactNode;
 
-    /* Beside a message's own actions. */
+    /* Beside a message's own actions, which like them show once the reply is whole. */
     renderMessageActions?(message: { chatId: string; id: string; kind: 'user' | 'assistant'; text: string }): ReactNode;
 
     /* A fenced block the host draws itself, by its language; null leaves it to the code block. */
@@ -569,15 +591,6 @@ export interface ChatHost {
         openUrl?(scopeId: string, url: string): void;
         query?(scopeId: string, payload: ChatUiQueryPayload): Promise<ChatUiQueryReading>;
         sendChoice(scopeId: string, payload: ChatUiChoicePayload): Promise<'sent' | 'queued'>;
-    };
-    /* The map tiles of a Map block; left out, a map draws its outline and its list of places only. */
-    maps?: {
-        useSource(scopeId: string): UiMapSource;
-        /*
-         * The address of MapLibre's worker file (`maplibre-gl/dist/maplibre-gl-worker.mjs`) as the app's bundler serves it,
-         * for a bundler that moves this package and breaks the address the map would otherwise work out.
-         */
-        workerUrl?: string;
     };
     /* The colors an account may wear in the order a picker offers them, the few it shows first, and their names. */
     accents: {
@@ -646,6 +659,8 @@ export interface ChatHost {
         target(text: string, cwd: string | null, scopeId?: string | null): FileRef | null;
         open(cwd: string | null, ref: FileRef, scopeId?: string | null): void;
     } | null;
+    /* The commit a hash in inline code names, once the host knows it has that commit; left out, or null, the hash stays code. */
+    useCommitLink?(hash: string, cwd: string, scopeId: string): CommitLink | null;
     /* Renders in a main reply's shell block action group. Rendering must not execute an action. */
     renderShellCodeBlock?: (context: ShellCodeBlockContext) => ReactNode;
     /* Find in a thread; without one the thread has no find. */
@@ -824,8 +839,9 @@ type PartOf<Member> = Member extends (...args: never[]) => unknown ? never : Mem
 /* What a provider hands: any member of the host, and for a member that is a bundle of members, such as `attachments` or `prompts`, only some of its own. */
 export type ChatHostLayer = { [Member in keyof ChatHost]?: ChatHost[Member] | PartOf<ChatHost[Member]> };
 
-function isBundle(value: unknown): value is Record<string, unknown> {
-    return typeof value === 'object' && value !== null && !Array.isArray(value);
+/* Copies a getter as a getter, so one such as `code.custom` is read again by whoever reads it. */
+function overlaid(before: Record<string, unknown>, value: Record<string, unknown>): unknown {
+    return Object.defineProperties({}, { ...Object.getOwnPropertyDescriptors(before), ...Object.getOwnPropertyDescriptors(value) });
 }
 
 function layered(parent: ChatHost, layer: ChatHostLayer): ChatHost {
@@ -833,7 +849,7 @@ function layered(parent: ChatHost, layer: ChatHostLayer): ChatHost {
 
     for (const [member, value] of Object.entries(layer)) {
         const before = merged[member];
-        merged[member] = isBundle(before) && isBundle(value) ? { ...before, ...value } : value;
+        merged[member] = isRecord(before) && isRecord(value) ? overlaid(before, value) : value;
     }
 
     return merged as unknown as ChatHost;

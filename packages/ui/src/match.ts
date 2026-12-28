@@ -30,21 +30,14 @@ function lettersInOrder(text: string, query: string): boolean {
     return true;
 }
 
-/*
- * How well `text` answers to what a person typed, ignoring case: 5 when it starts with the query,
- * 4 when one of its words does, 3 when every typed word is in it and it starts with the first,
- * 2 when every typed word is in it in any order, 1 when the letters are in it in order, and `null`
- * when it does not match. An empty query matches everything with 0.
- */
-export function matchScore(text: string, query: string): number | null {
-    const wanted = query.trim().toLowerCase();
+const ACCENTS = /[\u0300-\u036f]/g;
 
-    if (wanted === '') {
-        return 0;
-    }
+/* Composed again after the accents are off, since NFD takes a Hangul syllable and a voiced kana apart as well. */
+function withoutAccents(text: string): string {
+    return text.normalize('NFD').replace(ACCENTS, '').normalize('NFC');
+}
 
-    const haystack = text.toLowerCase();
-
+function scoreOf(haystack: string, wanted: string): number | null {
     if (haystack.startsWith(wanted)) {
         return 5;
     }
@@ -60,4 +53,30 @@ export function matchScore(text: string, query: string): number | null {
     }
 
     return lettersInOrder(haystack, wanted) ? 1 : null;
+}
+
+/*
+ * How well `text` answers to what a person typed, ignoring case: 5 when it starts with the query,
+ * 4 when one of its words does, 3 when every typed word is in it and it starts with the first,
+ * 2 when every typed word is in it in any order, 1 when the letters are in it in order, and `null`
+ * when it does not match. A match that needs the accents left out scores half a point less, except
+ * for letters in order. An empty query matches everything with 0.
+ */
+export function matchScore(text: string, query: string): number | null {
+    // A file system may store an accent apart from its letter, which a keyboard never types.
+    const wanted = query.trim().toLowerCase().normalize('NFC');
+
+    if (wanted === '') {
+        return 0;
+    }
+
+    const haystack = text.toLowerCase().normalize('NFC');
+    const exact = scoreOf(haystack, wanted);
+    const plain = scoreOf(withoutAccents(haystack), withoutAccents(wanted));
+
+    if (plain === null || plain === 1) {
+        return exact ?? plain;
+    }
+
+    return Math.max(exact ?? 0, plain - 0.5);
 }

@@ -57,6 +57,7 @@ A catalog holds one provider's models. A newer copy can replace the shipped one,
 | `compaction`           | Folding the context: `native`, as a prompt (`prompt`), or `none`.                    |
 | `reportsCost`, `reportsContextWindow`, `reportsThinking` | What the CLI tells about a turn.                   |
 | `slashCommands`        | Whether the CLI takes slash commands.                                                |
+| `skills`               | `false` where the backend runs no skills of a CLI, so a composer offers only the host's own. Absent where it does. |
 | `goals`                | How `/goal` reaches the CLI: calls that pause, resume and clear (`native`), the slash command only (`command`), or absent. |
 
 `install`, a `ProviderInstall`, tells a person how to get a CLI that is not installed, for an install page such as the one in the [providers pane](/agents-react/providers/providers-pane#install-page). It is absent when the host knows no way.

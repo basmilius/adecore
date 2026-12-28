@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { isHumpBoundary, isWordBoundary, wordBoundary } from './words.ts';
+import { isHumpBoundary, isWordBoundary } from './words.ts';
 
 describe('word boundaries', () => {
     it('recognizes camel humps, acronym ends, digits, dollars and underscores', () => {
@@ -28,13 +28,5 @@ describe('word boundaries', () => {
         expect(isWordBoundary('e\u0301clair', 1, false, false)).toBe(false);
         expect(isHumpBoundary('ªB', 1, true)).toBe(true);
         expect(isHumpBoundary('fooⅠ', 3, true)).toBe(true);
-    });
-
-    it('navigates words without stopping inside surrogate pairs', () => {
-        expect(wordBoundary('hello world', 0, 1)).toBe(5);
-        expect(wordBoundary('hello world', 5, 1)).toBe(11);
-        expect(wordBoundary('hello world', 11, -1)).toBe(6);
-        expect(wordBoundary('a😀b', 1, 1)).toBe(3);
-        expect(wordBoundary('fooBar', 0, 1)).toBe(3);
     });
 });

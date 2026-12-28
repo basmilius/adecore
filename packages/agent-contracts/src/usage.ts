@@ -88,21 +88,87 @@ export const UsageModelSchema = z.object({
     costUsd: z.number().nullable(),
     priceBasis: UsagePriceBasisSchema,
     /* The family key or the override the price came from, for the tooltip. */
-    pricedAs: z.string().nullable()
+    pricedAs: z.string().nullable(),
+    /* Distinct over the whole period, unlike a sum over the buckets. Absent on a host from before it counted them. */
+    sessions: z.number().int().nonnegative().optional()
 });
 export type UsageModel = z.infer<typeof UsageModelSchema>;
 
+/* What one model of one provider did in a project. A session that used two models counts for both. */
+export const UsageProjectModelSchema = z.object({
+    provider: UsageProviderSchema,
+    model: z.string(),
+    totals: UsageTotalsSchema,
+    /* Null when no price is known for the model. */
+    costUsd: z.number().nullable(),
+    cacheSavingsUsd: z.number(),
+    sessions: z.number().int().nonnegative()
+});
+export type UsageProjectModel = z.infer<typeof UsageProjectModelSchema>;
+
 export const UsageProjectSchema = z.object({
-    /* The git root of the working directory the calls were made in, or that directory itself. */
+    /* The git root of the working directory the calls were made in, else the known project around it, or that directory itself. Empty for work that ran in no folder, or in one that is gone. */
     folder: z.string(),
     name: z.string(),
     /* Set when the folder is a project the daemon knows, so the page can wear its name and icon. */
     projectId: z.string().nullable(),
-    byProvider: z.partialRecord(UsageProviderSchema, z.object({ costUsd: z.number(), tokens: z.number().int() })),
+    byProvider: z.partialRecord(
+        UsageProviderSchema,
+        z.object({
+            costUsd: z.number(),
+            tokens: z.number().int(),
+            /* Distinct over the whole period, which the models under it cannot add up to. */
+            sessions: z.number().int().nonnegative().optional()
+        })
+    ),
     totals: UsageTotalsSchema,
-    costUsd: z.number()
+    costUsd: z.number(),
+    /* The three below are absent on a host from before it split a project. */
+    cacheSavingsUsd: z.number().optional(),
+    /* Distinct over the whole period. */
+    sessions: z.number().int().nonnegative().optional(),
+    models: z.array(UsageProjectModelSchema).optional()
 });
 export type UsageProject = z.infer<typeof UsageProjectSchema>;
+
+export const UsageAccountTotalsSchema = z.object({
+    account: ProviderAccountIdSchema,
+    totals: UsageTotalsSchema,
+    /* Null when no price is known for anything the account used. */
+    costUsd: z.number().nullable(),
+    cacheSavingsUsd: z.number(),
+    sessions: z.number().int().nonnegative()
+});
+export type UsageAccountTotals = z.infer<typeof UsageAccountTotalsSchema>;
+
+/* What the buckets cannot say about a provider: its distinct sessions over the period, and the share of each of its accounts. */
+export const UsageProviderTotalsSchema = z.object({
+    provider: UsageProviderSchema,
+    sessions: z.number().int().nonnegative(),
+    accounts: z.array(UsageAccountTotalsSchema)
+});
+export type UsageProviderTotals = z.infer<typeof UsageProviderTotalsSchema>;
+
+/* What one project did in a slot, by the `folder` of its row in `projects`. */
+export const UsageSlotProjectSchema = z.object({
+    folder: z.string(),
+    tokens: z.number().int().nonnegative(),
+    output: z.number().int().nonnegative(),
+    /* Null when no price is known for anything the project used in the slot. */
+    costUsd: z.number().nullable(),
+    cacheSavingsUsd: z.number(),
+    sessions: z.number().int().nonnegative()
+});
+export type UsageSlotProject = z.infer<typeof UsageSlotProjectSchema>;
+
+/* A day or hour across models: its distinct sessions and its projects. Only slots something happened in are listed. */
+export const UsageSlotSchema = z.object({
+    /* Written as the slot of a bucket is. */
+    slot: z.string(),
+    sessionsByProvider: z.partialRecord(UsageProviderSchema, z.number().int().nonnegative()),
+    projects: z.array(UsageSlotProjectSchema)
+});
+export type UsageSlot = z.infer<typeof UsageSlotSchema>;
 
 export const UsageSummaryPayloadSchema = z.object({
     /* `YYYY-MM-DD`, both ends included, read in `timeZone`. */
@@ -167,7 +233,10 @@ export const UsageSummaryResultSchema = z.object({
     rate: UsageRateSchema.nullable(),
     roots: z.array(UsageRootSchema),
     // Every account of the machine, and any a record still names after it was removed.
-    accounts: z.array(UsageAccountSchema).optional()
+    accounts: z.array(UsageAccountSchema).optional(),
+    /* Split per account whether or not the request named accounts. Absent on a host from before it, as `slots` is. */
+    providers: z.array(UsageProviderTotalsSchema).optional(),
+    slots: z.array(UsageSlotSchema).optional()
 });
 export type UsageSummaryResult = z.infer<typeof UsageSummaryResultSchema>;
 

@@ -46,7 +46,7 @@ Everything one CLI does differently sits on its `ChatProvider`, so no other code
 
 `createCodexProvider` requires the `client` that names the host to every app-server it opens: the chat's, the account check, the plan probe and the thread calls. It is given once, there; `wireAgents` is the one place that falls back to "Agents". Its `detect` replaces the version check, as `help` replaces the help read, so a test hands in a version. The provider keeps the last version it read and sends `omit_tools_from` for a server with `directTools` only from Codex 0.166.0; an unknown version leaves it out.
 
-A provider finds its CLI with `detectCli(command, env?, spawn?, flags?)`, which asks for the version and returns a `CliDetection`, `{ installed, version }`. A missing binary is "not installed", never an error.
+A provider finds its CLI with `detectCli(command, env?, spawn?, flags?)`, which asks for the version and returns a `CliDetection`, `{ installed, version }`. A missing binary, or one that does not answer within 20 seconds, is "not installed", never an error. The version keeps a prerelease suffix, such as `0.166.0-alpha.1`.
 
 ## Models
 
@@ -87,7 +87,9 @@ A chat's [runtime mode](/agent-contracts/providers#runtime-modes) becomes the CL
 | `auto`              | `auto`                          | `on-request`, `workspace-write`   |
 | `full-access`       | `bypassPermissions`             | `never`, `danger-full-access`     |
 
-On Codex 0.166.0 and newer, full access sends a `granular` policy with only `mcp_elicitations` on, so a question from an MCP server reaches the host instead of being declined by Codex. The backend accepts a yes or no from an MCP server and a command Codex's own danger check flags, both without a card, for a subagent's thread as for the chat's own. A command Codex asks about for its managed network settings and any request on a thread whose handshake reports another policy still go to the person. An MCP question no card can answer, a form with fields or a link, is cancelled in every mode, never declined.
+On Codex 0.166.0 and newer, every mode but `auto` also sends `approvalsReviewer: "user"`, so the person answers what Codex asks, whatever `approvals_reviewer` in their config says. `auto` names no reviewer. A new thread then follows the config, or Codex's own choice: its automatic reviewer in the sessions Codex finds eligible, the person in any other. A resumed thread keeps the reviewer it last had, so for a chat that ran in another mode the backend asks Codex for that choice with a short ephemeral thread and sets it. A command or an edit the automatic reviewer turns down keeps its reason in the row's output. An older or unknown Codex gets no reviewer in any mode and follows the config.
+
+On the same versions, full access sends a `granular` policy with only `mcp_elicitations` on, so a question from an MCP server reaches the host instead of being declined by Codex. The backend accepts a yes or no from an MCP server and a command Codex's own danger check flags, both without a card, for a subagent's thread as for the chat's own. A command Codex asks about for its managed network settings and any request on a thread whose handshake reports another policy still go to the person. An MCP question no card can answer, a form with fields or a link, is cancelled in every mode, never declined.
 
 The Codex column is the closest match, not an exact one. A new chat defaults to `full-access`, so name a mode, and narrow it in `runtimeModeFor` when the host has a ceiling. `MODE_ORDER` lists the modes narrowest first, and `narrowerMode(mode, ceiling)` returns the narrower of two. `ceilingForOpening(opener, requested)` refuses a mode wider than the opener's, for an agent that opens another. `modeField` is the optional `mode` field of a tool that opens an agent, which accepts only those modes. `codexThreadOptions(mode, version)` returns the Codex approval policy and sandbox of a mode for the version the installed Codex reported (the granular policy above needs a known one), and `codexServiceTier(selection)` the service tier a selection asks for, or `null` for the standard one.
 
@@ -100,6 +102,10 @@ The rules are `CodexRules`, `{ app, commands }`. `codexRulesText(rules)` is the 
 A Claude chat drives Claude Code through `@anthropic-ai/claude-agent-sdk`, a dependency of this package pinned to one version. The SDK starts the CLI the person installed, from `command`, with the command's own arguments right after the executable. Each server in the launch's `mcpServers` goes to the CLI, and one with `allowTools` is allowed as `mcp__<name>__*`. The system prompt goes over in the SDK's handshake, so it never lands on a command line.
 
 `claude.entrypoint` names your app to the CLI as `CLAUDE_CODE_ENTRYPOINT`, on the person's sign-in and on an API key. Without it the SDK's `sdk-ts` stays. The host sets it in the process environment only, so an `env` the person put in their own Claude settings still wins.
+
+A new chat starts its first turn without waiting for the person's claude.ai connectors. Their tools are there from the turn's second request, once they connected. The first turn of a resumed session does wait for them, because the CLI would otherwise tell the agent that tools it used before are gone. Set `MCP_CONNECTION_NONBLOCKING` in the launch's `env` to choose for both: `false` waits, `true` does not.
+
+Attached pictures (PNG, JPEG, GIF, WebP) go along as `image` blocks in front of the text, up to 32 MB per message, and the CLI scales a large one down itself. The text still names every attachment by path, and other files, HEIC and SVG included, go by path alone.
 
 On Stop, a message sent into the running turn that the CLI has not taken in yet goes back to the queue. With an SDK that lacks the call for this, such a message runs after the Stop.
 
@@ -159,9 +165,11 @@ Every factory takes `AcpVendorOptions`. `client` is how your host names itself i
 
 `createCopilotProvider` and `createAntigravityProvider` add `usageLog`, the folder the provider writes each turn's usage to. Neither CLI keeps a usage file the scanner can read, so add `copilotUsageDirectory(home)` under `copilot` and `antigravityUsageDirectory(home)` under `antigravity` to the usage roots too. A turn counts under the model its session ran, since agy's prompt response names none.
 
-Antigravity's chats run on `agy acp` from the person's own `agy`, which must be 1.5.15 or newer. When the version probe finds an older one, the provider offers no chat and refuses to start one, but still runs as a terminal. Every `agy` the provider starts for a chat, a probe or the version check runs with `AGY_CLI_DISABLE_AUTO_UPDATE=1`, since an update signs out every `agy` on the machine.
+Antigravity's chats run on `agy acp` from the person's own `agy`, which must be 1.5.15 or newer. When the version probe finds an older one, the provider offers no chat and refuses to start one, but still runs as a terminal. Every `agy` the provider starts for a chat, a probe or the version check runs with `AGY_CLI_DISABLE_AUTO_UPDATE=1`, since an update signs out every `agy` on the machine. A chat in `auto-accept-edits` runs in agy's `default` mode and the backend answers its edits, since agy's own `accept-edits` also writes outside the chat's folders without asking.
 
 Give `createAntigravityProvider` a `defaultHome`, such as `antigravityDefaultHome(dataDir)`, to run every account, the default one included, in a folder of the host's own with `SSH_CONNECTION` set. agy then keeps each sign-in in its account's folder instead of one keyring entry, and links the person's global skills and rules from `~/.gemini` (see [Accounts](/agents/accounts#accounts-kept-apart)). A single prompt (`agy -p`) runs in the folder of the account it is for, so it never lands in the conversation list of the person's own `agy`. It does land in that account's list: agy's text output names no session, so the prompt's conversation cannot be told apart and removed afterwards.
+
+`skills.list` for an Antigravity chat reads the folders agy reads: `antigravity-cli/skills`, `skills` and `config/skills` in the person's `~/.gemini`, their `~/.agents/skills`, and `.agents/skills` from the working folder up to the repository root. Skills of an Antigravity plugin, or of a `skills.json`, are not listed.
 
 The three start from the models in `providers/<kind>-models.json` and take the ones a session reports. A catalog can leave the choice to the agent: `agentModel(selection)` maps that choice to `null`, and `agentDefaultCatalog()` offers only that model.
 
@@ -206,9 +214,11 @@ const provider = createApiChatProvider({
 });
 ```
 
-`createApiChatProvider` takes a `service`: the `catalog`, a `status()` with whether a key is set and how many models it brought, and `onChange`. The provider counts as installed once both are there, and runs only as a chat.
+`createApiChatProvider` takes a `service`: the `catalog`, a `status()` with whether a key is set and how many models it brought, and `onChange`. The provider counts as installed once both are there, and runs only as a chat. It reports `skills: false`, so `skills.list` answers with none and the composer offers only the host's own skills, whose text the host puts in front of the message.
 
-`createChatCompletionsBackend` takes the options above. The API keeps no conversation, so the backend keeps the thread as `<session id>.json` in `directory()`. It writes the file after every step and reads it back on resume. A request goes to `<url>/chat/completions` with the key as a bearer token and follows no redirect. Every error the backend writes starts with `name`, and only an error that starts with it reaches the person. Any other failure ends the turn with `words.failed`, since a raw error can quote the key. Build `httpError(status)` from the status alone, and start its message with `name`. The `words` are the sentences that tell a person what to do in your app.
+`createChatCompletionsBackend` takes the options above. The API keeps no conversation, so the backend keeps the thread as `<session id>.json` in `directory()`. It writes the file after every step and reads it back on resume. A request goes to `<url>/chat/completions` with the key as a bearer token and follows no redirect. Every error the backend writes starts with `name`, and only such an error and `words.disconnected` reach the person. Any other failure ends the turn with `words.failed`, since a raw error can quote the key. Build `httpError(status)` from the status alone, and start its message with `name`. Return an `ApiLimitError(message, limit)` when the API reached a limit: the turn then ends on that `ChatTurnLimit`, a task waits instead of failing, and the chat can go on once the limit lifts. A 429 is often only a short rate limit. `httpError` may return a promise, so read what is left of the plan first, and give `{ kind: 'usage', resetsAt }` only when it is spent. The `words` are the sentences that tell a person what to do in your app.
+
+When it starts, the backend reads `AGENTS.md` from the working folder, or `CLAUDE.md` when there is none, and puts it in the system prompt. It reads at most 32 KiB and tells the model to read the rest itself. A change to the file counts from the next start. A link that leaves the folder is not followed.
 
 The model gets project tools: list, read, search, edit and write files under the working folder, run a command (`/bin/sh`, PowerShell on Windows, 30 seconds, output clipped), and `ask_user`, which opens a question card. A file tool refuses paths outside the folder, symbolic links, hidden files and credential files. `supervised` asks before every tool, and `full-access` asks for none. `auto-accept-edits` and `auto` ask only for a command. A plain API has no classifier, so `auto` runs as `auto-accept-edits`. `ask_user` waits for the person in every mode. A model for which `supportsTools` answers `false` is offered no tools at all.
 
@@ -236,6 +246,12 @@ The CLI reads the bearer token from `tokenVariable` in its own environment, so s
 
 `cliMcpAllowArgs(kind, name)` runs every tool of the server without asking, in every mode: `--allowedTools=mcp__<name>` for Claude Code and `--allow-tool=<name>` for Copilot. Codex gets them allowed in its `cliMcpArgs` already. Allow a server only when it checks each call itself.
 
+## Memory
+
+Claude Code keeps what it remembers in a folder it derives from the working folder, so a worktree starts without the memory of its project. Return an absolute folder from `memoryFolderFor(chatId)` to give every chat of a project the same one. The host asks before every turn, like `foldersFor`, and a change starts the next turn in a new process.
+
+The folder reaches the CLI as `autoMemoryDirectory` in the settings it starts with, which win over the person's own. A person who turned memory off keeps it off. For a terminal, pass the same setting yourself: `claude --settings '{"autoMemoryDirectory":"/absolute/folder"}'`. The other CLIs have no such setting, and `BackendLaunch.memoryFolder` stays unset for them.
+
 ## Folders you do not trust
 
 A CLI reads configuration from its working folder: settings with hooks and allow-lists, MCP servers, skills and commands. From an untrusted folder, that configuration can run commands outside the chat's runtime mode. Return `false` from `projectConfigFor(chatId)` for such a chat. The host asks before every turn, like `foldersFor`, and a change starts the next turn in a new process. Absent or `true` loads the configuration as usual.
@@ -246,13 +262,16 @@ Check `provider.ignoresProjectConfig` before you offer a provider for such a cha
 | ----------- | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Claude Code | `true`                 | Starts with `--setting-sources=user` and `--strict-mcp-config`. Project settings, `.mcp.json`, skills and commands stay out. The person's own settings (where a host installs its hooks) still load, but their MCP servers and connectors do not. A `CLAUDE.md` in the folder is still read. |
 | Codex       | `false`                | Nothing. A folder's `.codex` layer loads once the person's config trusts the folder or repository, and worktrees inherit that trust. |
+| A plain API | `true`                 | Leaves `AGENTS.md` and `CLAUDE.md` of the folder out of the system prompt. |
 
 Measured on Claude Code 2.1.300 and Codex 0.162.1. A provider of your own sets `ignoresProjectConfig` when its backend honors `BackendLaunch.projectConfig`.
 
 ## A provider of your own
 
-A `ChatProvider` is data plus a backend: `kind`, `name`, `catalog`, `capabilities`, `command`, `resumeCommand`, `home` for accounts (the variable the CLI reads its folder from and the folder it uses without it), `detect`, the first-prompt and one-shot arguments, and `createBackend(launch, host)`. The `ChatBackend` owns the process, speaks the CLI's protocol, and reports `BackendEvent`s through `host.onEvent`. See [`backends/backend`](https://github.com/basmilius/adecore/blob/main/packages/agents/src/backends/backend.ts) for the interface (exported from `@adecore/agents/chat`) and the built-ins as examples. A backend reads its CLI's output line by line, and a line longer than `MAX_LINE_LENGTH` is dropped and reported as `failed`.
+A `ChatProvider` is data plus a backend: `kind`, `name`, `catalog`, `capabilities`, `command`, `resumeCommand`, `home` for accounts (the variable the CLI reads its folder from and the folder it uses without it), `detect`, the first-prompt and one-shot arguments, and `createBackend(launch, host)`. The `ChatBackend` owns the process, speaks the CLI's protocol, and reports `BackendEvent`s through `host.onEvent`. See [`backends/backend`](https://github.com/basmilius/adecore/blob/main/packages/agents/src/backends/backend.ts) for the interface (exported from `@adecore/agents/chat`) and the built-ins as examples. The optional `forgetHome(folder)` tells a provider that no account uses a config folder any more, so it drops what it keeps of that folder. A backend reads its CLI's output line by line, and a line longer than `MAX_LINE_LENGTH` is dropped and reported as `failed`.
 
-The optional `ChatBackend.steerTurn(input)` adds user input to the running turn without interrupting it. Resolve `true` only once the CLI accepted it, `false` only when no turn is active, and reject when the outcome is unknown.
+The optional `ChatBackend.steerTurn(input)` adds user input to the running turn without interrupting it. Resolve `true` only once the CLI accepted it, `false` when the input did not join the turn, and reject when the outcome is unknown. A message answered with `false` waits for a turn of its own. Both the Claude and the Codex backend answer `false` for a message that picks a skill, which their CLIs only load at the start of a turn.
+
+The optional `ChatBackend.stopSubagents(threadIds?)` ends the running turns of the CLI's own subagents, by thread, or of all of them without an argument, and returns the threads it had one for. The session calls it when a person stops a subagent or stops the turn together with its subagents. Without it, their rows are only marked as stopped.
 
 A changed model, option or runtime mode applies when the next turn starts, as a new process would. With the optional `ChatBackend.reconfigure(change)`, a `BackendChange` of the selection and the mode, the session first asks the running process to take it. Resolve `true` once it took all of it, `false` for a new process. A change of account, working folder, folders or project configuration always starts a new one. The Claude backend changes the model, effort, fast mode and permission mode in place. It needs a new process for a context window that moves where the CLI compacts, and for full access in a process that was not started with it.

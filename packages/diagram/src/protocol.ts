@@ -129,6 +129,10 @@ export function diagramProblemIn(content: Pick<DiagramContent, 'nodes' | 'groups
 
             const other = groupOf.get(id);
 
+            if (other === group.id) {
+                return `The group "${group.id}" wraps "${id}" twice`;
+            }
+
             if (other !== undefined) {
                 return `The node "${id}" is in two groups, "${other}" and "${group.id}"`;
             }

@@ -1,17 +1,9 @@
-import { afterEach, beforeEach, describe, expect, setSystemTime, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import { UI_COMPONENT_ALIASES } from './aliases.ts';
+import { block } from './block.fixture.test.ts';
 import { isUiComponent, UI_CATALOG } from './catalog.ts';
-import { compileUiBlock } from './compiler.ts';
 import type { UiViewNode } from './model.ts';
-import { evaluateUiBlock } from './runtime.ts';
-
-// A stopped clock, so a slow runner cannot spend the time budget of a UI block before it is built.
-beforeEach(() => setSystemTime(Date.now()));
-afterEach(() => setSystemTime());
-
-function block(source: string, final = true) {
-    return compileUiBlock(source, { id: 'block', final, limits: { milliseconds: 5000 } });
-}
+import { evaluateUiBlock, UiState } from './runtime.ts';
 
 interface Reading {
     codes: string[];
@@ -74,7 +66,6 @@ describe('a value written in another type', () => {
     test('reads numbers, booleans, text and lists wherever the schema asks for them', () => {
         expect(first('<Progress value="60" max="100">Upload</Progress>', 'Progress').props).toEqual({ value: 60, max: 100 });
         expect(first('$n = 3\n<Slider value={$n} min="0" max="10">Count</Slider>', 'Slider').props).toEqual({ value: 3, min: 0, max: 10 });
-        expect(first('<Map><Place lat="52.09" lon="5.12">Utrecht</Place></Map>', 'Place').props).toEqual({ lat: 52.09, lon: 5.12 });
         expect(first('$on = false\n<Switch value="True">Notify</Switch>', 'Switch').props).toEqual({ value: true });
         expect(first('<Choices><Choice primary="true">Go</Choice></Choices>', 'Choice').props).toEqual({ primary: true });
         expect(first('<Stats><Stat label="A" value={42} unit={5}/></Stats>', 'Stat').props).toEqual({ label: 'A', value: 42, unit: '5' });
@@ -98,8 +89,6 @@ describe('a value written in another type', () => {
         for (const written of ['1,5', '1e3', '0x1f', '', 'ten']) {
             expect(reading(`$n = 3\n<Slider value={$n} min="${written}" max={10}>Count</Slider>`).errors, written).toEqual(['Slider:invalid_props']);
         }
-
-        expect(reading('<Map><Place lat="52,09" lon="5.12">Utrecht</Place></Map>').errors).toEqual(['Place:invalid_props']);
     });
 
     test('leaves a scalar as written, since "1" and 1 are two values there', () => {
@@ -160,6 +149,14 @@ describe('a quantity', () => {
     test('a number beside a quantity does not take its unit', () => {
         const stat = first('<Stats><Stat label="Build" value="12 min" previous={600}/></Stats>', 'Stat');
         expect(stat.props).toEqual({ label: 'Build', value: '12 min', previous: 600 });
+        expect(first('<Stats><Stat label="Build" value="12 min" previous="600"/></Stats>', 'Stat').props).toEqual(stat.props);
+
+        for (const previous of ['"10"', '{10}']) {
+            const written = first(`<Stats><Stat label="Build" value="12 min" previous=${previous} unit="min"/></Stats>`, 'Stat');
+            expect(written.props, previous).toEqual({ label: 'Build', value: 12, previous: 10, unit: 'min' });
+        }
+
+        expect(first('<Meter value="71%" max="100">Coverage</Meter>', 'Meter').props).toEqual({ value: 71, max: 100, unit: '%' });
     });
 
     test('a component without a unit reads only a percentage', () => {
@@ -169,7 +166,20 @@ describe('a quantity', () => {
 
     test('a number that steers something never reads a unit', () => {
         expect(reading('$n = 3\n<Slider value={$n} min="0 px" max={10}>Count</Slider>').errors).toEqual(['Slider:invalid_props']);
-        expect(reading('<Map><Place lat="52.09 N" lon={5.12}>Utrecht</Place></Map>').errors).toEqual(['Place:invalid_props']);
+    });
+
+    test('a chart gives no series the unit of another one', () => {
+        for (const data of [
+            [{ label: 'A', ms: '12 ms', runs: 5 }],
+            [
+                { label: 'A', ms: '12 ms' },
+                { label: 'B', ms: '7' }
+            ]
+        ]) {
+            const source = (unit: string) => `<Chart kind="bar"${unit} data={${JSON.stringify(data)}}/>`;
+            expect(first(source(''), 'Chart').props).toEqual({ kind: 'bar', data });
+            expect(first(source(' unit="ms"'), 'Chart').props).toMatchObject({ unit: 'ms', data: [{ ms: 12 }, ...data.slice(1).map(() => ({ ms: 7 }))] });
+        }
     });
 
     test('a chart reads a series written as text, with the unit its values share', () => {
@@ -205,7 +215,6 @@ describe('a synonym', () => {
 
     test('a prop under another name reads as the prop, unless the prop is written too', () => {
         expect(first('<Tabs><Tab label="A">x</Tab></Tabs>', 'Tab').props).toEqual({ title: 'A' });
-        expect(first('<Map><Place lat={52.09} lng={5.12}>Utrecht</Place></Map>', 'Place').props).toEqual({ lat: 52.09, lon: 5.12 });
         expect(reading('<Tabs><Tab label="A" title="B">x</Tab></Tabs>').codes).toEqual(['refused_prop']);
         expect(reading('$name = "x"\n<Button onClick={@Reset($name)}>Clear</Button>')).toMatchObject({ codes: ['renamed_prop'], errors: [] });
     });
@@ -253,6 +262,17 @@ describe('words and props', () => {
         ]);
         expect(read.nodes[0].children[0].children).toEqual([]);
     });
+
+    test('a Stat value between its tags keeps its expressions among the text', () => {
+        const compiled = block('$done = 3\n$total = 5\n<Stats><Stat label="Passed"> {$done} of {$total} </Stat><Stat label="Share">{$done}%</Stat></Stats>');
+        expect(compiled.fallback).toBe('Passed: 3 of 5\nShare: 3 %');
+        const state = new UiState(compiled);
+        state.set('$done', 4);
+        expect(evaluateUiBlock(compiled, state).nodes[0].children.map((child) => child.props)).toEqual([
+            { label: 'Passed', value: '4 of 5' },
+            { label: 'Share', value: 4, unit: '%' }
+        ]);
+    });
 });
 
 describe('a default', () => {
@@ -292,7 +312,6 @@ describe('a prop nothing can read', () => {
     });
 
     test('a value of the right kind that is out of range stays an error', () => {
-        expect(reading('<Map><Place lat={200} lon={5}>Bad</Place></Map>').errors).toEqual(['Place:invalid_props']);
         expect(reading('$q = ""\n<TextField value={$q} maxLength={1025}>Query</TextField>').errors).toEqual(['TextField:invalid_props']);
     });
 

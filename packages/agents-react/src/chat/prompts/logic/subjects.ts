@@ -1,19 +1,16 @@
 import i18next from 'i18next';
-import type { ChatHost } from '../../../host/host';
+import type { ChatActions, ChatHost } from '../../../host/host';
 import type { PromptAction, PromptSubject } from '../../../host/prompts';
 import { isBlockingPrompt } from './prompts';
 
 /* The requests a chat's own prompts are answered with. */
-export interface ChatPromptClients {
-    approve(chatId: string, requestId: string, decision: 'allow' | 'allow-always' | 'deny', message?: string): Promise<void>;
-    answer(chatId: string, requestId: string, answers: Record<string, string>): Promise<void>;
-    dismiss(chatId: string, itemId: string): Promise<void>;
-}
+export type ChatPromptClients = Pick<ChatActions, 'approve' | 'answer' | 'dismiss'>;
 
 export interface ApprovalButtonSpec {
     id: string;
     label: string;
     description?: string;
+    /* The Allow: drawn last, filled, and the one that says it is sending. */
     primary: boolean;
     /* Grants beyond this one request, so the keyboard never starts on it. */
     lasting?: boolean;

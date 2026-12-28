@@ -17,7 +17,7 @@ function intlBuiltAtImport(entry: string): number {
             }
         }
         await import(${JSON.stringify(entry)});
-        console.log(built);
+        process.stdout.write(String(built));
     `;
 
     const result = Bun.spawnSync([process.execPath, '--conditions=source', '-e', script], { stdout: 'pipe', stderr: 'pipe' });

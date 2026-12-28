@@ -9,9 +9,12 @@ export function subagentTitle(item: ChatSubagentItem): string {
     return item.description || item.summary || item.subagentType || i18next.t('agent-chat:rows.subagent.label');
 }
 
-/* A canceled task is a failed row on the wire and a paused one a running row, and only the task itself still says which it is. */
-export function statusWordOf(item: ChatSubagentItem, task: SubagentTask | null): StatusWord {
-    if (item.status === 'failed' && task?.status === 'cancelled') {
+/*
+ * A subagent somebody stopped and a canceled task are both a failed row on the wire. The row says so of the first; of a
+ * task, only the task itself still says that it was canceled, or that it is paused where the row runs.
+ */
+export function statusWordOf(item: Pick<ChatSubagentItem, 'status' | 'stopped'>, task: SubagentTask | null): StatusWord {
+    if (item.status === 'failed' && (item.stopped === true || task?.status === 'cancelled')) {
         return 'cancelled';
     }
 
@@ -99,7 +102,7 @@ export function entryTimeOf(item: ChatSubagentItem, task: SubagentTask | null, n
  */
 export type SubagentStop = 'task' | 'native' | 'mark';
 
-export function stopOf(item: ChatSubagentItem, turnRunning: boolean): SubagentStop | null {
+export function stopOf(item: Pick<ChatSubagentItem, 'status' | 'origin' | 'childId' | 'native'>, turnRunning: boolean): SubagentStop | null {
     if (item.status !== 'running') {
         return null;
     }
@@ -113,22 +116,4 @@ export function stopOf(item: ChatSubagentItem, turnRunning: boolean): SubagentSt
     }
 
     return turnRunning ? null : 'mark';
-}
-
-export function stopLabel(stop: SubagentStop): string {
-    return i18next.t(`agent-chat:subagents.stop.${stop}`);
-}
-
-/*
- * What the composer's Stop does. A plain click stops the turn alone, as it always has; Shift also ends
- * every agent the chat opened and marks its CLI's own sub-agents stopped, which a turn alone leaves running.
- */
-type ComposerStop = 'turn' | 'turn-and-subagents';
-
-export function composerStopOf(shiftKey: boolean): ComposerStop {
-    return shiftKey ? 'turn-and-subagents' : 'turn';
-}
-
-export function composerStopLabel(): string {
-    return i18next.t('agent-chat:composer.stop');
 }

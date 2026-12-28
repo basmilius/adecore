@@ -1,5 +1,6 @@
 import {
     CHAT_REQUEST_LIMITS,
+    clipText,
     toolFileEdit,
     type ChatApprovalItem,
     type ChatQuestionItem,
@@ -7,24 +8,15 @@ import {
     type ChatRequestSummary
 } from '@adecore/agent-contracts';
 import { isRecord } from '@adecore/utils/record';
+import { isLowSurrogate } from '@adecore/utils/text';
 import { str } from '../fields.ts';
+import { firstLine } from '../readable-text.ts';
 
 // The keys a tool's input names its subject under, in the order a person would look for one.
 const SUBJECT_KEYS = ['file_path', 'notebook_path', 'path', 'url', 'query', 'pattern', 'skill', 'description'];
 
-/* Cuts text at `max` code units, never between the halves of a surrogate pair. */
-function cut(text: string, max: number): string {
-    if (text.length <= max) {
-        return text;
-    }
-
-    const end = /[\uD800-\uDBFF]/.test(text[max - 1] ?? '') ? max - 1 : max;
-
-    return text.slice(0, end);
-}
-
 function clip(text: string, max: number): string {
-    return text.length <= max ? text : `${cut(text, max - 1)}…`;
+    return text.length <= max ? text : `${clipText(text, max - 1)}…`;
 }
 
 /* Keeps the end of a path, where its file name is. */
@@ -35,11 +27,18 @@ function clipPath(path: string, max: number): string {
 
     const start = path.length - (max - 1);
 
-    return `…${path.slice(/[\uDC00-\uDFFF]/.test(path[start] ?? '') ? start + 1 : start)}`;
+    return `…${path.slice(isLowSurrogate(path.charCodeAt(start)) ? start + 1 : start)}`;
 }
 
-function firstLine(text: string): string {
-    return text.trim().split('\n', 1)[0] ?? '';
+/* Keeps both ends of a reason: one about a path starts with the path it asks for and ends with where that leads. */
+function clipMiddle(text: string, max: number): string {
+    if (text.length <= max) {
+        return text;
+    }
+
+    const head = Math.floor(max / 3);
+
+    return clipText(text, head) + clipPath(text, max - head);
 }
 
 /* At most `maxLines` lines and `maxLength` code units, cut at a line; a first line longer than that is cut in itself. */
@@ -50,7 +49,7 @@ function clipLines(lines: readonly string[], maxLines: number, maxLength: number
     for (const line of lines) {
         if (kept.length === maxLines || length + line.length + (kept.length > 0 ? 1 : 0) > maxLength) {
             if (kept.length === 0) {
-                return { text: cut(line, maxLength), truncated: true };
+                return { text: clipText(line, maxLength), truncated: true };
             }
 
             return { text: kept.join('\n'), truncated: true };
@@ -113,7 +112,9 @@ export function approvalSummary(item: ChatApprovalItem): ChatRequestApproval {
     const command = change === null ? str(input.command) : null;
     const diff = change === null ? null : clipLines(change.lines, CHAT_REQUEST_LIMITS.diffLines, CHAT_REQUEST_LIMITS.diff);
     const shell = command === null ? null : clipLines(splitLines(command), CHAT_REQUEST_LIMITS.commandLines, CHAT_REQUEST_LIMITS.command);
-    const truncated = diff?.truncated === true || shell?.truncated === true;
+    const reason = item.reason === undefined ? undefined : clipMiddle(item.reason, CHAT_REQUEST_LIMITS.description);
+    // A reason can hold where an edit really lands, so a person who sees a part of it has not seen the whole request.
+    const truncated = diff?.truncated === true || shell?.truncated === true || reason !== item.reason;
 
     return {
         toolName: clip(item.toolName, CHAT_REQUEST_LIMITS.subject),
@@ -124,6 +125,7 @@ export function approvalSummary(item: ChatApprovalItem): ChatRequestApproval {
                   ? clip(firstLine(command), CHAT_REQUEST_LIMITS.subject)
                   : subjectOf(input),
         description: item.description === null ? null : clip(item.description, CHAT_REQUEST_LIMITS.description),
+        ...(reason === undefined ? {} : { reason }),
         ...(change === null ? {} : { path: clipPath(change.path, CHAT_REQUEST_LIMITS.subject) }),
         ...(change !== null && change.files > 1 ? { files: change.files } : {}),
         ...(diff === null || diff.text === '' ? {} : { diff: diff.text }),

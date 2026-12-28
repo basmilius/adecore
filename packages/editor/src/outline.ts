@@ -50,8 +50,18 @@ const KEYWORDS = new Set([
     'await',
     'typeof',
     'super',
-    'finally'
+    'finally',
+    'foreach',
+    'elseif',
+    'using',
+    'synchronized',
+    'func',
+    'fn',
+    'impl'
 ]);
+
+/* Control flow in some languages and a common method name in others, told apart by the space before the parenthesis. */
+const SPACED_KEYWORD = /^(?:match|lock|when)\s+\(/;
 
 const METHOD = /^(?:(?:public|private|protected|static|async|get|set|override|readonly|abstract)\s+)*\*?\s*([A-Za-z_$#][\w$]*)\s*[(<]/;
 const PROPERTY = /^["']?([\w$-]+)["']?\s*:\s*[{[(]?$/;
@@ -87,7 +97,7 @@ export function describeHeader(text: string): { name?: string; kind?: string } {
 
     const method = METHOD.exec(line);
 
-    if (method && !KEYWORDS.has(method[1]!)) {
+    if (method && !KEYWORDS.has(method[1]!) && !SPACED_KEYWORD.test(line)) {
         return { name: method[1]!, kind: 'method' };
     }
 

@@ -1,6 +1,6 @@
 import type { ChartAccessor, ChartX, ChartXInput } from './types.ts';
 
-declare const process: { env: { NODE_ENV?: string } } | undefined;
+declare const process: { env: { NODE_ENV?: string } };
 
 export function readValue<Row, Value>(accessor: ChartAccessor<Row, Value>, row: Row, index: number): Value {
     return typeof accessor === 'function' ? accessor(row, index) : (row[accessor] as Value);
@@ -20,7 +20,8 @@ const warned = new Set<string>();
 
 /* Says a message once, outside production. */
 export function warnOnce(message: string): void {
-    if ((typeof process !== 'undefined' && process.env.NODE_ENV === 'production') || warned.has(message)) {
+    // A bundler replaces `process.env.NODE_ENV` as a whole; a `typeof process` beside it would stay and be false in a browser.
+    if (process.env.NODE_ENV === 'production' || warned.has(message)) {
         return;
     }
 

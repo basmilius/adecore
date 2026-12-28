@@ -16,12 +16,16 @@ The timeline fills its parent and scrolls on its own. Every flex parent down to 
 
 ## What it draws
 
-- Consecutive tool calls fold into one line ("Read 2 files"). A finished turn folds behind its duration and a summary.
+- A turn opens with a header: a spinner and the time while it runs, a pause while it waits on the person, and what it did once it is done ("Worked, 2m 12s", "7 steps · 1 thought · 1 error"). A finished turn folds behind it. A turn that failed before it said anything keeps its last error in sight, and one that only replied gets no header.
+- Consecutive calls fold into one line ("2 files, 1 command"), with the thought that led to them as its title. A running call counts in that line from its start: the line names it with its time (under a thought only the time), says how many run when there are more, and turns yellow while it waits for a permission. Opened it lists every call, and a running one opens to its output. A call opened that way stays open when others join it and once it settles. A failed call does not open its group; the closed line counts it ("1 failed").
+- Color is a status: red for an error, yellow for what waits on the person. Everything that went well is gray.
 - The files a turn changed gather in one card under its reply. A subagent's work hangs under its row.
+- The to-do list an agent keeps during a turn is one card, where the agent began it, that follows every change. It stays in sight after the turn and closes once every step is done. A long list folds the finished steps and the ones further on. An agent without a list gets no card. Codex and the agents on [ACP](/agents/acp) report one.
 - A page an agent published stands above its reply when the host draws [visuals](/agents-react/chat/visuals).
-- A folded thought shows its heading. While a turn runs, its latest thought stands over the call it led to.
+- A thought is one line, its heading or first sentence, and opens to the rest.
 - An unknown tool draws with a wrench and the first string of its input.
-- An opened call shows its input (a shell command as itself, other input as `key value` lines) and its output in muted monospace. A failure shows in the error color or names the exit code.
+- A call's line shows its command, file or pattern. Opened it shows its input (a shell command as itself, other input as `key value` lines) and its output in muted monospace. A failure says so in the error color, with the exit code where there is one.
+- A question to the person is one row with its answer. The call that put it draws no line of its own and is no step of the turn.
 - A shell command draws in the code theme, and code embedded in it (`bash -lc`, `python3 -c`, a heredoc) in its own language. `embeddedCode(command)` finds those stretches.
 - A long path is cut in the middle ([`MiddleTruncate`](/ui/display/middle-truncate)), with the whole path on a tooltip.
 
@@ -104,9 +108,27 @@ A call of `site_deploy` reads `Deploy Site deploy site=Website message="Ship it"
 - Every CLI's shape matches: `mcp__deploy__site_deploy`, `deploy/site_deploy`, a Grok `use_tool` call that names `deploy__site_deploy`, and an ACP call of an agent that marks no server, titled `deploy__site_deploy`, `deploy_site_deploy` or `deploy-site_deploy`. `mcpCallOf(item, servers)` reads the server, the tool and its arguments out of any of them, with the answer taken out of the envelope a CLI wraps it in.
 - A name that says its server wins over a title: `mcp__other__write` titled `deploy-site_deploy` is no call of `deploy`. The timeline tries the servers longest name first, so `mcp__deploy__site__push` goes to a server `deploy__site` before `deploy`. A title only counts on a generic ACP row (`Tool`, or a `Read` without a `file_path`).
 - `group`, `sentence` and `sent` work as they do for a `CommandLook`. `sent` gets the tool, its input, its state and its answer.
+- `runCard` draws a run of calls as one card of your own instead of a line for each, such as everything an agent did in one window. See [A run as one card](#a-run-as-one-card).
 - A shell line goes to `commandLooks` first. `lookRunOf(item, commandLooks, toolLooks)` returns what a row draws for either.
 - `describe` returns a `ToolLookMatch`, and `sent` gets a `ToolLookCall`. `mcpCallOf` returns the call read out of an item. A `Look` is either kind of look.
-- `sentMessageOf(item, commandLooks, toolLooks?)` returns the message a call sent as its look reads it, or `null`. `summarizeGroup(tools, commandLooks?, toolLooks?)` returns the sentence for a run of calls: "Read 4 files", "Ran 2 commands", or the `sentence` of a look all of them are runs of.
+- `sentMessageOf(item, commandLooks, toolLooks?)` returns the message a call sent as its look reads it, or `null`. `summarizeGroup(tools, commandLooks?, toolLooks?)` returns the line for a run of calls: "4 files, 2 commands", or the `sentence` of a look all of them are runs of. In a mixed run each look's sentence stands between the counts, so keep it as short as they are.
+
+### A run as one card
+
+`runCard` on a `ToolLook` replaces the lines of a run of calls with one component of yours, a `ToolRunCard`:
+
+```tsx
+const DEPLOY_CARD: ToolRunCard = {
+    takes: (tool) => tool.startsWith('site_'),
+    Card: ({ steps, latest, expanded, onToggle }) => (
+        <DeployCard calls={steps.filter((step) => step.kind === 'call')} live={latest} open={expanded} onToggle={onToggle} />
+    )
+};
+```
+
+A run ends at a reply, at a call the card does not take and at the end of its turn. A thought between two calls does not end it: it becomes a step of the card once the next call arrives, and until then it stands under the card. An answered request to run one of the calls gets no row. The card stays in sight when its turn folds, unless the thread leaves out its tool lines.
+
+`ToolRunCardProps` gives the `scopeId`, the `chatId` and the `steps`, each a `ToolRunStep`: a `call` with its tool, input, state and answer, or a `thought` with its text. `latest` is true for the last such run of the thread, for a card that shows what goes on right now. The thread keeps `expanded` for you, so the card stays open while it scrolls out of view.
 
 ## Reading width
 
@@ -147,11 +169,15 @@ The thread has no find of its own. The host's `useTimelineFind(options)` gets th
 
 ## Rows
 
-The `Timeline` draws each `TimelineRow` itself. These rows are exported from `@adecore/agents-react/chat/ui`: `ReportRow`, `NoteRow`, `AgentTurnRow`, `CompactionRow`, `WorkRow`, `WorkGroupRow`, `WorkingRow`, `TaskRow`, `WorkflowRow` and `ForksRow`. `TaskRowHead` is the line of a `TaskRow` alone, for a host that draws a task's row itself (`useTaskRow`). A workflow's agent line is exported as `WorkflowAgentLine`, for a column of phases of your own ([subagents](/agents-react/chat/subagents#workflows)). `deriveTimelineRows(items, options)` turns items into rows as the timeline does.
+The `Timeline` draws each `TimelineRow` itself. These rows are exported from `@adecore/agents-react/chat/ui`: `ReportRow`, `NoteRow`, `AgentTurnRow`, `CompactionRow`, `WorkRow`, `WorkGroupRow`, `WorkingRow`, `TaskRow`, `TodosRow`, `WorkflowRow` and `ForksRow`. `TaskRowHead` is the line of a `TaskRow` alone, for a host that draws a task's row itself (`useTaskRow`). A workflow's agent line is exported as `WorkflowAgentLine`, for a column of phases of your own ([subagents](/agents-react/chat/subagents#workflows)). `LineCard({ icon, name, detail, side, open, onClick, children })` is the card a result of a turn stands in, for a `ThreadCard` of your own; a card whose head leads elsewhere sets `folds={false}`. `deriveTimelineRows(items, options)` turns items into rows as the timeline does.
 
 <Demo src="agents/rows" />
 
-`WorkRow` takes an optional `icon`, `label` and `failed` to name a call in your own words. `toolSummary(name, input)` from `@adecore/agents-react/chat` is the one line that says what a call is about: the command, the file or the pattern.
+`WorkRow` takes an optional `icon`, `label` and `failed` to name a call in your own words. `toolLine(name, input)` from `@adecore/agents-react/chat` is what a call's line shows: the command, the file or the pattern. `toolSummary(name, input)` prefers the description an agent gave its command.
+
+`WorkingRow({ startedAt, counts?, thinkingTokens?, waitingSince? })` is the header of a running turn. `waitingSince` turns it into "Waiting for you" with the time since. `counts` is a `TurnCounts`: the steps, thoughts, questions, subagents, tasks, messages and errors so far. `failedTasks` names the tasks among the errors, and one the host's tasks call canceled is left out of the count.
+
+`TodosRow({ id?, todos, running, expanded, onToggle })` draws a to-do list of `TodoItem`s, each a `text` and a `state` (`open`, `active` or `done`). With `running` false the active step shows a pause instead of a spinner. `todosOf(tool)` from `@adecore/agents-react/chat` reads the list out of a tool call, for a line of your own that says which step an agent is on. It returns `null` for a call that holds none. `todoListOf(turnItems)` gives the one list of a turn, with the call its row goes by, which is the `id` of the row. For a find of your own, the steps are the `output` of that item. `questionCallsOf(items)` gives the ids of the calls that draw no line because their question stands in the thread. `cardRunsOf(items, toolLooks)` gives the runs that a `runCard` draws, each as the `steps` its card gets, so a find reads a call the way its card does.
 
 A subagent's row is a `SubagentBranch`: its item, the work the thread kept of it, and the agents it opened in turn. The changed files of a turn note it when the turn ended on another branch than it started on, so its diff also holds what came in with the move. `handbackReportOf(item)` returns the report a subagent's handback call carries, or `null` for any other item.
 
@@ -159,7 +185,7 @@ A subagent's row is a `SubagentBranch`: its item, the work the thread kept of it
 
 ### Generated images
 
-`GeneratedImageRow({ chatId, tool })` draws a tool call named `ImageGeneration` (`IMAGE_GENERATION_TOOL`). It stays out of tool groups and out of a finished turn's fold. The row shows the image's size and dimensions over a thumbnail that opens in the lightbox. Its menu copies the revised prompt and holds the host's `attachments.actions`. Open and Save to project come from the host's [`attachments`](/agents-react/chat/attachments#stored-files) and the menu leaves them out without it. Missing bytes leave an empty square with the reason on a tooltip.
+`GeneratedImageRow({ chatId, tool })` draws a tool call named `ImageGeneration` (`IMAGE_GENERATION_TOOL`). It stays out of tool groups and out of a finished turn's fold. While it is made it is a line with a spinner, titled by the `thought` that led to it. Ready, it is a card with the image's size and dimensions over a thumbnail that opens in the lightbox, and it folds. Its menu copies the revised prompt and holds the host's `attachments.actions`. Open and Save to project come from the host's [`attachments`](/agents-react/chat/attachments#stored-files) and the menu leaves them out without it. Missing bytes leave an empty square with the reason on a tooltip.
 
 A failure is a failed tool line with the reason. `generatedImageView(tool)` returns `generating`, `failed` or `ready`, and `attachmentAspect(attachment)` the width over height.
 

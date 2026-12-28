@@ -1,5 +1,5 @@
-import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { copyFile, readFile } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
 import {
     orderedAccountIds,
     ProviderAccountIdSchema,
@@ -10,7 +10,9 @@ import {
 } from '@adecore/agent-contracts';
 import { isNotFound } from '@adecore/utils/errors';
 import { writeAtomic } from '@adecore/utils/fs';
+import { isRecord } from '@adecore/utils/record';
 import { CodedError } from '../../coded-error.ts';
+import { errorText } from '../../error-text.ts';
 import type { ChatProvider } from '../provider.ts';
 import {
     accountFolder,
@@ -19,7 +21,6 @@ import {
     expandHome,
     folderVariablesOf,
     isDefaultAccount,
-    isOfferedKind,
     readAccount,
     withDefaults,
     type AccountProviders,
@@ -39,38 +40,64 @@ export function accountsPath(home: string): string {
  */
 export type StoredAccounts = Record<string, unknown>;
 
-/* Every entry that does not parse is dropped on its own; a file that is not JSON at all reads as none. */
+/*
+ * The next write holds only the accounts that were read, so what a person wrote in the others by hand has to be found
+ * somewhere. A copy that cannot be made is said and never keeps the host from starting.
+ */
+async function keepUnread(path: string, what: string): Promise<void> {
+    const copy = `${path}.unreadable`;
+
+    try {
+        await copyFile(path, copy);
+        console.error(`Could not read ${what} in ${path}; a copy of the file is in ${copy}`);
+    } catch (e) {
+        console.error(`Could not read ${what} in ${path}, and could not copy the file:`, errorText(e));
+    }
+}
+
+/* Every entry that does not parse is dropped on its own; a file that is not JSON at all reads as none. Either leaves a copy of the file beside it. */
 export async function readAccounts(path: string, providers: AccountProviders, env: Env, host: AccountsHost = DEFAULT_ACCOUNTS_HOST): Promise<StoredAccounts> {
     let parsed: unknown;
 
     try {
         parsed = JSON.parse(await readFile(path, 'utf8'));
     } catch (e) {
-        if (isNotFound(e) || e instanceof SyntaxError) {
+        if (isNotFound(e)) {
+            return {};
+        }
+
+        if (e instanceof SyntaxError) {
+            await keepUnread(path, 'the accounts');
+
             return {};
         }
 
         throw e;
     }
 
-    const entries = typeof parsed === 'object' && parsed !== null ? (parsed as { accounts?: unknown }).accounts : null;
+    const entries = isRecord(parsed) ? parsed.accounts : null;
 
-    if (typeof entries !== 'object' || entries === null || Array.isArray(entries)) {
+    if (!isRecord(entries)) {
+        await keepUnread(path, 'the accounts');
+
         return {};
     }
 
     const stored: StoredAccounts = {};
+    const dropped: string[] = [];
 
     for (const [id, raw] of Object.entries(entries)) {
-        if (!ProviderAccountIdSchema.safeParse(id).success) {
-            continue;
-        }
+        const account = ProviderAccountIdSchema.safeParse(id).success ? readAccount(id, raw, providers, env, host) : null;
 
-        const account = readAccount(id, raw, providers, env, host);
-
-        if (account !== null) {
+        if (account === null) {
+            dropped.push(id);
+        } else {
             stored[id] = account;
         }
+    }
+
+    if (dropped.length > 0) {
+        await keepUnread(path, dropped.join(', '));
     }
 
     return stored;
@@ -130,12 +157,12 @@ function linkProblem(
     }
 
     for (const folder of [account.home, account.shadowHome]) {
-        if (folder !== undefined && !isDirectory(expandHome(folder, env))) {
+        if (folder !== undefined && !isDirectory(resolve(expandHome(folder, env)))) {
             return `${folder} is not a folder on this machine`;
         }
     }
 
-    if (accountFolder(id, account, provider, env) === defaultFolder(provider, env)) {
+    if (resolve(accountFolder(id, account, provider, env)) === resolve(defaultFolder(provider, env))) {
         return `${defaultFolder(provider, env)} is the folder of the default ${provider.name} account`;
     }
 
@@ -162,13 +189,13 @@ export function acceptAccounts(
     const reserved = { host, folderVariables: folderVariablesOf(providers) };
 
     for (const [id, account] of Object.entries(withDefaults(saved, providers.kinds))) {
-        if (!isOfferedKind(account.kind, providers.kinds)) {
-            if (isOfferedKind(id, providers.kinds)) {
+        if (!providers.kinds.includes(account.kind)) {
+            if (providers.kinds.includes(id)) {
                 throw new InvalidAccountError(`"${id}" is the id of the default ${id} account`);
             }
 
             const kept = before[id];
-            const keptKind = typeof kept === 'object' && kept !== null ? (kept as { kind?: unknown }).kind : undefined;
+            const keptKind = isRecord(kept) ? kept.kind : undefined;
             stored[id] = keptKind === account.kind ? kept : account;
 
             continue;
@@ -198,7 +225,7 @@ type KeptField = 'order' | 'shareConfig';
  */
 function withKeptFields(account: ProviderAccount, before: unknown, take: KeptField | undefined): ProviderAccount {
     const { order: sentOrder, shareConfig: sentShare, ...rest } = account;
-    const kept = typeof before === 'object' && before !== null ? (before as { order?: unknown; shareConfig?: unknown }) : {};
+    const kept: Record<string, unknown> = isRecord(before) ? before : {};
     const order = take === 'order' ? sentOrder : kept.order;
     const shareConfig = take === 'shareConfig' ? sentShare : kept.shareConfig;
 

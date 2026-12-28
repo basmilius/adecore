@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { executeApiTool, type ApiToolCall } from './api-tools.ts';
+import { API_TOOLS, apiToolCall, executeApiTool, type ApiToolCall } from './api-tools.ts';
 
 let project: string;
 let outside: string;
@@ -22,6 +22,39 @@ function read(path: string, offset = 0): Extract<ApiToolCall, { name: 'read_file
 function list(path = '.'): ApiToolCall {
     return { type: 'tool.call', id: 'list', name: 'list_files', path };
 }
+
+describe('a call of the model', () => {
+    test('is parsed under the id it is given', () => {
+        expect(apiToolCall('call-1', 'read_file', '{"path":"a.txt","offset":0,"limit":100}')).toEqual({ ...read('a.txt'), id: 'call-1', limit: 100 });
+    });
+
+    test.each([
+        ['read_file', { path: 'a.txt', offset: -1 }],
+        ['read_file', { path: 'a.txt', offset: 0.5 }],
+        ['read_file', { path: 'a.txt', offset: 0, limit: 0 }],
+        ['read_file', { path: 'a.txt', offset: 0, limit: 101 }],
+        ['edit_file', { path: 'a.txt', oldText: '', newText: 'new' }],
+        ['write_file', { path: 'a.txt', content: 'a'.repeat(12_001) }],
+        ['delete_file', { path: 'a.txt' }],
+        ['list_files', [{ path: 'a.txt' }]],
+        ['list_files', null]
+    ])('of %s with arguments outside its schema is refused', (name, input) => {
+        expect(() => apiToolCall('call-1', name, JSON.stringify(input))).toThrow();
+    });
+
+    test('is offered with the bounds of its schema, without the length limits', () => {
+        expect(API_TOOLS.find((tool) => tool.name === 'read_file')?.parameters).toEqual({
+            type: 'object',
+            properties: {
+                path: { type: 'string' },
+                offset: { type: 'integer', minimum: 0, maximum: 100_000 },
+                limit: { type: 'integer', minimum: 1, maximum: 100 }
+            },
+            required: ['path', 'offset'],
+            additionalProperties: false
+        });
+    });
+});
 
 describe('Api project tools', () => {
     test('lists project files and directories without hidden state or credentials', async () => {
@@ -163,13 +196,11 @@ describe('Api project tools', () => {
         }
     });
 
-    test('handles empty files and rejects invalid offsets', async () => {
+    test('handles empty files and rejects an offset past the end', async () => {
         await writeFile(join(project, 'empty'), '');
         const result = await executeApiTool(project, read('empty'));
         expect(JSON.parse(result.output)).toEqual({ path: 'empty', offset: 0, totalLines: 0, content: '', nextOffset: null, truncated: false });
-        for (const offset of [-1, 0.5, 1]) {
-            expect((await executeApiTool(project, read('empty', offset))).failed).toBe(true);
-        }
+        expect((await executeApiTool(project, read('empty', 1))).failed).toBe(true);
     });
 
     test('rejects cancellation before access and during an asynchronous read', async () => {
@@ -185,13 +216,6 @@ describe('Api project tools', () => {
 });
 
 describe('Api coding tools', () => {
-    test('reads an explicit number of lines', async () => {
-        await writeFile(join(project, 'many.txt'), Array.from({ length: 120 }, (_, index) => `${index}`).join('\n'));
-        const result = await executeApiTool(project, { ...read('many.txt', 10), limit: 50 } as ApiToolCall);
-        expect(JSON.parse(result.output)).toMatchObject({ offset: 10, nextOffset: 60, truncated: true });
-        expect(JSON.parse(result.output).content.split('\n')).toHaveLength(50);
-    });
-
     test('searches literal text with glob filtering and skips excluded directories', async () => {
         await mkdir(join(project, 'src'));
         await mkdir(join(project, 'node_modules'));
@@ -281,15 +305,49 @@ describe('Api coding tools', () => {
         expect(await Bun.file(join(project, 'edit.txt')).text()).toBe('before\nnew\nafter\n');
     });
 
+    test('an edit keeps the byte order mark, which the model never reads', async () => {
+        await writeFile(join(project, 'edit.txt'), '\uFEFFhello world\n');
+        expect(JSON.parse((await executeApiTool(project, read('edit.txt'))).output).content).toBe('hello world');
+        await executeApiTool(project, { type: 'tool.call', id: 'edit', name: 'edit_file', path: 'edit.txt', oldText: 'hello world', newText: 'hello there' });
+        expect(await readFile(join(project, 'edit.txt'))).toEqual(Buffer.from('\uFEFFhello there\n'));
+    });
+
+    test.each([
+        ['one\r\ntwo\r\nthree\r\n', 'one\ntwo', 'one\nnew\ntwo', 'one\r\nnew\r\ntwo\r\nthree\r\n'],
+        ['one\r\ntwo\r\nthree\r\n', 'two', 'two\nnew', 'one\r\ntwo\r\nnew\r\nthree\r\n'],
+        ['one\r\ntwo\nthree\nfour\r\n', 'two\nthree', 'two\nnew', 'one\r\ntwo\nnew\nfour\r\n']
+    ])('an edit of %j matches the lines as they were read and writes the breaks of the file', async (before, oldText, newText, after) => {
+        await writeFile(join(project, 'edit.txt'), before);
+        const result = await executeApiTool(project, { type: 'tool.call', id: 'edit', name: 'edit_file', path: 'edit.txt', oldText, newText });
+        expect(result.failed).toBe(false);
+        expect(await readFile(join(project, 'edit.txt'), 'utf8')).toBe(after);
+    });
+
+    test('a search below a folder with its own .gitignore keeps to it', async () => {
+        await mkdir(join(project, 'pkg/src/gen'), { recursive: true });
+        await writeFile(join(project, 'pkg/.gitignore'), 'gen/\n');
+        await writeFile(join(project, 'pkg/src/a.ts'), 'needle');
+        await writeFile(join(project, 'pkg/src/gen/b.ts'), 'needle');
+        const result = await executeApiTool(project, { type: 'tool.call', id: 'search', name: 'search_files', path: 'pkg/src', query: 'needle' });
+        expect(JSON.parse(result.output).matches.map((match: { path: string }) => match.path)).toEqual(['pkg/src/a.ts']);
+    });
+
+    test('an ignored folder is searched when the search starts there', async () => {
+        await mkdir(join(project, 'gen'));
+        await writeFile(join(project, '.gitignore'), 'gen/\n');
+        await writeFile(join(project, 'gen/a.ts'), 'needle');
+        const search = async (path: string) =>
+            JSON.parse((await executeApiTool(project, { type: 'tool.call', id: 'search', name: 'search_files', path, query: 'needle' })).output).matches;
+        expect(await search('.')).toEqual([]);
+        expect(await search('gen')).toMatchObject([{ path: 'gen/a.ts' }]);
+    });
+
     test('rejects ambiguous or stale edits without changing the file', async () => {
         await writeFile(join(project, 'edit.txt'), 'same\nsame\n');
-        for (const oldText of ['same', 'missing', '']) {
+        for (const oldText of ['same', 'missing']) {
             const result = await executeApiTool(project, { type: 'tool.call', id: 'edit', name: 'edit_file', path: 'edit.txt', oldText, newText: 'changed' });
             expect(result.failed).toBe(true);
-            expect(result.recoverable).toBe(oldText ? true : undefined);
-            if (oldText) {
-                expect(result.output).toContain('No file was changed');
-            }
+            expect(result.output).toContain('No file was changed');
             expect(await Bun.file(join(project, 'edit.txt')).text()).toBe('same\nsame\n');
         }
     });
@@ -310,11 +368,11 @@ describe('Api coding tools', () => {
 
     test('rejects oversized and non-text changes', async () => {
         await writeFile(join(project, 'edit.txt'), 'original');
-        for (const content of ['a'.repeat(256 * 1024 + 1), 'binary\0']) {
-            expect((await executeApiTool(project, { type: 'tool.call', id: 'write', name: 'write_file', path: 'new.txt', content })).failed).toBe(true);
+        const write: ApiToolCall = { type: 'tool.call', id: 'write', name: 'write_file', path: 'new.txt', content: 'binary\0' };
+        expect((await executeApiTool(project, write)).failed).toBe(true);
+        for (const newText of ['a'.repeat(256 * 1024 + 1), 'binary\0']) {
             expect(
-                (await executeApiTool(project, { type: 'tool.call', id: 'edit', name: 'edit_file', path: 'edit.txt', oldText: 'original', newText: content }))
-                    .failed
+                (await executeApiTool(project, { type: 'tool.call', id: 'edit', name: 'edit_file', path: 'edit.txt', oldText: 'original', newText })).failed
             ).toBe(true);
         }
         expect(await Bun.file(join(project, 'new.txt')).exists()).toBe(false);

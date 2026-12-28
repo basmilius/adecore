@@ -45,7 +45,10 @@ const sorted = sortRows(rows, sorts);
 | `sorts`               | `readonly GridSort[]`                      |         | The sorted columns by name, in order.                                                 |
 | `onSortsChange`       | `(sorts: readonly GridSort[]) => void`     |         | Makes the headers sort.                                                               |
 | `onFocusedCellChange` | `(cell: FocusedCell \| null) => void`      |         | The cell that holds the focus changed, or lost it.                                    |
+| `onEditingChange` | `(editing: boolean) => void` | | A cell editor opened or closed. What is typed in it is lost when `editable` goes off first. |
+| `pageVersion` | `number` | `0` | Changes with every page the rows come from, which closes a menu opened on a row of the page before. |
 | `menu`                | `(context: GridMenuContext) => ReactNode`  |         | Items for the end of the context menu of a cell or a row number.                      |
+| `selectionAction`     | `SelectionAction<GridSelection>`           |         | An item of the app's own under Copy as, for the selected cells.                       |
 | `initialLayout`       | `GridLayout`                               |         | The widths, hidden columns and pins to start from, by column name.                    |
 | `onLayoutChange`      | `(layout: GridLayout) => void`             |         | A person resized, hid or pinned a column.                                             |
 | `empty`               | `ReactNode`                                |         | Drawn under the header while there are no rows.                                       |
@@ -53,3 +56,5 @@ const sorted = sortRows(rows, sorts);
 | `ref`                 | `Ref<HTMLDivElement>`                      |         |                                                                                       |
 
 `DataGridProps` also has props for editing and table rows. A `GridRow` marks an inserted or deleted row with its `state`, a `GridRowState`. A `GridSort` is a `column` and a `direction`, a `SortDirection` of `'asc'` or `'desc'`. A `GridLayout` holds the `widths` a person set, the `hidden` columns and the `pinned` ones. A `FocusedCell` names a cell by `rowKey` and column index, and a `GridMenuContext` hands `menu` the affected `rowKeys` and the `cell` under the pointer. A `GridColumn` takes its `kind` from the protocol's `ValueKind`, and the package also exports the protocol's `Cell` and `Value`.
+
+A `SelectionAction` is a `label(selection)`, an optional `icon` and `shortcut`, and `run(selection, anchor)`. Its `GridSelection` has the `columns`, the `rowCount` and `text(format, { maxRows })`. The views of a database take theirs from [`DatabaseProvider`](/database/guide/getting-started#selections).

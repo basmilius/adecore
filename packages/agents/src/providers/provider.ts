@@ -164,6 +164,8 @@ export interface ChatProvider {
     probeLimits?(command: readonly string[], env: Record<string, string>): Promise<ProbeResult>;
     /* Puts what the host needs in a config folder of this CLI (rules for its commands, hooks); absent puts nothing there. */
     prepareHome?(folder: string): Promise<void>;
+    /* Drops what the provider keeps of a config folder no account uses any more; absent on one that keeps nothing per folder. */
+    forgetHome?(folder: string): void;
     /* Calls the listener whenever the models or the capabilities changed, for a provider that learns them from its CLI; answers how to stop. */
     onChange?(listener: () => void): () => void;
     createBackend(launch: BackendLaunch, host: BackendHost): ChatBackend;

@@ -27,7 +27,7 @@ view.current?.write(log);
 
 `onData` reports what the person types or pastes, as the bytes a program expects. Pass it on unchanged. Option on a Mac sends Meta.
 
-`paste(text)` pastes on the app's behalf, bracketed when the program asks for that, the same way a paste from the keyboard is. `selectAll()` and `selection()` serve a context menu; `selection()` is empty without a selection.
+`paste(text)` pastes on the app's behalf, bracketed when the program asks for that, the same way a paste from the keyboard is. `selectAll()` and `selection()` serve a context menu; `selection()` is empty without a selection. `terminal.onSelectionChange` on the handle tells when the selection changes, such as for a button that acts on it.
 
 `focus()` and `blur()` move the keyboard. Focus also ranks the terminal first for a [WebGL context](/terminal/webgl).
 

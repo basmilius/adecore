@@ -1,6 +1,7 @@
 import type { EditSource } from './edit-source.ts';
 import { isBlank, textStart } from './line-text.ts';
-import { enclosingBraces, indentGuideAt, visualWidth } from './statements.ts';
+import { enclosingBraces, indentGuideAt } from './statements.ts';
+import { indentationColumn } from './structure.ts';
 import type { Selection } from './types.ts';
 
 interface CodeBlockOptions {
@@ -13,7 +14,7 @@ interface CodeBlockOptions {
 function guideTarget(source: EditSource, head: number, edge: 'start' | 'end', options: CodeBlockOptions): number | null {
     const line = source.lineAt(head);
     const info = source.line(line);
-    const column = visualWidth(info.text.slice(0, head - info.start), options.tabSize);
+    const column = indentationColumn(info.text.slice(0, head - info.start), options.tabSize);
     const guide = indentGuideAt(source, line, column, options.tabSize);
 
     if (guide === null) {

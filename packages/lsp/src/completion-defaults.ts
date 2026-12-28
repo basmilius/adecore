@@ -90,12 +90,8 @@ export function applyCompletionDefaults(
         const range = defaults.editRange;
         const newText = item.textEditText ?? item.label;
 
-        if (typeof newText !== 'string') {
-            throw new TypeError('Completion edit text must be a string.');
-        }
-
-        const invalid = (message: string): CompletionItem => {
-            const error = new RangeError(message);
+        if (!validEditRange(range)) {
+            const error = new RangeError('Invalid completion default edit range.');
 
             if (options?.onInvalidRange === undefined) {
                 throw error;
@@ -104,10 +100,6 @@ export function applyCompletionDefaults(
             options.onInvalidRange(error);
 
             return next;
-        };
-
-        if (!validEditRange(range)) {
-            return invalid('Invalid completion default edit range.');
         }
 
         next.textEdit = 'start' in range ? { range, newText } : { insert: range.insert, replace: range.replace, newText };

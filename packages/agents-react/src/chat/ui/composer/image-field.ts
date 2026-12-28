@@ -28,6 +28,7 @@ import {
     type DraftPill,
     type ImageRef
 } from '../../image-refs';
+import { sameItems } from '../../logic/same-items';
 
 /* Marks a transaction that brings the editor in line with a value set from outside, so it is not reported back. */
 export const externalChange = Annotation.define<boolean>();
@@ -242,10 +243,6 @@ function movedRefs(before: readonly ImageRef[], after: readonly ImageRef[], tr: 
     return landed.length === 0 ? after : [...after, ...landed].sort((a, b) => a.from - b.from);
 }
 
-function sameItems<T>(a: readonly T[], b: readonly T[]): boolean {
-    return a.length === b.length && a.every((item, index) => item === b[index]);
-}
-
 function sameRefs(a: readonly ImageRef[], b: readonly ImageRef[]): boolean {
     return a.length === b.length && a.every((ref, index) => ref.from === b[index]!.from && ref.to === b[index]!.to && ref.key === b[index]!.key);
 }
@@ -398,12 +395,7 @@ const imageDraft = StateField.define<ImageDraftState>({
  * and the uploads it added. A range it added needs nothing: it goes with its text.
  */
 const undoable = invertedEffects.of((tr) => {
-    const start = tr.startState.field(imageDraft, false);
-
-    if (start === undefined) {
-        return [];
-    }
-
+    const start = tr.startState.field(imageDraft);
     // Not `tr.state`: the history asks while that state is still being made.
     const end = nextImages(start, tr);
 
@@ -426,12 +418,11 @@ const undoable = invertedEffects.of((tr) => {
  * the text this one step took, which is how its pills are found again.
  */
 const ownStep = EditorState.transactionExtender.of((tr) => {
-    const start = tr.startState.field(imageDraft, false);
-
-    if (start === undefined || tr.annotation(Transaction.addToHistory) === false || (!tr.docChanged && tr.effects.length === 0)) {
+    if (tr.annotation(Transaction.addToHistory) === false || (!tr.docChanged && tr.effects.length === 0)) {
         return null;
     }
 
+    const start = tr.startState.field(imageDraft);
     const end = nextImages(start, tr);
     const same = end.uploads === start.uploads && end.refs.length === start.refs.length && end.refs.every((ref, index) => ref.key === start.refs[index]!.key);
 
@@ -440,13 +431,11 @@ const ownStep = EditorState.transactionExtender.of((tr) => {
 
 /* A selection never ends inside a pill: a caret steps to its end, and a range takes the whole of it. */
 const wholePills = EditorState.transactionFilter.of((tr) => {
-    const start = tr.startState.field(imageDraft, false);
-
-    if (start === undefined || (tr.selection === undefined && !tr.docChanged)) {
+    if (tr.selection === undefined && !tr.docChanged) {
         return tr;
     }
 
-    const { refs } = nextImages(start, tr);
+    const { refs } = nextImages(tr.startState.field(imageDraft), tr);
 
     if (refs.length === 0) {
         return tr;

@@ -75,6 +75,13 @@ describe('tagPairAt', () => {
         expect(tagPairAt(text, 4, 'html')?.open).toEqual({ from: 1, to: 4 });
     });
 
+    test('takes a component of Vue for an element of its own, whatever HTML element it shares its name with', () => {
+        expect(tagPairAt('<Link>x</Link>', 2, 'vue')).toEqual({ open: { from: 1, to: 5 }, close: { from: 9, to: 13 } });
+        expect(openAt('<Title><p>|', 'vue')).toEqual(['Title', 'p']);
+        expect(openAt('<link><p>|', 'vue')).toEqual(['p']);
+        expect(tagPairAt('<LINK>x</LINK>', 2, 'html')).toBeNull();
+    });
+
     test('finds nothing for a tag without its other half', () => {
         expect(tagPairAt('<div><p>', 2, 'html')).toBeNull();
         expect(tagPairAt('<br>', 2, 'html')).toBeNull();
@@ -124,6 +131,15 @@ describe('removeTagEdits', () => {
 
     test('takes the line of a last tag that has no line break after it', () => {
         expect(removed('<ul>\n    <li>|a</li>\n</ul>', 'ul')).toBe('<li>a</li>');
+    });
+
+    test('takes the line break between two tags once', () => {
+        const [element] = enclosingElements('<div>\n</div>', 6, 'html');
+
+        expect(removeTagEdits('<div>\n</div>', element!, '    ')).toEqual([
+            { from: 0, to: 6, text: '' },
+            { from: 6, to: 12, text: '' }
+        ]);
     });
 
     test('moves out one tab of a tab-indented element', () => {

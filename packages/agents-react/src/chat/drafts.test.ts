@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test';
 import { CHAT_ATTACHMENTS_MAX_COUNT } from '@adecore/agent-contracts';
+import { lendLocalStorage } from '../local-storage.fixture.test';
 import {
     DRAFT_WRITE_DELAY_MS,
     draftWithLineFeeds,
     EMPTY_DRAFT,
     flushDrafts,
     giveBackUnsent,
+    joinDrafts,
     joinDraftText,
     offerDraft,
     outgoingText,
@@ -18,6 +20,7 @@ import {
     type ChatDraft
 } from './drafts';
 import { draftPills, FILE_PLACEHOLDER, fromWire, IMAGE_PLACEHOLDER, placeholderOf, toWire, uploadKey, type ImageRef } from './image-refs';
+import { presentReferences } from './mentions';
 
 describe('text offered to a chat prompt', () => {
     test('goes under what was typed, never over it', () => {
@@ -34,6 +37,17 @@ describe('text offered to a chat prompt', () => {
         off();
         other();
     });
+});
+
+test('a composer takes what is offered again once the second one of its chat goes', () => {
+    const taken: string[] = [];
+    const first = takeDraftOffers('chat-a', (text) => taken.push(`first ${text}`));
+    const second = takeDraftOffers('chat-a', (text) => taken.push(`second ${text}`));
+    offerDraft('chat-a', 'one');
+    second();
+    offerDraft('chat-a', 'two');
+    first();
+    expect(taken).toEqual(['second one', 'first two']);
 });
 
 describe('a queued message taken back to edit', () => {
@@ -104,6 +118,82 @@ describe('a queued message taken back to edit', () => {
 
         expect(merged.referenceNames).toEqual({ 'view-a': 'Sketch', 'view-b': 'Board' });
     });
+
+    test('keeps the name in the text that comes back over the newer one an emptied box still holds', () => {
+        const merged = takeBackIntoDraft(
+            { ...EMPTY_DRAFT, references: ['view-a'], referenceNames: { 'view-a': 'Sketch v2' } },
+            { ...EMPTY_DRAFT, text: 'see #Sketch', references: ['view-a'], referenceNames: { 'view-a': 'Sketch' } }
+        ).draft;
+
+        expect(merged.referenceNames).toEqual({ 'view-a': 'Sketch' });
+    });
+
+    test('keeps the name a text still holds over one of a pick that was deleted', () => {
+        const old = { ...EMPTY_DRAFT, text: 'see #Old', references: ['view-a'], referenceNames: { 'view-a': 'Old' } };
+        const deleted = { ...EMPTY_DRAFT, text: 'more', references: ['view-a'], referenceNames: { 'view-a': 'New' } };
+
+        for (const [above, below] of [
+            [old, deleted],
+            [deleted, old]
+        ] as const) {
+            const { draft } = joinDrafts(above, below);
+            expect(draft.referenceNames).toEqual({ 'view-a': 'Old' });
+            expect(draft.text).toContain('#Old');
+        }
+    });
+
+    test('numbers a name that both texts hold for another thing, so each still finds its own', () => {
+        const draftOf = (id: string, text = 'see #Plan'): ChatDraft => ({ ...EMPTY_DRAFT, text, references: [id], referenceNames: { [id]: 'Plan' } });
+        const { draft } = joinDrafts(draftOf('one'), draftOf('two', '#Plan first'));
+        const { draft: three } = joinDrafts(draft, draftOf('three'));
+
+        expect(three.text).toBe('see #Plan\n\n#Plan 2 first\n\nsee #Plan 3');
+        expect(three.referenceNames).toEqual({ one: 'Plan', two: 'Plan 2', three: 'Plan 3' });
+        const tokens = Object.entries(three.referenceNames!).map(([id, name]) => ({ id, name }));
+        expect(presentReferences(three.text, three.references, tokens)).toEqual(['one', 'two', 'three']);
+    });
+
+    test('takes no number that already stands in a text, nor a name a deleted pick still holds', () => {
+        const idsIn = ({ text, references, referenceNames = {} }: ChatDraft): string[] =>
+            presentReferences(
+                text,
+                references,
+                Object.entries(referenceNames).map(([id, name]) => ({ id, name }))
+            );
+        const plan = { ...EMPTY_DRAFT, text: 'see #Plan', references: ['two'], referenceNames: { two: 'Plan' } };
+
+        const counted = joinDrafts({ ...EMPTY_DRAFT, text: '#Plan 2 weeks', references: ['one'], referenceNames: { one: 'Plan' } }, plan).draft;
+        expect(counted.text).toBe('#Plan 2 weeks\n\nsee #Plan 3');
+        expect(idsIn(counted)).toEqual(['one', 'two']);
+
+        const deleted = { ...EMPTY_DRAFT, text: '#Plan', references: ['one', 'two'], referenceNames: { one: 'Plan', two: 'Old' } };
+        expect(idsIn(joinDrafts(deleted, plan).draft)).toEqual(['one', 'two']);
+        expect(idsIn(joinDrafts(plan, { ...deleted, text: 'nothing' }).draft)).toEqual(['two']);
+
+        // An id is the host's own, whatever an object already calls by that name.
+        const named = { ...plan, references: ['constructor'], referenceNames: { constructor: 'Plan' } } as unknown as ChatDraft;
+        expect(joinDrafts({ ...EMPTY_DRAFT, text: 'first' }, named).draft.text).toBe('first\n\nsee #Plan');
+    });
+
+    test('gives two names of one thing the same spelling, and its files stay in place', () => {
+        const a = { name: 'a.png', mime: 'image/png', data: 'aGVsbG8=' };
+        const above = { ...EMPTY_DRAFT, text: 'see #Old', references: ['view-a'], referenceNames: { 'view-a': 'Old' } };
+        const text = '#New name and [image]';
+
+        const below = {
+            ...EMPTY_DRAFT,
+            text,
+            attachments: [a],
+            imageRefs: [{ from: text.indexOf('['), to: text.length, key: uploadKey(a) }],
+            references: ['view-a'],
+            referenceNames: { 'view-a': 'New name' }
+        };
+
+        const { draft } = joinDrafts(above, below);
+        expect(draft.text).toBe('see #Old\n\n#Old and [image]');
+        expect(draft.referenceNames).toEqual({ 'view-a': 'Old' });
+        expect(draft.imageRefs!.map((ref) => draft.text.slice(ref.from, ref.to))).toEqual(['[image]']);
+    });
 });
 
 test('the source of a quote survives a write and a read', () => {
@@ -135,33 +225,21 @@ describe('pictures named in the text', () => {
     };
 
     /* Browser storage for the length of a test; `quota` is the longest value it takes. */
-    const withStorage = (quota = Infinity): Map<string, string> => {
-        const items = new Map<string, string>();
-        const own = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+    const withStorage = (quota?: number): Map<string, string> => {
+        const storage = lendLocalStorage(quota);
+        restore.push(storage.restore);
 
-        Object.defineProperty(globalThis, 'localStorage', {
-            configurable: true,
-            value: {
-                getItem: (key: string) => items.get(key) ?? null,
-                setItem: (key: string, value: string) => {
-                    if (value.length > quota) {
-                        throw new Error('QuotaExceededError');
-                    }
+        return storage.items;
+    };
 
-                    items.set(key, value);
-                }
-            }
-        });
+    /* What a reload does: storage keeps what it holds, and the page forgets the rest. */
+    const reload = (items: Map<string, string>): void => {
+        const stored = [...items];
+        writeDraft('chat-images', EMPTY_DRAFT);
 
-        restore.push(() => {
-            if (own === undefined) {
-                Reflect.deleteProperty(globalThis, 'localStorage');
-            } else {
-                Object.defineProperty(globalThis, 'localStorage', own);
-            }
-        });
-
-        return items;
+        for (const [key, value] of stored) {
+            items.set(key, value);
+        }
     };
 
     const restore: Array<() => void> = [];
@@ -204,6 +282,7 @@ describe('pictures named in the text', () => {
         expect(stored).toContain('[Image #1] [Image #2]');
         expect(stored).not.toContain(IMAGE_PLACEHOLDER);
         expect(stored).not.toContain('imageRefs');
+        reload(items);
         expect(readDraft('chat-images')).toMatchObject({ text: '[Image #1] [Image #2]', attachments: [] });
         expect(readDraft('chat-images').imageRefs).toBeUndefined();
     });
@@ -241,7 +320,19 @@ describe('pictures named in the text', () => {
         const stored = [...items.values()].join();
         expect(stored).toContain('read [File #1]');
         expect(stored).not.toContain(FILE_PLACEHOLDER);
+        reload(items);
         expect(readDraft('chat-images')).toMatchObject({ text: 'read [File #1]', attachments: [] });
+    });
+
+    test('files storage has no room for are in the draft while the page lives, unless another window wrote it since', () => {
+        const draft = naming([picture('a.png'), picture('b.png')]);
+        const items = withStorage(JSON.stringify({ 'chat-images': { ...draft, attachments: [] } }).length + 40);
+        writeDraft('chat-images', draft);
+        expect(readDraft('chat-images')).toEqual(draft);
+
+        const [key] = items.keys();
+        items.set(key!, JSON.stringify({ 'chat-images': { text: 'typed elsewhere' } }));
+        expect(readDraft('chat-images')).toMatchObject({ text: 'typed elsewhere', attachments: [] });
     });
 
     test('two messages that each name a "file 1" read 1 and 2 once joined, and their pictures count apart', () => {
@@ -403,7 +494,7 @@ describe('the text a draft leaves as, beside how the draft was read', () => {
     for (const { kind, mime, label } of kinds) {
         for (const { name, lead } of leads) {
             test(`a ${kind} named on a first line indented by ${name} is code in the draft and in what is sent`, () => {
-                // The proof of the review: the second file stands at the start of an indented line, the first in a sentence below it.
+                // The second file stands at the start of an indented line, the first in a sentence below it.
                 const first = { name: `first.${kind}`, mime, data: 'AAAA' };
                 const second = { name: `second.${kind}`, mime, data: 'AAAA' };
                 const placeholder = placeholderOf(first);
@@ -443,7 +534,6 @@ describe('the text a draft leaves as, beside how the draft was read', () => {
 
     for (const { kind, mime, label } of kinds) {
         for (const { name, lead } of leads) {
-            // The proof of the hercontrole: taken back, the label in code is plain characters, and the second send trimmed it into a mention.
             test(`a ${kind} in code on a first line indented by ${name} is still code after the message is taken back and sent again`, () => {
                 const first = { name: `first.${kind}`, mime, data: 'AAAA' };
                 const second = { name: `second.${kind}`, mime, data: 'AAAA' };
@@ -488,6 +578,7 @@ describe('the text a draft leaves as, beside how the draft was read', () => {
 
         expect(outgoingText({ ...EMPTY_DRAFT, text: '\n    [File #1]  \n', attachments: [file] })).toBe('    [File #1]');
         expect(outgoingText({ ...EMPTY_DRAFT, text: '\n    typed  \n', attachments: [file] })).toBe('typed');
+        expect(outgoingText({ ...EMPTY_DRAFT, text: '\n    typed (File 1)  \n' })).toBe('typed (File 1)');
         expect(outgoingText({ ...EMPTY_DRAFT, text: '\n    [File #N] and [Image #  \n', attachments: [file] })).toBe('[File #N] and [Image #');
     });
 
@@ -497,11 +588,6 @@ describe('the text a draft leaves as, beside how the draft was read', () => {
 
         expect(outgoingText(draft)).toBe('> you said\n\n    [File #1]');
         expect(fromWire(outgoingText(draft), [file]).imageRefs).toEqual([]);
-    });
-
-    test('a text without a label leaves trimmed, as it always did', () => {
-        expect(outgoingText({ ...EMPTY_DRAFT, text: '\n    typed (File 1)  \n' })).toBe('typed (File 1)');
-        expect(outgoingText({ ...EMPTY_DRAFT, text: '  hello  ' })).toBe('hello');
     });
 
     test('a pill on a first line that is no code leaves without the spaces before it, which mean nothing', () => {
@@ -537,23 +623,18 @@ describe('the text a draft leaves as, beside how the draft was read', () => {
 describe('drafts written while typing', () => {
     let writes = 0;
     let items = new Map<string, string>();
-    let ownStorage: PropertyDescriptor | undefined;
+    let restoreStorage: () => void;
 
     beforeEach(() => {
         writes = 0;
-        items = new Map();
-        ownStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+        ({ items, restore: restoreStorage } = lendLocalStorage());
+        const set = items.set.bind(items);
 
-        Object.defineProperty(globalThis, 'localStorage', {
-            configurable: true,
-            value: {
-                getItem: (key: string) => items.get(key) ?? null,
-                setItem: (key: string, value: string) => {
-                    writes += 1;
-                    items.set(key, value);
-                }
-            }
-        });
+        items.set = (key, value) => {
+            writes += 1;
+
+            return set(key, value);
+        };
 
         jest.useFakeTimers();
     });
@@ -561,12 +642,7 @@ describe('drafts written while typing', () => {
     afterEach(() => {
         flushDrafts();
         jest.useRealTimers();
-
-        if (ownStorage === undefined) {
-            Reflect.deleteProperty(globalThis, 'localStorage');
-        } else {
-            Object.defineProperty(globalThis, 'localStorage', ownStorage);
-        }
+        restoreStorage();
     });
 
     const stored = (): Record<string, { text: string }> => JSON.parse([...items.values()][0] ?? '{}');

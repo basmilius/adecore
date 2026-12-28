@@ -5,13 +5,8 @@ import { EditorLanguage } from './editor-language.ts';
 import { ProjectLanguage } from './project-language.ts';
 import { type LiveTemplate, type PostfixTemplate } from './template-types.ts';
 import { BUILT_IN_POSTFIX_TEMPLATES, checkTemplate, TemplateRegistry, type TemplateSettings } from './templates.ts';
-import { FakeLanguageService, ManualTimers } from './testing.ts';
-
-async function settle(): Promise<void> {
-    for (let i = 0; i < 6; i++) {
-        await new Promise<void>((resolve) => setImmediate(resolve));
-    }
-}
+import { shownWithCaret, typeWithPauses } from './test-support.ts';
+import { FakeLanguageService, ManualTimers, settle } from './testing.ts';
 
 const open: Array<{ dispose(): void }> = [];
 
@@ -46,12 +41,7 @@ async function setup(marked: string, options: Options = {}) {
     mounted.editor.setSelection({ start: caret, end: caret });
     await settle();
 
-    const shown = (): string => {
-        const at = mounted.editor.offsetAt(mounted.editor.getCaret());
-        const current = mounted.editor.getText();
-
-        return `${current.slice(0, at)}|${current.slice(at)}`;
-    };
+    const shown = () => shownWithCaret(mounted.editor);
 
     const tab = async (): Promise<boolean> => {
         const handled = language.templates.expand();
@@ -61,14 +51,7 @@ async function setup(marked: string, options: Options = {}) {
         return handled;
     };
 
-    const typeKeys = async (keys: string): Promise<void> => {
-        for (const character of keys) {
-            mounted.type(character);
-            await settle();
-            timers.advance(80);
-            await settle();
-        }
-    };
+    const typeKeys = (keys: string) => typeWithPauses(mounted.type, timers, keys);
 
     const chooser = () => language.popups.slot('pick').get();
 
@@ -183,8 +166,8 @@ describe('Tab', () => {
     });
 
     test('loses to a live template whose key starts before the dot', async () => {
-        const live: LiveTemplate[] = [{ id: 'test.xlog', key: 'xlog', body: 'live', languages: ['javascript'] }];
-        const { tab, editor } = await setup('xlog|', { live });
+        const live: LiveTemplate[] = [{ id: 'test.xlog', key: 'x.log', body: 'live', languages: ['javascript'] }];
+        const { tab, editor } = await setup('x.log|', { live });
 
         await tab();
 

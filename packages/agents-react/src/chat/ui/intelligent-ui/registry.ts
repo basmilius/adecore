@@ -2,10 +2,13 @@ import type { UiRenderers } from './render-context';
 import { AlternativeRenderer, AlternativesRenderer, ConRenderer, ProRenderer } from './renderers/alternatives';
 import { ChangeRenderer, ChangesRenderer } from './renderers/changes';
 import { ChartRenderer } from './renderers/chart';
+import { CheckRenderer, ChecksRenderer } from './renderers/checks';
 import { ChoiceRenderer, ChoicesRenderer } from './renderers/choices';
 import { CodeBlockRenderer, CompareRenderer, GalleryRenderer, ImageRenderer, ModelRenderer, SourceRenderer, SourcesRenderer } from './renderers/content';
 import { EntityListRenderer, EntryRenderer, StatRenderer, StatsRenderer, TableRenderer } from './renderers/data';
 import { DiffRenderer } from './renderers/diff';
+import { FindingRenderer, FindingsRenderer } from './renderers/findings';
+import { FlowRenderer, HopRenderer } from './renderers/flow';
 import {
     ButtonRenderer,
     ChecklistRenderer,
@@ -18,11 +21,11 @@ import {
     TextFieldRenderer
 } from './renderers/inputs';
 import { KeysRenderer } from './renderers/keys';
-import { CommitRenderer, FileRenderer, NodeRenderer } from './renderers/links';
-import { MapRenderer } from './renderers/map';
+import { CommitRenderer, FileRenderer, NodeRenderer, RefRenderer } from './renderers/links';
 import { MeterRenderer, PartsRenderer } from './renderers/meter';
 import { QuoteRenderer } from './renderers/quote';
 import { RadioRenderer } from './renderers/radio';
+import { ShiftRenderer, ShiftsRenderer } from './renderers/shifts';
 import { ColumnsRenderer, PaneRenderer, SectionRenderer, SectionsRenderer, TabRenderer, TabsRenderer } from './renderers/structure';
 import {
     CalloutRenderer,
@@ -39,8 +42,8 @@ import { BranchRenderer, LeafRenderer, TreeRenderer } from './renderers/tree';
 /*
  * A renderer for every component of the catalog; a name missing here fails the typecheck. Null draws
  * nothing for the node itself: the runtime resolves Show and Each before rendering, and Column,
- * Option, Part and Place are metadata their parent reads from its node (a table its columns, Segmented,
- * Select and Radio their options, a bar its parts, a map its places).
+ * Option and Part are metadata their parent reads from its node (a table its columns, Segmented,
+ * Select and Radio their options, a bar its parts).
  */
 export const UI_RENDERERS: UiRenderers = {
     Summary: SummaryRenderer,
@@ -51,6 +54,12 @@ export const UI_RENDERERS: UiRenderers = {
     Step: StepRenderer,
     Timeline: TimelineRenderer,
     Event: EventRenderer,
+    Flow: FlowRenderer,
+    Hop: HopRenderer,
+    Checks: ChecksRenderer,
+    Check: CheckRenderer,
+    Findings: FindingsRenderer,
+    Finding: FindingRenderer,
     Stats: StatsRenderer,
     Stat: StatRenderer,
     Meter: MeterRenderer,
@@ -61,6 +70,8 @@ export const UI_RENDERERS: UiRenderers = {
     Table: TableRenderer,
     Column: null,
     Chart: ChartRenderer,
+    Shifts: ShiftsRenderer,
+    Shift: ShiftRenderer,
     Tabs: TabsRenderer,
     Tab: TabRenderer,
     Sections: SectionsRenderer,
@@ -81,10 +92,9 @@ export const UI_RENDERERS: UiRenderers = {
     Gallery: GalleryRenderer,
     Compare: CompareRenderer,
     Model: ModelRenderer,
-    Map: MapRenderer,
-    Place: null,
     Sources: SourcesRenderer,
     Source: SourceRenderer,
+    Ref: RefRenderer,
     File: FileRenderer,
     Diff: DiffRenderer,
     Changes: ChangesRenderer,

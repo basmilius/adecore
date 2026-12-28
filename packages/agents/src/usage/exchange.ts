@@ -4,6 +4,7 @@ import type { UsageRate } from '@adecore/agent-contracts';
 import { isNotFound } from '@adecore/utils/errors';
 import { writeAtomic } from '@adecore/utils/fs';
 import { errorText } from '../error-text.ts';
+import { asObject } from './record.ts';
 
 const FRANKFURTER_URL = 'https://api.frankfurter.app/latest';
 
@@ -15,9 +16,8 @@ const FETCH_TIMEOUT_MS = 10_000;
 const TARGET_CURRENCY = 'EUR';
 
 export function parseRate(document: unknown, currency: string): Omit<UsageRate, 'fetchedAt'> | null {
-    const body = typeof document === 'object' && document !== null ? (document as Record<string, unknown>) : null;
-    const rates = body === null || typeof body.rates !== 'object' || body.rates === null ? null : (body.rates as Record<string, unknown>);
-    const rate = rates === null ? undefined : rates[currency];
+    const body = asObject(document);
+    const rate = asObject(body?.rates)?.[currency];
 
     if (typeof rate !== 'number' || !Number.isFinite(rate) || rate <= 0 || typeof body?.date !== 'string') {
         return null;

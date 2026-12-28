@@ -1,16 +1,8 @@
-import { afterEach, beforeEach, describe, expect, setSystemTime, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
+import { block } from './block.fixture.test.ts';
 import { UI_CATALOG, type UiComponentName } from './catalog.ts';
-import { compileUiBlock } from './compiler.ts';
 import { type UiViewNode } from './model.ts';
 import { evaluateUiBlock, resolveUiChoice, uiChoiceLabel } from './runtime.ts';
-
-// A stopped clock, so a slow runner cannot spend the time budget of a UI block before it is built.
-beforeEach(() => setSystemTime(Date.now()));
-afterEach(() => setSystemTime());
-
-function block(source: string, final = true) {
-    return compileUiBlock(source, { id: 'block', final, limits: { milliseconds: 5000 } });
-}
 
 function choices(source: string): UiViewNode[] {
     return evaluateUiBlock(block(source)).nodes.find((node) => node.type === 'Choices')!.children;
@@ -49,6 +41,12 @@ describe('a malformed prop', () => {
             expect(second!.children.map((child) => child.props.text)).toEqual(['Keep']);
             expect(compiled.fallback.trim()).toBe('Run\nKeep');
         }
+    });
+
+    test('a CodeBlock ends at its closing tag with whitespace before the bracket', () => {
+        const compiled = block('<CodeBlock>x</CodeBlock >\n<Summary>Done</Summary>');
+        expect(compiled.diagnostics).toEqual([]);
+        expect(compiled.nodes.map((node) => node.children[0].props.text)).toEqual(['x', 'Done']);
     });
 
     test('a tag that lost a prop and is never closed ends at its own bracket', () => {
@@ -112,7 +110,10 @@ const PRESENTATIONAL: Partial<Record<UiComponentName, readonly string[]>> = {
     Entry: ['as'],
     Table: ['sort'],
     Chart: ['kind', 'tones'],
-    Column: ['as', 'tones'],
+    Column: ['as', 'tones', 'check'],
+    Shifts: ['beforeLabel', 'afterLabel'],
+    Shift: ['tone'],
+    Finding: ['open'],
     Section: ['open', 'tone'],
     Alternative: ['recommended'],
     Branch: ['open'],
@@ -134,8 +135,6 @@ const PRESENTATIONAL: Partial<Record<UiComponentName, readonly string[]>> = {
     Select: ['value'],
     TextField: ['value', 'maxLength', 'placeholder', 'multiline'],
     Option: ['value'],
-    Map: ['value'],
-    Place: ['value'],
     Show: ['when'],
     Each: ['items', 'as']
 };
@@ -157,8 +156,14 @@ const MARKED: Partial<Record<UiComponentName, string>> = {
     Segmented: '$pick = "a"\n<Segmented value={$pick} label="mark-label"><Option value="a">mark-option</Option></Segmented>',
     Callout: '<Callout tone="info" title="mark-title">mark-body</Callout>',
     Progress: '<Progress value={37} max={91} detail="mark-detail">mark-label</Progress>',
-    Steps: '<Steps><Step state="failed" detail="mark-detail">mark-step</Step></Steps>',
+    Steps: '<Steps><Step state="failed" detail="mark-detail" until="mark-until">mark-step</Step></Steps>',
     Timeline: '<Timeline><Event at="14:02" tone="warning" detail="mark-detail">mark-title</Event></Timeline>',
+    Flow: '<Flow><Hop at="mark-at" detail="mark-detail" aside="mark-aside">mark-hop</Hop></Flow>',
+    Shifts: '<Shifts unit="mark-unit"><Shift before={37} after={91} detail="mark-detail" change="mark-change">mark-label</Shift></Shifts>',
+    Checks: '<Checks><Check done={false} detail="mark-detail">mark-check</Check></Checks>',
+    Findings:
+        '<Findings><Finding title="mark-title" state="fixed" fix="mark-fix" path="mark/path.ts" line={37} size="mark-size">mark-body</Finding></Findings>',
+    Ref: '<Ref url="https://mark.example/acme/weather/pull/91">mark-note</Ref>',
     Stats: '<Stats><Stat label="mark-label" value={37} previous={91} unit="mark-unit"/></Stats>',
     EntityList: '<EntityList><Entry label="mark-label">mark-value</Entry></EntityList>',
     Table: '<Table rows={[{mark: 37}]}><Column key="mark" title="mark-title" unit="mark-unit"/></Table>',
@@ -169,7 +174,6 @@ const MARKED: Partial<Record<UiComponentName, string>> = {
     Gallery: '<Gallery><Image attachment="a1" alt="mark-alt">mark-caption</Image></Gallery>',
     Compare: '<Compare before="mark-before" after="mark-after" beforeLabel="mark-old" afterLabel="mark-new">mark-caption</Compare>',
     Model: '<Model attachment="a1" alt="mark-alt">mark-caption</Model>',
-    Map: '<Map><Place lat={37} lon={91} address="mark-address" detail="mark-detail">mark-name</Place></Map>',
     Sources: '<Sources><Source title="mark-title" url="https://mark.example/"/></Sources>',
     File: '<File path="mark/path.ts" line={37}>mark-body</File>',
     Diff: '<Diff path="mark/path.ts"/>',
@@ -199,7 +203,7 @@ describe('the text fallback', () => {
         const covered = new Set(Object.values(MARKED).flatMap((source) => nodes(source!)));
 
         for (const [name, entry] of Object.entries(UI_CATALOG)) {
-            const content = Object.keys(entry.schema.shape ?? {}).filter((prop) => !PRESENTATIONAL[name as UiComponentName]?.includes(prop));
+            const content = Object.keys(entry.schema.shape).filter((prop) => !PRESENTATIONAL[name as UiComponentName]?.includes(prop));
 
             if (content.length > 0) {
                 expect(covered.has(name)).toBe(true);
@@ -211,7 +215,7 @@ describe('the text fallback', () => {
             expect(compiled.diagnostics).toEqual([]);
 
             for (const marker of source!.match(/mark[\w./-]*|\b(?:37|91|abcdef1|failed|14:02|warning)\b/g) ?? []) {
-                expect(compiled.fallback).toContain(marker.replace(/^https?:\/\//, ''));
+                expect(compiled.fallback).toContain(marker);
             }
         }
     });

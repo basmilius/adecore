@@ -1,29 +1,16 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import { act, type ReactNode } from 'react';
-import type { Root } from 'react-dom/client';
+import { testPage } from '../render.fixture.test.tsx';
 import { CardBody, CardHeader, CardRoot } from './parts.tsx';
 
 describe('a card in the page', () => {
-    let container: HTMLDivElement;
-    let root: Root;
+    const { container, render } = testPage();
 
     const mount = async (node: ReactNode): Promise<HTMLElement> => {
-        const { createRoot } = await import('react-dom/client');
-        root = createRoot(container);
-        await act(async () => root.render(node));
+        await render(node);
 
         return container.querySelector('section')!;
     };
-
-    beforeEach(() => {
-        container = document.createElement('div');
-        document.body.append(container);
-    });
-
-    afterEach(async () => {
-        await act(async () => root.unmount());
-        container.remove();
-    });
 
     test('takes its name from its title', async () => {
         const section = await mount(
@@ -43,12 +30,10 @@ describe('a card in the page', () => {
         );
         expect(untitled.hasAttribute('aria-labelledby')).toBe(false);
 
-        await act(async () =>
-            root.render(
-                <CardRoot aria-label="Facts">
-                    <CardHeader title="Device" />
-                </CardRoot>
-            )
+        await render(
+            <CardRoot aria-label="Facts">
+                <CardHeader title="Device" />
+            </CardRoot>
         );
         expect(container.querySelector('section')!.hasAttribute('aria-labelledby')).toBe(false);
     });

@@ -3,26 +3,17 @@ import { uiInnerSchema, uiPropOptions, uiSchemaDef } from './normalize.ts';
 
 export const UI_TONES = ['neutral', 'info', 'success', 'warning', 'danger'] as const;
 
-/* What a host does with a Place: `coordinates` when the agent gives lat and lon, `addresses` when the host also looks an address up. */
-export type UiPlaces = 'coordinates' | 'addresses';
-
-/* What an entry says to a host that looks addresses up: its own description and needs, and the prop only such a host reads. */
-interface UiLookup {
-    readonly prop: string;
-    readonly description: string;
-    readonly needs: string;
-}
-
 interface UiPrintedEntry {
     readonly schema: { readonly shape: Readonly<Record<string, z.ZodType>> };
     readonly action?: string;
     readonly needs?: string;
     readonly text?: string;
-    readonly lookup?: UiLookup;
+    /* The props this version draws but no agent hears about yet, or true for a whole component. */
+    readonly unannounced?: true | readonly string[];
 }
 
 /* What a prop takes, as the catalog prints it: `text`, `number`, `boolean`, `list`, `scalar`, `tone` or the values of an enum. */
-export function uiPropType(schema: z.ZodType): string {
+function uiPropType(schema: z.ZodType): string {
     const inner = uiInnerSchema(schema);
     const def = uiSchemaDef(inner);
     const options = uiPropOptions(inner);
@@ -52,20 +43,20 @@ function defaultOf(schema: z.ZodType): string {
     return def.type === 'default' ? ` = ${String(def.defaultValue)}` : '';
 }
 
-function listed(entry: UiPrintedEntry, places: UiPlaces): [string, z.ZodType][] {
-    return Object.entries(entry.schema.shape).filter(([key]) => places === 'addresses' || key !== entry.lookup?.prop);
-}
-
 /*
  * The props a catalog entry accepts, its action first: an optional one marked with `?`, then what it
  * takes unless that is text, and the value it has when left out.
  */
-export function uiPropList(entry: UiPrintedEntry, places: UiPlaces = 'coordinates'): string[] {
-    const props = listed(entry, places).map(([key, schema]) => {
-        const type = uiPropType(schema);
+export function uiPropList(entry: UiPrintedEntry): string[] {
+    const quiet = Array.isArray(entry.unannounced) ? entry.unannounced : [];
 
-        return `${key}${schema.isOptional() ? '?' : ''}${type === 'text' ? '' : `: ${type}`}${defaultOf(schema)}`;
-    });
+    const props = Object.entries(entry.schema.shape)
+        .filter(([key]) => !quiet.includes(key))
+        .map(([key, schema]) => {
+            const type = uiPropType(schema);
+
+            return `${key}${schema.isOptional() ? '?' : ''}${type === 'text' ? '' : `: ${type}`}${defaultOf(schema)}`;
+        });
 
     return entry.action ? [entry.action, ...props] : props;
 }
@@ -85,19 +76,13 @@ function writtenProp(key: string, schema: z.ZodType): string {
     return `${key}={${type === 'number|text' ? 'number' : type}}`;
 }
 
-/* The description of an entry as the host that places this way reads it. */
-export function uiDescription(entry: { readonly description: string; readonly lookup?: UiLookup }, places: UiPlaces = 'coordinates'): string {
-    return places === 'addresses' && entry.lookup ? entry.lookup.description : entry.description;
-}
-
 /* What a component needs in the compact note: the props it cannot do without and, when its text is not the plain content, what that text is. */
-export function uiRequirement(name: string, entry: UiPrintedEntry, places: UiPlaces = 'coordinates'): string {
+export function uiRequirement(name: string, entry: UiPrintedEntry): string {
     const required =
-        (places === 'addresses' ? entry.lookup?.needs : undefined) ??
         entry.needs ??
         [
             ...(entry.action ? [entry.action] : []),
-            ...listed(entry, places)
+            ...Object.entries(entry.schema.shape)
                 .filter(([, schema]) => !schema.isOptional())
                 .map(([key, schema]) => writtenProp(key, schema))
         ].join(' ');

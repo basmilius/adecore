@@ -31,6 +31,14 @@ export const LEAVE_DROPS_TO_THE_CARD = EditorView.domEventHandlers({
     drop: (event) => event.dataTransfer !== null && takesDrop([...event.dataTransfer.types])
 });
 
+/*
+ * Whether the one file on the clipboard is a picture of the text beside it, as office apps add to
+ * copied cells or words. A copied picture comes without text, and a copied file without markup.
+ */
+function picturesItsText(data: DataTransfer, files: readonly File[]): boolean {
+    return files.length === 1 && files[0]!.type.startsWith('image/') && data.getData('text/plain').trim() !== '' && data.getData('text/html').trim() !== '';
+}
+
 /* Files a person added that are still being read. */
 interface Import {
     id: string;
@@ -126,11 +134,6 @@ export function useDraftFiles({
         setText(before === '' ? `${appended} ` : `${before} ${appended} `, [...draft.mentions, ...fresh.filter((path) => !draft.mentions.includes(path))]);
     };
 
-    /*
-     * Leaves behind what was being read for a draft the box no longer holds, and says how many files
-     * that were. Asked before anything reads or changes the imports, so none of it ever acts on the
-     * reads of another draft.
-     */
     /* Says what is being read and for which draft, where a message that comes back reads it at once. */
     const noteReads = (): void => {
         const entries = [...imports.current.reading.values()];
@@ -144,6 +147,11 @@ export function useDraftFiles({
         });
     };
 
+    /*
+     * Leaves behind what was being read for a draft the box no longer holds, and says how many files
+     * that were. Asked before anything reads or changes the imports, so none of it ever acts on the
+     * reads of another draft.
+     */
     const leaveOldDraft = (): number => {
         const held = imports.current;
 
@@ -370,11 +378,18 @@ export function useDraftFiles({
 
         const pasted = filesOf(data);
 
-        if (pasted.length > 0) {
+        if (pasted.length > 0 && !picturesItsText(data, pasted)) {
             addFiles(pasted);
 
             return true;
         }
+
+        const choices: PasteChoices = {
+            skills,
+            referables,
+            referenced: [...draft.chats, ...draft.references],
+            mentions: capabilities?.mentions !== false
+        };
 
         const inline = pasteInline.current;
         pasteInline.current = false;
@@ -388,17 +403,12 @@ export function useDraftFiles({
             view.dispatch(named);
 
             if (copied !== null) {
-                const choices: PasteChoices = {
-                    skills,
-                    referables,
-                    referenced: [...draft.chats, ...draft.references],
-                    mentions: capabilities?.mentions !== false
-                };
                 setDraft((current) => withPastedChips(current, copied, choices));
             }
 
             return true;
         }
+
         const mentions = capabilities?.mentions === false ? [] : pastedMentions(clip);
 
         if (mentions.length > 0) {
@@ -411,13 +421,6 @@ export function useDraftFiles({
 
         // Without attachments there is nowhere else for the text to go, so it pastes as it always did.
         if (inline || capabilities?.attachments === false || !pasteBecomesAttachment(clip)) {
-            const choices: PasteChoices = {
-                skills,
-                referables,
-                referenced: [...draft.chats, ...draft.references],
-                mentions: capabilities?.mentions !== false
-            };
-
             const chips = pasteWithChips(view, clip, readClipboardChips(data), choices);
 
             if (chips === null) {

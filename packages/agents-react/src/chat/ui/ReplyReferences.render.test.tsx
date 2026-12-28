@@ -6,15 +6,13 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import type { ChatThreadInfo, ChatThreadItem } from '../../chat-sink';
 import { ChatHostProvider, type ChatHost } from '../../host/host';
 import type { Referables } from '../../host/references';
-import { ChatScopeContext, type ChatScope } from '../../scope';
+import { lendPage } from '../../page-globals.fixture.test';
+import { ChatScopeContext } from '../../scope';
+import { testScope } from '../../scope.fixture.test';
 import { useChats } from '../../state/chats';
 import { AssistantRow, UserRow } from './rows/MessageRows';
 
-const scope = {
-    id: 'reply-references',
-    keyOf: (chatId: string) => `reply-references/${chatId}`,
-    owns: (key: string) => key.startsWith('reply-references/')
-} as unknown as ChatScope;
+const scope = testScope('reply-references');
 
 const info = { chatId: 'chat', provider: 'claude', status: 'idle', activeTurnId: null, background: [] } as unknown as ChatThreadInfo;
 
@@ -128,15 +126,7 @@ test('a reply spells a view or node as #Name, and that chip opens it like a chip
 
     useChats.getState().reset(scope.keyOf('chat'), info, items);
     const page = createPage();
-    const fromPage = ['window', 'document', 'Node', 'Element', 'HTMLElement'] as const;
-    const names = [...fromPage, 'IS_REACT_ACT_ENVIRONMENT'] as const;
-    const previous = names.map((name) => Object.getOwnPropertyDescriptor(globalThis, name));
-
-    for (const name of fromPage) {
-        Object.defineProperty(globalThis, name, { value: name === 'window' ? page.window : page.window[name], configurable: true });
-    }
-
-    Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { value: true, configurable: true });
+    const restoreGlobals = lendPage(page);
     const root = createRoot(page.host);
 
     try {
@@ -174,15 +164,6 @@ test('a reply spells a view or node as #Name, and that chip opens it like a chip
     } finally {
         await act(async () => root.unmount());
         useChats.getState().forget(scope.keyOf('chat'));
-
-        names.forEach((name, index) => {
-            const descriptor = previous[index];
-
-            if (descriptor === undefined) {
-                delete (globalThis as Record<string, unknown>)[name];
-            } else {
-                Object.defineProperty(globalThis, name, descriptor);
-            }
-        });
+        restoreGlobals();
     }
 });

@@ -1,6 +1,6 @@
-import { changedSpan, changedSpans, DocumentModel } from '@adecore/editor-core';
-import { isHighSurrogate, isLowSurrogate } from '@adecore/utils/text';
+import { changedSpan, changedSpans, type DocumentChange, DocumentModel, type EditorSnapshot, type Selection } from '@adecore/editor-core';
 import { emit, type Listener, subscribe } from './listeners.ts';
+import { mapOffset } from './offsets.ts';
 import { placeAt, postfixOperands, surroundShape, unwrapTargets } from './text-queries.ts';
 import { mapTrackedRange } from './tracked-range.ts';
 import type {
@@ -66,152 +66,6 @@ import type {
     EditorWidget
 } from './types.ts';
 
-interface OffsetSelection {
-    anchor: number;
-    head: number;
-}
-
-interface Edit {
-    from: number;
-    to: number;
-    text: string;
-}
-
-interface HistoryState {
-    text: string;
-    selections: readonly OffsetSelection[];
-}
-
-const LINE_BREAK = /\r\n|\r|\n/g;
-
-/* Where each line starts and where its text ends, before its line break: `\r\n`, a lone `\r` or `\n`, as the real document counts them. */
-function linesOf(text: string): { start: number; end: number }[] {
-    const lines: { start: number; end: number }[] = [];
-    let start = 0;
-
-    for (const match of text.matchAll(LINE_BREAK)) {
-        lines.push({ start, end: match.index });
-        start = match.index + match[0].length;
-    }
-
-    lines.push({ start, end: text.length });
-
-    return lines;
-}
-
-/* Clamps to the text and moves back off the middle of a CRLF or a surrogate pair, as the real document does. */
-function clampOffset(text: string, value: number): number {
-    const offset = Math.max(0, Math.min(text.length, Number.isFinite(value) ? Math.trunc(value) : 0));
-    const splitsBreak = text[offset - 1] === '\r' && text[offset] === '\n';
-    const splitsPair = isHighSurrogate(text.charCodeAt(offset - 1)) && isLowSurrogate(text.charCodeAt(offset));
-
-    return splitsBreak || splitsPair ? offset - 1 : offset;
-}
-
-function positionIn(text: string, offset: number): EditorPosition {
-    const at = clampOffset(text, offset);
-    const lines = linesOf(text);
-    let line = lines.length - 1;
-
-    while (line > 0 && lines[line]!.start > at) {
-        line--;
-    }
-
-    return { line, character: Math.min(at, lines[line]!.end) - lines[line]!.start };
-}
-
-function offsetIn(text: string, position: EditorPosition): number {
-    const lines = linesOf(text);
-    const line = lines[Math.max(0, Math.min(Number.isFinite(position.line) ? Math.trunc(position.line) : 0, lines.length - 1))]!;
-    const character = Math.max(0, Math.min(Number.isFinite(position.character) ? Math.trunc(position.character) : 0, line.end - line.start));
-
-    return clampOffset(text, line.start + character);
-}
-
-/* The line of a one-based line number, clamped to the text. */
-function lineNumbered(text: string, line: number): { start: number; end: number } {
-    const lines = linesOf(text);
-
-    return lines[Math.min(Math.max(1, Math.trunc(line) || 1), lines.length) - 1]!;
-}
-
-/* Clamps every selection and merges those that overlap or touch, each merge taking the place and direction of the last given of them, as the real document does. */
-function normalized(text: string, selections: readonly OffsetSelection[]): OffsetSelection[] {
-    const input = selections.length > 0 ? selections : [{ anchor: 0, head: 0 }];
-
-    const clamped = input.map((raw) => {
-        const anchor = clampOffset(text, raw.anchor);
-
-        return { anchor, head: raw.head === raw.anchor ? anchor : clampOffset(text, raw.head) };
-    });
-
-    const order = clamped
-        .map((selection, index) => ({ from: Math.min(selection.anchor, selection.head), to: Math.max(selection.anchor, selection.head), index }))
-        .sort((left, right) => left.from - right.from);
-
-    const groups: { from: number; to: number; last: number }[] = [];
-
-    for (const { from, to, index } of order) {
-        const group = groups.at(-1);
-
-        if (group !== undefined && from <= group.to) {
-            group.to = Math.max(group.to, to);
-            group.last = Math.max(group.last, index);
-        } else {
-            groups.push({ from, to, last: index });
-        }
-    }
-
-    return groups
-        .sort((left, right) => left.last - right.last)
-        .map((group) => {
-            const selection = clamped[group.last]!;
-
-            return selection.anchor > selection.head ? { anchor: group.to, head: group.from } : { anchor: group.from, head: group.to };
-        });
-}
-
-/* The edits in order and without repeats, or null where two overlap, which the real document refuses. */
-function orderedEdits(edits: readonly Edit[]): Edit[] | null {
-    const sorted = [...edits].sort((left, right) => left.from - right.from || left.to - right.to);
-    const unique: Edit[] = [];
-
-    for (const edit of sorted) {
-        const previous = unique.at(-1);
-
-        if (previous !== undefined && edit.from === previous.from && edit.to === previous.to && edit.text === previous.text) {
-            continue;
-        }
-
-        if (previous !== undefined && (edit.from < previous.to || (edit.from === previous.from && edit.to === previous.to))) {
-            return null;
-        }
-
-        unique.push(edit);
-    }
-
-    return unique;
-}
-
-/* Where an offset lands after ordered edits: one inside a replaced stretch, or at an insertion, ends up behind the new text. */
-function mapOffset(offset: number, edits: readonly Edit[]): number {
-    let delta = 0;
-
-    for (const edit of edits) {
-        if (edit.to > offset) {
-            return edit.from <= offset ? edit.from + delta + edit.text.length : offset + delta;
-        }
-
-        delta += edit.text.length - (edit.to - edit.from);
-    }
-
-    return offset + delta;
-}
-
-function rangeIn(text: string, selection: OffsetSelection): EditorRange {
-    return { start: positionIn(text, Math.min(selection.anchor, selection.head)), end: positionIn(text, Math.max(selection.anchor, selection.head)) };
-}
-
 /* An editor without a DOM, for tests: `type`, `save` and `blur` do what a person would, the rest says what the host asked of it. */
 export class FakeEditor implements Editor {
     readonly element: HTMLElement;
@@ -232,13 +86,10 @@ export class FakeEditor implements Editor {
     /* What the host asked to find last; null once it ended the find. */
     findQuery: EditorFindQuery | null = null;
     findState: EditorFindState = { count: 0, current: null };
-    private text: string;
-    /* The primary selection last, as in the real editor. */
-    private selections: OffsetSelection[] = [{ anchor: 0, head: 0 }];
+    /* The document of the real editor, so the text, the carets and the history behave alike. */
+    private readonly model: DocumentModel;
     /* Where the caret listeners last heard the caret was. */
     private caretOffset = 0;
-    private undoStack: { before: HistoryState; after: HistoryState }[] = [];
-    private redoStack: { before: HistoryState; after: HistoryState }[] = [];
     private readonly changes = new Set<Listener>();
     private readonly textChanges = new Set<(change: EditorTextChange) => void>();
     private readonly saves = new Set<Listener>();
@@ -247,7 +98,7 @@ export class FakeEditor implements Editor {
 
     constructor(element: HTMLElement, options: EditorOptions) {
         this.element = element;
-        this.text = options.text;
+        this.model = new DocumentModel(options.text);
         this.language = options.language;
         this.path = options.path;
         this.wrap = options.wrap ?? false;
@@ -262,32 +113,52 @@ export class FakeEditor implements Editor {
         this.revealedLine = options.line ?? null;
         this.column = options.column ?? null;
         this.scrollTop = options.scrollTop ?? null;
+        this.messages = options.messages ?? {};
+        this.whitespace = options.whitespace === true;
+        this.rightMargin = options.rightMargin ?? null;
+        const whole = options.partial !== true;
+        this.guides = whole && options.guides !== false;
+        this.stickyScroll = whole && options.stickyScroll !== false;
+        this.foldOutline = whole ? (options.foldOutline ?? 'hover') : 'off';
+        this.blocks = whole ? null : [];
+        this.folds = (whole && options.folding !== false ? options.folds : undefined) ?? { collapsed: [], custom: [] };
 
         if (options.line !== undefined) {
-            const line = lineNumbered(this.text, options.line);
+            const line = this.lineNumbered(options.line);
             const offset = Math.min(line.end, line.start + Math.max(0, (options.column ?? 1) - 1));
-            this.selections = [{ anchor: offset, head: offset }];
-            this.caretOffset = offset;
+            this.model.setSelections([{ anchor: offset, head: offset }]);
+            this.caretOffset = this.model.getPrimary().head;
         }
+    }
+
+    /* The line of a one-based line number, clamped to the text. */
+    private lineNumbered(line: number): { start: number; end: number } {
+        return this.model.getLine((Math.trunc(line) || 1) - 1);
     }
 
     /* A person's edit: the text changes, the caret lands behind what changed and every change listener hears it. A read-only editor refuses it, as the real editor does. */
     type(text: string): void {
         this.assertLive();
-        const span = changedSpan(this.text, text);
+        const span = changedSpan(this.model.getText(), text);
 
         if (this.readOnly || span === null) {
             return;
         }
 
-        const edit = { from: span.start, to: span.end, text: span.text };
+        const change = { from: span.start, to: span.end, insertedLength: span.text.length };
         const end = span.start + span.text.length;
 
-        const others = this.selections
-            .slice(0, -1)
-            .map((selection) => ({ anchor: mapOffset(selection.anchor, [edit]), head: mapOffset(selection.head, [edit]) }));
+        const others = this.otherSelections().map((selection) => ({
+            anchor: mapOffset(selection.anchor, [change]),
+            head: mapOffset(selection.head, [change])
+        }));
 
-        this.edit([edit], 'input', false, () => [...others, { anchor: end, head: end }]);
+        this.edit(() =>
+            this.model.applyEdits([{ from: span.start, to: span.end, text: span.text }], {
+                source: 'input',
+                selections: [...others, { anchor: end, head: end }]
+            })
+        );
     }
 
     /* Mod+S inside the editor. */
@@ -303,47 +174,45 @@ export class FakeEditor implements Editor {
     }
 
     getText(): string {
-        return this.text;
+        return this.model.getText();
     }
 
     /* Split into the stretches the real editor splits it into, so the carets and tracked ranges follow it alike. */
     setText(text: string, options: EditorSetTextOptions = {}): void {
         this.assertLive();
-        const spans = changedSpans(this.text, text).map((span) => ({ from: span.start, to: span.end, text: span.text }));
-        this.edit(orderedEdits(spans) ?? [], 'external', false);
-
-        if (options.clearHistory) {
-            this.undoStack = [];
-            this.redoStack = [];
-        }
+        const edits = changedSpans(this.model.getText(), text).map((span) => ({ from: span.start, to: span.end, text: span.text }));
+        this.edit(() => this.model.applyEdits(edits, { source: 'external', clearHistory: options.clearHistory }));
     }
 
     /*
-     * Ordered edits as one step of the history, and the listeners told in the real editor's order: the caret's,
-     * the text's, then the change listeners for anything but a change from outside. `place` puts the selections
-     * in the new text; without it they follow the edits. False when the text stays as it was.
+     * Runs a change of the document and tells the listeners in the real editor's order: the caret's, the text's,
+     * then the change listeners for anything but a change from outside. They hear it from here, since the document
+     * catches what its own listeners throw and a test has to see it. False when the text stays as it was.
      */
-    private edit(
-        edits: readonly Edit[],
-        source: EditorTextChange['source'],
-        mergeUndo: boolean,
-        place?: (text: string) => readonly OffsetSelection[]
-    ): boolean {
-        const before = this.state();
+    private edit(change: () => boolean): boolean {
+        const snapshots: EditorSnapshot[] = [];
+        const subscription = this.model.subscribe((snapshot) => snapshots.push(snapshot));
+        const changed = change();
+        subscription.dispose();
 
-        if (!this.rewrite(edits, source, place)) {
+        if (!changed) {
             return false;
         }
 
-        const last = this.undoStack.at(-1);
+        const { changes = [], contentEdits = [], source = 'external' } = snapshots[0]!;
+        changes.forEach((batch) => this.followTracked(batch));
+        this.dropGhost();
+        this.announceCaret();
 
-        if (mergeUndo && last !== undefined && last.after.text === before.text) {
-            last.after = this.state();
-        } else {
-            this.undoStack.push({ before, after: this.state() });
+        if (contentEdits.length > 0) {
+            emit(this.textChanges, {
+                source,
+                changes: contentEdits.map(({ start, end, text }) => ({
+                    range: { start: { line: start.line, character: start.column }, end: { line: end.line, character: end.column } },
+                    text
+                }))
+            });
         }
-
-        this.redoStack = [];
 
         if (source !== 'external') {
             emit(this.changes);
@@ -352,86 +221,18 @@ export class FakeEditor implements Editor {
         return true;
     }
 
-    private rewrite(edits: readonly Edit[], source: EditorTextChange['source'], place?: (text: string) => readonly OffsetSelection[]): boolean {
-        const before = this.text;
-        let text = before;
-
-        for (let index = edits.length - 1; index >= 0; index--) {
-            const edit = edits[index]!;
-            text = text.slice(0, edit.from) + edit.text + text.slice(edit.to);
-        }
-
-        if (text === before) {
-            return false;
-        }
-
-        const changed = edits.filter((edit) => before.slice(edit.from, edit.to) !== edit.text);
-        this.text = text;
-
-        this.selections = normalized(
-            text,
-            place?.(text) ?? this.selections.map((selection) => ({ anchor: mapOffset(selection.anchor, edits), head: mapOffset(selection.head, edits) }))
-        );
-
-        this.followTracked(changed);
-        this.dropGhost();
-        this.announceCaret();
-
-        // Last to first, so each change's range is also where it stands once the ones after it are applied, as the real editor reports them.
-        const change: EditorTextChange = {
-            source,
-            changes: [...changed]
-                .reverse()
-                .map((edit) => ({ range: { start: positionIn(before, edit.from), end: positionIn(before, edit.to) }, text: edit.text }))
-        };
-
-        emit(this.textChanges, change);
-
-        return true;
-    }
-
-    private state(): HistoryState {
-        return { text: this.text, selections: this.selections.map((selection) => ({ ...selection })) };
-    }
-
-    /* Undo or redo, which the real editor reports as changes of a command and refuses while the text is read only. */
-    private restore(direction: 'undo' | 'redo'): boolean {
-        const [from, to] = direction === 'undo' ? [this.undoStack, this.redoStack] : [this.redoStack, this.undoStack];
-        const entry = this.readOnly ? undefined : from.pop();
-
-        if (entry === undefined) {
-            return false;
-        }
-
-        to.push(entry);
-        const state = direction === 'undo' ? entry.before : entry.after;
-        const span = changedSpan(this.text, state.text);
-
-        if (span === null) {
-            this.select(state.selections);
-        } else {
-            this.rewrite([{ from: span.start, to: span.end, text: span.text }], 'command', () => state.selections);
-        }
-
-        emit(this.changes);
-
-        return true;
-    }
-
     private announceCaret(): void {
-        const head = this.selections.at(-1)!.head;
+        const { head } = this.model.getPrimary();
 
         if (head !== this.caretOffset) {
             this.caretOffset = head;
-            emit(this.carets, positionIn(this.text, head));
+            emit(this.carets, this.positionAt(head));
         }
     }
 
     private readonly tracked = new Set<{ from: number; to: number; lost: boolean }>();
 
-    private followTracked(edits: readonly Edit[]): void {
-        const changes = edits.map((edit) => ({ from: edit.from, to: edit.to, insertedLength: edit.text.length }));
-
+    private followTracked(changes: readonly DocumentChange[]): void {
         for (const entry of this.tracked) {
             const mapped = mapTrackedRange(entry.from, entry.to, changes);
 
@@ -462,15 +263,17 @@ export class FakeEditor implements Editor {
     }
 
     positionAt(offset: number): EditorPosition {
-        return positionIn(this.text, offset);
+        const { line, column } = this.model.positionAt(offset);
+
+        return { line, character: column };
     }
 
     textInRange(range: EditorRange): string {
-        return this.text.slice(this.offsetAt(range.start), this.offsetAt(range.end));
+        return this.model.slice(this.offsetAt(range.start), this.offsetAt(range.end));
     }
 
     offsetAt(position: EditorPosition): number {
-        return offsetIn(this.text, position);
+        return this.model.offsetAt({ line: position.line, column: position.character });
     }
 
     onChange(listener: Listener): () => void {
@@ -491,16 +294,16 @@ export class FakeEditor implements Editor {
     revealLine(line: number, reveal: EditorReveal = 'center'): void {
         this.revealedLine = line;
         this.lastReveal = reveal;
-        const { start } = lineNumbered(this.text, line);
-        this.selections = [{ anchor: start, head: start }];
-        this.announceCaret();
+        const { start } = this.lineNumbered(line);
+        this.select([{ anchor: start, head: start }]);
     }
 
     /* Counts plain occurrences only; the matcher itself is the editor's, and a test here is about the host's side. */
     find(query: EditorFindQuery | null): void {
         this.findQuery = query;
         const needle = query === null || query.text === '' ? '' : query.caseSensitive ? query.text : query.text.toLowerCase();
-        const haystack = query?.caseSensitive === true ? this.text : this.text.toLowerCase();
+        const text = this.model.getText();
+        const haystack = query?.caseSensitive === true ? text : text.toLowerCase();
         const count = needle === '' ? 0 : haystack.split(needle).length - 1;
         this.announceFind({ count, current: count === 0 ? null : 0 });
     }
@@ -571,7 +374,7 @@ export class FakeEditor implements Editor {
     }
 
     /* What the host handed it last; null while it reads the structure itself. */
-    blocks: readonly EditorBlock[] | null = null;
+    blocks: readonly EditorBlock[] | null;
     private readonly scopes = new Set<(scope: readonly EditorBlock[]) => void>();
 
     /* The marks of every layer, in the order the layers last became non-empty. */
@@ -624,7 +427,7 @@ export class FakeEditor implements Editor {
         this.announcements.push(message);
     }
 
-    messages: Partial<EditorMessages> = {};
+    messages: Partial<EditorMessages>;
 
     setMessages(messages: Partial<EditorMessages>): void {
         this.messages = { ...this.messages, ...messages };
@@ -658,9 +461,7 @@ export class FakeEditor implements Editor {
     }
 
     hoverChangeMark(hover: EditorChangeMarkHover | null): void {
-        for (const listener of this.changeHovers) {
-            listener(hover);
-        }
+        emit(this.changeHovers, hover);
     }
 
     onAttributionHover(listener: (hover: EditorAttributionHover | null) => void): () => void {
@@ -786,10 +587,10 @@ export class FakeEditor implements Editor {
 
     smartKeys: Partial<EditorSmartKeys>;
 
-    guides = true;
-    stickyScroll = true;
-    whitespace = false;
-    rightMargin: number | null = null;
+    guides: boolean;
+    stickyScroll: boolean;
+    whitespace: boolean;
+    rightMargin: number | null;
 
     setGuides(guides: boolean): void {
         this.guides = guides;
@@ -807,7 +608,7 @@ export class FakeEditor implements Editor {
         this.rightMargin = column;
     }
 
-    foldOutline: EditorFoldOutline = 'hover';
+    foldOutline: EditorFoldOutline;
     foldHints: EditorFoldHints | null = null;
 
     setFoldOutline(outline: EditorFoldOutline): void {
@@ -874,25 +675,15 @@ export class FakeEditor implements Editor {
         }
 
         const lines = text.split('\n');
-        const selections = [...this.selections].sort((left, right) => Math.min(left.anchor, left.head) - Math.min(right.anchor, right.head));
-        const perCaret = lines.length === selections.length;
 
-        const edits = selections.map((selection, index) => ({
-            from: Math.min(selection.anchor, selection.head),
-            to: Math.max(selection.anchor, selection.head),
-            text: perCaret ? lines[index]! : text
-        }));
+        const places = this.model
+            .getSelections()
+            .map(({ anchor, head }) => ({ from: Math.min(anchor, head), to: Math.max(anchor, head) }))
+            .sort((left, right) => left.from - right.from);
 
-        return this.edit(edits, 'command', false, () => {
-            let shift = 0;
+        const edits = places.map((place, index) => ({ ...place, text: lines.length === places.length ? lines[index]! : text }));
 
-            return edits.map((edit) => {
-                const caret = edit.from + shift + edit.text.length;
-                shift += edit.text.length - (edit.to - edit.from);
-
-                return { anchor: caret, head: caret };
-            });
-        });
+        return this.edit(() => this.model.applyEdits(edits, { source: 'command' }));
     }
 
     wordSources: (() => readonly string[]) | null = null;
@@ -902,7 +693,7 @@ export class FakeEditor implements Editor {
     }
 
     setSmartKeys(keys: Partial<EditorSmartKeys>): void {
-        this.smartKeys = keys;
+        this.smartKeys = { ...this.smartKeys, ...keys };
     }
 
     setIndentation(indentation: EditorIndentation): void {
@@ -1024,7 +815,7 @@ export class FakeEditor implements Editor {
     }
 
     getCaret(): EditorPosition {
-        return positionIn(this.text, this.selections.at(-1)!.head);
+        return this.positionAt(this.model.getPrimary().head);
     }
 
     /* The primary caret; setting it tells no listener. */
@@ -1034,10 +825,14 @@ export class FakeEditor implements Editor {
 
     set caret(position: EditorPosition) {
         const offset = this.offsetAt(position);
-        this.selections = [...this.selections.slice(0, -1), { anchor: offset, head: offset }];
+        this.model.setSelections([...this.otherSelections(), { anchor: offset, head: offset }]);
     }
 
-    folds: EditorFolds = { collapsed: [], custom: [] };
+    private otherSelections(): readonly Selection[] {
+        return this.model.getSelections().slice(0, -1);
+    }
+
+    folds: EditorFolds;
 
     getFolds(): EditorFolds {
         return this.folds;
@@ -1053,14 +848,14 @@ export class FakeEditor implements Editor {
 
     /* The primary selection, or null when it is only a caret; setting it tells no listener. */
     get selection(): EditorRange | null {
-        const primary = this.selections.at(-1)!;
+        const primary = this.model.getPrimary();
 
-        return primary.anchor === primary.head ? null : rangeIn(this.text, primary);
+        return primary.anchor === primary.head ? null : this.rangeOf(primary);
     }
 
     set selection(range: EditorRange | null) {
         const head = this.offsetAt(range?.end ?? this.getCaret());
-        this.selections = [...this.selections.slice(0, -1), { anchor: range === null ? head : this.offsetAt(range.start), head }];
+        this.model.setSelections([...this.otherSelections(), { anchor: range === null ? head : this.offsetAt(range.start), head }]);
     }
 
     /* A test supplies the measured height; this fake has no layout. */
@@ -1074,7 +869,7 @@ export class FakeEditor implements Editor {
     }
 
     getLineHeight(line: number): number {
-        return Number.isInteger(line) && line >= 0 && line < linesOf(this.text).length ? this.charSize.height : 0;
+        return Number.isInteger(line) && line >= 0 && line < this.model.getLineCount() ? this.charSize.height : 0;
     }
 
     getBaseLineHeight(): number {
@@ -1090,20 +885,24 @@ export class FakeEditor implements Editor {
     }
 
     getSelection(): EditorRange {
-        return rangeIn(this.text, this.selections.at(-1)!);
+        return this.rangeOf(this.model.getPrimary());
+    }
+
+    private rangeOf({ anchor, head }: Selection): EditorRange {
+        return { start: this.positionAt(Math.min(anchor, head)), end: this.positionAt(Math.max(anchor, head)) };
     }
 
     get otherCarets(): EditorPosition[] {
-        return this.selections.slice(0, -1).map((selection) => positionIn(this.text, selection.head));
+        return this.otherSelections().map((selection) => this.positionAt(selection.head));
     }
 
     set otherCarets(positions: EditorPosition[]) {
         const others = positions.map((position) => this.offsetAt(position)).map((offset) => ({ anchor: offset, head: offset }));
-        this.selections = normalized(this.text, [...others, this.selections.at(-1)!]);
+        this.model.setSelections([...others, this.model.getPrimary()]);
     }
 
     getSelections(): EditorRange[] {
-        return this.selections.map((selection) => rangeIn(this.text, selection));
+        return this.model.getSelections().map((selection) => this.rangeOf(selection));
     }
 
     setSelections(ranges: readonly EditorRange[], reveal: EditorReveal = 'relative'): void {
@@ -1122,7 +921,7 @@ export class FakeEditor implements Editor {
     setCaret(position: EditorPosition, reveal: EditorReveal = 'relative'): void {
         const offset = this.offsetAt(position);
         this.lastReveal = reveal;
-        this.revealedLine = positionIn(this.text, offset).line + 1;
+        this.revealedLine = this.positionAt(offset).line + 1;
         this.select([{ anchor: offset, head: offset }]);
     }
 
@@ -1131,17 +930,16 @@ export class FakeEditor implements Editor {
         this.select([{ anchor: this.offsetAt(range.start), head: this.offsetAt(range.end) }]);
     }
 
-    private select(selections: readonly OffsetSelection[]): void {
-        this.selections = normalized(this.text, selections);
+    private select(selections: readonly Selection[]): void {
+        this.model.setSelections(selections);
         this.announceCaret();
     }
 
     /* The caret a person's click or key moved, which the caret listeners hear even where it already was, so a test can replay a move. The other carets stay. */
     moveCaret(position: EditorPosition): void {
-        const offset = this.offsetAt(position);
-        this.selections = normalized(this.text, [...this.selections.slice(0, -1), { anchor: offset, head: offset }]);
-        this.caretOffset = this.selections.at(-1)!.head;
-        emit(this.carets, positionIn(this.text, this.caretOffset));
+        this.caret = position;
+        this.caretOffset = this.model.getPrimary().head;
+        emit(this.carets, this.getCaret());
     }
 
     onCaret(listener: (position: EditorPosition) => void): () => void {
@@ -1223,30 +1021,33 @@ export class FakeEditor implements Editor {
     }
 
     applyEdits(edits: readonly EditorContentChange[], options: EditorApplyEditsOptions = {}): boolean {
-        const ordered = orderedEdits(edits.map((edit) => ({ from: this.offsetAt(edit.range.start), to: this.offsetAt(edit.range.end), text: edit.text })));
-
-        if (this.readOnly || ordered === null || ordered.length === 0) {
+        if (this.readOnly || edits.length === 0) {
             return false;
         }
 
         const { mapSelections } = options;
 
-        const mapped =
+        const selectionPositions =
             mapSelections &&
-            this.selections.map((selection) => ({ backward: selection.head < selection.anchor, range: mapSelections(rangeIn(this.text, selection)) }));
+            this.model.getSelections().map((selection) => {
+                const { start, end } = mapSelections(this.rangeOf(selection));
+                const from = { line: start.line, column: start.character };
+                const to = { line: end.line, column: end.character };
 
-        // A backward selection stays backward, as the real editor places it.
-        const place =
-            mapped &&
-            ((text: string): OffsetSelection[] =>
-                mapped.map(({ backward, range }) => {
-                    const from = offsetIn(text, range.start);
-                    const to = offsetIn(text, range.end);
+                // A backward selection stays backward, as the real editor places it.
+                return selection.head < selection.anchor ? { anchor: to, head: from } : { anchor: from, head: to };
+            });
 
-                    return backward ? { anchor: to, head: from } : { anchor: from, head: to };
-                }));
+        const offsetEdits = edits.map((edit) => ({ from: this.offsetAt(edit.range.start), to: this.offsetAt(edit.range.end), text: edit.text }));
 
-        return this.edit(ordered, 'command', options.mergeUndo === true, place);
+        return this.edit(() => {
+            try {
+                return this.model.applyEdits(offsetEdits, { source: 'command', joinPrevious: options.mergeUndo === true, selectionPositions });
+            } catch {
+                // The document throws for edits that overlap, which the real editor refuses.
+                return false;
+            }
+        });
     }
 
     /* The options of every cleanup asked for, in order; the fake changes no text for them. */
@@ -1305,21 +1106,21 @@ export class FakeEditor implements Editor {
     }
 
     placeAt(position: EditorPosition): EditorTextPlace {
-        return placeAt(new DocumentModel(this.text), this, position, this.language ?? 'plaintext');
+        return placeAt(this.model, this, position, this.language ?? 'plaintext');
     }
 
     postfixOperands(dot: EditorPosition): readonly EditorPostfixOperand[] {
-        return postfixOperands(new DocumentModel(this.text), this, dot, this.language ?? 'plaintext');
+        return postfixOperands(this.model, this, dot, this.language ?? 'plaintext');
     }
 
     surroundShape(range: EditorRange): EditorSurroundShape | null {
-        return surroundShape(new DocumentModel(this.text), this, range, this.language ?? 'plaintext');
+        return surroundShape(this.model, this, range, this.language ?? 'plaintext');
     }
 
     unwrapTargets(position: EditorPosition): readonly EditorUnwrapTarget[] {
         const unit = this.indentation.insertSpaces ? ' '.repeat(this.indentation.tabSize) : '\t';
 
-        return unwrapTargets(new DocumentModel(this.text), this, position, this.language ?? 'plaintext', unit);
+        return unwrapTargets(this.model, this, position, this.language ?? 'plaintext', unit);
     }
 
     /* The commands run, in order; of its own the fake carries out only undo and redo. */
@@ -1328,7 +1129,7 @@ export class FakeEditor implements Editor {
     runCommand(command: EditorRunCommand): boolean {
         this.commands.push(command);
 
-        return command === 'undo' || command === 'redo' ? this.restore(command) : false;
+        return (command === 'undo' || command === 'redo') && !this.readOnly && this.edit(() => this.model[command]());
     }
 
     focus(): void {
@@ -1353,6 +1154,12 @@ export class FakeEditor implements Editor {
         this.blurs.clear();
         this.finds.clear();
         this.scopes.clear();
+        this.clickHandlers.clear();
+        this.contextListeners.clear();
+        this.changeHovers.clear();
+        this.gutterActionListeners.clear();
+        this.gutterMarkerListeners.clear();
+        this.fontSizeListeners.clear();
         this.tracked.clear();
         this.dropGhost();
     }

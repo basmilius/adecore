@@ -2,7 +2,8 @@ import { afterEach, expect, test } from 'bun:test';
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { ChatThreadInfo, ChatThreadItem } from '../../chat-sink';
-import { ChatScopeContext, type ChatScope } from '../../scope';
+import { ChatScopeContext } from '../../scope';
+import { IDLE_TRANSPORT, testScope } from '../../scope.fixture.test';
 import { useChats } from '../../state/chats';
 import { Timeline } from './Timeline';
 
@@ -48,19 +49,16 @@ test('a page that leaves the thread too short to scroll asks for the page before
         first: { items: [user('a')], cursor: null }
     };
 
-    const scope: ChatScope = {
-        id: 'earlier-test',
-        keyOf: (chatId) => `earlier-test/${chatId}`,
-        owns: (key) => key.startsWith('earlier-test/'),
-        transport: { status: 'open', request: async () => ({}), on: () => () => {}, subscribeStatus: () => () => {} } as unknown as ChatScope['transport'],
+    const scope = testScope('earlier-test', {
+        transport: IDLE_TRANSPORT,
         chats: {
             loadEarlier: async (_chatId: string, cursor: string) => {
                 asked.push(cursor);
                 const page = pages[cursor]!;
                 useChats.getState().prepend(KEY, cursor, { items: page.items, history: { start: 0, cursor: page.cursor } });
             }
-        } as unknown as ChatScope['chats']
-    };
+        }
+    });
 
     useChats.getState().reset(KEY, info, [user('c')], { history: { start: 2, cursor: 'second' }, pending: [] });
 

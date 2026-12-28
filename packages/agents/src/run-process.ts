@@ -75,7 +75,7 @@ export function runProcess(command: readonly string[], options: RunProcessOption
             if (pid !== undefined) {
                 killProcessTree(pid, 'SIGTERM');
                 // Sent even when the command left in time: what it started may still ignore the SIGTERM.
-                setTimeout(() => killProcessTree(pid, 'SIGKILL'), KILL_GRACE_MS).unref?.();
+                setTimeout(() => killProcessTree(pid, 'SIGKILL'), KILL_GRACE_MS).unref();
             }
 
             reject(new Error(message));

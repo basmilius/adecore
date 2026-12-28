@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test';
 import i18next from 'i18next';
 import { act, useLayoutEffect, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
@@ -12,27 +12,26 @@ await i18n.init({ lng: 'en', resources: {}, interpolation: { escapeValue: false 
 
 let root: Root | null = null;
 
-async function draw(count: number): Promise<HTMLElement> {
-    const host = document.createElement('div');
-
-    document.body.append(host);
-    root ??= createRoot(host);
-
-    const actions = Array.from({ length: count }, (_, index) => (
+function controls(count: number): ReactNode[] {
+    return Array.from({ length: count }, (_, index) => (
         <button key={index} type="button">
             Action {index}
         </button>
     ));
+}
 
-    await act(async () => {
-        root!.render(
-            <UIProvider i18n={i18n}>
-                <PaneBar title="Tabs" tabs actions={actions} onClose={() => undefined} closeLabel="Close cell" />
-            </UIProvider>
-        );
-    });
+async function render(node: ReactNode): Promise<HTMLElement> {
+    const host = document.createElement('div');
+
+    document.body.append(host);
+    root ??= createRoot(host);
+    await act(async () => root!.render(<UIProvider i18n={i18n}>{node}</UIProvider>));
 
     return document.body;
+}
+
+function draw(count: number): Promise<HTMLElement> {
+    return render(<PaneBar title="Tabs" tabs actions={controls(count)} onClose={() => undefined} closeLabel="Close cell" />);
 }
 
 // A bar that never settles renders without end, which would hang the run rather than fail it.
@@ -61,36 +60,18 @@ function SlottedPane({ count }: { count: number }): ReactNode {
         }
     });
 
-    const controls = Array.from({ length: count }, (_, index) => (
-        <button key={index} type="button">
-            Action {index}
-        </button>
-    ));
-
     return (
         <>
             <PaneBar title="Tabs" tabs actions={<div ref={mount} />} onClose={() => undefined} closeLabel="Close cell" />
-            {slot !== null && createPortal(controls, slot)}
+            {slot !== null && createPortal(controls(count), slot)}
         </>
     );
 }
 
-async function drawSlotted(count: number): Promise<HTMLElement> {
-    const host = document.createElement('div');
-
-    document.body.append(host);
-    root ??= createRoot(host);
+function drawSlotted(count: number): Promise<HTMLElement> {
     renders.count = 0;
 
-    await act(async () => {
-        root!.render(
-            <UIProvider i18n={i18n}>
-                <SlottedPane count={count} />
-            </UIProvider>
-        );
-    });
-
-    return document.body;
+    return render(<SlottedPane count={count} />);
 }
 
 afterEach(() => {
@@ -129,5 +110,275 @@ describe('PaneBar with tabs', () => {
 
         expect(body.querySelector('[data-pane-actions]')).toBeNull();
         expect(body.querySelector('[data-pane-bar]')!.textContent).toContain('Action 1');
+    });
+});
+
+describe('PaneBar that folds', () => {
+    /* Long enough for a bar that stands still to unfold. */
+    const REST_MS = 200;
+    const original = globalThis.ResizeObserver;
+    const names = ['clientWidth', 'scrollWidth', 'offsetWidth'] as const;
+    let observers: Map<ResizeObserver, { observed: Set<Element>; report: () => void }>;
+    let descriptors: Partial<Record<(typeof names)[number], PropertyDescriptor>>;
+    let width: number;
+    /* What the actions take at their narrowest, in the bar and in the copy a folded bar keeps. */
+    let actionsWidth: number;
+    let copyWidth: number | null;
+
+    let trailingWidth: number;
+
+    const widthOf = (element: HTMLElement): number => {
+        if (element.hasAttribute('data-trailing')) {
+            return trailingWidth;
+        }
+
+        if (!element.hasAttribute('data-pane-fold') && !element.parentElement?.matches('[data-pane-fold][aria-hidden]')) {
+            return 0;
+        }
+
+        return element.hasAttribute('data-pane-fold') ? actionsWidth : (copyWidth ?? actionsWidth);
+    };
+
+    beforeEach(() => {
+        jest.useFakeTimers();
+        observers = new Map();
+        width = 600;
+        actionsWidth = 300;
+        copyWidth = null;
+        trailingWidth = 0;
+        descriptors = Object.fromEntries(names.map((name) => [name, Object.getOwnPropertyDescriptor(HTMLElement.prototype, name)]));
+
+        Object.defineProperties(HTMLElement.prototype, {
+            clientWidth: { configurable: true, get: () => width },
+            scrollWidth: { configurable: true, get: () => Math.max(width, actionsWidth + trailingWidth) },
+            offsetWidth: {
+                configurable: true,
+                get(this: HTMLElement) {
+                    return widthOf(this);
+                }
+            }
+        });
+
+        globalThis.ResizeObserver = class implements ResizeObserver {
+            constructor(callback: ResizeObserverCallback) {
+                observers.set(this, { observed: new Set(), report: () => callback([], this) });
+            }
+
+            observe(element: Element): void {
+                observers.get(this)!.observed.add(element);
+            }
+
+            unobserve(element: Element): void {
+                observers.get(this)!.observed.delete(element);
+            }
+
+            disconnect(): void {
+                observers.delete(this);
+            }
+        };
+    });
+
+    afterEach(() => {
+        jest.useRealTimers();
+        globalThis.ResizeObserver = original;
+
+        for (const name of names) {
+            const descriptor = descriptors[name];
+
+            if (descriptor) {
+                Object.defineProperty(HTMLElement.prototype, name, descriptor);
+            } else {
+                Reflect.deleteProperty(HTMLElement.prototype, name);
+            }
+        }
+    });
+
+    /* As in a browser, only an element in the page reports its size. */
+    const resize = async (next: number): Promise<void> => {
+        width = next;
+
+        await act(async () => {
+            for (const { observed, report } of [...observers.values()]) {
+                if ([...observed].some((element) => element.isConnected && element.hasAttribute('data-pane-bar'))) {
+                    report();
+                }
+            }
+        });
+    };
+
+    /* The actions got another width of their own, in a bar that kept its width. */
+    const resizeActions = async (next: number): Promise<void> => {
+        actionsWidth = next;
+        await resize(width);
+    };
+
+    const rest = (): Promise<void> => act(async () => void jest.advanceTimersByTime(REST_MS));
+
+    const show = async (bar: ReactNode): Promise<void> => {
+        if (root === null) {
+            const host = document.createElement('div');
+
+            document.body.append(host);
+            root = createRoot(host);
+        }
+
+        await act(async () => {
+            root!.render(<UIProvider i18n={i18n}>{bar}</UIProvider>);
+        });
+    };
+
+    const more = (): HTMLElement | null => document.querySelector('[aria-label="More"]');
+
+    const bar = (props: { container?: HTMLElement; menu?: ReactNode; trailing?: ReactNode } = {}): ReactNode => (
+        <PaneBar title="Page" actions={<button type="button">Reload</button>} moreActionsLabel="More" {...props} />
+    );
+
+    test('keeps folding after it moves into a container and back', async () => {
+        const container = document.createElement('div');
+
+        document.body.append(container);
+        await show(bar());
+
+        await show(bar({ container }));
+        await resize(200);
+        expect(more()).not.toBeNull();
+
+        await show(bar());
+        await resize(600);
+        expect(more()).toBeNull();
+    });
+
+    test('keeps folding once it gets a context menu', async () => {
+        await show(bar());
+        await show(bar({ menu: 'Items' }));
+        await resize(200);
+        expect(more()).not.toBeNull();
+    });
+
+    test('unfolds once actions that were wide for a moment fit again, at the same width', async () => {
+        await show(bar());
+        await resizeActions(800);
+        expect(more()).not.toBeNull();
+
+        await rest();
+        expect(more()).not.toBeNull();
+
+        await resizeActions(300);
+        await rest();
+        expect(more()).toBeNull();
+    });
+
+    test('stays folded while its edge moves around the fold point, and unfolds there once it stands still', async () => {
+        await show(bar());
+        await resize(290);
+
+        for (const next of [302, 298, 305, 301]) {
+            await resize(next);
+            expect(more()).not.toBeNull();
+        }
+
+        await rest();
+        expect(more()).toBeNull();
+    });
+
+    test('unfolds once what stands after the actions gives them room', async () => {
+        trailingWidth = 400;
+        await show(bar({ trailing: <span data-trailing="" /> }));
+        expect(more()).not.toBeNull();
+
+        trailingWidth = 50;
+        await resize(width);
+        await rest();
+        expect(more()).toBeNull();
+    });
+
+    test('tries once, not without end, when the actions turn out wider in the bar than in the copy', async () => {
+        copyWidth = 100;
+        await show(bar());
+        await resize(200);
+        await rest();
+        expect(more()).not.toBeNull();
+
+        const folded = more();
+
+        for (let i = 0; i < 5; i++) {
+            await rest();
+        }
+
+        expect(more()).toBe(folded);
+    });
+
+    test('keeps its popover open while what stands after the actions still leaves them no room', async () => {
+        trailingWidth = 100;
+        await show(bar({ trailing: <span data-trailing="" /> }));
+        await resize(350);
+        expect(more()).not.toBeNull();
+
+        trailingWidth = 250;
+        await resize(450);
+        await act(async () => more()!.click());
+        await rest();
+        expect(more()?.getAttribute('aria-expanded')).toBe('true');
+    });
+
+    test('keeps its popover open when what stands after the actions shrinks, since the actions in it may have grown', async () => {
+        trailingWidth = 400;
+        await show(bar({ trailing: <span data-trailing="" /> }));
+        await act(async () => more()!.click());
+
+        trailingWidth = 50;
+        await resizeActions(700);
+        await rest();
+        expect(more()?.getAttribute('aria-expanded')).toBe('true');
+    });
+
+    test('keeps its popover open in a pane with tabs, where it holds the controls that are counted', async () => {
+        width = 200;
+        await show(<PaneBar title="Tabs" tabs actions={controls(4)} moreActionsLabel="More" />);
+        await act(async () => more()!.click());
+        await rest();
+        expect(more()?.getAttribute('aria-expanded')).toBe('true');
+    });
+
+    test('folds again with its popover closed', async () => {
+        await show(bar());
+        await resize(200);
+        await act(async () => more()!.click());
+        expect(more()!.getAttribute('aria-expanded')).toBe('true');
+
+        await resize(600);
+        await resize(200);
+        expect(more()!.getAttribute('aria-expanded')).toBe('false');
+    });
+});
+
+describe('PaneBar with tabs in a container', () => {
+    test('counts the controls that arrive after it moved', async () => {
+        const container = document.createElement('div');
+        const host = document.createElement('div');
+        const slot = document.createElement('div');
+
+        document.body.append(container, host);
+        root = createRoot(host);
+
+        const show = async (target: HTMLElement | null): Promise<void> => {
+            await act(async () => {
+                root!.render(
+                    <UIProvider i18n={i18n}>
+                        <PaneBar title="Tabs" tabs actions={<div ref={(element) => void element?.append(slot)} />} container={target} />
+                    </UIProvider>
+                );
+            });
+        };
+
+        await show(null);
+        await show(container);
+
+        await act(async () => {
+            slot.append(...Array.from({ length: 4 }, () => document.createElement('button')));
+            await Promise.resolve();
+        });
+
+        expect(document.querySelector('[data-pane-actions]')).not.toBeNull();
     });
 });

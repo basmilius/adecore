@@ -1,12 +1,13 @@
 import { z } from 'zod';
 import { readEventData } from './event-stream.ts';
 
+// An API may write a field it has nothing for as null instead of leaving it out.
 const ChunkSchema = z.object({
     error: z.unknown().optional(),
     usage: z
         .object({
-            prompt_tokens: z.number().nonnegative().optional(),
-            completion_tokens: z.number().nonnegative().optional(),
+            prompt_tokens: z.number().nonnegative().nullish(),
+            completion_tokens: z.number().nonnegative().nullish(),
             prompt_tokens_details: z.object({ cached_tokens: z.number().nonnegative().nullish() }).nullish(),
             completion_tokens_details: z.object({ reasoning_tokens: z.number().nonnegative().nullish() }).nullish()
         })
@@ -14,7 +15,7 @@ const ChunkSchema = z.object({
     choices: z
         .array(
             z.object({
-                index: z.number().optional(),
+                index: z.number().nullish(),
                 finish_reason: z.string().nullish(),
                 delta: z
                     .object({
@@ -25,16 +26,16 @@ const ChunkSchema = z.object({
                             .array(
                                 z.object({
                                     index: z.number().int().min(0).max(31),
-                                    id: z.string().optional(),
-                                    function: z.object({ name: z.string().optional(), arguments: z.string().optional() }).optional()
+                                    id: z.string().nullish(),
+                                    function: z.object({ name: z.string().nullish(), arguments: z.string().nullish() }).nullish()
                                 })
                             )
-                            .optional()
+                            .nullish()
                     })
-                    .optional()
+                    .nullish()
             })
         )
-        .optional()
+        .nullish()
 });
 
 interface ChatCompletionsToolRequest {
@@ -88,7 +89,7 @@ export async function readChatCompletionsStream(
             throw new Error(`${name} reported a streaming error.`);
         }
 
-        if (chunk.usage?.prompt_tokens !== undefined) {
+        if (typeof chunk.usage?.prompt_tokens === 'number') {
             onUsage({
                 prompt: chunk.usage.prompt_tokens,
                 cached: chunk.usage.prompt_tokens_details?.cached_tokens ?? 0,

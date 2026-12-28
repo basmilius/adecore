@@ -1,4 +1,5 @@
 import type { ChatSkill } from '@adecore/agent-contracts';
+import { messageOf } from '@adecore/ui';
 import { ensureSyntaxTree, syntaxTree } from '@codemirror/language';
 import type { EditorState } from '@codemirror/state';
 import { useEffect, useId, useState, type Dispatch, type RefObject, type SetStateAction } from 'react';
@@ -62,7 +63,7 @@ export interface ComposerCommand {
 }
 
 /* A row of the `$` menu; `host` is set for a skill of the host's own, which shows its title under its mark. */
-export interface SkillMatch {
+interface SkillMatch {
     name: string;
     description: string;
     host: HostSkill | null;
@@ -140,12 +141,15 @@ export function usePromptMenus<D extends PromptDraft>({
 }: PromptMenusInput<D>) {
     const { t } = useTranslation('agent-chat');
     const scope = useChatScope();
-    const { searchFiles } = useChatHost();
+    const { notify, searchFiles } = useChatHost();
     const [menuIndex, setMenuIndex] = useState(0);
     const [mention, setMention] = useState<MentionQuery | null>(null);
     const [referenceQuery, setReferenceQuery] = useState<MentionQuery | null>(null);
     const [skillQuery, setSkillQuery] = useState<MentionQuery | null>(null);
     const [searched, setSearched] = useState<MentionSearch>(NO_MENTION_SEARCH);
+    const [searchFailed, setSearchFailed] = useState(false);
+    // The commands follow from the text alone, so closing them has to be remembered until the text or the caret moves.
+    const [commandsDismissed, setCommandsDismissed] = useState(false);
     const providers = useProviders((row) => row.providers);
     const accounts = useProviderAccounts((row) => row.accounts);
     const reportedOf = useReportedModelsByProvider();
@@ -165,14 +169,18 @@ export function usePromptMenus<D extends PromptDraft>({
                 return;
             }
 
-            searchFiles(scope.id, cwd, mention.query, MENTION_RESULTS)
-                .then((files) => {
-                    if (!stale) {
-                        setSearched({ query: mention.query, files });
-                        setMenuIndex(0);
-                    }
-                })
-                .catch(() => undefined);
+            const settle = (files: string[], failed: boolean): void => {
+                if (!stale) {
+                    setSearched({ query: mention.query, files });
+                    setSearchFailed(failed);
+                    setMenuIndex(0);
+                }
+            };
+
+            searchFiles(scope.id, cwd, mention.query, MENTION_RESULTS).then(
+                (files) => settle(files, false),
+                () => settle([], true)
+            );
         };
 
         // A bare `@` is not a keystroke in a query. It opens the list of what is there, at once.
@@ -194,12 +202,37 @@ export function usePromptMenus<D extends PromptDraft>({
 
     const commandQuery = text.startsWith('/') && !text.includes('\n') ? text.slice(1).trim().toLowerCase() : null;
 
-    const expanding = useHostExpandingCommands();
+    const hosted: ComposerCommand[] = useHostExpandingCommands().map((command) => ({
+        name: command.name,
+        hint: command.hint,
+        local: false,
+        skill: false,
+        expand: command.expand
+    }));
+
+    // The menu closes at the first argument, so a command of the host with arguments is found by its first word.
+    const typedName = /^\/(\S+)/.exec(text)?.[1]?.toLowerCase();
+    const typedExpanding = hosted.find((command) => command.name.toLowerCase() === typedName);
+
+    // The text a picked command leaves is a change from outside, which resets neither the index nor the list by itself.
+    const closeCommands = (): void => {
+        setMenuIndex(0);
+        setCommandsDismissed(true);
+    };
+
     const expandInto = (command: ComposerCommand): void => {
         const args = text.replace(/^\/\S*\s*/, '');
+        closeCommands();
 
-        void command.expand?.(args).then((expanded) => setText(expanded));
+        // Only the command makes way: what was typed after it since stays, and a box that no longer holds it is left alone.
+        void command
+            .expand?.(args)
+            .then((expanded) =>
+                setDraft((current) => (current.text.startsWith(text) ? { ...current, text: expanded + current.text.slice(text.length) } : current))
+            )
+            .catch((e: unknown) => notify({ kind: 'error', title: t('composer.notice.expandFailed', { name: command.name }), description: messageOf(e) }));
     };
+
     const commandsOf = (query: string): ComposerCommand[] => {
         const known = new Set(skills.map((skill) => skill.name));
         const own = localCommands.map((name) => ({ name, hint: t(`composer.commands.${name}`), local: true, skill: false }));
@@ -215,15 +248,13 @@ export function usePromptMenus<D extends PromptDraft>({
                 skill: known.has(name)
             }));
 
-        const hosted = expanding.map((command) => ({ name: command.name, hint: command.hint, local: false, skill: false, expand: command.expand }));
-
-        return [...hosted, ...own, ...goal, ...cli].filter((command) => command.name.startsWith(query)).slice(0, 8);
+        return [...hosted, ...own, ...goal, ...cli].filter((command) => command.name.toLowerCase().startsWith(query)).slice(0, 8);
     };
 
     const commands = commandQuery === null ? [] : commandsOf(commandQuery);
     const skillMatches = skillQuery === null ? [] : skillMatchesOf(skillQuery.query, skills, hostSkills);
 
-    const commandMenuOpen = commandQuery !== null && commands.length > 0;
+    const commandMenuOpen = commandQuery !== null && commands.length > 0 && !commandsDismissed;
     const skillMenuOpen = !commandMenuOpen && skillQuery !== null && skillMatches.length > 0;
     // Results belong to the query that asked for them; a closed picker shows none while the next answer is on its way.
     const files = mention === null || cwd === null ? [] : searched.files;
@@ -259,6 +290,7 @@ export function usePromptMenus<D extends PromptDraft>({
 
     /* Which picker the caret opens: `@` for a file, `$` for a skill, `#` for a reference, or none. In code a sigil is just text. */
     const trackTriggers = (value: string, selection: TextRange, state: EditorState): void => {
+        setCommandsDismissed(false);
         const empty = selection.from === selection.to;
         const tree = empty ? (ensureSyntaxTree(state, selection.from, 50) ?? syntaxTree(state)) : null;
         const caret = tree !== null && !inCode(tree, value, selection.from) ? selection.from : null;
@@ -280,6 +312,12 @@ export function usePromptMenus<D extends PromptDraft>({
         setMention(null);
         setSkillQuery(null);
         setReferenceQuery(null);
+    };
+
+    /* Closes whichever picker is open, the commands included, until the person types or moves the caret. */
+    const dismiss = (): void => {
+        close();
+        setCommandsDismissed(true);
     };
 
     const chooseMention = (path: string): void => {
@@ -331,8 +369,26 @@ export function usePromptMenus<D extends PromptDraft>({
         const result = insertReference(text, referenceQuery, item.name);
 
         if (item.read !== undefined) {
+            const { start } = referenceQuery;
+            const token = `#${item.name}`;
+            let reading = true;
+            setText(result.text);
             setReferenceQuery(null);
-            void item.read().then((content) => setText(result.text.replace(`#${item.name}`, content)));
+            requestAnimationFrame(() => reading && inputRef.current?.setCaret(result.caret));
+
+            // The name holds the place of the content, so what is typed meanwhile stays and a box that was sent takes nothing.
+            void item
+                .read()
+                .then((content) => {
+                    reading = false;
+
+                    setDraft((current) => {
+                        const at = current.text.startsWith(token, start) ? start : current.text.indexOf(token);
+
+                        return at === -1 ? current : { ...current, text: current.text.slice(0, at) + content + current.text.slice(at + token.length) };
+                    });
+                })
+                .catch((e: unknown) => notify({ kind: 'error', title: t('attachments.unreadable', { name: item.name }), description: messageOf(e) }));
 
             return;
         }
@@ -373,9 +429,7 @@ export function usePromptMenus<D extends PromptDraft>({
     };
 
     /* A clicked command; Tab completes one with a space after it instead. */
-    const pickCommand = (command: ComposerCommand, index: number): void => {
-        setMenuIndex(index);
-
+    const pickCommand = (command: ComposerCommand): void => {
         if (command.expand !== undefined) {
             expandInto(command);
 
@@ -388,6 +442,7 @@ export function usePromptMenus<D extends PromptDraft>({
             return;
         }
 
+        closeCommands();
         setText(`/${command.name}`);
         inputRef.current?.focus();
     };
@@ -406,6 +461,7 @@ export function usePromptMenus<D extends PromptDraft>({
             return;
         }
 
+        closeCommands();
         setText(`/${command.name} `);
     };
 
@@ -438,6 +494,7 @@ export function usePromptMenus<D extends PromptDraft>({
         hostSkills,
         commandQuery,
         commands,
+        typedExpanding,
         commandMenuOpen,
         skillMatches,
         skillMenuOpen,
@@ -445,6 +502,7 @@ export function usePromptMenus<D extends PromptDraft>({
         mentionMenuOpen,
         mentionCount,
         files,
+        searchFailed: cwd !== null && searchFailed,
         modelMatches,
         accountMatches,
         namedLook,
@@ -455,12 +513,14 @@ export function usePromptMenus<D extends PromptDraft>({
         setMenuIndex,
         trackTriggers,
         close,
+        dismiss,
         chooseMention,
         chooseNamed,
         chooseMentionAt,
         chooseReference,
         chooseReferenceAt,
         chooseSkill,
+        expandInto,
         pickCommand,
         completeCommand,
         moveInMenu

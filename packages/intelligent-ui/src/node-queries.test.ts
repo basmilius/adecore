@@ -1,11 +1,7 @@
-import { afterEach, beforeEach, expect, setSystemTime, test } from 'bun:test';
+import { expect, test } from 'bun:test';
 import { z } from 'zod';
 import { compileUiBlock, type UiNode } from './compiler.ts';
 import { uiNodeQueries } from './node-queries.ts';
-
-// A stopped clock, so a slow runner cannot spend the time budget of a UI block before it is built.
-beforeEach(() => setSystemTime(Date.now()));
-afterEach(() => setSystemTime());
 
 const schemas = { rows: z.object({}).strict(), status: z.object({}).strict() };
 

@@ -1,5 +1,5 @@
 import type { EditPlan, EditSource } from './edit-source.ts';
-import { indentText, rangeOf, whitespaceOf } from './line-text.ts';
+import { indentText, rangeOf, touchedLines, whitespaceOf } from './line-text.ts';
 import { indentationColumn } from './structure.ts';
 import type { Selection, TextEdit } from './types.ts';
 
@@ -10,20 +10,14 @@ interface LineRun {
     last: number;
 }
 
-/* The runs of lines the selections touch, or every line when nothing is selected. A selection that ends at the start of a line does not touch it. */
+/* The runs of lines the selections touch, or every line when nothing is selected. */
 function runsOf(source: EditSource, selections: readonly Selection[]): LineRun[] {
     const ranges = selections.map(rangeOf).filter(({ from, to }) => from !== to);
     const wanted = ranges.length > 0 ? ranges : [{ from: 0, to: source.line(source.lineCount - 1).end }];
     const runs: LineRun[] = [];
 
     for (const { from, to } of [...wanted].sort((left, right) => left.from - right.from)) {
-        const first = source.lineAt(from);
-        let last = source.lineAt(to);
-
-        if (last > first && source.line(last).start === to) {
-            last--;
-        }
-
+        const { first, last } = touchedLines(source, from, to);
         const previous = runs.at(-1);
 
         if (previous !== undefined && first <= previous.last) {

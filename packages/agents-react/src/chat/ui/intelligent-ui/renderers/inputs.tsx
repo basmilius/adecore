@@ -23,7 +23,7 @@ function ChecklistGroup({ pending, children }: { pending: boolean; children: Rea
     const { t } = useTranslation('agent-chat');
 
     return (
-        <div role="group" aria-label={t('blocks.checklist')} className={clsx('chat-ui-nodes flex flex-col gap-1.5', pending && PENDING)}>
+        <div role="group" aria-label={t('blocks.checklist')} className={clsx('chat-ui-nodes flex flex-col gap-2', pending && PENDING)}>
             {children}
         </div>
     );
@@ -44,7 +44,7 @@ export function ChecklistRenderer({ node, children, context }: UiRendererProps<U
     );
 }
 
-/* The whole tile is the label, ringed in the accent while checked; a link inside it keeps its own click and checks nothing. */
+/* The whole line is the label; a link inside it keeps its own click and checks nothing. */
 export function ItemRenderer({ node, children }: UiRendererProps<UiProps<'Item'>>) {
     const list = useContext(ChecklistContext);
     const { value, detail } = node.props;
@@ -57,16 +57,9 @@ export function ItemRenderer({ node, children }: UiRendererProps<UiProps<'Item'>
     };
 
     return (
-        <div
-            className={clsx(
-                'flex min-h-10 items-start gap-3 rounded-xl bg-ui-tile px-3 py-2.5 text-xs text-text',
-                checked && 'ring-2 ring-accent ring-inset',
-                list.enabled && 'hover:bg-surface-active'
-            )}
-            onClick={toggleRow}
-        >
+        <div className={clsx('flex min-w-0 items-start gap-2.5 text-text', list.enabled && 'cursor-pointer')} onClick={toggleRow}>
             <Checkbox className="mt-0.5" checked={checked} onCheckedChange={() => list.toggle(value)} label={uiNodeLabel(node)} disabled={!list.enabled} />
-            <div className="flex min-w-0 grow flex-col gap-0.5">
+            <div className="flex min-w-0 grow flex-col">
                 <div className="min-w-0">{children}</div>
                 {detail !== undefined && detail !== '' && <div className="text-2xs wrap-break-word text-text-muted">{detail}</div>}
             </div>
@@ -74,14 +67,19 @@ export function ItemRenderer({ node, children }: UiRendererProps<UiProps<'Item'>
     );
 }
 
+/* The label at the start of a control's line; the control stands at the end, and under the label once both do not fit. */
+const CONTROL_LINE = 'flex min-w-0 flex-wrap items-center justify-between gap-x-6 gap-y-1.5';
+const CONTROL_LABEL = 'min-w-0 wrap-break-word text-text';
+
+/* What a control that fills its space takes at the end of the line. */
+const CONTROL_FIELD = 'w-60 max-w-full';
+
 export function SwitchRenderer({ node, children, context }: UiRendererProps<UiProps<'Switch'>>) {
     const binding = bindingOf(node, context);
 
     return (
-        <div
-            className={clsx('chat-ui-flat flex min-h-11 items-center justify-between gap-3 rounded-xl bg-ui-tile px-3 py-2 text-xs', !node.complete && PENDING)}
-        >
-            <span className="min-w-0 font-medium text-text">{children}</span>
+        <div className={clsx('flex min-w-0 items-center justify-between gap-6', !node.complete && PENDING)}>
+            <span className={CONTROL_LABEL}>{children}</span>
             <Switch
                 checked={binding?.value ?? node.props.value}
                 onCheckedChange={(next) => binding?.onValueChange(next)}
@@ -92,31 +90,41 @@ export function SwitchRenderer({ node, children, context }: UiRendererProps<UiPr
     );
 }
 
-/* Its children are the label, read as text: the slider writes its own label line. */
-export function SliderRenderer({ node, context }: UiRendererProps<UiProps<'Slider'>>) {
+/* The label, the track and the value on one line; the thumb is named by the label and says the value itself. */
+export function SliderRenderer({ node, children, context }: UiRendererProps<UiProps<'Slider'>>) {
     const binding = bindingOf(node, context);
-    const { value, min, max, step, unit } = node.props;
+    const { min, max, step, unit } = node.props;
+    const value = binding?.value ?? node.props.value;
 
     return (
-        <Slider
-            value={binding?.value ?? value}
-            onValueChange={(next) => binding?.onValueChange(next)}
-            min={min}
-            max={max}
-            step={step}
-            // The slider prints its unit right after the number, so the space a unit stands apart with comes from here.
-            unit={uiWithUnit('', unit)}
-            label={uiNodeLabel(node)}
-            disabled={binding === null}
-            className={clsx('chat-ui-flat rounded-xl bg-ui-tile p-3', !node.complete && PENDING)}
-        />
+        <div className={clsx(CONTROL_LINE, !node.complete && PENDING)}>
+            <span className={CONTROL_LABEL}>{children}</span>
+            <span className={clsx(CONTROL_FIELD, 'flex items-center gap-3')}>
+                <Slider
+                    value={value}
+                    onValueChange={(next) => binding?.onValueChange(next)}
+                    min={min}
+                    max={max}
+                    step={step}
+                    // The slider reads its unit right after the number, so the space a unit stands apart with comes from here.
+                    unit={uiWithUnit('', unit)}
+                    label={uiNodeLabel(node)}
+                    heading={false}
+                    disabled={binding === null}
+                    className="min-w-0 grow"
+                />
+                <span aria-hidden className="min-w-8 shrink-0 text-right text-text tabular-nums">
+                    {uiWithUnit(formatRounded(value, 6), unit)}
+                </span>
+            </span>
+        </div>
     );
 }
 
 /* A label longer than this reads as a sentence, which wraps badly beside another; the options then stand in a column. */
 const SIDE_BY_SIDE_LABEL = 24;
 
-/* Left aligned, never the full width, under its label where it has one. Each Option is a segment by its place, since a value may be any scalar. */
+/* At the end of its line, or alone at the start of it without a label. Each Option is a segment by its place, since a value may be any scalar. */
 export function SegmentedRenderer({ node, context }: UiRendererProps<UiProps<'Segmented'>>) {
     const { t } = useTranslation('agent-chat');
     const binding = bindingOf(node, context);
@@ -127,8 +135,8 @@ export function SegmentedRenderer({ node, context }: UiRendererProps<UiProps<'Se
     const named = label !== undefined && label !== '';
 
     return (
-        <div className={clsx('flex flex-col items-start gap-1.5', !node.complete && PENDING)}>
-            {named && <span className="px-0.5 text-2xs text-text-muted">{label}</span>}
+        <div className={clsx(CONTROL_LINE, !node.complete && PENDING)}>
+            {named && <span className={CONTROL_LABEL}>{label}</span>}
             <Segmented
                 value={picked}
                 options={options}
@@ -154,8 +162,8 @@ const DEFAULT_MAX_LENGTH = 256;
 const COUNT_FROM = 0.8;
 
 /*
- * A line of text, or with `multiline` a few lines that grow with what is typed: the label above the field,
- * which stops taking characters at its limit. Nothing here binds a key or submits on Enter, so the value
+ * A line of text, or with `multiline` a few lines that grow with what is typed. The field stops taking characters
+ * at its limit. Nothing here binds a key or submits on Enter, so the value
  * reaches the agent only through a Choice.
  */
 export function TextFieldRenderer({ node, children, context }: UiRendererProps<UiProps<'TextField'>>) {
@@ -168,41 +176,43 @@ export function TextFieldRenderer({ node, children, context }: UiRendererProps<U
     const counting = value.length >= maxLength * COUNT_FROM;
 
     return (
-        <div className={clsx('flex flex-col gap-1.5', !node.complete && PENDING)}>
-            <label htmlFor={id} className="px-0.5 text-2xs text-text-muted">
+        <div className={clsx(CONTROL_LINE, multiline === true && 'items-start', !node.complete && PENDING)}>
+            <label htmlFor={id} className={CONTROL_LABEL}>
                 {children}
             </label>
-            {multiline === true ? (
-                <TextArea
-                    id={id}
-                    value={value}
-                    size="sm"
-                    rows={2}
-                    maxLength={maxLength}
-                    placeholder={placeholder}
-                    disabled={binding === null}
-                    aria-describedby={counting ? countId : undefined}
-                    className="max-h-40 field-sizing-content border-transparent bg-ui-tile"
-                    onChange={(event) => binding?.onValueChange(event.target.value)}
-                />
-            ) : (
-                <Input
-                    id={id}
-                    value={value}
-                    size="sm"
-                    maxLength={maxLength}
-                    placeholder={placeholder}
-                    disabled={binding === null}
-                    aria-describedby={counting ? countId : undefined}
-                    className="border-transparent bg-ui-tile"
-                    onChange={(event) => binding?.onValueChange(event.target.value)}
-                />
-            )}
-            {counting && (
-                <span id={countId} className="text-xs text-text-muted tabular-nums">
-                    {t('blocks.textField.count', { used: formatNumber(value.length), max: formatNumber(maxLength) })}
-                </span>
-            )}
+            <span className="flex w-72 max-w-full flex-col gap-1">
+                {multiline === true ? (
+                    <TextArea
+                        id={id}
+                        value={value}
+                        size="sm"
+                        rows={2}
+                        maxLength={maxLength}
+                        placeholder={placeholder}
+                        disabled={binding === null}
+                        aria-describedby={counting ? countId : undefined}
+                        className="max-h-40 field-sizing-content w-full"
+                        onChange={(event) => binding?.onValueChange(event.target.value)}
+                    />
+                ) : (
+                    <Input
+                        id={id}
+                        value={value}
+                        size="sm"
+                        maxLength={maxLength}
+                        placeholder={placeholder}
+                        disabled={binding === null}
+                        aria-describedby={counting ? countId : undefined}
+                        className="w-full"
+                        onChange={(event) => binding?.onValueChange(event.target.value)}
+                    />
+                )}
+                {counting && (
+                    <span id={countId} className="text-2xs text-text-muted tabular-nums">
+                        {t('blocks.textField.count', { used: formatNumber(value.length), max: formatNumber(maxLength) })}
+                    </span>
+                )}
+            </span>
         </div>
     );
 }
@@ -215,7 +225,7 @@ function typedNumber(text: string, min: number | undefined, max: number | undefi
 }
 
 /*
- * A number a person types: the label above the field, the unit inside it at the end. What is typed stays in
+ * A number a person types, with the unit inside the field at the end. What is typed stays in
  * the field while it has the focus, and reaches the local state only as a number inside the range, so a
  * half-typed or refused value never leaves the block. Leaving the field puts the last good number back.
  */
@@ -239,8 +249,8 @@ export function NumberFieldRenderer({ node, children, context }: UiRendererProps
                 : t('blocks.numberField.number');
 
     return (
-        <div className={clsx('flex flex-col gap-1.5', !node.complete && PENDING)}>
-            <label htmlFor={id} className="px-0.5 text-2xs text-text-muted">
+        <div className={clsx(CONTROL_LINE, !node.complete && PENDING)}>
+            <label htmlFor={id} className={CONTROL_LABEL}>
                 {children}
             </label>
             <Input
@@ -255,7 +265,7 @@ export function NumberFieldRenderer({ node, children, context }: UiRendererProps
                 disabled={binding === null}
                 aria-invalid={refused || undefined}
                 aria-describedby={refused ? hintId : undefined}
-                className="border-transparent bg-ui-tile"
+                className="w-32"
                 end={unit !== undefined && unit !== '' ? <span className="pr-1.5 text-2xs text-text-muted">{unit}</span> : undefined}
                 onChange={(event) => {
                     const text = event.target.value;
@@ -269,7 +279,7 @@ export function NumberFieldRenderer({ node, children, context }: UiRendererProps
                 onBlur={() => setTyped(null)}
             />
             {refused && (
-                <span id={hintId} role="status" className="text-2xs text-status-error">
+                <span id={hintId} role="status" className="w-full text-right text-2xs text-status-error">
                     {range}
                 </span>
             )}
@@ -278,8 +288,8 @@ export function NumberFieldRenderer({ node, children, context }: UiRendererProps
 }
 
 /*
- * Left aligned, never the full width. Like Segmented, each Option is an item by its place, since a value may be any scalar.
- * The text beside its options is its label, drawn above it and read as its name.
+ * Like Segmented, each Option is an item by its place, since a value may be any scalar. The text beside its options is
+ * its label, drawn at the start of the line and read as its name.
  */
 export function SelectRenderer({ node, context }: UiRendererProps<UiProps<'Select'>>) {
     const { t } = useTranslation('agent-chat');
@@ -289,9 +299,10 @@ export function SelectRenderer({ node, context }: UiRendererProps<UiProps<'Selec
     const label = uiOwnLabel(node);
 
     return (
-        <div className={clsx('flex flex-col items-start gap-1.5', !node.complete && PENDING)}>
-            {label !== '' && <span className="px-0.5 text-2xs text-text-muted">{label}</span>}
+        <div className={clsx(CONTROL_LINE, !node.complete && PENDING)}>
+            {label !== '' && <span className={CONTROL_LABEL}>{label}</span>}
             <Select
+                className={CONTROL_FIELD}
                 value={options.find((option) => option.value === current)?.id ?? null}
                 items={options.map((option) => ({ value: option.id, label: option.label }))}
                 label={label === '' ? t('blocks.options') : label}

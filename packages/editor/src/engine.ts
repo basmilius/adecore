@@ -103,8 +103,6 @@ class SmartEditor implements Editor {
     private lensRevisions = new Map<string, { signature: string; revision: number }>();
     private tokenizerRequest = 0;
     private settingText = false;
-    /* The hints of each owner, in the order the owners first set theirs. */
-    private readonly inlayOwners = new Map<string, readonly EditorInlayHint[]>();
     private disposed = false;
 
     private readonly engine: SmartEditorEngineOptions;
@@ -221,7 +219,7 @@ class SmartEditor implements Editor {
             .catch(() => null)
             .then((colors) => {
                 if (!this.disposed && request === this.tokenizerRequest) {
-                    this.view.setScopeColors(colors ?? null);
+                    this.view.setScopeColors(colors);
                 }
             });
 
@@ -453,14 +451,12 @@ class SmartEditor implements Editor {
     }
 
     setInlayHints(hints: readonly EditorInlayHint[], owner: string = DEFAULT_WIDGET_OWNER): void {
-        if (hints.length === 0) {
-            this.inlayOwners.delete(owner);
-        } else {
-            this.inlayOwners.set(owner, hints);
-        }
+        const prefix = owner === DEFAULT_WIDGET_OWNER ? '' : `${owner}:`;
+
         this.view.setInlays(
-            [...this.inlayOwners.values()].flat().map((hint, index) => ({
-                id: hint.id ?? `hint-${index}`,
+            owner,
+            hints.map((hint, index) => ({
+                id: hint.id ?? `${prefix}hint-${index}`,
                 at: this.offsetAt(hint.position),
                 text: hint.label,
                 ...(hint.parts === undefined ? {} : { parts: hint.parts }),
@@ -555,7 +551,7 @@ class SmartEditor implements Editor {
         const { find } = this.view;
         const match = find.currentMatch;
 
-        if (this.blockedByReadOnly()) {
+        if (this.view.blockedByReadOnly()) {
             return false;
         }
 
@@ -573,16 +569,10 @@ class SmartEditor implements Editor {
             return false;
         }
 
-        try {
-            // The next match is looked for after what was written, or a replacement that holds the query would find itself again.
-            find.pendingAnchor = match.to;
+        // The next match is looked for after what was written, or a replacement that holds the query would find itself again.
+        find.pendingAnchor = match.to;
 
-            if (!this.model.replace(match, replacement, { preserveCase: replaceOptions.preserveCase })) {
-                find.pendingAnchor = undefined;
-
-                return false;
-            }
-        } catch {
+        if (!this.model.replace(match, replacement, { preserveCase: replaceOptions.preserveCase })) {
             find.pendingAnchor = undefined;
 
             return false;
@@ -598,7 +588,7 @@ class SmartEditor implements Editor {
         const { find } = this.view;
         const query = find.activeQuery;
 
-        if (query === null || find.state.noSelection === true || this.blockedByReadOnly()) {
+        if (query === null || find.state.noSelection === true || this.view.blockedByReadOnly()) {
             return 0;
         }
 
@@ -637,7 +627,7 @@ class SmartEditor implements Editor {
     async replaceAllAsync(replacement: string, options: EditorReplaceOptions = {}): Promise<number> {
         const { find } = this.view;
 
-        if (this.disposed || this.blockedByReadOnly() || find.activeQuery === null || find.state.noSelection) {
+        if (this.disposed || this.view.blockedByReadOnly() || find.activeQuery === null || find.state.noSelection) {
             return 0;
         }
 
@@ -726,10 +716,6 @@ class SmartEditor implements Editor {
         } catch {
             return false;
         }
-    }
-
-    private blockedByReadOnly(): boolean {
-        return this.view.blockedByReadOnly();
     }
 
     onFind(listener: (state: EditorFindState) => void): () => void {
@@ -1147,18 +1133,6 @@ class SmartEditor implements Editor {
     }
 }
 
-class SmartEditorEngine implements EditorEngine {
-    private readonly options: SmartEditorEngineOptions;
-
-    constructor(options: SmartEditorEngineOptions) {
-        this.options = options;
-    }
-
-    mount(element: HTMLElement, options: EditorOptions): Editor {
-        return new SmartEditor(this.options, element, options);
-    }
-}
-
-export function createSmartEditorEngine(options: SmartEditorEngineOptions): EditorEngine {
-    return new SmartEditorEngine(options);
+export function createSmartEditorEngine(engineOptions: SmartEditorEngineOptions): EditorEngine {
+    return { mount: (element, options) => new SmartEditor(engineOptions, element, options) };
 }

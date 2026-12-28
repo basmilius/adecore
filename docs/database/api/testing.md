@@ -63,7 +63,7 @@ const shop: FakeDatabase = {
 - `rows` pages with `offset` and `limit`, reports `hasMore` and cuts cells past `cellLimit` into previews. It, `execute` and `page` stop at `maxBytes`, counting characters. `cell` returns the whole value.
 - `apply` keeps all changes or none. It fails with `read-only` on a read only connection, `unsupported` on a view, `no-row-key` without a row key, `conflict` (with `change`) when a key matches zero or several rows, and `query-failed` for a duplicate primary key. Omitted values take their default, including auto increment and `CURRENT_TIMESTAMP`.
 - `execute` and `page` run `SELECT * FROM <table>` on the selected schema, the first until a call names another. Any other statement fails with `unsupported` and ends the list.
-- `transaction` toggles the flag `execute` reports as `inTransaction`. A rollback does not undo a change.
+- `transaction` toggles the flag `execute` reports as `inTransaction` and checks for `needsTransaction`. A rollback does not undo a change.
 - `discover` answers the `containers` option.
 - `export`, `sample` and `import` fail with `unsupported`. To test an app's dialogs, answer them in a wrapping client or transport.
 - `cancel` answers a request still waiting out `latencyMs` with `cancelled`.

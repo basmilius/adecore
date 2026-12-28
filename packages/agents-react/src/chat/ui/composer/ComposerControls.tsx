@@ -1,7 +1,7 @@
 import { holdsConversation } from '@adecore/agent-contracts';
 import { Button, ErrorBoundary, Icon, Tooltip, type Shortcut } from '@adecore/ui';
 import { ArrowUp, Play, Square } from 'lucide-react';
-import { useRef, type Ref } from 'react';
+import { useEffect, useRef, type MouseEvent, type Ref } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ChatThreadInfo } from '../../../chat-sink';
 import { useChatHost } from '../../../host/host';
@@ -9,11 +9,13 @@ import { useChatScope } from '../../../scope';
 import { useProviders } from '../../../state/providers';
 import { useAccountChoice, useAccountColorId } from '../../account-choice';
 import type { StashedPrompt } from '../../stash';
-import { composerStopLabel } from '../../subagent-list';
 import { RunSettings } from '../RunSettings';
 import { ComposerFooter } from './ComposerBox';
 import { ComposerPlusMenu, type PlusMenuSigils } from './ComposerPlusMenu';
 import type { ChatControls } from './use-chat-controls';
+
+/* How long after Stop left a click on Continue is still meant for Stop, as long as the usual double click. */
+const STOP_GRACE_MS = 500;
 
 interface SendProps {
     /* Absent while a turn runs and the box is empty, when the stop button stands alone. */
@@ -83,6 +85,27 @@ export function ComposerControls({
     const accountColorId = useAccountColorId(info.provider, info.account);
     const fileInputRef = useRef<HTMLInputElement>(null);
     const busy = info.activeTurnId !== null;
+    const stopLeftAt = useRef(0);
+
+    useEffect(() => {
+        if (!busy) {
+            return;
+        }
+
+        return () => {
+            stopLeftAt.current = Date.now();
+        };
+    }, [busy]);
+
+    // Continue stands where Stop stood a moment ago, so the second click of a double click would take the stop back.
+    const continueTurn = (event: MouseEvent): void => {
+        if (event.detail > 1 || Date.now() - stopLeftAt.current < STOP_GRACE_MS) {
+            return;
+        }
+
+        send.onContinue?.();
+    };
+
     const model = providers.find((entry) => entry.kind === info.provider)?.models.find((entry) => entry.slug === info.selection.model);
     const started = holdsConversation(info);
 
@@ -143,7 +166,7 @@ export function ComposerControls({
             <div className="flex h-9 shrink-0 items-center gap-0.5 rounded-full bg-surface-hover">
                 <div ref={dictationToolbar} className="flex items-center pl-1 empty:hidden [&_.icon-btn]:rounded-full" />
                 {busy && (
-                    <Tooltip label={composerStopLabel()} name>
+                    <Tooltip label={t('composer.stop')} name>
                         <button
                             className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-status-error text-accent-text"
                             onClick={(event) => controls.stop(event.shiftKey)}
@@ -154,7 +177,7 @@ export function ComposerControls({
                 )}
                 {send.onContinue !== null && (
                     <Tooltip label={t('composer.continueHint')}>
-                        <Button variant="primary" shape="pill" disabled={controls.configurationPending} onClick={send.onContinue}>
+                        <Button variant="primary" shape="pill" disabled={controls.configurationPending} onClick={continueTurn}>
                             <Icon icon={Play} size={14} />
                             {t('composer.continue')}
                         </Button>

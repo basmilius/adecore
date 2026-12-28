@@ -245,7 +245,7 @@ export function changedSpans(before: string, after: string): TextSpan[] {
 
     const hunks = diffLineHunks(intern(beforeLines), intern(afterLines));
 
-    if (hunks === null || hunks.length === 0) {
+    if (hunks === null) {
         return [outer];
     }
 

@@ -49,13 +49,34 @@ export function spokenLine(entry: Record<string, unknown>, said: string): boolea
     return said.trim() !== '' && !WRAPPED.test(said);
 }
 
+// What Claude Code 2.1.354 puts around such a message once it lands on a user line; an attachment holds the bare words.
+const COORDINATOR_FRAME = /^The coordinator sent a message while you were working:\n([\s\S]*)\n\nAddress this before completing your current task\.$/;
+
+/*
+ * A message the agent that opened this one sent it while it worked. Claude Code writes it as a `queued_command`
+ * attachment or on a user line, and marks both `isMeta` like its own notices, so only the origin tells it apart.
+ */
+function coordinatorText(entry: Record<string, unknown>): string | null {
+    const attachment = entry.type === 'attachment' && isRecord(entry.attachment) && entry.attachment.type === 'queued_command' ? entry.attachment : null;
+    const origin = attachment === null ? entry.origin : attachment.origin;
+
+    if (!isRecord(origin) || origin.kind !== 'coordinator') {
+        return null;
+    }
+
+    const said = spokenText(attachment === null ? (isRecord(entry.message) ? entry.message.content : null) : attachment.prompt);
+
+    if (said === null || said.trim() === '') {
+        return null;
+    }
+
+    return COORDINATOR_FRAME.exec(said)?.[1] ?? said;
+}
+
 /* What Claude Code writes beside a subagent's transcript. Pinned on 2.1.273, where only the agent's own id is always there. */
 export interface SubagentMeta {
     agentId: string;
     toolUseId: string | null;
-    // Set for an agent a subagent opened, which gets a file of its own in the same folder.
-    parentAgentId: string | null;
-    description: string | null;
     transcript: string;
 }
 
@@ -220,8 +241,6 @@ export async function readSubagentMetas(dir: string): Promise<SubagentMeta[]> {
         metas.push({
             agentId,
             toolUseId: str(parsed.toolUseId),
-            parentAgentId: str(parsed.parentAgentId),
-            description: str(parsed.description),
             transcript: join(dir, `agent-${agentId}.jsonl`)
         });
     }
@@ -252,7 +271,7 @@ export async function findWorkflowAgent(subagentsDir: string, agentId: string): 
         const transcript = join(dir, `agent-${agentId}.jsonl`);
 
         if (existsSync(transcript)) {
-            return { agentId, toolUseId: null, parentAgentId: null, description: null, transcript };
+            return { agentId, toolUseId: null, transcript };
         }
     }
 
@@ -275,14 +294,26 @@ export class TranscriptProjection {
     private size = 0;
     private mtimeMs = 0;
     private lineTime = 0;
+    private refreshing: Promise<unknown> = Promise.resolve();
 
     constructor(path: string) {
         this.path = path;
         this.reset();
     }
 
-    /* Reads what was added since the last call; false when the file is not there. */
-    async refresh(): Promise<boolean> {
+    /*
+     * Reads what was added since the last call; false when the file is not there. One after another, since two at
+     * once would start at the same offset, and never shared, since the one under way may miss the newest line.
+     */
+    refresh(): Promise<boolean> {
+        const read = () => this.readAdded();
+        const refreshed = this.refreshing.then(read, read);
+        this.refreshing = refreshed;
+
+        return refreshed;
+    }
+
+    private async readAdded(): Promise<boolean> {
         let info: { size: number; mtimeMs: number };
 
         try {
@@ -327,10 +358,6 @@ export class TranscriptProjection {
     }
 
     private take(line: string): void {
-        if (line.trim() === '') {
-            return;
-        }
-
         let entry: unknown;
 
         try {
@@ -339,7 +366,7 @@ export class TranscriptProjection {
             return;
         }
 
-        if (!isRecord(entry) || (entry.type !== 'user' && entry.type !== 'assistant')) {
+        if (!isRecord(entry) || (entry.type !== 'user' && entry.type !== 'assistant' && entry.type !== 'attachment')) {
             return;
         }
 
@@ -349,19 +376,25 @@ export class TranscriptProjection {
             this.lineTime = time;
         }
 
+        const steered = coordinatorText(entry);
+
+        if (steered !== null) {
+            this.addSpoken(entry, steered);
+
+            return;
+        }
+
+        if (entry.type === 'attachment') {
+            return;
+        }
+
         const message = isRecord(entry.message) ? entry.message : {};
         const said = entry.type === 'user' ? spokenText(message.content) : null;
 
         if (said !== null) {
             // The prompt it was given, or a message sent to it later; a reminder or a notice the CLI slipped in is not somebody talking.
             if (spokenLine(entry, said)) {
-                this.thread.upsert({
-                    id: `user-${str(entry.uuid) ?? this.thread.list().length}`,
-                    kind: 'user',
-                    createdAt: this.lineTime,
-                    turnId: null,
-                    text: said
-                });
+                this.addSpoken(entry, said);
             }
 
             return;
@@ -370,5 +403,15 @@ export class TranscriptProjection {
         for (const event of this.protocol.handle({ type: entry.type, message })) {
             this.projector.project(0, event);
         }
+    }
+
+    private addSpoken(entry: Record<string, unknown>, text: string): void {
+        this.thread.upsert({
+            id: `user-${str(entry.uuid) ?? this.thread.list().length}`,
+            kind: 'user',
+            createdAt: this.lineTime,
+            turnId: null,
+            text
+        });
     }
 }

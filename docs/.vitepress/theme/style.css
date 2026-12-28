@@ -20,9 +20,6 @@
 @source "../../../packages/database/src";
 @source "../../../packages/agents-react/src";
 @source "../../../packages/editor-react/src";
-@source "../../../packages/drawing/src";
-@source "../../../packages/diagram/src";
-@source "../../../packages/plan/src";
 @source "../../demos";
 
 /*

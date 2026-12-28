@@ -1,11 +1,7 @@
-import { afterEach, beforeEach, expect, setSystemTime, test } from 'bun:test';
+import { expect, test } from 'bun:test';
 import { compileUiBlock } from './compiler.ts';
 import { uiValidatedState } from './query.ts';
 import { evaluateUiBlock, resolveUiChoice, UiState, uiInputValues } from './runtime.ts';
-
-// A stopped clock, so a slow runner cannot spend the time budget of a UI block before it is built.
-beforeEach(() => setSystemTime(Date.now()));
-afterEach(() => setSystemTime());
 
 const source = `$count = 2
 $readOnly = "original"
@@ -63,11 +59,16 @@ test('each choices use their evaluated id and item context', () => {
     expect(resolveUiChoice(block, choice.id)).toMatchObject({ label: 'b', context: 'Do b' });
 });
 
-test('segmented and checklist submissions must use their visible options', () => {
+test('segmented, radio and checklist submissions must use their visible options', () => {
     for (const [text, values] of [
         [
             `$pick = "a"
 <Segmented value={$pick}><Option value="a">A</Option></Segmented><Choices><Choice>Go</Choice></Choices>`,
+            { $pick: 'invented' }
+        ],
+        [
+            `$pick = "a"
+<Radio value={$pick}><Option value="a">A</Option></Radio><Choices><Choice>Go</Choice></Choices>`,
             { $pick: 'invented' }
         ],
         [
@@ -77,7 +78,7 @@ test('segmented and checklist submissions must use their visible options', () =>
         ]
     ] as const) {
         const { block, choice } = fixture(text);
-        expect(() => resolveUiChoice(block, choice, values)).toThrow();
+        expect(() => resolveUiChoice(block, choice, values)).toThrow('allowed values');
     }
 });
 

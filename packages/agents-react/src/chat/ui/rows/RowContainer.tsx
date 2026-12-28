@@ -27,7 +27,9 @@ export function RowContainer({ row, previous, index, top, ref, children }: RowCo
                 wide ? 'chat-wide-content' : 'chat-column-content',
                 rowRhythm(row, previous, hostSpeaks),
                 // Turn gaps belong inside the measurement used by the virtualizer.
-                saidToChat(row, hostSpeaks) && index > 0 && 'pt-(--chat-turn-gap)'
+                (saidToChat(row, hostSpeaks) || row.kind === 'turn-start') && index > 0 && 'pt-(--chat-turn-gap)',
+                // Every row is a stacking context of its own, so the next one would lie over the actions that float below this one.
+                row.kind === 'assistant' && 'focus-within:z-10 hover:z-10'
             )}
             style={rowPosition(row.kind, top)}
         >

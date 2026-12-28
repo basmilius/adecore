@@ -32,9 +32,9 @@ export interface PanelEmptyProps {
 
 export function PanelEmpty({ header, icon, scene, title, busy = false, action, sunken = false, fill = 'grow', children, className, ref }: PanelEmptyProps) {
     return (
-        <div ref={ref} className={clsx('grid min-h-0 place-items-center', fill === 'full' ? 'h-full' : 'grow', sunken && 'bg-surface-sunken', className)}>
+        <div ref={ref} className={clsx('flex min-h-0 flex-col', fill === 'full' ? 'h-full' : 'grow', sunken && 'bg-surface-sunken', className)}>
             {header}
-            <EmptyState icon={icon} scene={scene} title={title} busy={busy} action={action}>
+            <EmptyState icon={icon} scene={scene} title={title} busy={busy} action={action} className="m-auto">
                 {children}
             </EmptyState>
         </div>

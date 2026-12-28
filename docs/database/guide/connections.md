@@ -79,7 +79,7 @@ The helper looks for `docker` and `ssh` in `PATH`, then in folders a macOS app s
 
 Two places use it:
 
-- The form's Docker mode lists the containers in a select. Picking one fills the container and port, and the user, password and database where empty.
+- The form's Docker mode lists the containers of the connection's Docker context in a select. Picking one fills the container and port, and the user, password and database where empty.
 - The New connection menu of [`ConnectionManager`](/database/views/connection-manager) has From a Docker container, which adds a connection named after its Compose `project/service` or its own name, with the suggested credentials.
 
 Without `authorizeDiscovery`, `discover` fails with `forbidden`. Without Docker or a running daemon, it fails with `unsupported`. Both places show the message instead of a list.

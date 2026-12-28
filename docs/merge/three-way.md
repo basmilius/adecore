@@ -19,7 +19,7 @@ import type { MergeBlock, MergeBlockKind, MergeDraft, MergeSide, MergeSpan } fro
 | `both` | Both made the same change | Ours, once |
 | `conflict` | Both changed it, differently | Nothing until someone answers |
 
-Changes from both sides form one block where they overlap in the base or insert at the same line. Changes that only touch stay separate blocks.
+Changes from both sides form one block where they overlap in the base or start at the same line of it. An insert right before a line the other side changed is therefore a conflict. A change that starts where the other side's ends stays a separate block, so an insert right after that line merges by itself.
 
 ## Answers
 

@@ -5,13 +5,13 @@ import { ArrowDown, ArrowUp, KeyRound, Plus, Trash2 } from 'lucide-react';
 import { useId } from 'react';
 import { useTranslation } from 'react-i18next';
 import { typeSuggestionsOf, type ColumnDraft } from '../ddl/index.ts';
-import { addColumn, moveColumn, patchColumn, removeColumn, togglePrimaryKey } from './edit.ts';
-import type { EditorProps } from './editor-props.ts';
+import { addColumn, columnReference, moveColumn, patchColumn, removeColumn, togglePrimaryKey } from './edit.ts';
+import type { DialectEditorProps, EditorProps } from './editor-props.ts';
 
 const TH = 'sticky top-0 z-10 h-7 bg-surface px-2 text-left text-xs font-medium whitespace-nowrap text-text-faint';
 const TD = 'border-t border-border-soft px-2 py-1 align-middle';
 
-export function ColumnsEditor({ draft, dialect, disabled, onChange, className, ref }: EditorProps) {
+export function ColumnsEditor({ draft, dialect, disabled, onChange, className, ref }: DialectEditorProps) {
     const { t } = useTranslation('database');
     const listId = useId();
     const mysql = dialect.engine === 'mysql';
@@ -100,7 +100,7 @@ interface ColumnRowProps extends Pick<EditorProps, 'draft' | 'disabled' | 'onCha
 
 function ColumnRow({ draft, column, at, mysql, listId, disabled, onChange }: ColumnRowProps) {
     const { t } = useTranslation('database');
-    const keyAt = draft.primaryKey.indexOf(column.name);
+    const keyAt = draft.primaryKey.indexOf(columnReference(draft.columns, column));
     const locked = disabled || column.generated;
 
     const patch = (change: Partial<ColumnDraft>): void => onChange(patchColumn(draft, column.key, change));

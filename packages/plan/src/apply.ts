@@ -310,7 +310,7 @@ function applyOne(plan: Plan, op: PlanOp, options: PlanApplyOptions, mint: () =>
         case 'move': {
             const location = locateItem(plan, op.id)!;
 
-            if (op.after === op.id || (op.under !== undefined && allItems([location.item]).some((item) => item.id === op.under))) {
+            if (allItems([location.item]).some((item) => item.id === op.under || item.id === op.after)) {
                 return refuse('plan-bad-position', `"${op.id}" cannot move into itself`);
             }
 

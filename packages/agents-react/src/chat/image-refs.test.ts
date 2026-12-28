@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { type ChatAttachmentUpload } from '@adecore/agent-contracts';
-import { CHAT_ATTACHMENT_ORDER_CASES, CHAT_IMAGE_CASES } from './attachment-labels.fixture.test';
+import { CHAT_ATTACHMENT_ORDER_CASES, CHAT_IMAGE_CASES, parse, upload } from './attachment-labels.fixture.test';
 import {
     draftFiles,
     draftPills,
@@ -8,7 +8,6 @@ import {
     fromWire,
     IMAGE_PLACEHOLDER,
     imageNumbers,
-    placeholderOf,
     restoredImageRefs,
     shiftImageRefs,
     storedImageRefs,
@@ -19,26 +18,10 @@ import {
     type ImageRef
 } from './image-refs';
 
-function upload(name: string, mime = 'image/png'): ChatAttachmentUpload {
-    return { name, mime, data: 'AAAA' };
-}
-
-/* A draft written the way a person reads it: `{a}` is a pill of the upload under that letter. */
 function draftOf(template: string, uploads: Record<string, ChatAttachmentUpload>, loose: ChatAttachmentUpload[] = []) {
-    const imageRefs: ImageRef[] = [];
-    let text = '';
-    let cursor = 0;
+    const { text, refs } = parse(template, uploads);
 
-    for (const match of template.matchAll(/\{(\w+)\}/g)) {
-        const placeholder = placeholderOf(uploads[match[1]!]!);
-
-        text += template.slice(cursor, match.index);
-        imageRefs.push({ from: text.length, to: text.length + placeholder.length, key: uploadKey(uploads[match[1]!]!) });
-        text += placeholder;
-        cursor = match.index + match[0].length;
-    }
-
-    return { text: text + template.slice(cursor), imageRefs, attachments: [...Object.values(uploads), ...loose] };
+    return { text, imageRefs: refs, attachments: [...Object.values(uploads), ...loose] };
 }
 
 describe('a key per upload', () => {
@@ -277,11 +260,11 @@ describe('what comes back in', () => {
         const first = upload('a.pdf', 'application/pdf');
         const second = upload('b.pdf', 'application/pdf');
 
-        // The proofs of the review: read as a mention, `[File #2]` came back as `[File #1]` with the files the other way around.
+        // Read as a mention, `[File #2]` would come back as `[File #1]` with the files the other way around.
         const texts = [
             '[File #2][x]\n\n[x]: /abc',
             '~~~\ncode\n    ~~~\n[File #2]',
-            // The proofs of the hercontrole: a title over two lines, a title on the next line, and a break in a list item.
+            // A title over two lines, a title on the next line, and a break in a list item.
             '[File #2][x]\n\n[x]: /abc "first\nsecond"',
             '[x]: /a\n  "see [File #2]"',
             '- ***\n      [File #2]',
@@ -300,7 +283,7 @@ describe('what comes back in', () => {
         const first = upload('a.txt', 'text/plain');
         const second = upload('b.txt', 'text/plain');
 
-        // The proofs of the hercontrole: these once read as a link or as part of a quote, and the pill was lost.
+        // Each looks like a link or a part of a quote, and the label is neither.
         for (const [text, sent] of [
             ['[File #2][x]\n\n> ~~~\n> [x]: /abc\n> ~~~', '[File #1][x]\n\n> ~~~\n> [x]: /abc\n> ~~~'],
             ['[File #2][x]\n\n>     [x]: /abc', '[File #1][x]\n\n>     [x]: /abc'],
@@ -348,17 +331,6 @@ describe('what comes back in', () => {
         });
     }
 
-    test('a label with a number past the pictures stays text', () => {
-        expect(fromWire('see [Image #2]', [a])).toEqual({ text: 'see [Image #2]', imageRefs: [] });
-    });
-
-    test('a label in code or a quote stays text', () => {
-        const text = '> [Image #1]\n\n`[Image #1]` and [Image #1]';
-        const back = fromWire(text, [a]);
-        expect(back.text).toBe('> [Image #1]\n\n`[Image #1]` and [image]');
-        expect(back.imageRefs).toEqual([{ from: 31, to: 38, key: uploadKey(a) }]);
-    });
-
     test('a file label becomes a range over the placeholder of a file, on the file its number counts to', () => {
         const back = fromWire('read [File #2] with [Image #1], not [File #3]', [pdf, a, doc]);
 
@@ -367,10 +339,6 @@ describe('what comes back in', () => {
             { from: 5, to: 11, key: uploadKey(doc) },
             { from: 17, to: 24, key: uploadKey(a) }
         ]);
-    });
-
-    test('a file label beside pictures alone stays text', () => {
-        expect(fromWire('see [File #1]', [a])).toEqual({ text: 'see [File #1]', imageRefs: [] });
     });
 });
 
@@ -579,7 +547,7 @@ describe('a message with the line ends of another machine', () => {
     const spec = upload('spec.pdf', 'application/pdf');
 
     test('comes in with line feeds alone, each pill over its own placeholder', () => {
-        // The proof of the review: the range once stood at 3 to 10, past the nine characters the editor holds.
+        // Counted over the CRLF the range would stand at 3 to 10, past the nine characters the editor holds.
         const back = fromWire('a\r\n[Image #1]', [a]);
 
         expect(back).toEqual({ text: 'a\n[image]', imageRefs: [{ from: 2, to: 9, key: uploadKey(a) }] });

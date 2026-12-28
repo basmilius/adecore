@@ -4,7 +4,6 @@ export function uniformGeometry(
     line: { start: number; end: number; text: string; next?: number },
     metrics: LayoutMetrics,
     breaks: number[],
-    triggers: number[],
     indent: number
 ): LineGeometry | null {
     const rowStarts = [0, ...breaks];
@@ -43,7 +42,6 @@ export function uniformGeometry(
         rowOf: [],
         rowStarts,
         rowEnds: [],
-        rowTriggers: triggers,
         runs: [],
         inlays: [],
         subRows: rowStarts.length,

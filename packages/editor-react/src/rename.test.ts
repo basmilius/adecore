@@ -4,18 +4,11 @@ import { FakeEditorEngine } from '@adecore/editor/fake';
 import { EditorLanguage } from './editor-language.ts';
 import type { EditorNotification, LanguageHost, RenameSuggestionsRequest } from './host-types.ts';
 import { ProjectLanguage } from './project-language.ts';
+import { at, range } from './test-support.ts';
 import { FakeLanguageService, keyOf, settle } from './testing.ts';
 
 const uri = 'file:///work/app/src/a.ts';
 const otherUri = 'file:///work/app/src/b.ts';
-
-function at(line: number, character: number) {
-    return { line, character };
-}
-
-function range(line: number, start: number, end: number) {
-    return { start: at(line, start), end: at(line, end) };
-}
 
 const opened: { language: EditorLanguage; project: ProjectLanguage }[] = [];
 
@@ -195,12 +188,50 @@ describe('rename', () => {
 
         expect(notices.map((notice) => notice.title)).toEqual(['Rename unavailable in this file']);
     });
+
+    describe('an edit that also moves a file', () => {
+        const moved = { kind: 'rename' as const, oldUri: otherUri, newUri: 'file:///work/app/src/c.ts' };
+
+        async function moving(rename: () => Promise<string | null>, edits: unknown[] = []) {
+            const service = new FakeLanguageService();
+            service.respond('textDocument/rename', () => ({ documentChanges: [...edits, moved] }));
+            const notices: EditorNotification[] = [];
+            const { editor, language } = await mount(service, 'class Foo {}', {
+                notify: (notice) => notices.push(notice),
+                files: { ...filesWith('x'), rename }
+            });
+            editor.moveCaret(at(0, 7));
+            await language.rename.start();
+
+            return { editor, language, notices, view: () => language.popups.slot('rename').get() };
+        }
+
+        const inOpenFile = { textDocument: { uri, version: null }, edits: [{ range: range(0, 6, 9), newText: 'Bar' }] };
+
+        test('says why it stopped after it changed the open file', async () => {
+            const { editor, language, notices, view } = await moving(async () => 'No permission to move', [inOpenFile]);
+            await language.rename.submit('Bar', false);
+
+            expect(editor.getText()).toBe('class Bar {}');
+            expect(view()).toBeNull();
+            expect(notices.map((notice) => notice.title)).toEqual(['Could not rename: No permission to move']);
+        });
+
+        test('shows a host that throws under the input, also from the preview', async () => {
+            const { language, notices, view } = await moving(() => Promise.reject(new Error('Connection dropped')));
+            await language.rename.submit('Bar', true);
+            await language.rename.confirm();
+
+            expect(view()).toMatchObject({ phase: 'input', busy: false, error: 'Could not rename: Connection dropped' });
+            expect(notices).toEqual([]);
+        });
+    });
 });
 
 describe('rename suggestions', () => {
     const TEXT = 'const hits = need.filter((n) => has(n));\nreturn hits.length / need.length;';
 
-    async function setup(suggestNames?: LanguageHost['suggestNames'], outline?: unknown) {
+    async function setup(suggestNames?: LanguageHost['suggestNames'], outline?: unknown, text = TEXT) {
         const service = new FakeLanguageService();
 
         if (outline !== undefined) {
@@ -216,7 +247,7 @@ describe('rename suggestions', () => {
             { uri: otherUri, range: range(0, 4, 8) }
         ]);
 
-        const { editor, language } = await mount(service, TEXT, { files: filesWith('log(hits);'), ...(suggestNames ? { suggestNames } : {}) });
+        const { editor, language } = await mount(service, text, { files: filesWith('log(hits);'), ...(suggestNames ? { suggestNames } : {}) });
         editor.moveCaret(at(0, 7));
         editor.press(keyOf(language.shortcuts.rename));
         await settle();
@@ -250,6 +281,13 @@ describe('rename suggestions', () => {
             context: TEXT,
             uses: ['const hits = need.filter((n) => has(n));', 'return hits.length / need.length;', 'log(hits);']
         });
+    });
+
+    test('gives the lines of a file with CRLF line ends without the carriage return', async () => {
+        const { asked, suggestNames } = pending();
+        await setup(suggestNames, undefined, TEXT.replace('\n', '\r\n'));
+
+        expect(asked[0]!.request.uses).toEqual(['const hits = need.filter((n) => has(n));', 'return hits.length / need.length;', 'log(hits);']);
     });
 
     test('names the kind of the symbol when the outline of the file lists it', async () => {

@@ -446,7 +446,8 @@ class Scanner {
             const atom = this.atom(at);
 
             if (atom !== null) {
-                if (atom.word !== undefined && KEYWORDS.has(atom.word)) {
+                // A keyword is a fine property name, and `new` belongs to the expression behind it.
+                if (atom.word !== undefined && atom.word !== 'new' && KEYWORDS.has(atom.word) && this.member(this.skip(atom.from)) === 0) {
                     return null;
                 }
 
@@ -455,9 +456,26 @@ class Scanner {
                 continue;
             }
 
+            const member = this.member(at);
+
+            if (member > 0) {
+                at -= member;
+
+                continue;
+            }
+
+            const char = this.source.charAt(at - 1);
+
+            // A prefix operator, or the non-null assertion of TypeScript.
+            if (char === '!' || char === '~' || (this.php && char === '@')) {
+                at--;
+
+                continue;
+            }
+
             const found = this.operatorEndingAt(at);
 
-            if (found === null || found.operator.kind === 'stop') {
+            if (found === null || (found.operator.kind === 'stop' && found.text !== '++' && found.text !== '--')) {
                 return null;
             }
 

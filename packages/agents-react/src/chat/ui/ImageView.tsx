@@ -146,7 +146,7 @@ function Lightbox({
     const [viewed, setViewed] = useState(index);
     const stageElementRef = useRef<HTMLDivElement | null>(null);
     const dragRef = useRef<{ pointerId: number; x: number; y: number } | null>(null);
-    const movedRef = useRef(false);
+    const pressedStageRef = useRef(false);
     const image = images[index];
     const previous = stepped(index, images.length, -1);
     const next = stepped(index, images.length, 1);
@@ -255,7 +255,8 @@ function Lightbox({
                         setView((current) => (current.scale > MIN_SCALE ? START : zoomed(current, 2, point, bounds)));
                     }}
                     onPointerDown={(e) => {
-                        movedRef.current = false;
+                        // A captured pointer sends the click to the stage whatever was pressed, so only the press tells the picture from the room around it.
+                        pressedStageRef.current = e.target === e.currentTarget;
 
                         if (view.scale <= MIN_SCALE || onControl(e.target)) {
                             return;
@@ -271,7 +272,7 @@ function Lightbox({
                             return;
                         }
 
-                        movedRef.current = true;
+                        pressedStageRef.current = false;
                         const bounds = boundsOf(e.currentTarget);
                         setView((current) => clamped({ ...current, x: e.clientX - drag.x, y: e.clientY - drag.y }, bounds));
                     }}
@@ -283,7 +284,7 @@ function Lightbox({
                     }}
                     onClick={(e) => {
                         // The room around the picture is the backdrop a dialog would have, unless the press panned.
-                        if (e.target === e.currentTarget && !movedRef.current) {
+                        if (e.target === e.currentTarget && pressedStageRef.current) {
                             onOpenChange(false);
                         }
                     }}
@@ -330,6 +331,25 @@ function Lightbox({
     );
 }
 
+interface BoxSize {
+    readonly width: number;
+    readonly height: number;
+}
+
+const MAX_SHOWN_SIZES = 1000;
+
+// The box each thumbnail last stood in, so one that mounts again holds its place until its picture is drawn.
+const shownSizes = new Map<string, BoxSize>();
+
+function rememberSize(key: string, size: BoxSize): void {
+    shownSizes.delete(key);
+    shownSizes.set(key, size);
+
+    if (shownSizes.size > MAX_SHOWN_SIZES) {
+        shownSizes.delete(shownSizes.keys().next().value!);
+    }
+}
+
 interface ImageThumbProps {
     source: ResourceUrl;
     alt: string;
@@ -358,7 +378,22 @@ export function ImageThumb({ source, alt, className, aspect, actions, open: open
     const [ownOpen, setOwnOpen] = useState(false);
     const open = openProp ?? ownOpen;
     const { url: src, failure } = source;
-    const ratio = aspect === undefined ? undefined : { aspectRatio: aspect };
+    const [drawn, setDrawn] = useState<string | null>(null);
+    const bytes = source.key ?? src;
+    // The class limits the size, so the same picture elsewhere may stand in another box.
+    const sizeKey = aspect === undefined && bytes !== null ? `${bytes}\n${className ?? ''}` : null;
+    const held = sizeKey === null || (src !== null && drawn === src) ? undefined : shownSizes.get(sizeKey);
+    const box = aspect === undefined ? held && { ...held, maxWidth: '100%' } : { aspectRatio: aspect };
+
+    useLayoutEffect(() => {
+        const button = buttonRef.current;
+
+        if (sizeKey === null || button === null || drawn === null || drawn !== src || button.offsetHeight === 0) {
+            return;
+        }
+
+        rememberSize(sizeKey, { width: button.offsetWidth, height: button.offsetHeight });
+    }, [sizeKey, drawn, src]);
 
     useLayoutEffect(() => {
         if (group === null || src === null) {
@@ -380,9 +415,9 @@ export function ImageThumb({ source, alt, className, aspect, actions, open: open
             <span
                 className={clsx(
                     'grid place-items-center rounded-lg border border-border bg-surface-sunken text-text-faint',
-                    aspect === undefined ? 'size-16' : 'w-full'
+                    aspect !== undefined ? 'w-full' : held === undefined && 'size-16'
                 )}
-                style={ratio}
+                style={box}
             >
                 {failure !== null && (
                     <Tooltip label={failure}>
@@ -401,7 +436,7 @@ export function ImageThumb({ source, alt, className, aspect, actions, open: open
                 ref={buttonRef}
                 type="button"
                 className={clsx('block overflow-hidden rounded-lg border border-border', aspect !== undefined && 'w-full')}
-                style={ratio}
+                style={box}
                 onClick={openLarge}
             >
                 <DisplayImage
@@ -411,6 +446,7 @@ export function ImageThumb({ source, alt, className, aspect, actions, open: open
                     ])}
                     src={src}
                     alt={alt}
+                    onLoad={() => setDrawn(src)}
                     className={clsx(aspect !== undefined && 'size-full object-contain', className)}
                 />
             </button>

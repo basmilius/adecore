@@ -40,7 +40,7 @@ A changed file, opened on its changes. With `open` the block shows the change it
 <Diff path="src/compiler.ts" open>Reads a number written as text</Diff>
 ```
 
-The agent writes only the path, so the change shown is the one git holds and costs the agent no tokens. An open Diff is a tile: the chip of the file, the agent's note, and the patch. It shows the first 200 lines of the change; past them a button opens the whole diff, as the chip does. Until the host answers, the chip waits with a spinner. A change the host will not read leaves the path as text, with the reason in a tooltip. A block opens its first eight open Diffs; the rest stay chips, as every open Diff does on a host that [reads no diffs](/intelligent-ui/host/links#open-diffs).
+The agent writes only the path, so the change shown is the one git holds and costs the agent no tokens. An open Diff is the chip of the file, the agent's note and the patch under them. When the head of the block already names the file, the chip is left out. It shows the first 200 lines of the change; past them a button opens the whole diff, as the chip does. Until the host answers, the chip waits with a spinner. A change the host will not read leaves the path as text, with the reason in a tooltip. A block opens its first eight open Diffs; the rest stay chips, as every open Diff does on a host that [reads no diffs](/intelligent-ui/host/links#open-diffs).
 
 For a change that is not on disk yet, write it in a `<CodeBlock language="diff">`.
 
@@ -80,4 +80,4 @@ Anything else the host gives an id, such as a view or a document.
 | ---- | ------ | -------- | ------------------- |
 | `id` | string | Yes      | 1 to 256 characters |
 
-Where the host knows what a node is doing, such as an agent or a chat, the chip shows a dot for running, needs you or done, with the state in its tooltip. The agent writes nothing for it.
+Where the host knows what a node is doing, such as an agent or a chat, the words Running, Needs you or Done stand beside the chip. The agent writes nothing for it.

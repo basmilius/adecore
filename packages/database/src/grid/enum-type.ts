@@ -54,7 +54,7 @@ export function parseEnumType(type: string): EnumType | null {
         const next = source[position];
 
         if (next === ')') {
-            return source.slice(position + 1).trim() === '' ? tidy(head[1]!, values) : null;
+            return source.slice(position + 1).trim() === '' ? { kind: head[1]!.toLowerCase() === 'set' ? 'set' : 'enum', values } : null;
         }
 
         if (next !== ',') {
@@ -65,10 +65,6 @@ export function parseEnumType(type: string): EnumType | null {
     }
 
     return null;
-}
-
-function tidy(kind: string, values: string[]): EnumType | null {
-    return values.length === 0 ? null : { kind: kind.toLowerCase() === 'set' ? 'set' : 'enum', values };
 }
 
 export function membersOf(value: string): string[] {

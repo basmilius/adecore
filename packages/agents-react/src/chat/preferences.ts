@@ -158,16 +158,11 @@ export function chatPreferencesPayload(
     accounts?: ProviderAccounts | null,
     ordered = false
 ): ChatPreferencesPayload {
-    const kinds = ordered
-        ? [...new Set(Object.values(accounts?.accounts ?? {}).map((account) => account.kind))]
-        : Object.keys(preferences.accountByMachine[scopeId] ?? {});
+    const known = accounts?.accounts ?? {};
+    const kinds = ordered ? [...new Set(Object.values(known).map((account) => account.kind))] : Object.keys(preferences.accountByMachine[scopeId] ?? {});
 
     const picks = kinds.flatMap((provider) => {
-        const account = ordered
-            ? accounts
-                ? topAccountOf(accounts.accounts, provider)
-                : null
-            : accountFor(preferences, scopeId, provider as AgentKind, accounts);
+        const account = ordered ? topAccountOf(known, provider) : accountFor(preferences, scopeId, provider as AgentKind, accounts);
 
         return account === null || (ordered && account === provider) ? [] : [[provider, account] as const];
     });

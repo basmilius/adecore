@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { ChatAttachResultSchema, ChatEventEnvelopeSchema, ChatItemSchema, ChatListResultSchema, ChatSubagentResultSchema, type ChatInfo } from './chat.ts';
 import * as contracts from './index.ts';
 import { openValues, readTolerant, wireStampsIn, type OpenUnions, type OpenWords } from './tolerance.ts';
+import { EMPTY_TOTALS, UsageSummaryResultSchema } from './usage.ts';
 
 const info: ChatInfo = {
     chatId: 'chat-1',
@@ -121,6 +122,37 @@ describe('reading what a newer host sent', () => {
         expect(readTolerant(schema, { kind: 'Not A Kind', items: [future] }).success).toBe(false);
     });
 
+    test('keeps a word it does not know as the key of a record, and still refuses a value it cannot read', () => {
+        const reply = (byProvider: Record<string, unknown>) => ({
+            from: '2026-12-01',
+            to: '2026-12-01',
+            resolution: 'day',
+            timeZone: 'UTC',
+            buckets: [],
+            models: [],
+            projects: [{ folder: '/work', name: 'work', projectId: null, byProvider, totals: EMPTY_TOTALS, costUsd: 3 }],
+            sessions: 1,
+            scan: { at: 0, files: 1, changedFiles: 1, durationMs: 1, running: false, failed: false },
+            pricing: { source: 'none', fetchedAt: null, models: 0 },
+            rate: null,
+            roots: []
+        });
+
+        const byProvider = { claude: { costUsd: 1, tokens: 10 }, future: { costUsd: 2, tokens: 20 } };
+        const { data, degraded } = readable(UsageSummaryResultSchema, reply(byProvider));
+
+        expect<unknown>(data.projects[0]?.byProvider).toEqual(byProvider);
+        expect(degraded).toEqual([{ kind: 'unknown-word', path: ['projects', 0, 'byProvider', 'future'], name: 'UsageProvider', word: 'future' }]);
+        expect(readTolerant(UsageSummaryResultSchema, reply({ future: { costUsd: 2 } })).success).toBe(false);
+    });
+
+    test('refuses a record over every word of a vocabulary that misses one, as the strict parse does', () => {
+        const schema = z.record(openValues(z.enum(['one', 'two']), 'TestWord'), z.number());
+
+        expect<unknown>(readable(schema, { one: 1, two: 2, three: 3 }).data).toEqual({ one: 1, two: 2, three: 3 });
+        expect(readTolerant(schema, { one: 1, three: 3 }).success).toBe(false);
+    });
+
     test('refuses a reply that fails where nothing around it is open, as the strict parse does', () => {
         expect(readTolerant(ChatAttachResultSchema, { info: { ...info, running: 'yes' }, items: [{ ...user, kind: 'future-kind' }] }).success).toBe(false);
     });
@@ -137,6 +169,7 @@ describe('the tables that type a tolerant read', () => {
         const words = {
             AgentStatus: true,
             ChatBackgroundTaskKind: true,
+            ChatFailureKind: true,
             ChatGoalStatus: true,
             ChatRequestKind: true,
             ChatTurnLimitKind: true,

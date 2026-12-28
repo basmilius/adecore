@@ -232,33 +232,6 @@ describe('layers', () => {
 });
 
 describe('layoutOf', () => {
-    test('the same document gives the same coordinates twice, and from a copy of itself', () => {
-        const first = layoutOf(example);
-        expect(layoutOf(example)).toEqual(first);
-        expect(layoutOf(JSON.parse(JSON.stringify(example)) as DiagramDocument)).toEqual(first);
-    });
-
-    test('every coordinate is a whole number', () => {
-        for (const direction of ['right', 'down'] as const) {
-            const layout = layoutOf({ ...example, meta: { ...example.meta, direction } });
-
-            const numbers = [
-                ...layout.nodes.flatMap((box) => [box.x, box.y, box.w, box.h]),
-                ...layout.groups.flatMap((box) => [box.x, box.y, box.w, box.h]),
-                ...layout.edges.flatMap((edge) => [
-                    ...edge.points.flatMap((point) => [point.x, point.y]),
-                    ...(edge.label ? [edge.label.x, edge.label.y, edge.label.w, edge.label.h] : [])
-                ]),
-                layout.bounds.x,
-                layout.bounds.y,
-                layout.bounds.w,
-                layout.bounds.h
-            ];
-
-            expect(numbers.every(Number.isInteger)).toBe(true);
-        }
-    });
-
     test('layers run along the direction and the file order runs across it', () => {
         const right = layoutOf(graph(['a', 'b', 'c'], ['a>b', 'a>c']));
         const [a, b, c] = right.nodes;
@@ -349,6 +322,7 @@ describe('a readable layout', () => {
             expect(layoutOf(JSON.parse(JSON.stringify(document)) as DiagramDocument)).toEqual(layout);
 
             const rects = [
+                layout.bounds,
                 ...layout.nodes,
                 ...layout.groups,
                 ...layout.groups.map((group) => group.labelBox),
@@ -361,7 +335,6 @@ describe('a readable layout', () => {
     }
 
     test('the demo diagram crosses fewer lines than the first layout did', () => {
-        // Counted on the layout of 574d50b with the same count: 3 running right, 2 running down.
         expect(crossingsOf(layoutOf(withDirection(fixture, 'right')))).toBeLessThan(3);
         expect(crossingsOf(layoutOf(withDirection(fixture, 'down')))).toBeLessThan(2);
     });

@@ -1,4 +1,4 @@
-import { splitBlocks, splitLines, type MergeBlock } from '@adecore/merge';
+import { splitBlocks, splitLines } from '@adecore/merge';
 import type { LineReplacement } from './line-edits.ts';
 
 /* A stretch both sides changed, as the lines each has of it. */
@@ -25,7 +25,7 @@ export interface ConflictPlan {
  * are ours to take without asking; only a stretch both sides changed needs a person.
  */
 export function planConflict(base: string, ours: string, theirs: string): ConflictPlan {
-    const blocks: MergeBlock[] = splitBlocks(splitLines(base), splitLines(ours), splitLines(theirs));
+    const blocks = splitBlocks(splitLines(base), splitLines(ours), splitLines(theirs));
     const merges: LineReplacement[] = [];
     const conflicts: ConflictStretch[] = [];
     let oursAt = 0;

@@ -127,6 +127,16 @@ describe('stream transport', () => {
         ended.end(new Error('exited 1'));
         expect(reasons[0]?.message).toBe('exited 1');
     });
+
+    it('delivers the messages before a broken frame in the same chunk, then closes', () => {
+        const fake = fakeStream();
+        const transport = createStreamTransport(fake.stream);
+        const heard: unknown[] = [];
+        transport.onMessage((message) => heard.push(message));
+        transport.onClose(() => heard.push('closed'));
+        fake.push(new Uint8Array([...encodeMessage(hello), ...new TextEncoder().encode('garbage\r\n\r\n')]));
+        expect(heard).toEqual([hello, 'closed']);
+    });
 });
 
 describe('memory transport', () => {

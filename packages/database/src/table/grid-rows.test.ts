@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { Cell, ResultColumn, TableStructure } from '../protocol/index.ts';
 import { buildGridColumns, buildGridRows, cloneValues, insertedRowKey, loadedRowKey, parseRowKey } from './grid-rows.ts';
-import { addInsert, emptyPending, markDeleted, setEdit, setInsertValue } from './pending.ts';
+import { addInsertWith, emptyPending, markDeleted, setEdit, setInsertValue } from './pending.ts';
 
 const columns: ResultColumn[] = [
     { name: 'id', type: 'INTEGER', kind: 'integer' },
@@ -91,7 +91,7 @@ describe('buildGridRows', () => {
     });
 
     test('draws inserted rows after the loaded ones, with DEFAULT where nothing was filled in', () => {
-        const pending = setInsertValue(addInsert(emptyPending), 1, 'name', 'New');
+        const pending = setInsertValue(addInsertWith(emptyPending, {}), 1, 'name', 'New');
         const rows = buildGridRows({ structure, loaded, pending, offset: 0 });
         const inserted = rows[2]!;
         expect(inserted).toMatchObject({ key: 'new:1', number: null, state: 'inserted', cells: [{ kind: 'default' }, 'New'] });

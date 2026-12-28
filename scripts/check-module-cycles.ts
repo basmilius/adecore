@@ -3,11 +3,11 @@ import { join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 /*
- * A module is a workspace plus the first folder under its `src` (or the file, for a file directly in it). The
- * untangle branch took the cycles between modules to zero, type-only imports included, and this keeps them there.
+ * A module is a workspace plus the first folder under its `src` (or the file, for a file directly in it).
+ * Modules form no cycle, type-only imports included.
  */
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
-const SKIPPED = /\.test\.tsx?$|\.d\.ts$|\/testing\/|test-helpers|\.stories\./;
+const SKIPPED = /\.test\.tsx?$|\.d\.ts$|\/testing\//;
 const IMPORT = /^[ \t]*(?:import|export)\b[^;'"]*?\bfrom\s*['"]([^'"]+)['"]|^[ \t]*import\s*['"]([^'"]+)['"]|\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)/gm;
 
 export interface Workspace {
@@ -35,7 +35,7 @@ export interface ModuleCycle {
     readonly hops: Hop[];
 }
 
-export function isCheckedSource(path: string): boolean {
+function isCheckedSource(path: string): boolean {
     return /\.tsx?$/.test(path) && !SKIPPED.test(path);
 }
 
@@ -138,10 +138,6 @@ export function moduleEdges(sources: ReadonlyMap<string, string>, workspaces: re
     const resolveImport = (file: string, specifier: string): string | undefined => {
         if (specifier.startsWith('.')) {
             return resolveFile(posix.join(posix.dirname(file), specifier));
-        }
-
-        if (specifier.startsWith('@/')) {
-            return resolveFile(posix.join(workspaceOf(file)?.directory ?? '', 'src', specifier.slice(2)));
         }
 
         const workspace = workspaces.find((entry) => specifier === entry.name || specifier.startsWith(`${entry.name}/`));

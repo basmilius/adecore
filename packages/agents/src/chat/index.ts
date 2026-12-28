@@ -3,7 +3,7 @@ export { type AcpClientInfo } from '../backends/acp-backend.ts';
 // The file a tool call edits, parsed once for the thread, an approval and a daemon's provenance.
 export { toolFileEdit, type ToolFileEdit, type ToolFileEditPiece } from '@adecore/agent-contracts';
 
-export type { ApiHostTools } from './api-chat.ts';
+export { type ApiHostTools, ApiLimitError } from './api-chat.ts';
 export type { ApiToolDefinition } from './api-tools.ts';
 export { AttachmentStore } from './attachment-store.ts';
 export type { BackendChange, BackendLaunch, ChatMcpServer, TurnInput, ApprovalDecision, BackendEvent, BackendHost, ChatBackend } from '../backends/backend.ts';

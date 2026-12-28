@@ -1,3 +1,5 @@
+import { BASE_PUNCTUATION, layoutMark } from './layout-marks.ts';
+
 /* A shortcut: `mod` is Cmd on macOS and Ctrl elsewhere, `ctrl` and `meta` the physical keys. */
 export interface KeyChord {
     readonly mod: boolean;
@@ -22,13 +24,8 @@ export interface KeyBinding {
     readonly takenOther?: TakenKey;
 }
 
-function bind(mac: string | null, other: string | null = mac, taken: { mac?: TakenKey; other?: TakenKey } = {}): KeyBinding {
-    return {
-        mac,
-        other,
-        ...(taken.mac === undefined ? {} : { takenMac: taken.mac }),
-        ...(taken.other === undefined ? {} : { takenOther: taken.other })
-    };
+function bind(mac: string | null, other: string | null = mac): KeyBinding {
+    return { mac, other };
 }
 
 export const KEYMAP = {
@@ -212,7 +209,7 @@ export type KeymapOverrides = Partial<Record<KeymapId, Partial<KeyBinding>>>;
 export const KEYMAP_IDS = Object.keys(KEYMAP) as KeymapId[];
 
 export function resolveKeymap(overrides: KeymapOverrides = {}): Keymap {
-    return Object.fromEntries(KEYMAP_IDS.map((id) => [id, { ...KEYMAP[id], ...overrides[id] }])) as unknown as Keymap;
+    return Object.fromEntries(KEYMAP_IDS.map((id) => [id, { ...KEYMAP[id], ...overrides[id] }])) as Keymap;
 }
 
 export function chordOf(id: KeymapId, apple: boolean, keymap: Keymap = KEYMAP): string | null {
@@ -251,20 +248,6 @@ export function parseChord(text: string): KeyChord {
     return chord;
 }
 
-const BASE_PUNCTUATION: Readonly<Record<string, string>> = {
-    Comma: ',',
-    Period: '.',
-    Slash: '/',
-    Semicolon: ';',
-    Quote: "'",
-    Backquote: '`',
-    Backslash: '\\',
-    BracketLeft: '[',
-    BracketRight: ']',
-    Minus: '-',
-    Equal: '='
-};
-
 /* The character a physical key has with no layer on it, null for a key that has none, such as an arrow or Enter. */
 function baseCharacter(code: string): string | null {
     const letter = /^Key([A-Z])$/.exec(code);
@@ -285,6 +268,11 @@ function baseCharacter(code: string): string | null {
  */
 export function typesInsteadOfChord(event: { key: string; code?: string; ctrlKey: boolean; altKey: boolean }, apple: boolean): boolean {
     if (apple || !event.ctrlKey || !event.altKey || event.code === undefined || [...event.key].length !== 1) {
+        return false;
+    }
+
+    // A letter or a mark of another layout sits on another key, such as Q on the A of QWERTY, and is still the key's own.
+    if (/^[A-Za-z]$/.test(event.key) || layoutMark(event) !== null) {
         return false;
     }
 

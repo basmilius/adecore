@@ -63,6 +63,7 @@ describe('watchesFile', () => {
             )
         ).toBe(true);
         expect(watchesFile([{ globPattern: 'C:/work/app/**/*.lock' }], windows, 'C:\\work\\app\\a\\b.lock', 2)).toBe(true);
+        expect(watchesFile([{ globPattern: 'c:/work/app/**/*.lock' }], windows, 'C:\\work\\app\\a\\b.lock', 2)).toBe(true);
         expect(watchesFile([{ globPattern: '**/*.ts' }], windows, 'C:\\work\\app\\node_modules\\x\\index.ts', 2)).toBe(false);
     });
 
@@ -73,5 +74,12 @@ describe('watchesFile', () => {
         expect(watchesFile([{ globPattern: '**/node_modules/**' }], root, '/work/app/node_modules/x/index.ts', 2)).toBe(true);
         expect(watchesFile([{ globPattern: '**/node_modules/typescript/package.json' }], root, '/work/app/node_modules/typescript/package.json', 2)).toBe(true);
         expect(watchesFile([{ globPattern: 'vendor/composer/*.json' }], root, '/work/app/vendor/composer/installed.json', 2)).toBe(true);
+    });
+
+    it('takes a base inside a dependency folder as naming it', () => {
+        const under = (baseUri: string) => [{ globPattern: { baseUri, pattern: '**/*.ts' } }];
+        expect(watchesFile(under('file:///work/app/node_modules/x'), root, '/work/app/node_modules/x/index.ts', 2)).toBe(true);
+        expect(watchesFile(under('file:///work/app'), root, '/work/app/node_modules/x/index.ts', 2)).toBe(false);
+        expect(watchesFile(under('file:///work/vendor/app'), '/work/vendor/app', '/work/vendor/app/vendor/x/index.ts', 2)).toBe(false);
     });
 });

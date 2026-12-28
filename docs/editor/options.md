@@ -67,7 +67,7 @@ Each zoom step goes to `onFontSizeChange` with the new size, or `null` after a r
 
 ## Keymaps
 
-`@adecore/editor/keymap` holds one table of every editor and language command, with a chord for macOS and one for other platforms. `Mod` is Cmd on a Mac and Ctrl elsewhere. `Ctrl` and `Meta` are the physical keys. A `null` chord means no key, as for the fold levels, `saveAsLiveTemplate`, `wrapWithAbbreviation` and the AI commands `selectionToChat`, `inlineEdit`, `suggestInline` and `acceptGhostWord`. The template commands follow IntelliJ: `insertLiveTemplate` is `Mod+J`, `surroundWith` is `Mod+Alt+T`, `surroundWithLiveTemplate` is `Mod+Alt+J` and `unwrap` is `Mod+Shift+Delete` (forward delete on a Mac). See the [breaking change](/editor/reference#breaking-wrap-with-abbreviation-has-no-default-chord) for `wrapWithAbbreviation`.
+`@adecore/editor/keymap` holds one table of every editor and language command, with a chord for macOS and one for other platforms. `Mod` is Cmd on a Mac and Ctrl elsewhere. `Ctrl` and `Meta` are the physical keys. A letter is the key that types it on the person's layout; without Latin letters, as on a Cyrillic layout, its place on QWERTY decides. Punctuation goes by its place on QWERTY as well, except for the marks Dvorak, Colemak and AZERTY have on another key. A `null` chord means no key, as for the fold levels, `saveAsLiveTemplate`, `wrapWithAbbreviation` and the AI commands `selectionToChat`, `inlineEdit`, `suggestInline` and `acceptGhostWord`. The template commands follow IntelliJ: `insertLiveTemplate` is `Mod+J`, `surroundWith` is `Mod+Alt+T`, `surroundWithLiveTemplate` is `Mod+Alt+J` and `unwrap` is `Mod+Shift+Delete` (forward delete on a Mac). See the [breaking change](/editor/reference#breaking-wrap-with-abbreviation-has-no-default-chord) for `wrapWithAbbreviation`.
 
 Resolve the table once with the app's overrides, and pass the same table to the engine, to [`ProjectLanguage`](/editor-react/project) and to menus that print keys:
 
@@ -91,7 +91,7 @@ chordOf('duplicateLine', apple, keymap); // 'Mod+Shift+D'
 
 `resolveKeymap` takes `KeymapOverrides` and fills every id they leave out from `KEYMAP`, returning a full `Keymap`. A `KeymapId` names a command of the table, and `KEYMAP_IDS` lists them all, for a settings screen. Commands added after the first table are `OptionalKeymapId`s, so a `Keymap` written before them stays valid. `parseChord` throws on a chord it cannot read, so validate stored chords first. A `KeyBinding` may carry `takenMac` or `takenOther`, a `TakenKey` (`{ platform, by }`), to record that a platform also uses the chord. The editor ignores it.
 
-`typesInsteadOfChord(event, apple)` tells whether a Ctrl+Alt press off macOS types a character, as AltGr+Q types `@` on many layouts. Such a press does not match a chord. Keys that type nothing, such as arrows, always match. A host that matches its own chords uses it to leave typing alone.
+`typesInsteadOfChord(event, apple)` tells whether a Ctrl+Alt press off macOS types a character, as AltGr+Q types `@` on many layouts. Such a press does not match a chord. A plain Latin letter, a mark that Dvorak, Colemak or AZERTY has on another key and keys that type nothing, such as arrows, always can. A host that matches its own chords uses it to leave typing alone.
 
 A person who rebinds a key does not reload the editors that are open. Pass `keymap` and `handBack` as functions, and the editor asks again on every key press:
 

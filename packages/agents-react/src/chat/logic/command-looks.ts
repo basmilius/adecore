@@ -1,12 +1,10 @@
-import type { ChatToolItem } from '@adecore/agent-contracts';
+import { clipText, type ChatToolItem } from '@adecore/agent-contracts';
 import type { CommandLook, CommandLookMatch, CommandLookSent, ToolLook } from '../../host/host';
 import type { Look } from '../../host/timeline-row';
 import { EMBEDDED_CODE_LIMIT, shellCommands, type EmbeddedCode, type ShellSimpleCommand, type ShellWord } from './embedded-code';
-import { matchToolLook } from './tool-looks';
+import { FOLD_LENGTH, matchToolLook } from './tool-looks';
 import { shellCommand } from './tools';
 
-// A folded value keeps this many characters of what it says.
-const FOLD_LENGTH = 40;
 // Rows redraw often and a thread holds many commands, so each is read once per set of looks.
 const CACHE_LIMIT = 300;
 
@@ -89,13 +87,13 @@ function foldedWord(source: string, word: ShellWord, fold: boolean): { text: str
     }
 
     if (body !== null && body.end - body.start > FOLD_LENGTH) {
-        const cut = body.start + FOLD_LENGTH;
+        const cut = body.start + clipText(text.slice(body.start, body.end), FOLD_LENGTH).length;
 
         return { text: `${text.slice(0, cut)}…${text.slice(body.end)}`, body: { start: body.start, end: cut + 1 } };
     }
 
     if (body === null && text.length > FOLD_LENGTH) {
-        return { text: `${text.slice(0, FOLD_LENGTH)}…`, body: null };
+        return { text: `${clipText(text, FOLD_LENGTH)}…`, body: null };
     }
 
     return { text, body };
@@ -169,7 +167,9 @@ function heredocTextOf(source: string, command: ShellSimpleCommand): string | nu
         return null;
     }
 
-    const text = source.slice(heredoc.body.start, heredoc.body.end);
+    const body = source.slice(heredoc.body.start, heredoc.body.end);
+    // `<<-` feeds the program each line without the tabs it starts with.
+    const text = source.startsWith('<<-', heredoc.start) ? body.replace(/^\t+/gm, '') : body;
     const quoted = /['"\\]/.test(source.slice(heredoc.start, heredoc.end));
 
     return quoted || !/[$`\\]/.test(text) ? text : null;

@@ -6,4 +6,5 @@ export type { ProbeResult } from '../backends/limits-probe.ts';
 export { LITELLM_URL } from './pricing.ts';
 export { hostUsageLine } from '../host-usage-line.ts';
 export { claudeTranscriptRoot, type UsageRootPath, usageRoots } from './roots.ts';
+export type { SessionModelUsage, SessionUsage, UsageSession } from './session-usage.ts';
 export { UsageService } from './usage-service.ts';

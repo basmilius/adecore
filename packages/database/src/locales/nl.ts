@@ -147,6 +147,8 @@ export default {
         newTable: 'Nieuwe tabel',
         editConnection: 'Verbinding bewerken',
         copyDdl: 'DDL kopiëren',
+        copyDdlFailed: 'Kon de DDL niet kopiëren',
+        dismiss: 'Sluiten',
         rename: {
             action: 'Hernoemen…',
             title: '"{{name}}" hernoemen',
@@ -276,6 +278,24 @@ export default {
         retry: 'Opnieuw proberen',
         dismiss: 'Sluiten',
         changed: 'De tabel is gewijzigd. Laad opnieuw om dit te zien.',
+        unapplied: 'Pas de tekst in het geopende veld eerst toe of draai die terug.',
+        outside: {
+            table: '{{name}} heeft deze tabel gewijzigd.',
+            database: '{{name}} heeft deze database gewijzigd.',
+            rows: '{{name}} heeft hier rijen gewijzigd.',
+            rowsRepeated: '{{name}} heeft hier sinds {{time}} {{times}} keer rijen gewijzigd.',
+            edits_one: 'Je bewerking staat er nog.',
+            edits_other: 'Je {{formatted}} bewerkingen staan er nog.',
+            updated: 'Bijgewerkt door {{name}}, {{time}}',
+            conflict: 'Er is niets opgeslagen. Rij {{row}} is intussen gewijzigd: {{values}}.',
+            useTheirs: 'Hun waarde gebruiken',
+            keepMine: 'Mijn waarde houden',
+            compare: 'Vergelijken',
+            compareTitle: 'Rij {{row}}',
+            compareMore: 'Meer tonen',
+            theirs: 'Hun waarde',
+            mine: 'Mijn waarde'
+        },
         reload: 'Opnieuw laden',
         conflict: 'Wijziging {{number}} ({{row}}) paste niet op precies één rij. Er is niets opgeslagen. Vernieuw en probeer het opnieuw.',
         queryTime: 'Querytijd',
@@ -288,9 +308,12 @@ export default {
         previousPage: 'Vorige pagina',
         nextPage: 'Volgende pagina',
         discard: {
-            title: 'Wijzigingen weggooien?',
+            title_one: 'Je bewerking weggooien?',
+            title_other: 'Je {{formatted}} bewerkingen weggooien?',
             description: 'Niet-opgeslagen wijzigingen gaan verloren.',
-            confirm: 'Wijzigingen weggooien'
+            confirm: 'Wijzigingen weggooien',
+            reloadDescription: 'Je ziet dan de tabel zoals die nu is. Je bent je wijzigingen kwijt.',
+            reloadConfirm: 'Weggooien en opnieuw laden'
         },
         cloneRows: 'Geselecteerde rijen dupliceren',
         revertRows: 'Geselecteerde rijen terugdraaien',
@@ -439,6 +462,7 @@ export default {
             rows_one: '{{formatted}} rij',
             rows_other: '{{formatted}} rijen'
         },
+        schemasFailed: "Kon de schema's niet laden",
         pageFailed: 'Kon de pagina niet laden',
         exportFailed: 'Kon niet exporteren'
     },
@@ -495,7 +519,8 @@ export default {
         applying: 'Bezig met toepassen',
         revert: 'Terugdraaien',
         dismiss: 'Sluiten',
-        changed: 'De tabel is elders gewijzigd. Opnieuw laden gooit je wijzigingen weg.',
+        changed: 'De tabel is elders gewijzigd. Als je opnieuw laadt, ben je je wijzigingen kwijt.',
+        halfway: 'Een deel van de statements is uitgevoerd, dus de tabel is nu anders. Als je opnieuw laadt, ben je je wijzigingen kwijt.',
         reload: 'Opnieuw laden',
         failed: 'Kon de wijzigingen niet toepassen.',
         copy: 'Kopiëren',
@@ -596,6 +621,7 @@ export default {
         },
         discard: {
             title: '{{table}} sluiten?',
+            newTable: 'De nieuwe tabel sluiten?',
             description: 'Niet-opgeslagen wijzigingen gaan verloren.',
             confirm: 'Tabblad sluiten'
         }

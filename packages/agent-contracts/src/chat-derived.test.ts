@@ -49,6 +49,17 @@ describe('the chat outline', () => {
         expect(outline[2]).toEqual({ id: 'reply', kind: 'assistant', createdAt: 4, turnId: 'turn', text: 'x'.repeat(280), streaming: false });
         expect(items).toEqual(original);
     });
+
+    test('leaves out an emoji the cut would halve, in a message and in a bookmarked reply', () => {
+        const text = `${'x'.repeat(279)}😀`;
+
+        const items: ChatItem[] = [
+            { id: 'user', kind: 'user', createdAt: 1, turnId: 'turn', text },
+            { id: 'reply', kind: 'assistant', createdAt: 2, turnId: 'turn', text, streaming: false }
+        ];
+
+        expect(outlineItems(items, new Set(['reply']))).toEqual(items.map((item) => ({ ...item, text: 'x'.repeat(279) }) as ChatItem));
+    });
 });
 
 describe('the row of a host task', () => {

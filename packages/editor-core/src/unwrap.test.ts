@@ -52,6 +52,37 @@ describe('unwrapTargets', () => {
         expect(result.after()).toBe('if (a) {\n    b();\n} else d();');
     });
 
+    it('keeps the braces of an else if whose body cannot follow the else without them', () => {
+        const before = 'if (a) {\n    b();\n}';
+        const after = (body: string) => unwrap(`${before} else if (c) {\n    ${body}\n} else {\n    x();\n}\nf();`).after();
+
+        expect(after('d();\n    e|();')).toBe(`${before} else {\n    d();\n    e();\n}\nf();`);
+        expect(after('const y| = 1;')).toBe(`${before} else {\n    const y = 1;\n}\nf();`);
+        expect(after('d|() // e;')).toBe(`${before} else {\n    d() // e;\n}\nf();`);
+        expect(after('|')).toBe(`${before}\nf();`);
+        expect(unwrap('if ($a) {\n    $b;\n} elseif ($c) {\n    $d|;\n}', 'php').after()).toBe('if ($a) {\n    $b;\n} else {\n    $d;\n}');
+    });
+
+    it('keeps the braces of the body of a header without braces of its own', () => {
+        expect(unwrap('for (const a of b) if (a) {\n    c|();\n    d();\n}').after()).toBe('for (const a of b) {\n    c();\n    d();\n}');
+        expect(unwrap('for (const a of b) if (a) {\n    c|();\n}').after()).toBe('for (const a of b) c();');
+        expect(unwrap('a.catch(b)\nif (c) {\n    d|()\n}').after()).toBe('a.catch(b)\nd()');
+    });
+
+    it('finds the clauses behind a comment, and gives nothing before one without braces', () => {
+        expect(unwrap('if (a) {\n    b|();\n} // note\nelse {\n    c();\n}\nd();').after()).toBe('b();\nd();');
+        expect(unwrap('try {\n    a|();\n} /* note */ catch (e) {\n    b();\n}').after()).toBe('a();');
+        expect(unwrap('do {\n    a|();\n} // note\nwhile (b);').after()).toBe('a();');
+        expect(unwrap('if (a) {\n    b|();\n} // note\nc();').after()).toBe('b(); // note\nc();');
+        expect(unwrap('if (a) {\n    b|();\n} else return;').kinds).toEqual([]);
+        expect(unwrap('if ($a) {\n    $b|;\n} # note\nelse {\n    $c;\n}', 'php').after()).toBe('$b;');
+    });
+
+    it('leaves the lines of a string in the body as they are', () => {
+        expect(unwrap('if (a) {\n    const s = `x\n        y`;\n    b|();\n}').after()).toBe('const s = `x\n        y`;\nb();');
+        expect(unwrap('if ($a) {\n    $s = <<<X\n        y\n        X;\n    $b|;\n}', 'php').after()).toBe('$s = <<<X\n        y\n        X;\n$b;');
+    });
+
     it('takes the else of an else if chain as the end of the whole statement', () => {
         const result = unwrap('if (a) {\n    b();\n} else if (c) {\n    d();\n} else {\n    e|();\n}');
 

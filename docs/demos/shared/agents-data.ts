@@ -22,7 +22,7 @@ import type { SubagentTask } from '@adecore/agents-react';
 export const NOW = Date.now();
 const MINUTE = 60_000;
 
-export const DEMO_CWD = '/home/sam/projects/weather-station';
+const DEMO_CWD = '/home/sam/projects/weather-station';
 
 const EFFORT: ModelOptionDescriptor = {
     id: 'effort',
@@ -464,7 +464,8 @@ function seeded(slot: string, salt: number): number {
         hash = (hash * 31 + char.charCodeAt(0)) % 9973;
     }
 
-    return hash / 9973;
+    // Slots differ by one character, which the hash alone would turn into the same steps every day.
+    return Math.abs(Math.sin(hash) * 43_758.5453) % 1;
 }
 
 function totalsOf(tokens: number): UsageTotals {
@@ -496,94 +497,142 @@ function slotsOf(payload: UsageSummaryPayload): string[] {
     return slots;
 }
 
-const MODELS: { provider: UsageProvider; model: string; account: string; perToken: number; share: number }[] = [
+const USAGE_MODELS: { provider: UsageProvider; model: string; account: string; perToken: number; share: number; pricedAs?: string }[] = [
     { provider: 'claude', model: 'sonnet', account: 'claude', perToken: 0.0000011, share: 1 },
     { provider: 'claude', model: 'opus', account: 'claude-work', perToken: 0.0000042, share: 0.35 },
-    { provider: 'codex', model: 'gpt-codex', account: 'codex', perToken: 0.0000009, share: 0.5 }
+    { provider: 'codex', model: 'gpt-codex', account: 'codex', perToken: 0.0000009, share: 0.7 },
+    { provider: 'grok', model: 'grok-4-fast', account: 'grok', perToken: 0.0000008, share: 0.3, pricedAs: 'grok-4' }
 ];
+
+const USAGE_PROJECTS = [
+    { folder: DEMO_CWD, name: 'weather-station', share: 1 },
+    { folder: '/home/sam/projects/garden-planner', name: 'garden-planner', share: 0.6 },
+    { folder: '/home/sam/projects/recipe-box', name: 'recipe-box', share: 0.35 },
+    { folder: '/home/sam/projects/photo-archive', name: 'photo-archive', share: 0.2 }
+];
+
+interface Work {
+    slot: string;
+    model: (typeof USAGE_MODELS)[number];
+    project: (typeof USAGE_PROJECTS)[number];
+    tokens: number;
+    /* Every session here stays with one model in one folder on one day, so counts can be added up. */
+    sessions: number;
+}
+
+function worked(work: readonly Work[]): { totals: UsageTotals; costUsd: number; cacheSavingsUsd: number; sessions: number } {
+    const tokens = work.reduce((sum, each) => sum + each.tokens, 0);
+    const costUsd = work.reduce((sum, each) => sum + each.tokens * each.model.perToken, 0);
+
+    return { totals: totalsOf(tokens), costUsd, cacheSavingsUsd: costUsd * 3, sessions: work.reduce((sum, each) => sum + each.sessions, 0) };
+}
 
 export function usageSummary(payload: UsageSummaryPayload): UsageSummaryResult {
     const scale = payload.resolution === 'hour' ? 0.12 : 1;
+    const slots = slotsOf(payload);
+    const models = USAGE_MODELS.filter((model) => payload.accounts === undefined || payload.accounts.includes(model.account));
 
-    const buckets: UsageBucket[] = slotsOf(payload).flatMap((slot) =>
-        MODELS.filter((model) => payload.accounts === undefined || payload.accounts.includes(model.account)).flatMap((model, index) => {
-            const weight = seeded(slot, index + 7);
-            if (weight < 0.25) {
-                return [];
-            }
-            const tokens = Math.round(2_400_000 * weight * model.share * scale);
-            return [
-                {
-                    slot,
-                    provider: model.provider,
-                    model: model.model,
-                    ...(payload.accounts === undefined ? {} : { account: model.account }),
-                    totals: totalsOf(tokens),
-                    costUsd: Math.round(tokens * model.perToken * 100) / 100,
-                    cacheSavingsUsd: Math.round(tokens * model.perToken * 300) / 100,
-                    sessions: 1 + Math.round(weight * 3)
-                }
-            ];
-        })
+    const work = slots.flatMap((slot) =>
+        models.flatMap((model, index) =>
+            USAGE_PROJECTS.flatMap((project, place): Work[] => {
+                const weight = seeded(slot, index * 5 + place + 7);
+
+                return weight < 0.35
+                    ? []
+                    : [
+                          {
+                              slot,
+                              model,
+                              project,
+                              tokens: Math.round(24_000_000 * weight * model.share * project.share * scale),
+                              sessions: 1 + Math.round(weight)
+                          }
+                      ];
+            })
+        )
     );
 
-    const models = MODELS.map((model) => {
-        const own = buckets.filter((bucket) => bucket.model === model.model);
-        const tokens = own.reduce((sum, bucket) => sum + bucket.totals.input + bucket.totals.cacheRead + bucket.totals.cacheWrite + bucket.totals.output, 0);
+    const perModel = (rows: readonly Work[]) =>
+        models
+            .map((model) => ({
+                provider: model.provider,
+                model: model.model,
+                rows: rows.filter((each) => each.model === model),
+                pricedAs: model.pricedAs ?? null
+            }))
+            .filter((entry) => entry.rows.length > 0);
 
-        return {
-            provider: model.provider,
-            model: model.model,
-            totals: totalsOf(tokens),
-            costUsd: own.reduce((sum, bucket) => sum + (bucket.costUsd ?? 0), 0),
-            priceBasis: 'exact' as const,
-            pricedAs: null
-        };
-    }).filter((model) => model.costUsd > 0);
-
-    const cost = (provider: UsageProvider, factor: number): { costUsd: number; tokens: number } => {
-        const own = buckets.filter((bucket) => bucket.provider === provider);
-
-        return {
-            costUsd: Math.round(own.reduce((sum, bucket) => sum + (bucket.costUsd ?? 0), 0) * factor * 100) / 100,
-            tokens: Math.round(own.reduce((sum, bucket) => sum + bucket.totals.cacheRead, 0) * factor)
-        };
-    };
-
-    const projects = [
-        { folder: DEMO_CWD, name: 'weather-station', factor: 0.7 },
-        { folder: '/home/sam/projects/garden-planner', name: 'garden-planner', factor: 0.3 }
-    ].map(({ folder, name, factor }) => {
-        const claude = cost('claude', factor);
-        const codex = cost('codex', factor);
-
-        return {
-            folder,
-            name,
-            projectId: null,
-            byProvider: { claude, codex },
-            totals: totalsOf(claude.tokens + codex.tokens),
-            costUsd: claude.costUsd + codex.costUsd
-        };
-    });
+    const providers = [...new Set(models.map((model) => model.provider))];
 
     return {
         ...payload,
-        buckets,
-        models,
-        projects,
-        sessions: Math.max(1, Math.round(buckets.length / 2)),
+        buckets: slots.flatMap((slot) =>
+            perModel(work.filter((each) => each.slot === slot)).map(({ provider, model, rows }): UsageBucket => ({ slot, provider, model, ...worked(rows) }))
+        ),
+        models: perModel(work).map(({ provider, model, rows, pricedAs }) => {
+            const { totals, costUsd, sessions } = worked(rows);
+
+            return { provider, model, totals, costUsd, sessions, priceBasis: pricedAs === null ? 'exact' : 'family', pricedAs };
+        }),
+        projects: USAGE_PROJECTS.map(({ folder, name }) => {
+            const own = work.filter((each) => each.project.folder === folder);
+
+            return {
+                folder,
+                name,
+                projectId: null,
+                ...worked(own),
+                models: perModel(own).map(({ provider, model, rows }) => ({ provider, model, ...worked(rows) })),
+                byProvider: Object.fromEntries(
+                    providers.map((provider) => {
+                        const rows = own.filter((each) => each.model.provider === provider);
+                        const { costUsd, sessions } = worked(rows);
+
+                        return [provider, { costUsd, sessions, tokens: rows.reduce((sum, each) => sum + each.tokens, 0) }];
+                    })
+                )
+            };
+        }),
+        providers: providers.map((provider) => {
+            const own = work.filter((each) => each.model.provider === provider);
+            const accounts = [...new Set(models.filter((model) => model.provider === provider).map((model) => model.account))];
+
+            return {
+                provider,
+                sessions: worked(own).sessions,
+                accounts: accounts.map((account) => ({ account, ...worked(own.filter((each) => each.model.account === account)) }))
+            };
+        }),
+        slots: slots.map((slot) => {
+            const own = work.filter((each) => each.slot === slot);
+
+            return {
+                slot,
+                sessionsByProvider: Object.fromEntries(
+                    providers.map((provider) => [provider, worked(own.filter((each) => each.model.provider === provider)).sessions])
+                ),
+                projects: USAGE_PROJECTS.map(({ folder }) => {
+                    const rows = own.filter((each) => each.project.folder === folder);
+                    const { totals, costUsd, cacheSavingsUsd, sessions } = worked(rows);
+
+                    return { folder, tokens: rows.reduce((sum, each) => sum + each.tokens, 0), output: totals.output, costUsd, cacheSavingsUsd, sessions };
+                })
+            };
+        }),
+        sessions: worked(work).sessions,
         scan: { at: NOW - 2 * MINUTE, files: 1284, changedFiles: 3, durationMs: 420, running: false, failed: false },
         pricing: { source: 'snapshot', fetchedAt: null, models: 312 },
         rate: { currency: 'EUR', rate: 0.92, date: new Date(NOW).toISOString().slice(0, 10), fetchedAt: NOW - 60 * MINUTE },
         roots: [
             { provider: 'claude', path: '/home/sam/.claude/projects', status: 'ok', message: null },
-            { provider: 'codex', path: '/home/sam/.codex/sessions', status: 'ok', message: null }
+            { provider: 'codex', path: '/home/sam/.codex/sessions', status: 'ok', message: null },
+            { provider: 'grok', path: '/home/sam/.grok/sessions', status: 'ok', message: null }
         ],
         accounts: [
             { id: 'claude', kind: 'claude', label: 'Claude Code', color: 'blue' },
             { id: 'claude-work', kind: 'claude', label: 'Work', color: 'amber' },
-            { id: 'codex', kind: 'codex', label: 'Codex', color: 'teal' }
+            { id: 'codex', kind: 'codex', label: 'Codex', color: 'teal' },
+            { id: 'grok', kind: 'grok', label: 'Grok', color: 'red' }
         ]
     };
 }

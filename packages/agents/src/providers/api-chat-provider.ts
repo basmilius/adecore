@@ -51,7 +51,8 @@ export function createApiChatProvider({ kind, name, version, service, createBack
             reportsCost: false,
             reportsContextWindow: true,
             reportsThinking: true,
-            slashCommands: false
+            slashCommands: false,
+            skills: false
         },
         detect: async () => {
             const { configured, models } = service.status();

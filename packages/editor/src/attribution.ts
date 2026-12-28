@@ -1,5 +1,3 @@
-import type { DocumentChange } from '@adecore/editor-core';
-import { offsetMapper } from './offsets.ts';
 import type { EditorLineHighlight } from './types.ts';
 
 /* The custom properties of the agent palette, defined in `editor.css` for both themes. */
@@ -87,7 +85,7 @@ export class AttributionRuns {
         this.runs = [];
     }
 
-    map(changes: readonly DocumentChange[], map = offsetMapper(changes)): void {
+    map(map: (offset: number) => number): void {
         for (const run of this.runs) {
             run.from = map(run.from);
             run.to = map(run.to);
@@ -121,7 +119,7 @@ export class AttributionRuns {
                 }
             }
 
-            const end = Math.min(Math.max(lineOf(run.from), lineOf(run.to)), last);
+            const end = Math.min(lineOf(run.to), last);
 
             for (let line = Math.max(lineOf(run.from), first); line <= end; line++) {
                 const ranges = emphasis.get(line);

@@ -87,18 +87,20 @@ export function useTableTransfer({ client, session, files, schema, table, struct
             return;
         }
 
+        const controller = new AbortController();
+        // Claimed before the dialog opens, since a dialog need not block the page.
+        exporting.current = controller;
+
         void (async () => {
-            const path = await files.save({ suggestedName: `${table}.${format}`, format });
-
-            if (path === null) {
-                return;
-            }
-
-            const controller = new AbortController();
-            exporting.current = controller;
-            setNotice({ kind: 'exporting', format });
-
             try {
+                const path = await files.save({ suggestedName: `${table}.${format}`, format });
+
+                if (path === null) {
+                    return;
+                }
+
+                setNotice({ kind: 'exporting', format });
+
                 const result = await session.export(
                     { source: { kind: 'table', schema, table, where: where || undefined, orderBy: orderBy || undefined }, format, path },
                     { signal: controller.signal }
@@ -131,19 +133,20 @@ export function useTableTransfer({ client, session, files, schema, table, struct
         }
 
         void (async () => {
-            const path = await files.open({ formats: ['csv', 'tsv'] });
-
-            if (path === null) {
-                return;
-            }
-
-            const format = formatOfPath(path);
-
             try {
+                const path = await files.open({ formats: ['csv', 'tsv'] });
+
+                if (path === null) {
+                    return;
+                }
+
+                const format = formatOfPath(path);
                 const read = await sample(path, format, true);
                 setImportDraft({ path, format, header: true, sample: read, mapping: matchColumns(read.columns, tableColumns, true), busy: false, error: null });
             } catch (error) {
-                show({ kind: 'failed', during: 'import', message: messageOf(error) });
+                if (!isCancelled(error)) {
+                    show({ kind: 'failed', during: 'import', message: messageOf(error) });
+                }
             }
         })();
     };

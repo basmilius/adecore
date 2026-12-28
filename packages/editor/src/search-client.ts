@@ -1,4 +1,5 @@
 import type { FindMatch } from '@adecore/editor-core';
+import { isHighSurrogate, isLowSurrogate } from '@adecore/utils/text';
 import {
     SEARCH_LIMIT,
     MAX_REPLACEMENT_PAGE,
@@ -56,7 +57,7 @@ export interface EditorSearchClient {
     dispose(): void;
 }
 
-type SearchReply = Exclude<EditorSearchOutput, { type: 'ready' | 'error' }>;
+type SearchReply = Exclude<EditorSearchOutput, { type: 'ready' }>;
 
 function validateSearch(snapshot: EditorSearchSnapshot, query: EditorFindQuery, options: EditorSearchOptions): void {
     const from = options.from ?? 0;
@@ -94,16 +95,13 @@ function validateSearch(snapshot: EditorSearchSnapshot, query: EditorFindQuery, 
 }
 
 function splitsSurrogate(text: string, offset: number): boolean {
-    const previous = text.charCodeAt(offset - 1),
-        current = text.charCodeAt(offset);
-
-    return previous >= 0xd800 && previous <= 0xdbff && current >= 0xdc00 && current <= 0xdfff;
+    return isHighSurrogate(text.charCodeAt(offset - 1)) && isLowSurrogate(text.charCodeAt(offset));
 }
 
 export function createSearchClient(options: EditorSearchClientOptions): EditorSearchClient {
     let revision: number | undefined;
 
-    const transport = createWorkerRequestClient<EditorSearchInput, Exclude<EditorSearchOutput, { type: 'ready' }>>({
+    const transport = createWorkerRequestClient<EditorSearchInput, SearchReply>({
         ...options,
         accepts: (reply, input) => reply.revision === input.revision,
         failure: (reply) =>
@@ -135,13 +133,7 @@ export function createSearchClient(options: EditorSearchClientOptions): EditorSe
                 validateSearch(snapshot, query, bounds);
                 validate?.();
             })
-            .then((reply) => {
-                if (reply.type === 'error') {
-                    throw new EditorSearchError(reply.kind, reply.message);
-                }
-
-                return read(reply);
-            })
+            .then(read)
             .catch((error) => {
                 throw error instanceof WorkerRequestError
                     ? new EditorSearchError(error.kind, error.message)

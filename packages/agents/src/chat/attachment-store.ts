@@ -127,17 +127,15 @@ function isInline(value: unknown): value is { name: string; mediaType: string; d
  * place, or null when there was nothing to do. Old records are migrated on the read that opens the
  * chat, before the schema sees them, because the schema no longer knows the inline shape.
  */
-export async function migrateInlineAttachments(chatId: string, record: unknown, store: AttachmentStore): Promise<unknown | null> {
-    const items = isRecord(record) && Array.isArray(record.items) ? record.items : null;
-
-    if (!items) {
+export async function migrateInlineAttachments(chatId: string, record: unknown, store: AttachmentStore): Promise<Record<string, unknown> | null> {
+    if (!isRecord(record) || !Array.isArray(record.items)) {
         return null;
     }
 
     let migrated = false;
 
     const next = await Promise.all(
-        items.map(async (item) => {
+        record.items.map(async (item) => {
             if (!isRecord(item) || !Array.isArray(item.attachments) || !item.attachments.some(isInline)) {
                 return item;
             }
@@ -158,5 +156,5 @@ export async function migrateInlineAttachments(chatId: string, record: unknown, 
         })
     );
 
-    return migrated ? { ...(record as Record<string, unknown>), items: next } : null;
+    return migrated ? { ...record, items: next } : null;
 }

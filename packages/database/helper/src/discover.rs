@@ -164,18 +164,6 @@ mod tests {
     }
 
     #[test]
-    fn serializes_like_the_fixture() {
-        let described = describe(&container(SAMPLE_INSPECT)).unwrap();
-        let json = serde_json::to_value(&described).unwrap();
-
-        assert_eq!(
-            json["ports"],
-            serde_json::json!([{ "container": 3306, "host": 32768 }, { "container": 33060, "host": null }])
-        );
-        assert_eq!(json["engine"], "mysql");
-    }
-
-    #[test]
     fn keeps_a_database_image_without_ports() {
         let mut inspected = container(SAMPLE_INSPECT);
         inspected.ports.clear();

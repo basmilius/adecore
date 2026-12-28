@@ -14,10 +14,6 @@ function NOOP_SUBSCRIBE() {
     return () => {};
 }
 
-function EMPTY_KEY(): string {
-    return '';
-}
-
 export interface ProvidedReferenceLookup {
     readonly scopeId: string;
     readonly chatId: string;
@@ -183,14 +179,7 @@ interface LookupSnapshot {
 }
 
 /* Preserves the same `ReferenceLookup` object across renders while its inputs are unchanged. */
-function createLookupKeeper(): (
-    scopeId: string,
-    items: ReferenceLookup['items'],
-    openReference: ((scopeId: string, id: string) => void) | null | undefined,
-    outsideReference: ((scopeId: string, id: string) => ReturnType<NonNullable<ReferenceLookup['outside']>>) | undefined,
-    key: string,
-    skills: ReferenceLookup['skills']
-) => ReferenceLookup {
+function createLookupKeeper(): typeof buildLookup {
     let previous: LookupSnapshot | null = null;
 
     return (scopeId, items, openReference, outsideReference, key, skills) => {
@@ -249,7 +238,7 @@ export function useReferenceLookupIn(scopeId: string, chatId: string): Reference
     const skills = useHostSkills(scopeId, chatId);
 
     const readKey = (): string => (hit || scope === null ? '' : threadReferencedKey(useChats.getState().byKey[scope.keyOf(chatId)]?.structure));
-    const key = useSyncExternalStore(hit || scope === null ? NOOP_SUBSCRIBE : useChats.subscribe, hit ? EMPTY_KEY : readKey, hit ? EMPTY_KEY : readKey);
+    const key = useSyncExternalStore(hit || scope === null ? NOOP_SUBSCRIBE : useChats.subscribe, readKey, readKey);
 
     if (hit) {
         return provided.lookup;

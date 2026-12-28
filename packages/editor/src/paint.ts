@@ -3,7 +3,6 @@ import { BIDI_CONTROLS, BIDI_PATTERN, visibleBidi } from './bidi.ts';
 import { offsetOfStop, rowOfStop, stopAtOffset, stopCount, xOfStop } from './geometry-stops.ts';
 import {
     type BlockReplacement,
-    type BlockWidget,
     type EditorLayout,
     type LayoutRect,
     type LayoutRow,
@@ -350,7 +349,7 @@ export class RowPainter {
             chip.addEventListener('click', () => paint.onUnfold(row.line));
             element.append(chip);
 
-            if (tail !== '' && row.tail !== null) {
+            if (tail !== '') {
                 this.appendTail(element, row, geometry, tail, tailTokens, chipLeft + chipWidth + FOLD_GAP);
             }
         }
@@ -378,7 +377,6 @@ export class RowPainter {
 
     /* The lines the host draws itself: an element of its own, indented as the first line is and as tall as its content. */
     private paintReplacement(row: TextRow, replacement: BlockReplacement, paint: RowPaint): boolean {
-        const revision = replacement.revision ?? 0;
         let entry = this.rows.get(row.key);
 
         if (!entry) {
@@ -387,18 +385,15 @@ export class RowPainter {
             element.dataset.rowKey = row.key;
             element.dataset.replacementId = replacement.id;
             element.setAttribute('role', 'group');
-
-            if (replacement.label !== undefined) {
-                element.setAttribute('aria-label', replacement.label);
-            }
-
             replacement.render(element);
             this.code.append(element);
-            entry = this.hostEntry(row.key, element, revision);
-        } else if (entry.revision !== revision) {
-            entry.element.replaceChildren();
-            replacement.render(entry.element);
-            entry.revision = revision;
+            entry = this.hostEntry(row.key, element, 0);
+        }
+
+        if (replacement.label === undefined) {
+            entry.element.removeAttribute('aria-label');
+        } else if (entry.element.getAttribute('aria-label') !== replacement.label) {
+            entry.element.setAttribute('aria-label', replacement.label);
         }
 
         const indent = this.layout.indentX(row.line);
@@ -435,17 +430,12 @@ export class RowPainter {
             element.className = 'se-block';
             element.dataset.rowKey = row.key;
             element.dataset.widgetId = widget.id;
-            this.fillBlock(element, widget);
+            widget.render(element);
             this.code.append(element);
-
-            if (!widget.lens && !widget.fixed) {
-                this.observer?.observe(element);
-            }
-
             entry = this.hostEntry(row.key, element, revision);
         } else if (entry.revision !== revision) {
             entry.element.replaceChildren();
-            this.fillBlock(entry.element, widget);
+            widget.render(entry.element);
             entry.revision = revision;
         }
 
@@ -458,12 +448,8 @@ export class RowPainter {
             return false;
         }
 
-        if (widget.render) {
-            entry.element.style.left = `${paint.hostLeft}px`;
-            entry.element.style.width = `${paint.hostWidth}px`;
-        } else {
-            entry.element.style.width = `${Math.max(80, paint.viewportWidth)}px`;
-        }
+        entry.element.style.left = `${paint.hostLeft}px`;
+        entry.element.style.width = `${paint.hostWidth}px`;
 
         if (widget.fixed) {
             this.observer?.unobserve(entry.element);
@@ -473,14 +459,6 @@ export class RowPainter {
         }
 
         return this.measure(row.key, entry.element);
-    }
-
-    private fillBlock(element: HTMLElement, widget: BlockWidget): void {
-        if (widget.render) {
-            widget.render(element);
-        } else {
-            element.textContent = widget.text ?? '';
-        }
     }
 
     clear(): void {
@@ -809,7 +787,7 @@ function arrowSign(document: Document, width: number, lineHeight: number, classN
     path.setAttribute('stroke-width', '1');
     svg.append(path);
 
-    return svg as SVGSVGElement;
+    return svg;
 }
 
 function appendTabSigns(element: HTMLElement, geometry: LineGeometry, lineHeight: number, band: SubRowBand): void {
@@ -858,12 +836,11 @@ function appendBidiSigns(element: HTMLElement, geometry: LineGeometry, lineHeigh
     for (let match = pattern.exec(geometry.text); match !== null && match.index < to; match = pattern.exec(geometry.text)) {
         const stop = stopAtOffset(geometry, match.index);
         const row = rowOfStop(geometry, stop);
-        const control = BIDI_CONTROLS[match[0] as keyof typeof BIDI_CONTROLS];
         const left = xOfStop(geometry, stop);
         const right = rowOfStop(geometry, stop + 1) === row ? xOfStop(geometry, stop + 1) : geometry.rowEnds[row]!;
         const sign = document.createElement('span');
         sign.className = 'se-bidi';
-        sign.textContent = control.label;
+        sign.textContent = BIDI_CONTROLS[match[0] as keyof typeof BIDI_CONTROLS];
         sign.style.left = `${originX + left}px`;
         sign.style.top = `${top ?? row * lineHeight}px`;
         sign.style.width = `${right - left}px`;

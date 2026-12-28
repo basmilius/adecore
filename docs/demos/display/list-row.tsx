@@ -11,10 +11,10 @@ export default function ListRowDemo() {
     return (
         <div className="flex w-full max-w-xl gap-4">
             <div className="flex w-48 shrink-0 flex-col gap-0.5 rounded-lg border border-border bg-surface p-1">
-                <ListRow variant="inset" className="bg-surface-active text-sm text-text" render={<button type="button" />}>
+                <ListRow variant="inset" selected className="text-sm text-text" render={<button type="button" />}>
                     Inbox
                 </ListRow>
-                <ListRow variant="inset" className="text-sm text-text-muted hover:bg-surface-hover" render={<button type="button" />}>
+                <ListRow variant="inset" selected={false} className="text-sm text-text-muted" render={<button type="button" />}>
                     Archive
                 </ListRow>
             </div>

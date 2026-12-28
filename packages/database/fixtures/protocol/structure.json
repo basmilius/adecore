@@ -15,9 +15,9 @@
       ],
       "primaryKey": ["id"],
       "rowKey": ["id"],
-      "indexes": [{ "name": "users_email", "columns": ["email"], "unique": true, "primary": false }],
+      "indexes": [{ "name": "users_email", "columns": ["email"], "unique": true, "primary": false, "sql": "CREATE UNIQUE INDEX users_email ON users (email)" }],
       "foreignKeys": [],
-      "triggers": [{ "name": "users_touch", "timing": "AFTER", "event": "UPDATE" }],
+      "triggers": [{ "name": "users_touch", "timing": "AFTER", "event": "UPDATE", "sql": "CREATE TRIGGER users_touch AFTER UPDATE ON users BEGIN SELECT 1; END" }],
       "ddl": "CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT NOT NULL UNIQUE, avatar BLOB, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)"
     }
   }

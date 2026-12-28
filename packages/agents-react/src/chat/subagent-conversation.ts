@@ -1,5 +1,6 @@
 import type { ChatApprovalItem, ChatQuestionItem, ChatSubagentResult } from '@adecore/agent-contracts';
 import type { Tolerant } from '@adecore/agent-contracts/tolerance';
+import { messageOf } from '@adecore/ui';
 import i18next from 'i18next';
 import type { ChatThreadItem } from '../chat-sink';
 import { isWaiting } from '../state/chats';
@@ -73,9 +74,11 @@ function pendingOf(items: readonly ChatThreadItem[]): Array<ChatApprovalItem | C
     return items.filter(isWaiting);
 }
 
-function messageOf(error: unknown): string {
-    return error instanceof Error ? error.message : i18next.t('agent-chat:subagents.noAnswer');
-}
+/*
+ * The conversations that are open, by the link they are read over. A host counts a client that holds a
+ * conversation once, however many views of it the client draws, so only the last one may let go.
+ */
+const holding = new WeakMap<ChatTransport, Set<SubagentConversation>>();
 
 /*
  * One subagent's conversation as a panel follows it. Opening asks for the newest page and holds the
@@ -108,7 +111,11 @@ export class SubagentConversation {
     }
 
     start(): Promise<void> {
+        const open = holding.get(this.transport) ?? new Set();
+        holding.set(this.transport, open.add(this));
+
         this.unsubscribe.push(
+            () => open.delete(this),
             this.transport.on('chat.subagentChanged', (event) => {
                 if (event.chatId === this.chatId && event.toolUseId === this.toolUseId) {
                     void this.refresh();
@@ -163,7 +170,7 @@ export class SubagentConversation {
                     return;
                 }
 
-                this.set({ loadingEarlier: false, error: messageOf(error) });
+                this.set({ loadingEarlier: false, error: messageOf(error, i18next.t('agent-chat:subagents.noAnswer')) });
             }
         }).finally(() => {
             this.earlier = null;
@@ -183,7 +190,9 @@ export class SubagentConversation {
             off();
         }
 
-        if (this.transport.status === 'open') {
+        const heldElsewhere = [...(holding.get(this.transport) ?? [])].some((other) => other.chatId === this.chatId && other.toolUseId === this.toolUseId);
+
+        if (this.transport.status === 'open' && !heldElsewhere) {
             void this.transport.request('chat.subagent', { chatId: this.chatId, toolUseId: this.toolUseId, limit: 1, watch: false }).catch(() => undefined);
         }
     }
@@ -211,7 +220,7 @@ export class SubagentConversation {
             }
 
             const unsupported = errorCode(error) === 'unknown-request';
-            this.set({ status: 'failed', error: messageOf(error), unsupported });
+            this.set({ status: 'failed', error: messageOf(error, i18next.t('agent-chat:subagents.noAnswer')), unsupported });
         }
     }
 

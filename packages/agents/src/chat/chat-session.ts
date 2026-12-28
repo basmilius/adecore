@@ -18,6 +18,7 @@ import type {
     ChatSubagentItem,
     ChatToolItem,
     ChatTurnItem,
+    ChatUserItem,
     ChatUiAnswer,
     ChatUiChoiceOrigin,
     ChatUiChoicePayload,
@@ -28,7 +29,7 @@ import type {
 import { ENDED_NOTE_PREFIX, HOST_TASK_ORIGIN, notResumedNote, scheduledWakeupAt } from '@adecore/agent-contracts';
 import { resolveUiChoice, UI_FENCE_LANGUAGE, UiFailure } from '@adecore/intelligent-ui';
 import { asError } from '@adecore/utils/errors';
-import { AgentTimeoutError, type BackendEvent, type BackendLaunch, type ChatBackend, type TurnInput } from '../backends/backend.ts';
+import { AgentTimeoutError, ResumeFailedError, type BackendEvent, type BackendLaunch, type ChatBackend, type TurnInput } from '../backends/backend.ts';
 import type { LimitsUpdate } from '../backends/limits.ts';
 import { ChatError } from '../chat-error.ts';
 import type { SpawnChatProcess } from '../chat-process.ts';
@@ -54,7 +55,8 @@ import { lostWorkNote, lostWorkNoteId, toldLost, type LostWork } from './lost-wo
 import { messageWaitNote, shortLabel } from './message-wait.ts';
 import { isMainAgentOutput, ThreadProjector } from './projector.ts';
 import type { SubagentSettlement } from './subagent-settlement.ts';
-import { ChatThread } from './thread.ts';
+import { subagentSummaries } from './subagent-summary.ts';
+import { ChatThread, refreshStatus } from './thread.ts';
 import { UiReplies, type UiReplyHost } from './ui-replies.ts';
 
 /* What a host keeps of a chat's turns in git (or anything like it), so a turn can show what it changed. */
@@ -122,6 +124,8 @@ export interface ChatSessionOptions {
     provider: ChatProvider;
     /* The environment of the CLI under the chat's account, asked at every start; throws for an account that cannot start. */
     env(account: string | undefined): Record<string, string>;
+    /* What a person calls an account of the CLI, for a note about its login; the provider's name without it. */
+    accountLabel?(account: string | undefined): string;
     spawn?: SpawnChatProcess;
     saveGeneratedImage?: BackendLaunch['saveGeneratedImage'];
     // What the agent is told at the start of every process, and what of it a resumed thread hears again; see `BackendLaunch`.
@@ -132,6 +136,8 @@ export interface ChatSessionOptions {
     folders?(): readonly string[];
     // False runs the CLI without the configuration of the working folder; asked before every turn like the folders.
     projectConfig?(): boolean;
+    // Where the agent keeps its memory; asked before every turn like the folders.
+    memoryFolder?(): string | undefined;
     // Whether the CLI predicts the next prompt; asked when a process starts, so a change reaches a running one on its next start.
     promptSuggestions?(): boolean;
     // Whether another agent delegated this chat its work; asked when a process starts.
@@ -191,6 +197,8 @@ const TITLE_RECHECK_MS = 10_000;
 // Well inside the 60 seconds a client gives a request; the steer itself goes on after it.
 const STEER_ANSWER_MS = 15_000;
 const QUIET_TURN_MS = 3 * 60_000;
+// How long a working workflow may go without an event; a host tells a silent process by the time of the last one.
+const WORKFLOW_SIGN_MS = 60_000;
 
 export interface ChatSendExtras {
     uiChoice?: ChatUiChoiceOrigin;
@@ -209,6 +217,8 @@ export interface ChatSendExtras {
      * `PromptNotes.next`, and a slash command carries it after the command (`foldedBrief`).
      */
     brief?: string;
+    /* The client's id for this send, kept with the message so a repeat after a restart finds it. */
+    requestId?: string;
 }
 
 /*
@@ -216,8 +226,19 @@ export interface ChatSendExtras {
  * real prompt, so the brief rides in the message after the command as its arguments; the thread shows
  * the message as it was sent.
  */
-function foldedBrief(text: string, brief: string | undefined): string {
-    return brief === undefined || !text.startsWith('/') ? text : `${text}\n\n---\n${brief}`;
+function foldedBrief(text: string, brief: string | undefined, commands: readonly string[]): string {
+    return brief === undefined || !isSlashCommand(text, commands) ? text : `${text}\n\n---\n${brief}`;
+}
+
+/*
+ * Whether a message opens with a slash command, one of the `commands` the CLI listed or any other. A first word with a
+ * second slash in it (`/src/app.ts`) is a path, unless it is listed or names a skill of a subfolder (`/apps/web:deploy`),
+ * which the CLI lists only once it runs.
+ */
+function isSlashCommand(text: string, commands: readonly string[]): boolean {
+    const word = /^\/(\S*)/.exec(text)?.[1];
+
+    return word !== undefined && (!word.includes('/') || commands.includes(word) || /:[a-z][^/]*$/i.test(word));
 }
 
 /* How a turn the host went down in is taken up: what the CLI is told, the note a person reads, and what goes in front. */
@@ -239,6 +260,29 @@ function newId(prefix: string): string {
 /* The note of what the agent heard in front of a prompt, which a person reads in the turn it opened. */
 function saidNote(turnId: string, now: number, text: string): ChatNoteItem {
     return { id: newId('note'), kind: 'note', createdAt: now, turnId, level: 'info', text, said: true };
+}
+
+/* What goes in front of a prompt as one text, or null when nothing does. */
+function joinedParts(parts: readonly (string | null)[]): string | null {
+    const said = parts.filter((part) => part !== null);
+
+    return said.length === 0 ? null : said.join('\n\n');
+}
+
+/* What a person picked with a message, as the queue keeps it: without the fields that hold nothing. */
+function queuedPicks(extras: ChatSendExtras): Pick<ChatQueuedMessage, 'mentions' | 'skills' | 'chats' | 'quoteSource' | 'attachments' | 'references'> {
+    return {
+        ...(extras.mentions?.length ? { mentions: extras.mentions } : {}),
+        ...(extras.skills?.length ? { skills: extras.skills } : {}),
+        ...(extras.chats?.length ? { chats: extras.chats } : {}),
+        ...(extras.quoteSource ? { quoteSource: extras.quoteSource } : {}),
+        ...(extras.attachments?.length ? { attachments: extras.attachments } : {}),
+        ...(extras.references?.length ? { references: extras.references } : {})
+    };
+}
+
+function quotedAgent(row: ChatSubagentItem): string {
+    return `"${row.description || row.subagentType || 'Sub-agent'}"`;
 }
 
 /*
@@ -292,6 +336,8 @@ export class ChatSession {
     // A message the person sent while a settings change waited goes out once it applies, paused queue or not.
     private sendAfterReplacement = false;
     private readonly workflowWarnings = new Map<string, unknown>();
+    // When each running workflow's call last went out.
+    private readonly workflowSentAt = new Map<string, number>();
     // New per backend, so thread items of a resumed CLI never overwrite older ones.
     private generation = nextGeneration();
     /*
@@ -309,13 +355,23 @@ export class ChatSession {
     // Why the host refuses a CLI in this chat's folder; the thread still reads, and only a start fails with it.
     private startRefusal: Error | null = null;
     private fallingBack: Promise<void> | null = null;
+    // The end of the process a new one follows, which that one waits for.
+    private leaving: Promise<void> | null = null;
     // Set while the host moves the chat's folder: messages queue and nothing starts a process until it ends.
     private relocating = false;
+
+    // While the chat loads: whether `settleStored` paused the queue, because no turn is left whose end would send it.
+    private pausedByLoad = false;
     private launchedRuntimeMode: RuntimeMode | null = null;
     private launchedFolders: readonly string[] = [];
     private launchedProjectConfig = true;
+    private launchedMemoryFolder: string | undefined;
     // The session the running CLI was told to resume; null once it started fresh or that session was found gone.
     private launchedResume: string | null = null;
+    // The last session a CLI did not take up, and the turn it was for; the next message that meets the same goes on in a new session.
+    private refusedResume: { sessionId: string | null; turnId: string | null } | null = null;
+    // What the thread says once a process started in place of a session refused twice names its own; null for any other start.
+    private replacing: string | null = null;
     // Set once the CLI's conversation is lost, until the new session launches.
     private conversationLost = false;
     // A send whose Codex thread refused its history, held in its open turn until the old session's background work ends.
@@ -347,11 +403,16 @@ export class ChatSession {
     private readonly runningAgents = new Map<string, number>();
     // Subagents a stop_task went out for, as task id to call id, until their notification settles them.
     private readonly stopping = new Map<string, string>();
+
+    // Rows said to be stopped on the word of a CLI that may still refuse, by the thread of the subagent.
+    private readonly stopped = new Map<string, string>();
     // Background subagents a load found running whose transcript did not show an end yet; no CLI here will report them.
     private readonly orphans = new Set<string>();
     // What `settleStored` found the restart took, until `settleOrphanedSubagents` adds its own and tells the agent.
     private lostOnRestart: Omit<LostWork, 'noteId'> | null = null;
     private predicted: string | null = null;
+    // Whether the queue a load found waited for work of the process that went with the host, and for nothing else.
+    private heldByLostWork = false;
     // The settled form of that work, written once the note is.
     private settleWithNote: ChatItem[] = [];
     // A person's stop since this load, after which a restart's wake is no longer owed.
@@ -381,7 +442,16 @@ export class ChatSession {
         this.pendingHistory = options.historyOwed === true;
         this.capturedUiAccess = new Map(Object.entries(options.uiAccess ?? {}));
         this.thread = new ChatThread(options.info, options.items);
-        this.projector = new ThreadProjector(this.thread, { providerName: options.provider.name });
+        this.projector = new ThreadProjector(this.thread, {
+            providerName: options.provider.name,
+            account: () =>
+                options.provider.home?.loginCommand === undefined
+                    ? null
+                    : {
+                          id: this.launchedAccount ?? options.provider.kind,
+                          label: options.accountLabel?.(this.launchedAccount) ?? options.provider.name
+                      }
+        });
 
         this.uiReplies = new UiReplies({
             thread: this.thread,
@@ -430,6 +500,11 @@ export class ChatSession {
         return reportsOnBackgroundWork(this.options.provider);
     }
 
+    /* Whether a person can pause a goal of this chat. */
+    get pausesGoals(): boolean {
+        return this.options.provider.capabilities.goals === 'native';
+    }
+
     /* Whether the CLI still owes the turn in which it reports on background work that ended. */
     get owesBackgroundReport(): boolean {
         return this.backgroundReport !== null;
@@ -437,12 +512,14 @@ export class ChatSession {
 
     /* What still waits for the next real prompt, for the record. */
     get preambles(): readonly string[] {
-        return [...this.pendingPreambles, ...(this.submission?.input.preamble ? [this.submission.input.preamble] : [])];
+        const waiting = [this.submission?.input.preamble, this.lostSend?.handoff, this.lostSend?.input.preamble];
+
+        return [...this.pendingPreambles, ...waiting.filter((part): part is string => Boolean(part))];
     }
 
     /* Whether the CLI session has yet to hear the earlier conversation the preambles hand it, for the record. */
     get historyOwed(): boolean {
-        return this.pendingHistory;
+        return this.pendingHistory || Boolean(this.lostSend?.handoff);
     }
 
     /* Whether a held preamble would still be said, which no record keeps. */
@@ -620,6 +697,12 @@ export class ChatSession {
     /* Messages sent from here on queue, and the queue stays put until `endRelocate`. */
     beginRelocate(): void {
         this.relocating = true;
+
+        // A host that holds the chat again while it loads lets the queue go itself.
+        if (this.pausedByLoad) {
+            this.pausedByLoad = false;
+            this.emit([this.thread.patchInfo({ queuePaused: false })]);
+        }
     }
 
     /*
@@ -649,12 +732,8 @@ export class ChatSession {
                 text,
                 createdAt: Date.now(),
                 ...(extras.uiChoice ? { uiChoice: extras.uiChoice } : {}),
-                ...(extras.mentions?.length ? { mentions: extras.mentions } : {}),
-                ...(extras.skills?.length ? { skills: extras.skills } : {}),
-                ...(extras.chats?.length ? { chats: extras.chats } : {}),
-                ...(extras.quoteSource ? { quoteSource: extras.quoteSource } : {}),
-                ...(extras.attachments?.length ? { attachments: extras.attachments } : {}),
-                ...(extras.references?.length ? { references: extras.references } : {})
+                ...queuedPicks(extras),
+                ...(extras.requestId === undefined ? {} : { requestId: extras.requestId })
             };
 
             if (extras.brief !== undefined) {
@@ -671,6 +750,19 @@ export class ChatSession {
         this.dispatch(text, extras, turnId);
 
         return { queued: false, turnId };
+    }
+
+    /* What the send under this `requestId` was answered with, from the message itself; null when the chat holds none. */
+    sentUnder(requestId: string): { queued: boolean; turnId: string } | null {
+        const queued = this.queue.find((message) => message.requestId === requestId);
+
+        if (queued?.turnId !== undefined) {
+            return { queued: true, turnId: queued.turnId };
+        }
+
+        const turnId = this.thread.find('user', (item) => item.requestId === requestId)?.turnId ?? null;
+
+        return turnId === null ? null : { queued: false, turnId };
     }
 
     /* What a UI host captured for a reply; null where the capture was denied or is still out, undefined where none started. */
@@ -803,18 +895,14 @@ export class ChatSession {
     /* The chats and views a message pointed at as the host names them; without a host's `references` they are dropped. */
     private attached(text: string, extras: ChatSendExtras): ChatAttached & { note: string | null } {
         // A slash command must stay the first thing the CLI reads, as `contextNote` keeps it.
-        if (text.startsWith('/') || !this.options.references) {
+        if (isSlashCommand(text, this.info.slashCommands) || !this.options.references) {
             return { chats: [], references: [], note: null };
         }
 
         return this.options.references({ chats: extras.chats, references: extras.references });
     }
 
-    sendInput(text: string, extras: ChatSendExtras = {}): Promise<{ queued: boolean; turnId: string }> {
-        return this.submitInput(text, extras);
-    }
-
-    private async submitInput(text: string, sent: ChatSendExtras): Promise<{ queued: boolean; turnId: string }> {
+    async sendInput(text: string, sent: ChatSendExtras = {}): Promise<{ queued: boolean; turnId: string }> {
         const extras = this.vetted(sent);
         const backend = this.backend;
         const turnId = this.info.activeTurnId;
@@ -822,7 +910,7 @@ export class ChatSession {
         if (
             extras.delivery !== 'steer' ||
             this.info.queuePaused ||
-            text.startsWith('/') ||
+            isSlashCommand(text, this.info.slashCommands) ||
             // A goal runs as turns of its own; a message waits for the one running instead of joining it.
             this.goalWorks() ||
             !this.busy ||
@@ -878,15 +966,14 @@ export class ChatSession {
         try {
             const attached = this.attached(text, extras);
 
-            const said = [attached.note, ...this.heardFrom(text)].filter((part): part is string => part !== null);
-
             const accepted = await steerTurn({
                 promptId: message.id,
                 text,
-                preamble: said.length === 0 ? null : said.join('\n\n'),
+                preamble: joinedParts([attached.note, ...this.heardFrom(text), extras.brief ?? null]),
                 attachments: extras.attachments ?? [],
                 mentions: extras.mentions ?? [],
-                skills: this.cliSkills(extras.skills)
+                skills: this.cliSkills(extras.skills),
+                byPerson: true
             });
 
             if (!accepted) {
@@ -906,11 +993,13 @@ export class ChatSession {
                     attachments: extras.attachments,
                     ...(extras.quoteSource ? { quoteSource: extras.quoteSource } : {}),
                     ...(attached.references.length > 0 ? { references: attached.references } : {}),
-                    ...keptNames(attached.names)
+                    ...keptNames(attached.names),
+                    ...(extras.requestId === undefined ? {} : { requestId: extras.requestId })
                 }),
                 this.thread.patchInfo({ queue: this.queue.filter((entry) => entry.id !== message.id) })
             ]);
 
+            this.queuedBriefs.delete(message.id);
             this.options.persist();
 
             return { queued: false, turnId };
@@ -960,13 +1049,9 @@ export class ChatSession {
             ...(old.turnId === undefined ? {} : { turnId: old.turnId }),
             text,
             createdAt: old.createdAt,
+            ...(old.requestId === undefined ? {} : { requestId: old.requestId }),
             ...(old.uiChoice ? { uiChoice: old.uiChoice } : {}),
-            ...(extras.mentions?.length ? { mentions: extras.mentions } : {}),
-            ...(extras.skills?.length ? { skills: extras.skills } : {}),
-            ...(extras.chats?.length ? { chats: extras.chats } : {}),
-            ...(extras.quoteSource ? { quoteSource: extras.quoteSource } : {}),
-            ...(extras.attachments?.length ? { attachments: extras.attachments } : {}),
-            ...(extras.references?.length ? { references: extras.references } : {})
+            ...queuedPicks(extras)
         };
 
         this.setQueue(queue.map((entry) => (entry.id === messageId ? message : entry)));
@@ -1071,6 +1156,7 @@ export class ChatSession {
                 uiChoice: next.uiChoice,
                 quoteSource: next.quoteSource,
                 references: next.references,
+                requestId: next.requestId,
                 brief
             },
             next.turnId
@@ -1086,7 +1172,7 @@ export class ChatSession {
             this.emit([this.thread.patchInfo({ goal: undefined })]);
         }
 
-        const prompt = foldedBrief(text, extras.brief);
+        const prompt = foldedBrief(text, extras.brief, this.info.slashCommands);
         const { preamble, note } = this.contextNote(prompt, extras.brief);
         const attached = this.attached(prompt, extras);
         const turnId = this.openTurn(
@@ -1100,11 +1186,9 @@ export class ChatSession {
             ? `The person chose ${JSON.stringify(extras.uiChoice.label)} from your UI reply. Their message is the visible context of that choice.`
             : null;
 
-        const said = [preamble, attached.note, choiceNote].filter((part): part is string => part !== null);
-
         const input = {
             text: prompt,
-            preamble: said.length === 0 ? null : said.join('\n\n'),
+            preamble: joinedParts([preamble, attached.note, choiceNote]),
             attachments: extras.attachments ?? [],
             mentions: extras.mentions ?? [],
             skills: this.cliSkills(extras.skills)
@@ -1160,7 +1244,7 @@ export class ChatSession {
         }
 
         if (!this.backend || turnId === null) {
-            if (turnId === null && this.backend) {
+            if (this.backend) {
                 for (const item of this.thread.pending()) {
                     if (this.backend.declineRequest?.(item.requestId, 'The user stopped the turn')) {
                         this.receive(this.generation, { type: 'request.withdrawn', requestId: item.requestId });
@@ -1175,7 +1259,6 @@ export class ChatSession {
 
         // A held Codex send has no turn in the CLI to interrupt; stopping it lets it go.
         if (this.lostSend?.turnId === turnId) {
-            this.lostSend = null;
             this.receive(this.generation, { type: 'turn.done', state: 'aborted', costUsd: 0 });
 
             return;
@@ -1186,7 +1269,7 @@ export class ChatSession {
             const backend = this.backend;
             this.backend = null;
             this.starting = null;
-            backend.stop();
+            void this.letGo(backend);
             this.emit([this.thread.patchInfo({ running: false })]);
             this.receive(this.generation, { type: 'turn.done', state: 'aborted', costUsd: 0 });
 
@@ -1272,14 +1355,21 @@ export class ChatSession {
     }
 
     /* Answers a pending approval; false when nothing waits under that id. */
-    approve(requestId: string, decision: 'allow' | 'allow-always' | 'deny', message?: string): boolean {
+    approve(requestId: string, answer: 'allow' | 'allow-always' | 'deny', message?: string): boolean {
         const item = this.thread.get(`approval-${requestId}`);
 
-        if (item?.kind !== 'approval' || item.decision !== 'pending' || this.backend?.respondApproval(requestId, decision, message) !== true) {
+        if (item?.kind !== 'approval' || item.decision !== 'pending') {
             return false;
         }
 
-        this.emit([this.thread.upsert({ ...item, decision }), this.thread.setStatus(this.thread.statusFor(this.thread.info.activeTurnId))]);
+        // The CLI remembers nothing for a request that offers no "always", so the thread may not say it does.
+        const decision = answer === 'allow-always' && !item.canAllowAlways ? 'allow' : answer;
+
+        if (this.backend?.respondApproval(requestId, decision, message) !== true) {
+            return false;
+        }
+
+        this.emit([this.thread.upsert({ ...item, decision }), refreshStatus(this.thread)]);
 
         return true;
     }
@@ -1292,7 +1382,7 @@ export class ChatSession {
             return false;
         }
 
-        this.emit([this.thread.upsert({ ...item, answers, state: 'answered' }), this.thread.setStatus(this.thread.statusFor(this.thread.info.activeTurnId))]);
+        this.emit([this.thread.upsert({ ...item, answers, state: 'answered' }), refreshStatus(this.thread)]);
 
         return true;
     }
@@ -1309,7 +1399,7 @@ export class ChatSession {
         }
 
         this.backend?.dismissRequest?.(item.requestId);
-        this.emit([this.thread.upsert({ ...item, state: 'dismissed' }), this.thread.setStatus(this.thread.statusFor(this.thread.info.activeTurnId))]);
+        this.emit([this.thread.upsert({ ...item, state: 'dismissed' }), refreshStatus(this.thread)]);
 
         return true;
     }
@@ -1320,13 +1410,13 @@ export class ChatSession {
      */
     holdForPerson(key: string): void {
         if (this.thread.hold(key)) {
-            this.emit([this.thread.setStatus(this.thread.statusFor(this.thread.info.activeTurnId))]);
+            this.emit([refreshStatus(this.thread)]);
         }
     }
 
     releaseHold(key: string): void {
         if (this.thread.release(key) && this.thread.info.status === 'needs-you') {
-            this.emit([this.thread.setStatus(this.thread.statusFor(this.thread.info.activeTurnId))]);
+            this.emit([refreshStatus(this.thread)]);
         }
     }
 
@@ -1356,6 +1446,9 @@ export class ChatSession {
         this.pendingHints = [];
         this.queuedBriefs.clear();
         this.submission = null;
+        this.sentTurn = null;
+        this.lostSend = null;
+        this.conversationLost = false;
         this.staleResults = 0;
         this.sendAfterStop = false;
         this.sendAfterReplacement = false;
@@ -1369,6 +1462,7 @@ export class ChatSession {
             this.thread.reset({
                 agentSessionId: null,
                 limit: undefined,
+                failure: undefined,
                 running: false,
                 status: 'idle',
                 activeTurnId: null,
@@ -1377,6 +1471,7 @@ export class ChatSession {
                 queueHeld: undefined,
                 background: [],
                 delegating: undefined,
+                subagents: undefined,
                 goal: undefined,
                 thinking: undefined,
                 effectiveRuntimeMode: undefined,
@@ -1448,6 +1543,14 @@ export class ChatSession {
             permissionMode: undefined
         };
 
+        this.heldByLostWork = info.queueHeld !== undefined && resumeTurnId === null;
+
+        // No turn is left whose end would send what waits, so it waits for the person, and the chat says so.
+        if (resumeTurnId === null && !this.heldByLostWork && this.queue.length > 0 && info.queuePaused !== true) {
+            patch.queuePaused = true;
+            this.pausedByLoad = true;
+        }
+
         // No process of the host that went down is left to run what it kept in the background. `background` stays stored until
         // `settleOrphanedSubagents` writes the note, so a restart in between still finds every command.
         this.lostOnRestart = {
@@ -1467,6 +1570,7 @@ export class ChatSession {
         if (
             JSON.stringify(selection) !== JSON.stringify(info.selection) ||
             patch.usage !== undefined ||
+            patch.queuePaused !== undefined ||
             info.running ||
             info.effectiveRuntimeMode !== undefined ||
             info.permissionMode !== undefined ||
@@ -1480,8 +1584,22 @@ export class ChatSession {
     }
 
     /*
+     * Sends what a load found waiting for work of the process that went with the host. Called once the chat is
+     * loaded, so the prompt carries the note about that work and whatever else the host has to say first.
+     */
+    sendHeldByLostWork(): void {
+        this.pausedByLoad = false;
+
+        if (this.heldByLostWork) {
+            this.heldByLostWork = false;
+            this.drainQueue(true);
+        }
+    }
+
+    /*
      * Takes up a turn the host went down in: a new process on the CLI's own session, the same turn
-     * with the next attempt, and a prompt that says what happened. Nothing happens when the turn has
+     * with the next attempt, and a prompt that says what happened, or the turn's own prompt again when
+     * the CLI never took it. Nothing happens when the turn has
      * ended or already has that attempt, so the host may run it twice. A CLI that will not start
      * throws and leaves the turn waiting for the next try.
      */
@@ -1540,14 +1658,24 @@ export class ChatSession {
         this.clearStartWarning();
         // The turn keeps the checkpoint it started with, so its card still shows everything it changed.
         this.turnReady = Promise.resolve();
-        const context = this.contextNote(words.prompt);
-        const preamble = [words.preamble, context.preamble].filter(Boolean).join('\n\n') || null;
+        const unheard = this.unheardPrompt(turn);
+        const text = unheard?.text ?? words.prompt;
+        const context = this.contextNote(text);
+        const preamble = [unheard === null ? words.preamble : null, context.preamble].filter(Boolean).join('\n\n') || null;
 
-        if (context.note) {
+        // The thread already shows what went in front of the turn's own prompt, as far as the host shows it.
+        if (context.note && unheard === null) {
             this.emit([this.thread.upsert(saidNote(turnId, now, context.note))]);
         }
 
-        const input: TurnInput = { promptId: randomUUID(), text: words.prompt, preamble, attachments: [], mentions: [], skills: [] };
+        const input: TurnInput = {
+            promptId: randomUUID(),
+            text,
+            preamble,
+            attachments: unheard?.attachments ?? [],
+            mentions: unheard?.mentions ?? [],
+            skills: this.cliSkills(unheard?.skills)
+        };
         this.submission = { turnId, input, carriesHistory: this.pendingHistory && context.preamble !== null };
         this.options.persist();
         await this.options.save?.();
@@ -1561,6 +1689,20 @@ export class ChatSession {
         if (!backend.acknowledgesTurns) {
             this.acceptPrompt(input.promptId!);
         }
+    }
+
+    /*
+     * The message of a turn whose CLI never took it; null once it did. A CLI that names no prompt it took (a slash
+     * command, an older version) shows by working in the turn that it had it.
+     */
+    private unheardPrompt(turn: ChatTurnItem): ChatUserItem | null {
+        const items = this.thread.list().filter((item) => item.turnId === turn.id);
+
+        if (!turn.deliveryPending || items.some((item) => item.kind === 'assistant' || item.kind === 'thinking' || item.kind === 'tool')) {
+            return null;
+        }
+
+        return items.find((item) => item.kind === 'user') ?? null;
     }
 
     /* Ends a running turn nobody is working on and keeps queued messages for a person's next send. */
@@ -1610,7 +1752,7 @@ export class ChatSession {
         }
 
         this.turnOpened();
-        const text = foldedBrief(wake.text, wake.brief);
+        const text = foldedBrief(wake.text, wake.brief, this.info.slashCommands);
         const { preamble, note } = this.contextNote(text, wake.brief);
         const turnId = newId('turn');
         const now = Date.now();
@@ -1776,7 +1918,7 @@ export class ChatSession {
         const noted = turn !== null && !this.wentOn(turn);
 
         if (limited) {
-            this.emit([this.thread.patchInfo({ limit: undefined })]);
+            this.emit([this.thread.patchInfo({ limit: undefined, failure: undefined })]);
         }
 
         if (noted) {
@@ -1986,19 +2128,30 @@ export class ChatSession {
     /*
      * Ends the CLI because the agent that opened this chat was stopped: whatever ran or waited is
      * closed with the reason in the thread, the queue goes, and the thread stays for a person to read
-     * or to carry on in, which starts the CLI again like any send.
+     * or to carry on in, which starts the CLI again like any send. A resume owed after a limit lapses
+     * too, unless `keepResume` says the chat is only put away.
      */
-    end(reason: string): void {
+    end(reason: string, { keepResume = false }: { keepResume?: boolean } = {}): void {
         this.clearStartWarning();
         this.clearWorkflowWarnings();
         this.sendAfterStop = false;
         this.sendAfterReplacement = false;
-        this.lapseResume();
+
+        if (!keepResume) {
+            this.lapseResume();
+        }
+
         const backend = this.backend;
         this.backend = null;
         this.starting = null;
         this.backgroundReport = null;
-        void backend?.dispose();
+        this.dropLostSend();
+        this.queuedBriefs.clear();
+
+        if (backend !== null) {
+            void this.letGo(backend);
+        }
+
         const now = Date.now();
         const turnId = this.thread.info.activeTurnId;
         const events: ChatEvent[] = [];
@@ -2008,7 +2161,7 @@ export class ChatSession {
                 item.kind === 'turn' && item.state === 'running'
                     ? { ...item, state: 'aborted' as const, endedAt: now }
                     : item.kind === 'subagent' && item.origin !== HOST_TASK_ORIGIN && item.status === 'running'
-                      ? { ...item, status: 'failed' as const, finishedAt: now }
+                      ? { ...item, status: 'failed' as const, stopped: true, finishedAt: now }
                       : settleStoredItem(item, null, []);
 
             if (settled !== item) {
@@ -2064,7 +2217,7 @@ export class ChatSession {
         this.emit([this.thread.patchInfo({ running: false, effectiveRuntimeMode: undefined, permissionMode: undefined, skills: undefined })]);
         this.options.persist();
 
-        return backend?.dispose() ?? Promise.resolve();
+        return backend === null ? Promise.resolve() : this.letGo(backend);
     }
 
     /* Ends the process and stops listening to it, as the host goes down; the thread stays as it is. */
@@ -2151,7 +2304,7 @@ export class ChatSession {
         }
 
         // Settled only once the note is written, so a restart in between finds the rows running again.
-        this.settleRows(lost.map((row) => ({ ...row, status: 'failed', finishedAt: Date.now() })));
+        this.settleRows(lost.map((row) => ({ ...row, status: 'failed', stopped: true, finishedAt: Date.now() })));
         const events = this.settleWithNote.map((item) => this.thread.upsert(item));
         this.settleWithNote = [];
 
@@ -2239,6 +2392,7 @@ export class ChatSession {
             }
         } else if (event.type === 'exit') {
             this.stopping.clear();
+            this.stopped.clear();
         }
     }
 
@@ -2262,6 +2416,8 @@ export class ChatSession {
         const toolUseId = this.stopping.get(agentId);
 
         if (toolUseId === undefined) {
+            this.takeStopBack(agentId, message);
+
             return;
         }
 
@@ -2285,7 +2441,34 @@ export class ChatSession {
                 createdAt: Date.now(),
                 turnId: null,
                 level: 'warning',
-                text: `"${row.description || row.subagentType || 'Sub-agent'}" could not be stopped: ${message}`
+                text: `${quotedAgent(row)} could not be stopped: ${message}`
+            })
+        ]);
+
+        this.options.persist();
+    }
+
+    /* A subagent whose row already says it stopped goes on, so the row runs again and can be stopped once more. */
+    private takeStopBack(threadId: string, message: string): void {
+        const toolUseId = this.stopped.get(threadId);
+        const row = this.thread.find('subagent', (item) => item.toolUseId === toolUseId);
+        this.stopped.delete(threadId);
+
+        if (row?.status !== 'failed') {
+            return;
+        }
+
+        const now = Date.now();
+
+        this.emit([
+            this.thread.upsert({ ...row, status: 'running', stopped: undefined, finishedAt: null }),
+            this.thread.upsert({
+                id: `stop-refused-${row.toolUseId}-${now}`,
+                kind: 'note',
+                createdAt: now,
+                turnId: null,
+                level: 'warning',
+                text: `${quotedAgent(row)} could not be stopped and works on: ${message}`
             })
         ]);
 
@@ -2316,14 +2499,14 @@ export class ChatSession {
         const now = Date.now();
 
         this.emit([
-            ...(row.status === 'running' ? [this.thread.upsert({ ...row, status: 'failed' as const, finishedAt: now })] : []),
+            this.thread.upsert({ ...row, status: 'failed', stopped: true, finishedAt: row.status === 'running' ? now : row.finishedAt }),
             this.thread.upsert({
                 id: `stopped-${row.toolUseId}`,
                 kind: 'note',
                 createdAt: now,
                 turnId: null,
                 level: 'info',
-                text: `"${row.description || row.subagentType || 'Sub-agent'}" was stopped.`
+                text: `${quotedAgent(row)} was stopped.`
             })
         ]);
 
@@ -2331,8 +2514,8 @@ export class ChatSession {
     }
 
     /*
-     * Marks a subagent of the CLI's own as stopped: `failed` with a note that says what it means, since
-     * no CLI stops one subagent on its own. Refused while a turn runs, which may still be waiting on it.
+     * Marks a subagent of the CLI's own as stopped, `failed` with a note, and ends its turn where the CLI can.
+     * Refused while a turn runs, which may still be waiting on it.
      */
     markSubagentStopped(toolUseId: string): void {
         if (this.thread.info.activeTurnId !== null) {
@@ -2345,19 +2528,25 @@ export class ChatSession {
             return;
         }
 
-        this.markStopped([row]);
+        const threadId = row.native?.threadId;
+        this.markStopped([row], threadId === undefined ? [] : (this.backend?.stopSubagents?.([threadId]) ?? []));
     }
 
     /* Marks every running subagent of the CLI's own as stopped, for a person stopping the turn together with them. */
     markSubagentsStopped(): void {
+        // Asked for all of them, since an agent of an agent may have no row here.
+        const ended = this.backend?.stopSubagents?.() ?? [];
+
         this.markStopped(
             this.thread
                 .list()
-                .filter((item): item is ChatSubagentItem => item.kind === 'subagent' && item.status === 'running' && item.origin !== HOST_TASK_ORIGIN)
+                .filter((item): item is ChatSubagentItem => item.kind === 'subagent' && item.status === 'running' && item.origin !== HOST_TASK_ORIGIN),
+            ended
         );
     }
 
-    private markStopped(rows: readonly ChatSubagentItem[]): void {
+    /* `ended` are the threads whose turn the CLI was told to end; a row of any other thread is only marked. */
+    private markStopped(rows: readonly ChatSubagentItem[], ended: readonly string[]): void {
         if (rows.length === 0) {
             return;
         }
@@ -2368,18 +2557,29 @@ export class ChatSession {
             this.orphans.delete(row.toolUseId);
         }
 
-        const names = rows.map((row) => `"${row.description || row.subagentType || 'Sub-agent'}"`).join(', ');
+        const namesOf = (named: readonly ChatSubagentItem[]): string => named.map(quotedAgent).join(', ');
+        const isEnded = (row: ChatSubagentItem): boolean => row.native?.threadId !== undefined && ended.includes(row.native.threadId);
+        const stopped = rows.filter(isEnded);
+        const marked = rows.filter((row) => !isEnded(row));
+        const texts: string[] = [];
+
+        if (stopped.length > 0) {
+            texts.push(`${namesOf(stopped)} ${stopped.length === 1 ? 'was' : 'were'} stopped.`);
+        }
+
+        for (const row of stopped) {
+            this.stopped.set(row.native!.threadId!, row.toolUseId);
+        }
+
+        if (marked.length > 0) {
+            texts.push(
+                `${namesOf(marked)} ${marked.length === 1 ? 'was' : 'were'} marked as stopped. ${this.options.provider.name} cannot stop one sub-agent on its own, so ${marked.length === 1 ? 'it' : 'they'} may keep working until the chat's process ends.`
+            );
+        }
 
         this.emit([
-            ...rows.map((row) => this.thread.upsert({ ...row, status: 'failed', finishedAt: now })),
-            this.thread.upsert({
-                id: newId('note'),
-                kind: 'note',
-                createdAt: now,
-                turnId: null,
-                level: 'info',
-                text: `${names} ${rows.length === 1 ? 'was' : 'were'} marked as stopped. ${this.options.provider.name} cannot stop one sub-agent on its own, so ${rows.length === 1 ? 'it' : 'they'} may keep working until the chat's process ends.`
-            })
+            ...rows.map((row) => this.thread.upsert({ ...row, status: 'failed', stopped: true, finishedAt: now })),
+            ...texts.map((text) => this.thread.upsert({ id: newId('note'), kind: 'note', createdAt: now, turnId: null, level: 'info', text }))
         ]);
 
         this.options.persist();
@@ -2451,6 +2651,7 @@ export class ChatSession {
                 state: 'running',
                 origin: 'user',
                 selection: this.thread.info.selection,
+                ...(text === null ? {} : { deliveryPending: true }),
                 endedAt: null,
                 costUsd: 0
             })
@@ -2480,7 +2681,8 @@ export class ChatSession {
                     ...(extras.uiChoice ? { uiChoice: extras.uiChoice } : {}),
                     ...(extras.quoteSource ? { quoteSource: extras.quoteSource } : {}),
                     ...(extras.references?.length ? { references: extras.references } : {}),
-                    ...keptNames(extras.referenceNames)
+                    ...keptNames(extras.referenceNames),
+                    ...(extras.requestId === undefined ? {} : { requestId: extras.requestId })
                 })
             );
         }
@@ -2588,7 +2790,7 @@ export class ChatSession {
      */
     private contextNote(text: string, brief?: string): { preamble: string | null; note: string | null } {
         // A slash command must stay the first thing the CLI reads; the rest waits for a real prompt. Its brief was folded into the text.
-        if (text.startsWith('/')) {
+        if (isSlashCommand(text, this.info.slashCommands)) {
             return { preamble: null, note: null };
         }
 
@@ -2602,10 +2804,10 @@ export class ChatSession {
         const hints = this.pendingHints;
         this.pendingHints = [];
         const read = [...preambles, ...held, ...host.shown];
+        // A prompt that goes out again left what its text brings up in a preamble the chat kept.
+        const heard = this.heardFrom(text).filter((part) => !preambles.some((preamble) => preamble.includes(part)));
 
-        const joined = (parts: string[]): string | null => (parts.length === 0 ? null : parts.join('\n\n'));
-
-        return { preamble: joined([...read, ...this.heardFrom(text), ...host.heard, ...hints]), note: joined(read) };
+        return { preamble: joinedParts([...read, ...heard, ...host.heard, ...hints]), note: joinedParts(read) };
     }
 
     private heardFrom(text: string): readonly string[] {
@@ -2785,43 +2987,25 @@ export class ChatSession {
             });
     }
 
-    private startAgain(turnId: string, work: (backend: ChatBackend) => void): void {
-        this.emit([
-            this.thread.upsert({
-                id: newId('note'),
-                kind: 'note',
-                createdAt: this.clock.now(),
-                turnId,
-                level: 'warning',
-                text: `${this.options.provider.name} did not finish starting in time, so it starts once more.`
-            })
-        ]);
-
+    private warnInTurn(turnId: string, text: string): void {
+        this.emit([this.thread.upsert({ id: newId('note'), kind: 'note', createdAt: this.clock.now(), turnId, level: 'warning', text })]);
         this.options.persist();
+    }
+
+    private startAgain(turnId: string, work: (backend: ChatBackend) => void): void {
+        this.warnInTurn(turnId, `${this.options.provider.name} did not finish starting in time, so it starts once more.`);
         this.run(work);
     }
 
     private watchStart(turnId: string): PendingStart {
         this.clearStartWarning();
-        const clock = this.clock;
 
         const pending: PendingStart = {
             turnId,
             waiting: [],
-            warning: clock.setTimeout(() => {
+            warning: this.clock.setTimeout(() => {
                 if (this.pendingStart?.turnId === turnId && this.info.activeTurnId === turnId && !this.frozen) {
-                    this.emit([
-                        this.thread.upsert({
-                            id: newId('note'),
-                            kind: 'note',
-                            createdAt: clock.now(),
-                            turnId,
-                            level: 'warning',
-                            text: 'The agent is still starting. You can stop this turn and try again.'
-                        })
-                    ]);
-
-                    this.options.persist();
+                    this.warnInTurn(turnId, 'The agent is still starting. You can stop this turn and try again.');
                 }
             }, 30_000)
         };
@@ -2842,9 +3026,7 @@ export class ChatSession {
             return;
         }
 
-        const clock = this.clock;
-
-        this.quietWatch = clock.setTimeout(() => {
+        this.quietWatch = this.clock.setTimeout(() => {
             this.quietWatch = null;
 
             if (this.info.activeTurnId !== turnId || this.frozen) {
@@ -2852,19 +3034,7 @@ export class ChatSession {
             }
 
             this.quietTurnId = turnId;
-
-            this.emit([
-                this.thread.upsert({
-                    id: newId('note'),
-                    kind: 'note',
-                    createdAt: clock.now(),
-                    turnId,
-                    level: 'warning',
-                    text: 'No word from the agent for 3 minutes. The turn stays open until it answers or you stop it.'
-                })
-            ]);
-
-            this.options.persist();
+            this.warnInTurn(turnId, 'No word from the agent for 3 minutes. The turn stays open until it answers or you stop it.');
         }, QUIET_TURN_MS);
     }
 
@@ -2926,15 +3096,30 @@ export class ChatSession {
 
     /* A change in what the host hands the process, which nobody picked and the next answer can do without. */
     private changedByHost(): boolean {
-        return !sameFolders(this.options.folders?.() ?? [], this.launchedFolders) || this.loadsProjectConfig() !== this.launchedProjectConfig;
+        return !this.launchedAsHostAsks();
+    }
+
+    /* Whether the process still has the folders, the project configuration and the memory folder the host names now. */
+    private launchedAsHostAsks(): boolean {
+        return (
+            sameFolders(this.options.folders?.() ?? [], this.launchedFolders) &&
+            this.loadsProjectConfig() === this.launchedProjectConfig &&
+            this.memoryFolder() === this.launchedMemoryFolder
+        );
+    }
+
+    /* Undefined for every other CLI, so a folder it cannot take never costs it a new process. */
+    private memoryFolder(): string | undefined {
+        return this.options.provider.claudeCode === undefined ? undefined : this.options.memoryFolder?.();
     }
 
     private loadsProjectConfig(): boolean {
         return this.options.projectConfig?.() !== false;
     }
 
-    private hasNativeWork(): boolean {
-        return runningInBackground(this.thread.list()).length > 0 || (this.info.background?.length ?? 0) > 0;
+    /* Work the CLI opens a turn about once it ends. A wakeup it scheduled counts only with `wakeups`. */
+    private hasNativeWork(wakeups: boolean): boolean {
+        return runningInBackground(this.thread.list()).length > 0 || (this.info.background ?? []).some((task) => wakeups || scheduledWakeupAt(task) === null);
     }
 
     private processInUse(): boolean {
@@ -2957,11 +3142,11 @@ export class ChatSession {
     }
 
     /*
-     * Whether messages wait for the new process. A change of the host alone holds none: they go to the process
-     * there is, which is replaced once it is free.
+     * Whether messages wait for the new process, as they do behind a held Codex send. A change of the host alone
+     * holds none: they go to the process there is, which is replaced once it is free.
      */
     private holdsMessages(): boolean {
-        return this.changedByPick() && this.replacementWaits();
+        return this.lostSend !== null || (this.changedByPick() && this.replacementWaits());
     }
 
     /* The work a held message waits for, a command a person can stop first, and that command's task. */
@@ -3018,8 +3203,7 @@ export class ChatSession {
             !this.replaceProcess &&
             this.info.account === this.launchedAccount &&
             this.info.cwd === this.launchedCwd &&
-            sameFolders(this.options.folders?.() ?? [], this.launchedFolders) &&
-            this.loadsProjectConfig() === this.launchedProjectConfig
+            this.launchedAsHostAsks()
         );
     }
 
@@ -3053,7 +3237,13 @@ export class ChatSession {
         return this.requiresReplacement() ? this.ensureBackend() : (this.starting ?? backend);
     }
 
-    private ensureBackend(): Promise<ChatBackend> {
+    /* The process the next turn runs on. `replacing` starts one in a new session, and is what the thread says about the old one. */
+    private ensureBackend(replacing: string | null = null): Promise<ChatBackend> {
+        // A process started now would outlive the host.
+        if (this.frozen) {
+            return Promise.reject(new Error('The host is going down'));
+        }
+
         if (this.reconfiguring !== null && this.reconfiguring.backend === this.backend) {
             return this.reconfiguring.done;
         }
@@ -3082,7 +3272,7 @@ export class ChatSession {
             }
 
             // Let the old one go quietly; its events are dropped and its exit must not end the chat.
-            this.backend.stop();
+            void this.letGo(this.backend);
             this.backend = null;
             this.starting = null;
 
@@ -3126,7 +3316,10 @@ export class ChatSession {
         const folders = this.options.folders?.() ?? [];
         this.launchedFolders = folders;
         this.launchedProjectConfig = projectConfig;
-        this.launchedResume = info.agentSessionId;
+        const memoryFolder = this.memoryFolder();
+        this.launchedMemoryFolder = memoryFolder;
+        this.replacing = replacing;
+        this.launchedResume = replacing === null ? info.agentSessionId : null;
         this.conversationLost = false;
         this.streamedReply = null;
         this.transcriptMark = null;
@@ -3138,7 +3331,7 @@ export class ChatSession {
             selection: info.selection,
             modelName: this.options.provider.catalog.nameOf(info.selection.model),
             runtimeMode: info.runtimeMode,
-            resume: info.agentSessionId,
+            resume: this.launchedResume,
             generation,
             now: () => this.options.limitResume?.now() ?? this.clock.now(),
             clock: this.clock,
@@ -3150,6 +3343,7 @@ export class ChatSession {
             ...(info.usage.cacheTtlMs === undefined ? {} : { cacheTtlMs: info.usage.cacheTtlMs }),
             ...(folders.length > 0 ? { folders } : {}),
             ...(projectConfig ? {} : { projectConfig }),
+            ...(memoryFolder === undefined ? {} : { memoryFolder }),
             ...(this.options.promptSuggestions?.() ? { promptSuggestions: true } : {}),
             ...(this.options.subagent?.() ? { subagent: true } : {}),
             ...(this.options.owesWake ? { owesWake: this.options.owesWake } : {}),
@@ -3182,25 +3376,77 @@ export class ChatSession {
         let started: Promise<void>;
 
         try {
-            started = backend.start();
+            // Two processes on one session would both write its transcript, so the new one starts once the old one is gone.
+            started = this.leaving === null ? backend.start() : this.leaving.then(() => this.startAfter(backend));
         } catch (error) {
             // A spawn that throws on the spot (no such executable) is a start that failed like any other.
             started = Promise.reject(asError(error));
         }
 
         this.starting = started
-            .then(() => backend)
+            .then(() => {
+                this.refusedResume = null;
+
+                return backend;
+            })
             .catch((error: unknown) => {
+                const reason = error instanceof ResumeFailedError ? error.cause : error;
+
                 // A CLI that will not start leaves nothing to talk to; the next send tries again.
                 if (this.backend === backend) {
                     this.backend = null;
                     this.starting = null;
+
+                    if (error instanceof ResumeFailedError && !this.frozen && this.refusedBefore()) {
+                        return this.ensureBackend(
+                            `${this.options.provider.name} could not resume its session again (${errorText(reason)}). Started a new one.`
+                        );
+                    }
                 }
 
-                throw error;
+                throw reason;
             });
 
         return this.starting;
+    }
+
+    /* Whether an earlier turn met a refusal of this session too. A second try in the same turn does not count. */
+    private refusedBefore(): boolean {
+        const { agentSessionId: sessionId, activeTurnId: turnId } = this.thread.info;
+        const earlier = this.refusedResume;
+
+        if (earlier !== null && earlier.sessionId === sessionId && earlier.turnId !== turnId) {
+            return true;
+        }
+
+        this.refusedResume = { sessionId, turnId };
+
+        return false;
+    }
+
+    /* Ends a process a new one may follow; settles once it exited or was sent the SIGKILL. */
+    private letGo(backend: ChatBackend): Promise<void> {
+        // A process that itself still waited for the one before it is gone at once, while that one is not.
+        const left = Promise.all([this.leaving, backend.dispose()])
+            .then(() => undefined)
+            .finally(() => {
+                if (this.leaving === left) {
+                    this.leaving = null;
+                }
+            });
+
+        this.leaving = left;
+
+        return left;
+    }
+
+    /* Starts a backend that waited for the one before it, unless the chat let go of it meanwhile. */
+    private startAfter(backend: ChatBackend): Promise<void> {
+        if (this.backend !== backend || this.frozen) {
+            throw new Error('The chat let go of the process that was about to start');
+        }
+
+        return backend.start();
     }
 
     private awaitsResume(turnId: string, attempt: number): boolean {
@@ -3219,7 +3465,7 @@ export class ChatSession {
      * Claude Code answers a `--resume` whose transcript is gone the same way every time, and the API refuses a
      * Codex thread's encrypted history on every turn, so the chat forgets that session and the next one hears the
      * thread as text. Claude Code refuses before it reads the send, so that send goes on in the new session once;
-     * a Codex send fails with a note saying why, since a new thread may have to wait for work the old one runs.
+     * a Codex send waits in its open turn until the old session runs nothing in the background, and then goes on too.
      * Null when the event is spent on the send going on.
      */
     private forgetLostConversation(event: BackendEvent): BackendEvent | null {
@@ -3255,7 +3501,13 @@ export class ChatSession {
         if (cause === 'history-rejected' && turnId !== null && sent?.turnId === turnId) {
             this.lostSend = { turnId, input: sent.input, handoff };
             this.conversationLost = true;
-            this.emit([this.thread.patchInfo({ agentSessionId: null })]);
+            const turn = this.thread.get(turnId);
+
+            this.emit([
+                this.thread.patchInfo({ agentSessionId: null }),
+                // Codex took the prompt before it refused the history, so a restart has to send it again.
+                ...(turn?.kind === 'turn' ? [this.thread.upsert({ ...turn, deliveryPending: true })] : [])
+            ]);
             this.options.persist();
             this.sendLostWhenFree();
 
@@ -3302,6 +3554,46 @@ export class ChatSession {
         return { type: 'exit', exitCode: event.exitCode };
     }
 
+    /*
+     * A new session that stands in for one the CLI lost or keeps refusing hears the thread as text: in front of
+     * the prompt that waits for this start, or of the next one when none waits or a slash command must stay first.
+     */
+    private handOverToNewSession(text: string): void {
+        const turnId = this.thread.info.activeTurnId;
+        const waiting = turnId !== null && this.submission?.turnId === turnId ? this.submission : null;
+        const turn = turnId === null ? undefined : this.thread.get(turnId);
+        // A resumed turn makes its prompt only once the CLI started, and says itself that it sends the message again.
+        const again = waiting !== null || (turn?.kind === 'turn' && turn.deliveryPending === true);
+        const handoff = lostConversationHandoff(this.thread.list(), again ? turnId : null);
+        const goesNow = handoff !== null && waiting !== null && !isSlashCommand(waiting.input.text, this.info.slashCommands);
+        const now = this.clock.now();
+        this.options.promptNotes?.reset();
+
+        this.emit([
+            // A start that still fails after this must not look for the lost session again, and hand the thread over twice.
+            this.thread.patchInfo({ agentSessionId: null }),
+            this.thread.upsert({
+                id: newId('note'),
+                kind: 'note',
+                createdAt: now,
+                turnId,
+                level: 'warning',
+                text: handoff === null ? text : `${text} It reads this conversation as text first.`
+            }),
+            ...(goesNow ? [this.thread.upsert(saidNote(waiting.turnId, now, handoff))] : [])
+        ]);
+
+        if (goesNow) {
+            waiting.input = { ...waiting.input, preamble: [handoff, waiting.input.preamble].filter((part) => part !== null).join('\n\n') };
+            waiting.carriesHistory = true;
+        } else if (handoff !== null) {
+            this.pendingPreambles = [...this.pendingPreambles, handoff];
+        }
+
+        this.pendingHistory ||= handoff !== null;
+        this.options.persist();
+    }
+
     /* Sends a held Codex send once the old session runs nothing in the background; until then a note says why it waits. */
     private sendLostWhenFree(): void {
         const lost = this.lostSend;
@@ -3327,6 +3619,25 @@ export class ChatSession {
         this.sendInNewSession(lost.turnId, lost.input, lost.handoff, rejectedHistoryNote());
     }
 
+    /*
+     * Lets go of a held Codex send whose turn is over. The next prompt goes to a new session and hears what the send
+     * carried, with the message itself in the handoff, since nothing sends that one again.
+     */
+    private dropLostSend(): void {
+        const lost = this.lostSend;
+
+        if (lost === null) {
+            return;
+        }
+
+        const handoff = lostConversationHandoff(this.thread.list(), null);
+        this.lostSend = null;
+        this.replaceProcess = true;
+        this.pendingPreambles = [...this.pendingPreambles, handoff, lost.input.preamble].filter((part): part is string => Boolean(part));
+        this.pendingHistory ||= handoff !== null;
+        this.options.promptNotes?.reset();
+    }
+
     /* The turn stays open and its send goes to a new session behind the handoff, so the thread shows the message once. */
     private sendInNewSession(turnId: string, input: TurnInput, handoff: string | null, note: string): void {
         // The refusing process read nothing and exits on its own; its exit must not end the turn that goes on.
@@ -3344,9 +3655,8 @@ export class ChatSession {
             ...(handoff === null ? [] : [this.thread.upsert(saidNote(turnId, now, handoff))])
         ]);
 
-        const preamble = [handoff, input.preamble].filter((part): part is string => part !== null).join('\n\n');
         this.pendingHistory ||= handoff !== null;
-        this.submit(turnId, { ...input, preamble: preamble === '' ? null : preamble });
+        this.submit(turnId, { ...input, preamble: joinedParts([handoff, input.preamble]) });
     }
 
     private receive(generation: number, event: BackendEvent): void {
@@ -3372,6 +3682,19 @@ export class ChatSession {
             this.options.onLimits?.(this.launchedAccount === undefined ? event.update : { ...event.update, account: this.launchedAccount });
 
             return;
+        }
+
+        if (event.type === 'session.lost') {
+            this.handOverToNewSession(event.text);
+
+            return;
+        }
+
+        // Only now is there a session to go on in; a start that failed before this leaves the old one to try again.
+        if (event.type === 'session' && this.replacing !== null) {
+            const text = this.replacing;
+            this.replacing = null;
+            this.handOverToNewSession(text);
         }
 
         if (event.type === 'title') {
@@ -3485,7 +3808,9 @@ export class ChatSession {
             }
         }
 
-        const hadNativeWork = (event.type === 'task.done' || event.type === 'tool.done' || event.type === 'background.ended') && this.hasNativeWork();
+        // A wakeup is reported on when it ends itself, and says nothing about other work that ends beside it.
+        const wakeup = event.type === 'background.ended' && scheduledWakeupAt({ id: event.taskId }) !== null;
+        const hadNativeWork = (event.type === 'task.done' || event.type === 'tool.done' || event.type === 'background.ended') && this.hasNativeWork(wakeup);
         const projected = this.projector.project(generation, event);
 
         if (event.type === 'turn.done') {
@@ -3496,13 +3821,17 @@ export class ChatSession {
             this.backgroundReport = null;
         } else if (event.type === 'background.ended' && event.stoppedByAgent === true) {
             // The agent ended this work itself and already knows; the CLI opens no turn to report on it.
-        } else if (event.type !== 'exit' && event.type !== 'failed' && hadNativeWork && !this.hasNativeWork() && this.reportsOnBackgroundWork) {
+        } else if (event.type !== 'exit' && event.type !== 'failed' && hadNativeWork && !this.hasNativeWork(wakeup) && this.reportsOnBackgroundWork) {
             // A wakeup that ends inside a turn is that turn's, which is the one it woke.
-            const wakeup = event.type === 'background.ended' && scheduledWakeupAt({ id: event.taskId }) !== null;
             this.backgroundReport = openTurnId !== null && !wakeup ? 'after-turn' : 'owed';
         }
 
         this.emit(projected);
+
+        if (this.lostSend !== null && this.lostSend.turnId !== this.info.activeTurnId) {
+            this.dropLostSend();
+        }
+
         this.trackSubagentOwner(generation, event);
         this.watchWorkflows(generation, event);
 
@@ -3593,6 +3922,7 @@ export class ChatSession {
         }
 
         this.workflowWarnings.clear();
+        this.workflowSentAt.clear();
     }
 
     private watchWorkflows(generation: number, event: BackendEvent): void {
@@ -3631,17 +3961,26 @@ export class ChatSession {
             }
         }
 
+        if (item.state !== 'running') {
+            this.workflowSentAt.delete(item.id);
+        }
+
         if (item.state !== 'running' || (!progress && existing !== undefined) || (!progress && item.workflow?.stalledAt !== undefined)) {
             return;
         }
 
         if (progress) {
-            this.emit([
-                this.thread.upsert({
-                    ...item,
-                    workflow: { name: null, phases: [], agents: [], ...item.workflow, lastProgressAt: clock.now(), stalledAt: undefined }
-                })
-            ]);
+            const now = clock.now();
+
+            const moved = this.thread.upsert({
+                ...item,
+                workflow: { name: null, phases: [], agents: [], ...item.workflow, lastProgressAt: now, stalledAt: undefined }
+            });
+
+            // Steps come several a second and each event is the whole call, so one goes out only when it says something.
+            if (item.workflow === undefined || item.workflow.stalledAt !== undefined || now - (this.workflowSentAt.get(item.id) ?? 0) >= WORKFLOW_SIGN_MS) {
+                this.emit([moved]);
+            }
         }
 
         this.workflowWarnings.set(
@@ -3679,16 +4018,11 @@ export class ChatSession {
 
         void this.options
             .readTitle(agentSessionId)
-            .then((read) => {
-                const title = read === null ? null : this.cliTitle(read);
-
+            .then((title) => {
                 // A clear in between started another session, whose name this is not.
-                if (title === null || title === this.thread.info.suggestedTitle || this.generation !== generation || this.prefersGeneratedTitle()) {
-                    return;
+                if (title !== null && this.generation === generation && !this.prefersGeneratedTitle()) {
+                    this.applyTitle(this.cliTitle(title));
                 }
-
-                this.emit([this.thread.patchInfo({ suggestedTitle: title })]);
-                this.options.persistSoon();
             })
             .catch(() => undefined);
     }
@@ -3817,6 +4151,7 @@ export class ChatSession {
             settled.push({
                 ...current,
                 status: 'done',
+                stopped: undefined,
                 finishedAt: settlement.finishedAt ?? current.finishedAt ?? Date.now(),
                 result: settlement.report ?? current.result
             });
@@ -3835,10 +4170,16 @@ export class ChatSession {
     }
 
     private emit(events: ChatEvent[]): void {
-        const delegating = this.delegatingChange(events);
+        const delegated = this.delegatedChange(events);
 
-        for (const event of delegating === null ? events : [...events, delegating]) {
+        for (const event of delegated === null ? events : [...events, delegated]) {
             this.uiReplies.pass(event);
+
+            if (event.type === 'item' && event.item.kind === 'tool' && event.item.name === 'Workflow') {
+                this.workflowSentAt.set(event.item.id, this.clock.now());
+            } else if (event.type === 'delta' && this.workflowSentAt.has(event.itemId)) {
+                this.workflowSentAt.set(event.itemId, this.clock.now());
+            }
         }
 
         // Every way a turn opens (a send, a wake, a turn the CLI starts itself) ends up here.
@@ -3857,18 +4198,22 @@ export class ChatSession {
     }
 
     /* Said on the info as well as by the rows, since a client with the thread closed sees only the info. */
-    private delegatingChange(events: ChatEvent[]): ChatEvent | null {
-        if (!events.some((event) => event.type === 'item' && isBackgroundWork(event.item))) {
+    private delegatedChange(events: ChatEvent[]): ChatEvent | null {
+        // A message counts as well, since the subagents that settled before it leave the list.
+        if (!events.some((event) => event.type === 'item' && (event.item.kind === 'user' || event.item.kind === 'subagent' || isBackgroundWork(event.item)))) {
             return null;
         }
 
-        const delegating = runningInBackground(this.thread.list()).length > 0;
+        const { info } = this.thread;
+        const items = this.thread.list();
+        const delegating = runningInBackground(items).length > 0;
+        const subagents = subagentSummaries(items);
 
-        if (delegating === (this.thread.info.delegating ?? false)) {
+        if (delegating === (info.delegating ?? false) && JSON.stringify(subagents) === JSON.stringify(info.subagents ?? [])) {
             return null;
         }
 
-        return this.thread.patchInfo({ delegating: delegating || undefined });
+        return this.thread.patchInfo({ delegating: delegating || undefined, subagents: subagents.length === 0 ? undefined : subagents });
     }
 }
 
@@ -3893,7 +4238,7 @@ function settleStoredItem(item: ChatItem, resumeTurnId: string | null, items: re
     }
 
     if (item.kind === 'tool' && item.state === 'running') {
-        return { ...item, state: 'error' };
+        return { ...item, state: 'error', stopped: true };
     }
 
     // Aborted rather than error: the turn did not fail, the machine went down under it. It ended with the last thing it

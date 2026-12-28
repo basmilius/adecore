@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import goalResumeCapture from '../chat/fixtures/codex-0.166.0-goal-resume.json';
+import { playAcpRecording, settle } from '../testing/fake-acp-capture.ts';
 import { inProcess, type FakeIo } from '../testing/fake-cli.ts';
 import { fakeCodexWith, type FakeCodexOptions } from '../testing/fake-codex.ts';
 import { ManualClock } from '../testing/manual-clock.ts';
@@ -151,85 +152,30 @@ function answerTurns(frame: Frame, io: FakeIo): void {
     answerEmpty(frame, io);
 }
 
-async function settle(): Promise<void> {
-    for (let i = 0; i < 8; i++) {
-        await new Promise<void>((resolve) => setImmediate(resolve));
-    }
-}
-
 /*
  * A backend resuming the thread of the capture, against its second process up to the end of the goal turn Codex opened
- * itself, on a manual clock. A recorded frame goes out at its time, and a reply also not before the backend asked for
- * it, under the backend's own id.
+ * itself, on a manual clock. The backend has no person to answer, so the answers one gave in the capture are left out.
  */
 async function resumeGoal(answer: (frame: Frame, io: FakeIo) => void = answerEmpty) {
     const clock = new ManualClock();
     const startedAt = clock.now();
-    const outgoing = recorded.slice(0, recorded.indexOf(goalTurnCompleted) + 1).filter((entry) => entry.dir === 'out');
-    const requests = recorded.filter((entry) => entry.dir === 'in' && entry.frame.id !== undefined && entry.frame.method !== undefined);
-    const ids = new Map<unknown, unknown>();
+
+    const frames = recorded.slice(0, recorded.indexOf(goalTurnCompleted) + 1).filter((entry) => entry.dir === 'out' || entry.frame.method !== undefined);
+
+    const { cli, playTo } = playAcpRecording(frames, clock, (request, io) => answer(request as Frame, io));
     const sent: Array<{ at: number; frame: Frame }> = [];
     const events: BackendEvent[] = [];
-    let io: FakeIo | null = null;
 
-    const blocked = (entry: Recorded): boolean => entry.frame.method === undefined && !ids.has(entry.frame.id);
-
-    const pump = (): void => {
-        for (;;) {
-            const [next] = outgoing;
-
-            if (io === null || next === undefined || blocked(next) || startedAt + next.t > clock.now()) {
-                return;
-            }
-
-            outgoing.shift();
-            io.out(next.frame.method === undefined ? { ...next.frame, id: ids.get(next.frame.id) } : next.frame);
-        }
-    };
-
-    const fake = inProcess((processIo) => {
-        io = processIo;
+    const fake = inProcess((io) => {
+        const program = cli(io);
 
         return {
             onLine: (line) => {
-                const frame = JSON.parse(line) as Frame;
-                sent.push({ at: clock.now() - startedAt, frame });
-
-                if (frame.method === undefined || frame.id === undefined) {
-                    return;
-                }
-
-                const request = requests.find((entry) => entry.frame.method === frame.method);
-
-                if (request === undefined) {
-                    answer(frame, processIo);
-
-                    return;
-                }
-
-                requests.splice(requests.indexOf(request), 1);
-                ids.set(request.frame.id, frame.id);
-                pump();
+                sent.push({ at: clock.now() - startedAt, frame: JSON.parse(line) as Frame });
+                program.onLine(line);
             }
         };
     });
-
-    /* Moves the clock to `at` ms after the process started, delivering every frame due on the way. */
-    const playTo = async (at: number): Promise<void> => {
-        for (;;) {
-            await settle();
-            pump();
-            await settle();
-            const [next] = outgoing;
-            const due = next === undefined || blocked(next) || next.t > at ? at : next.t;
-
-            if (startedAt + due <= clock.now()) {
-                return;
-            }
-
-            clock.advance(startedAt + due - clock.now());
-        }
-    };
 
     const backend = new CodexBackend(
         { ...launch, resume: THREAD, resumeInstructions: 'Capture instruction: end every reply with the word marker.', spawn: fake.spawn },
@@ -292,6 +238,34 @@ test('a Stop during that goal turn ends the prompt waiting for it, which never g
     expect(run.events.filter((event) => event.type === 'turn.done')).toEqual([
         { type: 'turn.done', promptId: 'prompt-1', state: 'aborted', costUsd: 0, native: { turnId: GOAL_TURN } }
     ]);
+});
+
+test('a steer Codex refuses and a held prompt a Stop drops leave the note of the resume for the next prompt', async () => {
+    const run = await resumeGoal((frame, io) => {
+        if (frame.method === 'turn/steer') {
+            io.out({ id: frame.id, error: { code: -32600, message: 'no active turn to steer' } });
+
+            return;
+        }
+
+        answerTurns(frame, io);
+    });
+
+    expect(await run.backend.steerTurn({ ...PROMPT, text: 'steer' })).toBe(false);
+    run.backend.sendTurn(PROMPT);
+    run.backend.interrupt();
+    await run.playTo(HANDSHAKE_DONE);
+    run.backend.sendTurn({ ...PROMPT, promptId: 'prompt-2' });
+    await run.playTo(HANDSHAKE_DONE);
+    await run.backend.dispose();
+
+    const texts = run.sent.flatMap(({ frame }) =>
+        frame.method === 'turn/steer' || frame.method === 'turn/start'
+            ? (frame.params?.input as Array<{ text: string }> | undefined)?.map((block) => block.text)
+            : []
+    );
+
+    expect(texts).toEqual(['Linked context.\n\nsteer', 'Linked context.\n\nhello']);
 });
 
 test('a prompt sent while Codex runs a turn it opened itself without an active goal goes out at once', async () => {

@@ -15,7 +15,7 @@ describe('the plane of columns', () => {
     });
 
     test('draws every part', () => {
-        expect(['bar', 'line', 'area', 'point', 'marker', 'band', 'groups'].every((part) => COLUMNS.draws(part as 'bar'))).toBe(true);
+        expect((['bar', 'line', 'area', 'point', 'marker', 'band', 'groups'] as const).every((part) => COLUMNS.draws(part))).toBe(true);
     });
 });
 
@@ -32,7 +32,7 @@ describe('the plane of rows', () => {
 
     test('draws the bars alone', () => {
         expect(ROWS.draws('bar')).toBe(true);
-        expect(['line', 'area', 'point', 'marker', 'band', 'groups'].some((part) => ROWS.draws(part as 'line'))).toBe(false);
+        expect((['line', 'area', 'point', 'marker', 'band', 'groups'] as const).some((part) => ROWS.draws(part))).toBe(false);
     });
 });
 

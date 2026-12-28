@@ -48,5 +48,5 @@ export const HeadingLevelContext = createContext(2);
 const HEADINGS = ['h2', 'h3', 'h4', 'h5', 'h6'] as const;
 
 export function headingTag(level: number): (typeof HEADINGS)[number] {
-    return HEADINGS[Math.min(Math.max(level, 2), 6) - 2]!;
+    return HEADINGS[Math.min(level, 6) - 2]!;
 }

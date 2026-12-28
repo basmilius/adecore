@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { CHAT_ATTACHMENTS_MAX_BYTES, CHAT_ATTACHMENTS_MAX_COUNT } from '@adecore/agent-contracts';
-import { checkAttachmentLimits, fileBadge, formatBytes, isImageAttachment, uploadBytes } from './attachments';
+import { checkAttachmentLimits, fileBadge, formatBytes, uploadBytes } from './attachments';
 
 function file(name: string, mime: string, bytes: number) {
     return { name, mime, bytes };
@@ -39,18 +39,6 @@ describe('checkAttachmentLimits', () => {
 
     test('rejects empty files before reading them', () => {
         expect(checkAttachmentLimits(0, [file('empty.png', 'image/png', 0)]).rejected[0]?.reason).toBe('Empty file');
-    });
-});
-
-describe('isImageAttachment', () => {
-    test('only an image mime draws as a thumbnail', () => {
-        expect(isImageAttachment('image/webp')).toBe(true);
-        expect(isImageAttachment('application/pdf')).toBe(false);
-    });
-
-    test('reads the type as a label counts it, whatever its case', () => {
-        expect(isImageAttachment('IMAGE/HEIC')).toBe(true);
-        expect(isImageAttachment(' image/png')).toBe(true);
     });
 });
 

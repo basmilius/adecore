@@ -8,7 +8,7 @@ The composer rejects a dropped, pasted or picked file that breaks [the contract'
 
 ## Stored files
 
-A sent attachment is an id and a path on the host's machine. The host's `attachments.useUrl(scopeId, chatId, attachmentId)` returns `{ url, failure }`. Revoke an object URL you made when the hook lets go of it.
+A sent attachment is an id and a path on the host's machine. The host's `attachments.useUrl(scopeId, chatId, attachmentId)` returns `{ url, failure }`. Revoke an object URL you made when the hook lets go of it. Add a stable `key` when the URL changes between mounts, as an object URL does, so a picture that scrolls back into view holds its place while it loads.
 
 ```tsx
 const CHAT_HOST: Partial<ChatHost> = {
@@ -34,7 +34,7 @@ A path picked with `@` lands in the text and in `mentions`, a skill picked with 
 
 For an editor of your own, `findMentionQuery(text, caret)` returns the query the caret stands in, `{ start, query }`, or `null`. `tokenizeChips(text, mentions, skills?, references?)` cuts a text into segments: plain text, a mention, a skill or a `#` reference. `chipText(segment)` is the text a segment stands for, sigil included, so the segments joined spell the text again. A chat a message may point at is a `ProjectChat`, `{ id, title }`.
 
-A file list can drag paths into the composer. The payload is the paths joined by spaces under `MENTION_DRAG_TYPE` (`application/x-adecore-mention`):
+A file list can drag paths into the composer. The payload is a JSON array of the paths under `MENTION_DRAG_TYPE` (`application/x-adecore-mention`):
 
 ```ts
 import { carriesMentions, droppedMentions, writeMentionDrag } from '@adecore/agents-react/chat';
@@ -50,4 +50,4 @@ target.addEventListener('dragover', (event) => {
 target.addEventListener('drop', (event) => insert(droppedMentions(event.dataTransfer!)));
 ```
 
-`writeMentionDrag` also writes the older `LEGACY_MENTION_DRAG_TYPE` unless its third argument is `false`; `carriesMentions` and `droppedMentions` read both. A path with a space does not survive a drag.
+`writeMentionDrag` also writes the older `LEGACY_MENTION_DRAG_TYPE` unless its third argument is `false`; `carriesMentions` and `droppedMentions` read both.

@@ -6,7 +6,7 @@ import { useChatHost } from '../../host/host';
 import { useHostHidesToolCalls } from '../../host/host-hooks';
 import { useChatScope } from '../../scope';
 import { useChatRow } from '../../state/chats';
-import { deriveTimelineRows } from '../logic/timeline';
+import { deriveTimelineRows, latestCardOf } from '../logic/timeline';
 import { EMPTY_TARGET, readTimelineTarget, type TimelineTarget } from '../logic/timeline-target';
 import { useChatPreferences } from '../preferences';
 import { readingWidthStyle } from '../reading-width';
@@ -21,7 +21,7 @@ import { FOLLOW_THRESHOLD_PX, rowRhythm } from './rows/row-rhythm';
 import { Row } from './rows/Rows';
 import { SubagentInfo } from './SubagentInfo';
 import { TimelineMenuPopup } from './TimelineMenu';
-import { useToggleSet } from './useToggleSet';
+import { useOpenCalls, useToggleSet } from './useToggleSet';
 
 const NO_TURNS = new Set<string>();
 
@@ -60,6 +60,7 @@ export function SubagentTimeline({
     };
 
     const groups = useToggleSet(stopFollowing);
+    const calls = useOpenCalls(groups.add);
     const subagents = useToggleSet(stopFollowing);
     // The row being read when an earlier page was asked for, so it stays where it was once that page is in.
     const anchorRef = useRef<ReadingAnchor | null>(null);
@@ -90,13 +91,16 @@ export function SubagentTimeline({
 
     const rows = deriveTimelineRows(state.items, {
         expandedGroups: groups.ids,
+        openCalls: calls.ids,
         expandedTurns: NO_TURNS,
         expandedSubagents: subagents.ids,
         activeTurnId: null,
+        running: state.live,
         commandLooks,
         toolLooks,
         hideTools
     });
+    const latestCard = latestCardOf(rows);
 
     useLayoutEffect(() => {
         const element = scrollRef.current;
@@ -200,7 +204,9 @@ export function SubagentTimeline({
                                                 <Row
                                                     row={row}
                                                     chatId={chatId}
+                                                    latestCard={latestCard}
                                                     toggleGroup={groups.toggle}
+                                                    toggleCall={calls.toggle}
                                                     toggleTurn={() => undefined}
                                                     toggleSubagent={subagents.toggle}
                                                     openSubagent={() => undefined}

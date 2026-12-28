@@ -1,18 +1,8 @@
 import { describe, expect, it } from 'bun:test';
-import { applyContentChanges, endPosition, positionAt } from './edits.ts';
+import { applyContentChanges, positionAt } from './edits.ts';
 import type { ContentChange } from './protocol.ts';
+import { seeded } from './test-transport.ts';
 import { TextMirror } from './text-mirror.ts';
-
-/* A fixed generator, so a failing sequence can be replayed. */
-function seeded(seed: number): () => number {
-    let state = seed;
-
-    return () => {
-        state = (state * 1_103_515_245 + 12_345) % 2_147_483_648;
-
-        return state / 2_147_483_648;
-    };
-}
 
 const PIECES = ['a', 'b', '\r', '\n', '\r\n', '🙂'];
 
@@ -58,7 +48,7 @@ describe('text mirror', () => {
                 expected = applyContentChanges(expected, changes);
                 mirror.applyChanges(changes);
                 expect(mirror.text).toBe(expected);
-                expect(mirror.lineCount).toBe(endPosition(expected).line + 1);
+                expect(mirror.lineCount).toBe(positionAt(expected, expected.length).line + 1);
             }
         }
     });

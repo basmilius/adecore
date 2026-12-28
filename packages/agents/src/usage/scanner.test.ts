@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, open, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, open, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { encodeIndex, type UsageIndex } from './index-file.ts';
+import type { UsageIndex } from './index-file.ts';
 import type { UsageRootPath } from './roots.ts';
 import { UsageScanner, forEachLine } from './scanner.ts';
+import { assistant, codexSession, encodeIndex } from './transcripts.fixture.test.ts';
 
 const made: string[] = [];
 
@@ -31,20 +32,6 @@ async function workspace(): Promise<{ home: string; claude: string; codex: strin
 afterEach(async () => {
     await Promise.all(made.splice(0).map((path) => rm(path, { recursive: true, force: true })));
 });
-
-function assistant(id: string, seconds: number, output: number): string {
-    return `${JSON.stringify({
-        type: 'assistant',
-        timestamp: new Date(Date.parse('2026-09-10T09:00:00.000Z') + seconds * 1000).toISOString(),
-        sessionId: 's-1',
-        cwd: '/work/repo',
-        message: {
-            id,
-            model: 'claude-opus-5',
-            usage: { input_tokens: 10, cache_read_input_tokens: 100, cache_creation_input_tokens: 20, output_tokens: output }
-        }
-    })}\n`;
-}
 
 /* A session's `usage.json` as Grok writes it, the session totals left out since the reader goes by turn. */
 function grokUsage(turns: ReadonlyArray<Record<string, unknown>>): string {
@@ -154,20 +141,7 @@ describe('the usage scanner', () => {
         const { home, claude, codex, roots } = await workspace();
         await writeFile(join(claude, 'a.jsonl'), assistant('msg_1', 0, 40) + assistant('msg_2', 5, 60));
         await mkdir(join(codex, '2026'), { recursive: true });
-
-        await writeFile(
-            join(codex, '2026', 'b.jsonl'),
-            [
-                JSON.stringify({ type: 'session_meta', timestamp: '2026-09-10T09:00:00.000Z', payload: { id: 't-1', cwd: '/work/repo' } }),
-                JSON.stringify({ type: 'turn_context', timestamp: '2026-09-10T09:00:01.000Z', payload: { model: 'gpt-5.6-sol' } }),
-                JSON.stringify({
-                    type: 'event_msg',
-                    timestamp: '2026-09-10T09:00:02.000Z',
-                    payload: { type: 'token_count', info: { total_token_usage: { input_tokens: 500, cached_input_tokens: 400, output_tokens: 30 } } }
-                }),
-                ''
-            ].join('\n')
-        );
+        await writeFile(join(codex, '2026', 'b.jsonl'), codexSession('t-1'));
 
         const scanner = new UsageScanner(home, roots);
         const first = await scanner.scan();
@@ -356,18 +330,6 @@ describe('the usage scanner', () => {
         expect(scanner.records()).toHaveLength(3);
     });
 
-    const codexSession = (threadId: string, input: number): string =>
-        [
-            JSON.stringify({ type: 'session_meta', timestamp: '2026-09-10T09:00:00.000Z', payload: { id: threadId, cwd: '/work/repo' } }),
-            JSON.stringify({ type: 'turn_context', timestamp: '2026-09-10T09:00:01.000Z', payload: { model: 'gpt-5.6-sol' } }),
-            JSON.stringify({
-                type: 'event_msg',
-                timestamp: '2026-09-10T09:00:02.000Z',
-                payload: { type: 'token_count', info: { total_token_usage: { input_tokens: input, cached_input_tokens: 0, output_tokens: 30 } } }
-            }),
-            ''
-        ].join('\n');
-
     test('gives a record the one account of its folder, and in a folder accounts share the account that ran its session', async () => {
         const { home, claude, codex } = await workspace();
         const work = join(home, 'claude_work', 'projects');
@@ -447,6 +409,110 @@ describe('the usage scanner', () => {
         expect(report.changedFiles).toBe(0);
         expect(scanner.records()).toHaveLength(2);
         expect(scanner.records().every((record) => record.account === undefined)).toBe(true);
+    });
+});
+
+describe('where the scanner looks', () => {
+    const NAME = 'rollout-2026-09-10T11-00-00-00000000-0000-7000-8000-000000000001.jsonl';
+
+    test('counts an archived Codex session', async () => {
+        const { home, codex, roots } = await workspace();
+        const archive = join(codex, '..', 'archived_sessions');
+        await mkdir(archive, { recursive: true });
+        await writeFile(join(archive, NAME), codexSession('archived'));
+
+        const scanner = new UsageScanner(home, roots);
+        expect((await scanner.scan()).files).toBe(1);
+        expect(scanner.records().map((record) => record.sessionId)).toEqual(['archived']);
+    });
+
+    test('counts a session once when it moves to the archive and back, or stands in both', async () => {
+        const { home, codex, roots } = await workspace();
+        const day = join(codex, '2026', '09', '10');
+        const archive = join(codex, '..', 'archived_sessions');
+        await mkdir(day, { recursive: true });
+        await mkdir(archive, { recursive: true });
+        await writeFile(join(day, NAME), codexSession('moved'));
+
+        const scanner = new UsageScanner(home, roots);
+        await scanner.scan();
+
+        await rename(join(day, NAME), join(archive, NAME));
+        expect((await scanner.scan()).changedFiles).toBe(0);
+        expect(scanner.records()).toHaveLength(1);
+
+        const later = new UsageScanner(home, roots);
+        await later.scan();
+        expect(later.records()).toHaveLength(1);
+
+        await writeFile(join(day, NAME), codexSession('moved'));
+        expect((await later.scan()).files).toBe(1);
+        expect(later.records()).toHaveLength(1);
+    });
+
+    test('counts a session that was archived before it was ever scanned once after it comes back', async () => {
+        const { home, codex, roots } = await workspace();
+        const day = join(codex, '2026', '09', '10');
+        const archive = join(codex, '..', 'archived_sessions');
+        await mkdir(day, { recursive: true });
+        await mkdir(archive, { recursive: true });
+        await writeFile(join(archive, NAME), codexSession('returned'));
+
+        const scanner = new UsageScanner(home, roots);
+        await scanner.scan();
+        await rename(join(archive, NAME), join(day, NAME));
+        await scanner.scan();
+        expect(scanner.records()).toHaveLength(1);
+    });
+
+    test('follows a project folder that is a link, without reading a folder twice or going round', async () => {
+        const { home, claude, roots } = await workspace();
+        const elsewhere = join(claude, '..', '..', 'elsewhere');
+        const own = join(claude, '-work-own');
+        await mkdir(elsewhere, { recursive: true });
+        await mkdir(own, { recursive: true });
+        await writeFile(join(elsewhere, 'linked.jsonl'), assistant('linked', 0, 1));
+        await writeFile(join(own, 'own.jsonl'), assistant('own', 1, 2));
+        await symlink(elsewhere, join(claude, '-work-linked'), 'junction');
+        await symlink(own, join(claude, '-work-alias'), 'junction');
+        await symlink(claude, join(elsewhere, 'loop'), 'junction');
+
+        const scanner = new UsageScanner(home, roots);
+        expect(await scanner.scan()).toMatchObject({ files: 2, changedFiles: 2 });
+        expect(
+            scanner
+                .records()
+                .map((record) => record.totals.output)
+                .sort()
+        ).toEqual([1, 2]);
+    });
+
+    test.each([
+        ['a folder in another root', ['2026']],
+        ['the folder above another root', ['..']],
+        ['the archive beside another root', ['..', 'archived_sessions']]
+    ])('counts a session once when a root links to %s, whichever is read first', async (_shape, target) => {
+        const { home, codex } = await workspace();
+        const other = join(codex, '..', '..', 'codex-work', 'sessions');
+        const archive = join(codex, '..', 'archived_sessions');
+        await mkdir(join(codex, '2026'), { recursive: true });
+        await mkdir(archive);
+        await mkdir(other, { recursive: true });
+        await writeFile(join(codex, '2026', NAME), codexSession('live'));
+        await writeFile(join(archive, NAME.replace('0001.jsonl', '0002.jsonl')), codexSession('archived'));
+        await symlink(join(codex, ...target), join(other, 'linked'), 'junction');
+
+        const own: UsageRootPath = { provider: 'codex', path: codex };
+        const linking: UsageRootPath = { provider: 'codex', path: other, accounts: ['codex-work'] };
+
+        for (const [name, roots] of Object.entries({ first: [own, linking], last: [linking, own] })) {
+            const scanner = new UsageScanner(join(home, name), roots);
+            expect((await scanner.scan()).files).toBe(2);
+            expect(scanner.records().map((record) => [record.sessionId, record.account])).toEqual([
+                ['live', undefined],
+                ['archived', undefined]
+            ]);
+        }
     });
 });
 

@@ -1,8 +1,11 @@
 import type { ChatAttachmentUpload } from '@adecore/agent-contracts';
+import { create } from 'zustand';
 import { persistedJson } from '../persisted-json';
-import { chatStorageKey, chatStorageLegacyKeys, createChatStore } from '../storage';
+import { chatStorageAdapter, chatStorageKey, chatStorageLegacyKeys, createChatStore } from '../storage';
 import { checkAttachmentLimits, uploadBytes } from './attachments';
+import { createComposerRegistry } from './composer-registry';
 import { restoredImageRefs, shiftImageRefs, storedImageRefs, toWire, validImageRefs, withLineFeeds, type ImageRef, type StoredImageRef } from './image-refs';
+import { chipRanges, presentReferences } from './mentions';
 import { withQuote } from './quote';
 
 function storageKey(): string {
@@ -35,8 +38,8 @@ export interface ChatDraft {
 
 export const EMPTY_DRAFT: ChatDraft = { text: '', mentions: [], skills: [], chats: [], attachments: [], quote: '', quoteSource: null, references: [] };
 
-// Older records only had text; the rest is filled in on read.
-type DraftRecord = {
+/* A draft as JSON, in storage or on its way to another device. Older records only had text; the rest is filled in on read. */
+export interface PackedDraft {
     text: string;
     mentions?: string[];
     skills?: string[];
@@ -48,11 +51,11 @@ type DraftRecord = {
     referenceNames?: Record<string, string>;
     // Only beside the files they point into; a record without files holds the wire's labels in its text.
     imageRefs?: StoredImageRef[];
-};
+}
 
-const storage = persistedJson<Record<string, DraftRecord>>(
+const storage = persistedJson<Record<string, PackedDraft>>(
     storageKey,
-    (raw) => (raw ? (JSON.parse(raw) as Record<string, DraftRecord>) : {}),
+    (raw) => (raw ? (JSON.parse(raw) as Record<string, PackedDraft>) : {}),
     {},
     () => chatStorageLegacyKeys('drafts')
 );
@@ -96,17 +99,100 @@ function trackDraft(chatId: string, held: boolean): void {
     useDrafts.setState({ ids: held ? [...ids, chatId] : ids.filter((id) => id !== chatId) });
 }
 
+interface UnstoredDrafts {
+    /*
+     * The drafts whose files storage did not take, whole, by chat, each with the record it got instead. The
+     * next composer of the chat finds the files here for as long as the page lives.
+     */
+    byChat: Record<string, { draft: ChatDraft; record: string }>;
+
+    /* The chats whose draft storage did not take at all, not even without its files. */
+    refused: readonly string[];
+}
+
+const useUnstoredDrafts = create<UnstoredDrafts>(() => ({ byChat: {}, refused: [] }));
+
+/* What of a chat's draft ends with the page, the whole of it or its files; null where the app keeps nothing past it anyway. */
+export function useUnstoredPart(chatId: string): 'draft' | 'files' | null {
+    return useUnstoredDrafts((state) => {
+        if (!chatStorageAdapter()) {
+            return null;
+        }
+
+        return state.refused.includes(chatId) ? 'draft' : state.byChat[chatId] === undefined ? null : 'files';
+    });
+}
+
+/* Every draft goes to storage in one record, so a write it takes keeps what it refused before as well. */
+function writeDrafts(drafts: Record<string, PackedDraft>): boolean {
+    const stored = storage.write(drafts);
+
+    if (stored && useUnstoredDrafts.getState().refused.length > 0) {
+        useUnstoredDrafts.setState({ refused: [] });
+    }
+
+    return stored;
+}
+
+function trackRefused(chatId: string): void {
+    const { refused } = useUnstoredDrafts.getState();
+
+    if (!refused.includes(chatId)) {
+        useUnstoredDrafts.setState({ refused: [...refused, chatId] });
+    }
+}
+
+function trackUnstored(chatId: string, unstored: { draft: ChatDraft; record: string } | null): void {
+    const { [chatId]: known, ...others } = useUnstoredDrafts.getState().byChat;
+
+    if (unstored !== null || known !== undefined) {
+        useUnstoredDrafts.setState({ byChat: unstored === null ? others : { ...others, [chatId]: unstored } });
+    }
+}
+
 /* An unsent prompt per chat node, kept across reloads so a half-written message is never lost. */
 export function readDraft(chatId: string): ChatDraft {
     // What was typed a moment ago is the draft, whether or not storage has it yet.
     flushDrafts();
 
+    const draft = storedDraft(chatId);
+
+    // Another window may have written it since, and a composer that opens with that draft changed nothing.
+    if (listeners.size > 0) {
+        lastKnown.set(chatId, draft);
+    }
+
+    return draft;
+}
+
+function storedDraft(chatId: string): ChatDraft {
     const record = storage.read()[chatId];
 
     if (!record) {
         return EMPTY_DRAFT;
     }
 
+    const unstored = useUnstoredDrafts.getState().byChat[chatId];
+
+    // Another window may have written this draft since, and then the one held here is the older of the two.
+    if (unstored !== undefined && unstored.record === JSON.stringify(record)) {
+        return unstored.draft;
+    }
+
+    return unpackDraft(record);
+}
+
+/*
+ * A draft as JSON, for a host that carries it to another device. The places where the text names a
+ * file are kept by the file's place in the list, since `imageRefs` only means something on this page.
+ * Without its files the text holds the labels a person can read in their place.
+ */
+export function packDraft(draft: ChatDraft, { files = true }: { files?: boolean } = {}): PackedDraft {
+    return recordOf(draft, files);
+}
+
+/* The draft a `packDraft` came from. What it leaves out is empty. */
+export function unpackDraft(record: PackedDraft): ChatDraft {
     const attachments = record.attachments ?? [];
     const imageRefs = restoredImageRefs(record.text, record.imageRefs, attachments);
 
@@ -140,11 +226,16 @@ let pendingTimer: ReturnType<typeof setTimeout> | null = null;
  * since it costs no storage.
  */
 export function writeDraftSoon(chatId: string, draft: ChatDraft): void {
+    const changed = noteDraft(chatId, draft);
     pending.set(chatId, draft);
     trackDraft(chatId, !isEmptyDraft(draft));
 
     if (pendingTimer === null) {
         pendingTimer = setTimeout(flushDrafts, DRAFT_WRITE_DELAY_MS);
+    }
+
+    if (changed) {
+        tellListeners(chatId, draft);
     }
 }
 
@@ -161,6 +252,16 @@ export function flushDrafts(): void {
 }
 
 export function writeDraft(chatId: string, draft: ChatDraft): void {
+    const changed = noteDraft(chatId, draft);
+
+    storeDraft(chatId, draft);
+
+    if (changed) {
+        tellListeners(chatId, draft);
+    }
+}
+
+function storeDraft(chatId: string, draft: ChatDraft): void {
     // A draft that waited is older than this one.
     pending.delete(chatId);
 
@@ -168,24 +269,33 @@ export function writeDraft(chatId: string, draft: ChatDraft): void {
     trackDraft(chatId, !isEmptyDraft(draft));
 
     if (isEmptyDraft(draft)) {
+        trackUnstored(chatId, null);
         delete drafts[chatId];
-        storage.write(drafts);
+        writeDrafts(drafts);
 
         return;
     }
 
     drafts[chatId] = recordOf(draft, true);
 
-    if (storage.write(drafts)) {
+    if (writeDrafts(drafts)) {
+        trackUnstored(chatId, null);
+
         return;
     }
 
     // A file can outgrow the storage quota; the text is the part worth keeping then.
-    drafts[chatId] = recordOf(draft, false);
-    storage.write(drafts);
+    const record = recordOf(draft, false);
+    drafts[chatId] = record;
+
+    if (!writeDrafts(drafts)) {
+        trackRefused(chatId);
+    }
+
+    trackUnstored(chatId, draft.attachments.length === 0 ? null : { draft, record: JSON.stringify(record) });
 }
 
-function recordOf(draft: ChatDraft, withFiles: boolean): DraftRecord {
+function recordOf(draft: ChatDraft, withFiles: boolean): PackedDraft {
     const imageRefs = withFiles ? storedImageRefs(draft) : [];
 
     return {
@@ -203,8 +313,96 @@ function recordOf(draft: ChatDraft, withFiles: boolean): DraftRecord {
     };
 }
 
-function namesOf(draft: ChatDraft): Pick<DraftRecord, 'referenceNames'> {
+function namesOf(draft: ChatDraft): Pick<PackedDraft, 'referenceNames'> {
     return draft.referenceNames === undefined ? {} : { referenceNames: draft.referenceNames };
+}
+
+type DraftListener = (chatId: string, draft: ChatDraft) => void;
+
+const listeners = new Set<DraftListener>();
+
+/* The draft each chat had when it last changed, kept only while somebody listens. */
+const lastKnown = new Map<string, ChatDraft>();
+
+/*
+ * Tells a host each time a person's draft changes: typed, given a file or a pick, offered to, or
+ * emptied by a send. It is called on every keystroke, so whoever sends it on waits a moment first. A
+ * draft written as it already was is no change, and neither is one that `setDraft` put there, so two
+ * devices that follow each other never echo.
+ */
+export function listenDrafts(listener: DraftListener): () => void {
+    // An entry of its own, so the same function given twice is two listeners.
+    const entry: DraftListener = (chatId, draft) => listener(chatId, draft);
+    listeners.add(entry);
+
+    return () => {
+        listeners.delete(entry);
+
+        if (listeners.size === 0) {
+            lastKnown.clear();
+        }
+    };
+}
+
+/* Remembers the draft and says whether it differs from the one before it. Read ahead of the write, while storage still holds that one. */
+function noteDraft(chatId: string, draft: ChatDraft): boolean {
+    if (listeners.size === 0) {
+        return false;
+    }
+
+    const before = lastKnown.get(chatId) ?? pending.get(chatId) ?? storedDraft(chatId);
+    lastKnown.set(chatId, draft);
+
+    return !sameDraft(before, draft);
+}
+
+function tellListeners(chatId: string, draft: ChatDraft): void {
+    for (const listener of [...listeners]) {
+        // One that fails keeps nobody else from the draft, nor the message that empties the box from going out.
+        try {
+            listener(chatId, draft);
+        } catch (error) {
+            console.error('A listener for drafts failed.', error);
+        }
+    }
+}
+
+function sameList(first: readonly string[], second: readonly string[]): boolean {
+    return first.length === second.length && first.every((entry, index) => entry === second[index]);
+}
+
+function sameFiles(first: readonly ChatAttachmentUpload[], second: readonly ChatAttachmentUpload[]): boolean {
+    return (
+        first.length === second.length &&
+        first.every((upload, index) => {
+            const other = second[index]!;
+
+            return upload === other || (upload.name === other.name && upload.mime === other.mime && upload.data === other.data);
+        })
+    );
+}
+
+function sameNames(first: Readonly<Record<string, string>> = {}, second: Readonly<Record<string, string>> = {}): boolean {
+    const ids = Object.keys(first);
+
+    return ids.length === Object.keys(second).length && ids.every((id) => first[id] === second[id]);
+}
+
+function sameDraft(first: ChatDraft, second: ChatDraft): boolean {
+    return (
+        first === second ||
+        (first.text === second.text &&
+            first.quote === second.quote &&
+            first.quoteSource === second.quoteSource &&
+            sameList(first.mentions, second.mentions) &&
+            sameList(first.skills, second.skills) &&
+            sameList(first.chats, second.chats) &&
+            sameList(first.references, second.references) &&
+            sameNames(first.referenceNames, second.referenceNames) &&
+            sameFiles(first.attachments, second.attachments) &&
+            // By place, since a file read from storage again has another key.
+            JSON.stringify(storedImageRefs(first)) === JSON.stringify(storedImageRefs(second)))
+    );
 }
 
 /* Text handed to a draft from outside the composer goes under what was already typed, never over it. */
@@ -212,8 +410,62 @@ export function joinDraftText(current: string, added: string): string {
     return current.trim() === '' ? added : `${current.replace(/\s+$/, '')}\n\n${added}`;
 }
 
-function union(first: readonly string[], second: readonly string[]): string[] {
+export function union(first: readonly string[], second: readonly string[]): string[] {
     return [...first, ...second.filter((entry) => !first.includes(entry))];
+}
+
+type Spelled = Pick<ChatDraft, 'text' | 'referenceNames'>;
+
+function spelledIn({ text, referenceNames = {} }: Spelled): string[] {
+    const tokens = Object.entries(referenceNames).map(([id, name]) => ({ id, name }));
+
+    return presentReferences(text, Object.keys(referenceNames), tokens);
+}
+
+/*
+ * What two drafts call what they point at, once they are one, which holds one name per id. A draft keeps
+ * the name of a pick a person deleted again, so the name that stands in a text goes first. Where both
+ * texts hold another name for the same thing, the one below takes over that of the one above. Where they
+ * hold one name for two things, the one below gets a number, since a name finds what it stands for.
+ */
+function spelledAlike(above: Spelled, below: ChatDraft): { below: Pick<ChatDraft, 'text' | 'imageRefs'>; names: Record<string, string> } {
+    const both = { ...below.referenceNames, ...above.referenceNames };
+    const names: Record<string, string> = {};
+
+    const give = (id: string, name: string): void => {
+        if (Object.hasOwn(names, id)) {
+            return;
+        }
+
+        const taken = new Set(Object.values(names));
+        let given = name;
+
+        // Nor a name that stands in a text already, where the number is a word of the sentence.
+        for (let number = 2; taken.has(given) || (given !== name && [above, below].some(({ text }) => text.includes(`#${given}`))); number++) {
+            given = `${name} ${number}`;
+        }
+
+        names[id] = given;
+    };
+
+    spelledIn(above).forEach((id) => give(id, above.referenceNames![id]!));
+    spelledIn(below).forEach((id) => give(id, below.referenceNames![id]!));
+    Object.entries(both).forEach(([id, name]) => give(id, name));
+
+    let { text, imageRefs } = below;
+    const tokens = Object.entries(below.referenceNames ?? {}).map(([id, name]) => ({ id, name }));
+
+    const renamed = chipRanges(text, [], [], [], tokens).filter(({ kind, value }) => kind === 'reference' && names[value] !== below.referenceNames![value]);
+
+    // From the end, so the ranges before it stay where they are.
+    for (const { from, to, value } of renamed.reverse()) {
+        const token = `#${names[value]}`;
+        text = `${text.slice(0, from)}${token}${text.slice(to)}`;
+        const by = token.length - (to - from);
+        imageRefs = imageRefs?.map((ref) => (ref.from >= to ? { ...ref, from: ref.from + by, to: ref.to + by } : ref));
+    }
+
+    return { below: { text, imageRefs }, names };
 }
 
 /* The room in a draft that is spoken for by files still being read into it: they are not in it yet, and nothing else may take their place. */
@@ -251,13 +503,13 @@ export function takeBackIntoDraft(
     }
 
     const alone = current.text.trim() === '';
-    const text = alone ? taken.text : joinDraftText(taken.text, current.text);
+    const { below, names } = spelledAlike(taken, current);
+    const text = alone ? taken.text : joinDraftText(taken.text, below.text);
     const attachments = [...taken.attachments, ...current.attachments];
-    const names = { ...taken.referenceNames, ...current.referenceNames };
 
     const imageRefs = validImageRefs(
         text,
-        [...(taken.imageRefs ?? []), ...(alone ? [] : shiftImageRefs(current.imageRefs ?? [], text.length - current.text.length))],
+        [...(taken.imageRefs ?? []), ...(alone ? [] : shiftImageRefs(below.imageRefs ?? [], text.length - below.text.length))],
         attachments
     );
 
@@ -316,10 +568,8 @@ const LABEL = /\[(?:Image|File) #[1-9][0-9]{0,2}\]/;
  * never disagree.
  *
  * A text that holds a label keeps the indentation its reading rests on (`trimmedAsRead`), whoever
- * wrote that label. A message taken back from the queue holds the labels it had in code as plain
- * characters, with no pill on them: they were code because of that indentation, and they must be
- * code again when the message is sent a second time. A text without a label leaves trimmed, byte for
- * byte as it always did.
+ * wrote that label: a message taken back from the queue holds the labels it had in code as plain
+ * characters, with no pill on them.
  */
 export function outgoingText(draft: ChatDraft): string {
     const { text } = toWire(draft);
@@ -364,19 +614,46 @@ export function giveBackUnsent(
     return ownQuote ? { draft: { ...merged.draft, quote: unsent.quote, quoteSource: unsent.quoteSource }, rejected: merged.rejected } : merged;
 }
 
+/*
+ * Two drafts of one chat as one, the first above the second, for a person who keeps both. The files
+ * of the first have to fit beside those of the second: when they do not, the second comes back as it
+ * was with the files that stood in the way.
+ */
+export function joinDrafts(above: ChatDraft, below: ChatDraft): { draft: ChatDraft; rejected: Array<{ name: string; reason: string }> } {
+    return giveBackUnsent(below, above);
+}
+
+const replacers = createComposerRegistry<(draft: ChatDraft) => void>();
+
+export function takeDraftReplacements(chatId: string, take: (draft: ChatDraft) => void): () => void {
+    return replacers.register(chatId, take);
+}
+
+/*
+ * Puts another draft in a chat in place of the one it holds, such as one typed on another device. A
+ * mounted composer shows it at once; one with a queued message open keeps that message and shows the
+ * draft after it. A file still being read is left out, and a send that waits for one is called off.
+ */
+export function setDraft(chatId: string, draft: ChatDraft): void {
+    const read = draftWithLineFeeds(draft);
+    // The editor leaves out a place that names no file, which would come back as a change nobody made.
+    const next = read.imageRefs === undefined ? read : { ...read, imageRefs: validImageRefs(read.text, read.imageRefs, read.attachments) };
+
+    if (listeners.size > 0) {
+        lastKnown.set(chatId, next);
+    }
+
+    storeDraft(chatId, next);
+    replacers.latest(chatId)?.(next);
+}
+
 type DraftTaker = (text: string) => void;
 
-/* The composers on screen, by chat. One that is not mounted reads what was offered from storage when it is. */
-const takers = new Map<string, DraftTaker>();
+/* A composer that is not mounted reads what was offered from storage when it is. */
+const takers = createComposerRegistry<DraftTaker>();
 
 export function takeDraftOffers(chatId: string, take: DraftTaker): () => void {
-    takers.set(chatId, take);
-
-    return () => {
-        if (takers.get(chatId) === take) {
-            takers.delete(chatId);
-        }
-    };
+    return takers.register(chatId, take);
 }
 
 /*
@@ -384,7 +661,7 @@ export function takeDraftOffers(chatId: string, take: DraftTaker): () => void {
  * composer owns its draft and writes it back to storage itself, so it has to be the one to take it.
  */
 export function offerDraft(chatId: string, text: string): void {
-    const take = takers.get(chatId);
+    const take = takers.latest(chatId);
 
     if (take) {
         take(text);

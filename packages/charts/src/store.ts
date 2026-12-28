@@ -19,8 +19,9 @@ export interface SeriesEntry {
     readonly valueLabels: boolean;
     /* What a column dims to when it is out of focus, which the labels under it follow; columns only. */
     readonly dimOpacity?: number;
-    /* The room its value labels take past the end of the longest bar of a horizontal chart; 0 without them. */
+    /* The room its value labels take right of the longest bar of a horizontal chart, and left of the longest negative one. */
     readonly endRoom?: number;
+    readonly startRoom?: number;
 }
 
 export interface RuleEntry {
@@ -70,11 +71,6 @@ interface XAxisEntry {
     readonly format: ((x: ChartX) => string) | undefined;
 }
 
-interface ChartFormats {
-    /* The title of the x axis, which names the x where a point is read out. */
-    readonly xTitle?: string;
-}
-
 export interface ChartStore {
     subscribe(listener: () => void): () => void;
     series(): ReadonlyMap<string, SeriesEntry>;
@@ -84,7 +80,8 @@ export interface ChartStore {
     markers(): ReadonlyMap<string, MarkerEntry>;
     bands(): ReadonlyMap<string, BandEntry>;
     rules(): ReadonlyMap<string, RuleEntry>;
-    formats(): ChartFormats;
+    /* The title of the x axis, which names the x where a point is read out. */
+    xTitle(): string | undefined;
     setSeries(id: string, entry: SeriesEntry | null): void;
     setAxis(axis: keyof AxisSizes, size: number | null): void;
     setXAxis(id: string, entry: XAxisEntry | null): void;
@@ -92,7 +89,7 @@ export interface ChartStore {
     setMarker(id: string, entry: MarkerEntry | null): void;
     setRule(id: string, entry: RuleEntry | null): void;
     setBand(id: string, entry: BandEntry | null): void;
-    setFormat<Axis extends keyof ChartFormats>(axis: Axis, format: ChartFormats[Axis]): void;
+    setXTitle(title: string | undefined): void;
 }
 
 function same(one: unknown, other: unknown): boolean {
@@ -114,7 +111,7 @@ function sameEntry(one: object | undefined, other: object): boolean {
 export function createChartStore(): ChartStore {
     const listeners = new Set<() => void>();
     let axes: AxisSizes = { end: null, start: null };
-    let formats: ChartFormats = {};
+    let xTitle: string | undefined;
 
     const emit = (): void => {
         for (const listener of listeners) {
@@ -168,7 +165,7 @@ export function createChartStore(): ChartStore {
         markers: markers.get,
         rules: rules.get,
         bands: bands.get,
-        formats: () => formats,
+        xTitle: () => xTitle,
         setSeries: series.set,
         setAxis(axis, size) {
             if (axes[axis] !== size) {
@@ -181,9 +178,9 @@ export function createChartStore(): ChartStore {
         setRule: rules.set,
         setMarker: markers.set,
         setBand: bands.set,
-        setFormat(axis, format) {
-            if (formats[axis] !== format) {
-                formats = { ...formats, [axis]: format };
+        setXTitle(title) {
+            if (xTitle !== title) {
+                xTitle = title;
                 emit();
             }
         }

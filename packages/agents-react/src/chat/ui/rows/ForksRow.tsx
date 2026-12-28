@@ -1,84 +1,54 @@
-import { Icon, Menu } from '@adecore/ui';
-import { ChevronRight, GitFork } from 'lucide-react';
+import { Icon } from '@adecore/ui';
+import { GitFork } from 'lucide-react';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useHostChatPlace } from '../../../host/host-hooks';
 import { useForkIdsAfter } from '../../forks';
-import { ROW_GUTTER } from '../icons';
+import { Line } from './Line';
+import { LINE_CHILDREN } from './line-look';
 
-const LINE = '-mx-1 mb-0.5 flex h-7 items-center gap-2 rounded-md px-1 text-xs text-text-muted';
-const LINK = `${LINE} hover:bg-surface-hover hover:text-text data-[popup-open]:bg-surface-hover data-[popup-open]:text-text`;
-
-/*
- * Under a turn that forks went on after, the way over to them: one fork opens at once, more open a
- * menu of them by name.
- */
+/* Under a turn that forks went on after: how many, and the way over to each of them behind it. */
 export function ForksRow({ chatId, turnId }: { chatId: string; turnId: string }) {
     const { t } = useTranslation('agent-chat');
+    const [open, setOpen] = useState(false);
     const forks = useForkIdsAfter(chatId, turnId);
-    const label = t('work.forksAfter', { count: forks.length });
 
     if (forks.length === 0) {
         return null;
     }
 
-    if (forks.length === 1) {
-        return <OneFork forkId={forks[0]!} label={label} />;
-    }
-
     return (
-        <div className="flex">
-            <Menu.Root>
-                <Menu.Trigger className={LINK}>
-                    <ForksLabel label={label} />
-                </Menu.Trigger>
-                <Menu.Popup className="min-w-48">
+        <div>
+            <Line icon={<Icon icon={GitFork} size={12} />} open={open} onToggle={() => setOpen((was) => !was)}>
+                <span className="min-w-0 truncate tabular-nums">{t('work.forksAfter', { count: forks.length })}</span>
+            </Line>
+            {open && (
+                <div className={LINE_CHILDREN}>
                     {forks.map((forkId) => (
-                        <ForkItem key={forkId} forkId={forkId} />
+                        <ForkLine key={forkId} forkId={forkId} />
                     ))}
-                </Menu.Popup>
-            </Menu.Root>
-        </div>
-    );
-}
-
-function ForksLabel({ label, link = true }: { label: string; link?: boolean }) {
-    return (
-        <>
-            <span className={ROW_GUTTER}>
-                <Icon icon={GitFork} size={12} />
-            </span>
-            {label}
-            {link && <Icon icon={ChevronRight} size={12} />}
-        </>
-    );
-}
-
-// A fork no longer in this project has nowhere to lead, so it only says it is there.
-function OneFork({ forkId, label }: { forkId: string; label: string }) {
-    const place = useHostChatPlace(forkId);
-
-    return (
-        <div className="flex">
-            {place.title === null ? (
-                <span className={LINE}>
-                    <ForksLabel label={label} link={false} />
-                </span>
-            ) : (
-                <button className={LINK} onClick={place.go}>
-                    <ForksLabel label={label} />
-                </button>
+                </div>
             )}
         </div>
     );
 }
 
-function ForkItem({ forkId }: { forkId: string }) {
+/* A fork no longer in this project has nowhere to lead, so it only says it is there. */
+function ForkLine({ forkId }: { forkId: string }) {
     const { t } = useTranslation('agent-chat');
     const place = useHostChatPlace(forkId);
 
+    if (place.title === null) {
+        return <Line icon={<Icon icon={GitFork} size={12} />}>{t('fork.pill.label')}</Line>;
+    }
+
     return (
-        <Menu.Item disabled={place.title === null} onClick={place.go}>
-            <Icon icon={GitFork} size={14} /> <span className="truncate">{place.title ?? t('fork.pill.label')}</span>
-        </Menu.Item>
+        <button
+            type="button"
+            className="-mx-2 flex w-[calc(100%+16px)] rounded-lg px-2 py-1 text-left text-xs text-text hover:bg-surface-hover"
+            onClick={place.go}
+        >
+            <span className="truncate">{place.title}</span>
+        </button>
     );
 }

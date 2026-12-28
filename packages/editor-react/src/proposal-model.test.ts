@@ -13,10 +13,7 @@ import {
     replaceRange,
     textInRange
 } from './proposal-model.ts';
-
-function at(line: number, character: number) {
-    return { line, character };
-}
+import { at } from './test-support.ts';
 
 describe('the answer of an inline edit', () => {
     test('is the replacement block and what was said around it', () => {

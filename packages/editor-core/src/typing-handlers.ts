@@ -1,13 +1,6 @@
-import type { EditSource } from './edit-source.ts';
+import type { CaretEdit, EditSource } from './edit-source.ts';
+import { isPlainScript } from './lexical.ts';
 import type { TextEdit } from './types.ts';
-
-/* A change of text in one place and where the caret stands in what replaces it. */
-interface HandlerEdit {
-    from: number;
-    to: number;
-    text: string;
-    caret: number;
-}
 
 const quotes = /["'`]/;
 
@@ -38,6 +31,19 @@ function quotesIn(body: string, selected: string, typed: string): { index: numbe
     return found;
 }
 
+/* Where the first `quote` without a backslash before it stands in the rest of a string, or -1. */
+function closingQuote(rest: string, quote: string): number {
+    for (let at = 0; at < rest.length; at++) {
+        if (rest[at] === '\\') {
+            at++;
+        } else if (rest[at] === quote) {
+            return at;
+        }
+    }
+
+    return -1;
+}
+
 /* The string that has the quote at `offset` for its opening or its closing quote, on that line. */
 function stringAround(source: EditSource, offset: number, quote: string): { start: number; end: number } | null {
     const line = source.line(source.lineAt(offset));
@@ -47,30 +53,16 @@ function stringAround(source: EditSource, offset: number, quote: string): { star
     const inString = (mode: string): boolean => mode === 'quote' || mode === 'template';
 
     if (before.mode === 'code' && inString(after.mode) && after.quote === quote) {
-        const text = source.slice(offset + 1, line.end);
+        const close = closingQuote(source.slice(offset + 1, line.end), quote);
 
-        for (let at = 0; at < text.length; at++) {
-            if (text[at] === '\\') {
-                at++;
-            } else if (text[at] === quote) {
-                return { start: offset, end: offset + 1 + at };
-            }
-        }
-
-        return null;
+        return close === -1 ? null : { start: offset, end: offset + 1 + close };
     }
 
     if (inString(before.mode) && before.quote === quote && !before.escaped && after.mode === 'code') {
         const text = source.slice(line.start, offset);
 
         for (let at = text.length - 1; at >= 0; at--) {
-            let slashes = 0;
-
-            while (at - slashes - 1 >= 0 && text[at - slashes - 1] === '\\') {
-                slashes++;
-            }
-
-            if (text[at] === quote && slashes % 2 === 0) {
+            if (text[at] === quote && !escapedIn(text, at)) {
                 return { start: line.start + at, end: offset };
             }
         }
@@ -83,7 +75,7 @@ function stringAround(source: EditSource, offset: number, quote: string): { star
  * A quote typed over a selected quote of a string turns that string's own quotes into the typed
  * one, escaping the typed quote inside it and unescaping the old one.
  */
-export function swapQuotes(source: EditSource, offset: number, typed: string): HandlerEdit | null {
+export function swapQuotes(source: EditSource, offset: number, typed: string): CaretEdit | null {
     const selected = source.charAt(offset);
 
     if (selected === typed || !isQuote(selected) || !isQuote(typed)) {
@@ -136,10 +128,6 @@ export function replacesComparison(typed: string, selected: string, inCommentOrS
 
 const closerOf: Readonly<Record<string, string>> = { '(': ')', '[': ']', '{': '}', '<': '>', '"': '"', "'": "'", '`': '`' };
 
-function matchingDelimiter(character: string): string {
-    return closerOf[character] ?? character;
-}
-
 function similarDelimiters(left: string, right: string): boolean {
     const bracket = (character: string): boolean => /[([{<]/.test(character);
 
@@ -159,7 +147,7 @@ export function surround(selected: string, typed: string): { text: string; inner
 
         if (
             similarDelimiters(first, typed) &&
-            last === matchingDelimiter(first) &&
+            last === closerOf[first] &&
             (isQuote(first) || first !== typed) &&
             selected.indexOf(last, 1) === selected.length - 1
         ) {
@@ -167,10 +155,9 @@ export function surround(selected: string, typed: string): { text: string; inner
         }
     }
 
-    return { text: typed + inner + matchingDelimiter(typed), inner };
+    return { text: typed + inner + closerOf[typed], inner };
 }
 
-const scriptLanguages = /^(javascript|typescript|jsx|tsx|javascriptreact|typescriptreact|js|ts|mjs|cjs|mts|cts)$/i;
 const moduleSpecifier = /(?:\bfrom|\bimport|\brequire)\s*\(?\s*$/;
 
 /*
@@ -179,7 +166,7 @@ const moduleSpecifier = /(?:\bfrom|\bimport|\brequire)\s*\(?\s*$/;
  */
 export function templateString(source: EditSource, offset: number, language: string): { open: number; close: number } | null {
     const line = source.lineAt(offset);
-    const script = scriptLanguages.test(language) || (/^vue$/i.test(language) && source.region(line) === 'script');
+    const script = isPlainScript(language) || (/^vue$/i.test(language) && source.region(line) === 'script');
 
     const { start, end } = source.line(line);
     const before = source.slice(start, offset);
@@ -204,17 +191,9 @@ export function templateString(source: EditSource, offset: number, language: str
         return null;
     }
 
-    const after = source.slice(offset, end);
+    const close = closingQuote(source.slice(offset, end), context.quote);
 
-    for (let at = 0; at < after.length; at++) {
-        if (after[at] === '\\') {
-            at++;
-        } else if (after[at] === context.quote) {
-            return { open: start + open, close: offset + at };
-        }
-    }
-
-    return null;
+    return close === -1 ? null : { open: start + open, close: offset + close };
 }
 
 function escapedIn(text: string, index: number): boolean {

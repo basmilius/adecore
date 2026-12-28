@@ -13,21 +13,24 @@ function query(text: string, options: Partial<EditorFindQuery> = {}): EditorFind
     };
 }
 
-test('find caches captures by revision, query, flags and scope', () => {
+const WITHOUT_WORKER = { createClient: () => null, changed: () => {} };
+
+test('find caches literal matches by revision, query, flags and scope', () => {
     const model = new DocumentModel('ab1 AB2 ab3');
-    const find = new FindController(model);
+    const find = new FindController(model, WITHOUT_WORKER);
     const search = spyOn(model, 'find');
-    find.set(query('([a-z]+)(\\d)', { regex: true }));
+    find.set(query('ab'));
     expect(search).toHaveBeenCalledTimes(1);
-    expect(find.currentMatch?.captures).toEqual(['ab', '1']);
+    expect(find.state.count).toBe(3);
+    expect(find.currentMatch?.text).toBe('ab');
     find.refresh();
-    find.set(query('([a-z]+)(\\d)', { regex: true }));
+    find.set(query('ab'));
     expect(search).toHaveBeenCalledTimes(1);
-    find.set(query('([a-z]+)(\\d)', { regex: true, caseSensitive: true }));
+    find.set(query('ab', { caseSensitive: true }));
     expect(search).toHaveBeenCalledTimes(2);
     expect(find.state.count).toBe(2);
     model.setSelections([{ anchor: 8, head: 11 }]);
-    find.set(query('([a-z]+)(\\d)', { regex: true, inSelection: true }));
+    find.set(query('ab', { inSelection: true }));
     expect(search).toHaveBeenCalledTimes(3);
     expect(find.state.count).toBe(1);
     model.applyEdits([{ from: 0, to: 0, text: 'x ' }]);
@@ -42,7 +45,7 @@ test('find caches captures by revision, query, flags and scope', () => {
 
 test('find reports a truncated cache separately from exactly reaching its limit', () => {
     const model = new DocumentModel('a '.repeat(FIND_LIMIT));
-    const find = new FindController(model);
+    const find = new FindController(model, WITHOUT_WORKER);
     find.set(query('a'));
     expect(find.state.limited).toBeUndefined();
     expect(find.completeMatches).toHaveLength(FIND_LIMIT);
@@ -58,7 +61,7 @@ test('find reports a truncated cache separately from exactly reaching its limit'
 
 test('viewport queries include crossing and touching matches without another search', () => {
     const model = new DocumentModel('aa\nbb\naa\nbb');
-    const find = new FindController(model);
+    const find = new FindController(model, WITHOUT_WORKER);
     find.set(query('aa\nbb'));
     expect(find.matchesBetween(1, 3).map(({ from, to }) => [from, to])).toEqual([[0, 5]]);
 

@@ -1,18 +1,11 @@
-import { afterEach, describe, expect, test } from 'bun:test';
-import i18next from 'i18next';
+import { describe, expect, test } from 'bun:test';
 import { Play } from 'lucide-react';
 import { act, useState } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { settle, testPage } from './render.fixture.test.tsx';
 import { Select } from './Select.tsx';
-import { UIProvider } from './UIProvider.tsx';
-
-const i18n = i18next.createInstance();
-
-await i18n.init({ lng: 'en', fallbackLng: 'en', resources: {}, interpolation: { escapeValue: false } });
 
 describe('a select whose rows carry an action', () => {
-    let container: HTMLDivElement;
-    let root: Root;
+    const { container, render } = testPage();
     let tried: string[];
     let picked: string[];
 
@@ -20,41 +13,30 @@ describe('a select whose rows carry an action', () => {
         const [value, setValue] = useState('bar');
 
         return (
-            <UIProvider i18n={i18n}>
-                <Select
-                    label="Pack"
-                    searchable={searchable}
-                    value={value}
-                    onValueChange={(next) => {
-                        picked.push(next);
-                        setValue(next);
-                    }}
-                    items={[
-                        { value: 'none', label: 'none', separatorAfter: true },
-                        ...['bar', 'glass'].map((pack) => ({
-                            value: pack,
-                            label: pack,
-                            action: { icon: Play, label: `Play ${pack}`, run: () => void tried.push(pack) }
-                        }))
-                    ]}
-                />
-            </UIProvider>
+            <Select
+                label="Pack"
+                searchable={searchable}
+                value={value}
+                onValueChange={(next) => {
+                    picked.push(next);
+                    setValue(next);
+                }}
+                items={[
+                    { value: 'none', label: 'none', separatorAfter: true },
+                    ...['bar', 'glass'].map((pack) => ({
+                        value: pack,
+                        label: pack,
+                        action: { icon: Play, label: `Play ${pack}`, run: () => void tried.push(pack) }
+                    }))
+                ]}
+            />
         );
     }
-
-    const settle = async (): Promise<void> => {
-        await act(async () => {
-            await new Promise((resolve) => setTimeout(resolve, 20));
-        });
-    };
 
     const open = async (searchable: boolean): Promise<void> => {
         tried = [];
         picked = [];
-        container = document.createElement('div');
-        document.body.append(container);
-        root = createRoot(container);
-        await act(async () => root.render(<Harness searchable={searchable} />));
+        await render(<Harness searchable={searchable} />);
         await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Pack"]')!.click());
         await settle();
     };
@@ -68,11 +50,6 @@ describe('a select whose rows carry an action', () => {
         });
         await settle();
     };
-
-    afterEach(async () => {
-        await act(async () => root.unmount());
-        container.remove();
-    });
 
     test.each([
         ['plain', false],

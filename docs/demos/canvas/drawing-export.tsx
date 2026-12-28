@@ -1,7 +1,7 @@
 import { readingOrder, toSvg } from '@adecore/drawing';
 import type { DrawingRoughness } from '@adecore/drawing/protocol';
 import { Segmented } from '@adecore/ui';
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { THEME_EDGE, THEME_PALETTE, THEME_PAPER } from '../shared/canvas-theme.ts';
 import { SKETCH } from '../shared/sketch.ts';
 
@@ -11,7 +11,7 @@ const ROUGHNESS: Record<Roughness, DrawingRoughness> = { architect: 0, artist: 1
 
 export default function DrawingExportDemo() {
     const [roughness, setRoughness] = useState<Roughness>('artist');
-    const elements = useMemo(() => SKETCH.map((element) => ({ ...element, roughness: ROUGHNESS[roughness] })), [roughness]);
+    const elements = SKETCH.map((element) => ({ ...element, roughness: ROUGHNESS[roughness] }));
     const svg = toSvg(elements, { palette: THEME_PALETTE, paper: THEME_PAPER, edge: THEME_EDGE });
 
     return (

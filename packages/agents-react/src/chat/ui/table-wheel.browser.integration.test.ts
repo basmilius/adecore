@@ -1,9 +1,7 @@
 import { expect, test } from 'bun:test';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-
-const frame = 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))';
+import { frame, specifier, withFixturePage } from './browser-page.fixture.test';
 
 interface Scrolled {
     thread: number;
@@ -12,24 +10,15 @@ interface Scrolled {
 
 // Scroll chaining is the compositor's, so only a real wheel in a real browser shows where it lands.
 test('a wheel over a table in the thread scrolls the thread down and the table sideways', async () => {
-    const directory = await mkdtemp(join(tmpdir(), 'adecore-table-wheel-'));
-    let view: InstanceType<typeof Bun.WebView> | null = null;
-    let server: ReturnType<typeof Bun.serve> | null = null;
+    const theme = await readFile(join(import.meta.dir, '../../../../ui/src/theme.css'), 'utf8');
 
-    const resolve = (name: string) => JSON.stringify(Bun.resolveSync(name, import.meta.dir));
-
-    try {
-        const entry = join(directory, 'entry.tsx');
-
-        await writeFile(
-            entry,
-            `
-            import React from ${resolve('react')};
-            import { createRoot } from ${resolve('react-dom/client')};
-            import i18next from ${resolve('i18next')};
-            import { UIProvider, ScrollArea } from ${resolve('@adecore/ui')};
-            import { ChatHostProvider } from ${resolve('@adecore/agents-react')};
-            import { Markdown } from ${resolve('@adecore/agents-react/chat/ui')};
+    const entry = `
+            import React from ${specifier('react')};
+            import { createRoot } from ${specifier('react-dom/client')};
+            import i18next from ${specifier('i18next')};
+            import { UIProvider, ScrollArea } from ${specifier('@adecore/ui')};
+            import { ChatHostProvider } from ${specifier('@adecore/agents-react')};
+            import { Markdown } from ${specifier('@adecore/agents-react/chat/ui')};
             await i18next.init({lng:'en',resources:{en:{}}});
             const host={useStreaming:()=>'blocks'};
             const table=(columns)=>'| '+Array.from({length:columns},(_,i)=>'Column '+i).join(' | ')+' |\\n|'+' --- |'.repeat(columns)+'\\n| '+Array.from({length:columns},(_,i)=>'a cell with some words '+i).join(' | ')+' |\\n';
@@ -45,47 +34,11 @@ test('a wheel over a table in the thread scrolls the thread down and the table s
                 </div>
             </ChatHostProvider></UIProvider>);
             window.ready=true;
-        `
-        );
+        `;
 
-        const build = await Bun.build({
-            entrypoints: [entry],
-            target: 'browser',
-            conditions: ['source'],
-            plugins: [
-                {
-                    name: 'fixture-react',
-                    setup(builder) {
-                        builder.onResolve({ filter: /^react(\/.*)?$/ }, ({ path }) => ({ path: Bun.resolveSync(path, import.meta.dir) }));
-                    }
-                }
-            ]
-        });
+    const html = `<!doctype html><style>${theme}body{margin:16px;width:600px}td,th{white-space:nowrap;padding:4px 8px}</style><div id="root"></div><script type="module" src="/entry.js"></script>`;
 
-        if (!build.success) {
-            throw new AggregateError(build.logs, 'Could not bundle the table fixture');
-        }
-
-        const script = await build.outputs[0]!.text();
-        const theme = await readFile(join(import.meta.dir, '../../../../ui/src/theme.css'), 'utf8');
-
-        server = Bun.serve({
-            hostname: '127.0.0.1',
-            port: 0,
-            fetch(request) {
-                return new URL(request.url).pathname === '/entry.js'
-                    ? new Response(script, { headers: { 'Content-Type': 'text/javascript' } })
-                    : new Response(
-                          `<!doctype html><style>${theme}body{margin:16px;width:600px}td,th{white-space:nowrap;padding:4px 8px}</style><div id="root"></div><script type="module" src="/entry.js"></script>`,
-                          { headers: { 'Content-Type': 'text/html' } }
-                      );
-            }
-        });
-
-        view = new Bun.WebView({ backend: { type: 'chrome', url: false }, headless: true, dataStore: { directory: join(directory, 'profile') } });
-        const browser = view;
-        await browser.navigate(`http://127.0.0.1:${server.port}`);
-        await browser.resize(900, 700);
+    await withFixturePage({ name: 'table-wheel', entry, html }, async (browser) => {
         const deadline = Date.now() + 5000;
 
         while (!(await browser.evaluate<boolean>('window.ready===true&&document.querySelectorAll("table").length===2'))) {
@@ -146,9 +99,5 @@ test('a wheel over a table in the thread scrolls the thread down and the table s
         expect(wideSideways.table).toBeGreaterThan(0);
         expect(wideSideways.thread).toBe(0);
         expect(narrowDown.thread).toBeGreaterThan(0);
-    } finally {
-        view?.close();
-        await server?.stop(true);
-        await rm(directory, { recursive: true, force: true });
-    }
+    });
 });

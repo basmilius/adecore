@@ -1,7 +1,21 @@
-import { describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { EMPTY_DRAFT } from './drafts.ts';
 import { uploadKey } from './image-refs.ts';
-import { STASH_CHATS_LIMIT, STASH_LIMIT, parseStash, restorableChats, stashedFrom, withStashed, type StashedPrompt } from './stash.ts';
+import {
+    CHAT_STASH_KEY,
+    forgetStashed,
+    parseStash,
+    reloadStash,
+    restorableChats,
+    STASH_CHATS_LIMIT,
+    STASH_LIMIT,
+    stashDraft,
+    stashedFrom,
+    unstashInto,
+    useStash,
+    withStashed,
+    type StashedPrompt
+} from './stash.ts';
 
 function prompt(id: string): StashedPrompt {
     return { id, text: id, mentions: [], skills: [], chats: [], attachments: [], createdAt: 1, references: [] };
@@ -125,6 +139,166 @@ describe('restorableChats', () => {
         const { chats, dropped } = restorableChats(ids, new Set(ids), 'own');
         expect(chats).toEqual(ids.slice(0, STASH_CHATS_LIMIT));
         expect(dropped).toBe(0);
+    });
+});
+
+describe('unstashInto', () => {
+    const stashed: StashedPrompt = { ...prompt('stash-1'), text: 'Then $review', skills: ['review'], references: ['view-b'] };
+
+    test('takes an empty box over, quote and all', () => {
+        const quoted = { ...stashed, quote: { text: 'One.', chatId: 'chat-a', itemId: 'answer-1' } };
+
+        expect(unstashInto(EMPTY_DRAFT, quoted, ['chat-b'], 'chat-a')).toMatchObject({
+            text: 'Then $review',
+            skills: ['review'],
+            chats: ['chat-b'],
+            references: ['view-b'],
+            quote: 'One.',
+            quoteSource: 'answer-1'
+        });
+
+        expect(unstashInto(EMPTY_DRAFT, quoted, [], 'chat-c')).toMatchObject({ text: '> One.\n\nThen $review', quote: '', quoteSource: null });
+    });
+
+    test('goes under a draft and leaves its picks, files, pills and quote as they were', () => {
+        const shot = { name: 'a.png', mime: 'image/png', data: 'AAAA' };
+
+        const draft = {
+            ...EMPTY_DRAFT,
+            text: 'see [image] in #A',
+            skills: ['test'],
+            references: ['view-a'],
+            referenceNames: { 'view-a': 'A' },
+            attachments: [shot],
+            imageRefs: [{ from: 4, to: 11, key: uploadKey(shot) }],
+            quote: 'Two.',
+            quoteSource: 'answer-2'
+        };
+
+        const quoted = { ...stashed, quote: { text: 'One.', chatId: 'chat-a', itemId: 'answer-1' } };
+
+        expect(unstashInto(draft, quoted, ['chat-b'], 'chat-a')).toEqual({
+            ...draft,
+            text: 'see [image] in #A\n\n> One.\n\nThen $review',
+            skills: ['test', 'review'],
+            chats: ['chat-b'],
+            references: ['view-a', 'view-b']
+        });
+    });
+});
+
+describe('a stash that several windows share', () => {
+    const items = new Map<string, string>();
+    let own: PropertyDescriptor | undefined;
+    let full = false;
+    let unreadable = false;
+
+    const getItem = (key: string): string | null => {
+        if (unreadable) {
+            throw new Error('unreadable');
+        }
+
+        return items.get(key) ?? null;
+    };
+
+    const setItem = (key: string, value: string): void => {
+        if (full) {
+            throw new Error('quota');
+        }
+
+        items.set(key, value);
+    };
+
+    beforeEach(() => {
+        full = false;
+        unreadable = false;
+        own = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+        items.clear();
+
+        Object.defineProperty(globalThis, 'localStorage', {
+            configurable: true,
+            value: { getItem, setItem }
+        });
+
+        reloadStash();
+    });
+
+    afterEach(() => {
+        unreadable = false;
+        items.clear();
+        reloadStash();
+
+        if (own === undefined) {
+            Reflect.deleteProperty(globalThis, 'localStorage');
+        } else {
+            Object.defineProperty(globalThis, 'localStorage', own);
+        }
+    });
+
+    const shown = (): string[] => useStash.getState().prompts.map((entry) => entry.text);
+    const stored = (): string[] => parseStash(items.get(CHAT_STASH_KEY) ?? null).map((entry) => entry.text);
+
+    /* What another window of the same origin does: it writes storage, and this one hears nothing by itself. */
+    const elsewhere = (...prompts: StashedPrompt[]): void => void items.set(CHAT_STASH_KEY, JSON.stringify(prompts));
+
+    test('stashing keeps what another window put there', () => {
+        stashDraft({ ...EMPTY_DRAFT, text: 'mine' }, 'chat-a');
+        elsewhere(prompt('theirs'), ...useStash.getState().prompts);
+        stashDraft({ ...EMPTY_DRAFT, text: 'mine again' }, 'chat-a');
+
+        expect(stored()).toEqual(['mine again', 'theirs', 'mine']);
+        expect(shown()).toEqual(stored());
+    });
+
+    test('a prompt that did not fit in storage stays here, and goes along with the next one beside what another window put there', () => {
+        full = true;
+        stashDraft({ ...EMPTY_DRAFT, text: 'first' }, 'chat-a');
+        expect(shown()).toEqual(['first']);
+        expect(stored()).toEqual([]);
+
+        full = false;
+        elsewhere(prompt('theirs'));
+        reloadStash();
+        expect(shown()).toEqual(['first', 'theirs']);
+
+        stashDraft({ ...EMPTY_DRAFT, text: 'mine again' }, 'chat-a');
+        expect(stored()).toEqual(['mine again', 'first', 'theirs']);
+
+        elsewhere(prompt('theirs'));
+        reloadStash();
+        expect(shown()).toEqual(['theirs']);
+    });
+
+    test('a read that fails takes no prompt away, and the prompt of that moment goes along with the next one', () => {
+        stashDraft({ ...EMPTY_DRAFT, text: 'first' }, 'chat-a');
+        elsewhere(prompt('theirs'), ...useStash.getState().prompts);
+
+        unreadable = true;
+        stashDraft({ ...EMPTY_DRAFT, text: 'second' }, 'chat-a');
+        expect(shown()).toContain('second');
+        expect(shown()).toContain('first');
+        expect(stored()).toEqual(['theirs', 'first']);
+
+        unreadable = false;
+        stashDraft({ ...EMPTY_DRAFT, text: 'third' }, 'chat-a');
+        expect(stored().toSorted()).toEqual(['first', 'second', 'theirs', 'third']);
+        expect(shown()).toEqual(stored());
+    });
+
+    test('deleting takes only that prompt out of what another window left', () => {
+        elsewhere(prompt('a'), prompt('b'));
+        reloadStash();
+        elsewhere(prompt('theirs'), prompt('a'), prompt('b'));
+        forgetStashed('a');
+
+        expect(stored()).toEqual(['theirs', 'b']);
+    });
+
+    test('a reload shows what another window wrote', () => {
+        elsewhere(prompt('theirs'));
+        expect(shown()).toEqual([]);
+        reloadStash();
+        expect(shown()).toEqual(['theirs']);
     });
 });
 

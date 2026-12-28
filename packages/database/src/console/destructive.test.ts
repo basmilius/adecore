@@ -41,6 +41,12 @@ describe('findDestructive', () => {
         expect(kinds('WITH old AS (SELECT id FROM t WHERE x = 1) DELETE FROM t')).toEqual(['delete']);
         expect(kinds('WITH old AS (SELECT 1) DELETE FROM t WHERE id IN (SELECT * FROM old)')).toEqual([]);
         expect(kinds('WITH a AS (SELECT 1) SELECT * FROM a')).toEqual([]);
+        expect(kinds('WITH a AS (SELECT 1) UPDATE t SET n = 1')).toEqual(['update']);
+    });
+
+    test('leaves a locking read and an upsert behind a WITH alone', () => {
+        expect(kinds('WITH a AS (SELECT 1) SELECT * FROM t FOR UPDATE')).toEqual([]);
+        expect(kinds('WITH a AS (SELECT 1 AS x) INSERT INTO t(id) VALUES (1) ON CONFLICT(id) DO UPDATE SET n = 1', 'sqlite')).toEqual([]);
     });
 
     test('leaves reads, inserts and an upsert alone', () => {

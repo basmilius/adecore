@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ChatTurnItem, Task } from '@adecore/agent-contracts';
 import { z } from 'zod';
+import { chatWatch } from '../chat/chat-session.fixture.test.ts';
 import { AgentHost } from '../host/agent-host.ts';
 import { OutboxWorker } from '../outbox/outbox-worker.ts';
 import { OutboxStore } from '../outbox/outbox.ts';
@@ -22,28 +23,8 @@ let host: AgentHost;
 let tasks: TaskStore;
 let worker: OutboxWorker<TaskWork>;
 let wiring: TaskWiring;
-let watchers: Array<{ check(): boolean; resolve(): void }>;
+let until: ReturnType<typeof chatWatch>['until'];
 let codex: InProcessCli;
-
-/* Settles once `check` holds, looked at after every chat event and every task written; no clock is involved. */
-function until(check: () => boolean): Promise<void> {
-    if (check()) {
-        return Promise.resolve();
-    }
-
-    return new Promise((resolve) => {
-        watchers.push({ check, resolve });
-    });
-}
-
-function look(): void {
-    for (const watcher of [...watchers]) {
-        if (watcher.check()) {
-            watchers.splice(watchers.indexOf(watcher), 1);
-            watcher.resolve();
-        }
-    }
-}
 
 beforeEach(async () => {
     dataDir = await mkdtemp(join(tmpdir(), 'agents-goal-tasks-'));
@@ -63,7 +44,6 @@ beforeEach(async () => {
     await tasks.load();
     const outbox = new OutboxStore<TaskWork>({ dataDir, work: WorkSchema });
     await outbox.load();
-    watchers = [];
 
     wiring = wireTasks({
         tasks,
@@ -88,8 +68,10 @@ beforeEach(async () => {
     });
 
     worker.start();
-    host.chats.observe(() => queueMicrotask(look));
-    tasks.onChange(() => queueMicrotask(look));
+    const watch = chatWatch();
+    until = watch.until;
+    watch.observe(host.chats);
+    tasks.onChange(watch.look);
     await host.chats.create({ chatId: 'lead', provider: 'claude', cwd: dataDir });
     await host.chats.create({ chatId: 'child', provider: 'codex', cwd: dataDir });
 });
@@ -184,6 +166,22 @@ test('Claude takes clear only as its slash command, and refuses to pause', async
     await host.chats.create({ chatId: 'solo', provider: 'claude', cwd: dataDir });
     await expect(host.chats.goal('solo', 'pause')).rejects.toMatchObject({ code: 'chat-unsupported' });
     await expect(host.chats.goal('solo', 'clear')).rejects.toMatchObject({ code: 'goal-not-found' });
+});
+
+test('a goal Claude Code gives up on after too many Stop hook blocks fails its task', async () => {
+    await host.chats.create({ chatId: 'solo', provider: 'claude', cwd: dataDir });
+    const task = await wiring.verbs.open({ projectId: 'project', parentId: 'lead', childId: 'solo', title: 'Goal', prompt: '/goal tests pass' });
+    await host.chats.send('solo', '/goal tests pass');
+    await until(() => settledTurns('solo') === 1);
+    expect(tasks.get(task.id)?.status).toBe('open');
+
+    await host.chats.send('solo', 'stop hook limit');
+    await until(() => tasks.get(task.id)?.status !== 'open');
+    expect(host.chats.get('solo')?.info.goal?.status).toBe('paused');
+    expect(tasks.get(task.id)).toMatchObject({
+        status: 'failed',
+        result: { text: 'Two tests still fail.\n\nThe agent stopped before its goal was met: tests pass', source: 'turn' }
+    });
 });
 
 test('a CLI that goes while its goal is active fails the task with the last answer and the goal it left', async () => {

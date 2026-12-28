@@ -1,23 +1,10 @@
 import { describe, expect, test } from 'bun:test';
-import { CHAT_REQUEST_LIMITS, ChatInfoSchema, type ChatApprovalItem, type ChatInfo, type ChatQuestionItem } from '@adecore/agent-contracts';
+import { CHAT_REQUEST_LIMITS, ChatInfoSchema, type ChatApprovalItem, type ChatQuestionItem } from '@adecore/agent-contracts';
+import { info as chatInfo } from './chat-session.fixture.test.ts';
 import { approvalSummary, requestSummaries } from './request-summary.ts';
 import { ChatThread } from './thread.ts';
 
-const info: ChatInfo = {
-    chatId: 'c',
-    provider: 'claude',
-    cwd: '/',
-    agentSessionId: null,
-    model: null,
-    selection: { model: 'claude-sonnet-5', options: {} },
-    runtimeMode: 'full-access',
-    status: 'running',
-    running: true,
-    activeTurnId: 'turn-1',
-    slashCommands: [],
-    usage: { contextTokens: 0, contextWindow: null, costUsd: 0, turns: 0 },
-    createdAt: 0
-};
+const info = chatInfo({ status: 'running', running: true, activeTurnId: 'turn-1' });
 
 function approval(toolName: string, input: unknown, extra: Partial<ChatApprovalItem> = {}): ChatApprovalItem {
     return {
@@ -95,6 +82,25 @@ describe('approvalSummary', () => {
             allowAlways
         });
         expect(approvalSummary(approval('mcp__thing__do', { target: 'the thing' })).subject).toBe('the thing');
+    });
+
+    test('why the CLI asks comes along', () => {
+        expect(approvalSummary(approval('Read', { file_path: '/etc/hosts' }, { reason: 'Outside the folder' }))).toMatchObject({
+            reason: 'Outside the folder'
+        });
+    });
+
+    test('a reason that is too long keeps both ends and counts as shortened, so nobody allows it from the summary', () => {
+        const folder = `/work/${'deep/'.repeat(80)}`;
+        const reason = `linked/notes.md leads to ${folder}elsewhere/notes.md, which lies outside this chat's folders.`;
+        const edit = { file_path: 'linked/notes.md', old_string: 'a', new_string: 'b' };
+        const summary = approvalSummary(approval('Edit', edit, { reason }));
+
+        expect(summary.reason).toStartWith('linked/notes.md leads to /work/');
+        expect(summary.reason).toEndWith("elsewhere/notes.md, which lies outside this chat's folders.");
+        expect(summary.reason!.length).toBe(CHAT_REQUEST_LIMITS.description);
+        expect(summary.truncated).toBe(true);
+        expect(approvalSummary(approval('Edit', edit, { reason: 'Outside the folder' })).truncated).toBeUndefined();
     });
 
     test('a large input is cut to its bounds and says so', () => {

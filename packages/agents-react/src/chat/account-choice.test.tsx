@@ -3,7 +3,9 @@ import type { ProviderAccounts, ProviderInfo } from '@adecore/agent-contracts';
 import { createPage } from '@adecore/editor/testing';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ChatScopeContext, type ChatScope } from '../scope';
+import { lendPage } from '../page-globals.fixture.test';
+import { ChatScopeContext } from '../scope';
+import { testScope } from '../scope.fixture.test';
 import { useProviderAccountsStore, type ProviderAccountsRow } from '../state/provider-accounts';
 import { useProvidersStore } from '../state/providers';
 import { newAccountChoiceOf, useAccountChoice, useNewAccountChoice, type AccountChoice, type NewAccountChoice } from './account-choice';
@@ -87,17 +89,10 @@ describe('the hooks of an account choice', () => {
             return null;
         }
 
-        const scope = {
-            id: SCOPE,
-            keyOf: (chatId: string) => `${SCOPE}/${chatId}`,
-            owns: (key: string) => key.startsWith(`${SCOPE}/`)
-        } as unknown as ChatScope;
+        const scope = testScope(SCOPE);
 
         const page = createPage();
-        const names = ['window', 'IS_REACT_ACT_ENVIRONMENT'] as const;
-        const previous = names.map((name) => Object.getOwnPropertyDescriptor(globalThis, name));
-        Object.defineProperty(globalThis, 'window', { value: page.window, configurable: true });
-        Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { value: true, configurable: true });
+        const restoreGlobals = lendPage(page);
         const root = createRoot(page.host);
 
         try {
@@ -112,16 +107,7 @@ describe('the hooks of an account choice', () => {
             await act(async () => step());
         } finally {
             await act(async () => root.unmount());
-
-            names.forEach((name, index) => {
-                const descriptor = previous[index];
-
-                if (descriptor === undefined) {
-                    Reflect.deleteProperty(globalThis, name);
-                } else {
-                    Object.defineProperty(globalThis, name, descriptor);
-                }
-            });
+            restoreGlobals();
         }
 
         return seen;

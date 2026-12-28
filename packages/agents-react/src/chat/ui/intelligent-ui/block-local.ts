@@ -33,17 +33,17 @@ export class UiPageMemory<Value> {
             this.entries.delete(this.entries.keys().next().value!);
         }
     }
-
-    get size(): number {
-        return this.entries.size;
-    }
 }
 
 // Which tab or section a person opened, so a block the thread unmounts while scrolling comes back as they left it.
 const remembered = new UiPageMemory<unknown>(512);
 
 /* State of one node that lasts as long as the page, such as a fold; local input state belongs to the runtime instead. */
-export function useBlockLocal<Value>(context: UiRenderContext, nodeId: string, initial: () => Value): [Value, (next: Value) => void] {
+export function useBlockLocal<Value>(
+    context: Pick<UiRenderContext, 'scopeId' | 'chatId' | 'itemId' | 'blockId'>,
+    nodeId: string,
+    initial: () => Value
+): [Value, (next: Value) => void] {
     const key = `${context.scopeId}\n${context.chatId}\n${context.itemId}\n${context.blockId}\n${nodeId}`;
     const [value, setValue] = useState<Value>(() => (remembered.has(key) ? (remembered.get(key) as Value) : initial()));
 

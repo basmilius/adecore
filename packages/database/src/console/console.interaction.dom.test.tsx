@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { useImperativeHandle, useRef } from 'react';
 import type { DatabaseAction, DatabaseFiles, DatabaseNotice } from '../actions.ts';
 import type { Connection } from '../client/types.ts';
-import type { DatabaseResponse, StatementResult } from '../protocol/index.ts';
+import type { DatabaseResponse, RowsResult, StatementResult } from '../protocol/index.ts';
 import type { Mounted, RecordedTransport } from '../testing/dom/harness.tsx';
 import {
     MOD,
@@ -21,6 +21,7 @@ import {
     press,
     recordTransport,
     select,
+    settle,
     type,
     waitFor
 } from '../testing/dom/harness.tsx';
@@ -28,7 +29,7 @@ import { SHOP_PATH, shopDatabase } from '../testing/dom/shop.ts';
 import { fakeDatabaseTransport } from '../testing/index.ts';
 import type { QueryConsoleEditorProps } from './editor-slot.ts';
 import { historyKey, parseHistory } from './history.ts';
-import { QueryConsole, RESULTS_HEIGHT_KEY } from './QueryConsole.tsx';
+import { QueryConsole } from './QueryConsole.tsx';
 
 const connection: Connection = { id: 'one', name: 'Shop', config: { engine: 'sqlite', path: SHOP_PATH } };
 
@@ -172,6 +173,82 @@ describe('QueryConsole in a DOM', () => {
         expect(recorded.of('transaction').map((request) => request.params.action)).toEqual(['begin', 'commit']);
     });
 
+    test('with auto-commit off begins a new transaction after the server lost the session', async () => {
+        await mounted.unmount();
+        await client.dispose();
+        recorded.respond('execute', ({ sql }) => ({ results: [done(sql)], inTransaction: true }));
+        let lost = false;
+
+        client = clientOver(async (request) => {
+            if (request.method === 'execute' && lost) {
+                lost = false;
+
+                return { id: request.id, ok: false, error: { code: 'unknown-session', message: 'gone' } };
+            }
+
+            return recorded.transport(request);
+        });
+
+        mounted = await mount(<QueryConsole connection={connection} defaultValue="UPDATE t SET a = 1 WHERE b = 2" />, { client, storage });
+        await click(find('[role=switch][aria-label=Auto-commit]'));
+        await click(byText('button', 'Run'));
+        expect(document.body.textContent).toContain('Transaction open');
+
+        lost = true;
+        await click(byText('button', 'Run'));
+        expect(document.body.textContent).not.toContain('Transaction open');
+
+        await click(byText('button', 'Run'));
+        const methods = recorded.requests.map((request) => request.method).filter((method) => method === 'transaction' || method === 'execute');
+        expect(methods).toEqual(['transaction', 'execute', 'transaction', 'execute']);
+    });
+
+    test('with auto-commit off runs nothing when a page still loading found the session gone after the transaction began', async () => {
+        await mounted.unmount();
+        await client.dispose();
+        const rows: RowsResult = { columns: [{ name: 'id', type: 'INT', kind: 'integer' }], rows: [[1]], hasMore: true, elapsedMs: 0 };
+        recorded.onExecute((sql) => [{ kind: 'rows', sql, ...rows }]);
+        recorded.respond('page', () => rows);
+        let losePage = (): void => {};
+        let answerBegin = (): void => {};
+
+        client = clientOver((request) => {
+            if (request.method === 'page' && recorded.of('page').length === 0) {
+                void recorded.transport(request);
+
+                return new Promise((resolve) => (losePage = () => resolve({ id: request.id, ok: false, error: { code: 'unknown-session', message: 'gone' } })));
+            }
+
+            if (request.method === 'transaction') {
+                return new Promise((resolve) => (answerBegin = () => resolve({ id: request.id, ok: true, result: { active: true } })));
+            }
+
+            if (request.method === 'execute' && request.params.needsTransaction) {
+                return Promise.resolve({
+                    id: request.id,
+                    ok: false,
+                    error: { code: 'no-transaction', message: 'No transaction is open in the session, so nothing ran.', inTransaction: false }
+                });
+            }
+
+            return recorded.transport(request);
+        });
+
+        mounted = await mount(<QueryConsole connection={connection} defaultValue="SELECT * FROM customers" />, { client, storage });
+        await click(byText('button', 'Run'));
+        await click(byLabel('Next page'));
+        await click(find('[role=switch][aria-label=Auto-commit]'));
+        await click(byText('button', 'Run'));
+        losePage();
+        await settle();
+        answerBegin();
+        await settle();
+
+        expect(recorded.executed()).toHaveLength(1);
+        expect(document.body.textContent).toContain('so nothing ran');
+        expect(document.body.textContent).not.toContain('Transaction open');
+    });
+
     test('a canceled run shows what ran before the cancel and the transaction it left open', async () => {
         await mounted.unmount();
         await client.dispose();
@@ -288,7 +365,7 @@ describe('the results of a QueryConsole', () => {
 
     test('keep the height a person gave them in storage', async () => {
         const storage = memoryStorage();
-        storage.set(RESULTS_HEIGHT_KEY, '240');
+        storage.set('database:console-results', '240');
         mounted = await mount(<QueryConsole connection={connection} />, { client, storage });
         await type(editor(), 'SELECT 1');
         await press(editor(), 'Enter', MOD);
@@ -297,7 +374,7 @@ describe('the results of a QueryConsole', () => {
 
     test('start at half the console from a stored height that is not one', async () => {
         const storage = memoryStorage();
-        storage.set(RESULTS_HEIGHT_KEY, '"tall"');
+        storage.set('database:console-results', '"tall"');
         mounted = await mount(<QueryConsole connection={connection} />, { client, storage });
         await type(editor(), 'SELECT 1');
         await press(editor(), 'Enter', MOD);
@@ -469,6 +546,170 @@ describe('the schema of a QueryConsole on MySQL', () => {
         await click(byText('button', 'Run'));
         expect(schemasOfRuns()).toEqual(['shop', 'archive']);
     });
+
+    test('says why the schema picker is missing when the schemas cannot be loaded', async () => {
+        const notices: DatabaseNotice[] = [];
+
+        client = clientOver(async (request) =>
+            request.method === 'schemas'
+                ? { id: request.id, ok: false, error: { code: 'query-failed', message: 'Access denied' } }
+                : recorded.transport(request)
+        );
+
+        mounted = await mount(<QueryConsole connection={server} />, { client, notices });
+        await waitFor(() => expect(notices).toEqual([{ tone: 'error', title: 'Could not load schemas', description: 'Access denied' }]));
+        expect(findAll('button[aria-label=Schema]')).toEqual([]);
+    });
+
+    test('pages and exports a result in the schema it ran in, whatever is picked since', async () => {
+        const rows: RowsResult = { columns: [{ name: 'id', type: 'INT', kind: 'integer' }], rows: [[1]], hasMore: true, elapsedMs: 0 };
+        const files: DatabaseFiles = { save: () => Promise.resolve('/tmp/result.csv'), open: () => Promise.resolve(null) };
+        recorded.onExecute((sql) => [{ kind: 'rows', sql, ...rows }]);
+        recorded.respond('page', () => rows);
+        recorded.respond('export', () => ({ rows: 1, bytes: 1, elapsedMs: 0 }));
+        mounted = await mount(<QueryConsole connection={server} schema="shop" defaultValue="SELECT * FROM orders" />, { client, files });
+
+        await click(byText('button', 'Run'));
+        await pick('archive');
+        await click(byLabel('Next page'));
+        await click(byLabel('Export result'));
+        await click(byText('[role=menuitem]', 'Export as CSV'));
+
+        expect(recorded.of('page').map((request) => request.params.schema)).toEqual(['shop']);
+        expect(recorded.of('export').map((request) => request.params.source)).toEqual([{ kind: 'query', sql: 'SELECT * FROM orders', schema: 'shop' }]);
+    });
+});
+
+describe('a QueryConsole whose connection changes', () => {
+    const other: Connection = { id: 'other', name: 'Other', config: { engine: 'sqlite', path: SHOP_PATH } };
+    let recorded: RecordedTransport;
+    let client: ReturnType<typeof clientOver>;
+    let mounted: Mounted;
+
+    beforeEach(() => {
+        recorded = recordTransport(fakeDatabaseTransport({ databases: { [SHOP_PATH]: shopDatabase } }));
+        recorded.respond('execute', ({ sql }) => ({ results: [done(sql)], inTransaction: true }));
+    });
+
+    afterEach(async () => {
+        await mounted.unmount();
+        await client.dispose();
+    });
+
+    const run = (): Promise<void> => click(byText('button', 'Run'));
+
+    test('begins a transaction of its own on the next connection and shows nothing of the last one', async () => {
+        client = clientOver(recorded.transport);
+        mounted = await mount(<QueryConsole connection={connection} defaultValue="UPDATE t SET a = 1 WHERE b = 2" />, { client });
+        await click(find('[role=switch][aria-label=Auto-commit]'));
+        await run();
+        expect(document.body.textContent).toContain('Transaction open');
+
+        await mounted.rerender(<QueryConsole connection={other} />);
+        expect(document.body.textContent).not.toContain('Transaction open');
+        expect(results()).toBeNull();
+        expect(editor().value).toBe('UPDATE t SET a = 1 WHERE b = 2');
+
+        await run();
+        const methods = recorded.requests.map((request) => request.method).filter((method) => method === 'transaction' || method === 'execute');
+        expect(methods).toEqual(['transaction', 'execute', 'transaction', 'execute']);
+    });
+
+    test('says which connection a commit failed on once another one is shown', async () => {
+        const notices: DatabaseNotice[] = [];
+        let fail = (): void => {};
+
+        client = clientOver((request) =>
+            request.method === 'transaction' && request.params.action === 'commit'
+                ? new Promise((resolve) => (fail = () => resolve({ id: request.id, ok: false, error: { code: 'query-failed', message: 'Deadlock' } })))
+                : recorded.transport(request)
+        );
+
+        mounted = await mount(<QueryConsole connection={connection} defaultValue="UPDATE t SET a = 1 WHERE b = 2" />, { client, notices });
+        await click(find('[role=switch][aria-label=Auto-commit]'));
+        await run();
+        await click(byText('button', 'Commit'));
+        await mounted.rerender(<QueryConsole connection={other} />);
+        fail();
+        await settle();
+
+        expect(notices.map(({ description }) => description)).toEqual(['Shop: Deadlock']);
+    });
+
+    test('drops the answer of a run that was still under way on the last one, and keeps it in that history', async () => {
+        const storage = memoryStorage();
+        let answer = (): void => {};
+
+        client = clientOver((request) =>
+            request.method === 'execute' ? new Promise((resolve) => (answer = () => resolve(recorded.transport(request)))) : recorded.transport(request)
+        );
+
+        mounted = await mount(<QueryConsole connection={connection} defaultValue="SELECT 1" />, { client, storage });
+        await run();
+        await mounted.rerender(<QueryConsole connection={other} />);
+        answer();
+        await settle();
+
+        expect(results()).toBeNull();
+        expect(document.body.textContent).not.toContain('Transaction open');
+        expect(byText('button', 'Run')).toBeDefined();
+        expect(parseHistory(storage.entries.get(historyKey('one')) ?? null).map(({ sql }) => sql)).toEqual(['SELECT 1']);
+        expect(storage.entries.has(historyKey('other'))).toBe(false);
+    });
+});
+
+describe('the history of a QueryConsole', () => {
+    let client: ReturnType<typeof clientOver>;
+    let mounted: Mounted;
+
+    beforeEach(() => {
+        const recorded = recordTransport(fakeDatabaseTransport({ databases: { [SHOP_PATH]: shopDatabase } }));
+        recorded.onExecute((sql) => [done(sql)]);
+        client = clientOver(recorded.transport);
+    });
+
+    afterEach(async () => {
+        await mounted.unmount();
+        await client.dispose();
+    });
+
+    test('keeps the runs of two consoles on one connection', async () => {
+        const storage = memoryStorage();
+
+        mounted = await mount(
+            <>
+                <QueryConsole connection={connection} defaultValue="SELECT 1" />
+                <QueryConsole connection={connection} defaultValue="SELECT 2" />
+            </>,
+            { client, storage }
+        );
+
+        const runs = findAll('button').filter((button) => button.textContent === 'Run');
+        await click(runs[0]!);
+        await click(runs[1]!);
+
+        expect(parseHistory(storage.entries.get(historyKey('one')) ?? null).map(({ sql }) => sql)).toEqual(['SELECT 2', 'SELECT 1']);
+    });
+
+    test('lasts as long as the console when the storage refuses it', async () => {
+        mounted = await mount(<QueryConsole connection={connection} defaultHistoryOpen />, { client, storage: { get: () => null, set: () => {} } });
+
+        await type(editor(), 'SELECT 1');
+        await press(editor(), 'Enter', MOD);
+        await type(editor(), 'SELECT 2');
+        await press(editor(), 'Enter', MOD);
+
+        expect(findAll('aside li')).toHaveLength(2);
+    });
+
+    test('says so when the search finds nothing', async () => {
+        mounted = await mount(<QueryConsole connection={connection} defaultValue="SELECT 1" defaultHistoryOpen />, { client, storage: memoryStorage() });
+        await click(byText('button', 'Run'));
+        await type(find('input[aria-label="Search history"]') as HTMLInputElement, 'orders');
+
+        expect(findAll('aside li')).toEqual([]);
+        expect(find('aside').textContent).toContain('No matches');
+    });
 });
 
 describe('the keys in the results of a QueryConsole', () => {
@@ -534,6 +775,19 @@ describe('the notices of a QueryConsole', () => {
 
         expect(notices[0]).toEqual({ tone: 'error', title: 'Could not export', description: 'The fake database has no files to export to.' });
         expect(findAll('button').map((button) => button.textContent)).not.toContain('Dismiss');
+    });
+
+    test('has no export for a result of a statement that wrote', async () => {
+        const recorded = recordTransport(fakeDatabaseTransport({ databases: { [SHOP_PATH]: shopDatabase } }));
+        recorded.onExecute((sql) => [
+            { kind: 'rows', sql, columns: [{ name: 'x', type: 'INTEGER', kind: 'integer' }], rows: [[1]], hasMore: false, elapsedMs: 0 }
+        ]);
+        client = clientOver(recorded.transport);
+        const sql = 'WITH a AS (SELECT 1 AS x) INSERT INTO t(x) SELECT x FROM a RETURNING *';
+        mounted = await mount(<QueryConsole connection={connection} defaultValue={sql} />, { client, files });
+        await click(byText('button', 'Run'));
+        await waitFor(() => expect(findAll('[role=gridcell]').length).toBeGreaterThan(0));
+        expect(findAll('[aria-label="Export result"]')).toEqual([]);
     });
 
     test('stay in the console without an app that takes them', async () => {

@@ -46,20 +46,21 @@ describe('pickInMenu', () => {
     });
 
     test.each(OPEN_MENUS.flatMap(([kind, flag]) => (['shiftKey', 'altKey', 'ctrlKey', 'metaKey'] as const).map((modifier) => [kind, flag, modifier] as const)))(
-        'Tab with a modifier picks nothing from the open %s menu (%s, %s)',
+        'Tab or Enter with a modifier picks nothing from the open %s menu (%s, %s)',
         (_kind, flag, modifier) => {
             const { menus: open, picked } = menus({ [flag]: true });
 
             expect(pickInMenu(key('Tab', { [modifier]: true }), open)).toBe(false);
+            expect(pickInMenu(key('Enter', { [modifier]: true }), open)).toBe(false);
             expect(picked).toEqual([]);
         }
     );
 
-    test('Enter still picks from a skill menu', () => {
-        const { menus: open, picked } = menus({ skillMenuOpen: true });
+    test.each(OPEN_MENUS.slice(1))('Enter picks from the open %s menu', (kind, flag) => {
+        const { menus: open, picked } = menus({ [flag]: true });
 
         expect(pickInMenu(key('Enter'), open)).toBe(true);
-        expect(picked).toEqual(['skill']);
+        expect(picked).toEqual([kind]);
     });
 });
 

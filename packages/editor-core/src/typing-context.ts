@@ -12,7 +12,7 @@ const PHP_INITIAL_CHARACTERS = 64 * 1024;
 const PHP_FRAGMENT_START =
     /^(?:[$'"#]|\/[/*]|(?:abstract|class|const|declare|echo|enum|final|for|foreach|function|if|include(?:_once)?|interface|namespace|print|readonly|require(?:_once)?|return|switch|throw|trait|try|use|while)\b|[A-Za-z_]\w*\s*(?:\(|::))/;
 
-const controlWords = /^(for|for-await|if|while|switch|catch|with)$/;
+const controlWords = /^(for|for-await|foreach|if|elseif|while|switch|catch|with)$/;
 const blockWords = /^(else|try|finally|do)$/;
 
 function initial(): TypingContext {

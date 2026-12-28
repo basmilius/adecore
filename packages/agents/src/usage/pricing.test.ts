@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import bundled from './prices-snapshot.json' with { type: 'json' };
 import { cacheSavingsOf, costOf, lookupPrice, parsePriceTable } from './pricing.ts';
 
 function entry(input: number, output: number, extra: Record<string, unknown> = {}): Record<string, unknown> {
@@ -76,5 +77,67 @@ describe('what a call costs', () => {
 
     test('counts the saving of a cache read against sending the tokens again', () => {
         expect(cacheSavingsOf(totals, price)).toBeCloseTo(10_000 * (0.000005 - 0.0000005), 10);
+    });
+});
+
+describe('a prompt above a long context threshold', () => {
+    const long = parsePriceTable({
+        'gpt-long': {
+            ...entry(0.000002, 0.00001, {
+                cache_read_input_token_cost: 0.0000001,
+                cache_creation_input_token_cost: 0.0000025,
+                input_cost_per_token_above_272k_tokens: 0.000004,
+                output_cost_per_token_above_272k_tokens: 0.000015,
+                cache_read_input_token_cost_above_272k_tokens: 0.0000002,
+                cache_creation_input_token_cost_above_272k_tokens: 0.000005,
+                input_cost_per_token_above_272k_tokens_priority: 0.000008
+            }),
+            litellm_provider: 'openai'
+        }
+    });
+    const totals = { calls: 1, input: 20_000, cacheRead: 250_000, cacheWrite: 10_000, cacheWrite1h: 0, output: 1_000, reasoning: 0 };
+
+    test('charges the whole request at the higher rates, counting what the cache holds as prompt', () => {
+        const price = lookupPrice(long, 'gpt-long').price!;
+        expect(costOf(totals, price)).toBeCloseTo(20_000 * 0.000004 + 250_000 * 0.0000002 + 10_000 * 0.000005 + 1_000 * 0.000015, 10);
+        expect(cacheSavingsOf(totals, price)).toBeCloseTo(250_000 * (0.000004 - 0.0000002), 10);
+    });
+
+    test('keeps the base rates up to the threshold', () => {
+        const price = lookupPrice(long, 'gpt-long').price!;
+        const atThreshold = { ...totals, input: 12_000 };
+        expect(costOf(atThreshold, price)).toBeCloseTo(12_000 * 0.000002 + 250_000 * 0.0000001 + 10_000 * 0.0000025 + 1_000 * 0.00001, 10);
+    });
+
+    test('keeps the base rates for a record that sums several calls', () => {
+        const price = lookupPrice(long, 'gpt-long').price!;
+        expect(costOf({ ...totals, calls: 3 }, price)).toBeCloseTo(20_000 * 0.000002 + 250_000 * 0.0000001 + 10_000 * 0.0000025 + 1_000 * 0.00001, 10);
+    });
+
+    test('has a long context rate per service tier', () => {
+        const price = lookupPrice(long, 'gpt-long', 'fast').price!;
+        expect(costOf(totals, price)).toBeCloseTo(20_000 * 0.000008 + 250_000 * 0.0000004 + 10_000 * 0.00001 + 1_000 * 0.00003, 10);
+    });
+});
+
+describe('Claude fast mode', () => {
+    const fast = parsePriceTable({ 'claude-opus-5-5': entry(0.000004, 0.00002, { provider_specific_entry: { us: 1.1, fast: 2 } }) });
+    const totals = { calls: 1, input: 1_000, cacheRead: 10_000, cacheWrite: 2_000, cacheWrite1h: 500, output: 400, reasoning: 0 };
+
+    test('multiplies every rate by what the table says', () => {
+        const standard = costOf(totals, lookupPrice(fast, 'claude-opus-5-5').price!);
+        expect(costOf(totals, lookupPrice(fast, 'claude-opus-5-5', 'fast').price!)).toBeCloseTo(standard * 2, 10);
+    });
+});
+
+describe('the bundled table', () => {
+    const shipped = parsePriceTable(bundled);
+    const totals = { calls: 1, input: 300_000, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0, output: 0, reasoning: 0 };
+
+    test('prices long context and fast mode without a fetch', () => {
+        const sol = lookupPrice(shipped, 'gpt-6.1-sol').price!;
+        expect(costOf(totals, sol)).toBeGreaterThan(totals.input * sol.input);
+        const opus = lookupPrice(shipped, 'claude-opus-5-5');
+        expect(lookupPrice(shipped, 'claude-opus-5-5', 'fast').price!.input).toBe(opus.price!.input * 2);
     });
 });

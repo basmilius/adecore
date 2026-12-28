@@ -148,26 +148,17 @@ export function nameCollator(options: Intl.CollatorOptions): Intl.Collator {
     return cacheFor(names, options, undefined, (locale, spec) => new Intl.Collator(locale, spec));
 }
 
-const collators = new Map<string, Intl.Collator>();
+// The cache keeps one locale per object, so labels and names, which sort in different ones, never share theirs.
+const LABEL_ORDER: Intl.CollatorOptions = { numeric: true, sensitivity: 'base' };
+const LOOSE_NAME_ORDER: Intl.CollatorOptions = { numeric: true, sensitivity: 'base' };
+const EXACT_NAME_ORDER: Intl.CollatorOptions = {};
 
 /* Labels are words, so the language sorts them: Dutch puts Tekening after Terminal where English puts Drawing before it. */
 export function labelCollator(): Intl.Collator {
-    const locale = wordLocale();
-    let collator = collators.get(locale);
-
-    if (collator === undefined) {
-        collator = new Intl.Collator(locale, { sensitivity: 'base', numeric: true });
-        collators.set(locale, collator);
-    }
-
-    return collator;
+    return cacheFor(names, LABEL_ORDER, wordLocale(), (locale, spec) => new Intl.Collator(locale, spec));
 }
-
-let nameCollators: { loose: Intl.Collator; exact: Intl.Collator } | null = null;
 
 /* For names that are no words, such as files: what `localeCompare` did, without a collator built on every call. */
 export function nameOrder(left: string, right: string): number {
-    nameCollators ??= { loose: new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' }), exact: new Intl.Collator() };
-
-    return nameCollators.loose.compare(left, right) || nameCollators.exact.compare(left, right);
+    return nameCollator(LOOSE_NAME_ORDER).compare(left, right) || nameCollator(EXACT_NAME_ORDER).compare(left, right);
 }

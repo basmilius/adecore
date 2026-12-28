@@ -27,6 +27,11 @@ async function assets(directory: string): Promise<void> {
 }
 
 async function moduleTarget(path: string, specifier: string): Promise<string> {
+    // With JSX preserved, tsc points explicit .tsx imports at .jsx. Oxc emits those modules as .js.
+    if (specifier.startsWith('.') && specifier.endsWith('.jsx')) {
+        return specifier.slice(0, -1);
+    }
+
     if (!specifier.startsWith('.') || extname(specifier)) {
         return specifier;
     }
@@ -60,8 +65,8 @@ async function nodeImports(directory: string): Promise<void> {
             let cursor = 0;
 
             for (const match of source.matchAll(pattern)) {
-                output += source.slice(cursor, match.index) + match[1] + (await moduleTarget(path, match[3]!)) + match[4];
-                cursor = match.index! + match[0].length;
+                output += source.slice(cursor, match.index) + match[1] + (await moduleTarget(path, match[3])) + match[4];
+                cursor = match.index + match[0].length;
             }
 
             await writeFile(path, output + source.slice(cursor));
@@ -72,7 +77,7 @@ async function nodeImports(directory: string): Promise<void> {
 /*
  * Builds the package in the current folder: `tsc` into `dist`, the React Compiler over it when asked,
  * the assets of `src` beside it. The compiler is imported late so a package without components does
- * not load Babel.
+ * not load the native binding.
  */
 export async function buildDist(options: BuildDistOptions = {}): Promise<void> {
     await rm('dist', { recursive: true, force: true });

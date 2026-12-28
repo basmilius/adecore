@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { evenPace, type UsageWindow } from './usage.ts';
+import { readTolerant } from './tolerance.ts';
+import { EMPTY_TOTALS, evenPace, UsageSummaryResultSchema, type UsageWindow } from './usage.ts';
 
 describe('the even pace of a window', () => {
     const HOUR = 3_600_000;
@@ -30,5 +31,34 @@ describe('the even pace of a window', () => {
         expect(evenPace(window(0.5, { resetsAt: null }), 7 * HOUR)).toBeNull();
         expect(evenPace(window(0.5, { durationMs: null }), 7 * HOUR)).toBeNull();
         expect(evenPace(window(0.5, { durationMs: 0 }), 7 * HOUR)).toBeNull();
+    });
+});
+
+describe('a summary of a host from before the split per project, account and day', () => {
+    const older = {
+        from: '2026-09-10',
+        to: '2026-09-10',
+        resolution: 'day',
+        timeZone: 'UTC',
+        buckets: [],
+        models: [{ provider: 'claude', model: 'opus', totals: EMPTY_TOTALS, costUsd: 1, priceBasis: 'exact', pricedAs: null }],
+        projects: [{ folder: '/work', name: 'work', projectId: null, byProvider: { claude: { costUsd: 1, tokens: 1 } }, totals: EMPTY_TOTALS, costUsd: 1 }],
+        sessions: 1,
+        scan: { at: 0, files: 0, changedFiles: 0, durationMs: 0, running: false, failed: false },
+        pricing: { source: 'none', fetchedAt: null, models: 0 },
+        rate: null,
+        roots: []
+    };
+
+    test('reads as it is, with nothing filled in for what it leaves out', () => {
+        const summary = UsageSummaryResultSchema.parse(older);
+        expect(summary).toEqual(older as typeof summary);
+        expect(summary.projects[0]).not.toHaveProperty('sessions');
+    });
+
+    test('keeps a slot with a provider this version does not know', () => {
+        const slots = [{ slot: '2026-09-10', sessionsByProvider: { claude: 1, newcomer: 2 }, projects: [] }];
+        const read = readTolerant(UsageSummaryResultSchema, { ...older, slots });
+        expect(read.success && read.data.slots?.[0]?.sessionsByProvider.claude).toBe(1);
     });
 });

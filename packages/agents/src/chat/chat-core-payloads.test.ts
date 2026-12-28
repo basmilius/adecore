@@ -2,33 +2,13 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { ChatCheckpointDiff, ChatInfo, ChatToolItem, ChatTurnItem } from '@adecore/agent-contracts';
-import { ProviderRegistry } from '../providers/registry.ts';
-import { claudeProvider } from '../testing/providers.ts';
+import type { ChatCheckpointDiff, ChatToolItem, ChatTurnItem } from '@adecore/agent-contracts';
 import { AttachmentStore } from './attachment-store.ts';
 import { ChatCore } from './chat-core.ts';
+import { idleProviders, info } from './chat-session.fixture.test.ts';
 import { ChatStore } from './chat-store.ts';
 
-const providers = new ProviderRegistry({
-    detect: async () => ({ installed: true, version: 'test' }),
-    providers: [
-        {
-            ...claudeProvider,
-            createBackend: () => ({
-                running: true,
-                pid: null,
-                start: async () => undefined,
-                sendTurn: () => undefined,
-                compact: () => undefined,
-                interrupt: () => undefined,
-                respondApproval: () => false,
-                respondQuestion: () => false,
-                stop: () => undefined,
-                dispose: async () => undefined
-            })
-        }
-    ]
-});
+const providers = idleProviders();
 
 const OUTPUT = Array.from({ length: 4000 }, (_, index) => `line ${index} of a long build log`).join('\n');
 
@@ -46,24 +26,6 @@ const DIFF: ChatCheckpointDiff = {
 let home: string;
 let store: ChatStore;
 let core: ChatCore;
-
-function info(chatId: string): ChatInfo {
-    return {
-        chatId,
-        provider: 'claude',
-        cwd: home,
-        agentSessionId: null,
-        model: null,
-        selection: { model: 'claude-sonnet-5', options: {} },
-        runtimeMode: 'full-access',
-        status: 'idle',
-        running: false,
-        activeTurnId: null,
-        slashCommands: [],
-        usage: { contextTokens: 0, contextWindow: null, costUsd: 0, turns: 0 },
-        createdAt: 0
-    };
-}
 
 function thread(): [ChatTurnItem, ChatToolItem] {
     return [
@@ -92,7 +54,7 @@ beforeEach(async () => {
     const attachments = new AttachmentStore(home);
     store = new ChatStore(home, { attachments });
     core = new ChatCore({ attachments, store, providers });
-    await store.write('chat', info('chat'), thread());
+    await store.write('chat', info({ chatId: 'chat', cwd: home }), thread());
 });
 
 afterEach(async () => {
@@ -126,7 +88,7 @@ test('a clear takes the payloads of the thread it emptied along', async () => {
 
 test('a fork keeps its payloads when the chat it came from is removed', async () => {
     const items = (await core.readChat('chat'))?.items ?? [];
-    await core.writeRecord('fork', info('fork'), items);
+    await core.writeRecord('fork', info({ chatId: 'fork', cwd: home }), items);
 
     expect(await core.deleteRecord('chat')).toBe(true);
     expect(await payloads('chat')).toEqual([]);

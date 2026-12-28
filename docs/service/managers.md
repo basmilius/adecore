@@ -80,9 +80,9 @@ const manager = taskSchedulerManager({
 });
 ```
 
-`isInstalled` is true when the copy is on disk and `schtasks /Query` finds the task. `install` writes the copy and the [script](/service/definitions#escaping) the task runs, then runs `schtasks /Create /XML /F` when the copy changed or the task is gone. It starts nothing.
+`isInstalled` is true when the copy is on disk and `schtasks /Query` finds the task. `install` writes the copy and the [script](/service/definitions#escaping) the task runs, then runs `schtasks /Create /XML /F` when the copy changed or the task is gone. When `/Create` fails, the copy goes back to what it was, so the next `install` tries again. It starts nothing.
 
-`stop` kills the process tree with `taskkill /T /F`, then ends and disables the task, so it stays stopped across logons. `start` enables the task and runs it. `restart` kills the tree of a running task, waits up to five seconds for the task to stop and starts it. `uninstall` deletes the task, the script and the copy without checking the result. The manager cannot stop a deleted task, so stop it first.
+`stop` kills the process tree with `taskkill /T /F`, ends and disables the task, so it stays stopped across logons, and kills the tree once more in case the task started again in between. `start` enables the task and runs it. `restart` kills the tree of a running task, waits up to five seconds for the task to stop and starts it. `uninstall` deletes the task, the script and the copy without checking the result. The manager cannot stop a deleted task, so stop it first.
 
 ## Picking the platform
 

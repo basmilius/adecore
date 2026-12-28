@@ -1,5 +1,15 @@
 import type { EditSource } from './edit-source.ts';
 
+export function skipWhitespace(source: EditSource, from: number): number {
+    let at = from;
+
+    while (/\s/u.test(source.charAt(at))) {
+        at++;
+    }
+
+    return at;
+}
+
 /* The end of the last token before `end`, past the whitespace and the comments between them. */
 export function skipTriviaBack(source: EditSource, end: number): number {
     let at = end;

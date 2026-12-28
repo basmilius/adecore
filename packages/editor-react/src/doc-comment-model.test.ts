@@ -34,6 +34,15 @@ describe('JSDoc and TSDoc tags', () => {
         expect(parsed.tags[1]).toMatchObject({ name: 'deprecated', text: 'Use other.' });
     });
 
+    test('counts the brackets in the default of an optional parameter', () => {
+        const parsed = parseDocComment('@param {string[]} [items=[]] The items.\n@param {string} [open="["] The bracket.');
+
+        expect(parsed.tags).toEqual([
+            { name: 'param', type: 'string[]', subject: 'items=[]', text: 'The items.' },
+            { name: 'param', type: 'string', subject: 'open="["', text: 'The bracket.' }
+        ]);
+    });
+
     test('keeps an example as code and drops its caption', () => {
         const parsed = parseDocComment('@example <caption>Usage</caption>\n  add(1, 2);\n  add(3, 4);');
 
@@ -71,6 +80,36 @@ describe('PHPDoc tags', () => {
 
     test('reads the static analysis prefixes as the plain tags', () => {
         expect(parseDocComment('@psalm-param int $a', { php: true }).tags[0]).toMatchObject({ name: 'param', type: 'int', subject: '$a' });
+    });
+
+    test('reads the return type of a callable and a union that starts with $this as one type', () => {
+        const parsed = parseDocComment(
+            '@param callable(int): string $callback The callback.\n@param \\Closure(User $u): bool $test\n@return callable(int): string\n@return $this|null The thing.',
+            { php: true }
+        );
+
+        expect(parsed.tags).toEqual([
+            { name: 'param', type: 'callable(int): string', subject: '$callback', text: 'The callback.' },
+            { name: 'param', type: '\\Closure(User $u): bool', subject: '$test', text: '' },
+            { name: 'return', type: 'callable(int): string', subject: null, text: '' },
+            { name: 'return', type: '$this|null', subject: null, text: 'The thing.' }
+        ]);
+    });
+
+    test('takes only a variable as the name of a value, and the first word of a template before its bound', () => {
+        const parsed = parseDocComment(
+            '@var string The name of the user.\n@param int &...$ids The ids.\n@template T of Foo<int, string>|null The item.\n@template K',
+            {
+                php: true
+            }
+        );
+
+        expect(parsed.tags).toEqual([
+            { name: 'var', type: 'string', subject: null, text: 'The name of the user.' },
+            { name: 'param', type: 'int', subject: '&...$ids', text: 'The ids.' },
+            { name: 'template', type: 'Foo<int, string>|null', subject: 'T', text: 'The item.' },
+            { name: 'template', type: null, subject: 'K', text: '' }
+        ]);
     });
 });
 
@@ -136,6 +175,18 @@ describe('HTML in documentation', () => {
         expect(htmlToMarkdown('Returns Array<string> where a < b. Use `<b>` and\n```html\n<script>x</script>\n```')).toBe(
             'Returns Array<string> where a < b. Use `<b>` and\n```html\n<script>x</script>\n```'
         );
+    });
+
+    test('decodes the entities of inline code once, and leaves what they spell alone', () => {
+        expect(htmlToMarkdown('Returns a <code>Map&lt;String, Integer&gt;</code>.')).toBe('Returns a `Map<String, Integer>`.');
+        expect(htmlToMarkdown('<tt>&lt;b&gt;</tt>, <kbd>&amp;lt;</kbd> and <code><b>List<T></b></code>')).toBe('`<b>`, `&lt;` and `List<T>`');
+    });
+
+    test('leaves the HTML in a code span or a fence as it is', () => {
+        const source = 'Use `<pre>a</pre>` or\n```html\n<pre>x</pre>\n<code>\ny\n</code>\n```';
+
+        expect(htmlToMarkdown(source)).toBe(source);
+        expect(htmlToMarkdown('<pre>\necho `date`;\n</pre>')).toContain('```\necho `date`;\n```');
     });
 
     test('decodes only known entities', () => {

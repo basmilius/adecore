@@ -1,3 +1,4 @@
+import { renewFailedOpens } from '@adecore/ui';
 import { Component, type ReactNode } from 'react';
 
 interface Props {
@@ -11,7 +12,7 @@ interface State {
     resetKeys: readonly unknown[];
 }
 
-/* A failed view or lazy chunk must leave the containing review card usable. */
+/* A failed view or lazy chunk must leave the review card or the reply around it usable. */
 export class DiffFallbackBoundary extends Component<Props, State> {
     override state: State = { failed: false, resetKeys: this.props.resetKeys };
 
@@ -25,6 +26,10 @@ export class DiffFallbackBoundary extends Component<Props, State> {
         }
 
         return null;
+    }
+
+    override componentDidCatch(error: unknown): void {
+        renewFailedOpens(error);
     }
 
     override render(): ReactNode {

@@ -1,19 +1,16 @@
 import type { UsageLimitsProvider } from '@adecore/agent-contracts';
 import { withDeadline, withTimeout } from '@adecore/utils/async';
 import { isRecord } from '@adecore/utils/record';
-import { processGroupAlive, spawnChatProcess, type ChatProcess, type SpawnChatProcess } from '../chat-process.ts';
-import { systemClock, type Clock } from '../clock.ts';
+import { spawnChatProcess, type ChatProcess, type SpawnChatProcess } from '../chat-process.ts';
+import { systemClock } from '../clock.ts';
 import { errorText } from '../error-text.ts';
-import { CodexTransport, type CodexClientInfo } from './codex-transport.ts';
+import { CodexTransport, type CodexClientInfo, type CodexDrainSeams } from './codex-transport.ts';
 import { readClaudeUsage, readCodexLimitsAnswer, type ProviderReading } from './limits.ts';
 
 /* A CLI that has not answered by now is not going to; the next pass tries again. */
 const PROBE_TIMEOUT_MS = 20_000;
 // Codex often takes 2 to 8 seconds to read the plan's windows.
 export const CODEX_READ_TIMEOUT_MS = 10_000;
-// How long what the app-server started may finish after its input closed, under the probe's own deadline.
-const GROUP_DRAIN_MS = 10_000;
-const GROUP_POLL_MS = 250;
 
 export type ProbeResult = ProviderReading | { unavailable: UsageLimitsProvider['unavailable'] };
 
@@ -33,7 +30,7 @@ export interface ClaudeProbeSeams {
     readonly onEffortCaps?: (sources: ClaudeEffortCapSource[]) => void;
 }
 
-function effortLevel(value: unknown): ClaudeEffortLevel | undefined {
+export function effortLevel(value: unknown): ClaudeEffortLevel | undefined {
     return CLAUDE_EFFORT_LEVELS.find((level) => level === value);
 }
 
@@ -64,7 +61,7 @@ function capSourceOf(settings: unknown): ClaudeEffortCapSource | null {
  * The caps of every layer in an answer to `get_settings`. `effective` is a merge in which the later layer wins
  * (Claude Code 2.1.322), while the CLI clamps to the lowest, so `sources` decides; a CLI without it gives `effective`.
  */
-export function readEffortCaps(answer: unknown): ClaudeEffortCapSource[] {
+function readEffortCaps(answer: unknown): ClaudeEffortCapSource[] {
     if (!isRecord(answer)) {
         return [];
     }
@@ -76,10 +73,6 @@ export function readEffortCaps(answer: unknown): ClaudeEffortCapSource[] {
 
 function failure(message: string): ProbeResult {
     return { unavailable: { reason: 'failed', message } };
-}
-
-function timeoutOf<T>(work: Promise<T>, ms: number, what: string): Promise<T> {
-    return withTimeout(work, ms, `${what} did not answer in time`);
 }
 
 /*
@@ -128,7 +121,7 @@ export async function probeClaude(command: readonly string[], env: Record<string
                     continue;
                 }
 
-                if (typeof frame !== 'object' || frame === null) {
+                if (!isRecord(frame)) {
                     continue;
                 }
 
@@ -169,7 +162,7 @@ export async function probeClaude(command: readonly string[], env: Record<string
     };
 
     try {
-        return await timeoutOf(read(), PROBE_TIMEOUT_MS, 'Claude Code');
+        return await withTimeout(read(), PROBE_TIMEOUT_MS, 'Claude Code did not answer in time');
     } catch (error) {
         return failure(errorText(error));
     } finally {
@@ -195,34 +188,14 @@ function hasPlan(answer: unknown): boolean | null {
     return answer.requiresOpenaiAuth === false ? false : null;
 }
 
-/* Polls until nothing of the group runs or the bound passes; true when something still ran at the bound. */
-function outlives(pid: number, groupAlive: (pid: number) => boolean, clock: Clock): Promise<boolean> {
-    const until = clock.now() + GROUP_DRAIN_MS;
-
-    return new Promise((resolve) => {
-        const look = (): void => {
-            if (!groupAlive(pid)) {
-                resolve(false);
-            } else if (clock.now() >= until) {
-                resolve(true);
-            } else {
-                clock.setTimeout(look, GROUP_POLL_MS);
-            }
-        };
-
-        look();
-    });
-}
-
 /* The same question to Codex: the app-server answers it over JSON-RPC right after the handshake. */
 export async function probeCodex(
     command: readonly string[],
     env: Record<string, string>,
     client: CodexClientInfo,
-    seams: { spawn?: SpawnChatProcess; clock?: Clock; groupAlive?: (pid: number) => boolean } = {}
+    seams: { spawn?: SpawnChatProcess } & CodexDrainSeams = {}
 ): Promise<ProbeResult> {
     const clock = seams.clock ?? systemClock;
-    const groupAlive = seams.groupAlive ?? processGroupAlive;
     let transport: CodexTransport | null = null;
 
     try {
@@ -260,14 +233,6 @@ export async function probeCodex(
     } catch (error) {
         return failure(errorText(error));
     } finally {
-        if (transport !== null) {
-            transport.end();
-
-            // `initialize` starts a sync of the plugin marketplaces in the app-server's group, `git` over ssh among it;
-            // a signal halfway through an ssh agent's request makes the agent ask the person about an unknown app.
-            if (await outlives(transport.pid, groupAlive, clock)) {
-                transport.kill();
-            }
-        }
+        await transport?.drain(seams);
     }
 }

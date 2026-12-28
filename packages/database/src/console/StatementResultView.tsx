@@ -1,9 +1,11 @@
-import { Banner, ButtonGroup, ContextMenu, Icon, IconButton, Menu, Spinner } from '@adecore/ui';
+import { Banner, Button, ButtonGroup, ContextMenu, Icon, IconButton, Menu, Spinner } from '@adecore/ui';
 import { formatDecimal, formatNumber } from '@adecore/ui/format';
 import { ArrowUpRight, ChevronLeft, ChevronRight, CircleAlert, Download, PanelRight } from 'lucide-react';
 import { useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { DatabaseNotice } from '../actions.ts';
+import type { DatabaseNotice, DatabaseSelection } from '../actions.ts';
+import { gridSelectionAction, selectionConnectionOf, useDatabaseSelectionAction } from '../client-context.ts';
+import type { Connection } from '../client/types.ts';
 import { EXPORT_FORMATS } from '../export-formats.ts';
 import { DataGrid } from '../grid/DataGrid.tsx';
 import { previewValueOf } from '../grid/focused-value.ts';
@@ -38,9 +40,11 @@ interface StatementResultViewProps {
     exporting?: boolean;
     /* The engine the statement ran on, which decides how "Copy as SQL INSERT" quotes. Without it that format is not offered. */
     engine?: Engine;
+    /* Where the statement ran, which the app's action on a selection is told. Without a connection it is not offered. */
+    connection?: Connection;
+    schema?: string;
     valuePanelOpen?: boolean;
-    /* Offers the toggle of the value panel in the footer of a result set. */
-    onValuePanelOpenChange?(open: boolean): void;
+    onValuePanelOpenChange(open: boolean): void;
     /* What the tables of the columns say about them, which marks the keys in the headers. */
     keys?: ResultKeys | null;
     /* Offers Go to referenced row on a cell of a foreign key, as the table view does. */
@@ -57,6 +61,8 @@ export function StatementResultView({
     onExport,
     exporting = false,
     engine,
+    connection,
+    schema,
     valuePanelOpen = false,
     onValuePanelOpenChange,
     keys = null,
@@ -64,6 +70,7 @@ export function StatementResultView({
     onNotice
 }: StatementResultViewProps) {
     const { t } = useTranslation('database');
+    const selectionAction = useDatabaseSelectionAction();
     const [focus, setFocus] = useState<FocusedCell | null>(null);
 
     const rows = useMemo(
@@ -84,6 +91,18 @@ export function StatementResultView({
     }
 
     if (result.kind === 'error') {
+        const failed: DatabaseSelection | null =
+            connection === undefined
+                ? null
+                : {
+                      kind: 'error',
+                      connection: selectionConnectionOf(connection),
+                      ...(schema === undefined ? {} : { schema }),
+                      sql: result.sql,
+                      message: result.error.message,
+                      ...(result.error.sqlState === undefined ? {} : { sqlState: result.error.sqlState })
+                  };
+
         return (
             <div className="flex min-h-0 flex-1 flex-col gap-3 p-3">
                 <Banner
@@ -98,7 +117,14 @@ export function StatementResultView({
                             )}
                         </>
                     }
-                />
+                >
+                    {selectionAction !== undefined && failed !== null && (
+                        <Button size="xs" onClick={(event) => selectionAction.run(failed, event.currentTarget)}>
+                            {selectionAction.icon !== undefined && <Icon icon={selectionAction.icon} size={12} />}
+                            {selectionAction.label(failed)}
+                        </Button>
+                    )}
+                </Banner>
                 <p className="px-1 text-xs text-text-muted tabular-nums">{elapsed}</p>
             </div>
         );
@@ -152,7 +178,7 @@ export function StatementResultView({
                         value={focusedCell === undefined ? undefined : previewValueOf(focusedCell)}
                         loading={false}
                         editable={false}
-                        onClose={() => onValuePanelOpenChange?.(false)}
+                        onClose={() => onValuePanelOpenChange(false)}
                         className="min-w-0 flex-1"
                     />
                 }
@@ -163,6 +189,11 @@ export function StatementResultView({
                     rows={rows}
                     empty={t('console.noRows')}
                     sqlTarget={sqlTarget}
+                    selectionAction={gridSelectionAction(selectionAction, connection, {
+                        kind: 'statement',
+                        sql: result.sql,
+                        ...(schema === undefined ? {} : { schema })
+                    })}
                     onFocusedCellChange={setFocus}
                     onFollow={follow}
                     canFollow={(cell) => referenceAt(cell) !== null}
@@ -212,15 +243,13 @@ export function StatementResultView({
                                 </Menu.Popup>
                             </Menu.Root>
                         )}
-                        {onValuePanelOpenChange !== undefined && (
-                            <IconButton
-                                icon={PanelRight}
-                                size="sm"
-                                label={t('console.valuePanel')}
-                                aria-pressed={valuePanelOpen}
-                                onClick={() => onValuePanelOpenChange(!valuePanelOpen)}
-                            />
-                        )}
+                        <IconButton
+                            icon={PanelRight}
+                            size="sm"
+                            label={t('console.valuePanel')}
+                            aria-pressed={valuePanelOpen}
+                            onClick={() => onValuePanelOpenChange(!valuePanelOpen)}
+                        />
                     </ButtonGroup>
                 </span>
             </footer>

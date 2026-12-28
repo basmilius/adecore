@@ -1,7 +1,8 @@
 import { ErrorCodes, JsonRpcConnection, LspError, type RequestHandler } from './connection.ts';
 import { LspDocument } from './document.ts';
-import { createsTaken, deletesTaken, renamesTaken, type CreatedFile, type DeletedFile, type RenamedFile } from './file-operations.ts';
+import { filesTaken, renamesTaken, type CreatedFile, type DeletedFile, type RenamedFile } from './file-operations.ts';
 import { globMatch } from './glob.ts';
+import { listen } from './listeners.ts';
 import type {
     ApplyWorkspaceEditParams,
     ApplyWorkspaceEditResult,
@@ -185,6 +186,12 @@ function matches(options: ProviderOptions, document?: Pick<DocumentItem, 'uri' |
     );
 }
 
+function foldersWithout(folders: readonly WorkspaceFolder[], others: readonly WorkspaceFolder[]): WorkspaceFolder[] {
+    const known = new Set(others.map((folder) => fileUriKey(folder.uri)));
+
+    return folders.filter((folder) => !known.has(fileUriKey(folder.uri)));
+}
+
 function offersMethod(method: string, options: ProviderOptions): boolean {
     if (method.endsWith('/resolve')) {
         return options.resolveProvider === true;
@@ -230,6 +237,7 @@ export class LspSession {
     private readonly diagnosticListeners = new Set<(params: PublishDiagnosticsParams) => void>();
     private readonly capabilityListeners = new Set<() => void>();
     private configuration: Record<string, unknown>;
+    private closeError?: Error;
     private folders: WorkspaceFolder[] | null;
 
     constructor(transport: LspTransport, options: LspSessionOptions = {}) {
@@ -237,8 +245,9 @@ export class LspSession {
         this.connection = new JsonRpcConnection(transport, options.timeoutMs);
         this.configuration = options.configuration ?? {};
 
-        this.connection.onClose(() => {
+        this.connection.onClose((error) => {
             this.phase = 'closed';
+            this.closeError = error;
 
             for (const document of [...this.documents.values()]) {
                 document.disconnect();
@@ -336,12 +345,14 @@ export class LspSession {
         }
 
         if (this.phase !== 'new') {
-            return Promise.reject(new LspError(`Cannot initialize a ${this.phase} session`));
+            return Promise.reject(new LspError(`Cannot initialize a ${this.phase} session${this.closeError ? `: ${this.closeError.message}` : ''}`));
         }
 
         this.phase = 'initializing';
 
         this.initialized = (async () => {
+            const announced = this.folders ?? [];
+
             try {
                 const result = await this.connection.request<InitializeResult>('initialize', {
                     processId: null,
@@ -361,7 +372,14 @@ export class LspSession {
                 this.serverCapabilities = result.capabilities;
                 this.serverInfo = result.serverInfo;
                 await this.connection.notify('initialized', {});
+
+                // The connection may have closed while the notification was still being written.
+                if (this.connection.isClosed) {
+                    throw this.closeError ?? new LspError('LSP connection closed');
+                }
+
                 this.phase = 'ready';
+                await this.announceFolders(foldersWithout(this.folders ?? [], announced), foldersWithout(announced, this.folders ?? []));
 
                 if (this.options.configuration !== undefined) {
                     await this.connection.notify('workspace/didChangeConfiguration', { settings: this.configuration });
@@ -517,14 +535,7 @@ export class LspSession {
             }
         }
         this.folders = [...kept, ...added];
-        if (removed.length === 0 && added.length === 0) {
-            return;
-        }
-        const notifications = this.serverCapabilities.workspace?.workspaceFolders?.changeNotifications;
-        const registered = [...this.registrations.values()].some((registration) => registration.method === 'workspace/didChangeWorkspaceFolders');
-        if (this.phase === 'ready' && (notifications === true || typeof notifications === 'string' || registered)) {
-            await this.notify('workspace/didChangeWorkspaceFolders', { event: { added, removed } });
-        }
+        await this.announceFolders(added, removed);
     }
 
     /* Whether the server synchronizes notebooks of this type and scheme; the `notebook*` methods do nothing for one it does not. */
@@ -599,13 +610,7 @@ export class LspSession {
     }
 
     onDiagnostics(listener: (params: PublishDiagnosticsParams) => void): Disposable {
-        this.diagnosticListeners.add(listener);
-
-        return {
-            dispose: () => {
-                this.diagnosticListeners.delete(listener);
-            }
-        };
+        return listen(this.diagnosticListeners, listener);
     }
 
     /* What the server registered to hear about, which is nothing until it registers for `workspace/didChangeWatchedFiles`. */
@@ -622,11 +627,10 @@ export class LspSession {
 
     /* The files a server asked to hear about when they are renamed, created or deleted, from its capabilities and its registrations. */
     fileOperationFilters(operation: FileOperation): FileOperationFilter[] {
-        const fileOperations = (this.serverCapabilities.workspace as { fileOperations?: Record<string, ProviderOptions> } | undefined)?.fileOperations;
         const method = `workspace/${operation}Files`;
 
         return [
-            ...(fileOperations?.[operation]?.filters ?? []),
+            ...(this.serverCapabilities.workspace?.fileOperations?.[operation]?.filters ?? []),
             ...[...this.registrations.values()]
                 .filter((registration) => registration.method === method)
                 .flatMap((registration) => registration.registerOptions?.filters ?? [])
@@ -644,31 +648,25 @@ export class LspSession {
 
     /* What the server would change before these files are made, or null when it takes none of them or has nothing to say. */
     async willCreateFiles(files: readonly CreatedFile[], options?: RequestOptions): Promise<WorkspaceEdit | null> {
-        return this.askBefore('willCreate', createsTaken(this.fileOperationFilters('willCreate'), files), options);
+        return this.askBefore('willCreate', filesTaken(this.fileOperationFilters('willCreate'), files), options);
     }
 
     async didCreateFiles(files: readonly CreatedFile[]): Promise<void> {
-        await this.tellAfter('didCreate', createsTaken(this.fileOperationFilters('didCreate'), files));
+        await this.tellAfter('didCreate', filesTaken(this.fileOperationFilters('didCreate'), files));
     }
 
     /* What the server would change before these files are deleted, or null when it takes none of them or has nothing to say. */
     async willDeleteFiles(files: readonly DeletedFile[], options?: RequestOptions): Promise<WorkspaceEdit | null> {
-        return this.askBefore('willDelete', deletesTaken(this.fileOperationFilters('willDelete'), files), options);
+        return this.askBefore('willDelete', filesTaken(this.fileOperationFilters('willDelete'), files), options);
     }
 
     async didDeleteFiles(files: readonly DeletedFile[]): Promise<void> {
-        await this.tellAfter('didDelete', deletesTaken(this.fileOperationFilters('didDelete'), files));
+        await this.tellAfter('didDelete', filesTaken(this.fileOperationFilters('didDelete'), files));
     }
 
     /* Registrations and the refresh requests of the server both land here, since each can change what a document may ask. */
     onCapabilitiesChanged(listener: () => void): Disposable {
-        this.capabilityListeners.add(listener);
-
-        return {
-            dispose: () => {
-                this.capabilityListeners.delete(listener);
-            }
-        };
+        return listen(this.capabilityListeners, listener);
     }
 
     shutdown(): Promise<void> {
@@ -690,6 +688,19 @@ export class LspSession {
     private assertReady(): void {
         if (this.phase !== 'ready') {
             throw new LspError(`LSP session is ${this.phase}; await initialize() first`, ErrorCodes.ServerNotInitialized);
+        }
+    }
+
+    private async announceFolders(added: WorkspaceFolder[], removed: WorkspaceFolder[]): Promise<void> {
+        if (removed.length === 0 && added.length === 0) {
+            return;
+        }
+
+        const notifications = this.serverCapabilities.workspace?.workspaceFolders?.changeNotifications;
+        const registered = [...this.registrations.values()].some((registration) => registration.method === 'workspace/didChangeWorkspaceFolders');
+
+        if (this.phase === 'ready' && (notifications === true || typeof notifications === 'string' || registered)) {
+            await this.notify('workspace/didChangeWorkspaceFolders', { event: { added, removed } });
         }
     }
 

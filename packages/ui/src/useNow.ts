@@ -1,8 +1,17 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 
-/* Starts at the time it was mounted, so a panel that comes back mid-session does not read zero for a second first. */
+/* Starts at the time it was mounted or began to tick, so a panel that comes back mid-session does not read an old time until the first tick. */
 export function useNow(intervalMs: number, ticking = true): number {
     const [now, setNow] = useState(Date.now);
+    const [wasTicking, setWasTicking] = useState(ticking);
+
+    if (ticking !== wasTicking) {
+        setWasTicking(ticking);
+
+        if (ticking) {
+            setNow(Date.now);
+        }
+    }
 
     useEffect(() => {
         if (!ticking) {

@@ -37,7 +37,7 @@ Independent topics that fold. `Sections` has no props and holds only `Section`. 
 | `badge` | string   | No       | A tag at the end of the head, in the tone |
 | `tone`  | `UiTone` | No       | What the section means, such as `warning` |
 
-A Section arrives as `open` says. Without `open` it arrives open, until a person folds one of the set; after that, none opens by itself.
+A run of loose `Section`s gets a `Sections` around it, with a `gathered_component` warning for the agent. A Section arrives as `open` says. Without `open` it arrives open, until a person folds one of the set; after that, none opens by itself.
 
 ## Columns and Pane
 
@@ -63,7 +63,7 @@ Two to four options compared side by side. `Alternatives` has no props and holds
 | Alternative prop | Type    | Required | Notes                                        |
 | ---------------- | ------- | -------- | -------------------------------------------- |
 | `title`          | string  | Yes      | The name of the option                       |
-| `recommended`    | boolean | No       | Outlines the card and tags it as recommended |
+| `recommended`    | boolean | No       | Tags the option and opens it alone           |
 
 ```ui
 <Alternatives>
@@ -79,7 +79,7 @@ As one prop does today.
 </Alternatives>
 ```
 
-Alternatives only shows the options. A person picks one with a [Choice](/intelligent-ui/components/choices) under it, or through the agent's own question tool. A point for is marked with a plus and a point against with a minus, and a screen reader hears which is which. The cards stack in a block narrower than 420px.
+Alternatives only shows the options. A person picks one with a [Choice](/intelligent-ui/components/choices) under it, or through the agent's own question tool. A point for is marked with a plus and a point against with a minus, and a screen reader hears which is which. The options stand under each other, each a row that folds. With a recommended one the others start folded, with how many points they have for and against; without one, all start open.
 
 ## Tree, Branch and Leaf
 

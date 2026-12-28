@@ -107,6 +107,21 @@ describe('TokenCache', () => {
         expect(contents(returning.update('first\nsecond\nthird', true))).toEqual(['first', 'second', 'third']);
     });
 
+    test.each([['one line'], ['a carriage\r\nreturn']])('a block that streams in with %p leaves the finished blocks in the cache', (streamed) => {
+        const { calls, tokenize } = recording();
+        const cached = new TokenCache<number>().wrap('text', tokenize);
+        cached('finished', undefined);
+        const lines = new IncrementalLines(cached);
+
+        for (let i = 0; i < 200; i++) {
+            lines.update(streamed + 'x'.repeat(i), false);
+        }
+
+        calls.length = 0;
+        cached('finished', undefined);
+        expect(calls).toEqual([]);
+    });
+
     test('grammar continuations and other language or theme namespaces never use another result', () => {
         const { calls, tokenize } = recording();
         const cache = new TokenCache<number>();

@@ -1,9 +1,7 @@
-import { afterEach, beforeEach, expect, setSystemTime, test } from 'bun:test';
-import { compileUi } from '@adecore/intelligent-ui';
-import { act, createElement } from 'react';
-import { createRoot } from 'react-dom/client';
-import { ChatHostProvider, type ChatHost } from '../../../host/host';
-import { UiReply } from './UiReply';
+import { afterEach, beforeEach, expect, setSystemTime, spyOn, test } from 'bun:test';
+import { act } from 'react';
+import type { ChatHost } from '../../../host/host';
+import { mountReply } from './mounted-reply.fixture.test';
 
 // A stopped clock, so a slow runner cannot spend the time budget of a UI block before it is built.
 beforeEach(() => setSystemTime(Date.now()));
@@ -13,12 +11,10 @@ const host: Partial<ChatHost> = {
     attachments: { useUrl: (_scope, _chat, id) => ({ url: `blob:${id}`, failure: null }), read: () => Promise.reject(new Error('Not read here')) }
 };
 
+const COMPARE = '<Compare before="a1" after="a2">Header</Compare>';
+
 test('the arrows move the comparison only while its handle has the focus', async () => {
-    const text = '```ui\n<Compare before="a1" after="a2">Header</Compare>\n```';
-    const blocks = compileUi(text, { id: 'compare', final: true });
-    const element = document.createElement('div');
-    document.body.append(element);
-    const root = createRoot(element);
+    const view = await mountReply(COMPARE, host);
 
     const key = (target: EventTarget, name: string) =>
         act(async () => {
@@ -26,16 +22,7 @@ test('the arrows move the comparison only while its handle has the focus', async
         });
 
     try {
-        await act(async () =>
-            root.render(
-                createElement(
-                    ChatHostProvider,
-                    { host },
-                    createElement(UiReply, { text, blocks, context: { scopeId: 'media', chatId: 'chat', itemId: 'item', phase: 'final' } })
-                )
-            )
-        );
-
+        const { element } = view;
         const handle = () => element.querySelector('[role="slider"]')!;
 
         expect(handle().getAttribute('aria-valuenow')).toBe('50');
@@ -57,71 +44,39 @@ test('the arrows move the comparison only while its handle has the focus', async
         await key(handle(), 'End');
         expect(handle().getAttribute('aria-valuenow')).toBe('100');
     } finally {
-        await act(async () => root.unmount());
-        element.remove();
+        await view.unmount();
     }
 });
 
 test('each picture of a comparison shows only on its own side of the handle', async () => {
-    const text = '```ui\n<Compare before="a1" after="a2">Header</Compare>\n```';
-    const blocks = compileUi(text, { id: 'compare-sides', final: true });
-    const element = document.createElement('div');
-    document.body.append(element);
-    const root = createRoot(element);
+    const view = await mountReply(COMPARE, host);
 
     try {
-        await act(async () =>
-            root.render(
-                createElement(
-                    ChatHostProvider,
-                    { host },
-                    createElement(UiReply, { text, blocks, context: { scopeId: 'media', chatId: 'chat', itemId: 'item', phase: 'final' } })
-                )
-            )
-        );
-
-        const cuts = [...element.querySelectorAll<HTMLElement>('div')].flatMap((layer) =>
+        const cuts = [...view.element.querySelectorAll<HTMLElement>('div')].flatMap((layer) =>
             layer.style.clipPath ? [layer.style.clipPath.replaceAll('0px', '0')] : []
         );
 
         expect(cuts).toEqual(['inset(0 50% 0 0)', 'inset(0 0 0 50%)']);
     } finally {
-        await act(async () => root.unmount());
-        element.remove();
+        await view.unmount();
     }
 });
 
 test('a model whose view throws says so in its frame and leaves the reply standing', async () => {
-    const text = '```ui\n<Summary>Done</Summary><Model attachment="m1">Bracket</Model>\n```';
-    const blocks = compileUi(text, { id: 'model', final: true });
-    const element = document.createElement('div');
-    document.body.append(element);
-    const root = createRoot(element);
-
     const ModelView = (): never => {
         throw new Error('No WebGL');
     };
 
-    const error = console.error;
-    console.error = () => undefined;
+    const error = spyOn(console, 'error').mockImplementation(() => undefined);
+
+    const view = await mountReply('<Summary>Done</Summary><Model attachment="m1">Bracket</Model>', { ...host, ModelView }).finally(() => error.mockRestore());
 
     try {
-        await act(async () =>
-            root.render(
-                createElement(
-                    ChatHostProvider,
-                    { host: { ...host, ModelView } },
-                    createElement(UiReply, { text, blocks, context: { scopeId: 'media', chatId: 'chat', itemId: 'item', phase: 'final' } })
-                )
-            )
-        );
-
+        const { element } = view;
         expect(element.querySelector('[role="alert"]')?.textContent).toContain('Could not show this model');
         expect(element.textContent).toContain('Done');
         expect(element.querySelector('figcaption')?.textContent).toBe('Bracket');
     } finally {
-        console.error = error;
-        await act(async () => root.unmount());
-        element.remove();
+        await view.unmount();
     }
 });

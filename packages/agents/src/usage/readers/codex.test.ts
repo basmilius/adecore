@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { cloneCodexState, codexMightCarryUsage, createCodexState, parseCodexLine, type CodexParserState } from './codex.ts';
+import { codexMightCarryUsage, createCodexState, parseCodexLine, type CodexParserState } from './codex.ts';
 
 function at(seconds: number): string {
     return new Date(Date.parse('2026-09-10T09:00:00.000Z') + seconds * 1000).toISOString();
@@ -134,7 +134,7 @@ describe('the Codex reader', () => {
     test('a copy of the state carries the running total, so a resumed read counts the same', () => {
         const state = createCodexState();
         feed([meta(0), context(1), tokens(2, counts(1_000, 800, 0, 50), counts(1_000, 800, 0, 50))], state);
-        const resumed = cloneCodexState(state);
+        const resumed = structuredClone(state);
         state.total!.input = 0;
         const records = feed([tokens(3, counts(3_000, 2_400, 0, 130), counts(2_000, 1_600, 0, 80))], resumed);
         expect(records[0]!.totals.input).toBe(400);

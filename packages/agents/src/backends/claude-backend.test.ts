@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { scheduledWakeupId } from '@adecore/agent-contracts';
 import type { ChatProcess, ChatSpawnOptions } from '../chat-process.ts';
+import { flush } from '../chat/chat-session.fixture.test.ts';
 import autoFallbackCapture from '../chat/fixtures/claude-2.1.285-auto-fallback.json';
 import nativeChildrenCapture from '../chat/fixtures/claude-2.1.285-native-children.json';
 import compactCapture from '../chat/fixtures/claude-2.1.285-resume-direct-compact.json';
@@ -17,7 +18,7 @@ import { inProcess, type FakeCli, type FakeIo, type InProcessCli } from '../test
 import { ManualClock } from '../testing/manual-clock.ts';
 import { claudeProvider } from '../testing/providers.ts';
 import type { BackendEvent, BackendLaunch, TurnInput } from './backend.ts';
-import { ClaudeBackend, SILENT_TURN_MS, type ClaudeBackendOptions } from './claude-backend.ts';
+import { ClaudeBackend, SILENT_TURN_MS, STEER_MOVES_COMMAND_MS, type ClaudeBackendOptions } from './claude-backend.ts';
 import { ClaudeProtocol } from './claude-protocol.ts';
 
 const launch: BackendLaunch = {
@@ -40,10 +41,6 @@ afterEach(() => {
 
 function turn(text: string, promptId?: string): TurnInput {
     return { text, preamble: null, attachments: [], mentions: [], skills: [], ...(promptId ? { promptId } : {}) };
-}
-
-async function flush(): Promise<void> {
-    await new Promise<void>((resolve) => setImmediate(resolve));
 }
 
 /* Settles once `check` holds; the SDK hands a frame on a few event-loop turns after the CLI wrote it. */
@@ -188,7 +185,6 @@ for (const prompt of [
     };
 }
 
-// The snapshots were taken while the stream-json backend still ran beside this one and told the session the same, event for event.
 describe('what a chat tells the session', () => {
     for (const [name, scenario] of Object.entries(SCENARIOS)) {
         test(name, async () => {
@@ -226,8 +222,14 @@ function scripted(answer: (request: Record<string, unknown>) => unknown = () => 
                 }
 
                 const request = frame.request as Record<string, unknown>;
-                const body = request.subtype === 'initialize' ? INITIALIZED : answer(request);
-                madeIo.out({ type: 'control_response', response: { subtype: 'success', request_id: frame.request_id, response: body } });
+
+                // An answer that throws is a request the CLI refuses.
+                try {
+                    const body = request.subtype === 'initialize' ? INITIALIZED : answer(request);
+                    madeIo.out({ type: 'control_response', response: { subtype: 'success', request_id: frame.request_id, response: body } });
+                } catch (error) {
+                    madeIo.out({ type: 'control_response', response: { subtype: 'error', request_id: frame.request_id, error: String(error) } });
+                }
             }
         };
     };
@@ -291,6 +293,35 @@ describe('a captured run', () => {
             expect(run.events).toEqual(expected);
         });
     }
+});
+
+test('a permission request keeps its reason and the ban on a lasting rule on the way through the SDK', async () => {
+    const script = scripted();
+    const run = open(script.cli);
+    await run.backend.start();
+    run.backend.sendTurn(turn('go', 'p1'));
+    await until(() => script.users().length === 1);
+
+    script.out({
+        type: 'control_request',
+        request_id: 'req-why',
+        request: {
+            subtype: 'can_use_tool',
+            tool_name: 'Read',
+            input: { file_path: '/etc/hosts' },
+            tool_use_id: 'toolu_1',
+            permission_suggestions: [{ type: 'addDirectories', directories: ['/etc'], destination: 'session' }],
+            decision_reason: 'Path is outside allowed working directories',
+            suppress_always_allow_rule: true
+        }
+    });
+    await until(() => run.events.some((event) => event.type === 'approval.requested'));
+
+    expect(run.events.find((event) => event.type === 'approval.requested')).toMatchObject({
+        reason: 'Path is outside allowed working directories',
+        canAllowAlways: false
+    });
+    await run.backend.dispose();
 });
 
 function recording(cli: FakeCli = fakeClaude) {
@@ -359,8 +390,19 @@ describe('the Claude backend', () => {
                 old: { type: 'sse', url: 'http://127.0.0.1:4211/sse' }
             }
         });
-        expect(spawned!.env.CLAUDE_CODE_ENTRYPOINT).toBe('sdk-ts');
         await backend.dispose();
+    });
+
+    test('keeps its memory in the folder the launch names, beside the settings of the selection', async () => {
+        const run = open(fakeClaude, {
+            memoryFolder: '/work/shared-memory',
+            selection: { model: 'claude-opus-5', options: { fastMode: true } }
+        });
+
+        await run.backend.start();
+        const argv = run.cli.started[0]!.argv;
+        expect(JSON.parse(argv[argv.indexOf('--settings') + 1]!)).toEqual({ fastMode: true, autoMemoryDirectory: '/work/shared-memory' });
+        await run.backend.dispose();
     });
 
     test('loads the configuration of its folder unless the launch says otherwise', async () => {
@@ -432,17 +474,20 @@ describe('the Claude backend', () => {
         }
     });
 
-    test('starts the CLI with a first turn that waits for its MCP servers, unless the host chose otherwise', async () => {
-        const cli = recording();
-        const backend = new ClaudeBackend({ ...launch, spawn: cli.spawn }, { onEvent: () => undefined });
-        const chosen = new ClaudeBackend({ ...launch, env: { MCP_CONNECTION_NONBLOCKING: 'true' }, spawn: cli.spawn }, { onEvent: () => undefined });
+    test('has only the first turn of a resumed session wait for its MCP servers, unless the host chose otherwise', async () => {
+        const waitOf = async (change: Partial<BackendLaunch>): Promise<string | undefined> => {
+            const cli = recording();
+            const backend = new ClaudeBackend({ ...launch, ...change, spawn: cli.spawn }, { onEvent: () => undefined });
 
-        await backend.start();
-        await chosen.start();
-        expect(cli.spawned[0]!.env.MCP_CONNECTION_NONBLOCKING).toBe('false');
-        expect(cli.spawned[1]!.env.MCP_CONNECTION_NONBLOCKING).toBe('true');
-        await backend.dispose();
-        await chosen.dispose();
+            await backend.start();
+            await backend.dispose();
+
+            return cli.spawned[0]!.env.MCP_CONNECTION_NONBLOCKING;
+        };
+
+        expect(await waitOf({})).toBeUndefined();
+        expect(await waitOf({ resume: 'session-1' })).toBe('false');
+        expect(await waitOf({ resume: 'session-1', env: { MCP_CONNECTION_NONBLOCKING: 'true' } })).toBe('true');
     });
 
     test('starts the CLI on no folder trust it stored, except in full access', async () => {
@@ -527,36 +572,15 @@ describe('the Claude backend', () => {
         await backend.dispose();
     });
 
-    test('Claude receives labeled paths as text on both the initial turn and a steer', async () => {
-        const script = scripted();
-        const run = open(script.cli);
-        const photo = { id: 'a', name: 'photo.heic', mime: 'image/heic', size: 12, path: '/a.heic' };
-        const shot = { id: 'b', name: 'shot.png', mime: 'image/png', size: 8, path: '/b.png' };
-        await run.backend.start();
-        run.backend.sendTurn({ ...turn('Look at [Image #2]', 'original'), attachments: [photo, shot] });
-        const sending = run.backend.steerTurn({ ...turn('Now [Image #1]', 'steer'), attachments: [photo] });
-        await until(() => script.users().length === 2);
-        expect(script.lines.filter((line) => line.type === 'user').map((line) => line.message)).toEqual([
-            {
-                role: 'user',
-                content: [{ type: 'text', text: 'Look at [Image #2]\n\nAttached files:\n- [Image #1] /a.heic (photo.heic)\n- [Image #2] /b.png (shot.png)' }]
-            },
-            { role: 'user', content: [{ type: 'text', text: 'Now [Image #1]\n\nAttached files:\n- [Image #1] /a.heic (photo.heic)' }] }
-        ]);
-        script.out({ type: 'user', uuid: 'steer', parent_tool_use_id: null, message: { role: 'user', content: [] } });
-        expect(await sending).toBe(true);
-        await run.backend.dispose();
-    });
-
-    test('Claude receives the path of a labeled file with its label in front, on both the initial turn and a steer', async () => {
+    test('Claude receives the path of a labeled file or picture with its label in front, on both the initial turn and a steer', async () => {
         const script = scripted();
         const run = open(script.cli);
         const pdf = { id: 'p', name: 'spec.pdf', mime: 'application/pdf', size: 12, path: '/spec.pdf' };
-        const shot = { id: 'b', name: 'shot.png', mime: 'image/png', size: 8, path: '/b.png' };
+        const photo = { id: 'b', name: 'photo.heic', mime: 'image/heic', size: 8, path: '/b.heic' };
         const notes = { id: 'n', name: 'notes.txt', mime: 'text/plain', size: 8, path: '/notes.txt' };
         await run.backend.start();
-        run.backend.sendTurn({ ...turn('Put [Image #1] into [File #2]', 'original'), attachments: [pdf, shot, notes] });
-        const sending = run.backend.steerTurn({ ...turn('Now [File #1]', 'steer'), attachments: [shot, pdf] });
+        run.backend.sendTurn({ ...turn('Put [Image #1] into [File #2]', 'original'), attachments: [pdf, photo, notes] });
+        const sending = run.backend.steerTurn({ ...turn('Now [File #1]', 'steer'), attachments: [photo, pdf] });
         await until(() => script.users().length === 2);
         expect(script.lines.filter((line) => line.type === 'user').map((line) => line.message)).toEqual([
             {
@@ -564,13 +588,27 @@ describe('the Claude backend', () => {
                 content: [
                     {
                         type: 'text',
-                        text: 'Put [Image #1] into [File #2]\n\nAttached files:\n- [File #1] /spec.pdf (spec.pdf)\n- [Image #1] /b.png (shot.png)\n- [File #2] /notes.txt (notes.txt)'
+                        text: 'Put [Image #1] into [File #2]\n\nAttached files:\n- [File #1] /spec.pdf (spec.pdf)\n- [Image #1] /b.heic (photo.heic)\n- [File #2] /notes.txt (notes.txt)'
                     }
                 ]
             },
-            { role: 'user', content: [{ type: 'text', text: 'Now [File #1]\n\nAttached files:\n- /b.png (shot.png)\n- [File #1] /spec.pdf (spec.pdf)' }] }
+            { role: 'user', content: [{ type: 'text', text: 'Now [File #1]\n\nAttached files:\n- /b.heic (photo.heic)\n- [File #1] /spec.pdf (spec.pdf)' }] }
         ]);
         script.out({ type: 'user', uuid: 'steer', parent_tool_use_id: null, message: { role: 'user', content: [] } });
+        expect(await sending).toBe(true);
+        await run.backend.dispose();
+    });
+
+    test('a message that picks a skill never joins the running turn, and one that only quotes it as code does', async () => {
+        const script = scripted();
+        const run = open(script.cli);
+        await run.backend.start();
+        run.backend.sendTurn(turn('start', 'original'));
+        expect(await run.backend.steerTurn({ ...turn('then $review it', 'skill'), skills: ['review'] })).toBe(false);
+        const sending = run.backend.steerTurn({ ...turn('explain `$review`', 'quoted'), skills: ['review'] });
+        await until(() => script.users().length === 2);
+        expect(script.users()).toEqual(['original', 'quoted']);
+        script.out({ type: 'user', uuid: 'quoted', parent_tool_use_id: null, message: { role: 'user', content: [] } });
         expect(await sending).toBe(true);
         await run.backend.dispose();
     });
@@ -636,6 +674,181 @@ describe('the Claude backend', () => {
         expect(run.events.filter((event) => event.type === 'text.done').map((event) => event.type === 'text.done' && event.text)).toEqual(['DONE BANANA']);
         expect(run.events.filter((event) => event.type === 'turn.done')).toMatchObject([{ promptId: 'p-first', state: 'done' }]);
         await run.backend.dispose();
+    });
+
+    /*
+     * The turn as Claude Code 2.1.336 streams it, up to the foreground command that runs. No recording holds a move to the
+     * background: `moved` follows the Agent SDK 0.3.354 types and the code of Claude Code 2.1.336.
+     */
+    describe('a steer while a foreground command runs', () => {
+        const frames = steerLongCommandCapture.frames as ReadonlyArray<Record<string, unknown>>;
+        const steered = frames.findIndex((frame) => frame.type === 'command_lifecycle' && frame.command_uuid === 'p-steer');
+        const command = { task_id: 'br6svq3u6', tool_use_id: 'toolu_013NBeXWacAK6ySwTpDTUjm8' };
+        const steer: TurnInput = { ...turn('use the other script', 'p-steer'), byPerson: true };
+        const echo = { type: 'user', uuid: 'p-steer', parent_tool_use_id: null, message: { role: 'user', content: [] } };
+
+        const returned = (content: string): Record<string, unknown> => ({
+            type: 'user',
+            parent_tool_use_id: null,
+            message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: command.tool_use_id, content, is_error: false }] }
+        });
+
+        const moved = [
+            { type: 'system', subtype: 'task_updated', task_id: command.task_id, patch: { is_backgrounded: true } },
+            returned('Command was manually backgrounded by user with ID: br6svq3u6.')
+        ];
+
+        const running = async (answer?: (request: Record<string, unknown>) => unknown) => {
+            const clock = new ManualClock();
+            const script = scripted(answer);
+            const run = open(script.cli, { clock });
+            await run.backend.start();
+            run.backend.sendTurn(turn('run the loop', 'p-first'));
+            await until(() => script.users().length === 1);
+
+            for (const frame of frames.slice(0, steered)) {
+                script.out(frame);
+            }
+
+            await until(() => run.events.some((event) => event.type === 'tool.progress'));
+
+            return {
+                ...run,
+                clock,
+                script,
+                moves: () => script.sent('background_tasks').map((line) => (line.request as { tool_use_id?: string }).tool_use_id)
+            };
+        };
+
+        test('moves a command that ran a while to the background, where it runs on and reports its end', async () => {
+            const { backend, events, clock, script, moves } = await running(() => ({ backgrounded: true }));
+            clock.advance(STEER_MOVES_COMMAND_MS);
+            await quiet(script.lines);
+            expect(moves()).toEqual([]);
+
+            const steering = backend.steerTurn(steer);
+            await until(() => moves().length === 1);
+            expect(moves()).toEqual([command.tool_use_id]);
+            // The other way around the command's call could return, and the turn end, before the CLI holds the steer.
+            expect(script.lines.slice(-2).map((line) => line.uuid ?? (line.request as { subtype?: string }).subtype)).toEqual(['p-steer', 'background_tasks']);
+
+            for (const frame of [...moved, echo]) {
+                script.out(frame);
+            }
+
+            expect(await steering).toBe(true);
+            expect(events).toContainEqual(expect.objectContaining({ type: 'background.started', taskId: command.task_id, ref: command.tool_use_id }));
+            expect(events.some((event) => event.type === 'background.ended')).toBe(false);
+
+            script.out({ type: 'system', subtype: 'task_notification', ...command, status: 'completed', output_file: '', summary: 'slept' });
+            await until(() => events.some((event) => event.type === 'background.ended'));
+            expect(['interrupt', 'stop_task', 'cancel_async_message'].flatMap(script.sent)).toEqual([]);
+            expect(moves()).toHaveLength(1);
+            await backend.dispose();
+        });
+
+        test('leaves a command that just started its time, and moves it once that is up', async () => {
+            const { backend, clock, script, moves } = await running();
+            clock.advance(STEER_MOVES_COMMAND_MS - 4_000);
+            void backend.steerTurn(steer).catch(() => undefined);
+            await until(() => script.users().length === 2);
+            clock.advance(3_999);
+            await quiet(script.lines);
+            expect(moves()).toEqual([]);
+
+            clock.advance(1);
+            await until(() => moves().length === 1);
+            await backend.dispose();
+        });
+
+        test('moves nothing when the command ends in time', async () => {
+            const { backend, events, clock, script, moves } = await running();
+            const steering = backend.steerTurn(steer);
+            script.out(returned('slept'));
+            script.out(echo);
+            expect(await steering).toBe(true);
+            expect(events.some((event) => event.type === 'tool.done')).toBe(true);
+            clock.advance(STEER_MOVES_COMMAND_MS);
+            await quiet(script.lines);
+            expect(moves()).toEqual([]);
+            await backend.dispose();
+        });
+
+        test('moves nothing for a message another agent sent', async () => {
+            const { backend, clock, script, moves } = await running();
+            clock.advance(STEER_MOVES_COMMAND_MS);
+            void backend.steerTurn(turn('the tests pass here', 'p-steer')).catch(() => undefined);
+            await until(() => script.users().length === 2);
+            clock.advance(STEER_MOVES_COMMAND_MS);
+            await quiet(script.lines);
+            expect(moves()).toEqual([]);
+            await backend.dispose();
+        });
+
+        test('leaves the command of a subagent where it is', async () => {
+            const { backend, events, clock, script, moves } = await running();
+            const child = { task_id: 'b-child', tool_use_id: 'toolu_child', task_type: 'local_bash', is_backgrounded: false, description: 'child' };
+            script.out(returned('slept'));
+
+            script.out({
+                type: 'assistant',
+                parent_tool_use_id: 'toolu_agent',
+                message: { id: 'msg_child', content: [{ type: 'tool_use', id: child.tool_use_id, name: 'Bash', input: { command: 'make' } }] }
+            });
+
+            script.out({ type: 'system', subtype: 'task_started', ...child });
+            await until(() => events.some((event) => event.type === 'tool.progress' && event.ref === child.tool_use_id));
+            clock.advance(STEER_MOVES_COMMAND_MS);
+            void backend.steerTurn(steer).catch(() => undefined);
+            await until(() => script.users().length === 2);
+            await quiet(script.lines);
+            expect(moves()).toEqual([]);
+            await backend.dispose();
+        });
+
+        test('waits for the command when the CLI refuses to move it', async () => {
+            const { backend, events, clock, script, moves } = await running((request) => {
+                if (request.subtype === 'background_tasks') {
+                    throw new Error('Background tasks are disabled');
+                }
+
+                return {};
+            });
+
+            clock.advance(STEER_MOVES_COMMAND_MS);
+            const steering = backend.steerTurn(steer);
+            await until(() => moves().length === 1);
+            await quiet(script.lines);
+            clock.advance(STEER_MOVES_COMMAND_MS);
+            script.out(returned('slept'));
+            script.out(echo);
+            expect(await steering).toBe(true);
+            expect(moves()).toHaveLength(1);
+            expect(events.some((event) => event.type === 'failed')).toBe(false);
+            await backend.dispose();
+        });
+
+        test('moves nothing any more once the backend stops', async () => {
+            const { backend, clock, script, moves } = await running();
+            void backend.steerTurn(steer).catch(() => undefined);
+            await until(() => script.users().length === 2);
+            backend.stop();
+            clock.advance(STEER_MOVES_COMMAND_MS);
+            await quiet(script.lines);
+            expect(moves()).toEqual([]);
+            await backend.dispose();
+        });
+
+        test('moves nothing any more once the person stops the turn', async () => {
+            const { backend, clock, script, moves } = await running();
+            void backend.steerTurn(steer).catch(() => undefined);
+            await until(() => script.users().length === 2);
+            backend.interrupt();
+            clock.advance(STEER_MOVES_COMMAND_MS);
+            await quiet(script.lines);
+            expect(moves()).toEqual([]);
+            await backend.dispose();
+        });
     });
 
     test('withdraws a steer the CLI has not taken in when the person stops, so it does not run after the Stop', async () => {
@@ -784,6 +997,38 @@ describe('the Claude backend', () => {
         expect(await late).toBe(true);
         jest.advanceTimersByTime(1);
         expect((await lost) as Error).toMatchObject({ message: 'Claude ended its turn without taking your message' });
+        jest.useRealTimers();
+        await run.backend.dispose();
+    });
+
+    test('a steer sent into a turn is not rejected for one the turn before it left waiting', async () => {
+        const script = scripted();
+        const run = open(script.cli);
+        await run.backend.start();
+        run.backend.sendTurn(turn('start', 'p1'));
+        const rejected: string[] = [];
+
+        const steer = (id: string): void => {
+            void run.backend.steerTurn(turn(id, id)).catch(() => rejected.push(id));
+        };
+
+        steer('waiting');
+        await until(() => script.users().length === 2);
+        jest.useFakeTimers();
+        script.out({ type: 'result', subtype: 'success', user_message_uuids: ['p1'], total_cost_usd: 0 });
+        await until(() => doneTurns(run.events) === 1);
+        jest.advanceTimersByTime(28_000);
+        run.backend.sendTurn(turn('next', 'p2'));
+        steer('current');
+        jest.advanceTimersByTime(60_000);
+        await flush();
+        expect(rejected).toEqual([]);
+
+        script.out({ type: 'result', subtype: 'success', user_message_uuids: ['p2'], total_cost_usd: 0 });
+        await until(() => doneTurns(run.events) === 2);
+        jest.advanceTimersByTime(30_000);
+        await flush();
+        expect(rejected).toEqual(['waiting', 'current']);
         jest.useRealTimers();
         await run.backend.dispose();
     });
@@ -1384,6 +1629,27 @@ describe('a turn the CLI goes silent in', () => {
         await run.backend.dispose();
     });
 
+    test('leaves the next turn its own end when the interrupted one ends without a result, or with one that names its prompt', async () => {
+        for (const late of [[], [{ type: 'result', subtype: 'error_during_execution', is_error: true, user_message_uuids: ['p1'] }]]) {
+            const clock = new ManualClock();
+            const script = scripted();
+            const run = open(script.cli, { clock });
+            await run.backend.start();
+            run.backend.sendTurn(turn('start', 'p1'));
+            await until(() => script.users().length === 1);
+            clock.advance(SILENT_TURN_MS);
+            await until(() => script.sent('interrupt').length === 1);
+
+            run.backend.sendTurn(turn('hello', 'p2'));
+            late.forEach(script.out);
+            script.out({ type: 'result', subtype: 'success', user_message_uuids: ['p2'], total_cost_usd: 0 });
+            await until(() => doneTurns(run.events) === 2);
+            clock.advance(SILENT_TURN_MS);
+            expect(run.events.filter((event) => event.type === 'turn.done')).toMatchObject([silentTurn, { promptId: 'p2', state: 'done' }]);
+            await run.backend.dispose();
+        }
+    });
+
     test('waits again from every frame, also a keep-alive, and rejects a steer it still held', async () => {
         const clock = new ManualClock();
         const script = scripted();
@@ -1472,6 +1738,31 @@ describe('the Claude backend letting go', () => {
         await until(() => events.some((event) => event.type === 'exit'));
         expect(events).toContainEqual({ type: 'exit', exitCode: 1 });
         expect(backend.running).toBe(false);
+    });
+
+    test('turns down a request whose event the host could not take', async () => {
+        const fake = inProcess(scripted().cli);
+        const events: BackendEvent[] = [];
+
+        const backend = new ClaudeBackend(
+            { ...launch, spawn: fake.spawn },
+            {
+                onEvent: (event) => {
+                    if (event.type === 'approval.requested') {
+                        throw new Error('Disk full');
+                    }
+
+                    events.push(event);
+                }
+            }
+        );
+
+        await backend.start();
+        const ask = Reflect.get(backend, 'askPermission') as (toolName: string, input: Record<string, unknown>, options: unknown) => Promise<unknown>;
+        const answer = ask.call(backend, 'Bash', { command: 'ls' }, { requestId: 'req-1', toolUseID: 'toolu_1', signal: new AbortController().signal });
+        expect(events).toEqual([{ type: 'failed', message: 'Lost the connection to Claude: Disk full', processAlive: true }]);
+        expect(await answer).toMatchObject({ behavior: 'deny' });
+        await backend.dispose();
     });
 
     test('turns down a request the CLI still waits on when the backend is disposed', async () => {

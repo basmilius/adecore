@@ -11,6 +11,7 @@ import {
     forkPointOf,
     forkRefusal,
     forkShapes,
+    forkTargets,
     lastSettledTurn,
     turnIdOfRow
 } from './fork';
@@ -63,8 +64,8 @@ const CAPABILITIES = {
 const host = {
     loaded: true,
     providers: [
-        { kind: 'claude', capabilities: { ...CAPABILITIES, fork: true } },
-        { kind: 'plain', capabilities: CAPABILITIES }
+        { kind: 'claude', installed: true, capabilities: { ...CAPABILITIES, fork: true } },
+        { kind: 'plain', installed: true, capabilities: CAPABILITIES }
     ] as unknown as ProviderInfo[]
 };
 
@@ -72,14 +73,57 @@ const items = Object.fromEntries(thread.map((item) => [item.id, item]));
 const order = thread.map((item) => item.id);
 
 describe('fork', () => {
-    test('a settled turn of a chat with a conversation forks; a running one, another CLI or no session says why not', () => {
+    test('a settled turn of a chat with a conversation forks; a running one or no session says why not', () => {
         expect(forkRefusal(info(), items.t1, host)).toBeNull();
         expect(forkRefusal(info(), items.t3, host)).toBe('Wait for the turn to end');
         expect(forkRefusal(info({ activeTurnId: 't3' }), items.t1, host)).toBe('Wait for the turn to end');
-        expect(forkRefusal(info({ provider: 'gemini' }), items.t1, host)).not.toBeNull();
-        expect(forkRefusal(info({ provider: 'plain' }), items.t1, host)).not.toBeNull();
         expect(forkRefusal(info({ agentSessionId: null }), items.t1, host)).not.toBeNull();
         expect(forkRefusal(info(), items.u1, host)).not.toBeNull();
+    });
+
+    test('a chat whose own provider cannot fork goes on with another one that can, as text, so it needs no session', () => {
+        for (const provider of ['plain', 'gone']) {
+            expect(forkRefusal(info({ provider }), items.t1, host)).toBeNull();
+            expect(forkRefusal(info({ provider, agentSessionId: null }), items.t1, host)).toBeNull();
+            expect(forkRefusal(info({ provider }), items.t3, host)).toBe('Wait for the turn to end');
+        }
+
+        expect(forkTargets(host.providers).map((entry) => entry.kind)).toEqual(['claude']);
+    });
+
+    test('a chat whose own provider cannot fork is refused while no other one that can is installed as a chat', () => {
+        const [claude, plain] = host.providers as [ProviderInfo, ProviderInfo];
+
+        for (const other of [
+            { ...claude, installed: false },
+            { ...claude, capabilities: { ...claude.capabilities, chat: false } }
+        ]) {
+            expect(forkRefusal(info({ provider: 'plain' }), items.t1, { loaded: true, providers: [other, plain] })).toBe(
+                'This agent cannot fork its conversation'
+            );
+        }
+    });
+
+    test('a chat whose own provider is no longer installed goes on in another one, or not at all', () => {
+        const [claude] = host.providers as [ProviderInfo];
+        const gone = { ...claude, installed: false };
+        const other = { ...claude, kind: 'codex' } as ProviderInfo;
+        const noChat = { ...claude, capabilities: { ...claude.capabilities, chat: false } };
+
+        expect(forkRefusal(info(), items.t1, { loaded: true, providers: [gone] })).toBe('This agent cannot fork its conversation');
+        expect(forkRefusal(info({ agentSessionId: null }), items.t1, { loaded: true, providers: [gone, other] })).toBeNull();
+        expect(forkRefusal(info(), items.t1, { loaded: true, providers: [noChat] })).toBe('This agent cannot fork its conversation');
+        expect(forkRefusal(info({ agentSessionId: null }), items.t1, { loaded: true, providers: [noChat, other] })).toBeNull();
+    });
+
+    test('a chat without a conversation at its own provider goes on in another one', () => {
+        const [claude] = host.providers as [ProviderInfo];
+        const other = { ...claude, kind: 'codex' } as ProviderInfo;
+        const source = info({ agentSessionId: null });
+
+        expect(forkRefusal(source, items.t1, { loaded: true, providers: [claude, other] })).toBeNull();
+        expect(forkTargets([claude, other], source)).toEqual([other]);
+        expect(forkTargets([claude, other], info())).toEqual([claude, other]);
     });
 
     test('before the host named its CLIs, a settled turn is refused until it did, also of a CLI that forks', () => {
@@ -161,6 +205,17 @@ describe('the shape of a fork', () => {
                 selection: { model: 'gpt-5.5', options: {} }
             }
         );
+    });
+
+    test('sends a selection that differs from the original in an option alone', () => {
+        const base = { chatId: 'chat-1', turnId: 't1', title: 'Lexer (fork)' };
+        const cli = (effort: string) => ({ provider: 'claude' as const, selection: { model: 'opus', options: { effort } } });
+
+        expect(forkPayload({ ...base, shape: 'node', cli: { original: cli('high'), chosen: cli('low') } })).toEqual({
+            ...base,
+            selection: { model: 'opus', options: { effort: 'low' } }
+        });
+        expect(forkPayload({ ...base, shape: 'node', cli: { original: cli('high'), chosen: cli('high') } })).toEqual(base);
     });
 
     test('names an account only when it is not the one the fork would go on under anyway', () => {

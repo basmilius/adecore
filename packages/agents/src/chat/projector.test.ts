@@ -1,24 +1,18 @@
 import { describe, expect, test } from 'bun:test';
-import { AGENT_EVENT_SCHEMAS, TOOL_OUTPUT_TAIL, type ChatEvent, type ChatInfo } from '@adecore/agent-contracts';
+import { AGENT_EVENT_SCHEMAS, TOOL_OUTPUT_TAIL, type ChatEvent } from '@adecore/agent-contracts';
 import type { BackendEvent } from '../backends/backend.ts';
+import { info as chatInfo } from './chat-session.fixture.test.ts';
 import { ThreadProjector, stripAgentFooter, summaryLine } from './projector.ts';
 import { ChatThread } from './thread.ts';
 
-const info: ChatInfo = {
-    chatId: 'c',
-    provider: 'claude',
-    cwd: '/',
-    agentSessionId: null,
-    model: null,
-    selection: { model: 'claude-sonnet-5', options: {} },
-    runtimeMode: 'full-access',
+// No context window yet, so a test sees the event that sets one.
+const info = chatInfo({
     status: 'running',
     running: true,
     activeTurnId: 'turn-1',
-    slashCommands: [],
-    usage: { contextTokens: 0, contextWindow: null, costUsd: 0, turns: 0 },
-    createdAt: 0
-};
+    cwd: '/',
+    usage: { contextTokens: 0, contextWindow: null, costUsd: 0, turns: 0 }
+});
 
 function setup(generation = 1) {
     const thread = new ChatThread(info);
@@ -109,6 +103,10 @@ describe('ThreadProjector', () => {
         project({ type: 'tool.started', ref: 'toolu_2', name: 'Bash', input: { command: 'sleep 60' }, parentRef: null });
         project({ type: 'tool.done', ref: 'toolu_2', output: 'rejected', state: 'error', stopped: true });
         expect(thread.get('1:toolu_2')).toMatchObject({ state: 'error', stopped: true });
+        project({ type: 'tool.started', ref: 'toolu_2', name: 'Bash', input: { command: 'sleep 60' }, parentRef: null });
+        expect(thread.get('1:toolu_2')).toMatchObject({ stopped: true });
+        project({ type: 'tool.done', ref: 'toolu_2', output: 'late', state: 'done' });
+        expect(thread.get('1:toolu_2')).not.toHaveProperty('stopped');
         expect(project({ type: 'tool.progress', ref: 'toolu_1', startedAt: 5, description: null })).toEqual([]);
     });
 
@@ -162,6 +160,41 @@ describe('ThreadProjector', () => {
         expect(thread.info).toMatchObject({ status: 'idle', activeTurnId: null, usage: { turns: 1 } });
     });
 
+    test('an agent that handed its report over in a call says that report, and one without any goes by its name', () => {
+        const settle = (...calls: BackendEvent[]) => {
+            const { thread, project } = setup();
+            project(
+                { type: 'tool.started', ref: 'toolu_agent', name: 'Agent', input: { description: 'Look around', run_in_background: true }, parentRef: null },
+                { type: 'tool.done', ref: 'toolu_agent', output: 'Async agent launched successfully.', state: 'done' },
+                { type: 'turn.done', state: 'done', costUsd: 0 },
+                ...calls,
+                { type: 'text.done', ref: 'msg_9:t0', text: 'The report is above.', parentRef: 'toolu_agent' },
+                { type: 'task.done', ref: 'toolu_agent', summary: null, ok: true },
+                { type: 'text.done', ref: 'msg_10:t0', text: 'here is what it found' }
+            );
+
+            return { row: thread.get('1:toolu_agent'), turn: thread.list().find((item) => item.kind === 'turn' && item.origin === 'agent') };
+        };
+
+        const message = 'Eleven files.\n\nNone of them is large.';
+        const handed = settle({ type: 'tool.started', ref: 'toolu_hand', name: 'SubagentHandback', input: { message }, parentRef: 'toolu_agent' });
+        expect(handed.row).toMatchObject({ status: 'done', summary: 'Eleven files.', result: message });
+        expect(handed.turn).toMatchObject({ label: 'Eleven files.' });
+
+        expect(settle().turn).toMatchObject({ label: 'Look around' });
+
+        // Past the cap the thread keeps no row of the call, and the report must not go with it.
+        const calls = Array.from({ length: 250 }, (_, i): BackendEvent => ({
+            type: 'tool.started',
+            ref: `toolu_${i}`,
+            name: 'Read',
+            input: {},
+            parentRef: 'toolu_agent'
+        }));
+        const capped = settle(...calls, { type: 'tool.started', ref: 'toolu_hand', name: 'SubagentHandback', input: { message }, parentRef: 'toolu_agent' });
+        expect(capped.row).toMatchObject({ itemsTruncated: true, result: message });
+    });
+
     test('a turn the CLI opens without a task behind it has no label, and the summary is used once', () => {
         const first = idleSetup();
         first.project({ type: 'text.done', ref: 'msg_1:t0', text: 'going on' });
@@ -206,6 +239,59 @@ describe('ThreadProjector', () => {
         project({ type: 'request.withdrawn', requestId: 'r1' });
         expect(thread.get('approval-r1')).toMatchObject({ decision: 'cancelled' });
         expect(thread.info.status).toBe('running');
+    });
+
+    test('an approval keeps why the CLI asks', () => {
+        const { thread, project } = setup();
+
+        project({
+            type: 'approval.requested',
+            requestId: 'r1',
+            ref: null,
+            toolName: 'Read',
+            input: {},
+            description: null,
+            reason: 'Path is outside allowed working directories',
+            canAllowAlways: false
+        });
+
+        expect(thread.get('approval-r1')).toMatchObject({ reason: 'Path is outside allowed working directories' });
+    });
+
+    test('a start writes one note about MCP servers, and a later start names only servers the chat has not heard of', () => {
+        const { thread, project, projector } = setup();
+        const tracker = { name: 'tracker', needsLogin: true };
+        const search = { name: 'search', needsLogin: false };
+        const slow = { name: 'slow', needsLogin: false };
+        const texts = (): string[] => thread.list().flatMap((item) => (item.kind === 'note' ? [item.text] : []));
+        const login = 'Needs a login: "tracker". Run /mcp in Claude Code in a terminal to log in.';
+
+        project({ type: 'mcp.unavailable', servers: [tracker] });
+        expect(texts()).toEqual([`This chat runs without the tools of an MCP server. ${login}`]);
+
+        const both = `This chat runs without the tools of 2 MCP servers. Failed to start: "search". ${login}`;
+        project({ type: 'mcp.unavailable', servers: [tracker, search] });
+        expect(texts()).toEqual([both]);
+
+        projector.project(2, { type: 'mcp.unavailable', servers: [search, tracker] });
+        expect(texts()).toEqual([both]);
+
+        new ThreadProjector(thread, { providerName: 'Test CLI' }).project(3, { type: 'mcp.unavailable', servers: [tracker, slow] });
+        expect(texts()).toEqual([both, 'This chat runs without the tools of an MCP server. Failed to start: "slow".']);
+    });
+
+    test('the note about MCP servers drops one that connected, and names none once they all did', () => {
+        const { thread, project } = setup();
+        const search = { name: 'search', needsLogin: false };
+        const slow = { name: 'slow', needsLogin: false };
+        const text = 'This chat runs without the tools of an MCP server. Failed to start: "slow".';
+        const notes = () => thread.list().filter((item) => item.kind === 'note');
+
+        project({ type: 'mcp.unavailable', servers: [search, slow] }, { type: 'mcp.unavailable', servers: [slow] });
+        expect(notes()).toMatchObject([{ text, mcpServers: ['slow'] }]);
+
+        project({ type: 'mcp.unavailable', servers: [] });
+        expect(notes()).toMatchObject([{ text, mcpServers: [] }]);
     });
 
     test('a request left open as the turn ends waits on until it is answered, a stop or the process takes it', () => {
@@ -352,6 +438,21 @@ describe('ThreadProjector', () => {
         expect(thread.info).toMatchObject({ status: 'idle', activeTurnId: null, usage: { costUsd: 0.02, turns: 1 } });
     });
 
+    test('a turn that reports the cost of the chat while it runs keeps what it added itself', () => {
+        const { thread, project } = setup();
+        thread.patchInfo({ usage: { ...thread.info.usage, costUsd: 0.5 } });
+        project({ type: 'usage', contextTokens: 100, costUsd: 0.625 }, { type: 'usage', contextTokens: 200, costUsd: 0.75 });
+        project({ type: 'turn.done', state: 'done', costUsd: 0.75 });
+        expect(thread.get('turn-1')).toMatchObject({ costUsd: 0.25 });
+        expect(thread.info.usage).toMatchObject({ costUsd: 0.75 });
+    });
+
+    test('a turn does not pay for one the CLI ran beside it', () => {
+        const { thread, project } = setup();
+        project({ type: 'usage', costUsd: 0.5 }, { type: 'turn.done', state: 'done', costUsd: 0.75 });
+        expect(thread.get('turn-1')).toMatchObject({ costUsd: 0.25 });
+    });
+
     test("the CLI's own name for where a turn ended is kept on the turn", () => {
         const { thread, project } = setup();
         project({ type: 'turn.done', state: 'done', costUsd: 0, native: { lastUuid: 'u-2' } });
@@ -371,6 +472,44 @@ describe('ThreadProjector', () => {
         expect(other.thread.info).toMatchObject({ status: 'error', activeTurnId: null, usage: { turns: 0 } });
     });
 
+    test.each([
+        ['an API error', { type: 'turn.done', state: 'error', costUsd: 0, error: 'API Error: 500' }, 'error'],
+        ['a usage limit', { type: 'turn.done', state: 'error', costUsd: 0, limit: { kind: 'usage', resetsAt: 9 } }, 'usage'],
+        ['an overloaded model', { type: 'turn.done', state: 'error', costUsd: 0, limit: { kind: 'overload' } }, 'overload'],
+        ['a CLI that failed', { type: 'failed', message: 'gone' }, 'error'],
+        ['a CLI that went down', { type: 'exit', exitCode: 1 }, 'error']
+    ] as [string, BackendEvent, string][])('the chat says its last turn ended on %s, until the next one opens', (_name, event, kind) => {
+        const { thread, project } = setup();
+        project(event);
+        const turn = thread.get('turn-1');
+        expect(thread.info.failure).toEqual({ at: expect.any(Number), kind: kind as 'error' });
+        expect(turn).toMatchObject({ kind: 'turn', endedAt: thread.info.failure!.at });
+
+        project({ type: 'text.delta', ref: 'next', text: 'Again' });
+        expect(thread.info.activeTurnId).not.toBeNull();
+        expect(thread.info.failure).toBeUndefined();
+    });
+
+    test('a turn that finished or that a person stopped is no failure', () => {
+        for (const state of ['done', 'aborted'] as const) {
+            const { thread, project } = setup();
+            project({ type: 'turn.done', state, costUsd: 0 });
+            expect(thread.info.failure).toBeUndefined();
+        }
+    });
+
+    test('what goes wrong outside a turn neither sets nor clears the failure of the last turn', () => {
+        const idle = idleSetup();
+        idle.project({ type: 'turn.done', state: 'error', costUsd: 0, error: 'A background agent failed' }, { type: 'failed', message: 'gone' });
+        expect(idle.thread.info.failure).toBeUndefined();
+
+        const failed = setup();
+        failed.project({ type: 'turn.done', state: 'error', costUsd: 0, error: 'API Error: 500' });
+        const { failure } = failed.thread.info;
+        failed.project({ type: 'turn.done', state: 'done', costUsd: 0 }, { type: 'exit', exitCode: 0 });
+        expect(failed.thread.info.failure).toEqual(failure!);
+    });
+
     test('a result outside a turn keeps the limit the last turn stopped on', () => {
         const { thread, project } = setup();
         project({ type: 'turn.done', state: 'error', costUsd: 0, limit: { kind: 'usage', resetsAt: 100000 }, error: 'limit' });
@@ -384,8 +523,11 @@ describe('ThreadProjector', () => {
     test('an exit while the chat was busy names the CLI and ends the turn in error', () => {
         const { thread, project } = setup();
         project({ type: 'text.delta', ref: 'msg_1:t0', text: 'half' });
+        project({ type: 'tool.started', ref: 'toolu_1', name: 'Bash', input: { command: 'sleep 30' }, parentRef: null });
         project({ type: 'exit', exitCode: 1 });
         expect(thread.get('1:msg_1:t0')).toMatchObject({ streaming: false });
+        // Cut off by the exit, which the note is about; the call itself did not fail.
+        expect(thread.get('1:toolu_1')).toMatchObject({ state: 'error', stopped: true });
         expect(thread.list().at(-1)).toMatchObject({ kind: 'note', level: 'error', text: 'Test CLI exited with code 1' });
         expect(thread.get('turn-1')).toMatchObject({ state: 'error' });
         expect(thread.info).toMatchObject({ running: false, status: 'error', activeTurnId: null });
@@ -651,6 +793,59 @@ describe('subagents', () => {
         expect(thread.get('1:toolu_agent')).toMatchObject({ status: 'failed', finishedAt: expect.any(Number) });
     });
 
+    test('the path a background subagent writes its output to may hold a space, and ends with its line', () => {
+        const { thread, project } = setup();
+
+        project(
+            { type: 'tool.started', ref: 'toolu_agent', name: 'Agent', input: { run_in_background: true }, parentRef: null },
+            {
+                type: 'tool.done',
+                ref: 'toolu_agent',
+                output: 'Async agent launched successfully.\noutput_file: C:\\Users\\First Last\\a.output\nDo NOT read it.',
+                state: 'done'
+            }
+        );
+
+        expect(thread.get('1:toolu_agent')).toMatchObject({ outputFile: 'C:\\Users\\First Last\\a.output' });
+    });
+
+    describe('a call a background subagent makes as the turn ends', () => {
+        const callAcrossTheTurn = () => {
+            const run = setup();
+
+            run.project(
+                { type: 'tool.started', ref: 'toolu_agent', name: 'Agent', input: { run_in_background: true }, parentRef: null },
+                { type: 'tool.done', ref: 'toolu_agent', output: 'Async agent launched successfully.', state: 'done' },
+                { type: 'tool.started', ref: 'child', name: 'Bash', input: {}, parentRef: 'toolu_agent' },
+                { type: 'turn.done', state: 'done', costUsd: 0 }
+            );
+
+            return run;
+        };
+
+        test('runs on with its agent and still collects its output', () => {
+            const { thread, project } = callAcrossTheTurn();
+            expect(thread.get('1:child')).toMatchObject({ state: 'running' });
+            project({ type: 'tool.output', ref: 'child', text: 'line' });
+            expect(thread.get('1:child')).toMatchObject({ progress: { output: 'line' } });
+            project({ type: 'tool.done', ref: 'child', output: 'ok', state: 'done' }, { type: 'task.done', ref: 'toolu_agent', summary: 'Done', ok: true });
+            expect(thread.get('1:child')).toMatchObject({ state: 'done', output: 'ok' });
+        });
+
+        test('settles when its agent is stopped under it', () => {
+            const { thread, project } = callAcrossTheTurn();
+            project({ type: 'task.done', ref: 'toolu_agent', summary: null, ok: false });
+            expect(thread.get('1:toolu_agent')).toMatchObject({ status: 'failed' });
+            expect(thread.get('1:child')).toMatchObject({ state: 'error' });
+        });
+
+        test('fails when the process goes', () => {
+            const { thread, project } = callAcrossTheTurn();
+            project({ type: 'exit', exitCode: 0 });
+            expect(thread.get('1:child')).toMatchObject({ state: 'error' });
+        });
+    });
+
     test('a foreground call settles its subagent with the report, without the footer the CLI appends', () => {
         const { thread, project } = setup();
 
@@ -750,11 +945,46 @@ describe('subagents', () => {
 
         expect(thread.get('1:toolu_agent')).toMatchObject({ status: 'running' });
 
-        project({ type: 'task.done', ref: 'toolu_send', taskId: 'aA', summary: 'A finished', ok: true });
+        project(
+            { type: 'tool.started', ref: 'toolu_hand', name: 'SubagentHandback', input: { message: 'A finished' }, parentRef: 'toolu_agent' },
+            { type: 'task.done', ref: 'toolu_send', taskId: 'aA', summary: null, ok: true }
+        );
 
         const rows = thread.list().filter((item) => item.kind === 'subagent' && item.native?.agentId === 'aA');
         expect(rows.filter((item) => item.kind === 'subagent' && item.status === 'running')).toEqual([]);
-        expect(thread.get('1:toolu_agent')).toMatchObject({ status: 'done', summary: 'A finished', finishedAt: expect.any(Number) });
+        expect(thread.get('1:toolu_agent')).toMatchObject({ status: 'done', summary: 'A finished', result: 'A finished', finishedAt: expect.any(Number) });
+    });
+
+    test('an agent that goes to work again does not end on the report of its run before', () => {
+        const handsOver: BackendEvent[] = [
+            { type: 'tool.started', ref: 'toolu_agent', name: 'Agent', input: { description: 'Look around', run_in_background: true }, parentRef: null },
+            { type: 'task.started', ref: 'toolu_agent', taskId: 'aA', description: 'Look around', subagentType: null, prompt: null, background: true },
+            { type: 'tool.done', ref: 'toolu_agent', output: 'Async agent launched successfully. agentId: aA', state: 'done' },
+            { type: 'tool.started', ref: 'toolu_hand', name: 'SubagentHandback', input: { message: 'APPLE' }, parentRef: 'toolu_agent' }
+        ];
+        const done: BackendEvent = { type: 'task.done', ref: 'toolu_agent', taskId: 'aA', summary: null, ok: true };
+        const resultAfter = (between: BackendEvent) => {
+            const { thread, project } = setup();
+            project(...handsOver, between, done);
+            const row = thread.get('1:toolu_agent');
+
+            return row?.kind === 'subagent' ? row.result : undefined;
+        };
+
+        const started: BackendEvent = {
+            type: 'task.started',
+            ref: 'toolu_agent',
+            taskId: 'aA',
+            description: 'Look around',
+            subagentType: null,
+            prompt: null,
+            background: true
+        };
+
+        expect(resultAfter({ type: 'exit', exitCode: 1 })).toBeNull();
+        expect(resultAfter(started)).toBeNull();
+        // The same run, which moved to the background.
+        expect(resultAfter({ ...started, resumed: false })).toBe('APPLE');
     });
 
     test('a subagent woken after its CLI started again writes into the row it had, not into nothing', () => {
@@ -797,6 +1027,27 @@ describe('subagents', () => {
         const children = thread.list().filter((item) => item.kind === 'tool' && item.parentToolUseId === 'toolu_agent');
         expect(children).toHaveLength(200);
         expect(thread.get('1:toolu_agent')).toMatchObject({ itemsTruncated: true });
+    });
+
+    test('a background subagent past the cap still ends with the last text it wrote as its report', () => {
+        const { thread, project } = setup();
+
+        project(
+            { type: 'tool.started', ref: 'toolu_agent', name: 'Agent', input: { run_in_background: true }, parentRef: null },
+            { type: 'text.done', ref: 'msg_1:t0', text: 'Let me look around first.', parentRef: 'toolu_agent' }
+        );
+
+        for (let i = 0; i < 205; i++) {
+            project({ type: 'tool.started', ref: `child_${i}`, name: 'Read', input: {}, parentRef: 'toolu_agent' });
+        }
+
+        project(
+            { type: 'text.done', ref: 'msg_2:t0', text: 'The final report', parentRef: 'toolu_agent' },
+            { type: 'task.done', ref: 'toolu_agent', summary: 'Looked around', ok: true }
+        );
+
+        expect(thread.get('1:msg_2:t0')).toBeUndefined();
+        expect(thread.get('1:toolu_agent')).toMatchObject({ status: 'done', itemsTruncated: true, result: 'The final report' });
     });
 
     test('a subagent whose text outgrows the cap stops collecting', () => {
@@ -918,6 +1169,18 @@ describe('an agent a subagent opened', () => {
 
         expect(thread.get('1:toolu_leaf')).toMatchObject({ status: 'done', result: 'PONG' });
         expect(thread.get('1:toolu_mid')).toMatchObject({ status: 'running' });
+    });
+
+    test('says what it handed over in a call the thread does not draw', () => {
+        const { thread, project } = setup();
+        project(
+            ...launch(),
+            { type: 'tool.started', ref: 'toolu_hand', name: 'SubagentHandback', input: { message: 'PONG, twice' }, parentRef: 'toolu_leaf' },
+            { type: 'task.done', ref: 'toolu_leaf', taskId: 'a-leaf', summary: null, ok: true }
+        );
+
+        expect(thread.get('1:toolu_hand')).toBeUndefined();
+        expect(thread.get('1:toolu_leaf')).toMatchObject({ status: 'done', summary: 'PONG, twice', result: 'PONG, twice' });
     });
 
     test('a turn a person stops takes a foreground grandchild down with its foreground parent', () => {

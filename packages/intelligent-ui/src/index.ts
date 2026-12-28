@@ -22,6 +22,7 @@ export {
     compileUi,
     compileUiBlock,
     uiHasFence,
+    uiMayDraw,
     uiMayReferenceHost,
     type UiCompilerOptions,
     type UiCompileUpdate,
@@ -43,7 +44,6 @@ export {
     type UiGroupDescription,
     type UiTextOptions
 } from './text.ts';
-export { type UiPlaces } from './prop-list.ts';
 export { UI_STREAM_INTERVAL_MS, UiStream, type UiStreamClock, type UiStreamOptions, type UiStreamPreview } from './stream.ts';
 
 export { UiLinkTargetSchema, UiLinkResolutionSchema, uiLinkTargets, type UiLinkTarget, type UiLinkResolution } from './links.ts';

@@ -48,7 +48,7 @@ const CostChart = createChart<ModelCost>();
 - `group` sorts rows into series, in order of first appearance, and `groupLabel` names them. Without `group`, all points are one series.
 - `rowKey` identifies a row for `selected`, `activeX` and `onActiveXChange` (its index by default). `rowLabel` names a point within its series.
 - A linear value axis does not include zero. `step: 10` in `y` ticks every 10, on column charts too.
-- `xScale` is `'linear'`, `'log'` or `'time'`. `xOptions` (a `ChartXOptions`) fixes the ends of a linear axis, such as `{ min: 0 }`. On a `log` axis it widens the range to whole decades: `{ min: 0.05, max: 5 }` runs from 0.01 to 10. Log ticks fall on decades, thinned evenly when they do not fit.
+- `xScale` is `'linear'`, `'log'` or `'time'`. `xOptions` (a `ChartXOptions`) fixes the ends of a linear or time axis, such as `{ min: 0 }`. On a `log` axis it widens the range to whole decades: `{ min: 0.05, max: 5 }` runs from 0.01 to 10. Log ticks fall on decades, thinned evenly when they do not fit.
 
 `Chart.Point` draws a dot per point. Without a `tone`, each series takes the next chart color; `tone` also takes a function of the row. The point under the cursor grows, and picked and keyboard points get a ring. `Chart.Line` colors each series by its first row. The props are `ChartPointProps`.
 

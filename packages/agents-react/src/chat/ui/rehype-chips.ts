@@ -1,9 +1,9 @@
 import { attachmentTokenRanges, type ChatAttachmentKind } from '@adecore/agent-contracts';
-import remarkGfm from 'remark-gfm';
 import remarkParse from 'remark-parse';
 import { unified } from 'unified';
 import { chipText, linkedReferenceId, namedChipValue, tokenizeChips, tokenizeNamedReferences, type ChipSegment, type ReferenceToken } from '../mentions';
 import type { HastElement, HastNode, HastParent } from './hast';
+import { remarkChatGfm } from './remark-chat-gfm';
 import { remarkHtmlAsText } from './remark-html-as-text';
 
 export interface ChipOptions {
@@ -177,7 +177,7 @@ export function messagePills(text: string, counts: { images: number; files: numb
         return [];
     }
 
-    const tree = unified().use(remarkParse).use(remarkGfm).parse(text) as MarkdownNode;
+    const tree = unified().use(remarkParse).use(remarkChatGfm).parse(text) as MarkdownNode;
     remarkHtmlAsText()(tree);
 
     return markPills(tree, text, counts);

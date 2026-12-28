@@ -7,7 +7,8 @@ export const MAX_TRANSFORM_PATTERN = 1024;
 export const MAX_TRANSFORM_FORMAT = 10_000;
 export const MAX_TRANSFORM_NODES = 1000;
 
-export type SnippetTransformCase = 'upcase' | 'downcase' | 'capitalize' | 'camelcase' | 'pascalcase';
+export const SNIPPET_TRANSFORM_CASES = ['upcase', 'downcase', 'capitalize', 'camelcase', 'pascalcase'] as const;
+export type SnippetTransformCase = (typeof SNIPPET_TRANSFORM_CASES)[number];
 
 export type SnippetTransformFormatNode =
     | { readonly kind: 'text'; readonly text: string }

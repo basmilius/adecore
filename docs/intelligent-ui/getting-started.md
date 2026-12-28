@@ -55,8 +55,6 @@ const note = uiSessionNote({ catalog: 'names', detailHint: '`tool help ui <group
 const inputs = uiGroupReference('inputs');
 ```
 
-The instructions ask for `lat` and `lon` on every `Place`. A host that looks addresses up passes `places: 'addresses'` to the note, `uiReferenceText` and `uiGroupReference`, and an address is allowed again; see [Places](/intelligent-ui/components/places#looking-up-an-address).
-
 ## Compile on the backend
 
 `ChatCore` compiles every assistant reply that opens a UI fence:

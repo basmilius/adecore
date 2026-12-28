@@ -34,6 +34,10 @@ export function Wipe({ value: split, onValueChange: onSplit, before, after, labe
     }
 
     function onPointerDown(e: PointerEvent<HTMLDivElement>): void {
+        if (e.button !== 0) {
+            return;
+        }
+
         e.preventDefault();
         e.stopPropagation();
         e.currentTarget.setPointerCapture(e.pointerId);

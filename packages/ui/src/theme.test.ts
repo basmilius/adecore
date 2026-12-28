@@ -4,6 +4,7 @@ import { treeRowStyle } from './tree/style.ts';
 
 const THEME = readFileSync(new URL('./theme.css', import.meta.url), 'utf8');
 const EDITOR = readFileSync(new URL('../../editor-react/src/editor-react.css', import.meta.url), 'utf8');
+const CHAT = readFileSync(new URL('../../agents-react/src/theme.css', import.meta.url), 'utf8');
 
 /* The declarations of the last block that starts with the selector, without its comments. */
 function block(css: string, selector: string): string {
@@ -28,12 +29,22 @@ describe('a theme scope inside another', () => {
     });
 });
 
-describe('the accent as text and as a focus ring', () => {
-    test('is the accent itself in both themes until an app sets it', () => {
-        expect(block(THEME, ':root, [data-theme="light"]')).toContain('--accent-on-surface: var(--accent);');
-        expect(block(THEME, '[data-theme="dark"]')).toContain('--accent-on-surface: var(--accent);');
-    });
+describe('the looping animations of work in progress', () => {
+    test('all step every fifteenth of a second, since a step between those of another is a frame of its own', () => {
+        const stepped = /([\w-]+) (?:calc\((\d+)s \/ (\d+)\)|([\d.]+)s) steps\((\d+)\) infinite/g;
 
+        const intervals = [...`${THEME}${CHAT}`.matchAll(stepped)].map(([, name, dividend, divisor, seconds, steps]) => {
+            const duration = seconds === undefined ? Number(dividend) / Number(divisor) : Number(seconds);
+
+            return { name, perSecond: Math.round((Number(steps) / duration) * 100) / 100 };
+        });
+
+        expect(new Set(intervals.map((entry) => entry.name))).toEqual(new Set(['spin', 'spinner-turn', 'spinner-precess', 'chat-shine']));
+        expect(intervals.filter((entry) => entry.perSecond !== 15)).toEqual([]);
+    });
+});
+
+describe('the accent as text and as a focus ring', () => {
     test('moves text-accent onto it while the fills keep the exact accent', () => {
         const mapping = block(THEME, '@theme inline');
 

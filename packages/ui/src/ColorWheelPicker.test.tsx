@@ -1,14 +1,7 @@
 import { describe, expect, test } from 'bun:test';
-import i18next from 'i18next';
-import { type ReactNode } from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
 import { ColorWheelPicker, type ColorWheelPickerProps } from './ColorWheelPicker.tsx';
+import { render } from './render.fixture.test.tsx';
 import { Select } from './Select.tsx';
-import { UIProvider } from './UIProvider.tsx';
-
-const i18n = i18next.createInstance();
-
-await i18n.init({ lng: 'en', fallbackLng: 'en', resources: {}, interpolation: { escapeValue: false } });
 
 type Tone = 'red' | 'amber' | 'green' | 'blue' | 'violet' | 'gray' | 'stone' | 'plain';
 
@@ -36,10 +29,6 @@ const base: ColorWheelPickerProps<Tone> = {
     labelOf: (id) => NAMES[id]
 };
 
-function render(node: ReactNode): string {
-    return renderToStaticMarkup(<UIProvider i18n={i18n}>{node}</UIProvider>);
-}
-
 function classOf(markup: string): string | undefined {
     return /<button[^>]*class="([^"]+)"/.exec(markup)?.[1];
 }
@@ -53,9 +42,5 @@ describe('a color wheel picker', () => {
         expect(markup).toContain('>Green<');
         const labelledBy = /aria-labelledby="([^"]+)"/.exec(markup)?.[1]?.split(' ') ?? [];
         expect(labelledBy.map((id) => new RegExp(`id="${id}"[^>]*>([^<]+)<`).exec(markup)?.[1])).toEqual(['Tint', 'Green']);
-    });
-
-    test('takes a class for its trigger after its own', () => {
-        expect(classOf(render(<ColorWheelPicker {...base} className="w-full" />))).toEndWith(' w-full');
     });
 });

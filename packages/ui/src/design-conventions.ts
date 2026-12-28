@@ -54,14 +54,13 @@ const RAW_COLOR = /(?:^|[\s[(:,'"])#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})(?!
 
 /* The problems of the sources of one folder against the design rules of the library; the `theme` option adds those of its stylesheet. */
 export function designProblemsIn(files: readonly DesignSource[], options: DesignOptions = {}): DesignProblem[] {
-    const sources = () => files;
     const pageSources = () => files.filter(({ path }) => !options.pageExclusions?.some((folder) => path.startsWith(folder)));
     /* Where `title` is not a hint but the element's accessible name, which a Tooltip does not give. */
     const TITLE_AS_NAME = new Set(['iframe']);
 
     /* A segment of a control or a row that toggles says what it is with one of these, and a row of a list
        with its left-aligned text; neither is a Button. */
-    const ROW_ATTRIBUTES = new Set(['role', 'aria-pressed', 'aria-checked']);
+    const ROW_ATTRIBUTES = ['role', 'aria-pressed', 'aria-checked'];
 
     /* An icon button takes its size, and with it its radius, from its modifier. `w-auto` is the one way it widens, for a label beside its icon. */
     const ICON_BUTTON_SIZE = /^(?:h|w|size|min-h|min-w|max-h|max-w)-(?!auto$)|^rounded/;
@@ -145,6 +144,14 @@ export function designProblemsIn(files: readonly DesignSource[], options: Design
             node.type === 'Literal' || node.type === 'TemplateElement'
                 ? [{ classes: classesIn([node]), start: (node as unknown as { start: number }).start }]
                 : []
+        );
+
+    /* Where a page writes this utility, whatever variants stand in front of it. */
+    const utilityUses = (name: string): string[] =>
+        pageSources().flatMap(({ path, text }) =>
+            stringsOf(path, text)
+                .filter(({ classes }) => classes.split(/\s+/).some((utility) => utility.slice(utility.lastIndexOf(':') + 1) === name))
+                .map(({ start }) => `${path}:${lineOf(text, start)}`)
         );
 
     const attributeOf = (node: JSXElement, name: string): unknown =>
@@ -231,18 +238,7 @@ export function designProblemsIn(files: readonly DesignSource[], options: Design
                 return bracketed;
             }
         ],
-        [
-            'uppercase',
-            'a label is sentence case, never uppercase',
-            () => {
-                const shouted = pageSources().flatMap(({ path, text }) =>
-                    stringsOf(path, text)
-                        .filter(({ classes }) => classes.split(/\s+/).some((utility) => utility.slice(utility.lastIndexOf(':') + 1) === 'uppercase'))
-                        .map(({ start }) => `${path}:${lineOf(text, start)}`)
-                );
-                return shouted;
-            }
-        ],
+        ['uppercase', 'a label is sentence case, never uppercase', () => utilityUses('uppercase')],
         [
             'focusRing',
             'keyboard focus is the accent outline, never a ring or a colored border',
@@ -256,39 +252,18 @@ export function designProblemsIn(files: readonly DesignSource[], options: Design
         [
             'outlineAccent',
             'an outline takes outline-accent-on-surface, which an app keeps readable on its ground, never outline-accent',
-            () => {
-                const plain = pageSources().flatMap(({ path, text }) =>
-                    stringsOf(path, text)
-                        .filter(({ classes }) => classes.split(/\s+/).some((utility) => utility.slice(utility.lastIndexOf(':') + 1) === 'outline-accent'))
-                        .map(({ start }) => `${path}:${lineOf(text, start)}`)
-                );
-                return plain;
-            }
+            () => utilityUses('outline-accent')
         ],
         [
             'tooltip',
             'a hint is a Tooltip, never a title on an element',
             () => {
-                const titled = pageSources()
-                    .filter(({ path }) => path.endsWith('.tsx'))
-                    .flatMap(({ path, text }) => {
-                        const found: string[] = [];
-                        new Visitor({
-                            JSXOpeningElement(node) {
-                                const intrinsic = node.name.type === 'JSXIdentifier' && /^[a-z]/.test(node.name.name) && !TITLE_AS_NAME.has(node.name.name);
-                                if (
-                                    intrinsic &&
-                                    node.attributes.some(
-                                        (attribute) =>
-                                            attribute.type === 'JSXAttribute' && attribute.name.type === 'JSXIdentifier' && attribute.name.name === 'title'
-                                    )
-                                ) {
-                                    found.push(`${path}:${lineOf(text, node.start)}`);
-                                }
-                            }
-                        }).visit(programOf(path, text));
-                        return found;
-                    });
+                const titled = tsx().flatMap(({ path, text }) =>
+                    jsxElements(path, text)
+                        .filter(({ openingElement: { name } }) => name.type === 'JSXIdentifier' && /^[a-z]/.test(name.name) && !TITLE_AS_NAME.has(name.name))
+                        .filter((node) => attributeOf(node, 'title') !== undefined)
+                        .map((node) => `${path}:${lineOf(text, node.start)}`)
+                );
                 return titled;
             }
         ],
@@ -296,20 +271,12 @@ export function designProblemsIn(files: readonly DesignSource[], options: Design
             'wordButton',
             'a button with a word in it is a Button, never a height, a padding and a radius of its own',
             () => {
-                const built = pageSources()
-                    .filter(({ path }) => path.endsWith('.tsx') && path !== options.buttonFile)
+                const built = tsx()
+                    .filter(({ path }) => path !== options.buttonFile)
                     .flatMap(({ path, text }) =>
                         jsxElements(path, text)
                             .filter((node) => nameOf(node.openingElement.name) === 'button')
-                            .filter(
-                                (node) =>
-                                    !node.openingElement.attributes.some(
-                                        (attribute) =>
-                                            attribute.type === 'JSXAttribute' &&
-                                            attribute.name.type === 'JSXIdentifier' &&
-                                            ROW_ATTRIBUTES.has(attribute.name.name)
-                                    )
-                            )
+                            .filter((node) => !ROW_ATTRIBUTES.some((name) => attributeOf(node, name) !== undefined))
                             .filter((node) => {
                                 const classes = classesOf(node);
                                 const exempt = /\b(icon-btn|w-\d+|menu-item|cursor-row|text-left)\b/.test(classes);
@@ -341,28 +308,26 @@ export function designProblemsIn(files: readonly DesignSource[], options: Design
             'iconButtonIcon',
             'an icon button draws the icon of its size',
             () => {
-                const mismatched = pageSources()
-                    .filter(({ path }) => path.endsWith('.tsx'))
-                    .flatMap(({ path, text }) =>
-                        jsxElements(path, text)
-                            .filter((node) => isIconButton(node) && !classesOf(node).split(/\s+/).includes('w-auto'))
-                            .flatMap((button) => {
-                                const expected = expectedIconOf(button);
-                                if (expected === null) {
-                                    return [];
-                                }
-                                return (
-                                    iconsIn(button)
-                                        // An icon laid over another drawing, such as the cross inside a toast's timer ring, is part of that drawing.
-                                        .filter((icon) => !classesOf(icon).split(/\s+/).includes('absolute'))
-                                        .filter((icon) => {
-                                            const size = iconSizeOf(icon);
-                                            return size !== null && size !== expected;
-                                        })
-                                        .map((icon) => `${path}:${lineOf(text, icon.start)}: ${iconSizeOf(icon)} where ${expected} belongs`)
-                                );
-                            })
-                    );
+                const mismatched = tsx().flatMap(({ path, text }) =>
+                    jsxElements(path, text)
+                        .filter((node) => isIconButton(node) && !classesOf(node).split(/\s+/).includes('w-auto'))
+                        .flatMap((button) => {
+                            const expected = expectedIconOf(button);
+                            if (expected === null) {
+                                return [];
+                            }
+                            return (
+                                iconsIn(button)
+                                    // An icon laid over another drawing, such as the cross inside a toast's timer ring, is part of that drawing.
+                                    .filter((icon) => !classesOf(icon).split(/\s+/).includes('absolute'))
+                                    .filter((icon) => {
+                                        const size = iconSizeOf(icon);
+                                        return size !== null && size !== expected;
+                                    })
+                                    .map((icon) => `${path}:${lineOf(text, icon.start)}: ${iconSizeOf(icon)} where ${expected} belongs`)
+                            );
+                        })
+                );
                 return mismatched;
             }
         ],
@@ -370,17 +335,15 @@ export function designProblemsIn(files: readonly DesignSource[], options: Design
             'iconScale',
             'an icon is 12, 14, 16 or 20 pixels, never a size between the steps',
             () => {
-                const between = pageSources()
-                    .filter(({ path }) => path.endsWith('.tsx'))
-                    .flatMap(({ path, text }) =>
-                        jsxElements(path, text)
-                            .filter((node) => attributeOf(node, 'size') !== undefined)
-                            .filter((node) => {
-                                const size = iconSizeOf(node);
-                                return size !== null && OFF_SCALE_ICON.has(size);
-                            })
-                            .map((node) => `${path}:${lineOf(text, node.start)}: ${iconSizeOf(node)}`)
-                    );
+                const between = tsx().flatMap(({ path, text }) =>
+                    jsxElements(path, text)
+                        .filter((node) => attributeOf(node, 'size') !== undefined)
+                        .filter((node) => {
+                            const size = iconSizeOf(node);
+                            return size !== null && OFF_SCALE_ICON.has(size);
+                        })
+                        .map((node) => `${path}:${lineOf(text, node.start)}: ${iconSizeOf(node)}`)
+                );
                 return between;
             }
         ],
@@ -388,7 +351,7 @@ export function designProblemsIn(files: readonly DesignSource[], options: Design
             'intl',
             'only format/ builds a formatter out of Intl',
             () => {
-                const building = sources()
+                const building = files
                     .filter(({ path }) => options.formatterDirectory === undefined || !path.startsWith(options.formatterDirectory))
                     .filter(({ path }) => !options.intlExempt?.includes(path))
                     .flatMap(({ path, text }) => {
@@ -431,7 +394,7 @@ export function designProblemsIn(files: readonly DesignSource[], options: Design
         ],
         [
             'namespace',
-            'words are read through useTranslation of the database namespace, never the global i18next',
+            `words are read through useTranslation('${options.namespace}'), never the global i18next`,
             () => {
                 if (options.namespace === undefined) {
                     return [];

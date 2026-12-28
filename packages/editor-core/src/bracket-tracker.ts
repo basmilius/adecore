@@ -32,12 +32,6 @@ interface BracketEvent {
     mate?: number | null;
 }
 
-const IGNORE: BracketVisitor = {
-    open() {},
-    close() {},
-    mismatch() {}
-};
-
 /*
  * Pairs the bracket at an offset without lexing the document for it. The lexer's state is kept at checkpoints a
  * few kilobytes apart, so an edit lexes only the stretch it is in, and the checkpoints after it count again as
@@ -209,7 +203,7 @@ export class BracketTracker {
             let low = state.stack?.depth ?? 0;
             this.budget -= to - from;
 
-            lexBrackets(state, this.rules, rope.slice(from, to), 0, to - from, from, {
+            lexBrackets(state, this.rules, rope.slice(from, to), from, {
                 open() {},
                 close(_at, depth) {
                     low = Math.min(low, depth - 1);
@@ -266,7 +260,7 @@ export class BracketTracker {
         const from = rope.lineBounds(this.checkpoints[index]!.line).start;
         const next = this.checkpoints[index + 1];
         const to = next === undefined ? rope.length : rope.lineBounds(next.line).start;
-        lexBrackets({ ...this.checkpoints[index]!.state }, this.rules, rope.slice(from, to), 0, to - from, from, visitor);
+        lexBrackets({ ...this.checkpoints[index]!.state }, this.rules, rope.slice(from, to), from, visitor);
     }
 
     /* What the lexer made of the bracket at `offset`, with its mate when the stretch it is in holds that. */
@@ -347,12 +341,13 @@ export class BracketTracker {
             let result: number | undefined;
 
             this.lexStretch(current, {
-                ...IGNORE,
                 open(at, opened) {
                     if (opened === depth) {
                         result = at;
                     }
-                }
+                },
+                close() {},
+                mismatch() {}
             });
 
             return result;

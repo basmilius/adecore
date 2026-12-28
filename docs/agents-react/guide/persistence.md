@@ -34,7 +34,7 @@ configureChatStorage({
 });
 ```
 
-A failed write keeps the value in memory for the session. When a draft does not fit, the store saves it without its files.
+A failed write keeps the value in memory for the session. When a draft does not fit, the store saves it without its files. The files stay in the draft until the page reloads or closes, and a line under the box says so.
 
 ## Moving from older keys
 
@@ -59,17 +59,43 @@ A current key that holds anything wins. Otherwise the read tries `legacyKeys` in
 - The stash holds up to `STASH_LIMIT` prompts, newest first, for every chat. It keeps text, mentions, skills and file names, not the files: each prompt carries an entry per file that says what it was.
 - Usage holds the period (`7d`), the metric (`cost`) and the currency (`USD`).
 
-## Another window
+## A draft on another device
 
-Another window of the same origin sends a `storage` event. Reload the preferences when their key changes:
+A host can carry a draft along to another device. The package reads, sets and reports it; the wire and the store in between are the host's.
 
 ```ts
-import { CHAT_PREFERENCES_KEY, reloadChatPreferences } from '@adecore/agents-react/chat';
+import { isEmptyDraft, listenDrafts, packDraft, readDraft, setDraft, unpackDraft, type PackedDraft } from '@adecore/agents-react/chat';
+
+const stop = listenDrafts((chatId, draft) => sendSoon(chatId, packDraft(draft, { files: false })));
+
+function draftArrived(chatId: string, packed: PackedDraft): void {
+    if (isEmptyDraft(readDraft(chatId))) {
+        setDraft(chatId, unpackDraft(packed));
+    }
+}
+```
+
+- `listenDrafts(listener)` calls `listener(chatId, draft)` on every change of a `ChatDraft`: typing, a file, a pick, `offerDraft`, and the empty draft after a send. That is every keystroke, so wait a moment before you send one on. It does not report a draft that `setDraft` put there, so two devices never echo. It returns the function that stops it.
+- `setDraft(chatId, draft)` replaces the draft, also in a composer on screen. A file still being read is left out, and a send that waits for one is called off. A queued message open in the box stays open, and the new draft waits under it. Use `writeDraft` only for a chat without a composer.
+- `packDraft(draft, { files })` makes the JSON of a draft, a `PackedDraft`, and `unpackDraft` reads it. `imageRefs` of a `ChatDraft` only means something on the page that made it, so never send that object itself. With `files: false` the files stay behind and the text reads `[Image #N]` where it named one.
+- `joinDrafts(above, below)` makes one draft of two and gives `{ draft, rejected }`. When the files of `above` do not fit, `draft` is `below` as it was and `rejected` names those files.
+- `isEmptyDraft(draft)` says whether there is nothing in it to send.
+
+## Another window
+
+Another window of the same origin sends a `storage` event. Reload a record when its key changes:
+
+```ts
+import { CHAT_PREFERENCES_KEY, CHAT_STASH_KEY, reloadChatPreferences, reloadStash } from '@adecore/agents-react/chat';
 import { reloadUsagePreferences, USAGE_PREFERENCES_KEY } from '@adecore/agents-react/state';
 
 window.addEventListener('storage', (event) => {
     if (event.key === CHAT_PREFERENCES_KEY) {
         reloadChatPreferences();
+    }
+
+    if (event.key === CHAT_STASH_KEY) {
+        reloadStash();
     }
 
     if (event.key === USAGE_PREFERENCES_KEY) {
@@ -78,4 +104,4 @@ window.addEventListener('storage', (event) => {
 });
 ```
 
-`CHAT_PREFERENCES_KEY` and `USAGE_PREFERENCES_KEY` follow the configuration. Drafts and the stash have no reload.
+`CHAT_PREFERENCES_KEY`, `CHAT_STASH_KEY` and `USAGE_PREFERENCES_KEY` follow the configuration. Drafts have no reload. A window reads the stash again before it adds or deletes a prompt, so windows never overwrite each other's prompts. Without `reloadStash` the picker shows a prompt from another window only after such a change.

@@ -1,3 +1,4 @@
+import { scheduleTimer } from './schedule.ts';
 import { EditorSearchError, type EditorSearchClient } from './search-client.ts';
 
 export interface FindSearchOptions {
@@ -11,16 +12,10 @@ type SearchKind = 'live' | 'preview' | 'command';
 interface SearchJob {
     readonly kind: SearchKind;
     readonly valid?: () => boolean;
-    readonly run: (client: EditorSearchClient, isCurrent: () => boolean) => Promise<unknown>;
+    readonly run: (client: EditorSearchClient) => Promise<unknown>;
     readonly resolve: (value: unknown) => void;
     readonly reject: (error: unknown) => void;
     canceled: boolean;
-}
-
-export function scheduleFind(callback: () => void, delay: number): () => void {
-    const timer = setTimeout(callback, delay);
-
-    return () => clearTimeout(timer);
 }
 
 function superseded(): EditorSearchError {
@@ -46,11 +41,7 @@ export class FindSearchQueue {
         return this.active !== undefined || this.pending.length > 0;
     }
 
-    request<Result>(
-        run: (client: EditorSearchClient, isCurrent: () => boolean) => Promise<Result>,
-        kind: SearchKind = 'live',
-        valid?: () => boolean
-    ): Promise<Result> {
+    request<Result>(run: (client: EditorSearchClient) => Promise<Result>, kind: SearchKind = 'live', valid?: () => boolean): Promise<Result> {
         if (this.disposed) {
             return Promise.reject(new EditorSearchError('disposed', 'The find session was disposed.'));
         }
@@ -77,7 +68,7 @@ export class FindSearchQueue {
                 (this.active.kind !== 'command' || this.active.valid?.() === false) &&
                 this.cancelTimer === undefined
             ) {
-                this.cancelTimer = (this.options.schedule ?? scheduleFind)(
+                this.cancelTimer = (this.options.schedule ?? scheduleTimer)(
                     () => {
                         this.cancelTimer = undefined;
 
@@ -140,7 +131,7 @@ export class FindSearchQueue {
                     dispose: () => client.dispose()
                 };
 
-                return job.run(guarded, isCurrent);
+                return job.run(guarded);
             })
             .then((value) => {
                 if (alive()) {

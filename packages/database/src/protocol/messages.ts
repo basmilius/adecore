@@ -4,7 +4,7 @@ import type { ResultColumn, SchemaInfo, TableInfo, TableStructure } from './sche
 import type { Cell, EditValue, Value } from './values.ts';
 
 /* Raised whenever a message changes shape, so a host refuses a helper from another release. */
-export const PROTOCOL_VERSION = 5;
+export const PROTOCOL_VERSION = 6;
 
 export type RowKey = Readonly<Record<string, Value>>;
 
@@ -53,7 +53,11 @@ interface TableTarget {
  * read only stays read only, so neither can write.
  */
 export interface DatabaseMethods {
-    open: { params: { readonly connection: ConnectionConfig }; result: { readonly session: string; readonly server: ServerInfo } };
+    open: {
+        params: { readonly connection: ConnectionConfig };
+        /* `protocol` is the `PROTOCOL_VERSION` of the host, which one before 6 leaves out. */
+        result: { readonly session: string; readonly server: ServerInfo; readonly protocol?: number };
+    };
     close: { params: { readonly session: string }; result: null };
     /* Opens a connection and closes it again, for a form that checks what a person filled in. */
     test: { params: { readonly connection: ConnectionConfig }; result: { readonly server: ServerInfo } };
@@ -95,6 +99,8 @@ export interface DatabaseMethods {
             readonly cellLimit?: number;
             /* As for `rows`, for the results of every statement together. */
             readonly maxBytes?: number;
+            /* Runs nothing and fails with `no-transaction` unless a transaction is open in the session. */
+            readonly needsTransaction?: boolean;
         };
         /* `inTransaction` says whether a transaction is open after the last statement, also one the SQL itself began or ended. */
         result: { readonly results: readonly StatementResult[]; readonly inTransaction: boolean };
@@ -174,10 +180,3 @@ export type DatabaseRequest<M extends DatabaseMethod = DatabaseMethod> = {
 export type DatabaseResponse<M extends DatabaseMethod = DatabaseMethod> =
     | { readonly id: string; readonly ok: true; readonly result: DatabaseResult<M> }
     | { readonly id: string; readonly ok: false; readonly error: DatabaseError };
-
-/* The first line a helper writes, before it reads a request. */
-export interface HelperReady {
-    readonly event: 'ready';
-    readonly protocol: number;
-    readonly version: string;
-}

@@ -28,7 +28,7 @@ export interface ProjectFiles {
     stage(files: readonly StagedFile[]): void;
     /* Writes the new texts through the machine; the reason of the first file that could not be saved, or null. */
     save(files: readonly StagedFile[]): Promise<string | null>;
-    /* Moves a file or folder on the machine, with what is open on it, and tells the servers it moved; the reason it could not, or null. Without `exists` an edit cannot tell whether the target is there, so refuse a target that is. With `overwrite` the target is there and is replaced, which needs `supportsOverwrite`; what is open on the replaced target is the host's to close or reload. */
+    /* Moves a file or folder on the machine, with what is open on it, and tells the servers it moved; the reason it could not, or null. Without `exists` an edit cannot tell whether the target is there, so refuse a target that is. A rename that only changes letter case always comes without `overwrite`, so refuse it when the target is another file. With `overwrite` the target is there and is replaced, which needs `supportsOverwrite`; what is open on the replaced target is the host's to close or reload. */
     rename(from: string, to: string, options?: { readonly overwrite: boolean }): Promise<string | null>;
     /* Makes a file with its text, through the machine, and tells the servers it was made; the reason it could not, or null. Without it no edit creates a file. Without `exists`, refuse a file that is there. With `overwrite` the file is there and its content becomes `text`, which needs `supportsOverwrite`; an editor still open on it is set to `text` by the edit itself. */
     create?(path: string, text: string, options?: { readonly overwrite: boolean }): Promise<string | null>;

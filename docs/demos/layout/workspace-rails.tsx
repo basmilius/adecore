@@ -19,6 +19,11 @@ type Edge = keyof WorkspaceRails;
 
 const EDGES: Record<Edge, string> = { top: 'Top rail', left: 'Left rail', right: 'Right rail', bottom: 'Bottom rail' };
 
+const GLOWS = [
+    { label: 'Orange glow', color: 'var(--chart-2)' },
+    { label: 'Green glow', color: 'var(--chart-3)' }
+];
+
 function ViewBar() {
     const slot = useTopRowSlot();
 
@@ -31,6 +36,8 @@ export default function WorkspaceRailsDemo() {
     const [outside, setOutside] = useState(false);
     const [sidebar, setSidebar] = useState(true);
     const [panel, setPanel] = useState(true);
+    const [glow, setGlow] = useState<string | null>('var(--chart-2)');
+    const [subtle, setSubtle] = useState(false);
 
     const rails: WorkspaceRails = {
         top: edges.top && (
@@ -77,10 +84,20 @@ export default function WorkspaceRailsDemo() {
                 <Button variant="secondary" aria-pressed={layout === 'roomy'} onClick={() => setLayout(layout === 'roomy' ? 'standard' : 'roomy')}>
                     Roomy layout
                 </Button>
+                {GLOWS.map(({ label, color }) => (
+                    <Button key={label} variant="secondary" aria-pressed={glow === color} onClick={() => setGlow(glow === color ? null : color)}>
+                        {label}
+                    </Button>
+                ))}
+                <Button variant="secondary" aria-pressed={subtle} onClick={() => setSubtle(!subtle)}>
+                    Subtle glow
+                </Button>
             </div>
             <div className="h-[420px] overflow-hidden rounded-lg border border-border">
                 <Workspace
                     layout={layout}
+                    glow={glow}
+                    glowStrength={subtle ? 0.25 : 0.5}
                     rails={rails}
                     sidebarPlacement={outside ? 'outside' : 'inside'}
                     sidebarWidth={160}

@@ -3,42 +3,25 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ProviderAccountMap } from '@adecore/agent-contracts';
-import type { BackendHost, BackendLaunch, ChatBackend } from '../backends/backend.ts';
+import type { BackendHost } from '../backends/backend.ts';
+import { createApiChatProvider } from '../providers/api-chat-provider.ts';
 import { createClaudeProvider } from '../providers/claude-provider.ts';
 import { ProviderRegistry } from '../providers/registry.ts';
 import { SkillIndex } from '../skills.ts';
 import { testAccounts } from '../testing/accounts.ts';
 import { claudeProvider, codexProvider } from '../testing/providers.ts';
 import { AttachmentStore } from './attachment-store.ts';
-import { ChatCore } from './chat-core.ts';
+import { ChatCore, type ChatCoreHooks } from './chat-core.ts';
+import { idleProviders, info } from './chat-session.fixture.test.ts';
 import { ChatStore } from './chat-store.ts';
 
 let root: string;
 let home: string;
 let core: ChatCore | null;
 
-const providers = new ProviderRegistry({
-    detect: async () => ({ installed: true, version: 'test' }),
-    providers: [
-        {
-            ...claudeProvider,
-            createBackend: () => ({
-                running: true,
-                pid: null,
-                start: async () => undefined,
-                sendTurn: () => undefined,
-                compact: () => undefined,
-                interrupt: () => undefined,
-                respondApproval: () => false,
-                respondQuestion: () => false,
-                stop: () => undefined,
-                dispose: async () => undefined
-            })
-        }
-    ]
-});
+const providers = idleProviders();
 
-async function open(accounts: ProviderAccountMap): Promise<ChatCore> {
+async function open(accounts: ProviderAccountMap, hooks: ChatCoreHooks = {}): Promise<ChatCore> {
     const service = await testAccounts({ home: root, env: { HOME: home, USERPROFILE: home }, accounts, folders: new Set([join(root, 'work')]) });
 
     core = new ChatCore({
@@ -47,7 +30,8 @@ async function open(accounts: ProviderAccountMap): Promise<ChatCore> {
         attachments: new AttachmentStore(root),
         env: { HOME: home, PATH: '/bin' },
         accounts: service,
-        skills: new SkillIndex({ home })
+        skills: new SkillIndex({ home }),
+        hooks
     });
 
     return core;
@@ -81,6 +65,15 @@ afterEach(async () => {
     await rm(root, { recursive: true, force: true });
 });
 
+test('an account goes by the name a person gave it, and the default one without a name by its CLI', async () => {
+    const chats = await open({ claude_work: { kind: 'claude', label: 'Work', home: join(root, 'work') } });
+    expect([undefined, 'claude', 'claude_work'].map((account) => chats.accountLabel('claude', account))).toEqual(['Claude Code', 'Claude Code', 'Work']);
+    await chats.shutdown();
+
+    const named = await open({ claude: { kind: 'claude', label: 'Personal' } });
+    expect(named.accountLabel('claude', undefined)).toBe('Personal');
+});
+
 describe('the account a chat of ChatCore starts under', () => {
     test('a new chat that names the turned-off default account is refused and never made, whatever the person picked before', async () => {
         const chats = await open(machine(false));
@@ -110,34 +103,21 @@ describe('the account a chat of ChatCore starts under', () => {
     });
 
     test('the host can choose the account of a new chat, or refuse it', async () => {
-        const service = await testAccounts({
-            home: root,
-            env: { HOME: home, USERPROFILE: home },
-            accounts: machine(true),
-            folders: new Set([join(root, 'work')])
-        });
         const refusal = new Error('off in this project');
 
-        core = new ChatCore({
-            providers,
-            store: new ChatStore(root),
-            attachments: new AttachmentStore(root),
-            env: { HOME: home, PATH: '/bin' },
-            accounts: service,
-            hooks: {
-                openingAccount: (chatId, _kind, named) => {
-                    if (named === 'claude') {
-                        throw refusal;
-                    }
-
-                    return chatId === 'project' ? 'claude_work' : undefined;
+        const chats = await open(machine(true), {
+            openingAccount: (chatId, _kind, named) => {
+                if (named === 'claude') {
+                    throw refusal;
                 }
+
+                return chatId === 'project' ? 'claude_work' : undefined;
             }
         });
 
-        expect((await core.create({ chatId: 'project', cwd: home, provider: 'claude' })).account).toBe('claude_work');
-        expect((await core.create({ chatId: 'elsewhere', cwd: home, provider: 'claude' })).account).toBeUndefined();
-        expect(await refusalOf(() => core?.create({ chatId: 'named', cwd: home, provider: 'claude', account: 'claude' }))).toBe(refusal);
+        expect((await chats.create({ chatId: 'project', cwd: home, provider: 'claude' })).account).toBe('claude_work');
+        expect((await chats.create({ chatId: 'elsewhere', cwd: home, provider: 'claude' })).account).toBeUndefined();
+        expect(await refusalOf(() => chats.create({ chatId: 'named', cwd: home, provider: 'claude', account: 'claude' }))).toBe(refusal);
     });
 
     test('a new chat that names the default account while it is on keeps no id for it', async () => {
@@ -163,22 +143,13 @@ describe('the account a chat of ChatCore starts under', () => {
     test('a chat whose CLI holds the conversation keeps an account that cannot read it, until a clear starts it over', async () => {
         await new ChatStore(root).write(
             'spoke',
-            {
+            info({
                 chatId: 'spoke',
-                provider: 'claude',
                 account: 'claude_work',
                 cwd: home,
                 agentSessionId: 'session-1',
-                model: null,
-                selection: { model: 'claude-sonnet-5', options: {} },
-                runtimeMode: 'full-access',
-                status: 'idle',
-                running: false,
-                activeTurnId: null,
-                slashCommands: [],
-                usage: { contextTokens: 0, contextWindow: null, costUsd: 0, turns: 3 },
-                createdAt: 1
-            },
+                usage: { contextTokens: 0, contextWindow: null, costUsd: 0, turns: 3 }
+            }),
             []
         );
 
@@ -187,9 +158,9 @@ describe('the account a chat of ChatCore starts under', () => {
         const refusal = await refusalOf(() => chats.configure({ chatId: 'spoke', account: 'claude' }));
         expect(refusal).toMatchObject({ code: 'account-incompatible' });
         await chats.clear('spoke');
-        const info = chats.configure({ chatId: 'spoke', account: 'claude' });
-        expect(info.account).toBeUndefined();
-        expect(info.usage.turns).toBe(3);
+        const switched = chats.configure({ chatId: 'spoke', account: 'claude' });
+        expect(switched.account).toBeUndefined();
+        expect(switched.usage.turns).toBe(3);
     });
 });
 
@@ -221,31 +192,18 @@ describe('where ChatCore reads the transcripts of a chat', () => {
         const asked: Array<{ agentSessionId: string; projectsDir: string }> = [];
         let host: BackendHost | null = null;
 
-        const backend: ChatBackend = {
-            running: true,
-            pid: null,
-            start: async () => undefined,
-            sendTurn: () => undefined,
-            compact: () => undefined,
-            interrupt: () => undefined,
-            respondApproval: () => false,
-            respondQuestion: () => false,
-            stop: () => undefined,
-            dispose: async () => undefined
-        };
-
         const api = {
             ...createClaudeProvider({ apiKey: { key: () => 'sk-test', configDir: apiConfig } }),
-            kind: 'anthropic-claude-api',
-            createBackend: (_launch: BackendLaunch, made: BackendHost) => {
-                host = made;
-
-                return backend;
-            }
+            kind: 'anthropic-claude-api'
         };
 
         core = new ChatCore({
-            providers: new ProviderRegistry({ detect: async () => ({ installed: true, version: 'test' }), providers: [claudeProvider, api] }),
+            providers: idleProviders({
+                provider: api,
+                onLaunch: (_launch, made) => {
+                    host = made;
+                }
+            }),
             store: new ChatStore(root),
             attachments: new AttachmentStore(root),
             env: { HOME: home, PATH: '/bin' },
@@ -311,5 +269,29 @@ describe('where ChatCore finds the skills of a chat', () => {
         });
 
         expect(await names(core.skillsIn('anthropic-claude-api', home))).toEqual(['on-the-api']);
+    });
+
+    test('a provider whose backend runs no skills lists none, whatever lies in the folders of a CLI', async () => {
+        await writeSkill(join(home, '.claude'), 'at-home');
+
+        const provider = createApiChatProvider({
+            kind: 'nanogpt',
+            name: 'Api',
+            version: 'Subscription',
+            service: { catalog: claudeProvider.catalog, status: () => ({ configured: true, models: 1 }), onChange: () => () => undefined },
+            createBackend: claudeProvider.createBackend
+        });
+
+        core = new ChatCore({
+            providers: new ProviderRegistry({ detect: async () => ({ installed: true, version: 'test' }), providers: [provider] }),
+            store: new ChatStore(root),
+            attachments: new AttachmentStore(root),
+            env: { HOME: home, USERPROFILE: home, PATH: '/bin' },
+            skills: new SkillIndex({ home })
+        });
+
+        await core.create({ chatId: 'api', cwd: home, provider: 'nanogpt' });
+        expect(await core.skills('api')).toEqual([]);
+        expect(await core.skillsIn('nanogpt', home)).toEqual([]);
     });
 });

@@ -1,6 +1,6 @@
 {
     "version": "GitHub Copilot CLI 1.0.112, `copilot --acp --stdio`",
-    "source": "Derived from t3code, not recorded: the frame shapes of the replay test in pingdotgg/t3code#37159. The root agent goes idle while a background agent runs and the session/prompt response is held; once that agent finishes, Copilot wakes the root, which reads it, replies and goes idle again, and only then answers the prompt. A test plays this prompt over the recorded handshake of copilot-1.0.101-turn.json.",
+    "source": "Not recorded. The root agent goes idle while a background agent runs and the session/prompt response is held; once that agent finishes, Copilot wakes the root, which reads it, replies and goes idle again, and only then answers the prompt. A test plays this prompt over the recorded handshake of copilot-1.0.101-turn.json.",
     "prompts": [
         {
             "held": true,

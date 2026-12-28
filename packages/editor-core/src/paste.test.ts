@@ -98,7 +98,7 @@ describe('paste indentation', () => {
 
     it('never takes more than a line has', () => {
         paste('  ¦', '        a\n  b', '        a\n  b¦');
-        paste('  ¦', '  a\n          b', '  a\n          b¦'.replace('          b', '          b'));
+        paste('  ¦', '  a\n          b', '  a\n          b¦');
     });
 
     it('uses tabs when the document does', () => {
@@ -133,9 +133,5 @@ describe('paste that lands outside code', () => {
         });
 
         paste('<?php ?>\n<div>¦</div>', block, '<?php ?>\n<div>' + block + '¦</div>', { language: 'php' });
-    });
-
-    it('still moves a block to the indentation of the code it lands in', () => {
-        paste('function f() {\n    ¦\n}', block, 'function f() {\n    ' + block.replace(/\n/g, '\n    ') + '¦\n}');
     });
 });

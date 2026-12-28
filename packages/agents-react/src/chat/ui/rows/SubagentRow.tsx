@@ -1,26 +1,31 @@
 import { HOST_TASK_ORIGIN, taskIdOfRow, type ChatAssistantItem, type ChatSubagentItem } from '@adecore/agent-contracts';
-import { Icon, ScrollArea, useNow } from '@adecore/ui';
+import { Button, Icon, ScrollArea, Spinner, useNow } from '@adecore/ui';
 import { formatElapsedShort } from '@adecore/ui/format';
 import clsx from 'clsx';
-import { ArrowUpRight, Bot, ChevronDown } from 'lucide-react';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { ArrowUpRight, Bot } from 'lucide-react';
+import { useLayoutEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
+import { AgentIcon } from '../../../agents/AgentIcon';
 import type { ChatThreadItem } from '../../../chat-sink';
 import { type SubagentTask } from '../../../host/host';
 import { useHostHidesToolCalls, useHostTask } from '../../../host/host-hooks';
 import type { SubagentBranch } from '../../../host/timeline-row';
 import { useChatScope } from '../../../scope';
-import { useCurrentItem } from '../../../state/chats';
+import { useChats, useCurrentItem } from '../../../state/chats';
 import { isImageGeneration } from '../../logic/generated-image';
 import { threadMenuActions } from '../../logic/thread-menu-actions';
-import { entryTimeOf, statusWordOf } from '../../subagent-list';
+import { stripMarkdown } from '../../logic/timeline-copy';
+import { entryTimeOf, statusWordOf, subagentTitle, taskRowStateOf } from '../../subagent-list';
 import { useSubagentSupport } from '../../subagent-support';
 import { canOpenSubagent, crumbOf, type SubagentStep } from '../../subagent-view';
-import { useOpenForFind } from '../find-reveal';
 import { Markdown } from '../Markdown';
+import { Elapsed } from '../WorkflowAgentLine';
 import { GeneratedImageRow } from './GeneratedImageRow';
+import { Line } from './Line';
+import { LINE_CHILDREN, LINE_NAME, LINE_QUIET, LINE_SIDE } from './line-look';
 import { TaskRow } from './TaskRow';
-import { RunningFor, ToggleLine, WorkLiveRow, WorkRow } from './WorkRows';
+import { useTaskChild } from './use-task-child';
+import { WorkLiveRow, WorkRow } from './WorkRows';
 
 // The work of a long-running agent scrolls inside its row instead of pushing the thread away.
 const CHILDREN_MAX_PX = 320;
@@ -50,36 +55,56 @@ function ChildText({ chatId, item: derived }: { chatId: string; item: ChatAssist
     const item = useCurrentItem(chatId, derived);
 
     return (
-        <div className="-mx-1 px-1 pb-2 text-xs text-text-muted select-text">
+        <div className="py-1 text-xs text-text-muted select-text">
             <Markdown text={item.text} growing={item.streaming} />
         </div>
     );
 }
 
-function StatusPill({ item, task }: { item: ChatSubagentItem; task: SubagentTask | null }) {
+/* How long the agent is at it or took, and whether the turn goes on without it. Only a failure has a color. */
+function SubagentSide({ item, task }: { item: ChatSubagentItem; task: SubagentTask | null }) {
     const { t } = useTranslation('agent-chat');
-    const paused = statusWordOf(item, task) === 'paused';
-    const now = useNow(60_000, paused);
+    const word = statusWordOf(item, task);
+    const now = useNow(60_000, word === 'paused');
 
-    if (paused) {
-        return <span className="shrink-0 text-xs text-text-faint tabular-nums">{entryTimeOf(item, task, now)}</span>;
+    if (word === 'paused') {
+        return <span className={LINE_SIDE}>{entryTimeOf(item, task, now)}</span>;
     }
 
-    if (item.status === 'running') {
-        return <RunningFor startedAt={item.startedAt} />;
+    if (word === 'running') {
+        return (
+            <span className={LINE_SIDE}>
+                {item.background && `${t('rows.subagent.background')}, `}
+                <Elapsed startedAt={item.startedAt} />
+            </span>
+        );
     }
 
-    const failed = item.status === 'failed';
     const duration = item.finishedAt === null ? null : formatElapsedShort(item.finishedAt - item.startedAt);
-    const outcome = failed ? 'failed' : 'done';
 
-    return (
-        <span className={clsx('shrink-0 text-xs tabular-nums', failed ? 'text-status-error' : 'text-text-faint')}>
-            {duration === null ? t(`common.status.${outcome}`) : t(`rows.subagent.${outcome}In`, { duration })}
-        </span>
-    );
+    if (word === 'failed') {
+        return (
+            <span className="shrink-0 text-status-error tabular-nums">
+                {duration === null ? t('common.status.failed') : t('rows.subagent.failedIn', { duration })}
+            </span>
+        );
+    }
+
+    return <span className={LINE_SIDE}>{duration ?? t(`common.status.${word}`)}</span>;
 }
 
+/* What a closed line says behind the name: the tool it is at, or the first line of what it found. */
+function asideOf(item: ChatSubagentItem, running: boolean): string {
+    const text = running ? (item.lastTool ?? item.summary) : (item.result ?? item.summary);
+
+    const line = stripMarkdown(text ?? '')
+        .split('\n')
+        .find((part) => part.trim() !== '');
+
+    return line === undefined || line === subagentTitle(item) ? '' : line.trim();
+}
+
+/* The steps the thread kept of an agent's work. */
 function SubagentWork({ chatId, item, work }: { chatId: string; item: ChatSubagentItem; work: ChatThreadItem[] }) {
     const { t } = useTranslation('agent-chat');
     const { id } = useChatScope();
@@ -97,8 +122,8 @@ function SubagentWork({ chatId, item, work }: { chatId: string; item: ChatSubage
     }, [shown.length, running]);
 
     if (work.length === 0) {
-        // A line inside a chat row, where the centered block of an EmptyState would outweigh the row itself.
-        return <div className="ml-6 pb-1 text-xs text-text-faint">{t('rows.subagent.nothingYet')}</div>;
+        // Beside a result the empty steps say nothing. A line, since the centered block of an EmptyState would outweigh the row itself.
+        return item.result === null ? <div className="py-1 text-xs text-text-faint">{t('rows.subagent.nothingYet')}</div> : null;
     }
 
     // It did work, only none that is shown; "nothing yet" would say it did none.
@@ -107,8 +132,9 @@ function SubagentWork({ chatId, item, work }: { chatId: string; item: ChatSubage
     }
 
     return (
-        <ScrollArea viewportRef={scroller} className="ml-6" style={{ maxHeight: CHILDREN_MAX_PX }}>
-            {item.itemsTruncated && <div className="pb-1 text-xs text-text-faint">{t('rows.subagent.truncated')}</div>}
+        // The lines in it reach out on both sides for their hover, which the scroller would cut off.
+        <ScrollArea viewportRef={scroller} className="-mx-2" viewportClassName="px-2" style={{ maxHeight: CHILDREN_MAX_PX }}>
+            {item.itemsTruncated && <div className="py-1 text-xs text-text-faint">{t('rows.subagent.truncated')}</div>}
             {shown.map((child) => (
                 <ChildRow key={child.id} chatId={chatId} item={child} />
             ))}
@@ -116,40 +142,41 @@ function SubagentWork({ chatId, item, work }: { chatId: string; item: ChatSubage
     );
 }
 
-/* The report the sub-agent handed back, behind a fold: the row is about the work, this is the answer. */
-function SubagentResult({ itemId, result }: { itemId: string; result: string }) {
+interface SubagentBodyProps {
+    chatId: string;
+    item: ChatSubagentItem;
+    task: ReturnType<typeof useHostTask>;
+    work: ChatThreadItem[];
+    /* Null where there is no conversation to open. */
+    onOpen: (() => void) | null;
+}
+
+/* What an agent's line opens to: its steps, what it found, and the way into the whole conversation. */
+function SubagentBody({ chatId, item, task, work, onOpen }: SubagentBodyProps) {
     const { t } = useTranslation('agent-chat');
-    const [open, setOpen] = useState(false);
-    useOpenForFind(itemId, 'output', setOpen);
+    const isTask = item.origin === HOST_TASK_ORIGIN;
+    const waits = taskRowStateOf(item, task, useTaskChild(item)) === 'waiting';
 
     return (
-        <div className="ml-6 pb-1">
-            <button className="flex items-center gap-1.5 text-xs text-text-muted hover:text-text" onClick={() => setOpen((o) => !o)}>
-                <Icon icon={ChevronDown} size={12} className={clsx('transition-transform', open && 'rotate-180')} />
-                {open ? t('rows.subagent.hideResult') : t('rows.subagent.showResult')}
-            </button>
-            {open && (
-                <div data-find-field="output" className="mt-1 rounded-md border border-border bg-surface-raised px-3 py-2 select-text">
-                    <Markdown text={result} />
-                </div>
+        <>
+            {/* The steps of a task are in a chat of their own, so none here says nothing. */}
+            {(!isTask || work.length > 0) && <SubagentWork chatId={chatId} item={item} work={work} />}
+            {isTask && waits && <p className="py-1 text-xs text-text-muted">{t('rows.task.waitsThere')}</p>}
+            {item.result !== null && (
+                <ScrollArea data-find-field="output" className="my-1 text-xs text-text-muted select-text" style={{ maxHeight: CHILDREN_MAX_PX }}>
+                    <Markdown text={item.result} />
+                </ScrollArea>
             )}
-        </div>
+            {onOpen !== null && (
+                <Button size="xs" variant="secondary" className="my-1" onClick={onOpen}>
+                    {t('rows.subagent.openChat')}
+                </Button>
+            )}
+        </>
     );
 }
 
-/*
- * One agent the agent delegated to. The line says what it is doing and for how long; pressing it
- * opens the whole conversation in the thread's place, and where there is none to open it folds out
- * the work the thread kept and, once it settled, the report it wrote.
- */
-export function SubagentRow({
-    chatId,
-    item,
-    work,
-    expanded,
-    onToggle,
-    onOpenConversation
-}: {
+interface SubagentRowProps {
     chatId: string;
     item: ChatSubagentItem;
     work: ChatThreadItem[];
@@ -157,18 +184,25 @@ export function SubagentRow({
     onToggle(): void;
     /* Opens everything it did in the thread's place, for a view that has somewhere to open it. */
     onOpenConversation?(): void;
-}) {
+}
+
+/*
+ * One agent the agent delegated to, on a line: its name, what it does or found, and how long it took.
+ * Pressing the line folds out the work the thread kept, the report it wrote and a button to the whole conversation.
+ */
+export function SubagentRow({ chatId, item, work, expanded, onToggle, onOpenConversation }: SubagentRowProps) {
     const { t } = useTranslation('agent-chat');
-    const { id } = useChatScope();
-    const taskId = taskIdOfRow(item);
-    const task = useHostTask(id, taskId);
+    const { id, keyOf } = useChatScope();
+    const task = useHostTask(id, taskIdOfRow(item));
+    const provider = useChats((s) => s.statusByKey[keyOf(chatId)]?.info?.provider);
     // A task paused on its child's limit is still a running row on the wire, but nothing is at work.
-    const running = item.status === 'running' && statusWordOf(item, task) !== 'paused';
-    const detail = item.description || item.summary || item.subagentType || '';
+    const running = statusWordOf(item, task) === 'running';
+    const failed = item.status === 'failed' && statusWordOf(item, task) !== 'cancelled';
+    const aside = asideOf(item, running);
     // A row that carries no pointer on a host that already said no has nothing to open.
     const refused = useSubagentSupport((s) => s.unsupported[id] === true);
     const opens = onOpenConversation !== undefined && canOpenSubagent(item, refused) ? onOpenConversation : null;
-    const press = opens ?? onToggle;
+    const mark = failed || provider === undefined ? <Icon icon={Bot} size={12} /> : <AgentIcon kind={provider} size={12} />;
 
     return (
         <div data-find-item={item.id}>
@@ -179,30 +213,25 @@ export function SubagentRow({
                 ])}
             >
                 {item.origin === HOST_TASK_ORIGIN ? (
-                    <TaskRow chatId={chatId} item={item} task={task} open={expanded} onPress={press} />
+                    <TaskRow chatId={chatId} item={item} task={task} open={expanded} onPress={onToggle} />
                 ) : (
-                    <ToggleLine
-                        icon={<Icon icon={Bot} size={12} />}
-                        label={t('rows.subagent.label')}
-                        detail={detail}
+                    <Line
+                        icon={running ? <Spinner size={12} className="text-status-running" /> : mark}
+                        tone={failed ? 'failed' : undefined}
+                        side={<SubagentSide item={item} task={task} />}
                         open={expanded}
-                        onToggle={press}
-                        failed={item.status === 'failed'}
-                        live={running}
-                        trailing={
-                            <>
-                                {item.background && <span className="shrink-0 text-xs text-text-faint">{t('rows.subagent.background')}</span>}
-                                {running && item.lastTool && <span className="shrink-0 text-xs text-text-faint">{item.lastTool}</span>}
-                                <StatusPill item={item} task={task} />
-                            </>
-                        }
-                    />
+                        onToggle={onToggle}
+                    >
+                        <span data-find-field="summary" className={LINE_NAME}>
+                            {subagentTitle(item)}
+                        </span>
+                        {!expanded && aside !== '' && <span className={LINE_QUIET}>{aside}</span>}
+                    </Line>
                 )}
             </div>
             {expanded && (
-                <div className="mb-1">
-                    <SubagentWork chatId={chatId} item={item} work={work} />
-                    {item.result !== null && <SubagentResult itemId={item.id} result={item.result} />}
+                <div className={clsx(LINE_CHILDREN, 'mb-1')}>
+                    <SubagentBody chatId={chatId} item={item} task={task} work={work} onOpen={opens} />
                 </div>
             )}
         </div>
@@ -211,7 +240,7 @@ export function SubagentRow({
 
 /*
  * A sub-agent's row with the agents it opened in turn under it. Those stay in sight whether its own
- * work is folded or not, since opening the parent shows its conversation and not theirs.
+ * work is folded or not, since opening the parent shows its work and not theirs.
  */
 export function SubagentBranchRow({
     chatId,
@@ -235,7 +264,7 @@ export function SubagentBranchRow({
                 onOpenConversation={onOpenConversation ? () => onOpenConversation(crumbOf(branch.item)) : undefined}
             />
             {branch.nested.length > 0 && (
-                <div className="ml-6">
+                <div className={LINE_CHILDREN}>
                     {branch.nested.map((child) => (
                         <SubagentBranchRow key={child.id} chatId={chatId} branch={child} onToggle={onToggle} onOpenConversation={onOpenConversation} />
                     ))}

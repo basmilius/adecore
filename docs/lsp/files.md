@@ -30,7 +30,7 @@ disk.onChange((path, type) => {
 });
 ```
 
-`disk` stands for the app's own watcher. A path in `node_modules`, `vendor` or `.git` only matches a pattern that names that folder.
+`disk` stands for the app's own watcher. A path in `node_modules`, `vendor` or `.git` only matches when the pattern, or the base of a relative pattern, names that folder.
 
 ## File operations
 

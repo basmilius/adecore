@@ -7,20 +7,19 @@ import { useTranslation } from 'react-i18next';
 import { useDatabaseClient } from '../client-context.ts';
 import type { Connection } from '../client/types.ts';
 import type { ConnectionConfig, DockerContainer, Engine, ServerInfo } from '../protocol/index.ts';
-import { defaultConfig, isValidConfig, targetOf } from './connection-config.ts';
+import { useStableCallback } from '../use-stable-callback.ts';
+import { ENGINES, defaultConfig, isValidConfig, targetOf } from './connection-config.ts';
 import { ConnectionForm } from './ConnectionForm.tsx';
 import { connectionFromContainer, containerTitle, isMysqlContainer } from './docker.ts';
 import { ENGINE_ICONS } from './engine-icons.ts';
 import { EngineIcon } from './EngineIcon.tsx';
 import { useDockerContainers } from './use-docker-containers.ts';
 
-const ENGINES: readonly Engine[] = ['sqlite', 'mysql'];
-
 export interface ConnectionManagerProps {
     value: readonly Connection[];
     /* Saving is the app's. Every add, edit and delete goes out whole through here. */
     onValueChange(next: readonly Connection[]): void;
-    /* The id of the connection in the detail. Without it the manager keeps the selection itself; `null` is none. */
+    /* The id of the connection in the detail. Without it the manager keeps the selection itself; `null` or an id that is not in the list shows the first. */
     selected?: string | null;
     onSelectedChange?(id: string | null): void;
     /* Opens the app's file dialog for a database file or an SSH identity file; without it the path is typed. See `ConnectionForm`. */
@@ -79,16 +78,27 @@ export function ConnectionManager({ value, onValueChange, selected, onSelectedCh
         append(connectionFromContainer(crypto.randomUUID(), container));
     };
 
-    const change = (next: Connection): void => {
+    // The app can change the list while a file dialog, a disconnect or a test is under way, so what follows one reads the latest.
+    const change = useStableCallback((next: Connection): void => {
         onValueChange(value.map((connection) => (connection.id === next.id ? next : connection)));
-    };
+    });
 
-    const remove = async (connection: Connection): Promise<void> => {
-        await client.disconnect(connection.id).catch(() => undefined);
+    const drop = useStableCallback((connection: Connection): void => {
         const index = value.findIndex((entry) => entry.id === connection.id);
         const rest = value.filter((entry) => entry.id !== connection.id);
         onValueChange(rest);
         select(rest[Math.min(index, rest.length - 1)]?.id ?? null);
+    });
+
+    const report = useStableCallback((next: TestOutcome): void => {
+        if (next.connectionId === current?.id && next.config === current.config) {
+            setOutcome(next);
+        }
+    });
+
+    const remove = async (connection: Connection): Promise<void> => {
+        await client.disconnect(connection.id).catch(() => undefined);
+        drop(connection);
     };
 
     const askDelete = (connection: Connection): void => {
@@ -101,9 +111,9 @@ export function ConnectionManager({ value, onValueChange, selected, onSelectedCh
         setTestingId(connection.id);
 
         try {
-            setOutcome({ connectionId: connection.id, config, info: await client.test(config) });
+            report({ connectionId: connection.id, config, info: await client.test(config) });
         } catch (e) {
-            setOutcome({ connectionId: connection.id, config, error: messageOf(e, t('connections.test.failed')) });
+            report({ connectionId: connection.id, config, error: messageOf(e, t('connections.test.failed')) });
         } finally {
             setTestingId((id) => (id === connection.id ? null : id));
         }
@@ -205,7 +215,7 @@ export function ConnectionManager({ value, onValueChange, selected, onSelectedCh
                     }
                 />
                 <div className="flex flex-col gap-4">
-                    <ConnectionForm value={current} onValueChange={change} onBrowse={onBrowse} />
+                    <ConnectionForm key={current.id} value={current} onValueChange={change} onBrowse={onBrowse} />
                     {renderFields?.(current)}
                 </div>
                 <div>

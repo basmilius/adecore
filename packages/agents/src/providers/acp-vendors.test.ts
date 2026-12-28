@@ -2,30 +2,30 @@ import { afterEach, describe, expect, setSystemTime, test } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { AcpSessionInfo } from '../backends/acp-protocol.ts';
 import type { BackendEvent, BackendLaunch } from '../backends/backend.ts';
 import type { SpawnChatProcess } from '../chat-process.ts';
 import daemonCancelFixture from '../chat/fixtures/antigravity-1.5.15-daemon-cancel.json' with { type: 'json' };
 import daemonWakeFixture from '../chat/fixtures/antigravity-1.5.15-daemon-wake.json' with { type: 'json' };
 import mcpTurnFixture from '../chat/fixtures/antigravity-1.5.15-mcp-turn.json' with { type: 'json' };
 import steerFixture from '../chat/fixtures/antigravity-1.5.15-steer.json' with { type: 'json' };
-import { playAcpRecording, recordedAnswer, type AcpTimedFrame } from '../testing/fake-acp-capture.ts';
+import { isPromptAnswer, isUsage, playAcpRecording, recordedAnswer, timeOf, type AcpTimedFrame } from '../testing/fake-acp-capture.ts';
 import { fakeAcpWith, type FakeAcpOptions } from '../testing/fake-acp.ts';
 import { inProcess } from '../testing/fake-cli.ts';
 import { ManualClock } from '../testing/manual-clock.ts';
 import { UsageService } from '../usage/usage-service.ts';
 import { ProviderAccountsService } from './accounts/service.ts';
+import { AcpAgentState } from './acp-agent-state.ts';
 import {
     AGENT_DEFAULT_MODEL,
     COPILOT_MODES,
-    GROK_MODES,
     adoptGrokModels,
-    antigravityOneShotArgs,
+    agentDefaultCatalog,
     antigravityUsageDirectory,
     copilotUsageDirectory,
     createAntigravityProvider,
     createCopilotProvider,
     createGrokProvider,
-    grokAuthMethod,
     readGrokModels,
     shippedAgentCatalog
 } from './acp-vendors.ts';
@@ -50,6 +50,22 @@ const GROK_SESSION_MODES = ['default', 'plan', 'ask'];
 
 // A JSON import widens the frames to every shape the capture holds; only a prompt response's usage is read.
 const mcpTurn = mcpTurnFixture as unknown as { frames: Array<{ frame: { result?: { usage?: Record<string, number> } } }> };
+
+function launchOf(provider: ChatProvider, overrides: Partial<BackendLaunch>): BackendLaunch {
+    return {
+        command: provider.command,
+        cwd: '/tmp',
+        env: {},
+        selection: provider.catalog.normalize(undefined),
+        modelName: provider.catalog.nameOf(provider.catalog.defaultModel),
+        runtimeMode: 'supervised',
+        resume: null,
+        generation: 1,
+        instructions: null,
+        resumeNote: null,
+        ...overrides
+    };
+}
 
 function run(provider: ChatProvider, options: FakeAcpOptions, overrides: Partial<BackendLaunch> = {}) {
     const events: BackendEvent[] = [];
@@ -76,24 +92,14 @@ function run(provider: ChatProvider, options: FakeAcpOptions, overrides: Partial
         };
     });
 
-    const plain: BackendLaunch = {
-        command: provider.command,
-        cwd: '/tmp',
-        env: {},
-        selection: provider.catalog.normalize(undefined),
-        modelName: provider.catalog.nameOf(provider.catalog.defaultModel),
-        runtimeMode: 'supervised',
-        resume: null,
-        generation: 1,
-        instructions: null,
-        resumeNote: null,
+    const plain = launchOf(provider, {
         spawn: (spawnOptions) => {
             envs.push(spawnOptions.env);
 
             return fake.spawn(spawnOptions);
         },
         ...overrides
-    };
+    });
 
     const backend = provider.createBackend(provider.launch?.(plain) ?? plain, {
         onEvent: (event) => {
@@ -124,15 +130,6 @@ describe('Grok', () => {
         expect(grok.capabilities.terminal).toBe(true);
         expect(grok.home).toEqual({ env: 'GROK_HOME', fallback: '.grok', loginEnv: ['XAI_API_KEY'], loginCommand: 'grok login' });
         expect(grok.firstPromptArgs('fix it')).toEqual(['fix it']);
-    });
-
-    test('only supervised names a session mode, since Grok has no mode that widens what it may do', () => {
-        expect(GROK_MODES).toEqual({ supervised: ['default'] });
-    });
-
-    test('signs in with the key in the environment where there is one, else with the stored login', () => {
-        expect(grokAuthMethod({ XAI_API_KEY: 'key' })).toBe('xai.api_key');
-        expect(grokAuthMethod({})).toBe('cached_token');
     });
 
     test('a turn goes through and back, signed in with the stored login and left on its own model', async () => {
@@ -244,11 +241,7 @@ describe('grok models', () => {
             }
         };
 
-        const catalog = new ModelCatalog({
-            defaultModel: 'default',
-            profiles: { agent: { options: [], contextWindowTokens: {} } },
-            models: [{ slug: 'default', name: 'Default', profile: 'agent' }]
-        });
+        const catalog = agentDefaultCatalog();
 
         expect(adoptGrokModels(catalog, store, readGrokModels(GROK_MODELS))).toBe(true);
         expect(catalog.defaultModel).toBe('grok-4.7');
@@ -271,6 +264,49 @@ describe('grok models', () => {
             }
         });
         expect(adoptGrokModels(catalog, store, readGrokModels(GROK_MODELS))).toBe(false);
+    });
+
+    test('the listed models keep the reasoning effort a chat learned of each one', () => {
+        const effort = (...ids: string[]) => ({ choices: ids.map((id) => ({ id, name: id, description: null })), current: 'high' });
+        const catalog = new ModelCatalog();
+        let stored: unknown;
+
+        const store = {
+            load: () => stored,
+            save: (value: unknown) => {
+                stored = value;
+            }
+        };
+
+        const state = new AcpAgentState({
+            catalog,
+            adoptModels: true,
+            store,
+            base: createGrokProvider().capabilities,
+            overrides: {},
+            signIn: () => null,
+            now: () => 1
+        });
+
+        state.session({
+            models: {
+                current: 'grok-4.7',
+                models: [
+                    { id: 'grok-4.7', name: 'Grok 4.7', contextWindow: null },
+                    { id: 'grok-4.6', name: 'Grok 4.6', contextWindow: null, thoughtLevel: effort('low', 'high') }
+                ]
+            },
+            thoughtLevel: effort('low', 'high', 'xhigh')
+        } as unknown as AcpSessionInfo);
+        const learned = catalog.list();
+        const saved = structuredClone(stored);
+
+        expect(adoptGrokModels(catalog, store, { signedIn: true, defaultModel: 'grok-4.7', models: ['grok-4.7', 'grok-4.6'] })).toBe(false);
+        expect(catalog.list()).toEqual(learned);
+        expect(stored).toEqual(saved);
+
+        expect(adoptGrokModels(catalog, store, { signedIn: true, defaultModel: 'grok-4.6', models: ['grok-4.6', 'grok-4.7'] })).toBe(true);
+        expect(catalog.list().map((model) => model.options)).toEqual([learned[1]!.options, learned[0]!.options]);
     });
 });
 
@@ -395,7 +431,7 @@ describe('Antigravity', () => {
         expect(provider.firstPromptArgs('go')).toEqual(['-i', 'go']);
         expect(provider.resumeCommand).toBe('agy {flags} --conversation {id}');
         expect(provider.terminal?.modeArgs?.auto).toEqual(['--mode=auto']);
-        expect(antigravityOneShotArgs('hi')).toEqual(['-p', 'hi', '--output-format', 'text']);
+        expect(provider.oneShotArgs?.('hi')).toEqual(['-p', 'hi', '--output-format', 'text']);
         expect(provider.oneShotEnv).toEqual(NO_UPDATE);
     });
 
@@ -493,6 +529,24 @@ describe('Antigravity', () => {
         await backend.dispose();
     });
 
+    test('has agy load the tools of a server with directTools directly, in a new session and in a loaded one', async () => {
+        const own = { name: 'host', url: 'http://127.0.0.1:4000/mcp', allowTools: true, directTools: true };
+        const other = { name: 'files', url: 'http://127.0.0.1:4001/mcp' };
+
+        const metaOf = async (method: string, overrides: Partial<BackendLaunch>): Promise<unknown> => {
+            const { backend, requests } = run(createAntigravityProvider(), { modes: AGY_MODES }, overrides);
+            await backend.start();
+            await backend.dispose();
+
+            return requests.find((request) => request.method === method)?.params._meta;
+        };
+
+        const eager = { antigravity: { eagerMcpServers: ['host'] } };
+        expect(await metaOf('session/new', { mcpServers: [own, other] })).toEqual(eager);
+        expect(await metaOf('session/load', { mcpServers: [own, other], resume: 'earlier' })).toEqual(eager);
+        expect(await metaOf('session/new', { mcpServers: [other] })).toBeUndefined();
+    });
+
     test("a turn's recorded usage lands on the usage page under Antigravity and the session's model, with no price for it", async () => {
         const home = await newHome();
         setSystemTime(Date.UTC(2026, 10, 23, 12));
@@ -528,10 +582,10 @@ describe('Antigravity', () => {
         }
     });
 
-    test('each runtime mode runs in a mode agy 1.5 offers, full access in default with the backend answering', async () => {
+    test('each runtime mode runs in a mode agy 1.5 offers, accept edits and full access in default with the backend answering', async () => {
         for (const [runtimeMode, mode] of [
             ['supervised', 'default'],
-            ['auto-accept-edits', 'accept-edits'],
+            ['auto-accept-edits', 'default'],
             ['auto', 'auto'],
             ['full-access', 'default']
         ] as const) {
@@ -552,14 +606,8 @@ describe('Antigravity', () => {
 });
 
 describe('an Antigravity chat replayed from agy 1.5.15', () => {
-    type Frame = AcpTimedFrame['frame'];
-
     const mcpFrames = mcpTurn.frames as unknown as AcpTimedFrame[];
     const handshake = { initialize: recordedAnswer(mcpFrames, 'initialize'), 'session/new': recordedAnswer(mcpFrames, 'session/new') };
-    const isPromptAnswer = (frame: Frame): boolean => frame.method === undefined && (frame.result as Frame | undefined)?.stopReason !== undefined;
-    const isUsage = (frame: Frame): boolean => ((frame.params as Frame | undefined)?.update as Frame | undefined)?.sessionUpdate === 'usage_update';
-    const timeOf = (frames: readonly AcpTimedFrame[], match: (frame: Frame) => boolean): number =>
-        frames.find((entry) => entry.dir !== 'in' && match(entry.frame))!.t;
 
     // A full-access chat on the provider's own backend, against the frames of a recording on a manual clock.
     const replay = (frames: readonly AcpTimedFrame[], overrides: Partial<BackendLaunch> = {}) => {
@@ -569,22 +617,7 @@ describe('an Antigravity chat replayed from agy 1.5.15', () => {
         const fake = inProcess(player.cli);
         const events: BackendEvent[] = [];
 
-        const launch: BackendLaunch = {
-            command: provider.command,
-            cwd: '/tmp/capture',
-            env: {},
-            selection: provider.catalog.normalize(undefined),
-            modelName: provider.catalog.nameOf(provider.catalog.defaultModel),
-            runtimeMode: 'full-access',
-            resume: null,
-            generation: 1,
-            instructions: null,
-            resumeNote: null,
-            clock,
-            spawn: fake.spawn,
-            ...overrides
-        };
-
+        const launch = launchOf(provider, { cwd: '/tmp/capture', runtimeMode: 'full-access', clock, spawn: fake.spawn, ...overrides });
         const backend = provider.createBackend(launch, { onEvent: (event) => events.push(event) });
         const methods = (): string[] => player.received.flatMap((frame) => (typeof frame.method === 'string' ? [frame.method] : []));
 

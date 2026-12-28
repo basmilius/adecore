@@ -1,6 +1,6 @@
 import clsx from 'clsx';
 import { useContext, type ComponentProps, type ReactNode } from 'react';
-import { TopRowSlotContext } from './context.ts';
+import { RailPlacementContext, TopRowSlotContext } from './context.ts';
 
 export interface WorkspaceTopRowProps extends Omit<ComponentProps<'header'>, 'children'> {
     /** Before the project: room for a window's own controls, and a button that brings the sidebar back. */
@@ -20,12 +20,15 @@ export interface WorkspaceTopRowProps extends Omit<ComponentProps<'header'>, 'ch
  */
 export function WorkspaceTopRow({ leading, children, slotless = false, className, ...props }: WorkspaceTopRowProps) {
     const { register } = useContext(TopRowSlotContext);
+    // A title bar has the well behind it, and whatever glows there.
+    const inWell = useContext(RailPlacementContext) === 'top';
 
     return (
         <header
             {...props}
             className={clsx(
-                'ade-workspace-top-row relative flex h-[47px] shrink-0 items-center gap-2 bg-surface pr-2.5 pl-2 text-xs text-text-muted',
+                'ade-workspace-top-row relative flex h-[47px] shrink-0 items-center gap-2 pr-2.5 pl-2 text-xs text-text-muted',
+                !inWell && 'bg-surface',
                 className
             )}
         >

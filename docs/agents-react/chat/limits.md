@@ -12,6 +12,8 @@ import { LimitDock, LimitPill, ResumeCompactionDock } from '@adecore/agents-reac
 
 `LimitDock({ chatId, info })` sits at the top of the composer. It says what stopped the turn and when the limit lifts, with a switch to resume then. `LimitPill({ chatId })` says the same in a few words, from the status every client gets. Both draw nothing while a turn runs or after a normal stop. `limitView(info, now)` returns their words: a pill, a title and when it goes on.
 
+`chatStateOf(info)` from `@adecore/agents-react/chat` answers where a chat belongs in a list, as a `ChatState`: `needs-you`, `failed`, `paused`, `working` or `finished`. A usage limit is `paused`, and so is an overload the host tries again (`resumeAt`). An overload nobody tries again is `failed`. How the last turn ended comes before commands and subagents that still run beside the turns.
+
 The switch sets the chat's `resumeAtReset` through `configure`, and shows only while the host's `useResumeAtReset(scopeId)` allows it. The host decides whether and when the chat resumes.
 
 When another account of the CLI is on, signed in and has room, the dock offers to continue there (`continueOn`). The host decides whether that takes the chat over or forks it. The button names the account with the most session left; with several, a chevron opens a menu of all of them. The menu marks an account that cannot read the conversation as continuing in a fork. Nothing switches without a press.

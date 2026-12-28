@@ -1,5 +1,5 @@
 import { describe, expect, it, jest } from 'bun:test';
-import type { DocumentHighlight, WorkspaceSymbol } from './protocol.ts';
+import type { DocumentHighlight, RpcMessage, WorkspaceFolder, WorkspaceSymbol } from './protocol.ts';
 import { LspSession } from './session.ts';
 import { flush, origin, rejecting, ScriptedTransport, sessionWith } from './test-transport.ts';
 
@@ -264,6 +264,13 @@ describe('capabilities and server requests', () => {
         await flush();
         expect(changed).toHaveBeenCalledTimes(2);
         expect(transport.sent).toContainEqual({ jsonrpc: '2.0', id: 1, result: null });
+        const hover = { id: 'hover', method: 'textDocument/hover' };
+        transport.emit({ jsonrpc: '2.0', id: 3, method: 'client/registerCapability', params: { registrations: [hover] } });
+        await flush();
+        expect(changed).toHaveBeenCalledTimes(3);
+        transport.emit({ jsonrpc: '2.0', id: 4, method: 'client/unregisterCapability', params: { unregisterations: [hover] } });
+        await flush();
+        expect(changed).toHaveBeenCalledTimes(4);
         await session.shutdown();
     });
 
@@ -299,6 +306,51 @@ describe('capabilities and server requests', () => {
         const session = new LspSession(transport);
         await expect(session.initialize()).rejects.toThrow('position encoding');
         expect(session.state).toBe('closed');
+    });
+
+    it('stays closed when the connection ends while initialized is still being written', async () => {
+        const written = Promise.withResolvers<void>();
+
+        class SlowTransport extends ScriptedTransport {
+            override send(message: RpcMessage): void | Promise<void> {
+                super.send(message);
+
+                return 'method' in message && message.method === 'initialized' ? written.promise : undefined;
+            }
+        }
+
+        const transport = new SlowTransport();
+        transport.autoInitialize = { hoverProvider: true };
+        const session = new LspSession(transport);
+        const failed = rejecting(session.initialize(), (error) => expect((error as Error).message).toContain('closed'));
+        await flush();
+        expect(transport.methods()).toContain('initialized');
+        transport.close();
+        written.resolve();
+        await failed;
+        expect(session.state).toBe('closed');
+        expect(session.supports('textDocument/hover')).toBe(false);
+    });
+
+    it('announces the workspace folders that changed during the handshake', async () => {
+        const [one, two, three] = ['one', 'two', 'three'].map((name) => ({ uri: `file:///${name}`, name })) as [
+            WorkspaceFolder,
+            WorkspaceFolder,
+            WorkspaceFolder
+        ];
+        const transport = new ScriptedTransport();
+        transport.autoInitialize = { workspace: { workspaceFolders: { supported: true, changeNotifications: true } } };
+        const session = new LspSession(transport, { workspaceFolders: [one, two] });
+        const ready = session.initialize();
+        await session.changeWorkspaceFolders({ added: [three], removed: [one] });
+        await ready;
+        expect(transport.sent.at(-1)).toEqual({
+            jsonrpc: '2.0',
+            method: 'workspace/didChangeWorkspaceFolders',
+            params: { event: { added: [three], removed: [one] } }
+        });
+        expect(transport.methods()).toEqual(['initialize', 'initialized', 'workspace/didChangeWorkspaceFolders']);
+        await session.shutdown();
     });
 
     it('refuses to open a document before the handshake is done', () => {

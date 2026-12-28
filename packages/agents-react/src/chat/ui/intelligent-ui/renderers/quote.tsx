@@ -15,11 +15,11 @@ export function QuoteRenderer({ node }: UiRendererProps<UiProps<'Quote'>>) {
     const shown = tone ?? 'neutral';
 
     return (
-        <figure className="flex gap-3 rounded-xl bg-ui-tile px-3 py-2.5">
-            <span aria-hidden className={clsx('w-0.75 shrink-0 rounded-full', UI_TONE_FILL[shown])} />
-            <div className="flex min-w-0 flex-col gap-1">
+        <figure className="flex min-w-0 gap-3">
+            <span aria-hidden className={clsx('w-0.5 shrink-0 rounded-full', UI_TONE_FILL[shown])} />
+            <div className="flex min-w-0 flex-col gap-0.5">
                 {shown !== 'neutral' && <span className="sr-only">{t(`blocks.event.tone.${shown}`)}</span>}
-                <blockquote className={clsx('wrap-anywhere text-text', mono === true ? 'font-mono text-code whitespace-pre-wrap' : 'text-xs')}>
+                <blockquote className={clsx('wrap-anywhere text-text', mono === true && 'font-mono text-code whitespace-pre-wrap')}>
                     {uiNodeText(node).trim()}
                 </blockquote>
                 {source !== undefined && source !== '' && <figcaption className="text-2xs wrap-anywhere text-text-muted">{source}</figcaption>}

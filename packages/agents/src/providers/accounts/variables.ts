@@ -56,6 +56,12 @@ function isPrintableAscii(value: string): boolean {
     return /^[\x20-\x7e]*$/.test(value);
 }
 
+/*
+ * `security -i` runs the first 4,095 characters of a line as the command and the rest as another one. A value takes two
+ * characters per byte there, beside the command, the service, the id of the account and the name of the variable.
+ */
+const MAX_SECRET_LENGTH = 1_900;
+
 /* What is wrong with the variables of an account, or null when nothing is. A secret that is only redacted is judged by the service. */
 export function variablesProblem(variables: readonly ProviderAccountVariable[], reserved: ReservedVariables): string | null {
     const seen = new Set<string>();
@@ -73,6 +79,10 @@ export function variablesProblem(variables: readonly ProviderAccountVariable[], 
 
         if (variable.sensitive && !isPrintableAscii(variable.value)) {
             return `The value of ${variable.name} can only hold printable ASCII characters`;
+        }
+
+        if (variable.sensitive && variable.value.length > MAX_SECRET_LENGTH) {
+            return `The value of ${variable.name} is longer than the ${MAX_SECRET_LENGTH} characters a sensitive value can have`;
         }
     }
 
@@ -121,10 +131,11 @@ function keychainSecrets(service: string): SecretStore {
         write: async (key, value) => {
             const hex = Buffer.from(value, 'utf8').toString('hex');
             const quoted = `"${key.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"`;
-            const { code, stderr } = await run(['-i'], `add-generic-password -U -s ${service} -a ${quoted} -X ${hex}\n`);
+            const { code } = await run(['-i'], `add-generic-password -U -s ${service} -a ${quoted} -X ${hex}\n`);
 
             if (code !== 0) {
-                throw new Error(`The keychain did not take ${key}: ${stderr.trim()}`);
+                // Without its stderr, which can repeat the line and so the value.
+                throw new Error(`The keychain did not take ${key}: security exited with ${code}`);
             }
         },
         remove: async (key) => {

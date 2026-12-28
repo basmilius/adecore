@@ -79,11 +79,15 @@ export function buildGridRows({ structure, loaded, pending, offset }: GridRowsIn
  * The values a copy of a row starts from: what the row shows, except the columns the server fills in
  * (an auto-increment key, a generated column) and the cells that are only a preview or a DEFAULT.
  */
+export function isCopied(column: GridColumn): boolean {
+    return column.autoIncrement !== true && column.readOnly !== true;
+}
+
 export function cloneValues(columns: readonly GridColumn[], cells: readonly Shown[]): Record<string, EditValue> {
     const values: Record<string, EditValue> = {};
 
     columns.forEach((column, index) => {
-        const value = column.autoIncrement === true || column.readOnly === true ? undefined : wholeValueOf(cells[index] ?? null);
+        const value = isCopied(column) ? wholeValueOf(cells[index] ?? null) : undefined;
 
         if (value !== undefined) {
             values[column.name] = value;

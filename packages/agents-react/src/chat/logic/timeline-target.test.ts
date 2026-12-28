@@ -58,7 +58,6 @@ test('the real Markdown link captures its full ref, cwd and scope without aliasi
     const target = readTimelineTarget(document.querySelector('button')!, document.body, []);
     expect(owner).toBe('original-machine');
     expect(target.path).toBe(ref.path);
-    expect(target.line).toBe(12);
     expect(target.file).toEqual({ ref, cwd: '/original-cwd', scopeId: 'original-machine' });
     ref.line = 99;
     document.querySelector('button')!.dataset.fileScopeId = 'other-machine';

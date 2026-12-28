@@ -5,6 +5,7 @@ import { Fragment, jsx, jsxs } from 'react/jsx-runtime';
 import remarkParse from 'remark-parse';
 import remarkRehype from 'remark-rehype';
 import { unified, type PluggableList } from 'unified';
+import type { HastParent } from './hast';
 import type { ChipOptions } from './rehype-chips';
 
 // Only the ordered attachment ids describe the bindings of the pictures and of the other files. The
@@ -48,31 +49,8 @@ const URL_ATTRIBUTES_BY_TAG = new Map<string, readonly string[]>([
     ['video', ['poster', 'src']]
 ]);
 
-interface HastText {
-    type: 'text';
-    value: string;
-}
-
-interface HastRaw {
-    type: 'raw';
-    value?: string;
-}
-
-interface HastElement {
-    type: 'element';
-    tagName: string;
-    properties?: Record<string, unknown>;
-    children: HastNode[];
-}
-
-type HastNode = HastText | HastRaw | HastElement | { type: string; value?: string; children?: HastNode[] };
-
-interface HastParent {
-    children: HastNode[];
-}
-
 // Only the options drawn here; one left out (`allowedElements`, say) would be ignored without a word.
-export type ParseMarkdownOptions = Pick<Options, 'children' | 'remarkPlugins' | 'rehypePlugins' | 'skipHtml' | 'urlTransform'> & {
+export type ParseMarkdownOptions = Pick<Options, 'children' | 'remarkPlugins' | 'rehypePlugins' | 'urlTransform'> & {
     components?: Components | (Components & Record<string, unknown>) | null;
 };
 
@@ -106,13 +84,7 @@ let characters = 0;
 let nextVariant = 0;
 
 function isFunctionList(plugins: PluggableList): boolean {
-    for (const plugin of plugins) {
-        if (typeof plugin !== 'function') {
-            return false;
-        }
-    }
-
-    return true;
+    return plugins.every((plugin) => typeof plugin === 'function');
 }
 
 function walkTrie(root: ProcessorTrie, plugins: PluggableList): ProcessorTrie {
@@ -170,19 +142,12 @@ function resolveProcessor(remarkPlugins: PluggableList, rehypePlugins: Pluggable
     return { processor: remarkNode.base, extraRehype: rehypePlugins };
 }
 
-function sanitizeTree(parent: HastParent, skipHtml: boolean, urlTransform: UrlTransform): void {
+function sanitizeTree(parent: HastParent, urlTransform: UrlTransform): void {
     const children = parent.children;
 
-    for (let index = 0; index < children.length; index++) {
-        const child = children[index]!;
-
+    for (const [index, child] of children.entries()) {
         if (child.type === 'raw') {
-            if (skipHtml) {
-                children.splice(index, 1);
-                index -= 1;
-            } else {
-                children[index] = { type: 'text', value: child.value ?? '' };
-            }
+            children[index] = { type: 'text', value: child.value ?? '' };
 
             continue;
         }
@@ -191,27 +156,27 @@ function sanitizeTree(parent: HastParent, skipHtml: boolean, urlTransform: UrlTr
             continue;
         }
 
-        const element = child as HastElement;
-        const properties = element.properties;
+        const properties = child.properties;
 
+        // A plugin of a caller may leave them out.
         if (properties !== undefined) {
-            const attributes = URL_ATTRIBUTES_BY_TAG.get(element.tagName);
+            const attributes = URL_ATTRIBUTES_BY_TAG.get(child.tagName);
 
             if (attributes !== undefined) {
                 for (const attribute of attributes) {
                     if (Object.hasOwn(properties, attribute)) {
-                        properties[attribute] = urlTransform(String(properties[attribute] || ''), attribute, element as never);
+                        properties[attribute] = urlTransform(String(properties[attribute] || ''), attribute, child as never);
                     }
                 }
             }
 
             if (Object.hasOwn(properties, 'itemId')) {
-                properties.itemId = urlTransform(String(properties.itemId || ''), 'itemId', element as never);
+                properties.itemId = urlTransform(String(properties.itemId || ''), 'itemId', child as never);
             }
         }
 
-        if (element.children.length > 0) {
-            sanitizeTree(element, skipHtml, urlTransform);
+        if (child.children.length > 0) {
+            sanitizeTree(child, urlTransform);
         }
     }
 }
@@ -229,7 +194,7 @@ function renderMarkdown(options: ParseMarkdownOptions): ReactElement {
     }
 
     if ('children' in tree && Array.isArray(tree.children)) {
-        sanitizeTree(tree as unknown as HastParent, Boolean(options.skipHtml), options.urlTransform ?? defaultUrlTransform);
+        sanitizeTree(tree as unknown as HastParent, options.urlTransform ?? defaultUrlTransform);
     }
 
     return toJsxRuntime(tree, {

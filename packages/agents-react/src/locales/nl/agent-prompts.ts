@@ -22,6 +22,7 @@ export default {
         viewDiff: 'Volledige diff tonen',
         collapseDiff: 'Diff inklappen',
         details: 'Details',
+        why: 'Reden van de vraag: {{reason}}',
         reasonLabel: 'Reden voor weigeren',
         reasonPlaceholder: 'Optioneel'
     },

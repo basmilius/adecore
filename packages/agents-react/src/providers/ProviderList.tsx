@@ -37,8 +37,10 @@ function ListRow({
     children: ReactNode;
     trailing?: ReactNode;
     className?: string;
+
     /* Makes the row one a person drags to another place in its list. */
     reorder?: ListReorderRowProps;
+
     dragging?: boolean;
 }) {
     return (
@@ -68,12 +70,14 @@ interface AccountRowsProps {
     entries: readonly AccountEntry[];
     providerName: string;
     picked: string | null;
+
     /* Null while the machine keeps no order, which leaves the rows where they are. */
     onReorder: ((ids: string[]) => void) | null;
+
     onPick(id: string): void;
 }
 
-/* The accounts of one CLI, each dragged by its whole row or moved with Alt+Up and Alt+Down; the grip only shows that it can be. */
+/* The accounts of one CLI. The whole row drags, so the grip has no handlers of its own. */
 function AccountRows({ entries, providerName, picked, onReorder, onPick }: AccountRowsProps) {
     const { t } = useTranslation('agent-providers');
 
@@ -129,13 +133,14 @@ interface ProviderListProps {
     current: Picked | null;
     canAddAccount(kind: AgentKind): boolean;
     /* Whether the list ends in a row that opens the host's page to add a provider. */
-    canAddProvider?: boolean;
+    canAddProvider: boolean;
     onPick(picked: Picked): void;
+
     /* Puts the accounts of one CLI in this order; null while the machine keeps none. */
     onReorderAccounts: ((kind: AgentKind, ids: string[]) => void) | null;
 }
 
-export function ProviderList({ groups, current, canAddAccount, canAddProvider = false, onPick, onReorderAccounts }: ProviderListProps) {
+export function ProviderList({ groups, current, canAddAccount, canAddProvider, onPick, onReorderAccounts }: ProviderListProps) {
     const { t } = useTranslation('agent-providers');
 
     const picksCli = (kind: AgentKind): boolean => (current?.kind === 'cli' || current?.kind === 'install') && current.cli === kind;

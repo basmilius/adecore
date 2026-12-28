@@ -2,14 +2,14 @@ import { Button, Checkbox, EmptyState, Icon, IconButton, Input } from '@adecore/
 import clsx from 'clsx';
 import { Plus, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { addIndex, patchIndex, removeIndex, toggleIndexColumn } from './edit.ts';
+import { addIndex, columnReference, patchIndex, removeIndex, toggleIndexColumn } from './edit.ts';
 import type { EditorProps } from './editor-props.ts';
 import { NamePicker } from './NamePicker.tsx';
 
 /* The indexes of the table other than its primary key, each over columns picked from the draft. */
 export function IndexesEditor({ draft, disabled, onChange, className, ref }: EditorProps) {
     const { t } = useTranslation('database');
-    const columns = draft.columns.map((column) => column.name);
+    const columns = draft.columns.map((column) => ({ value: columnReference(draft.columns, column), name: column.name }));
 
     return (
         <div ref={ref} className={clsx('flex min-h-0 flex-col', className)}>
@@ -41,7 +41,7 @@ export function IndexesEditor({ draft, disabled, onChange, className, ref }: Edi
                             options={columns}
                             value={index.columns}
                             disabled={disabled}
-                            onToggle={(name) => onChange(toggleIndexColumn(draft, index.key, name))}
+                            onToggle={(column) => onChange(toggleIndexColumn(draft, index.key, column))}
                         />
                         <IconButton
                             icon={Trash2}

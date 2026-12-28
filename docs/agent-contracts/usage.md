@@ -37,14 +37,18 @@ Both dates are inclusive and read in `timeZone`, an IANA name, because the host 
 | Field | Type | Holds |
 | --- | --- | --- |
 | `buckets` | `UsageBucket` (`UsageBucketSchema`) | One per slot, provider and model (and account), with totals, `costUsd`, `cacheSavingsUsd` and `sessions`. A slot is `YYYY-MM-DD` for a day or an ISO hour start, in the requested zone. |
-| `models` | `UsageModel` (`UsageModelSchema`) | Totals and cost per model, with `priceBasis` and `pricedAs`, what the price matched on. The basis is a `UsagePriceBasis` (`UsagePriceBasisSchema`): `exact`, `family`, `override` or `unknown`. |
-| `projects` | `UsageProject` (`UsageProjectSchema`) | Usage per folder, with a `projectId` when the folder is a known project. |
+| `models` | `UsageModel` (`UsageModelSchema`) | Totals and cost per model, with its distinct `sessions`, `priceBasis` and `pricedAs`, what the price matched on. The basis is a `UsagePriceBasis` (`UsagePriceBasisSchema`): `exact`, `family`, `override` or `unknown`. |
+| `projects` | `UsageProject` (`UsageProjectSchema`) | Usage per folder, with a `projectId` when the folder is a known project. Work outside any folder, or in a folder that was removed, shares the row with an empty `folder`. `byProvider` splits it per provider and `models` per model, a `UsageProjectModel` (`UsageProjectModelSchema`). |
+| `providers` | `UsageProviderTotals` (`UsageProviderTotalsSchema`) | The distinct sessions per provider, and a `UsageAccountTotals` (`UsageAccountTotalsSchema`) for each of its accounts. |
+| `slots` | `UsageSlot` (`UsageSlotSchema`) | Per slot with activity, the distinct sessions per provider and a `UsageSlotProject` (`UsageSlotProjectSchema`) for each folder. |
 | `sessions` | A number | Distinct sessions over the whole period. Sessions span days and models, so buckets do not add up to it. |
 | `scan` | `UsageScan` (`UsageScanSchema`) | When the last scan ran, how many files it read and changed, whether one runs now and whether it failed. |
 | `pricing` | `UsagePricing` (`UsagePricingSchema`) | The price `source` (`litellm`, `snapshot` or `none`), when it was fetched and how many models it prices. |
 | `roots` | `UsageRoot` (`UsageRootSchema`) | Each transcript folder with its provider and `status`: `ok`, `missing` or `failed`. |
 | `rate` | `UsageRate` (`UsageRateSchema`) | A dated reference rate from dollars to another currency, or `null`. |
 | `accounts` | `UsageAccount` (`UsageAccountSchema`) | Every account a record names, removed ones included. |
+
+`providers`, `slots`, and the `sessions`, `models` and `cacheSavingsUsd` of a model or project are optional, since a host from before them leaves them out. Read a missing one as unknown, never as zero. A session that used two models or folders counts once in each, so these counts do not add up to the one above them.
 
 A `costUsd` of `null` means the price is unknown, not free. `usage.changed` carries only `scannedAt`, so a client requests its period again.
 

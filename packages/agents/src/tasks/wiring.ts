@@ -29,7 +29,7 @@ interface TaskRecord {
 
 /* What the verbs of a context CLI reach of the tasks. */
 export interface TaskVerbs {
-    /* `batchId` ties the tasks of one `team --task` call together, which wake the parent as one. */
+    /* `batchId` ties the tasks of one team call together, which wake the parent as one. */
     open(record: TaskRecord & { batchId?: string }): Promise<Task>;
     /* Opens a task for an agent that is already running, and owes the turn that carries it. */
     give(record: TaskRecord): Promise<Task>;
@@ -129,7 +129,16 @@ export function wireTasks(deps: TaskWiringDeps): TaskWiring {
             const chat = chats.get(chatId);
             const goal = chat?.info.goal;
 
-            return chat && goal?.status === 'active' ? { objective: goal.objective, running: chat.running } : null;
+            if (!chat || !goal) {
+                return null;
+            }
+
+            // Only a CLI with goal calls takes a pause from a person. Any other one stopped short of the goal itself.
+            if (goal.status === 'paused' && !chat.pausesGoals) {
+                return { objective: goal.objective, running: false, gaveUp: true };
+            }
+
+            return goal.status === 'active' ? { objective: goal.objective, running: chat.running } : null;
         },
         limit
     });

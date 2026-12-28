@@ -10,12 +10,9 @@ export interface RangeBlock {
 }
 
 interface NumericAggregates {
-    /* The cells that held a number; NULLs and the cells of other columns do not count. */
-    readonly count: number;
     readonly sum: number;
+    /* Over the cells that held a number; NULLs and the cells of other columns do not count. */
     readonly average: number;
-    readonly minimum: number;
-    readonly maximum: number;
     /* The extremes as the cells spell them, which a decimal or a big integer keeps in full. */
     readonly minimumText: string;
     readonly maximumText: string;
@@ -93,11 +90,8 @@ export function aggregateBlock(rows: readonly (readonly Shown[])[], kinds: reado
     return {
         count,
         numeric: {
-            count: numbers,
             sum,
             average: sum / numbers,
-            minimum: minimum.value,
-            maximum: maximum.value,
             minimumText: minimum.text,
             maximumText: maximum.text
         }

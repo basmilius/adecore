@@ -54,6 +54,12 @@ describe('outdentEdit', () => {
         expect([edit.selectionStart, edit.selectionEnd]).toEqual([0, 7]);
     });
 
+    test('keeps the end of a selection that stops inside the last indentation', () => {
+        expect(outdentEdit('abc\n    b', 2, 5)).toMatchObject({ selectionStart: 2, selectionEnd: 4 });
+        expect(outdentEdit('    a\n    b', 0, 8)).toMatchObject({ selectionStart: 0, selectionEnd: 2 });
+        expect(outdentEdit('    a\n    b', 0, 6)).toMatchObject({ selectionStart: 0, selectionEnd: 2 });
+    });
+
     test('keeps the caret in the line when it sat in the indentation', () => {
         expect(outdentEdit('    a', 2, 2)).toMatchObject({ selectionStart: 0, selectionEnd: 0 });
     });

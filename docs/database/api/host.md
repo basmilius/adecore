@@ -40,7 +40,7 @@ A check that returns `false`, throws or rejects fails the request with `forbidde
 
 `handle` takes `unknown` and checks it with [`parseRequest`](#parserequest) first, so the helper only sees well-formed requests. `owner` is a string the app picks, such as a window or socket id:
 
-- A session belongs to the owner that opened it. Another owner using its id gets `unknown-session`.
+- A session belongs to the owner that opened it. Another owner using its id gets `unknown-session`. The host makes the id itself, so none comes back after the helper restarts.
 - A `cancel` only reaches the sender's own requests.
 - Two running requests of one owner cannot share an id; the second fails with `invalid-request`.
 - Request ids belong to the owner, so two owners can use the same ids.

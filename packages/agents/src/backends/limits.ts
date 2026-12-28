@@ -1,5 +1,6 @@
 import type { UsageLimitsProvider, UsageProvider, UsageWindow } from '@adecore/agent-contracts';
 import { isRecord } from '@adecore/utils/record';
+import { str } from '../fields.ts';
 
 /* Everything a full read of a provider says about its plan, ready to be published as it is. */
 export interface ProviderReading {
@@ -48,11 +49,11 @@ export function kindOfDuration(durationMs: number | null): UsageWindow['kind'] {
     return 'session';
 }
 
-const CLAUDE_WINDOWS: { key: string; id: string; label: string; kind: UsageWindow['kind']; durationMs: number }[] = [
-    { key: 'five_hour', id: 'five_hour', label: 'Session', kind: 'session', durationMs: FIVE_HOURS_MS },
-    { key: 'seven_day', id: 'seven_day', label: 'Weekly', kind: 'weekly', durationMs: WEEK_MS },
-    { key: 'seven_day_opus', id: 'seven_day_opus', label: 'Weekly · Opus', kind: 'weekly', durationMs: WEEK_MS },
-    { key: 'seven_day_sonnet', id: 'seven_day_sonnet', label: 'Weekly · Sonnet', kind: 'weekly', durationMs: WEEK_MS }
+const CLAUDE_WINDOWS: { id: string; label: string; kind: UsageWindow['kind']; durationMs: number }[] = [
+    { id: 'five_hour', label: 'Session', kind: 'session', durationMs: FIVE_HOURS_MS },
+    { id: 'seven_day', label: 'Weekly', kind: 'weekly', durationMs: WEEK_MS },
+    { id: 'seven_day_opus', label: 'Weekly · Opus', kind: 'weekly', durationMs: WEEK_MS },
+    { id: 'seven_day_sonnet', label: 'Weekly · Sonnet', kind: 'weekly', durationMs: WEEK_MS }
 ];
 
 function slug(value: string): string {
@@ -72,7 +73,7 @@ export function readClaudeUsage(response: unknown): ProviderReading | { unavaila
         return { unavailable: { reason: 'failed', message: 'Claude Code returned no readable usage' } };
     }
 
-    const plan = typeof response.subscription_type === 'string' ? response.subscription_type : null;
+    const plan = str(response.subscription_type);
     const limits = isRecord(response.rate_limits) ? response.rate_limits : null;
 
     if (response.rate_limits_available === false || limits === null) {
@@ -95,11 +96,11 @@ export function readClaudeUsage(response: unknown): ProviderReading | { unavaila
     };
 
     for (const known of CLAUDE_WINDOWS) {
-        push(known.id, known.label, known.kind, known.durationMs, limits[known.key]);
+        push(known.id, known.label, known.kind, known.durationMs, limits[known.id]);
     }
 
     for (const entry of Array.isArray(limits.model_scoped) ? limits.model_scoped : []) {
-        const name = isRecord(entry) && typeof entry.display_name === 'string' ? entry.display_name : null;
+        const name = isRecord(entry) ? str(entry.display_name) : null;
 
         if (name !== null) {
             push(`seven_day_${slug(name)}`, `Weekly · ${name}`, 'weekly', WEEK_MS, entry);
@@ -115,14 +116,14 @@ export function readClaudeUsage(response: unknown): ProviderReading | { unavaila
 /* The `rate_limit_event` a turn streams: one window, a fraction, and seconds where the read had ISO. */
 export function readClaudeEvent(info: unknown): LimitsUpdate | null {
     const event = isRecord(info) ? info : null;
-    const type = event !== null && typeof event.rateLimitType === 'string' ? event.rateLimitType : null;
+    const type = str(event?.rateLimitType);
     const utilization = event === null ? null : num(event.utilization);
 
     if (type === null || utilization === null) {
         return null;
     }
 
-    const known = CLAUDE_WINDOWS.find((window) => window.key === type);
+    const known = CLAUDE_WINDOWS.find((window) => window.id === type);
     const resetsAt = num(event?.resetsAt);
 
     return {
@@ -149,7 +150,7 @@ export function readCodexLimits(snapshot: unknown): ProviderReading | null {
         return null;
     }
 
-    const plan = typeof limits.planType === 'string' ? limits.planType : null;
+    const plan = str(limits.planType);
     const windows: UsageWindow[] = [];
 
     for (const [position, entry] of [
@@ -219,7 +220,7 @@ export function mergeWindows(known: readonly UsageWindow[], updates: readonly Pa
             continue;
         }
 
-        merged[at] = { ...merged[at]!, ...update } as UsageWindow;
+        merged[at] = { ...merged[at], ...update };
     }
 
     return merged;

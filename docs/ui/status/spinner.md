@@ -24,7 +24,9 @@ The `calm` variant circles three equal bodies at a slower pace on an orbit that 
 <Spinner variant="calm" />
 ```
 
-A spinner moves in steps of a fifteenth of a second, so the window does not redraw at the display's full rate while something runs. Every spinner under a `UIProvider` steps on the document's clock, so spinners that mount at different moments move together and the window draws one frame for a step of all of them. An app puts its own looping CSS animations on that clock by their `@keyframes` name. Only an animation that loops and never restarts on purpose belongs there: a one-off animation would start long over.
+A spinner moves in steps of a fifteenth of a second, so the window does not redraw at the display's full rate while something runs. Every spinner under a `UIProvider` steps on the document's clock, so spinners that mount at different moments move together and the window draws one frame for a step of all of them. An app puts its own looping CSS animations on that clock by their `@keyframes` name. Only an animation that loops and never restarts on purpose belongs there: a one-off animation would start long over. Give it steps of a fifteenth of a second too, or a multiple of that: a step that falls between two of the spinner's is a frame of its own.
+
+The theme's `animate-spin` turns an icon in the same steps on the same clock.
 
 ```tsx
 import { syncAnimations } from '@adecore/ui';

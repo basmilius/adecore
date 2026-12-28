@@ -2,6 +2,10 @@ import { chatStorageAdapter, hydrateChatStorage } from './storage';
 
 interface PersistedJson<T> {
     read(): T;
+
+    /* What storage holds, also while `read` still answers with a value it refused; null when it does not answer. */
+    stored(): T | null;
+
     /* False when storage refused; the value still survives for this session. */
     write(value: T): boolean;
 }
@@ -17,46 +21,49 @@ export function persistedJson<T>(
 
     const currentKey = (): string => (typeof key === 'string' ? key : key());
 
-    return {
-        read: () => {
-            hydrateChatStorage();
+    const stored = (): T | null => {
+        hydrateChatStorage();
 
-            if (unwritten) {
-                return memory;
+        try {
+            const storage = chatStorageAdapter();
+
+            if (!storage) {
+                return null;
             }
 
-            try {
-                const storage = chatStorageAdapter();
+            let raw = storage.getItem(currentKey());
 
-                if (!storage) {
-                    return memory;
-                }
+            if (raw === null) {
+                for (const legacy of legacyKeys()) {
+                    raw = storage.getItem(legacy);
 
-                let raw = storage.getItem(currentKey());
-
-                if (raw === null) {
-                    for (const legacy of legacyKeys()) {
-                        raw = storage.getItem(legacy);
-
-                        if (raw !== null) {
-                            // Keep the old key for clients still using it, and migrate without changing the record.
-                            try {
-                                storage.setItem(currentKey(), raw);
-                            } catch {
-                                // A full storage still lets the existing record be read.
-                            }
-
-                            break;
+                    if (raw !== null) {
+                        // Keep the old key for clients still using it, and migrate without changing the record.
+                        try {
+                            storage.setItem(currentKey(), raw);
+                        } catch {
+                            // A full storage still lets the existing record be read.
                         }
+
+                        break;
                     }
                 }
-
-                memory = parse(raw);
-
-                return memory;
-            } catch {
-                return memory;
             }
+
+            return parse(raw);
+        } catch {
+            return null;
+        }
+    };
+
+    return {
+        stored,
+        read: () => {
+            if (!unwritten) {
+                memory = stored() ?? memory;
+            }
+
+            return memory;
         },
         write: (value) => {
             hydrateChatStorage();

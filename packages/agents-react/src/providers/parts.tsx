@@ -11,6 +11,7 @@ const CLI_COLORS: Partial<Record<AgentKind, string>> = {
     copilot: 'text-chart-copilot',
     nanogpt: 'text-chart-nanogpt',
     grok: 'text-chart-grok',
+    antigravity: 'text-chart-antigravity',
     'anthropic-claude-api': 'text-chart-claude-api'
 };
 

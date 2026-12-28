@@ -92,7 +92,7 @@ export function parseArguments(argv: readonly string[], exists: (path: string) =
 }
 
 /* The work tree the path lies in, found by a `.git` entry in one of its folders; a worktree has a `.git` file. */
-export function repositoryOf(path: string, exists: (path: string) => boolean): string | null {
+function repositoryOf(path: string, exists: (path: string) => boolean): string | null {
     let folder = dirname(path);
 
     while (true) {

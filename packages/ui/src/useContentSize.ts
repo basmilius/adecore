@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 
 export interface ContentSize {
     width: number;
@@ -9,7 +9,6 @@ export interface ContentSize {
 export function useContentSize(): [(node: HTMLElement | null) => void, ContentSize] {
     const [size, setSize] = useState<ContentSize>({ width: 0, height: 0 });
     const observer = useRef<ResizeObserver | null>(null);
-    useEffect(() => () => observer.current?.disconnect(), []);
 
     const measure = (node: HTMLElement | null): void => {
         observer.current?.disconnect();

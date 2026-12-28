@@ -17,10 +17,11 @@ import { writeAtomic } from '@adecore/utils/fs';
 import { z } from 'zod';
 import { ChatError } from '../chat-error.ts';
 import type { AttachmentStore } from './attachment-store.ts';
+import { ChatListFile } from './chat-list-file.ts';
 
 const SUFFIX = '.visuals.json';
 
-const VisualFileSchema = z.object({ version: z.literal(1), visuals: ChatVisualsSchema });
+const VisualFileSchema = z.object({ version: z.literal(1), visuals: ChatVisualsSchema }).transform((file) => file.visuals);
 
 export function visualFileName(chatId: string): string {
     return `${encodeURIComponent(chatId)}${SUFFIX}`;
@@ -143,22 +144,19 @@ export class VisualStore {
     private readonly attachments: AttachmentStore;
     private readonly now: () => number;
     private readonly writes = new KeyedSerializer();
-    private readonly listeners = new Set<VisualListener>();
+    private readonly file: ChatListFile<ChatVisual>;
     // The lists last read or written, so an attachment lookup, which cannot wait, finds a page.
-    private readonly known = new Map<string, ChatVisual[]>();
+    private readonly known = new Map<string, readonly ChatVisual[]>();
 
     constructor(home: string, attachments: AttachmentStore, options: VisualStoreOptions = {}) {
         this.dir = join(home, 'chats');
         this.attachments = attachments;
         this.now = options.now ?? Date.now;
+        this.file = new ChatListFile({ noun: 'visuals', path: (chatId) => join(this.dir, visualFileName(chatId)), schema: VisualFileSchema });
     }
 
     listen(listener: VisualListener): () => void {
-        this.listeners.add(listener);
-
-        return () => {
-            this.listeners.delete(listener);
-        };
+        return this.file.listen(listener);
     }
 
     /* The visuals of one chat in the order they were published, after any write still on its way. */
@@ -235,7 +233,7 @@ export class VisualStore {
                 throw e;
             }
 
-            this.tell(chatId, next);
+            this.file.tell(chatId, next);
 
             return visual;
         });
@@ -253,7 +251,7 @@ export class VisualStore {
             const next = visuals.filter((visual) => visual.id !== visualId);
             await this.writeFile(chatId, next);
             await rm(this.pagePath(chatId, visualId), { force: true });
-            this.tell(chatId, next);
+            this.file.tell(chatId, next);
 
             return next;
         });
@@ -263,13 +261,12 @@ export class VisualStore {
     removeChat(chatId: string): Promise<void> {
         return this.writes.run(chatId, async () => {
             const visuals = await this.readFile(chatId).catch(() => null);
-            await rm(join(this.dir, visualFileName(chatId)), { force: true });
+            await this.writeFile(chatId, []);
             await rm(this.workspacePath(chatId), { recursive: true, force: true });
             await Promise.all((visuals ?? []).map((visual) => rm(this.pagePath(chatId, visual.id), { force: true })));
-            this.known.delete(chatId);
 
             if (visuals === null || visuals.length > 0) {
-                this.tell(chatId, []);
+                this.file.tell(chatId, []);
             }
         });
     }
@@ -308,7 +305,7 @@ export class VisualStore {
             const ids = new Set(existing.map((visual) => visual.id));
             const next = [...existing, ...copied.filter((visual) => !ids.has(visual.id))];
             await this.writeFile(toChatId, next);
-            this.tell(toChatId, next);
+            this.file.tell(toChatId, next);
 
             return next;
         });
@@ -338,51 +335,23 @@ export class VisualStore {
         });
     }
 
-    private tell(chatId: string, visuals: ChatVisual[]): void {
-        for (const listener of this.listeners) {
-            listener(chatId, visuals);
-        }
-    }
-
     private async readFile(chatId: string): Promise<ChatVisual[]> {
-        let raw: string;
+        const visuals = await this.file.read(chatId);
+        this.remember(chatId, visuals);
 
-        try {
-            raw = await readFile(join(this.dir, visualFileName(chatId)), 'utf8');
-        } catch (e) {
-            if (isNotFound(e)) {
-                this.known.delete(chatId);
-
-                return [];
-            }
-
-            throw e;
-        }
-
-        // A file that does not parse is refused rather than read as empty, which the next write would make true.
-        const parsed = VisualFileSchema.safeParse(JSON.parse(raw));
-
-        if (!parsed.success) {
-            throw new Error(`The visuals file of chat ${chatId} is not valid: ${parsed.error.issues[0]?.message ?? 'unknown problem'}`);
-        }
-
-        this.known.set(chatId, parsed.data.visuals);
-
-        return parsed.data.visuals;
+        return visuals;
     }
 
     private async writeFile(chatId: string, visuals: readonly ChatVisual[]): Promise<void> {
-        const path = join(this.dir, visualFileName(chatId));
+        await this.file.write(chatId, visuals);
+        this.remember(chatId, visuals);
+    }
 
+    private remember(chatId: string, visuals: readonly ChatVisual[]): void {
         if (visuals.length === 0) {
-            await rm(path, { force: true });
             this.known.delete(chatId);
-
-            return;
+        } else {
+            this.known.set(chatId, visuals);
         }
-
-        await mkdir(this.dir, { recursive: true, mode: 0o700 });
-        await writeAtomic(path, JSON.stringify({ version: 1, visuals }));
-        this.known.set(chatId, [...visuals]);
     }
 }

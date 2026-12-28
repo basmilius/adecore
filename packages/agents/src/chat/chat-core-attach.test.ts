@@ -1,35 +1,25 @@
-import { expect, test } from 'bun:test';
+import { expect, setSystemTime, test } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { ChatVisual } from '@adecore/agent-contracts';
-import { ProviderRegistry } from '../providers/registry.ts';
-import { claudeProvider } from '../testing/providers.ts';
+import type { ChatItem, ChatVisual } from '@adecore/agent-contracts';
+import type { BackendHost } from '../backends/backend.ts';
 import { AttachmentStore } from './attachment-store.ts';
 import { BookmarkStore } from './bookmark-store.ts';
 import { ChatCore } from './chat-core.ts';
+import { idleProviders } from './chat-session.fixture.test.ts';
 import { ChatStore } from './chat-store.ts';
+import { ChatThread } from './thread.ts';
 import { VisualStore } from './visual-store.ts';
 
-const providers = new ProviderRegistry({
-    detect: async () => ({ installed: true, version: 'test' }),
-    providers: [
-        {
-            ...claudeProvider,
-            createBackend: () => ({
-                running: true,
-                pid: null,
-                start: async () => undefined,
-                sendTurn: () => undefined,
-                compact: () => undefined,
-                interrupt: () => undefined,
-                respondApproval: () => false,
-                respondQuestion: () => false,
-                stop: () => undefined,
-                dispose: async () => undefined
-            })
-        }
-    ]
+/* The host a chat handed the backend it started last. */
+let host: BackendHost | null = null;
+
+const providers = idleProviders({
+    backend: { pid: 1 },
+    onLaunch: (_launch, made) => {
+        host = made;
+    }
 });
 
 /* Visuals that answer only when the test says so, so a bookmark can change while they are on their way. */
@@ -133,6 +123,122 @@ test('a page carries the workflows from before it that still run, and a replay o
         expect(paged.workflows?.map((item) => item.id)).toEqual(['wf']);
         expect(manager.attach('chat', 'whole').workflows).toBeUndefined();
         expect(manager.attach('chat', 'resumed', undefined, paged.seq).workflows).toBeUndefined();
+    } finally {
+        await manager.shutdown();
+        await rm(home, { recursive: true, force: true });
+    }
+});
+
+test('steps of a workflow that stay off the wire leave no gap for a client that resumes, nor a chat that looks silent', async () => {
+    const start = Date.now();
+    setSystemTime(start);
+    const home = await mkdtemp(join(tmpdir(), 'adecore-attach-'));
+    const attachments = new AttachmentStore(home);
+    const manager = new ChatCore({ attachments, store: new ChatStore(home, { attachments }), providers });
+    const seqs: number[] = [];
+
+    manager.subscribe('client', (event) => {
+        if (event.event === 'chat.event' && event.payload.seq !== undefined) {
+            seqs.push(event.payload.seq);
+        }
+    });
+
+    try {
+        await manager.create({ chatId: 'chat', cwd: home });
+        await manager.send('chat', 'Launch');
+        const before = manager.attach('chat', 'client');
+        const resumed = new ChatThread(before.info, structuredClone(before.items));
+        const agent = { index: 1, label: 'read', phaseIndex: 1, agentId: 'a1', startedAt: 1, durationMs: null, lastTool: null };
+        host!.onEvent({ type: 'tool.started', ref: 'wf', name: 'Workflow', input: {}, parentRef: null });
+        host!.onEvent({ type: 'tool.done', ref: 'wf', state: 'done', output: 'Workflow launched in background. Task ID: w1' });
+
+        for (let i = 1; i <= 30; i++) {
+            const now = start + i * 10_000;
+            setSystemTime(now);
+
+            if (i % 15 === 0) {
+                const agents = [{ ...agent, status: 'running' as const, lastTool: `Tool ${i}` }];
+                host!.onEvent({ type: 'workflow.progress', ref: 'wf', workflow: { name: 'Build', phases: [], agents } });
+            }
+
+            host!.onEvent({ type: 'tool.progress', ref: 'wf', startedAt: null, description: `Step ${i}` });
+            expect(now - manager.processTargets()[0]!.updatedAt).toBeLessThan(60_000);
+        }
+
+        for (const event of manager.attach('chat', 'resumed', undefined, before.seq).events!) {
+            resumed.apply(event);
+        }
+
+        const agentsIn = (items: readonly ChatItem[]) => items.flatMap((item) => (item.kind === 'tool' ? [item.workflow?.agents] : []));
+        const whole = agentsIn(manager.attach('chat', 'whole').items);
+        expect(whole).toMatchObject([[{ lastTool: 'Tool 30' }]]);
+        expect(agentsIn(resumed.list())).toEqual(whole);
+        expect(seqs).toEqual(seqs.map((_, i) => before.seq! + 1 + i));
+        expect(seqs.length).toBeLessThan(15);
+    } finally {
+        await manager.shutdown();
+        setSystemTime();
+        await rm(home, { recursive: true, force: true });
+    }
+});
+
+test('a client that missed more than a link carries gets the newest page and goes on from there', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'adecore-attach-'));
+    const attachments = new AttachmentStore(home);
+    const manager = new ChatCore({ attachments, store: new ChatStore(home, { attachments }), providers });
+    const seqs: Array<number | undefined> = [];
+
+    manager.subscribe('paged', (event) => {
+        if (event.event === 'chat.event') {
+            seqs.push(event.payload.seq);
+        }
+    });
+
+    const report = (step: number): void => {
+        const agent = { index: 1, label: 'read', phaseIndex: 1, agentId: 'a1', status: 'running' as const, startedAt: 1, durationMs: null };
+        const agents = [{ ...agent, lastTool: `Tool ${step}`, promptPreview: 'x'.repeat(180 * 1024) }];
+        host!.onEvent({ type: 'workflow.progress', ref: 'wf', workflow: { name: 'Build', phases: [], agents } });
+    };
+
+    try {
+        await manager.create({ chatId: 'chat', cwd: home });
+        await manager.send('chat', 'Launch');
+        host!.onEvent({ type: 'tool.started', ref: 'wf', name: 'Workflow', input: {}, parentRef: null });
+
+        host!.onEvent({
+            type: 'approval.requested',
+            requestId: 'card',
+            ref: null,
+            toolName: 'Bash',
+            input: { command: 'ls' },
+            description: null,
+            canAllowAlways: false
+        });
+
+        report(0);
+        await manager.addNote('chat', 'info', 'Newest');
+        await manager.persisted('chat');
+        const since = manager.attach('chat', 'paged', 1).seq!;
+        manager.detach('chat', 'paged');
+        seqs.length = 0;
+
+        for (let step = 1; step <= 5; step++) {
+            report(step);
+        }
+
+        expect(manager.attach('chat', 'near', 1, since).events).toHaveLength(5);
+        report(6);
+        const page = manager.attach('chat', 'paged', 1, since);
+        expect(page.events).toBeUndefined();
+        expect(page.items).toMatchObject([{ kind: 'note', text: 'Newest' }]);
+        expect(page.pending).toMatchObject([{ kind: 'approval', requestId: 'card', decision: 'pending' }]);
+        expect(page.workflows).toMatchObject([{ state: 'running', workflow: { agents: [{ lastTool: 'Tool 6' }] } }]);
+        expect(manager.attach('chat', 'whole', undefined, since).events).toHaveLength(6);
+
+        report(7);
+        expect(page.seq).toBe(since + 6);
+        expect(seqs).toEqual([since + 7]);
+        expect(manager.attach('chat', 'paged', 1, page.seq).events).toHaveLength(1);
     } finally {
         await manager.shutdown();
         await rm(home, { recursive: true, force: true });

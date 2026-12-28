@@ -1,7 +1,7 @@
 import type { ChatItem } from '@adecore/agent-contracts';
 import type { BackendEvent } from '../backends/backend.ts';
 import { CODEX_REJECTED_HISTORY } from '../backends/codex-protocol.ts';
-import { renderTranscript } from '../context/transcript.ts';
+import { boundedTranscript } from '../context/bounded-transcript.ts';
 import { fenced } from './projector.ts';
 
 /*
@@ -13,8 +13,11 @@ export type LostConversation = 'transcript-gone' | 'history-rejected';
 // What Claude Code answers a `--resume` whose transcript is gone, in its error result and on stderr.
 const CONVERSATION_NOT_FOUND = 'No conversation found with session ID:';
 
-// The thread as text costs the first prompt of the new session; the last turn always goes along, however long.
+// The thread as text costs the first prompt of the new session.
 const HANDOFF_BYTES = 24 * 1024;
+
+// What a turn holds once the agent took its message and went to work.
+const WORK: ReadonlySet<ChatItem['kind']> = new Set(['assistant', 'thinking', 'tool', 'subagent']);
 
 const LOST_CONVERSATION_NOTE =
     'Claude Code could not resume this conversation: its transcript is gone. Send your message again to go on in a new session, which reads this thread as text first.';
@@ -31,8 +34,6 @@ const REJECTED_HISTORY_SENT_NOTE =
 /* Why a send waits while the chat owes a new session but background work still runs in the old one, which a new session would leave behind. */
 export const LOST_CONVERSATION_WAIT =
     'Your message is queued until the background work of the old session ends, since the new session would leave it behind. Stop that work to go on now.';
-
-const encoder = new TextEncoder();
 
 /*
  * The note a person reads under the send that found the conversation lost. Claude Code's own words fold
@@ -69,48 +70,24 @@ export function namesLostConversation(event: BackendEvent): LostConversation | n
 }
 
 /*
- * What a new session hears in front of its first prompt after the old one was lost: the thread's last
- * whole turns as text, from the newest back until the budget is spent. `failedTurnId` is the send that
- * found the conversation gone, which the CLI never read.
+ * What a new session hears in front of its first prompt after the old one was lost: the thread as text, cut to
+ * a budget. `failedTurnId` is the send that found the conversation gone. The CLI gets that message again, so its
+ * turn stays out, unless an agent had worked in it already, as in a turn taken up after a restart.
  */
 export function lostConversationHandoff(items: readonly ChatItem[], failedTurnId: string | null): string | null {
-    const byTurn = new Map<string, ChatItem[]>();
+    const begun = items.some((item) => item.turnId === failedTurnId && WORK.has(item.kind));
+    const heard = begun ? items : items.filter((item) => item.turnId !== failedTurnId);
+    const { text, extent } = boundedTranscript(heard, HANDOFF_BYTES);
 
-    for (const item of items) {
-        if (item.turnId === null || item.turnId === failedTurnId) {
-            continue;
-        }
-
-        byTurn.set(item.turnId, [...(byTurn.get(item.turnId) ?? []), item]);
-    }
-
-    const rendered = [...byTurn.values()].map((turn) => renderTranscript(turn)).filter((text) => text !== '');
-
-    if (rendered.length === 0) {
+    if (text === '') {
         return null;
     }
 
-    const kept: string[] = [];
-    let bytes = 0;
-
-    for (const text of rendered.toReversed()) {
-        const size = encoder.encode(text).length + 2;
-
-        if (kept.length > 0 && bytes + size > HANDOFF_BYTES) {
-            break;
-        }
-
-        kept.unshift(text);
-        bytes += size;
-    }
-
-    const part = kept.length === rendered.length ? 'all of it' : `its last ${kept.length === 1 ? 'turn' : `${kept.length} turns`}`;
-
     return [
         'This chat went on in an earlier session whose conversation could not be resumed, so you start fresh in it.',
-        `What follows is ${part}, as text. The tool lines are what ran then, so check the files before you assume.`,
+        `What follows is ${extent}, as text. The tool lines are what ran then, so check the files before you assume.`,
         '---',
-        kept.join('\n\n'),
+        text,
         '---',
         "Continue from here. The person's next message follows."
     ].join('\n');

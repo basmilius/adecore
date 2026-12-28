@@ -1,59 +1,79 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Connection, DatabaseClient } from '../client/types.ts';
-import type { TableDraft } from '../ddl/index.ts';
+import { isSelfReference, type ForeignKeyDraft, type TableDraft } from '../ddl/index.ts';
 
 interface Cache {
-    readonly scope: string;
-    readonly columns: Readonly<Record<string, readonly string[]>>;
+    readonly connectionId: string;
+    readonly columns: ReadonlyMap<string, readonly string[]>;
+}
+
+/* The tables asked for since the connection or a shape last changed. An answer to an older round is stale. */
+interface Round {
+    readonly connectionId: string;
+    readonly tables: Set<string>;
 }
 
 /*
- * The columns of the tables the draft's foreign keys point at, loaded as they are picked. `scope`
- * is the connection and the schema, so a cache never answers for another. A table that fails to
- * load has no columns to pick from, which stops the wait.
+ * The columns of the other tables the draft's foreign keys point at, loaded as they are picked and
+ * again when a shape changes. A table that fails to load has no columns to pick from, which stops
+ * the wait.
  */
 export function useReferenceColumns(
     client: DatabaseClient,
     connection: Connection,
     schema: string,
     draft: TableDraft
-): (table: string) => readonly string[] | null {
-    const scope = `${connection.id}\u0000${schema}`;
-    const [cache, setCache] = useState<Cache>({ scope, columns: {} });
-    const known = cache.scope === scope ? cache.columns : {};
+): (foreignKey: ForeignKeyDraft) => readonly string[] | null {
+    const connectionId = connection.id;
+    const [cache, setCache] = useState<Cache>({ connectionId, columns: new Map() });
+    const [version, setVersion] = useState(0);
+    const round = useRef<Round>({ connectionId, tables: new Set() });
 
-    const wanted = [...new Set(draft.foreignKeys.map((foreignKey) => foreignKey.referencedTable))]
-        .filter((table) => table !== '' && table !== draft.name && !(table in known))
-        .sort();
+    const tableKey = (foreignKey: ForeignKeyDraft): string => JSON.stringify([foreignKey.referencedSchema || schema, foreignKey.referencedTable]);
 
-    const wantedKey = wanted.join('\u0000');
+    const wanted = draft.foreignKeys.filter((foreignKey) => foreignKey.referencedTable !== '' && !isSelfReference(draft, foreignKey)).map(tableKey);
+    const wantedKey = JSON.stringify([...new Set(wanted)].sort());
+
+    useEffect(
+        () =>
+            client.onSchemaChange((change) => {
+                if (change.connectionId === connectionId) {
+                    round.current = { connectionId, tables: new Set() };
+                    setVersion((now) => now + 1);
+                }
+            }),
+        [client, connectionId]
+    );
 
     useEffect(() => {
-        if (wantedKey === '') {
-            return undefined;
+        if (round.current.connectionId !== connectionId) {
+            round.current = { connectionId, tables: new Set() };
         }
 
-        let current = true;
-        const session = client.session(connection);
+        const asking = round.current;
 
-        for (const table of wantedKey.split('\u0000')) {
-            session
-                .structure(schema, table)
+        for (const key of JSON.parse(wantedKey) as string[]) {
+            if (asking.tables.has(key)) {
+                continue;
+            }
+
+            asking.tables.add(key);
+            const [referencedSchema, referencedTable] = JSON.parse(key) as [string, string];
+
+            client
+                .session(connection)
+                .structure(referencedSchema, referencedTable)
                 .then(
                     (structure) => structure.columns.map((column) => column.name),
                     () => []
                 )
                 .then((names) => {
-                    if (current) {
-                        setCache((now) => ({ scope, columns: { ...(now.scope === scope ? now.columns : {}), [table]: names } }));
+                    if (round.current === asking) {
+                        setCache((now) => ({ connectionId, columns: new Map(now.connectionId === connectionId ? now.columns : []).set(key, names) }));
                     }
                 });
         }
+    }, [client, connection, connectionId, wantedKey, version]);
 
-        return () => {
-            current = false;
-        };
-    }, [client, connection, schema, scope, wantedKey]);
-
-    return (table) => (table === draft.name ? draft.columns.map((column) => column.name) : (known[table] ?? null));
+    return (foreignKey) => (cache.connectionId === connectionId ? (cache.columns.get(tableKey(foreignKey)) ?? null) : null);
 }

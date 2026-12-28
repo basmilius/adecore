@@ -53,10 +53,7 @@ export class ContextMenuFeature {
         if (!done && action === 'paste') {
             void navigator.clipboard
                 ?.readText()
-                .then((text) => {
-                    const range = editor.getSelection();
-                    editor.applyEdits([{ range, text }]);
-                })
+                .then((text) => editor.paste?.(text))
                 .catch(() => undefined);
         }
     }

@@ -1,12 +1,14 @@
 import { type z } from 'zod';
-import { uiActionProp, uiActionTarget, uiLocalState } from './actions.ts';
+import { uiActionProp, uiActionTarget, uiLocalState, uiStateHolds } from './actions.ts';
 import { UI_COMPONENT_ALIASES, UI_TEXT_PROPS } from './aliases.ts';
 import { safeKey, UI_LIMITS, UiBudget, UiFailure, type UiLimits } from './budget.ts';
-import { isUiComponent, UI_CATALOG, UI_CATALOG_VERSION } from './catalog.ts';
+import { isUiComponent, UI_ANNOUNCED, UI_CATALOG, UI_CATALOG_VERSION } from './catalog.ts';
 import { unreadableEventTime } from './event-warning.ts';
-import { evaluateUiExpression, sameUiValue, type UiExpression, type UiValue } from './expression.ts';
-import { uiNodeFallback, uiPlainText } from './fallback.ts';
-import { normalizeUiProps, uiPropsMessage, uiSchemaDef, type UiNormalEntry } from './normalize.ts';
+import { evaluateUiExpression, type UiExpression, type UiValue } from './expression.ts';
+import { uiChildrenFallback, uiFallback, uiPlainText } from './fallback.ts';
+import { evaluateInScope } from './interpreter.ts';
+import { gatherUiSections, isUiImageLine, lowerUiMarkdown, uiHasAttachedImage, uiImageSource } from './markdown.ts';
+import { clipped, normalizeUiProps, uiPropsMessage, uiSchemaDef, type UiNormalEntry } from './normalize.ts';
 import { aliasedProp } from './prop-alias.ts';
 import type { UiBlock, UiNode, UiQuery } from './protocol.ts';
 import { rethrowBudget } from './rethrow.ts';
@@ -15,7 +17,8 @@ import { parseUiSyntax, uiDiagnostic, type UiSyntaxNode } from './syntax.ts';
 // The info string a fence carries when the host names none of its own.
 export const UI_FENCE_LANGUAGE = 'ui';
 
-export const UI_REPLY_LIMITS = { blocks: 16, characters: 262144, nodes: 2048, milliseconds: 0 } as const;
+// `images` is how many of the blocks may come from Markdown images, so pictures never take the place of a card further down.
+export const UI_REPLY_LIMITS = { blocks: 16, images: 8, characters: 262144, nodes: 2048, milliseconds: 0 } as const;
 
 // What a host reads for one block: its queries, its link targets and how often a visible block reads again.
 export const UI_HOST_LIMITS = { queries: 8, links: 64, refreshMilliseconds: 10_000 } as const;
@@ -36,24 +39,6 @@ export function uiMayReferenceHost(text: string): boolean {
     );
 
     return linkTag.test(text);
-}
-
-/* The children of a Map as its fallback numbers them: each Place that drew, also inside a Show or an Each, in order, and anything else as it is. */
-function numberedPlaces(children: readonly UiNode[]): string {
-    let number = 0;
-
-    const visit = (nodes: readonly UiNode[]): string =>
-        nodes
-            .map((child) =>
-                child.type === 'Place' && !child.error
-                    ? `${++number}. ${child.fallback}`
-                    : child.type === 'Show' || child.type === 'Each'
-                      ? visit(child.children)
-                      : child.fallback
-            )
-            .join('');
-
-    return visit(children);
 }
 
 export type { UiBlock, UiNode, UiQuery };
@@ -100,7 +85,7 @@ function compileQuery(
     const querySource = evaluateUiExpression(expression.args[0], {}, budget);
     const argument = expression.args[1];
     checkQueryReferences(argument, block.defaults);
-    const args = evaluateUiExpression(argument, block.defaults, budget);
+    const args = evaluateInScope(argument, block.defaults, budget);
 
     if (typeof querySource !== 'string' || !args || Array.isArray(args) || typeof args !== 'object') {
         throw new UiFailure('invalid_query', 'Invalid query source or argument record.');
@@ -140,22 +125,45 @@ function isConstant(expression: UiExpression): boolean {
 
 const CHART_SERIES = 6;
 
-/* How many of its children's kind a container holds, the ones an Each or a Show will draw not counted. */
-function countChildren(children: readonly UiSyntaxNode[], kinds: readonly string[]): number {
+/* How many children of these kinds a container writes, directly or inside one of the `through` components. */
+function countChildren(children: readonly UiSyntaxNode[], kinds: readonly string[], through: readonly string[]): number {
     return children.reduce(
-        (count, child) =>
-            count + (kinds.includes(child.type) ? 1 : 0) + (child.type === 'Show' || child.type === 'Each' ? countChildren(child.children, kinds) : 0),
+        (count, child) => count + (kinds.includes(child.type) ? 1 : 0) + (through.includes(child.type) ? countChildren(child.children, kinds, through) : 0),
         0
     );
 }
 
-/* The keys besides `label` that hold a finite number in some row of a chart's data. */
+/* Text and expressions written between two tags as one text, without the whitespace around it. */
+function joinedWords(children: readonly UiSyntaxNode[]): UiExpression {
+    const words = children.slice(children.findIndex(isWords), children.findLastIndex(isWords) + 1);
+
+    const parts = words.map((child, i): UiExpression => {
+        if (child.expression) {
+            return child.expression;
+        }
+
+        const start = i === 0 ? (child.text ?? '').trimStart() : (child.text ?? '');
+
+        return { kind: 'literal', value: i === words.length - 1 ? start.trimEnd() : start };
+    });
+
+    return {
+        kind: 'call',
+        name: 'Join',
+        args: [
+            { kind: 'array', items: parts },
+            { kind: 'literal', value: '' }
+        ]
+    };
+}
+
+/* The keys besides `label` that hold a number in some row of a chart's data. */
 function chartSeries(data: unknown): number {
     const keys = new Set<string>();
 
     for (const row of Array.isArray(data) ? data : []) {
-        for (const [key, value] of Object.entries((row ?? {}) as Record<string, unknown>)) {
-            if (key !== 'label' && typeof value === 'number' && Number.isFinite(value)) {
+        for (const [key, value] of Object.entries(row)) {
+            if (key !== 'label' && typeof value === 'number') {
                 keys.add(key);
             }
         }
@@ -169,12 +177,28 @@ function isWords(child: UiSyntaxNode): boolean {
     return child.type === '$text' && (child.expression !== undefined || (child.text ?? '').trim() !== '');
 }
 
+/* The literal values the options of a control offer, also inside a Show or an Each. */
+function offeredValues(children: readonly UiNode[]): UiValue[] {
+    return children.flatMap((child) => {
+        if (child.type === 'Show' || child.type === 'Each') {
+            return offeredValues(child.children);
+        }
+
+        return child.type === 'Option' && !child.error && Object.hasOwn(child.props, 'value') ? [child.props.value] : [];
+    });
+}
+
+/* The children of one parent as they are compiled: Markdown tables and tasks as components, and loose Section tags in a Sections. */
+function arranged(children: readonly UiSyntaxNode[], budget: UiBudget, parent?: string): readonly UiSyntaxNode[] {
+    return gatherUiSections(lowerUiMarkdown(children, parent, budget), parent, budget);
+}
+
 /* The catalog component nearest to a name nobody knows, when one is near enough to be what was meant. */
 function nearestComponent(name: string): string | undefined {
     const wanted = name.toLowerCase();
     let best: { name: string; distance: number } | undefined;
 
-    for (const candidate of Object.keys(UI_CATALOG)) {
+    for (const candidate of UI_ANNOUNCED) {
         const distance = editDistance(wanted, candidate.toLowerCase());
 
         // A short name is two edits away from many others, so it has to be nearer.
@@ -202,11 +226,6 @@ function editDistance(first: string, second: string): number {
     return row[second.length];
 }
 
-/* Whether a child can give a Choice words: a component, an expression, or text that is more than whitespace. */
-function isLabelSource(child: UiSyntaxNode): boolean {
-    return child.type !== '$text' || child.expression !== undefined || (child.text ?? '').trim() !== '';
-}
-
 export function compileUiBlock(source: string, options: UiCompileOptions): UiBlock {
     const budget = new UiBudget(options.limits, options.now);
 
@@ -230,6 +249,13 @@ export function compileUiBlock(source: string, options: UiCompileOptions): UiBlo
     };
 
     const local = uiLocalState(block);
+
+    const unsettable = (name: string, value: UiValue, prop: string): UiFailure =>
+        new UiFailure(
+            'unsettable_value',
+            `${name} starts as ${clipped(block.defaults[name])} and keeps that type, so it can never become ${clipped(value)}.`,
+            prop
+        );
 
     // A pressed action must set the same value whatever state it is pressed in, so a choice can check it.
     const checkedAction = (action: UiExpression): UiExpression => {
@@ -294,6 +320,10 @@ export function compileUiBlock(source: string, options: UiCompileOptions): UiBlo
         };
 
         try {
+            if (syntax.gathered) {
+                warn(new UiFailure('gathered_component', 'Section belongs inside Sections; read as if it stood in one.'));
+            }
+
             if (alias !== undefined) {
                 warn(new UiFailure('renamed_component', `${original.type} is not a component; read as ${alias}.`));
             }
@@ -303,7 +333,7 @@ export function compileUiBlock(source: string, options: UiCompileOptions): UiBlo
                     node.expressions.text = syntax.expression;
 
                     try {
-                        node.fallback = uiPlainText(evaluateUiExpression(syntax.expression, block.defaults, budget));
+                        node.fallback = uiPlainText(evaluateInScope(syntax.expression, block.defaults, budget));
                     } catch (error) {
                         rethrowBudget(error);
                     }
@@ -351,6 +381,8 @@ export function compileUiBlock(source: string, options: UiCompileOptions): UiBlo
             const words = 'text' in entry ? entry.text : 'content' in entry ? entry.content : undefined;
             let wordsProp: string | undefined;
 
+            Object.assign(node.props, syntax.values);
+
             for (const [written, expression] of Object.entries(syntax.props)) {
                 safeKey(written);
                 const key = aliasedProp(entry, written, syntax.props);
@@ -360,7 +392,17 @@ export function compileUiBlock(source: string, options: UiCompileOptions): UiBlo
                 }
 
                 if (key === actionProp) {
-                    node.expressions[key] = checkedAction(expression);
+                    const action = checkedAction(expression);
+                    const target = uiActionTarget(action, local);
+                    node.expressions[key] = action;
+
+                    if (target !== null && action.kind === 'call' && action.name === 'Set') {
+                        const value = evaluateUiExpression(action.args[1], {}, budget);
+
+                        if (!uiStateHolds(block.defaults[target], value)) {
+                            warn(unsettable(target, value, written));
+                        }
+                    }
 
                     continue;
                 }
@@ -424,6 +466,8 @@ export function compileUiBlock(source: string, options: UiCompileOptions): UiBlo
                 if (between.length > 0 && children.every((child) => child.type === '$text')) {
                     if (between.length === 1 && between[0].expression) {
                         node.expressions[entry.textProp] = between[0].expression;
+                    } else if (between.some((child) => child.expression)) {
+                        node.expressions[entry.textProp] = joinedWords(children);
                     } else {
                         node.props[entry.textProp] = between
                             .map((child) => child.text ?? '')
@@ -466,7 +510,7 @@ export function compileUiBlock(source: string, options: UiCompileOptions): UiBlo
                 }
 
                 try {
-                    evaluated[key] = evaluateUiExpression(expression, block.defaults, budget);
+                    evaluated[key] = evaluateInScope(expression, block.defaults, budget);
                 } catch (error) {
                     rethrowBudget(error);
                     unresolved = true;
@@ -501,10 +545,12 @@ export function compileUiBlock(source: string, options: UiCompileOptions): UiBlo
             }
 
             if (syntax.complete && 'count' in entry) {
-                const counted = countChildren(children, entry.children);
                 const limit = entry.count as { min: number; max?: number };
+                const most = countChildren(children, entry.children, ['Show', 'Each']);
+                // Shows can hold alternatives that never draw together, so only what stands outside them is over the maximum for certain.
+                const certain = countChildren(children, entry.children, ['Each']);
 
-                if (counted < limit.min || (limit.max !== undefined && counted > limit.max)) {
+                if (most < limit.min || (limit.max !== undefined && certain > limit.max)) {
                     throw new UiFailure(
                         'invalid_props',
                         limit.max === undefined
@@ -515,7 +561,7 @@ export function compileUiBlock(source: string, options: UiCompileOptions): UiBlo
             }
 
             // A Choice sends its label, so one without a label can never send; whether it closed is only known once final.
-            if (syntax.type === 'Choice' && syntax.complete && !children.some(isLabelSource)) {
+            if (syntax.type === 'Choice' && syntax.complete && !children.some((child) => child.type !== '$text' || isWords(child))) {
                 throw new UiFailure('invalid_props', 'A choice needs a visible label.');
             }
         } catch (error) {
@@ -534,24 +580,19 @@ export function compileUiBlock(source: string, options: UiCompileOptions): UiBlo
         }
 
         const effectiveParent = syntax.type === 'Show' || syntax.type === 'Each' ? parent : syntax.type;
-        node.children = children.map((child) => compile(child, depth + 1, effectiveParent));
-        // A reader of the fallback has no control to look at, so the option a dropdown or a segmented control starts on says it is chosen.
-        const chosen = syntax.type === 'Select' || syntax.type === 'Segmented' || syntax.type === 'Radio' ? fallbackProps.value : undefined;
+        node.children = arranged(children, budget, effectiveParent).map((child) => compile(child, depth + 1, effectiveParent));
 
-        const childText =
-            syntax.type === 'Map'
-                ? numberedPlaces(node.children)
-                : node.children
-                      .map((child) =>
-                          syntax.type === 'Select' && child.type === '$text' && child.fallback.trim() !== ''
-                              ? `${child.fallback.trim()}\n`
-                              : chosen !== undefined && child.type === 'Option' && !child.error && sameUiValue(child.props.value, chosen)
-                                ? `${child.fallback.trimEnd()} (chosen)\n`
-                                : child.fallback
-                      )
-                      .join('');
+        for (const [prop, name] of node.error === undefined ? Object.entries(node.bindings) : []) {
+            const offered = offeredValues(node.children).find((value) => !uiStateHolds(block.defaults[name], value));
 
-        node.fallback = uiNodeFallback(syntax.type, fallbackProps, childText);
+            if (offered !== undefined) {
+                warn(unsettable(name, offered, prop));
+            }
+        }
+
+        const childText = uiChildrenFallback(syntax.type, fallbackProps, node.children);
+
+        node.fallback = uiFallback(syntax.type, fallbackProps, node.children);
 
         // A part drawn as its text keeps the words written inside it, also where its kind reads only props.
         if (node.error !== undefined && childText.trim() !== '' && !node.fallback.includes(childText.trim())) {
@@ -588,7 +629,7 @@ export function compileUiBlock(source: string, options: UiCompileOptions): UiBlo
             }
         }
 
-        block.nodes = syntax.nodes.map((node) => compile(node, 0));
+        block.nodes = arranged(syntax.nodes, budget).map((node) => compile(node, 0));
 
         block.fallback = block.nodes
             .map((node) => node.fallback)
@@ -633,11 +674,12 @@ export class UiCompiler {
         let position = 0;
         let characters = 0;
         let nodes = 0;
+        let images = 0;
         let exhausted = false;
-        const now = this.options.now ?? Date.now;
+        // The lines of Markdown images that follow each other, which stand together as one block.
+        let pictures: { start: number; end: number } | null = null as { start: number; end: number } | null;
         const language = this.options.fenceLanguage ?? UI_FENCE_LANGUAGE;
         const diagnostics = this.options.limits?.diagnostics ?? UI_LIMITS.diagnostics;
-        const started = UI_REPLY_LIMITS.milliseconds > 0 ? now() : 0;
 
         const nodeCount = (items: readonly UiNode[]): number => items.reduce((count, node) => count + 1 + nodeCount(node.children), 0);
 
@@ -654,9 +696,18 @@ export class UiCompiler {
             diagnostics: [uiDiagnostic(new UiFailure('budget_exceeded', 'This reply exceeded its UI budget; remaining fences stay text.'), start, end)]
         });
 
-        const append = (start: number, codeStart: number, codeEnd: number, end: number, closed: boolean) => {
+        const append = (start: number, codeStart: number, codeEnd: number, end: number, closed: boolean, image = false) => {
             if (exhausted) {
                 return;
+            }
+
+            if (image) {
+                // One too many stays the Markdown it is, and the fences after it still compile.
+                if (images >= UI_REPLY_LIMITS.images || blocks.length >= UI_REPLY_LIMITS.blocks) {
+                    return;
+                }
+
+                images += 1;
             }
 
             if (blocks.length >= UI_REPLY_LIMITS.blocks) {
@@ -678,14 +729,15 @@ export class UiCompiler {
             const complete = closed || update.final === true;
             characters += codeEnd - codeStart;
 
-            if (characters > UI_REPLY_LIMITS.characters || (UI_REPLY_LIMITS.milliseconds > 0 && now() - started > UI_REPLY_LIMITS.milliseconds)) {
+            if (characters > UI_REPLY_LIMITS.characters) {
                 blocks.push(rejected(start, codeStart, codeEnd, end, complete));
                 exhausted = true;
 
                 return;
             }
 
-            const source = text.slice(codeStart, codeEnd);
+            const written = text.slice(codeStart, codeEnd);
+            const source = image ? uiImageSource(written) : written;
             const cached = this.cache.get(start);
 
             const unchanged =
@@ -725,6 +777,19 @@ export class UiCompiler {
             const line = text.slice(position, end);
             const opening = /^ {0,3}(`{3,}|~{3,})([^\r\n]*)/.exec(line);
 
+            // The last line of a reply still arriving may go on as a sentence, so it is no line of images yet.
+            if (!fence && (newline !== -1 || update.final === true) && isUiImageLine(line)) {
+                pictures = { start: pictures?.start ?? position, end };
+                position = end;
+
+                continue;
+            }
+
+            if (pictures !== null && line.trim() !== '') {
+                append(pictures.start, pictures.start, pictures.end, pictures.end, true, true);
+                pictures = null;
+            }
+
             if (!fence && opening) {
                 fence = {
                     marker: opening[1][0],
@@ -746,6 +811,8 @@ export class UiCompiler {
 
         if (fence?.ui) {
             append(fence.start, fence.codeStart, text.length, text.length, false);
+        } else if (pictures !== null) {
+            append(pictures.start, pictures.start, pictures.end, pictures.end, true, true);
         }
 
         this.cache = next;
@@ -763,6 +830,11 @@ export function uiHasFence(text: string, fenceLanguage: string = UI_FENCE_LANGUA
     const language = fenceLanguage.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
     return new RegExp(`^ {0,3}(?:\`{3,}|~{3,})[ \\t]*${language}[ \\t]*\\r?$`, 'm').test(text);
+}
+
+/* A cheap test for whether `text` holds anything the compiler draws: a UI fence, or a Markdown image of an attachment. */
+export function uiMayDraw(text: string, fenceLanguage: string = UI_FENCE_LANGUAGE): boolean {
+    return uiHasAttachedImage(text) || uiHasFence(text, fenceLanguage);
 }
 
 export function compileUi(text: string, options: UiCompileOptions): UiBlock[] {

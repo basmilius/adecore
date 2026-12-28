@@ -6,7 +6,7 @@ A rename, a code action or a server's `workspace/applyEdit` can change many file
 
 `project.applyWorkspaceEdit(edit)` applies a language server's edit, such as a rename across files. `applyWorkspaceEdit(edit, host)` does the same without a project; its `WorkspaceEditHost` has `editorOf(uri)` and `files`.
 
-It plans the edit first with [`planWorkspaceOperations`](/lsp/edits#resource-operations), so an edit that does not fit changes nothing. Before each step it checks that open editors still hold the planned text and version, and that a delete or overwrite loses no unsaved work. A step that no longer fits stops the edit there. Steps that already ran stay applied; nothing rolls back.
+It plans the edit first with [`planWorkspaceOperations`](/lsp/edits#resource-operations), so an edit that does not fit changes nothing. Before each step it checks that open editors still hold the planned text and version, and that a delete or overwrite loses no unsaved work. A step that no longer fits stops the edit there. Steps that already ran stay applied; nothing rolls back. A text edit of a file that a later step deletes or replaces is skipped.
 
 - A file open in an editor takes its edits as one undo step.
 - Any other file becomes an unsaved draft through `files.stage`.

@@ -74,10 +74,10 @@ export function unwrapCommand(command: string): string {
         return command;
     }
 
-    const inner = match[1]!;
+    const inner = match[1];
     const quoted = /^(["'])([\s\S]*)\1$/.exec(inner);
 
-    return quoted ? quoted[2]! : inner;
+    return quoted ? quoted[2] : inner;
 }
 
 function textOf(content: unknown): string {
@@ -134,28 +134,38 @@ function planTodos(plan: unknown): Array<{ content: string; status: string; acti
 }
 
 /*
- * The note a hook that stopped the turn leaves, worded as T3 Code words it. The turn itself ends completed
- * with no error and no items (measured on 0.166.0), so this is the only sign that a hook stopped it.
+ * The notes a hook leaves: its warnings, and why it stopped the turn. A stopped turn ends completed with no error
+ * and no items (measured on 0.166.0), so its note is the only sign that a hook stopped it.
  */
-function hookStopNote(run: Frame): string | null {
-    if (run.status !== 'stopped' || !Array.isArray(run.entries)) {
-        return null;
-    }
-
-    const reason = run.entries
-        .filter(isRecord)
-        .filter((entry) => entry.kind === 'stop')
-        .map((entry) => (str(entry.text) ?? '').trim())
-        .filter((text) => text !== '')
-        .join('\n');
-
-    if (reason === '') {
-        return null;
-    }
-
+function hookNotes(run: Frame): string[] {
+    const entries = Array.isArray(run.entries) ? run.entries.filter(isRecord) : [];
     const source = str(run.source);
 
-    return `${str(run.eventName) ?? 'A'} hook${source === null ? '' : ` (${source})`}: ${reason}`;
+    const textOfKind = (kind: string): string =>
+        entries
+            .filter((entry) => entry.kind === kind)
+            .map((entry) => (str(entry.text) ?? '').trim())
+            .filter((text) => text !== '')
+            .join('\n');
+
+    return [textOfKind('warning'), run.status === 'stopped' ? textOfKind('stop') : '']
+        .filter((text) => text !== '')
+        .map((text) => `${str(run.eventName) ?? 'A'} hook${source === null ? '' : ` (${source})`}: ${text}`);
+}
+
+/* Why Codex's own reviewer turned an item down, for the row it leaves without output; null for a review that did not. */
+function reviewRefusal(review: Frame): string | null {
+    if (review.status === 'timedOut') {
+        return "Codex's automatic review timed out, so this did not run.";
+    }
+
+    if (review.status !== 'denied') {
+        return null;
+    }
+
+    const rationale = filledStr(review.rationale);
+
+    return rationale === null ? "Codex's automatic review declined this." : `Codex's automatic review declined this: ${rationale}`;
 }
 
 /* A blocking `request_user_input` question, as far as the person needs to see it. */
@@ -228,7 +238,8 @@ function parseChanges(value: unknown): ChatFileChange[] {
 function movedDiff(from: string, to: string, diff: string): string {
     const hunks = diff.replace(/\n\nMoved to: [^\n]*$/, '');
 
-    if (/^\+\+\+ /m.test(hunks)) {
+    // Inside a hunk, `+++ ` is an added line that starts with `++ `.
+    if (/^\+\+\+ /m.test(hunks.split(/^@@/m, 1)[0]!)) {
         return hunks;
     }
 
@@ -337,6 +348,10 @@ export class CodexProtocol {
     private readonly agentRows = new Map<string, { ref: string; label: string; settled: boolean; followsTurns?: boolean }>();
     // Agent threads the chat reached without seeing them start, which get a row only once they run a turn.
     private readonly reachedAgents = new Map<string, { ref: string; path: string }>();
+    // The turn each agent thread runs now, by thread, since a stop has to name both.
+    private readonly childTurns = new Map<string, string>();
+    // What Codex's reviewer said of an item it turned down, by item id, until the turn ends.
+    private readonly refusals = new Map<string, string>();
     // The context the last token usage named, so a compaction knows what it folded.
     private contextTokens = 0;
     // While a compaction runs: the size it started from, and the usage Codex 0.166.0 sends just before the item completes.
@@ -353,6 +368,11 @@ export class CodexProtocol {
     /* The turn Codex is running, what `turn/interrupt` needs. */
     get turnId(): string | null {
         return this.codexTurnId;
+    }
+
+    /* The turn every agent thread runs now, by thread, agents of agents included. */
+    get subagentTurns(): ReadonlyMap<string, string> {
+        return this.childTurns;
     }
 
     /* When the plan's spent windows lift, as the last rate limit update said. */
@@ -455,12 +475,25 @@ export class CodexProtocol {
 
         if (threadId !== null && this.ownThreadId !== null && threadId !== this.ownThreadId) {
             if (frame.method === 'turn/started') {
+                const turnId = isRecord(params.turn) ? str(params.turn.id) : null;
+
+                if (turnId !== null) {
+                    this.childTurns.set(threadId, turnId);
+                }
+
                 this.childTurnStarted(threadId, events);
             } else if (frame.method === 'turn/completed') {
+                const turnId = isRecord(params.turn) ? str(params.turn.id) : null;
                 const completed = isRecord(params.turn) && params.turn.status === 'completed';
-                this.withdrawOwner(threadId, isRecord(params.turn) ? str(params.turn.id) : null, events, completed);
+
+                if (turnId === null || turnId === this.childTurns.get(threadId)) {
+                    this.childTurns.delete(threadId);
+                }
+
+                this.withdrawOwner(threadId, turnId, events, completed);
                 this.childTurnCompleted(threadId, completed, events);
             } else if (frame.method === 'thread/closed') {
+                this.childTurns.delete(threadId);
                 this.withdrawOwner(threadId, null, events);
             } else if (frame.method === 'item/started') {
                 this.childCommandStarted(threadId, params, events);
@@ -506,10 +539,18 @@ export class CodexProtocol {
                 break;
             }
             case 'hook/completed': {
-                const note = isRecord(params.run) ? hookStopNote(params.run) : null;
+                for (const text of isRecord(params.run) ? hookNotes(params.run) : []) {
+                    events.push({ type: 'note', level: 'warning', text });
+                }
 
-                if (note !== null) {
-                    events.push({ type: 'note', level: 'warning', text: note });
+                break;
+            }
+            case 'item/autoApprovalReview/completed': {
+                const ref = str(params.targetItemId);
+                const refusal = isRecord(params.review) ? reviewRefusal(params.review) : null;
+
+                if (ref !== null && refusal !== null) {
+                    this.refusals.set(ref, refusal);
                 }
 
                 break;
@@ -736,6 +777,8 @@ export class CodexProtocol {
         this.toolInputs.clear();
         this.agentRows.clear();
         this.reachedAgents.clear();
+        this.childTurns.clear();
+        this.refusals.clear();
     }
 
     declineRequest(requestId: string): { rpcId: CodexRpcId; result: unknown } | null {
@@ -899,9 +942,11 @@ export class CodexProtocol {
               )
             : [];
 
-        const amendment = Array.isArray(params.proposedExecpolicyAmendment)
+        const amendmentWords = Array.isArray(params.proposedExecpolicyAmendment)
             ? params.proposedExecpolicyAmendment.filter((word): word is string => typeof word === 'string')
-            : null;
+            : [];
+
+        const amendment = amendmentWords.length > 0 ? amendmentWords : null;
 
         // The person must see what they are approving, so a file change repeats its diffs here.
         const input =
@@ -914,7 +959,7 @@ export class CodexProtocol {
             type: 'approval',
             rpcId,
             kind,
-            amendment: amendment && amendment.length > 0 ? amendment : null,
+            amendment,
             decisions
         });
 
@@ -925,9 +970,9 @@ export class CodexProtocol {
             toolName: kind === 'command' ? 'Bash' : 'ApplyPatch',
             input,
             description: this.requestDescription(params, str(params.reason)),
-            canAllowAlways: (amendment !== null && amendment.length > 0) || decisions.includes('acceptForSession'),
+            canAllowAlways: amendment !== null || decisions.includes('acceptForSession'),
             ...(this.isChildRequest(params) ? { background: true } : {}),
-            ...(amendment && amendment.length > 0
+            ...(amendment !== null
                 ? {
                       allowAlways: {
                           label: 'Allow this command prefix',
@@ -1237,6 +1282,7 @@ export class CodexProtocol {
         }
 
         this.openTerminals.clear();
+        this.refusals.clear();
 
         if (this.planRef !== null) {
             events.push({ type: 'tool.done', ref: this.planRef, output: null, state: 'done' });
@@ -1450,7 +1496,9 @@ export class CodexProtocol {
         events.push({ type: 'tool.started', ref, name, input, parentRef: null, ...(changes && changes.length > 0 ? { changes } : {}) });
 
         if (completed) {
-            events.push({ type: 'tool.done', ref, output, state: succeeded ? 'done' : 'error', ...(changes && changes.length > 0 ? { changes } : {}) });
+            const refusal = succeeded ? undefined : this.refusals.get(ref);
+            const said = refusal === undefined ? output : [output, refusal].filter((part) => part !== '').join('\n\n');
+            events.push({ type: 'tool.done', ref, output: said, state: succeeded ? 'done' : 'error', ...(changes && changes.length > 0 ? { changes } : {}) });
         }
     }
 }

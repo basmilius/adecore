@@ -6,7 +6,7 @@
 import type { ProviderPlatform } from '@adecore/agent-contracts';
 import { useThemeScope } from '@adecore/ui';
 import type { ReactNode } from 'react';
-import type { AccountRule } from './host';
+import type { AccountRule, CommitLink } from './host';
 import { useChatHost, type ChatHost, type CommandLook, type ComposerStatusItem, type HostSkill, type HostTaskRow, type UnknownItemWords } from './host';
 import { referablesOfChats, type Referables } from './references';
 
@@ -47,6 +47,16 @@ export function useHostUnknownItemWords(): UnknownItemWords | null {
     return useWords();
 }
 
+function useNoCommitLink(): CommitLink | null {
+    return null;
+}
+
+export function useHostCommitLink(hash: string, cwd: string, scopeId: string): CommitLink | null {
+    const useCommitLink = useChatHost().useCommitLink ?? useNoCommitLink;
+
+    return useCommitLink(hash, cwd, scopeId);
+}
+
 export function useHostStreaming(): ReturnType<ChatHost['useStreaming']> {
     return useChatHost().useStreaming();
 }
@@ -63,12 +73,8 @@ export function useHostTimelineFind(...args: Parameters<ChatHost['useTimelineFin
     return useChatHost().useTimelineFind(...args);
 }
 
-function useHostReferableChats(): ReturnType<ChatHost['useReferableChats']> {
-    return useChatHost().useReferableChats();
-}
-
 function useReferablesFromChats(_scopeId: string, _chatId: string): Referables {
-    return referablesOfChats(useHostReferableChats());
+    return referablesOfChats(useChatHost().useReferableChats());
 }
 
 /* A host without views of its own offers its chats. */
@@ -172,10 +178,6 @@ export function useHostThreadCards(...args: Parameters<ChatHost['useThreadCards'
 
 export function useHostReplyAuthor(...args: Parameters<ChatHost['useReplyAuthor']>): ReturnType<ChatHost['useReplyAuthor']> {
     return useChatHost().useReplyAuthor(...args);
-}
-
-export function useHostMapSource(maps: NonNullable<ChatHost['maps']>, scopeId: string): ReturnType<NonNullable<ChatHost['maps']>['useSource']> {
-    return maps.useSource(scopeId);
 }
 
 export function useCommandNames(

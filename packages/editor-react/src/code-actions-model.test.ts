@@ -1,10 +1,7 @@
 import './test-setup.ts';
 import { describe, expect, test } from 'bun:test';
 import { REFACTOR_GROUPS, actionsOf, diagnosticsAt, fixableOnLine, groupOf, mergeEntries, previewOf } from './code-actions-model.ts';
-
-function range(line: number, start: number, end: number) {
-    return { start: { line, character: start }, end: { line, character: end } };
-}
+import { range } from './test-support.ts';
 
 const uri = 'file:///work/a.ts';
 

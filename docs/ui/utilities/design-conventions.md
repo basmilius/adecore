@@ -43,4 +43,4 @@ for (const { rule, location } of problems) {
 
 ## DESIGN_RULES
 
-`DESIGN_RULES` lists the rules by name: `keyListeners`, `typeSize`, `uppercase`, `focusRing`, `tooltip`, `wordButton`, `iconButtonSize`, `iconButtonIcon`, `iconScale`, `intl`, `color`, `fractionalPixel`, `namespace` and `forwardRef`. A `DesignRule` is one of them. An app that states fewer rules than the library lists the ones it keeps in `rules`.
+`DESIGN_RULES` lists the rules by name: `keyListeners`, `typeSize`, `uppercase`, `focusRing`, `outlineAccent`, `tooltip`, `wordButton`, `iconButtonSize`, `iconButtonIcon`, `iconScale`, `intl`, `color`, `fractionalPixel`, `namespace` and `forwardRef`. A `DesignRule` is one of them. An app that states fewer rules than the library lists the ones it keeps in `rules`.

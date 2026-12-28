@@ -69,6 +69,17 @@ describe('statementAt', () => {
         expect(at(text, 5)).toEqual({ first: 2, code: 6, last: 7 });
     });
 
+    it('counts a line of attributes alone, also with arguments, a second one or a comment behind it', () => {
+        expect(at('@A(")") @B // note\n@C.d<E>({ f: 1 })\nfoo() {}\nb();', 2)).toEqual({ first: 0, code: 2, last: 2 });
+        expect(at('@A() a = 1;\nb = 2;', 0)).toEqual({ first: 0, code: 0, last: 0 });
+        expect(at('@A() a = 1;\nb = 2;', 1)).toEqual({ first: 1, code: 1, last: 1 });
+    });
+
+    it('stands for the code behind a doc comment on the same line', () => {
+        expect(at('/** @type {string} */ const a = 1;\nb();', 0)).toEqual({ first: 0, code: 0, last: 0 });
+        expect(at('/**\n * Doc.\n */ a();\nb();', 1)).toEqual({ first: 0, code: 2, last: 2 });
+    });
+
     it('leaves a line comment and a blank line as units of their own', () => {
         expect(at('a();\n// note\nb();', 1)).toEqual({ first: 1, code: 1, last: 1 });
         expect(at('a();\n\nb();', 1)).toEqual({ first: 1, code: 1, last: 1 });

@@ -1,4 +1,13 @@
-import type { AgentKind, ChatApprovalItem, ChatBookmark, ChatHistoryResult, ChatQuestionItem, ChatUnknownItem, ChatVisual } from '@adecore/agent-contracts';
+import type {
+    AgentKind,
+    ChatApprovalItem,
+    ChatBookmark,
+    ChatHistoryResult,
+    ChatQuestionItem,
+    ChatToolItem,
+    ChatUnknownItem,
+    ChatVisual
+} from '@adecore/agent-contracts';
 import { appendToolOutput } from '@adecore/agent-contracts/text';
 import type { Tolerant } from '@adecore/agent-contracts/tolerance';
 import { useContext } from 'react';
@@ -547,30 +556,9 @@ function joinedByStatus(
 }
 
 /*
- * The models the CLI of this provider reported running in the chats this client holds of the host.
+ * The models the CLI of a provider reported running in the chats this client holds of the host.
  * A model it ran is proof the CLI offers it, whatever the version says. Outside a scope there is none.
  */
-export function useReportedModels(provider: AgentKind): ReadonlySet<string> {
-    const scope = useContext(ChatScopeContext);
-    const owns = scope?.owns;
-
-    const select = joinedByStatus(owns, (statuses, owned) => {
-        const names = new Set<string>();
-
-        for (const [key, state] of Object.entries(statuses)) {
-            if (owned(key) && state.info.provider === provider && state.info.model !== null) {
-                names.add(state.info.model);
-            }
-        }
-
-        return names;
-    });
-
-    const joined = useChats(select);
-
-    return new Set(joined === '' ? [] : joined.split('\n'));
-}
-
 export function useReportedModelsByProvider(): (provider: AgentKind) => ReadonlySet<string> {
     const scope = useContext(ChatScopeContext);
     const owns = scope?.owns;
@@ -598,9 +586,17 @@ export function useReportedModelsByProvider(): (provider: AgentKind) => Readonly
     return (provider) => byProvider.get(provider) ?? new Set();
 }
 
-/* Whether a call still waits on the person's answer to an approval of it, when its clock is not running yet. */
-export function useAwaitsApproval(chatId: string, toolUseId: string): boolean {
-    return useChatRow(chatId, (row) => waitingRequestsOf(row).some((request) => request.kind === 'approval' && request.toolUseId === toolUseId));
+/* Whether one of these calls still waits on the person's answer to an approval of it, when its clock is not running yet. Never outside a chat. */
+export function useAwaitsApproval(chatId: string | undefined, tools: readonly ChatToolItem[]): boolean {
+    const key = useContext(ChatScopeContext)?.keyOf(chatId ?? '');
+
+    return useChats((s) => {
+        if (key === undefined || chatId === undefined || tools.length === 0) {
+            return false;
+        }
+
+        return waitingRequestsOf(s.byKey[key]).some((request) => request.kind === 'approval' && tools.some((tool) => tool.toolUseId === request.toolUseId));
+    });
 }
 
 /* The item as the thread holds it now, for a row derived from the structure, which a delta leaves alone. */

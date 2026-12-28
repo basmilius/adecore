@@ -36,7 +36,8 @@ export function SymbolPicker({ language, view }: { language: EditorLanguage; vie
 
     const groups = groupEntries(filterEntries(view.entries, filterText));
     const flat: SymbolEntry[] = groups.flatMap((group) => group.entries);
-    const places = mode.mode === 'workspace' && found.text === mode.text ? found.entries : [];
+    const searching = found.text !== searchText;
+    const places = mode.mode === 'workspace' && !searching ? found.entries : [];
     const count = mode.mode === 'workspace' ? places.length : mode.mode === 'line' ? (mode.line === null ? 0 : 1) : flat.length;
 
     useEffect(() => {
@@ -51,7 +52,7 @@ export function SymbolPicker({ language, view }: { language: EditorLanguage; vie
             language.symbolPicker
                 .search(text, controller.signal)
                 .then((entries) => !controller.signal.aborted && setFound({ text, entries }))
-                .catch(() => undefined);
+                .catch(() => !controller.signal.aborted && setFound({ text, entries: [] }));
         }, SEARCH_DELAY_MS);
 
         return () => {
@@ -195,7 +196,7 @@ export function SymbolPicker({ language, view }: { language: EditorLanguage; vie
                 )}
                 {mode.mode === 'workspace' && places.length === 0 && (
                     <div className="px-2 py-3 text-center text-xs text-text-muted">
-                        {mode.text === '' ? t('language.symbols.workspaceHint') : t('language.symbols.none')}
+                        {t(mode.text === '' ? 'language.symbols.workspaceHint' : searching ? 'find.searching' : 'language.symbols.none')}
                     </div>
                 )}
             </ScrollArea>

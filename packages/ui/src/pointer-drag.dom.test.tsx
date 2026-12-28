@@ -179,6 +179,40 @@ describe('a pointer drag onto a drop target', () => {
         expect(dropped).toEqual([{ title: 'Invoice' }]);
     });
 
+    test('a second pointer on another source starts no drag while one is on', async () => {
+        const { createRoot } = await import('react-dom/client');
+        root = createRoot(container);
+
+        await act(async () =>
+            root.render(
+                <>
+                    <Source payload={{ title: 'First' }} />
+                    <Source payload={{ title: 'Second' }} />
+                    <Target />
+                    <PointerDragLayer />
+                </>
+            )
+        );
+
+        const [first, second] = [...container.querySelectorAll<HTMLElement>('.source')];
+        document.elementFromPoint = () => container.querySelector('.target');
+
+        const send = async (type: string, source: HTMLElement, pointerId: number, clientX: number): Promise<void> => {
+            source.setPointerCapture = () => {};
+            await act(async () => source.dispatchEvent(Object.assign(pointer(type, clientX), { pointerId })));
+        };
+
+        await send('pointerdown', first!, 1, 0);
+        await send('pointermove', first!, 1, 20);
+        await send('pointerdown', second!, 2, 0);
+        await send('pointermove', second!, 2, 20);
+        expect(document.querySelector('.preview')?.textContent).toBe('First');
+
+        await send('pointerup', second!, 2, 20);
+        await send('pointerup', first!, 1, 20);
+        expect(dropped).toEqual([{ title: 'First' }]);
+    });
+
     test('says when the pointer leaves the window, and whether it is still held out there', async () => {
         const left: (() => boolean)[] = [];
         const heldAtExit: boolean[] = [];

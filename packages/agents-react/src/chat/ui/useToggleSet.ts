@@ -6,6 +6,7 @@ interface ToggleSet {
     toggle(id: string): void;
     /* Opens one without saying a person asked, for a jump that opens what it lands on. */
     add(id: string): void;
+    remove(id: string): void;
 }
 
 /*
@@ -35,5 +36,30 @@ export function useToggleSet(onToggle?: () => void): ToggleSet {
         setIds((current) => new Set(current).add(id));
     };
 
-    return { ids, toggle, add };
+    const remove = (id: string): void => {
+        setIds((current) => new Set([...current].filter((held) => held !== id)));
+    };
+
+    return { ids, toggle, add, remove };
+}
+
+interface OpenCalls {
+    ids: ReadonlySet<string>;
+    toggle(id: string, holds?: string): void;
+}
+
+/* The calls a person opened to watch what they print, so the thread goes on following its end. */
+export function useOpenCalls(addGroup: (id: string) => void): OpenCalls {
+    const { ids, toggle } = useToggleSet();
+
+    return {
+        ids,
+        toggle: (id, holds) => {
+            if (holds !== undefined) {
+                addGroup(holds);
+            }
+
+            toggle(id);
+        }
+    };
 }

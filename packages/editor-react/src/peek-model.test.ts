@@ -1,10 +1,7 @@
 import './test-setup.ts';
 import { describe, expect, test } from 'bun:test';
 import { definitionSnippetOf, distinguishingFolders, highlightedLinesOf, peekFilesOf, snippetOf, visualColumnOf } from './peek-model.ts';
-
-function at(line: number, character: number) {
-    return { line, character };
-}
+import { at } from './test-support.ts';
 
 function place(uri: string, line: number) {
     return { uri, range: { start: at(line, 2), end: at(line, 6) } };
@@ -72,6 +69,11 @@ describe('definitionSnippetOf', () => {
         expect(long.text.split('\n')).toHaveLength(25);
     });
 
+    test('skips to the name when the comment above it is longer than the cut', () => {
+        expect(definitionSnippetOf(text, 31, { start: at(0), end: at(50) }, range)).toMatchObject({ startLine: 29, active: 2 });
+        expect(definitionSnippetOf(text, 31, { start: at(0), end: at(33) }, range).text).toBe('line 29\nline 30\nline 31\nline 32\nline 33');
+    });
+
     test('starts a little above the name when the server gave no declaration', () => {
         expect(definitionSnippetOf(text, 10, null, range)).toMatchObject({ startLine: 8, active: 2 });
         expect(definitionSnippetOf(text, 0, null, range).startLine).toBe(0);
@@ -116,5 +118,9 @@ describe('distinguishingFolders', () => {
 
     test('tells a file in the root from one in a folder', () => {
         expect(distinguishingFolders(['a.ts', 'src/a.ts'])).toEqual(['', 'src']);
+    });
+
+    test('reads the backslashes of Windows paths', () => {
+        expect(distinguishingFolders(['src\\a\\Data.php', 'src\\b\\Data.php'])).toEqual(['a', 'b']);
     });
 });

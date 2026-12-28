@@ -23,9 +23,9 @@ Review -> Shipped
 
 First come the texts and notes, in rows top to bottom and left to right within a row. Texts whose tops are within 24 units of the first text in a row share that row.
 
-Then every line with an arrow head becomes `from -> to`, in the direction the head points. Each end takes the name of the nearest text, note or labeled shape that the end touches or ends close to. A shape is labeled when a text sits inside it. It leaves out an arrow with an unnamed end, or with the same name at both ends.
+Then every line with an arrow head becomes `from -> to`, in the direction the head points. Each end takes the name of the nearest text, note or labeled shape that the end touches or stops within 48 units of. One it touches goes before one it only comes close to. A shape is labeled when a text sits inside it. It leaves out an arrow with an unnamed end, or with the same name at both ends.
 
-So an arrow reads only when its ends touch what it points at:
+So an arrow reads only when both ends are at, or close to, what it connects:
 
 ```ts
 const elements = [

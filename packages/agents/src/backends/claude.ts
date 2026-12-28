@@ -1,9 +1,8 @@
 import type { ModelSelection, ProviderCapabilities, RuntimeMode } from '@adecore/agent-contracts';
+import type { EffortLevel, PermissionMode } from '@anthropic-ai/claude-agent-sdk';
+import { effortLevel } from './limits-probe.ts';
 
-// Effort values the CLI takes on its flag; anything else is asked for in the prompt instead.
-const FLAG_EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max']);
-
-const PERMISSION_MODE: Record<RuntimeMode, string | null> = {
+const PERMISSION_MODE: Record<RuntimeMode, PermissionMode | null> = {
     supervised: null,
     'auto-accept-edits': 'acceptEdits',
     auto: 'auto',
@@ -23,10 +22,9 @@ export function claudeModel(selection: ModelSelection): string {
     return `${selection.model}${selection.options.contextWindow === '1m' ? '[1m]' : ''}`;
 }
 
-export function claudeEffort(selection: ModelSelection): string | null {
-    const effort = selection.options.effort;
-
-    return typeof effort === 'string' && FLAG_EFFORTS.has(effort) ? effort : null;
+/* The effort the CLI takes on its flag; null for any other, which is asked for in the prompt instead. */
+export function claudeEffort(selection: ModelSelection): EffortLevel | null {
+    return effortLevel(selection.options.effort) ?? null;
 }
 
 /*
@@ -36,14 +34,16 @@ export function claudeEffort(selection: ModelSelection): string | null {
  * A 200k pick turns auto-compact on over the person's own setting, since `claudeEnv` only moves
  * where it compacts and a CLI under `-p` never stops at a window (measured on Claude Code 2.1.283).
  * The window rides in the blob's `env` as well: an `env` in the person's own settings.json wins
- * over the process environment, and this blob wins over that file.
+ * over the process environment, and this blob wins over that file. The memory folder can only stand
+ * here or in the person's own settings, since the CLI ignores it in a project's checked-in file.
  */
-export function claudeSettings(selection: ModelSelection): ClaudeSettings | null {
+export function claudeSettings(selection: ModelSelection, memoryFolder?: string): ClaudeSettings | null {
     const env = claudeEnv(selection);
 
     const settings = {
         ...(selection.options.fastMode === true ? { fastMode: true } : {}),
         ...(selection.options.contextWindow === '200k' ? { autoCompactEnabled: true } : {}),
+        ...(memoryFolder === undefined ? {} : { autoMemoryDirectory: memoryFolder }),
         ...(Object.keys(env).length > 0 ? { env } : {})
     };
 
@@ -54,11 +54,12 @@ export function claudeSettings(selection: ModelSelection): ClaudeSettings | null
 export type ClaudeSettings = {
     readonly fastMode?: boolean;
     readonly autoCompactEnabled?: boolean;
+    readonly autoMemoryDirectory?: string;
     readonly env?: Record<string, string>;
 };
 
 /* The CLI's permission mode for a runtime mode; null for supervised, which is the CLI's default. */
-export function claudePermissionMode(mode: RuntimeMode): string | null {
+export function claudePermissionMode(mode: RuntimeMode): PermissionMode | null {
     return PERMISSION_MODE[mode];
 }
 

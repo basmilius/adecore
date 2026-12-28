@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import i18next from 'i18next';
 import { Play, Search, X } from 'lucide-react';
 import type { ReactNode } from 'react';
@@ -8,7 +8,7 @@ import { ButtonGroup } from './ButtonGroup.tsx';
 import { ColorSwatch } from './ColorSwatch.tsx';
 import { EmptyState } from './EmptyState.tsx';
 import { Field, FormError } from './Field.tsx';
-import { setFormatSource, type FormatSource } from './format/locale.ts';
+import { setFormatSource } from './format/locale.ts';
 import { IconButton } from './IconButton.tsx';
 import { Input, TextArea } from './Input.tsx';
 import { Kbd } from './Kbd.tsx';
@@ -18,6 +18,7 @@ import * as Menu from './menu/index.parts.ts';
 import { MenuCheck } from './menu/parts.tsx';
 import { Meter } from './Meter.tsx';
 import { PanelHeader } from './PanelHeader.tsx';
+import { installFakeFormats, render } from './render.fixture.test.tsx';
 import { SectionLabel } from './SectionLabel.tsx';
 import { SegmentBar } from './SegmentBar.tsx';
 import { SlidingColumn } from './SlidingColumn.tsx';
@@ -31,22 +32,15 @@ import { Toasts } from './Toasts.tsx';
 import { UIProvider } from './UIProvider.tsx';
 import { Waveform } from './Waveform.tsx';
 
-const i18n = i18next.createInstance();
+installFakeFormats();
 
-await i18n.init({ lng: 'en', fallbackLng: 'en', resources: {}, interpolation: { escapeValue: false } });
+/* English words with the numbers of the Dutch region. */
+function renderDutchFormats(node: ReactNode): string {
+    const source = fakeFormatSource();
+    source.set({ region: 'nl-NL' });
+    setFormatSource(source);
 
-let previousFormatSource: FormatSource;
-
-beforeEach(() => {
-    previousFormatSource = setFormatSource(fakeFormatSource());
-});
-
-afterEach(() => {
-    setFormatSource(previousFormatSource);
-});
-
-function render(node: ReactNode): string {
-    return renderToStaticMarkup(<UIProvider i18n={i18n}>{node}</UIProvider>);
+    return render(node);
 }
 
 function classesIn(markup: string): string[][] {
@@ -303,6 +297,18 @@ describe('a field', () => {
         expect(markup).toContain('role="alert"');
     });
 
+    test('shows no line for the false a condition leaves', () => {
+        const markup = render(
+            <Field label="Name" hint={false} error={false}>
+                <Input />
+            </Field>
+        );
+
+        expect(markup).not.toContain('role="alert"');
+        expect(markup).not.toContain('aria-invalid');
+        expect(markup).not.toContain('aria-describedby');
+    });
+
     test('names a group with its label when the control is no input, and leaves an input inside it unconnected', () => {
         const markup = render(
             <Field group label="Ground" hint="Behind every frame">
@@ -353,7 +359,7 @@ describe('a field', () => {
         const markup = render(<Input aria-label="Filter" size="sm" className="grow" end={<span>3</span>} />);
 
         expect(markup).toMatch(
-            /^<span class="field relative flex p-0 field-sm grow"><input [^>]*aria-label="Filter"[^>]*\/><span[^>]*><span>3<\/span><\/span><\/span>$/
+            /^<span class="field field-sm relative flex p-0 grow"><input [^>]*aria-label="Filter"[^>]*\/><span[^>]*><span>3<\/span><\/span><\/span>$/
         );
 
         expect(markup).not.toContain('<svg');
@@ -406,7 +412,7 @@ describe('a menu item', () => {
             </Menu.Group>
         );
 
-        expect(classesIn(markup)).toContainEqual(expect.arrayContaining(['font-medium']));
+        expect(classesIn(markup)).toContainEqual(['font-medium']);
     });
 });
 
@@ -472,25 +478,18 @@ describe('a key value list', () => {
 });
 
 describe('tabs', () => {
-    const strip = (count: number): string => {
-        const source = fakeFormatSource();
-        source.set({ region: 'nl-NL' });
-        setFormatSource(source);
-
-        return renderToStaticMarkup(
-            <UIProvider i18n={i18n}>
-                <Tabs.Root value="links">
-                    <Tabs.List aria-label="Views">
-                        <Tabs.Tab value="preview">Preview</Tabs.Tab>
-                        <Tabs.Tab value="links">
-                            Links
-                            <Tabs.Count value={count} />
-                        </Tabs.Tab>
-                    </Tabs.List>
-                </Tabs.Root>
-            </UIProvider>
+    const strip = (count: number): string =>
+        renderDutchFormats(
+            <Tabs.Root value="links">
+                <Tabs.List aria-label="Views">
+                    <Tabs.Tab value="preview">Preview</Tabs.Tab>
+                    <Tabs.Tab value="links">
+                        Links
+                        <Tabs.Count value={count} />
+                    </Tabs.Tab>
+                </Tabs.List>
+            </Tabs.Root>
         );
-    };
 
     test('mark the picked tab in a named tab list', () => {
         const markup = strip(3);
@@ -517,7 +516,7 @@ describe('tabs', () => {
         );
 
         expect(markup.match(/aria-label="Close tab"/g)).toHaveLength(1);
-        expect(markup).toContain('tabindex="-1"');
+        expect(markup).toMatch(/<button(?=[^>]*aria-label="Close tab")[^>]*tabindex="-1"/);
         expect(markup).toContain('>after</span>');
     });
 
@@ -555,26 +554,18 @@ describe('tabs', () => {
 });
 
 describe('a stepper', () => {
-    const renderStepper = (node: ReactNode): string => {
-        const source = fakeFormatSource();
-        source.set({ region: 'nl-NL' });
-        setFormatSource(source);
-
-        return renderToStaticMarkup(<UIProvider i18n={i18n}>{node}</UIProvider>);
-    };
-
     test('writes its value with the places of its step, the way the region does', () => {
-        const markup = renderStepper(<Stepper value={1} onValueChange={() => {}} min={1} max={2.5} step={0.1} unit="×" label="Line height" />);
+        const markup = renderDutchFormats(<Stepper value={1} onValueChange={() => {}} min={1} max={2.5} step={0.1} unit="×" label="Line height" />);
         expect(markup).toMatch(/aria-live="polite">1,0<span[^>]*>×<\/span>/);
     });
 
     test('takes the places it is handed over the ones of its step', () => {
-        const markup = renderStepper(<Stepper value={1.5} onValueChange={() => {}} min={1} max={2} step={0.5} decimals={2} label="Speed" />);
+        const markup = renderDutchFormats(<Stepper value={1.5} onValueChange={() => {}} min={1} max={2} step={0.5} decimals={2} label="Speed" />);
         expect(markup).toContain('aria-live="polite">1,50</span>');
     });
 
     test('reserves the width of both ends of its range', () => {
-        const markup = renderStepper(<Stepper value={5} onValueChange={() => {}} min={-10} max={100} step={1} label="Offset" />);
+        const markup = renderDutchFormats(<Stepper value={5} onValueChange={() => {}} min={-10} max={100} step={1} label="Offset" />);
         expect(markup).toMatch(/<span(?=[^>]*class="[^"]*\binvisible\b)[^>]*>-10<\/span>/);
         expect(markup).toMatch(/<span(?=[^>]*class="[^"]*\binvisible\b)[^>]*>100<\/span>/);
     });

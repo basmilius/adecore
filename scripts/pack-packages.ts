@@ -64,7 +64,7 @@ export async function packPackages(packages: WorkspacePackage[], directory: stri
             throw outcome.reason;
         }
     }
-    return Object.fromEntries(packages.map((pkg) => [pkg.manifest.name, archives[pkg.manifest.name]!]));
+    return Object.fromEntries(packages.map((pkg) => [pkg.manifest.name, archives[pkg.manifest.name]]));
 }
 
 if (import.meta.main) {

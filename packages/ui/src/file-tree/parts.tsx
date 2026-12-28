@@ -10,7 +10,7 @@ import { Icon } from '../Icon.tsx';
 import { mergeRefs } from '../merge-refs.ts';
 import { useOverlayScrollbars } from '../useOverlayScrollbars.tsx';
 import type { FileTreeEmptyLabel } from './empty-lines.ts';
-import { directoryHandle, extendsSelection, followFocus, movesFocus, menuTargetsOf, rowPathOf, visibleRows } from './helpers.ts';
+import { directoryHandle, extendsSelection, followFocus, menuTargetsOf, mergeExpanded, movesFocus, newlyExpanded, rowPathOf, visibleRows } from './helpers.ts';
 import { useEmptyLines } from './use-empty-lines.ts';
 import { useFileTreeShift } from './use-file-tree-shift.tsx';
 import { useFileTreeScroller } from './use-scroller.ts';
@@ -46,8 +46,9 @@ export type FileTreeRootProps = useRender.ComponentProps<'div'> & {
     treeProps?: Omit<PierreProps, 'model'>;
 };
 
-function inSlot(event: Event): boolean {
-    return event.composedPath().some((node) => node instanceof HTMLElement && node.hasAttribute('data-tree-slot'));
+/* A caller's control in a row, or the engine's rename field: neither speaks for the row it is in. Its search field does, since the keys there move the tree's focus. */
+function inControl(event: Event): boolean {
+    return event.composedPath().some((node) => node instanceof HTMLElement && node.matches('[data-tree-slot], [data-item-rename-input]'));
 }
 
 export function FileTreeRoot({
@@ -82,11 +83,7 @@ export function FileTreeRoot({
     const [frame, setFrame] = useState<HTMLDivElement | null>(null);
     const { attach, bar } = useFileTreeShift(model, resetKey);
 
-    const frameRef = (node: Element | null) => {
-        setFrame(node as HTMLDivElement | null);
-        attach(node as HTMLElement | null);
-        mergeRefs<Element>(ref)(node);
-    };
+    const frameRef = (node: HTMLDivElement | null) => mergeRefs<HTMLDivElement>(setFrame, attach, ref)(node);
 
     const subscribeToRows = (listener: () => void): (() => void) => (fitContent ? model.subscribe(listener) : () => {});
 
@@ -120,16 +117,10 @@ export function FileTreeRoot({
 
             const rows = visibleRows(model).filter((row) => row.kind === 'directory');
             const known = new Set(rows.map((row) => row.path));
-            const expanded = new Set([...previous].filter((path) => !known.has(path)));
-
-            for (const row of rows) {
-                if (row.isExpanded) {
-                    expanded.add(row.path);
-                }
-            }
-
-            const opened = [...expanded].filter((path) => !previous.has(path));
-            const changed = opened.length > 0 || [...previous].some((path) => !expanded.has(path));
+            const reported = new Set(rows.filter((row) => row.isExpanded).map((row) => row.path));
+            const expanded = mergeExpanded(previous, reported, known);
+            const opened = newlyExpanded(previous, expanded);
+            const changed = opened.length > 0 || newlyExpanded(expanded, previous).length > 0;
             previous = expanded;
 
             if (changed) {
@@ -163,7 +154,7 @@ export function FileTreeRoot({
         }
 
         const onClickRow = (event: MouseEvent): void => {
-            if (event.defaultPrevented || inSlot(event) || extendsSelection(event)) {
+            if (event.defaultPrevented || inControl(event) || extendsSelection(event)) {
                 return;
             }
 
@@ -175,13 +166,13 @@ export function FileTreeRoot({
         };
 
         const onKey = (event: KeyboardEvent): void => {
-            if (event.defaultPrevented || inSlot(event)) {
+            if (event.defaultPrevented || inControl(event)) {
                 return;
             }
 
             if (movesFocus(event) && selectionFollowsFocus) {
                 cancelFocus.current?.();
-                // beta.6 stops the key in its own handler; selection must follow after that handler moves focus.
+                // The engine stops the key in its own handler; selection must follow after that handler moves focus.
                 cancelFocus.current = followFocus(model, onFocusMove);
             }
 
@@ -209,7 +200,7 @@ export function FileTreeRoot({
         const withTargets =
             <RowEvent extends Event>(handle?: (path: string, targets: readonly string[], event: RowEvent) => void) =>
             (event: RowEvent): void => {
-                if (inSlot(event)) {
+                if (inControl(event)) {
                     return;
                 }
 

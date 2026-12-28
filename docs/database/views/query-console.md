@@ -52,7 +52,7 @@ The check reads the SQL only, so a `WHERE` that matches every row runs without a
 
 ## Paging a result
 
-A `SELECT` or `WITH` result with more than 500 rows shows Previous page and Next page in its footer. Each page is a [`page`](/database/guide/protocol#reading-a-result-in-pages) request of up to 500 rows. Other statements, such as `SHOW` and `PRAGMA`, show their first 500 rows only.
+A `SELECT` result with more than 500 rows, also behind a `WITH`, shows Previous page and Next page in its footer. Each page is a [`page`](/database/guide/protocol#reading-a-result-in-pages) request of up to 500 rows, in the schema the statement ran in. Other statements, such as `SHOW` and `PRAGMA`, show their first 500 rows only.
 
 ## Transactions
 
@@ -64,7 +64,7 @@ Each console runs on its own [channel](/database/api/client#createdatabaseclient
 
 ## Schema
 
-`schema` is where the statements run, and it stays selected for the session. On MySQL the toolbar has a schema picker, which a new `schema` prop resets. Without `schema`, the console stays in the connection's starting schema. SQLite uses `main`.
+`schema` is where the statements run, and it stays selected for the session. On MySQL the toolbar has a schema picker, which a new `schema` prop resets. When the schemas cannot be loaded, a notice says why and the picker stays away. Without `schema`, the console stays in the connection's starting schema. SQLite uses `main`.
 
 With `onSchemaChange`, the app owns the schema. Picking another calls `onSchemaChange` and changes nothing until the app passes the new `schema`. Use it when the app keeps the schema with something of its own, such as a file.
 
@@ -82,7 +82,7 @@ The Value panel of a result shows the selected cell's whole value, like the [val
 
 ## Exporting
 
-With `files` on the provider, a result with rows has Export result, as CSV, TSV, JSON or SQL. It runs the statement again and streams every row to the chosen file. See [Files](/database/guide/files).
+With `files` on the provider, a result with rows has Export result, as CSV, TSV, JSON or SQL. It runs the statement again, in the same schema, and streams every row to the chosen file. A statement that writes, such as an `INSERT` with `RETURNING`, has no export. See [Files](/database/guide/files).
 
 ## Your own editor
 
@@ -143,6 +143,8 @@ function SqlCodeEditor({ ref, value, onValueChange, run, label, autoFocus }: Que
 `toolbarEnd` draws the app's content at the end of the bar, before the schema picker and History, such as a connection picker.
 
 Without `connection`, the console draws its editor and a bar with only `toolbarEnd`, and runs nothing. Once the app passes a connection, the full bar appears. The editor stays mounted across the change and keeps its state.
+
+Another connection, or a changed config of the same one, starts a new session. The console cancels a run that is under way, rolls back an open transaction and clears the results and the picked schema. The text and the Auto-commit switch stay.
 
 ```tsx
 <QueryConsole connection={connection} toolbarEnd={<ConnectionPicker value={connection.id} onValueChange={switchConnection} />} className="h-full" />

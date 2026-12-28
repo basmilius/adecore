@@ -1,4 +1,4 @@
-import type { ChatProcess, ChatSpawnOptions, SpawnChatProcess } from '../chat-process.ts';
+import { LineSplitter, type ChatProcess, type ChatSpawnOptions, type SpawnChatProcess } from '../chat-process.ts';
 
 /* What a fake CLI has instead of `process`, so the same fake runs in a test and as a child process. */
 export interface FakeIo {
@@ -64,7 +64,6 @@ export function inProcess(cli: FakeCli): InProcessCli {
         let exitCode: number | null = null;
         let exitSignal: string | null = null;
         let inputClosed = false;
-        let pending = '';
         let wake: (() => void) | null = null;
 
         let settleExited: (code: number | null) => void = () => undefined;
@@ -140,29 +139,27 @@ export function inProcess(cli: FakeCli): InProcessCli {
             { highWaterMark: 0 }
         );
 
+        const input = new LineSplitter(
+            (line) => {
+                if (!ended && line.trim() !== '') {
+                    program.onLine(line);
+                }
+            },
+            () => undefined
+        );
+
         const stdin = {
             write: (chunk: string): number => {
                 if (ended || inputClosed) {
                     return 0;
                 }
 
-                pending += chunk;
-                let newline = pending.indexOf('\n');
-
-                while (newline >= 0 && !ended) {
-                    const line = pending.slice(0, newline);
-                    pending = pending.slice(newline + 1);
-                    newline = pending.indexOf('\n');
-
-                    if (line.trim() !== '') {
-                        program.onLine(line);
-                    }
-                }
+                input.push(chunk);
 
                 return chunk.length;
             },
             flush: (): number => 0,
-            // Both fakes leave the way the real CLIs do once their input is gone.
+            // Every fake leaves the way the real CLIs do once its input is gone.
             end: (): number => {
                 inputClosed = true;
                 exit(0);
@@ -196,7 +193,7 @@ export function inProcess(cli: FakeCli): InProcessCli {
     return { spawn, started };
 }
 
-/* The same fake as a child process, for the one test that needs real pipes and a real exit code. */
+/* The same fake as a child process, for tests that need real pipes and a real exit code. */
 export async function runOverStdio(cli: FakeCli): Promise<void> {
     const program = cli({
         argv: process.argv.slice(2),
@@ -215,21 +212,17 @@ export async function runOverStdio(cli: FakeCli): Promise<void> {
     });
 
     const decoder = new TextDecoder();
-    let buffered = '';
-
-    for await (const chunk of process.stdin as AsyncIterable<Uint8Array>) {
-        buffered += decoder.decode(chunk, { stream: true });
-        let newline = buffered.indexOf('\n');
-
-        while (newline >= 0) {
-            const line = buffered.slice(0, newline);
-            buffered = buffered.slice(newline + 1);
-            newline = buffered.indexOf('\n');
-
+    const input = new LineSplitter(
+        (line) => {
             if (line.trim() !== '') {
                 program.onLine(line);
             }
-        }
+        },
+        () => undefined
+    );
+
+    for await (const chunk of process.stdin as AsyncIterable<Uint8Array>) {
+        input.push(decoder.decode(chunk, { stream: true }));
     }
 
     process.exit(0);

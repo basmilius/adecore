@@ -1,34 +1,17 @@
 import './test-setup.ts';
-import { afterEach, describe, expect, test } from 'bun:test';
-import { FakeEditorEngine } from '@adecore/editor/fake';
-import { EditorLanguage } from './editor-language.ts';
+import { describe, expect, test } from 'bun:test';
 import type { EditorNotification } from './host-types.ts';
 import type { Place } from './navigation-history.ts';
-import { ProjectLanguage } from './project-language.ts';
-import { FakeLanguageService, ManualTimers, keyOf, settle } from './testing.ts';
+import { uniqueLocations } from './navigation.ts';
+import { at, range, mountLanguage } from './test-support.ts';
+import { FakeLanguageService, keyOf, settle } from './testing.ts';
 
 const uri = 'file:///work/app/src/a.ts';
-
-function at(line: number, character: number) {
-    return { line, character };
-}
-
-function range(line: number, start: number, end: number) {
-    return { start: at(line, start), end: at(line, end) };
-}
 
 const here = { uri, range: range(3, 4, 9) };
 const there = { uri: 'file:///work/app/src/lib/b.ts', range: range(9, 0, 5) };
 const TEXT = 'one\ntwo\nthree\nlet value = 1;';
 const NAVIGATION = ['textDocument/definition', 'textDocument/implementation'];
-
-const open: Array<{ dispose(): void }> = [];
-
-afterEach(() => {
-    for (const owner of open.splice(0).reverse()) {
-        owner.dispose();
-    }
-});
 
 async function setup(answers: Record<string, () => unknown>) {
     const service = new FakeLanguageService();
@@ -39,11 +22,11 @@ async function setup(answers: Record<string, () => unknown>) {
 
     const notices: EditorNotification[] = [];
     const visits: Place[] = [];
-    const project = new ProjectLanguage(service, { notify: (notice) => notices.push(notice), openPlace: (place) => visits.push(place) });
-    const editor = new FakeEditorEngine().mount({} as HTMLElement, { text: TEXT, theme: 'light' });
-    const language = new EditorLanguage(project, editor, uri, 'typescript', new ManualTimers());
-    open.push(project, language);
-    await language.document.ready;
+    const { editor, language } = await mountLanguage(service, {
+        text: TEXT,
+        uri,
+        host: { notify: (notice) => notices.push(notice), openPlace: (place) => visits.push(place) }
+    });
 
     const methods = () => service.calls.filter((call) => !['open', 'change', 'close'].includes(call.method)).map((call) => call.method);
 
@@ -53,6 +36,16 @@ async function setup(answers: Record<string, () => unknown>) {
 function answering(answer: unknown, methods: readonly string[] = NAVIGATION): Record<string, () => unknown> {
     return Object.fromEntries(methods.map((method) => [method, () => answer]));
 }
+
+describe('uniqueLocations', () => {
+    test('lands links on the name of the symbol', () => {
+        const link = { targetUri: here.uri, targetRange: range(3, 0, 14), targetSelectionRange: here.range };
+
+        expect(uniqueLocations([link])).toEqual([here]);
+        expect(uniqueLocations(null)).toEqual([]);
+        expect(uniqueLocations(there)).toEqual([there]);
+    });
+});
 
 describe('going to a definition', () => {
     test('moves the caret to a place in this file', async () => {

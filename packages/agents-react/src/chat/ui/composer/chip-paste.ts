@@ -114,7 +114,7 @@ export function pasteWithChips(view: EditorView, clip: string, copied: Clipboard
 /* Beside the plain text of a copy from a composer: the files its pills name, for a paste into the same draft. */
 export const IMAGE_PILLS_CLIPBOARD_TYPE = 'application/x-adecore-image-pills';
 
-/* Where the labels of the copied pills stand in the copied text, each with the key of its upload. */
+/* Where the labels of the copied pills stand in the copied text, in its order and each with the key of its upload. */
 export interface ClipboardPills {
     text: string;
     pills: ImageRef[];
@@ -231,11 +231,11 @@ export function readClipboardPills(data: Pick<DataTransfer, 'getData'>): Clipboa
     const copy = remembered.get(data.getData(IMAGE_PILLS_CLIPBOARD_TYPE)) as ClipboardPills | string | undefined;
     const plain = data.getData('text/plain').replace(/\r\n/g, '\n');
 
-    if (copy === undefined || typeof copy === 'string' || copy.text.replace(/\r\n/g, '\n') !== plain) {
+    if (copy === undefined || typeof copy === 'string' || copy.text !== plain) {
         return null;
     }
 
-    return { text: plain, pills: [...copy.pills].sort((a, b) => a.from - b.from) };
+    return copy;
 }
 
 /*
@@ -265,7 +265,7 @@ export function pastePills(state: EditorState, clip: ClipboardPills): Transactio
     for (const pill of clip.pills) {
         const upload = held.get(pill.key) ?? binned.get(pill.key);
 
-        if (pill.from < cursor || upload === undefined) {
+        if (upload === undefined) {
             continue;
         }
 

@@ -1,22 +1,19 @@
 import { describe, expect, test } from 'bun:test';
 import type { ChatToolItem } from '@adecore/agent-contracts';
-import { createInstance } from 'i18next';
+import { createPage } from '@adecore/editor/testing';
 import { parseHTML } from 'linkedom';
-import { createElement } from 'react';
+import { act, createElement } from 'react';
+import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { I18nextProvider } from 'react-i18next';
-import words from '../../locales/en/agent-chat';
-import { ChatScopeContext, type ChatScope } from '../../scope';
+import { lendPage } from '../../page-globals.fixture.test';
+import { ChatScopeContext } from '../../scope';
+import { testScope } from '../../scope.fixture.test';
 import { AnsiOutput } from '../ui/AnsiOutput';
 import { WorkLiveRow } from '../ui/rows/WorkRows';
 import { parseAnsi, stripAnsi } from './ansi';
 
-const i18n = createInstance();
-
-await i18n.init({ lng: 'en', resources: { en: { 'agent-chat': words } } });
-
 function render(props: Parameters<typeof AnsiOutput>[0]): string {
-    return renderToStaticMarkup(createElement(I18nextProvider, { i18n }, createElement('pre', null, createElement(AnsiOutput, props))));
+    return renderToStaticMarkup(createElement('pre', null, createElement(AnsiOutput, props)));
 }
 
 function plain(text: string, options?: Parameters<typeof parseAnsi>[1]): string {
@@ -131,6 +128,28 @@ describe('ANSI tool output', () => {
         expect(plain('\x1b[31mred\x1b[2Kgone')).toBe('gone');
     });
 
+    test('a line redrawn after a carriage return keeps only what was drawn last', () => {
+        expect(stripAnsi('start\n10%\r50%\r100%\ndone')).toBe('start\n100%\ndone');
+        expect(stripAnsi('10%\r\x1b[K50%\r\x1b[K100%')).toBe('100%');
+        expect(plain('a\n10%\r20%\nb', { tailLines: 2 })).toBe('20%\nb');
+        expect(plain('abc\r\bd')).toBe('d');
+    });
+
+    test('a carriage return erases nothing by itself, and one before a line break is part of the break', () => {
+        expect(stripAnsi('Bar 100%\r\x1b[?25h\n')).toBe('Bar 100%\n');
+        expect(stripAnsi('Bar 100%\r')).toBe('Bar 100%');
+        expect(stripAnsi('one\r\ntwo\r\n')).toBe('one\r\ntwo\r\n');
+        expect(stripAnsi('gone\r\x1b[K\r\nnext')).toBe('\r\nnext');
+        expect(stripAnsi('kept\r\x1b[1K')).toBe('kept');
+    });
+
+    test('a style set in a line that was redrawn still holds after it', () => {
+        expect(parseAnsi('\x1b[31merr\nx\x1b[0m\rdone').tokens).toEqual([
+            { content: 'err\n', style: { color: 'var(--term-ansi-red)' } },
+            { content: 'done', style: {} }
+        ]);
+    });
+
     test('settles a backspace in the tail of a long output the same way', () => {
         expect(plain('a\nb\nxy\bz', { tailLines: 2 })).toBe('b\nxz');
     });
@@ -211,14 +230,8 @@ describe('ANSI tool output', () => {
         expect(plain('\n\n\n', { tailLines: 12 })).toBe('\n\n');
     });
 
-    test('the live tool row renders its last twelve lines with the buffered color state', () => {
-        const scope: ChatScope = {
-            id: 'ansi-live-test',
-            keyOf: (chatId) => `ansi-live-test/${chatId}`,
-            owns: (key) => key.startsWith('ansi-live-test/'),
-            transport: {} as ChatScope['transport'],
-            chats: {} as ChatScope['chats']
-        };
+    test('the live tool row renders its last twelve lines with the buffered color state once it is opened', async () => {
+        const scope = testScope('ansi-live-test');
 
         const lines = Array.from({ length: 20 }, (_, i) => `line ${i}`).join('\n');
 
@@ -236,16 +249,17 @@ describe('ANSI tool output', () => {
             progress: { startedAt: null, description: null, output: `\x1b[32m${lines}\n` }
         };
 
-        const markup = renderToStaticMarkup(
-            createElement(
-                I18nextProvider,
-                { i18n },
-                createElement(ChatScopeContext.Provider, { value: scope }, createElement(WorkLiveRow, { chatId: 'chat', tool }))
-            )
-        );
+        const page = createPage();
+        const restoreGlobals = lendPage(page);
+        const root = createRoot(page.host);
+        await act(async () => root.render(createElement(ChatScopeContext.Provider, { value: scope }, createElement(WorkLiveRow, { chatId: 'chat', tool }))));
+        const closed = page.host.querySelector('pre');
+        await act(async () => page.host.querySelector('button')!.click());
+        const output = [...page.host.querySelectorAll('pre')].at(-1)!;
+        await act(async () => root.unmount());
+        restoreGlobals();
 
-        const { document } = parseHTML(markup);
-        const output = document.querySelector('pre')!;
+        expect(closed).toBeNull();
         expect(output.textContent).toBe(Array.from({ length: 12 }, (_, i) => `line ${i + 8}`).join('\n'));
         expect(output.querySelector('span')!.getAttribute('style')).toBe('color:var(--term-ansi-green)');
     });

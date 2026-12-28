@@ -66,6 +66,8 @@ export class ProviderRegistry {
     private readonly detect: ((command: string) => Promise<CliDetection>) | null;
     private readonly env: Record<string, string | undefined>;
     private readonly cache = new Map<AgentKind, { at: number; detection: CliDetection }>();
+    // The probe of each kind whose answer may be cached: the last one begun, and none that began before the cache was dropped.
+    private readonly probes = new Map<AgentKind, symbol>();
     private readonly listeners = new Set<(kind: AgentKind) => void>();
     // What the registry listens to on each provider, so one taken away is let go.
     private readonly stops = new Map<ChatProvider, () => void>();
@@ -90,7 +92,7 @@ export class ProviderRegistry {
             this.providers[index] = provider;
         }
 
-        this.cache.delete(provider.kind);
+        this.invalidate(provider.kind);
 
         if (this.listeners.size > 0) {
             this.follow(provider);
@@ -109,7 +111,7 @@ export class ProviderRegistry {
 
         this.unfollow(this.providers[index]!);
         this.providers.splice(index, 1);
-        this.cache.delete(kind);
+        this.invalidate(kind);
         this.changed(kind);
     }
 
@@ -196,6 +198,7 @@ export class ProviderRegistry {
 
     invalidate(kind: AgentKind): void {
         this.cache.delete(kind);
+        this.probes.delete(kind);
     }
 
     protected fallback(kind: AgentKind): ChatProvider {
@@ -234,6 +237,8 @@ export class ProviderRegistry {
         }
 
         const command = cliExecutable(provider);
+        const probe = Symbol(provider.kind);
+        this.probes.set(provider.kind, probe);
         const detection = this.detect ? await this.detect(command) : await provider.detect(command, this.env);
 
         // Turned off while the probe ran.
@@ -241,7 +246,9 @@ export class ProviderRegistry {
             return DISABLED;
         }
 
-        this.cache.set(provider.kind, { at: Date.now(), detection });
+        if (this.probes.get(provider.kind) === probe) {
+            this.cache.set(provider.kind, { at: Date.now(), detection });
+        }
 
         return detection;
     }

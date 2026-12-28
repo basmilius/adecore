@@ -95,6 +95,15 @@ export function TabStrip({
     useLayoutEffect(() => {
         if (closingFocus.current && !items.some((item) => item.id === closingFocus.current)) {
             closingFocus.current = null;
+
+            const page = strip.current?.ownerDocument;
+            const active = page?.activeElement;
+
+            // A tab whose close was refused may leave much later, once a person works elsewhere. Focus in a dialog is still on the question about the close.
+            if (active && active !== page?.body && !strip.current?.contains(active) && !active.closest('[role="dialog"], [role="alertdialog"]')) {
+                return;
+            }
+
             const target = strip.current?.querySelector<HTMLElement>('[aria-selected="true"]') ?? strip.current?.querySelector<HTMLElement>('[role="tab"]');
             target?.focus({ preventScroll: true });
         }
@@ -369,7 +378,8 @@ export function DocumentTab({ item, onClose, closeShortcut, onDoubleClick, onDra
                             }}
                             onDragEnd={onDragEnd ?? context.onDragEnd}
                             onKeyDown={(event) => {
-                                const next = tabIndexForKey(event.key, index, items.length);
+                                // Alt with an arrow is for the panes around the strip.
+                                const next = event.altKey ? null : tabIndexForKey(event.key, index, items.length);
 
                                 if (next !== null) {
                                     event.preventDefault();

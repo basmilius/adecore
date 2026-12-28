@@ -1,12 +1,13 @@
 import { join } from 'node:path';
 import { clipText } from '@adecore/agent-contracts';
+import { hasErrorCode } from '@adecore/utils/errors';
 import { isRecord } from '@adecore/utils/record';
 import { isForkOrSubagent } from '../usage/readers/codex.ts';
 import { claudeProjectSlug, spokenLine, spokenText } from './claude-transcript.ts';
 
 /* What the listing may do to the file system; a fake in tests, `node:fs` in a host. */
 export interface SessionFs {
-    /* The names in a folder; empty when it is not there. */
+    /* The names in a folder; empty when it is not there, and a rejection when it cannot be read. */
     readdir(path: string): Promise<string[]>;
     stat(path: string): Promise<{ mtimeMs: number } | null>;
     /* The first `maxBytes` of a file as text, decompressed for a `.zst` one; the last line may be cut short. */
@@ -51,14 +52,21 @@ function records(head: string): Array<Record<string, unknown>> {
     });
 }
 
-const CLAUDE_BOOKKEEPING = new Set(['summary', 'file-history-snapshot', 'queue-operation']);
+/* The records in the head of a transcript; none for a file that went since its folder was read, or that cannot be read. */
+async function headRecords(path: string, fs: SessionFs): Promise<Array<Record<string, unknown>>> {
+    try {
+        return records(await fs.readHead(path, HEAD_BYTES));
+    } catch {
+        return [];
+    }
+}
 
 function claudePrompt(entry: Record<string, unknown>): string | null {
-    if (CLAUDE_BOOKKEEPING.has(String(entry.type)) || entry.type !== 'user' || entry.isSidechain === true) {
+    if (entry.type !== 'user' || entry.isSidechain === true) {
         return null;
     }
 
-    const message = typeof entry.message === 'object' && entry.message !== null ? (entry.message as Record<string, unknown>) : {};
+    const message = isRecord(entry.message) ? entry.message : {};
     const said = spokenText(message.content);
 
     return said !== null && spokenLine(entry, said) ? said : null;
@@ -82,11 +90,9 @@ export async function listClaudeSessions({ projectsDir, folder, fs }: { projects
     const sessions: ExternalSession[] = [];
 
     for (const { name, mtimeMs } of newest) {
-        const prompt = records(await fs.readHead(join(dir, name), HEAD_BYTES))
-            .map(claudePrompt)
-            .find((said) => said !== null);
+        const prompt = (await headRecords(join(dir, name), fs)).map(claudePrompt).find((said) => said !== null);
 
-        if (prompt !== undefined && prompt !== null) {
+        if (prompt !== undefined) {
             sessions.push({ provider: 'claude', sessionId: name.slice(0, -'.jsonl'.length), title: titleOf(prompt), updatedAt: mtimeMs, cwd: folder });
         }
     }
@@ -118,7 +124,7 @@ function codexRequest(message: string): string {
 }
 
 function codexPrompt(entry: Record<string, unknown>): string | null {
-    const payload = typeof entry.payload === 'object' && entry.payload !== null ? (entry.payload as Record<string, unknown>) : null;
+    const payload = isRecord(entry.payload) ? entry.payload : null;
 
     if (payload === null || entry.type !== 'event_msg' || payload.type !== 'user_message' || typeof payload.message !== 'string') {
         return null;
@@ -145,11 +151,13 @@ function rolloutNames(names: string[]): string[] {
 
 async function rolloutFiles(sessionsDir: string, fs: SessionFs, max: number): Promise<string[]> {
     const files: string[] = [];
+    // One folder below the root that cannot be read costs its own sessions, not those of the whole account.
+    const namesIn = (...folders: string[]): Promise<string[]> => fs.readdir(join(sessionsDir, ...folders)).catch(() => []);
 
     for (const year of newestFirst(await fs.readdir(sessionsDir))) {
-        for (const month of newestFirst(await fs.readdir(join(sessionsDir, year)))) {
-            for (const day of newestFirst(await fs.readdir(join(sessionsDir, year, month)))) {
-                const names = newestFirst(rolloutNames(await fs.readdir(join(sessionsDir, year, month, day))));
+        for (const month of newestFirst(await namesIn(year))) {
+            for (const day of newestFirst(await namesIn(year, month))) {
+                const names = newestFirst(rolloutNames(await namesIn(year, month, day)));
 
                 for (const name of names) {
                     files.push(join(sessionsDir, year, month, day, name));
@@ -183,11 +191,9 @@ export async function listCodexSessions({
     const sessions: ExternalSession[] = [];
 
     for (const path of await rolloutFiles(sessionsDir, fs, maxFiles)) {
-        const entries = records(await fs.readHead(path, HEAD_BYTES));
+        const entries = await headRecords(path, fs);
         const meta = entries[0];
-
-        const payload =
-            meta?.type === 'session_meta' && typeof meta.payload === 'object' && meta.payload !== null ? (meta.payload as Record<string, unknown>) : null;
+        const payload = meta?.type === 'session_meta' && isRecord(meta.payload) ? meta.payload : null;
 
         if (payload === null || payload.cwd !== folder || typeof payload.id !== 'string' || isForkOrSubagent(payload)) {
             continue;
@@ -195,7 +201,7 @@ export async function listCodexSessions({
 
         const prompt = entries.map(codexPrompt).find((said) => said !== null);
 
-        if (prompt === undefined || prompt === null) {
+        if (prompt === undefined) {
             continue;
         }
 
@@ -212,7 +218,18 @@ export async function nodeSessionFs(): Promise<SessionFs> {
     const { readBytes } = await import('../usage/file-bytes.ts');
 
     return {
-        readdir: async (path) => readdir(path).catch(() => []),
+        readdir: async (path) => {
+            try {
+                return await readdir(path);
+            } catch (e) {
+                // ENOTDIR is a stray file, such as `.DS_Store`, between the folders of Codex.
+                if (hasErrorCode(e, 'ENOENT', 'ENOTDIR')) {
+                    return [];
+                }
+
+                throw e;
+            }
+        },
         stat: async (path) => stat(path).catch(() => null),
         readHead: async (path, maxBytes) => {
             if (!path.endsWith('.zst')) {

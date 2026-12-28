@@ -41,11 +41,6 @@ type UiLinkAs = string | { readonly type: string; readonly props: Readonly<Recor
 
 /* What a node asks the host to check: its own props under its own name, or those the catalog maps onto the target it links as. */
 function linkCandidate(node: { type: string; props: Readonly<Record<string, unknown>> }): Record<string, unknown> {
-    // A Source that cites a host node links it as a Node would, so the host checks and opens it the same way.
-    if (node.type === 'Source' && typeof node.props.node === 'string') {
-        return { type: 'Node', id: node.props.node };
-    }
-
     const entry = isUiComponent(node.type) ? UI_CATALOG[node.type] : undefined;
     // A component the catalog says links as another one, such as a Change as a Diff, is checked and opened as that one.
     const link: UiLinkAs = entry !== undefined && 'link' in entry ? entry.link : node.type;

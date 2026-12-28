@@ -5,18 +5,22 @@ import type {
     UsagePriceBasis,
     UsageProject,
     UsageProvider,
+    UsageProviderTotals,
     UsageResolution,
+    UsageSlot,
     UsageSummaryPayload,
     UsageTotals
 } from '@adecore/agent-contracts';
-import { cacheSavingsOf, costOf, type ModelPrice, type PriceBook, type PriceLookup } from './pricing.ts';
-import { ProjectResolver, type KnownProject } from './projects.ts';
-import type { UsageRecord } from './record.ts';
+import { cacheSavingsOf, costOf, type PriceBook, type PriceLookup } from './pricing.ts';
+import type { ProjectResolver } from './projects.ts';
+import { sessionKey, type UsageRecord } from './record.ts';
 
 interface Aggregation {
     buckets: UsageBucket[];
     models: UsageModel[];
     projects: UsageProject[];
+    providers: UsageProviderTotals[];
+    slots: UsageSlot[];
     sessions: number;
 }
 
@@ -50,12 +54,12 @@ function slotOf(format: Intl.DateTimeFormat, timestampMs: number, resolution: Us
     return resolution === 'hour' ? `${day}T${at('hour')}` : day;
 }
 
-function emptyTotals(): UsageTotals {
+export function emptyTotals(): UsageTotals {
     return { ...EMPTY_TOTALS };
 }
 
-/* Adds to a sum of this module's own; `addTotals` makes a new one for every record. */
-function addInto(sum: UsageTotals, totals: UsageTotals): void {
+/* Adds to a sum the caller made itself; `addTotals` makes a new one for every record. */
+export function addInto(sum: UsageTotals, totals: UsageTotals): void {
     sum.calls += totals.calls;
     sum.input += totals.input;
     sum.cacheRead += totals.cacheRead;
@@ -68,10 +72,10 @@ function addInto(sum: UsageTotals, totals: UsageTotals): void {
 const QUARTER_MS = 15 * 60_000;
 const DAY_MS = 24 * 60 * 60_000;
 
-/* A day or an hour of the chart, with its buckets by provider, model and account. */
+/* A day or an hour of the chart, with its cells by directory and then by provider, model and account. */
 interface Slot {
     name: string;
-    buckets: Map<string, BucketAccumulator>;
+    cells: Map<string, Map<string, Cell>>;
 }
 
 /*
@@ -94,7 +98,7 @@ function slotReader({ timeZone, resolution, from, to }: UsageSummaryPayload): (t
             if (day < from || day > to) {
                 slot = null;
             } else {
-                slot = slots.get(name) ?? { name, buckets: new Map() };
+                slot = slots.get(name) ?? { name, cells: new Map() };
                 slots.set(name, slot);
             }
 
@@ -106,7 +110,7 @@ function slotReader({ timeZone, resolution, from, to }: UsageSummaryPayload): (t
 }
 
 /* A price holds for a model and tier on one day, since the review alias goes by the date. */
-function priceReader(prices: PriceBook): (record: UsageRecord) => PriceLookup {
+export function priceReader(prices: PriceBook): (record: UsageRecord) => PriceLookup {
     const days = new Map<number, Map<string, PriceLookup>>();
 
     return ({ model, serviceTier, timestampMs }) => {
@@ -130,11 +134,8 @@ function priceReader(prices: PriceBook): (record: UsageRecord) => PriceLookup {
     };
 }
 
-interface BucketAccumulator {
-    slot: string;
-    provider: UsageProvider;
-    model: string;
-    account: string | null;
+/* What a group of records adds up to. The sessions are kept by key, since one that returns on another day or under another model counts once. */
+interface Tally {
     totals: UsageTotals;
     costUsd: number;
     priced: boolean;
@@ -142,99 +143,115 @@ interface BucketAccumulator {
     sessions: Set<string>;
 }
 
-interface ModelAccumulator {
+interface ModelTally extends Tally {
     provider: UsageProvider;
     model: string;
-    account: string | null;
-    totals: UsageTotals;
-    costUsd: number;
-    priced: boolean;
 }
 
-interface ProjectAccumulator {
-    folder: string;
-    name: string;
-    projectId: string | null;
-    byProvider: Map<UsageProvider, { costUsd: number; tokens: number }>;
-    totals: UsageTotals;
-    costUsd: number;
-}
-
-interface ModelRow extends ModelAccumulator {
+/* The smallest group: what one model did under one account, in one directory and one slot. Every other group is a sum of these. */
+interface Cell extends ModelTally {
+    slot: string;
+    cwd: string;
+    account: string;
     /* The basis of the first record of a model prices the whole row: a model has one price. */
     basis: UsagePriceBasis;
     pricedAs: string | null;
 }
 
-function foldBucket(
-    buckets: BucketAccumulator[],
-    slot: Slot,
-    key: string,
-    record: UsageRecord,
-    account: string | null,
-    price: ModelPrice | null,
-    cost: number
-): void {
-    let bucket = slot.buckets.get(key);
+interface ProjectTally extends Tally {
+    folder: string;
+    name: string;
+    projectId: string | null;
+    byProvider: Map<UsageProvider, Tally>;
+    models: Map<string, ModelTally>;
+}
 
-    if (bucket === undefined) {
-        bucket = {
-            slot: slot.name,
-            provider: record.provider,
-            model: record.model,
-            account,
-            totals: emptyTotals(),
-            costUsd: 0,
-            priced: false,
-            cacheSavingsUsd: 0,
-            sessions: new Set()
-        };
+interface SlotTally {
+    slot: string;
+    byProvider: Map<UsageProvider, Tally>;
+    projects: Map<string, Tally>;
+}
 
-        slot.buckets.set(key, bucket);
-        buckets.push(bucket);
+function emptyTally(): Tally {
+    return { totals: emptyTotals(), costUsd: 0, priced: false, cacheSavingsUsd: 0, sessions: new Set() };
+}
+
+function tallyInto(tally: Tally, cell: Tally): void {
+    addInto(tally.totals, cell.totals);
+    tally.costUsd += cell.costUsd;
+    tally.priced ||= cell.priced;
+    tally.cacheSavingsUsd += cell.cacheSavingsUsd;
+
+    for (const session of cell.sessions) {
+        tally.sessions.add(session);
+    }
+}
+
+function reach<Key, Value>(map: Map<Key, Value>, key: Key, make: () => Value): Value {
+    let value = map.get(key);
+
+    if (value === undefined) {
+        value = make();
+        map.set(key, value);
     }
 
-    addInto(bucket.totals, record.totals);
-    bucket.costUsd += cost;
-    bucket.priced ||= price !== null || record.costUsd !== undefined;
-    bucket.cacheSavingsUsd += price === null ? 0 : cacheSavingsOf(record.totals, price);
+    return value;
+}
+
+/* Counts one record, straight into its cell: there are far more records than cells, so only this runs for each. */
+function countInto(cell: Cell, record: UsageRecord, { price }: PriceLookup): void {
+    addInto(cell.totals, record.totals);
+    cell.costUsd += record.costUsd ?? (price === null ? 0 : costOf(record.totals, price));
+    cell.priced ||= price !== null || record.costUsd !== undefined;
+    cell.cacheSavingsUsd += price === null ? 0 : cacheSavingsOf(record.totals, price);
 
     if (record.sessionId !== '') {
-        bucket.sessions.add(record.sessionId);
+        cell.sessions.add(sessionKey(record.provider, record.sessionId));
     }
 }
 
-function foldModel(models: Map<string, ModelRow>, key: string, record: UsageRecord, account: string | null, lookup: PriceLookup, cost: number): void {
-    let model = models.get(key);
-
-    if (model === undefined) {
-        model = {
-            provider: record.provider,
-            model: record.model,
-            account,
-            totals: emptyTotals(),
-            costUsd: 0,
-            priced: false,
-            // A cost the CLI reported is the bill itself, not a price looked up for the model.
-            basis: record.costUsd === undefined ? lookup.basis : 'exact',
-            pricedAs: record.costUsd === undefined ? lookup.pricedAs : null
-        };
-
-        models.set(key, model);
-    }
-
-    addInto(model.totals, record.totals);
-    model.costUsd += cost;
-    model.priced ||= lookup.price !== null || record.costUsd !== undefined;
+function tallied({ totals, costUsd, priced, cacheSavingsUsd, sessions }: Tally) {
+    return { totals, costUsd: priced ? costUsd : null, cacheSavingsUsd, sessions: sessions.size };
 }
 
-function foldProject(project: ProjectAccumulator, record: UsageRecord, cost: number): void {
-    addInto(project.totals, record.totals);
-    project.costUsd += cost;
-    const share = project.byProvider.get(record.provider) ?? { costUsd: 0, tokens: 0 };
-    share.costUsd += cost;
-    share.tokens += totalTokensOf(record.totals);
-    project.byProvider.set(record.provider, share);
+function dearestFirst(a: { costUsd: number | null }, b: { costUsd: number | null }): number {
+    return (b.costUsd ?? -1) - (a.costUsd ?? -1);
+}
+
+function providerTotals(provider: UsageProvider, accounts: ReadonlyMap<string, Tally>): UsageProviderTotals {
+    const sessions = new Set([...accounts.values()].flatMap((account) => [...account.sessions]));
+
+    return {
+        provider,
+        sessions: sessions.size,
+        accounts: [...accounts].map(([account, tally]) => ({ account, ...tallied(tally) })).sort(dearestFirst)
+    };
+}
+
+function projectRow({ folder, name, projectId, byProvider, models, ...tally }: ProjectTally): UsageProject {
+    return {
+        folder,
+        name,
+        projectId,
+        byProvider: Object.fromEntries(
+            [...byProvider].map(([provider, { costUsd, totals, sessions }]) => [provider, { costUsd, tokens: totalTokensOf(totals), sessions: sessions.size }])
+        ),
+        ...tallied(tally),
+        costUsd: tally.costUsd,
+        models: [...models.values()].map(({ provider, model, ...rest }) => ({ provider, model, ...tallied(rest) })).sort(dearestFirst)
+    };
+}
+
+function slotRow({ slot, byProvider, projects }: SlotTally): UsageSlot {
+    return {
+        slot,
+        sessionsByProvider: Object.fromEntries([...byProvider].map(([provider, { sessions }]) => [provider, sessions.size])),
+        projects: [...projects].map(([folder, tally]) => {
+            const { totals, ...rest } = tallied(tally);
+
+            return { folder, tokens: totalTokensOf(totals), output: totals.output, ...rest };
+        })
+    };
 }
 
 /* The account a record was made under, the default one under its CLI's kind. */
@@ -243,31 +260,26 @@ export function accountOfRecord(record: UsageRecord): string {
 }
 
 /*
- * Every record of the period folded three ways at once: per slot for the chart, per model for the
- * breakdown and its price basis, and per folder for the projects. The three cannot be derived from
- * one another without a bucket per slot times model times project, which is a table nobody reads.
+ * Every record of the period, first counted into cells of one slot, directory, model and account,
+ * then folded per slot for the chart, per model, per folder and per account. The cells stay here:
+ * all of them together are a table nobody reads.
  */
 export async function aggregate(
     records: readonly UsageRecord[],
     payload: UsageSummaryPayload,
     prices: PriceBook,
-    known: readonly KnownProject[]
+    resolver: ProjectResolver
 ): Promise<Aggregation> {
     const slotAt = slotReader(payload);
     const priceOf = priceReader(prices);
-    const buckets: BucketAccumulator[] = [];
-    const models = new Map<string, ModelRow>();
-    const projects = new Map<string, ProjectAccumulator>();
-    const sessions = new Set<string>();
-    const resolver = new ProjectResolver(known);
-    const folders = new Map<string, string>();
+    const cells: Cell[] = [];
     // A filter splits buckets and models per account; without one they fold the way they did before accounts.
     const only = payload.accounts === undefined ? null : new Set(payload.accounts);
 
     for (const record of records) {
-        const account = only === null ? null : accountOfRecord(record);
+        const account = accountOfRecord(record);
 
-        if (only !== null && !only.has(account!)) {
+        if (only !== null && !only.has(account)) {
             continue;
         }
 
@@ -277,43 +289,77 @@ export async function aggregate(
             continue;
         }
 
+        const { provider, model, cwd } = record;
         const lookup = priceOf(record);
-        const cost = record.costUsd ?? (lookup.price === null ? 0 : costOf(record.totals, lookup.price));
-        const key = `${record.provider}\0${record.model}\0${account ?? ''}`;
-        foldBucket(buckets, slot, key, record, account, lookup.price, cost);
-        foldModel(models, key, record, account, lookup, cost);
+        const inFolder = reach(slot.cells, cwd, () => new Map<string, Cell>());
 
-        if (record.sessionId !== '') {
-            sessions.add(`${record.provider}\0${record.sessionId}`);
-        }
+        const cell = reach(inFolder, `${provider}\0${model}\0${account}`, () => {
+            // A cost the CLI reported is the bill itself, not a price looked up for the model.
+            const { basis, pricedAs } = record.costUsd === undefined ? lookup : { basis: 'exact' as const, pricedAs: null };
+            const made: Cell = { slot: slot.name, cwd, provider, model, account, basis, pricedAs, ...emptyTally() };
+            cells.push(made);
 
-        let folder = folders.get(record.cwd);
+            return made;
+        });
 
-        if (folder === undefined) {
-            const resolved = await resolver.resolve(record.cwd);
-            folder = resolved.folder;
-            folders.set(record.cwd, folder);
-
-            if (!projects.has(folder)) {
-                projects.set(folder, { folder, name: resolved.name, projectId: resolved.projectId, byProvider: new Map(), totals: emptyTotals(), costUsd: 0 });
-            }
-        }
-
-        foldProject(projects.get(folder)!, record, cost);
+        countInto(cell, record, lookup);
     }
 
+    const buckets = new Map<string, Cell>();
+    const models = new Map<string, Cell>();
+    const projects = new Map<string, ProjectTally>();
+    const providers = new Map<UsageProvider, Map<string, Tally>>();
+    const slots = new Map<string, SlotTally>();
+    const sessions = new Set<string>();
+    // The cells name the same handful of directories over and over, and resolving one reads the disk.
+    const folders = new Map<string, string>();
+
+    for (const cell of cells) {
+        const { provider, model, account, cwd } = cell;
+        const key = `${provider}\0${model}\0${only === null ? '' : account}`;
+        tallyInto(
+            reach(buckets, `${cell.slot}\0${key}`, () => ({ ...cell, ...emptyTally() })),
+            cell
+        );
+        tallyInto(
+            reach(models, key, () => ({ ...cell, ...emptyTally() })),
+            cell
+        );
+
+        const accounts = reach(providers, provider, () => new Map<string, Tally>());
+        tallyInto(reach(accounts, account, emptyTally), cell);
+
+        let folder = folders.get(cwd);
+
+        if (folder === undefined) {
+            const resolved = await resolver.resolve(cwd);
+            folder = resolved.folder;
+            folders.set(cwd, folder);
+            reach(projects, folder, () => ({ ...resolved, byProvider: new Map(), models: new Map(), ...emptyTally() }));
+        }
+
+        const project = projects.get(folder)!;
+        tallyInto(project, cell);
+        tallyInto(reach(project.byProvider, provider, emptyTally), cell);
+        tallyInto(
+            reach(project.models, `${provider}\0${model}`, () => ({ provider, model, ...emptyTally() })),
+            cell
+        );
+
+        const slot = reach(slots, cell.slot, (): SlotTally => ({ slot: cell.slot, byProvider: new Map(), projects: new Map() }));
+        tallyInto(reach(slot.byProvider, provider, emptyTally), cell);
+        tallyInto(reach(slot.projects, folder, emptyTally), cell);
+
+        for (const session of cell.sessions) {
+            sessions.add(session);
+        }
+    }
+
+    const accountOf = ({ account }: Cell): { account?: string } => (only === null ? {} : { account });
+
     return {
-        buckets: buckets
-            .map((bucket) => ({
-                slot: bucket.slot,
-                provider: bucket.provider,
-                model: bucket.model,
-                ...(bucket.account === null ? {} : { account: bucket.account }),
-                totals: bucket.totals,
-                costUsd: bucket.priced ? bucket.costUsd : null,
-                cacheSavingsUsd: bucket.cacheSavingsUsd,
-                sessions: bucket.sessions.size
-            }))
+        buckets: [...buckets.values()]
+            .map((bucket) => ({ slot: bucket.slot, provider: bucket.provider, model: bucket.model, ...accountOf(bucket), ...tallied(bucket) }))
             .sort(
                 (a, b) =>
                     a.slot.localeCompare(b.slot) ||
@@ -322,26 +368,20 @@ export async function aggregate(
                     (a.account ?? '').localeCompare(b.account ?? '')
             ),
         models: [...models.values()]
-            .map((model) => ({
-                provider: model.provider,
-                model: model.model,
-                ...(model.account === null ? {} : { account: model.account }),
-                totals: model.totals,
-                costUsd: model.priced ? model.costUsd : null,
-                priceBasis: model.basis,
-                pricedAs: model.pricedAs
+            .map((row) => ({
+                provider: row.provider,
+                model: row.model,
+                ...accountOf(row),
+                totals: row.totals,
+                costUsd: row.priced ? row.costUsd : null,
+                priceBasis: row.basis,
+                pricedAs: row.pricedAs,
+                sessions: row.sessions.size
             }))
-            .sort((a, b) => (b.costUsd ?? -1) - (a.costUsd ?? -1)),
-        projects: [...projects.values()]
-            .map((project) => ({
-                folder: project.folder,
-                name: project.name,
-                projectId: project.projectId,
-                byProvider: Object.fromEntries(project.byProvider),
-                totals: project.totals,
-                costUsd: project.costUsd
-            }))
-            .sort((a, b) => b.costUsd - a.costUsd),
+            .sort(dearestFirst),
+        projects: [...projects.values()].map(projectRow).sort(dearestFirst),
+        providers: [...providers].map(([provider, accounts]) => providerTotals(provider, accounts)),
+        slots: [...slots.values()].map(slotRow).sort((a, b) => a.slot.localeCompare(b.slot)),
         sessions: sessions.size
     };
 }

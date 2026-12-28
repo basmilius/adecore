@@ -1,3 +1,4 @@
+import { shortcut } from '@adecore/ui';
 import type { Engine, ValueKind } from '../protocol/index.ts';
 import {
     equalsCondition,
@@ -5,13 +6,16 @@ import {
     memberCondition,
     notEqualsCondition,
     orderByClause,
-    parseOrderByLoose,
+    parseOrderBy,
     quoteIdentifier,
     sqlLiteral,
     type ColumnSort,
     type LiteralValue,
     type SortDirection
 } from '../sql.ts';
+
+/* The key the field shows as its hint, which the view around it binds. */
+export const FOCUS_SHORTCUT = /* @__PURE__ */ shortcut('Mod+F');
 
 /* A condition of the WHERE: `text` is what the chip shows and what editing it starts from, `sql` what goes to the server. */
 export interface FilterChip {
@@ -48,7 +52,9 @@ export type Suggestion =
 
 const SUGGESTED_COLUMNS = 4;
 
-const OR = /\bor\b/i;
+/* What binds weaker than AND. MySQL reads `||` as OR. */
+const WEAKER_THAN_AND = /\bx?or\b|\|\|/i;
+const COMMENT_START = /--|#|\/\*/;
 const BARE_NAME = /^[A-Za-z_][\w$]*$/;
 const WORD = /^(`(?:[^`]|``)+`|"(?:[^"]|"")+"|[A-Za-z_][\w$]*)\s*([\s\S]*)$/;
 const COMPARE = /^(==|=|<>|!=|<=|>=|<|>)\s*([\s\S]+)$/;
@@ -81,7 +87,16 @@ export function identifierText(name: string): string {
     return BARE_NAME.test(name) ? name : `"${name.replaceAll('"', '""')}"`;
 }
 
-/* The conditions AND-ed together, each in parentheses when it holds an OR and there is more than one. */
+/* A condition as one operand of an AND. The newline keeps a trailing line comment from swallowing what follows. */
+function operandOf(sql: string): string {
+    if (COMMENT_START.test(sql)) {
+        return `(${sql}\n)`;
+    }
+
+    return WEAKER_THAN_AND.test(sql) ? `(${sql})` : sql;
+}
+
+/* The conditions AND-ed together. Only one that needs parentheses gets them, since the text of a remembered WHERE is compared with this one. */
 export function chipsToWhere(chips: readonly Chip[]): string {
     const conditions = chips
         .filter(isFilter)
@@ -92,7 +107,7 @@ export function chipsToWhere(chips: readonly Chip[]): string {
         return conditions[0] ?? '';
     }
 
-    return conditions.map((sql) => (OR.test(sql) ? `(${sql})` : sql)).join(' AND ');
+    return conditions.map(operandOf).join(' AND ');
 }
 
 /* The sort chips in order, each quoted for the engine; a raw ORDER BY keeps its place among them. */
@@ -164,7 +179,7 @@ export function sortChipsOf(engine: Engine, orderBy: string): Chip[] {
         return [];
     }
 
-    const sorts = parseOrderByLoose(engine, text);
+    const sorts = parseOrderBy(engine, text);
 
     return sorts === null ? [{ kind: 'order', text }] : sorts.map(sortChip);
 }
@@ -319,7 +334,7 @@ export function matchColumns(columns: readonly CommandColumn[], typed: string, l
  * What the popup under the field offers for the text: the condition it already is, then for each
  * matching column to filter, sort or jump to it, and last the text as plain SQL. Empty text offers nothing.
  */
-export function suggest(engine: Engine, text: string, columns: readonly CommandColumn[], limit = SUGGESTED_COLUMNS): Suggestion[] {
+export function suggest(engine: Engine, text: string, columns: readonly CommandColumn[]): Suggestion[] {
     const typed = text.trim();
 
     if (typed === '') {
@@ -339,7 +354,7 @@ export function suggest(engine: Engine, text: string, columns: readonly CommandC
     }
 
     if (NAME_BEING_TYPED.test(text)) {
-        for (const column of matchColumns(columns, typed, limit)) {
+        for (const column of matchColumns(columns, typed)) {
             suggestions.push({ kind: 'filter', column }, { kind: 'sort', column }, { kind: 'jump', column });
         }
     }

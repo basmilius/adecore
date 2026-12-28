@@ -41,7 +41,7 @@ The host answers a target with a `UiLinkResolution`, which `UiLinkResolutionSche
 
 `state` is a closed set; `code` is open for host codes. A client words the codes it knows and shows `reason` for others.
 
-`status` is open text too, so a host may send a value this version does not list. A Node chip draws `running`, `needsYou` and `done` as a dot with the state in words, and ignores any other value. Leave it out for a target that has no such state.
+`status` is open text too, so a host may send a value this version does not list. A Node writes `running`, `needsYou` and `done` in words beside its chip, and ignores any other value. Leave it out for a target that has no such state.
 
 A component may link as another one. The catalog says so in its `link`: the name of the target type when the props carry the same names (`Leaf` and `Change`), or `{ type, props }` where they differ, as `CodeBlock` maps `file` to `path` and `start` to `line`.
 
@@ -56,7 +56,7 @@ With `@adecore/agents`, the optional `ChatUiHost.link(info, access, target)` res
 
 ## The page's part
 
-A link reads as plain text until the host answers. In agents-react, `useUiLinks` asks `intelligentUi.link` for visible targets whose inputs or readings changed, and checks the stored node again on every click before calling `intelligentUi.openLink`. `openLink` receives the resolution, not the agent's target, so it opens what the host checked.
+A link reads as plain text until the host answers. In agents-react, `useUiLinks` asks `intelligentUi.link` for visible targets whose inputs or readings changed, and checks the stored node again on every click before calling `intelligentUi.openLink`. `openLink` receives the resolution, not the agent's target, so it opens what the host checked. A link the host has not answered for yet, or whose check failed, carries `link-unchecked`; a failed check runs again after ten seconds.
 
 ## Open diffs
 

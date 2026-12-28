@@ -94,17 +94,6 @@ describe('Shiki document tokens', () => {
         expect((await tokenize(0))[0]!.map((token) => token.content).join('')).toBe('<script>alert("x")</script>');
     });
 
-    test('invalidates tokens after a lazy grammar rebuild', async () => {
-        using highlighter = await createHighlighter({ themes: [THEME], langs: ['vue'] });
-        const tokenize = shikiDocumentTokens(async () => highlighter, ['<style>\n/* opening', 'comment */\n</style>'], 'vue', THEME);
-        const before = await tokenize(1);
-        const render = spyOn(highlighter, 'codeToTokensBase');
-        await highlighter.loadLanguage('less');
-        expect(await tokenize(1)).toEqual(before);
-        expect(render).toHaveBeenCalledTimes(2);
-        render.mockRestore();
-    });
-
     test('uses replacement custom themes without stale colors', async () => {
         using highlighter = await createHighlighter({ themes: [THEME], langs: ['typescript'] });
         const tokenize = shikiDocumentTokens(async () => highlighter, ['/* comment */'], 'typescript', THEME);

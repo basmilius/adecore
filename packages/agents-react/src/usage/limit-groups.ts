@@ -8,7 +8,7 @@ import {
     type UsageProvider,
     type UsageWindow
 } from '@adecore/agent-contracts';
-import { formatAgo } from '@adecore/ui/format';
+import { formatAgo, formatClock, formatWeekdayClock, isSameDay } from '@adecore/ui/format';
 import i18next from 'i18next';
 import { limitsAccountId } from '../agents/account-limits';
 import { accountName, accountsOfKind, accountStatusLine } from '../agents/accounts';
@@ -129,6 +129,53 @@ export function ringWindows(windows: readonly UsageWindow[]): readonly UsageWind
     const fullest = [...windows].sort((a, b) => b.used - a.used).slice(0, 3);
 
     return windows.filter((window) => fullest.includes(window));
+}
+
+export type UsageLevel = 'spent' | 'low' | 'ok';
+
+/* Decides the color of a window's use wherever it is drawn: red where it is nearly spent, amber where it is worth knowing. */
+export function usageLevel(used: number): UsageLevel {
+    return used >= 0.9 ? 'spent' : used >= 0.7 ? 'low' : 'ok';
+}
+
+/* Room to spare is not news, so it takes the text color. */
+export const TEXT_TONES: Record<UsageLevel, string> = { spent: 'text-status-error', low: 'text-status-needs-you', ok: 'text-text' };
+
+/* When a window resets, by the clock today and with the weekday on another day. */
+export function resetAtLabel(resetsAt: number, now: number): string {
+    return isSameDay(resetsAt, now) ? formatClock(resetsAt) : formatWeekdayClock(resetsAt);
+}
+
+/* The windows that hold an account back now. One that has reset since it was read is empty again. */
+function runningWindows(account: LimitAccount, now: number): readonly UsageWindow[] {
+    return showsWindows(account.entry) ? account.entry!.windows.filter((window) => window.resetsAt === null || window.resetsAt > now) : [];
+}
+
+/* How many accounts have a window that is nearly spent. */
+export function spentAccounts(groups: readonly LimitGroup[], now: number): number {
+    return groups.flatMap((group) => group.accounts).filter((account) => runningWindows(account, now).some((window) => usageLevel(window.used) === 'spent'))
+        .length;
+}
+
+/* The window nearest its limit across every account, once it is worth knowing; null while there is room everywhere. */
+export function fullestWindow(groups: readonly LimitGroup[], now: number): { name: string; window: UsageWindow } | null {
+    const [fullest] = groups
+        .flatMap((group) =>
+            group.accounts.flatMap((account) =>
+                runningWindows(account, now).map((window) => ({
+                    name: group.accounts.length > 1 ? account.name : PROVIDER_LABELS[group.kind],
+                    window
+                }))
+            )
+        )
+        .sort((a, b) => b.window.used - a.window.used);
+
+    return fullest === undefined || usageLevel(fullest.window.used) === 'ok' ? null : fullest;
+}
+
+/* Whether any account has a plan to speak of; one on an API key has none, and never will. */
+export function hasPlans(groups: readonly LimitGroup[]): boolean {
+    return groups.some((group) => group.accounts.some((account) => account.entry?.unavailable?.reason !== 'no-subscription'));
 }
 
 /* The bar as words for whoever cannot see the mark: how much is used and how that stands against an even pace. */

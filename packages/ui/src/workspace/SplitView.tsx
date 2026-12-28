@@ -30,7 +30,7 @@ import {
     type SplitMinimum,
     type SplitRect
 } from './geometry.ts';
-import { splitPanes, updateSplitLayout, type SplitCommand, type SplitLayout, type SplitPane } from './model.ts';
+import { findSplitNode, splitPanes, updateSplitLayout, type SplitCommand, type SplitLayout, type SplitPane } from './model.ts';
 import { rectDropPreview, sameDropPreview, tabDropPreview, type DropPreviewShape } from './preview.ts';
 import { TabStrip, type TabStripItem, type TabStripProps } from './TabStrip.tsx';
 
@@ -493,6 +493,13 @@ export function SplitView({
             return { type: 'swap', sourceId, targetId: target.paneId, viewId };
         }
 
+        const newId = (kind: 'pane' | 'split'): string => `${prefix}-${kind}-${serial.current}`;
+
+        // The prefix and the count start over on every page load, so a stored layout may hold these ids already.
+        while (findSplitNode(value.root, newId('pane')) || findSplitNode(value.root, newId('split'))) {
+            serial.current++;
+        }
+
         return {
             type: 'move',
             sourceId,
@@ -500,8 +507,8 @@ export function SplitView({
             targetId: target.paneId,
             side: target.side,
             index: target.index,
-            newPaneId: `${prefix}-pane-${serial.current}`,
-            splitId: `${prefix}-split-${serial.current}`
+            newPaneId: newId('pane'),
+            splitId: newId('split')
         };
     };
 
@@ -551,10 +558,6 @@ export function SplitView({
             };
         }
 
-        if (header === 0) {
-            return { target, shape: rectDropPreview(rect) };
-        }
-
         const tabWidth = Math.min(rect.width, (drag.current?.width ?? 128) / (measurement.scaleX || 1));
         const next = tabRects[index ?? tabRects.length];
         const left = next?.left ?? tabRects.at(-1)?.right ?? measurement.left + rect.x * measurement.scaleX;
@@ -597,11 +600,8 @@ export function SplitView({
         if (next) {
             dispatch({ type: 'focus', paneId: next.pane.id });
             const element = paneElement(root.current, 'splitPane', next.pane.id);
-            element?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
-
-            if (!showTabs) {
-                element?.focus();
-            }
+            const tab = showTabs ? element?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]') : null;
+            (tab ?? element)?.focus();
         }
     };
 

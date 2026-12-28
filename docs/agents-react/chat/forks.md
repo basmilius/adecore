@@ -8,7 +8,9 @@ import { forkPayload, forkPointLabel, forkPointOf, forkRefusal, lastSettledTurn 
 
 ## Whether a fork can start
 
-`forkRefusal(info, turn, host)` says why a chat cannot be forked after this turn right now, or returns `null` when it can. `host` is the row of `useProviders` (or `providersOf(scopeId)`). A fork needs a turn of a CLI whose provider reports the `fork` capability (`canForkWith(provider)`; Claude Code and Codex, whose CLIs keep the conversation), a session the CLI named, and no turn running, since a growing transcript cannot be copied. Until the host answered `provider.list`, the CLI is not what refuses.
+`forkRefusal(info, turn, host)` says why a chat cannot be forked after this turn right now, or returns `null` when it can. `host` is the row of `useProviders` (or `providersOf(scopeId)`). A fork needs a settled turn and no turn running, since a growing transcript cannot be copied. A fork on the chat's own provider also needs its `fork` capability (`canForkWith(provider)`; Claude Code and Codex, whose CLIs keep the conversation) and a session the CLI named. A chat on a provider without that capability, or on one the host no longer lists, can still go on with another provider, which reads the conversation as text. Until the host answered `provider.list`, the CLI is not what refuses.
+
+`forkTargets(providers, source)` returns the providers a fork can go on with: installed, able to chat and with the `fork` capability. The chat's own provider is missing from it when it cannot fork, or when `source`, the thread's info, has no `agentSessionId`, so start the picker of your dialog on the first one that is there. `forkPayload` sends the provider only when it differs.
 
 `summaryRefusal({ busy, originalPresent })` says why a fork cannot write a summary back to its original right now: the original is gone, or a turn runs.
 

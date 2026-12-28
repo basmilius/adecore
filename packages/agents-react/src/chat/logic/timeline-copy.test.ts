@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { ChatAssistantItem, ChatToolItem, ChatUserItem } from '@adecore/agent-contracts';
 import type { TimelineRow } from '../../host/timeline-row';
+import { turnCounts } from './timeline';
 import { markdownOf, messageTextOf, stripMarkdown } from './timeline-copy';
 
 const user: ChatUserItem = { id: 'u1', kind: 'user', createdAt: 0, turnId: null, text: 'Fix the build' };
@@ -34,6 +35,25 @@ describe('stripMarkdown', () => {
     test('leaves an underscore alone, because identifiers are full of them', () => {
         expect(stripMarkdown('the field is `file_path` and the_other_one')).toBe('the field is file_path and the_other_one');
     });
+
+    test('takes out double underscores around words, and keeps the ones inside a name', () => {
+        expect(stripMarkdown('This is __bold__, **so is __this__** and (__that__).')).toBe('This is bold, so is this and (that).');
+        expect(stripMarkdown('I call mcp__docs__search now.')).toBe('I call mcp__docs__search now.');
+        expect(stripMarkdown('foo__bar in one\n\nand baz__qux')).toBe('foo__bar in one\n\nand baz__qux');
+    });
+
+    test('keeps code as it was written', () => {
+        expect(stripMarkdown('Run `rm -rf dist/*.js build/*.js` in `__init__.py`.')).toBe('Run rm -rf dist/*.js build/*.js in __init__.py.');
+        expect(stripMarkdown('```bash\n# clean\nrm -rf dist/*.js build/*.js\n```')).toBe('# clean\nrm -rf dist/*.js build/*.js');
+        expect(stripMarkdown('~~~md\n> **kept** [a](b)\n~~~')).toBe('> **kept** [a](b)');
+        expect(stripMarkdown('Before:\n\n    # indented\n    a = b * c * d')).toBe('Before:\n\n# indented\na = b * c * d');
+        expect(stripMarkdown('A ``tick ` inside`` and [`a[0]`](x.ts).')).toBe('A tick ` inside and a[0].');
+    });
+
+    test('keeps the indentation inside code that stands in a list or a quote', () => {
+        expect(stripMarkdown('- run\n\n  ```py\n  if a:\n      # b\n  ```')).toBe('- run\n\nif a:\n    # b');
+        expect(stripMarkdown('> ```sh\n> # one\n> two\n> ```')).toBe('# one\ntwo');
+    });
 });
 
 describe('messageTextOf', () => {
@@ -49,7 +69,14 @@ describe('messageTextOf', () => {
     });
 
     test('a group of calls hands over every output it has', () => {
-        const row: TimelineRow = { kind: 'work-group', id: 'r5', tools: [tool({}), tool({ id: 't2', output: null })], summary: '2 calls', expanded: false };
+        const row: TimelineRow = {
+            kind: 'work-group',
+            id: 'r5',
+            tools: [tool({}), tool({ id: 't2', output: null })],
+            summary: '2 calls',
+            expanded: false,
+            toggleId: 'r5'
+        };
         expect(messageTextOf(row)).toBe('ok');
     });
 
@@ -59,12 +86,14 @@ describe('messageTextOf', () => {
         const running = tool({ output: null, state: 'running', progress: { startedAt: 0, description: null, output: colored } });
         expect(messageTextOf({ kind: 'work', id: 'settled', tool: settled })).toBe('PASS\n');
         expect(messageTextOf({ kind: 'work-live', id: 'live', tool: running })).toBe('PASS\n');
-        expect(messageTextOf({ kind: 'work-group', id: 'group', tools: [settled, running], summary: '2 calls', expanded: false })).toBe('PASS\n\n\nPASS\n');
+        expect(messageTextOf({ kind: 'work-group', id: 'group', tools: [settled, running], summary: '2 calls', expanded: false, toggleId: 'group' })).toBe(
+            'PASS\n\n\nPASS\n'
+        );
     });
 
     test('a row that is a divider or a fold carries no message', () => {
         expect(messageTextOf({ kind: 'compaction', id: 'r6', preTokens: 10 })).toBeNull();
-        expect(messageTextOf({ kind: 'working', id: 'r7', startedAt: 0 })).toBeNull();
+        expect(messageTextOf({ kind: 'working', id: 'r7', turnId: 't1', startedAt: 0, counts: turnCounts([]) })).toBeNull();
     });
 });
 

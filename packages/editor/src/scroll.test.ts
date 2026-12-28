@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { type ScrollKind, type ScrollRequest, scrollPosition } from './scroll.ts';
 
 /* A view 400px tall over 20px lines, in a document of 1000 lines. */
-function request(line: number, view: { x?: number; y: number }, extra: Partial<ScrollRequest> = {}): ScrollRequest {
+function request(line: number, view: { x?: number; y: number }): ScrollRequest {
     const y = line * 20;
 
     return {
@@ -13,14 +13,12 @@ function request(line: number, view: { x?: number; y: number }, extra: Partial<S
         charWidth: 8,
         topBound: Math.max(0, y - 20),
         bottomBound: y + 40,
-        refrain: false,
-        horizontal: true,
-        ...extra
+        horizontal: true
     };
 }
 
-function at(kind: ScrollKind, line: number, viewY: number, extra: Partial<ScrollRequest> = {}): number {
-    return scrollPosition(request(line, { y: viewY }, extra), kind).y;
+function at(kind: ScrollKind, line: number, viewY: number): number {
+    return scrollPosition(request(line, { y: viewY }), kind).y;
 }
 
 describe('keeping a target in view', () => {
@@ -53,19 +51,11 @@ describe('keeping a target in view', () => {
 describe('jumping to a target', () => {
     test('puts a target out of view a third from the top', () => {
         expect(at('center', 100, 0)).toBe(2000 - 133);
-        expect(at('makeVisible', 100, 0)).toBe(2000 - 133);
     });
 
-    test('leaves a target in view alone when it only has to be made visible', () => {
-        expect(at('makeVisible', 10, 0)).toBe(0);
-        expect(at('makeVisible', 19, 0)).toBe(380 - 133);
-    });
-
-    test('centers always, unless asked to refrain from scrolling a target that is in view', () => {
+    test('puts a target already in view a third from the top as well', () => {
         expect(at('center', 10, 0)).toBe(200 - 133);
         expect(at('center', 15, 0)).toBe(300 - 133);
-        expect(at('center', 15, 0, { refrain: true })).toBe(0);
-        expect(at('center', 100, 0, { refrain: true })).toBe(2000 - 133);
     });
 
     test('keeps going down or up the same way when it steps through results', () => {
@@ -77,17 +67,12 @@ describe('jumping to a target', () => {
 });
 
 describe('sideways', () => {
-    const side = (x: number, viewX: number, kind: ScrollKind = 'relative'): number =>
-        scrollPosition({ ...request(0, { x: viewX, y: 0 }), target: { x, y: 0 } }, kind).x;
+    const side = (x: number, viewX: number): number => scrollPosition({ ...request(0, { x: viewX, y: 0 }), target: { x, y: 0 } }, 'relative').x;
 
     test('keeps three characters in view next to the target', () => {
         expect(side(400, 0)).toBe(0);
         expect(side(790, 0)).toBe(790 + 24 - 800);
         expect(side(100, 400)).toBe(100 - 24);
-    });
-
-    test('goes back to the start when making visible what is near it', () => {
-        expect(side(50, 400, 'makeVisible')).toBe(0);
     });
 
     test('is left alone in a wrapped view', () => {

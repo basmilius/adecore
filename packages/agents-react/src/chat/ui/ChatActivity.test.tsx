@@ -4,15 +4,13 @@ import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { ChatThreadInfo, ChatThreadItem } from '../../chat-sink';
 import { ChatHostProvider, type ChatHost } from '../../host/host';
-import { ChatScopeContext, type ChatScope } from '../../scope';
+import { lendPage } from '../../page-globals.fixture.test';
+import { ChatScopeContext } from '../../scope';
+import { testScope } from '../../scope.fixture.test';
 import { useChats } from '../../state/chats';
 import { ChatActivity } from './ChatActivity';
 
-const scope = {
-    id: 'activity-test',
-    keyOf: (chatId: string) => `activity-test/${chatId}`,
-    owns: (key: string) => key.startsWith('activity-test/')
-} as unknown as ChatScope;
+const scope = testScope('activity-test');
 
 function infoOf(chatId: string, status: string): ChatThreadInfo {
     return { chatId, provider: 'claude', status, activeTurnId: null, background: [] } as unknown as ChatThreadInfo;
@@ -65,15 +63,7 @@ const noTasks: Partial<ChatHost> = { tasks: { useTasks: () => undefined, useTask
 /* Draws `node` on a page of its own, and forgets the chats of this scope and the page's globals afterwards. */
 async function onPage(host: Partial<ChatHost>, node: ReactNode, run: (page: ReturnType<typeof createPage>) => Promise<void>): Promise<void> {
     const page = createPage();
-    const fromPage = ['window', 'document', 'Node', 'Element', 'HTMLElement'] as const;
-    const names = [...fromPage, 'IS_REACT_ACT_ENVIRONMENT'] as const;
-    const previous = names.map((name) => Object.getOwnPropertyDescriptor(globalThis, name));
-
-    for (const name of fromPage) {
-        Object.defineProperty(globalThis, name, { value: name === 'window' ? page.window : page.window[name], configurable: true });
-    }
-
-    Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { value: true, configurable: true });
+    const restoreGlobals = lendPage(page);
     const root = createRoot(page.host);
 
     try {
@@ -88,16 +78,7 @@ async function onPage(host: Partial<ChatHost>, node: ReactNode, run: (page: Retu
     } finally {
         await act(async () => root.unmount());
         useChats.getState().forgetWhere((key) => key.startsWith('activity-test/'));
-
-        names.forEach((name, index) => {
-            const descriptor = previous[index];
-
-            if (descriptor === undefined) {
-                Reflect.deleteProperty(globalThis, name);
-            } else {
-                Object.defineProperty(globalThis, name, descriptor);
-            }
-        });
+        restoreGlobals();
     }
 }
 

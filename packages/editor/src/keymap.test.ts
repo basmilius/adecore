@@ -46,6 +46,11 @@ describe('chordMatches', () => {
             expect(chordMatches(chord('7', { ctrl: true, alt: true }), key('{', { ...both, code: 'Digit7' }), false)).toBe(false);
         });
 
+        test('matches a letter that sits on another key than on QWERTY', () => {
+            const event = key('q', { ...both, code: 'KeyA', getModifierState: altGraph });
+            expect(chordMatches(chord('Q', { ctrl: true, alt: true }), event, false)).toBe(true);
+        });
+
         test('never applies on Apple platforms', () => {
             const event = key('œ', { ...both, code: 'KeyQ', getModifierState: altGraph });
             expect(chordMatches(chord('Q', { ctrl: true, alt: true }), event, true)).toBe(true);
@@ -72,6 +77,45 @@ describe('chordMatches', () => {
     test('matches a named key by its name and a physical modifier as it is', () => {
         expect(chordMatches(chord('ArrowLeft', { ctrl: true }), key('ArrowLeft', { ctrlKey: true }), true)).toBe(true);
         expect(chordMatches(chord('ArrowLeft', { ctrl: true }), key('ArrowRight', { ctrlKey: true }), true)).toBe(false);
+    });
+});
+
+describe('a mark on another layout', () => {
+    // [layout, what the key types, its place, Shift held, the key of the shortcut it is]
+    const LAYOUTS: Array<[string, string, string, boolean, string]> = [
+        ['Dvorak', ',', 'KeyW', false, ','],
+        ['Dvorak', '.', 'KeyE', false, '.'],
+        ['Dvorak', '>', 'KeyE', true, '.'],
+        ['Dvorak', "'", 'KeyQ', false, "'"],
+        ['Dvorak', ';', 'KeyZ', false, ';'],
+        ['Dvorak', '/', 'BracketLeft', false, '/'],
+        ['Dvorak', '[', 'Minus', false, '['],
+        ['Dvorak', 'w', 'Comma', false, 'W'],
+        ['Colemak', ';', 'KeyP', false, ';'],
+        ['AZERTY', ',', 'KeyM', false, ','],
+        ['AZERTY', '?', 'KeyM', true, ','],
+        ['AZERTY', ';', 'Comma', false, ';'],
+        ['AZERTY', '.', 'Comma', true, ';'],
+        ['AZERTY', 'm', 'Semicolon', false, 'M'],
+        ['QWERTY', ',', 'Comma', false, ','],
+        ['QWERTY', '>', 'Period', true, '.'],
+        ['QWERTZ', ',', 'Comma', false, ','],
+        ['QWERTZ', ';', 'Comma', true, ','],
+        ['QWERTZ', ':', 'Period', true, '.'],
+        ['Russian', '.', 'Slash', false, '/'],
+        ['Russian', 'б', 'Comma', false, ','],
+        ['Greek', ';', 'KeyQ', false, 'Q'],
+        ['Hebrew', '/', 'KeyQ', false, 'Q'],
+        ['Hebrew', "'", 'KeyW', false, 'W']
+    ];
+
+    test.each(LAYOUTS)('%s: %p on %s, Shift %p, is %s', (_layout, typed, code, shiftKey, name) => {
+        expect(chordMatches(chord(name, { mod: true, shift: shiftKey }), key(typed, { ctrlKey: true, shiftKey, code }), false)).toBe(true);
+    });
+
+    test('is no longer the letter of its place, and stays the key itself with Ctrl and Alt', () => {
+        expect(chordMatches(parseChord('Mod+W'), key(',', { metaKey: true, code: 'KeyW' }), true)).toBe(false);
+        expect(chordMatches(parseChord('Mod+Alt+.'), key('.', { ctrlKey: true, altKey: true, code: 'KeyE' }), false)).toBe(true);
     });
 });
 
@@ -158,23 +202,15 @@ describe('the key table', () => {
         expect(keyAction(key('F4'), false)).toBeNull();
     });
 
-    test('binds the template commands like IntelliJ and leaves Surround with Emmet and Save as Live Template without a chord', () => {
-        expect(KEYMAP_IDS.map((id) => [id, chordOf(id, true)]).filter(([id]) => /Template|surround|unwrap|Abbreviation/i.test(id!))).toEqual([
-            ['insertLiveTemplate', 'Mod+J'],
-            ['surroundWith', 'Mod+Alt+T'],
-            ['surroundWithLiveTemplate', 'Mod+Alt+J'],
-            ['unwrap', 'Mod+Shift+Delete'],
-            ['saveAsLiveTemplate', null],
-            ['wrapWithAbbreviation', null]
-        ]);
-        expect(chordOf('insertLiveTemplate', false)).toBe('Mod+J');
-        expect(chordOf('surroundWithLiveTemplate', false)).toBe('Mod+Alt+J');
-        expect(chordOf('unwrap', false)).toBe('Mod+Shift+Delete');
-        expect(chordOf('quickInfo', true)).toBe('Ctrl+J');
-        expect(chordMatches(parseChord('Mod+Shift+Delete'), key('Delete', { metaKey: true, shiftKey: true }), true)).toBe(true);
+    test('follows the letter a layout types, and the place of the key on a layout without Latin letters', () => {
+        const azertyW = key('w', { metaKey: true, code: 'KeyZ' });
+        expect(chordMatches(parseChord('Mod+W'), azertyW, true)).toBe(true);
+        expect(chordMatches(parseChord('Mod+Z'), azertyW, true)).toBe(false);
+        expect(chordMatches(parseChord('Mod+;'), key('m', { metaKey: true, code: 'Semicolon' }), true)).toBe(false);
+        expect(chordMatches(parseChord('Mod+Z'), key('я', { ctrlKey: true, code: 'KeyZ' }), false)).toBe(true);
     });
 
-    test('matches letters and punctuation by the physical key, since Option changes the character on macOS', () => {
+    test('matches Option letters and punctuation by the physical key, since Option changes the character on macOS', () => {
         expect(keyAction(key('¬', { metaKey: true, altKey: true, code: 'KeyL' }), true)).toBeNull();
         expect(chordMatches(parseChord('Mod+Alt+L'), key('¬', { metaKey: true, altKey: true, code: 'KeyL' }), true)).toBe(true);
         expect(chordMatches(parseChord('Mod+Alt+-'), key('\u2013', { metaKey: true, altKey: true, code: 'Minus' }), true)).toBe(true);
@@ -251,11 +287,6 @@ describe('the structural movement keys', () => {
     test('complete the current statement with Mod+Shift+Enter', () => {
         expect(keyAction(key('Enter', { metaKey: true, shiftKey: true }), true)).toEqual({ type: 'command', command: 'completeCurrentStatement' });
         expect(keyAction(key('Enter', { ctrlKey: true, shiftKey: true }), false)).toEqual({ type: 'command', command: 'completeCurrentStatement' });
-    });
-
-    test('go to the last edit location with Mod+Shift+Backspace and give the next one no chord', () => {
-        expect(KEYMAP.lastEditLocation).toMatchObject({ mac: 'Mod+Shift+Backspace', other: 'Mod+Shift+Backspace' });
-        expect(KEYMAP.nextEditLocation).toMatchObject({ mac: null, other: null });
     });
 
     test('paste from history with Mod+Shift+V and as plain text with Mod+Alt+Shift+V', () => {

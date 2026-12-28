@@ -196,7 +196,7 @@ describe('ignoresProjectConfig', () => {
     test('only Claude Code can run without the configuration of its folder', () => {
         expect(providerFor('claude').ignoresProjectConfig).toBe(true);
         expect(providerFor('codex').ignoresProjectConfig).toBe(false);
-        expect(providerFor('opencode' as never).ignoresProjectConfig).toBeUndefined();
+        expect(providerFor('opencode').ignoresProjectConfig).toBeUndefined();
     });
 });
 

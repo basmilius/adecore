@@ -13,17 +13,16 @@ export interface TimelineTarget {
     code: string | null;
     /* The file a mention chip, a changed-files row or a link in an answer names. */
     path: string | null;
-    line: number | null;
     /* Captured at menu opening, before the rendering scope or cwd can change. */
-    file?: { ref: FileRef; cwd: string | null; scopeId: string | null } | null;
+    file: { ref: FileRef; cwd: string | null; scopeId: string | null } | null;
     /* The address of a link that leaves the app; a file link is `path`. */
-    link?: string | null;
-    actions?: readonly ThreadMenuAction[];
+    link: string | null;
+    actions: readonly ThreadMenuAction[];
 }
 
 const OUTSIDE_LINK = /^(https?|mailto):/i;
 
-export const EMPTY_TARGET: TimelineTarget = { selection: '', row: null, code: null, path: null, line: null };
+export const EMPTY_TARGET: TimelineTarget = { selection: '', row: null, code: null, path: null, file: null, link: null, actions: [] };
 
 /*
  * The rows with the text a reply or a thought holds now. Rows are derived from the structure of a
@@ -63,7 +62,6 @@ export function readTimelineTarget(element: HTMLElement, scroller: HTMLElement |
         row: rows.find((row) => row.id === id) ?? null,
         code: element.closest('pre')?.textContent ?? null,
         path,
-        line,
         link: href !== null && OUTSIDE_LINK.test(href) ? href : null,
         actions: threadMenuActionsAt(element),
         file:

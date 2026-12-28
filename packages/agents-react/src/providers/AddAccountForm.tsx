@@ -1,5 +1,5 @@
 import type { ProviderInfo } from '@adecore/agent-contracts';
-import { Button, FormError, Icon, Input } from '@adecore/ui';
+import { Button, FormError, Icon, Input, messageOf } from '@adecore/ui';
 import { DetailHeader, SettingsRow, SettingsSection } from '@adecore/ui/settings';
 import clsx from 'clsx';
 import { ChevronRight } from 'lucide-react';
@@ -9,7 +9,6 @@ import { freeAccountColor, mintAccountId, type AccountEntry, type AccountLogin }
 import { useChatHost } from '../host/host';
 import { useChatScope } from '../scope';
 import { providerAccountsOf } from '../state/provider-accounts';
-import { errorMessage } from '../transport';
 import { createAccount, linkAccount } from './account-actions';
 import { AccountColors } from './AccountColors';
 import { CliTile } from './parts';
@@ -60,7 +59,7 @@ export function AddAccountForm({ provider, entries, login, onCancel, onAdded }: 
                 onAdded(await createAccount(scope, provider.kind, label, color), label, true);
             }
         } catch (e) {
-            setError(errorMessage(e));
+            setError(messageOf(e));
             setBusy(false);
         }
     };

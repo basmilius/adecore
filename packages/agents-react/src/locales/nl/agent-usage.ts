@@ -10,6 +10,9 @@ export default {
         title: 'Limieten',
         explain: 'De markering toont waar het verbruik bij een gelijkmatig tempo zou staan. Voorbij de markering verbruik je sneller dan het weer vrijkomt.',
         loading: 'Limieten laden…',
+        failed: 'Kon de limieten van deze machine niet lezen.',
+        near: '{{name}} zit op <level>{{percent}}</level>',
+        nearUntil: '{{name}} zit op <level>{{percent}}</level> tot {{at}}',
         used: '{{percent}}% gebruikt',
         bar: '{{window}}, {{percent}}% gebruikt',
         windowPassed: '{{percent}}% van het venster voorbij',
@@ -74,7 +77,10 @@ export default {
         },
         metrics: {
             cost: 'Kosten',
-            tokens: 'Tokens'
+            tokens: 'Tokens',
+            sessions: 'Sessies',
+            output: 'Output',
+            savings: 'Bespaard met cache'
         },
         accounts: {
             label: 'Account',
@@ -83,7 +89,9 @@ export default {
     },
     empty: {
         noTranscripts: 'Nog geen chats van Claude of Codex gevonden op deze machine.',
-        noUsage: 'Nog geen verbruik.'
+        noUsage: 'Nog geen verbruik.',
+        period: 'Geen activiteit in deze periode.',
+        failed: 'Kon het verbruik niet lezen. Scan opnieuw.'
     },
     agents: {
         none: 'Geen agent-CLI geïnstalleerd.',
@@ -94,51 +102,42 @@ export default {
         failed: 'Kon het laatste verbruik niet lezen. Dit zijn de vorige resultaten.',
         scanned_one: 'Gescand om {{time}}, {{files}} bestand',
         scanned_other: 'Gescand om {{time}}, {{files}} bestanden',
-        bundledPrices: 'Ingebouwde prijzen',
-        fetchedPrices: 'Prijzen van {{date}}',
+        bundledPrices: 'Ingebouwde API-prijzen',
+        fetchedPrices: 'API-prijzen van {{date}}',
         rate: '{{currency}} tegen de ECB-koers van {{date}}'
     },
-    summary: {
-        sessions_one: '{{sessions}} sessie',
-        sessions_other: '{{sessions}} sessies',
-        calls_one: '{{calls}} aanroep',
-        calls_other: '{{calls}} aanroepen',
-        apiRates: 'tegen API-tarieven'
-    },
-    tiles: {
-        processed: 'Verwerkt',
-        uncachedInput: 'Input zonder cache',
-        cachedInput: 'Input uit cache',
-        cacheWrites: 'Naar cache geschreven',
-        output: 'Output',
-        cacheSavings: 'Bespaard met cache'
+    figures: {
+        more: '{{percent}} meer dan de {{days}} dagen ervoor',
+        less: '{{percent}} minder dan de {{days}} dagen ervoor',
+        equal: 'Gelijk aan de {{days}} dagen ervoor',
+        notPerDay: 'Deze machine geeft geen sessies per dag door.'
     },
     chart: {
-        total: 'Totaal'
+        split: 'Grafiek verdelen op',
+        days: 'Verbruik per dag',
+        hours: 'Verbruik per uur',
+        average: '{{value}} per dag',
+        other: 'Overig ({{value}})'
     },
-    breakdown: {
-        title: 'Uitsplitsing',
-        tabs: {
-            models: 'Modellen',
-            projects: 'Projecten',
-            day: 'Dag'
-        },
-        models: {
-            model: 'Model',
-            calls: 'Aanroepen',
-            input: 'Input',
-            output: 'Output',
-            cache: 'Cache R/W',
-            cost: 'Kosten',
-            share: 'Aandeel',
-            pricedAs: 'Geprijsd als {{model}}',
-            noPrice: 'Geen prijs bekend'
-        },
-        days: {
-            day: 'Dag',
-            total: 'Totaal',
-            tokens: 'Tokens',
-            empty: 'Geen activiteit in deze periode.'
-        }
+    tabs: {
+        label: 'Uitsplitsing',
+        projects: 'Projecten',
+        models: 'Modellen',
+        providers: 'Providers',
+        limits: 'Limieten',
+        spent_one: '{{value}} account bijna op de limiet',
+        spent_other: '{{value}} accounts bijna op de limiet'
+    },
+    rows: {
+        other: 'Overig',
+        sessions_one: '{{value}} sessie',
+        sessions_other: '{{value}} sessies',
+        accounts_one: '{{value}} account',
+        accounts_other: '{{value}} accounts',
+        pricedAs: 'Geprijsd als {{model}}',
+        noPrice: 'Geen prijs bekend',
+        actions: 'Acties voor {{name}}',
+        showInChart: 'In grafiek tonen',
+        showAllInChart: 'Alles in grafiek tonen'
     }
 };

@@ -2,13 +2,24 @@ import { describe, expect, test, spyOn } from 'bun:test';
 import { DocumentModel } from '@adecore/editor-core';
 import { setup as mount } from './engine.fixture.test.ts';
 import { searchWorker, findAsync, findEvent } from './search.fixture.test.ts';
-import type { EditorFindQuery, EditorFindState } from './types.ts';
+import type { Editor, EditorFindQuery, EditorFindState } from './types.ts';
 
 const setup: typeof mount = (options, engineOptions) => mount(options, { searchWorker, ...engineOptions });
 
-describe('find', () => {
-    const query = (text: string, extra = {}) => ({ text, caseSensitive: false, wholeWord: false, regex: false, ...extra });
+function query(text: string, options: Partial<EditorFindQuery> = {}): EditorFindQuery {
+    return { text, caseSensitive: false, wholeWord: false, regex: false, ...options };
+}
 
+function nextChange(editor: Editor): Promise<void> {
+    return new Promise((resolve) => {
+        const off = editor.onChange(() => {
+            off();
+            resolve();
+        });
+    });
+}
+
+describe('find', () => {
     test('counts and marks every match and starts at the cursor', () => {
         const { editor, host } = setup({ text: 'ab ab\nAB ab', line: 1, column: 2 });
         const states: EditorFindState[] = [];
@@ -79,14 +90,6 @@ describe('find', () => {
 });
 
 describe('replace', () => {
-    const query = (text: string, options: Partial<EditorFindQuery> = {}): EditorFindQuery => ({
-        text,
-        caseSensitive: false,
-        wholeWord: false,
-        regex: false,
-        ...options
-    });
-
     test('replaces the current match and moves on to the next', () => {
         const { editor } = setup({ text: 'a one a two a three' });
         const states: EditorFindState[] = [];
@@ -117,14 +120,14 @@ describe('replace', () => {
         expect(editor.getText()).toBe('ab1 cd2');
     });
 
-    test('does nothing without a match, with a pattern that does not parse or in a read-only editor', () => {
+    test('does nothing without a match, with a pattern that does not parse or in a read-only editor', async () => {
         const { editor } = setup({ text: 'abc', readOnly: true, readOnlyReason: 'Read only' });
         editor.find(query('b'));
         expect(editor.replace('x')).toBe(false);
         expect(editor.replaceAll('x')).toBe(0);
         expect(editor.getText()).toBe('abc');
         const writable = setup({ text: 'abc' }).editor;
-        writable.find(query('('));
+        await findAsync(writable, query('(', { regex: true }));
         expect(writable.replace('x')).toBe(false);
         expect(writable.replaceAll('x')).toBe(0);
         writable.find(query('zzz'));
@@ -142,14 +145,6 @@ describe('replace', () => {
 });
 
 describe('find in the selection and the rest of the find', () => {
-    const query = (text: string, options: Partial<EditorFindQuery> = {}): EditorFindQuery => ({
-        text,
-        caseSensitive: false,
-        wholeWord: false,
-        regex: false,
-        ...options
-    });
-
     test('searches only the text that was selected when it turned on, and follows it through edits', () => {
         const { editor } = setup({ text: 'a\na\na\na' });
         const states: EditorFindState[] = [];
@@ -247,13 +242,7 @@ test('regex previews and replacements never search the model on the page', async
         await preview;
         expect(mainSearch).not.toHaveBeenCalled();
 
-        const changed = new Promise<void>((resolve) => {
-            const off = editor.onChange(() => {
-                off();
-                resolve();
-            });
-        });
-
+        const changed = nextChange(editor);
         expect(editor.replace('$2')).toBe(true);
         await changed;
         expect(editor.getText()).toBe('cat12 34');
@@ -316,9 +305,8 @@ test('the replacement anchor maps once and does not skip an adjacent match', () 
 for (const regex of [false, true]) {
     test(`navigation and replacement work beyond the marked cache, regex=${regex}`, async () => {
         const { editor, host } = setup({ text: 'a\n'.repeat(10001) });
-        const query = { text: 'a', regex, caseSensitive: true, wholeWord: false };
         editor.setCaret({ line: 10000, character: 0 });
-        const state = await findAsync(editor, query);
+        const state = await findAsync(editor, query('a', { regex, caseSensitive: true }));
         expect(state).toMatchObject({ count: 10000, current: null, limited: true });
         editor.setScrollTop(editor.getContentHeight() - 200);
         expect(host.querySelectorAll('.se-find-current')).toHaveLength(1);
@@ -328,14 +316,7 @@ for (const regex of [false, true]) {
         const outside = findEvent(editor, (value) => !value.searching && value.current === null);
         editor.findStep(1);
         await outside;
-
-        const changed = new Promise<void>((resolve) => {
-            const off = editor.onChange(() => {
-                off();
-                resolve();
-            });
-        });
-
+        const changed = nextChange(editor);
         expect(editor.replace('z')).toBe(true);
         await changed;
         expect(editor.getText()).toBe('a\n'.repeat(10000) + 'z\n');

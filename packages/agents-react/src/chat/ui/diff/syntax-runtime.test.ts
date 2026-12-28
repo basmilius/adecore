@@ -84,7 +84,7 @@ describe('diff syntax runtime', () => {
         let calls = 0;
 
         const runtime = createDiffSyntaxRuntime({
-            themes: [],
+            themes: () => [],
             workerFactory: () => {
                 calls++;
 
@@ -114,7 +114,7 @@ describe('diff syntax runtime', () => {
 
     test('deduplicates pending requests and sends a definition only once', async () => {
         const worker = new TestWorker();
-        const runtime = createDiffSyntaxRuntime({ themes: [], workerFactory: () => worker.worker() });
+        const runtime = createDiffSyntaxRuntime({ themes: () => [], workerFactory: () => worker.worker() });
         const session = runtime.open({ ...DOCUMENT, blocks: ['one', 'two'] });
         const one = session.request(0);
         expect(session.request(0)).toBe(one);
@@ -131,7 +131,7 @@ describe('diff syntax runtime', () => {
 
     test('resends evicted definitions once and settles repeated misses', async () => {
         const worker = new TestWorker();
-        const runtime = createDiffSyntaxRuntime({ themes: [], workerFactory: () => worker.worker() });
+        const runtime = createDiffSyntaxRuntime({ themes: () => [], workerFactory: () => worker.worker() });
         const session = runtime.open(DOCUMENT);
         const result = session.request(0);
         const request = worker.requests()[0]!;
@@ -144,14 +144,13 @@ describe('diff syntax runtime', () => {
         runtime.dispose();
     });
 
-    test('cancels pending requests, ignores late disposed responses and keeps other sessions active', async () => {
+    test('a disposed session settles its pending requests, ignores late responses and keeps other sessions active', async () => {
         const worker = new TestWorker();
-        const runtime = createDiffSyntaxRuntime({ themes: [], workerFactory: () => worker.worker() });
+        const runtime = createDiffSyntaxRuntime({ themes: () => [], workerFactory: () => worker.worker() });
         const one = runtime.open(DOCUMENT);
         const two = runtime.open(DOCUMENT);
         const canceled = one.request(0);
         const active = two.request(0);
-        one.cancel();
         one.dispose();
         expect(await canceled).toBeNull();
         const requests = worker.requests();
@@ -159,17 +158,6 @@ describe('diff syntax runtime', () => {
         worker.emit(packet({ generation: requests[1]!.generation, index: 0 }));
         expect((await active)?.generation).toBe(requests[1]!.generation);
         expect(await one.request(0)).toBeNull();
-        runtime.dispose();
-    });
-
-    test('sends the start with a static array of themes and no theme after it', async () => {
-        const worker = new TestWorker();
-        const runtime = createDiffSyntaxRuntime({ themes: [OWN], workerFactory: () => worker.worker() });
-        const result = runtime.open({ ...DOCUMENT, theme: 'own' }).request(0);
-        expect(worker.sent.map((message) => message.type)).toEqual(['start', 'request']);
-        expect(worker.sent[0]).toMatchObject({ type: 'start', themes: [OWN] });
-        worker.emit(packet({ generation: worker.requests()[0]!.generation, index: 0 }));
-        expect((await result)?.type).toBe('tokens');
         runtime.dispose();
     });
 
@@ -221,7 +209,7 @@ describe('diff syntax runtime', () => {
         let factories = 0;
 
         const runtime = createDiffSyntaxRuntime({
-            themes: [],
+            themes: () => [],
             highlighter: fixture(highlighter),
             workerFactory: () => {
                 factories++;
@@ -242,7 +230,7 @@ describe('diff syntax runtime', () => {
     test('a worker error replays pending generations on the main-thread service', async () => {
         using highlighter = await createHighlighter({ themes: [], langs: [] });
         const worker = new TestWorker();
-        const runtime = createDiffSyntaxRuntime({ themes: [], highlighter: fixture(highlighter), workerFactory: () => worker.worker() });
+        const runtime = createDiffSyntaxRuntime({ themes: () => [], highlighter: fixture(highlighter), workerFactory: () => worker.worker() });
         const one = runtime.open(DOCUMENT).request(0);
         const two = runtime.open({ ...DOCUMENT, blocks: ['/* comment */'] }).request(0);
         const generations = worker.requests().map((request) => request.generation);
@@ -257,7 +245,7 @@ describe('diff syntax runtime', () => {
     test('a failed postMessage also replays every pending request', async () => {
         using highlighter = await createHighlighter({ themes: [], langs: [] });
         const worker = new TestWorker();
-        const runtime = createDiffSyntaxRuntime({ themes: [], highlighter: fixture(highlighter), workerFactory: () => worker.worker() });
+        const runtime = createDiffSyntaxRuntime({ themes: () => [], highlighter: fixture(highlighter), workerFactory: () => worker.worker() });
         const first = runtime.open(DOCUMENT).request(0);
         worker.fail = true;
         const second = runtime.open(DOCUMENT).request(0);
@@ -266,9 +254,42 @@ describe('diff syntax runtime', () => {
         runtime.dispose();
     });
 
+    test('a highlighter that failed to load is loaded again by the next request', async () => {
+        using highlighter = await createHighlighter({ themes: [], langs: [] });
+        const load = fixture(highlighter);
+        let factories = 0;
+        let loads = 0;
+
+        const runtime = createDiffSyntaxRuntime({
+            themes: () => [],
+            workerFactory: () => {
+                factories++;
+
+                throw new Error('CSP blocked worker');
+            },
+            highlighter: async () => {
+                loads++;
+
+                if (loads === 1) {
+                    throw new TypeError('Failed to fetch');
+                }
+
+                return load();
+            }
+        });
+
+        const session = runtime.open(DOCUMENT);
+        expect(await session.request(0)).toBeNull();
+        expect((await session.request(0))?.type).toBe('tokens');
+        expect((await runtime.open(DOCUMENT).request(0))?.type).toBe('tokens');
+        expect(loads).toBe(2);
+        expect(factories).toBe(1);
+        runtime.dispose();
+    });
+
     test('initialization failure keeps literal rendering available and disposal settles pending requests', async () => {
         const runtime = createDiffSyntaxRuntime({
-            themes: [],
+            themes: () => [],
             highlighter: async () => {
                 throw new Error('WASM unavailable');
             }
@@ -277,7 +298,7 @@ describe('diff syntax runtime', () => {
         expect(await runtime.open(DOCUMENT).request(0)).toBeNull();
         runtime.dispose();
         const worker = new TestWorker();
-        const pendingRuntime = createDiffSyntaxRuntime({ themes: [], workerFactory: () => worker.worker() });
+        const pendingRuntime = createDiffSyntaxRuntime({ themes: () => [], workerFactory: () => worker.worker() });
         const session = pendingRuntime.open(DOCUMENT);
         const result = session.request(0);
         pendingRuntime.dispose();

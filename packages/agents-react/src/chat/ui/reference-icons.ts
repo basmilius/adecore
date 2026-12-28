@@ -6,6 +6,7 @@ import {
     Frame,
     Globe,
     MessageSquare,
+    Package,
     PenTool,
     Smartphone,
     StickyNote,
@@ -33,7 +34,8 @@ export const REFERENCE_ICONS: Record<ReferableKind, LucideIcon> = {
     browser: Globe,
     device: Smartphone,
     file: FileText,
-    database: Database
+    database: Database,
+    artifact: Package
 };
 
 /* The host's mark of a reference, or the mark of its kind. */

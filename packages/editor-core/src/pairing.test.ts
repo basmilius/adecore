@@ -1,15 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { DocumentModel, type TypeTextOptions } from './document.ts';
-
-function marked(text: string): { text: string; offset: number } {
-    const offset = text.indexOf('¦');
-
-    if (offset < 0) {
-        throw new Error('Caret marker is missing.');
-    }
-
-    return { text: text.replace('¦', ''), offset };
-}
+import { marked } from './marked-text.fixture.test.ts';
 
 function at(text: string): DocumentModel {
     const initial = marked(text);

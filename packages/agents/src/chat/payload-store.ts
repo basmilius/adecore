@@ -46,13 +46,9 @@ function payloadId(text: string): string {
     return createHash('sha256').update(text).digest('hex');
 }
 
-function byteLength(text: string): number {
-    return Buffer.byteLength(text, 'utf8');
-}
-
 /* Whether a text is past the inline limit, without encoding the short ones: a UTF-16 unit is at most three bytes. */
 function pastInline(text: string): boolean {
-    return text.length * 3 > CHAT_PAYLOAD_INLINE_BYTES && byteLength(text) > CHAT_PAYLOAD_INLINE_BYTES;
+    return text.length * 3 > CHAT_PAYLOAD_INLINE_BYTES && Buffer.byteLength(text) > CHAT_PAYLOAD_INLINE_BYTES;
 }
 
 /*
@@ -90,7 +86,7 @@ function diffPreview(diff: ChatCheckpointDiff): ChatCheckpointDiff {
     let budget = PAYLOAD_PREVIEW_BYTES;
 
     const files = diff.files.map((file) => {
-        const size = byteLength(file.diff);
+        const size = Buffer.byteLength(file.diff);
 
         if (size <= budget) {
             budget -= size;
@@ -118,7 +114,7 @@ function compactOne(item: ChatItem): Compacted {
             return { item, payloads: [] };
         }
 
-        const ref: ChatPayloadRef = { id: payloadId(output), bytes: byteLength(output) };
+        const ref: ChatPayloadRef = { id: payloadId(output), bytes: Buffer.byteLength(output) };
 
         return { item: { ...item, output: previewOf(output, PAYLOAD_PREVIEW_BYTES), outputRef: ref }, payloads: [[ref.id, () => output]] };
     }
@@ -134,7 +130,7 @@ function compactOne(item: ChatItem): Compacted {
             return { item, payloads: [] };
         }
 
-        const ref: ChatPayloadRef = { id: payloadId(json), bytes: byteLength(json) };
+        const ref: ChatPayloadRef = { id: payloadId(json), bytes: Buffer.byteLength(json) };
         const diff = item.checkpointDiff;
 
         return { item: { ...item, checkpointDiff: diffPreview(diff), checkpointDiffRef: ref }, payloads: [[ref.id, () => JSON.stringify(diff)]] };
@@ -414,7 +410,7 @@ function copyFromAnySync(folders: readonly string[], id: string, target: string)
     return false;
 }
 
-async function existsAsync(path: string): Promise<boolean> {
+export async function existsAsync(path: string): Promise<boolean> {
     try {
         await stat(path);
 

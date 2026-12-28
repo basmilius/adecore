@@ -5,17 +5,14 @@ import { act, Profiler } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { ChatThreadEvent, ChatThreadInfo } from '../../../chat-sink';
 import { ChatHostProvider, type ChatHost } from '../../../host/host';
-import { ChatScopeContext, type ChatScope } from '../../../scope';
+import type { Referables } from '../../../host/references';
+import { ChatScopeContext } from '../../../scope';
+import { testScope } from '../../../scope.fixture.test';
 import { useChats } from '../../../state/chats';
+import { readClipboardChips } from '../../mentions';
 import { AssistantRow } from './MessageRows';
 
-const scope: ChatScope = {
-    id: 'assistant-stream-test',
-    keyOf: (chatId) => `assistant-stream-test/${chatId}`,
-    owns: (key) => key.startsWith('assistant-stream-test/'),
-    transport: {} as ChatScope['transport'],
-    chats: {} as ChatScope['chats']
-};
+const scope = testScope('assistant-stream-test');
 
 const info: ChatThreadInfo = {
     chatId: 'chat',
@@ -83,9 +80,9 @@ async function apply(event: ChatThreadEvent): Promise<void> {
     });
 }
 
-async function mountReply(mode: ReturnType<NonNullable<ChatHost['useStreaming']>>, initial: ChatAssistantItem) {
+async function mountReply(mode: ReturnType<NonNullable<ChatHost['useStreaming']>>, initial: ChatAssistantItem, hosted: Partial<ChatHost> = {}) {
     useChats.getState().reset(KEY, info, [initial]);
-    const host: Partial<ChatHost> = { useStreaming: () => mode };
+    const host: Partial<ChatHost> = { useStreaming: () => mode, ...hosted };
     const container = document.createElement('div');
     document.body.append(container);
     const root = createRoot(container);
@@ -118,6 +115,26 @@ async function mountReply(mode: ReturnType<NonNullable<ChatHost['useStreaming']>
 
     return { container, drawn };
 }
+
+test('a selection copied from a reply with a UI block keeps its references', async () => {
+    const text = 'See [Sketch](#view-sketch).\n\n```ui\n<Summary>Done</Summary>\n```';
+    const referables: Referables = { items: [{ id: 'view-sketch', name: 'Sketch', kind: 'canvas', group: 'views' }], chatsOnly: false };
+
+    const { container } = await mountReply(
+        'words',
+        { ...assistantItem(text, false), ui: compileUi(text, { id: 'copied', final: true }) },
+        { useReferables: () => referables }
+    );
+
+    expect(container.querySelector('[data-chip-value="view-sketch"]')).not.toBeNull();
+    const selection = document.getSelection()!;
+    selection.selectAllChildren(container);
+    const event = new ClipboardEvent('copy', { clipboardData: new DataTransfer(), bubbles: true, cancelable: true });
+    await act(async () => container.querySelector('p')!.dispatchEvent(event));
+    selection.removeAllRanges();
+
+    expect(readClipboardChips(event.clipboardData!)?.references).toMatchObject([{ id: 'view-sketch' }]);
+});
 
 describe('a reply that is being written', () => {
     test('a word at a time, draws at most once for each delta and its frame, and ends as the whole reply', async () => {

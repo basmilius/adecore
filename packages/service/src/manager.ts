@@ -57,6 +57,14 @@ function writeDefinition(files: ServiceFiles, path: string, definition: string):
     return previous;
 }
 
+function restoreDefinition(files: ServiceFiles, path: string, previous: string | null): void {
+    if (previous === null) {
+        files.remove(path);
+    } else {
+        files.write(path, previous);
+    }
+}
+
 async function waitWhile(condition: () => boolean, sleep: (ms: number) => Promise<void>): Promise<void> {
     for (let attempt = 0; attempt < 25 && condition(); attempt++) {
         await sleep(200);
@@ -155,10 +163,9 @@ export function systemdManager(options: SystemdOptions): ServiceManager {
         isInstalled: () => options.files.read(path) !== null,
         read: () => options.files.read(path),
         install(definition) {
-            const previous = options.files.read(path);
+            const previous = writeDefinition(options.files, path, definition);
 
             if (previous !== definition) {
-                options.files.write(path, definition);
                 reload();
             }
 
@@ -227,11 +234,12 @@ export function taskSchedulerManager(options: TaskSchedulerOptions): ServiceMana
     // Before `/End`, which leaves what the task's cmd.exe started running without a parent to find it by.
     const endTree = (): void => {
         const marker = scheduledTaskMarker(name).replace(/'/g, "''");
-        const scriptName = scheduledTaskScriptName(name);
+        // With the folder it is started from, or the script of another service whose name ends the same matches too.
+        const scriptPath = `.\\${scheduledTaskScriptName(name)}`;
 
         const script = [
             'Get-CimInstance Win32_Process -Filter "Name=\'cmd.exe\'"',
-            `Where-Object { $_.CommandLine -and ($_.CommandLine.Contains('${scriptName}') -or $_.CommandLine.Contains('${marker}')) }`,
+            `Where-Object { $_.CommandLine -and ($_.CommandLine.Contains('${scriptPath}') -or $_.CommandLine.Contains('${marker}')) }`,
             'ForEach-Object { taskkill.exe /PID $_.ProcessId /T /F | Out-Null }'
         ].join(' | ');
 
@@ -251,15 +259,23 @@ export function taskSchedulerManager(options: TaskSchedulerOptions): ServiceMana
         install(definition) {
             // cmd.exe appends to the log but makes no folder for it, and the task ends at once without one.
             options.files.makeDirectory(win32.dirname(options.service.logFile));
-            const previous = writeDefinition(options.files, path, definition);
             const script = scheduledTaskScript(definition);
 
             if (script !== null && options.files.read(script.path) !== script.text) {
                 options.files.write(script.path, script.text);
             }
 
+            const previous = writeDefinition(options.files, path, definition);
+
             if (previous !== definition || !exists()) {
-                expectSuccess(schtasks('/Create', '/TN', name, '/XML', path, '/F'), 'schtasks /Create');
+                const created = schtasks('/Create', '/TN', name, '/XML', path, '/F');
+
+                if (created.code !== 0) {
+                    // The copy stands for what is registered, so a next install sees that this one still has to be.
+                    restoreDefinition(options.files, path, previous);
+                }
+
+                expectSuccess(created, 'schtasks /Create');
             }
 
             return previous !== null && previous !== definition;
@@ -280,6 +296,8 @@ export function taskSchedulerManager(options: TaskSchedulerOptions): ServiceMana
             // schtasks ends no instance of a task that is disabled already.
             schtasks('/End', '/TN', name);
             schtasks('/Change', '/TN', name, '/DISABLE');
+            // The task can have started again, on its minute, between the end and the disable.
+            endTree();
         },
         uninstall() {
             schtasks('/Delete', '/TN', name, '/F');

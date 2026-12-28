@@ -1,27 +1,9 @@
 import './test-setup.ts';
-import { afterEach, describe, expect, test } from 'bun:test';
-import { FakeEditorEngine } from '@adecore/editor/fake';
-import { EditorLanguage } from './editor-language.ts';
-import { ProjectLanguage } from './project-language.ts';
-import { FakeLanguageService, ManualTimers, settle } from './testing.ts';
+import { describe, expect, test } from 'bun:test';
+import { at, range, mountLanguage } from './test-support.ts';
+import { FakeLanguageService, settle } from './testing.ts';
 
 const uri = 'file:///work/app/src/a.ts';
-
-function at(line: number, character: number) {
-    return { line, character };
-}
-
-function range(line: number, start: number, end: number) {
-    return { start: at(line, start), end: at(line, end) };
-}
-
-const open: Array<{ dispose(): void }> = [];
-
-afterEach(() => {
-    for (const owner of open.splice(0).reverse()) {
-        owner.dispose();
-    }
-});
 
 async function setup(answer: unknown, served = true) {
     const service = new FakeLanguageService();
@@ -30,11 +12,7 @@ async function setup(answer: unknown, served = true) {
         service.respond('textDocument/definition', () => answer);
     }
 
-    const project = new ProjectLanguage(service);
-    const editor = new FakeEditorEngine().mount({} as HTMLElement, { text: 'let value = salaryFit(1);', theme: 'light' });
-    const language = new EditorLanguage(project, editor, uri, 'typescript', new ManualTimers());
-    open.push(project, language);
-    await language.document.ready;
+    const { editor, language } = await mountLanguage(service, { text: 'let value = salaryFit(1);', uri });
 
     const asked = () => service.calls.filter((call) => call.method === 'textDocument/definition');
 

@@ -68,7 +68,7 @@ export function RadioRenderer({ node, context }: UiRendererProps<UiProps<'Radio'
     return (
         <div className={clsx('flex flex-col gap-1.5', !node.complete && PENDING)}>
             {named && (
-                <span id={`${id}-label`} className="px-0.5 text-2xs text-text-muted">
+                <span id={`${id}-label`} className="text-2xs text-text-muted">
                     {label}
                 </span>
             )}
@@ -77,7 +77,7 @@ export function RadioRenderer({ node, context }: UiRendererProps<UiProps<'Radio'
                 aria-labelledby={named ? `${id}-label` : undefined}
                 aria-label={named ? undefined : t('blocks.options')}
                 aria-disabled={enabled ? undefined : true}
-                className="flex flex-col gap-1.5"
+                className="flex flex-col gap-2"
             >
                 {options.map((option, index) => {
                     const checked = index === picked;
@@ -96,11 +96,7 @@ export function RadioRenderer({ node, context }: UiRendererProps<UiProps<'Radio'
                             aria-describedby={described ? `${id}-${index}-detail` : undefined}
                             // One tab stop for the group: the checked radio, or the first while nothing is checked.
                             tabIndex={checked || (picked === -1 && index === 0) ? 0 : -1}
-                            className={clsx(
-                                'focus-ring flex min-h-10 items-start gap-3 rounded-xl bg-ui-tile px-3 py-2.5 text-xs text-text',
-                                checked && 'ring-2 ring-accent ring-inset',
-                                enabled && 'cursor-pointer hover:bg-surface-active'
-                            )}
+                            className={clsx('focus-ring flex min-w-0 items-start gap-2.5 rounded-sm text-text', enabled && 'cursor-pointer')}
                             onClick={() => pick(index)}
                             onKeyDown={(event) => onKeyDown(event, index)}
                         >
@@ -111,8 +107,8 @@ export function RadioRenderer({ node, context }: UiRendererProps<UiProps<'Radio'
                                     checked ? 'border-5 border-accent bg-accent-text' : 'border border-border-strong bg-ui-inset'
                                 )}
                             />
-                            <span className="flex min-w-0 grow flex-col gap-0.5">
-                                <span id={`${id}-${index}-label`} className="font-medium wrap-break-word">
+                            <span className="flex min-w-0 grow flex-col">
+                                <span id={`${id}-${index}-label`} className="wrap-break-word">
                                     {option.label}
                                 </span>
                                 {described && (

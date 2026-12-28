@@ -63,7 +63,7 @@ A frame arrives as `unknown` because the receiver checks it. `onFrame` returns a
 | `outline` | The thread before the page, as `outlineItems` cuts it |
 | `bookmarks`, `visuals`, `seq` | The lists, and the last event sequence number |
 
-Keep the last `seq` applied and send it as `since` on reconnect. A host that still holds every later event returns them as `events`, with an empty `items`. Otherwise it returns a fresh snapshot. Replace the thread with that snapshot, since appending it duplicates the conversation. An older host without `seq` always returns a snapshot.
+Keep the last `seq` applied and send it as `since` on reconnect. A host that still holds every later event returns them as `events`, with an empty `items`. Otherwise it returns a fresh snapshot, also to a client that sent `historyLimit` and missed more than 1 MB of events. Replace the thread with that snapshot, since appending it duplicates the conversation. An older host without `seq` always returns a snapshot.
 
 `activeSubagents(items)` returns the subagents still relevant beside a thread: running ones, ones settled after the last message, and settled ones whose turn still runs another. A client holding only the newest page shows those next to it.
 

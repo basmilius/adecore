@@ -2,7 +2,7 @@ import { ButtonGroup, IconButton, Tooltip } from '@adecore/ui';
 import { formatClock, formatDateTime, useFormatLocale } from '@adecore/ui/format';
 import clsx from 'clsx';
 import { Bookmark, Check, Copy, GitFork } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useLayoutEffect, useRef, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ChatThreadItem } from '../../chat-sink';
 import { useChatHost } from '../../host/host';
@@ -11,12 +11,13 @@ import { useChatScope } from '../../scope';
 import { useChatRow, useChats } from '../../state/chats';
 import { useProviders } from '../../state/providers';
 import { placeBookmark } from '../bookmarks';
-import { canForkWith } from '../logic/fork';
+import { conversationRefusal } from '../logic/fork';
 import { markdownOf, messageTextOf } from '../logic/timeline-copy';
 import { copyWithChips, messageClipboardChips } from './chip-clipboard';
 import type { ReferenceLookup } from './reference-lookup';
 import { useProvidedReferenceLookupRef, useReferenceLookup } from './thread-references';
 import { TIMESTAMP_FORMAT } from './timestamp-format';
+import { useFlash } from './use-flash';
 
 const COPIED_MS = 1500;
 
@@ -41,7 +42,14 @@ function hasVisibleText(item: ChatThreadItem): boolean {
     return visible;
 }
 
-function MessageActionsBody({ chatId, row, lookupRef }: { chatId: string; row: MessageRow; lookupRef: RefObject<ReferenceLookup> }) {
+interface MessageActionsProps {
+    chatId: string;
+    row: MessageRow;
+    /* Over the gap to the next row instead of on a line of their own, for a text the reply goes on after. */
+    floating?: boolean;
+}
+
+function MessageActionsBody({ chatId, row, floating = false, lookupRef }: MessageActionsProps & { lookupRef: RefObject<ReferenceLookup> }) {
     const { t } = useTranslation('agent-chat');
     useFormatLocale();
     const scope = useChatScope();
@@ -60,22 +68,18 @@ function MessageActionsBody({ chatId, row, lookupRef }: { chatId: string; row: M
         const info = chat?.info;
         const turn = chat?.structure[turnId];
 
-        if (info === undefined || info.agentSessionId === null || info.activeTurnId !== null || turn?.kind !== 'turn' || turn.state === 'running') {
+        if (info === undefined || info.activeTurnId !== null || turn?.kind !== 'turn' || turn.state === 'running') {
             return null;
         }
 
         return info.provider;
     });
 
-    const canFork = useProviders((state) => {
-        if (forkProvider === null || !state.loaded) {
-            return false;
-        }
+    const agentSessionId = useChatRow(chatId, (chat) => chat?.info?.agentSessionId ?? null);
 
-        const provider = state.providers.find((entry) => entry.kind === forkProvider);
-
-        return provider !== undefined && canForkWith(provider);
-    });
+    const canFork = useProviders(
+        (state) => forkProvider !== null && state.loaded && conversationRefusal({ provider: forkProvider, agentSessionId }, state.providers) === null
+    );
 
     const copyState = useChatRow(chatId, (chat) => {
         const item = chat?.items[row.id];
@@ -93,17 +97,7 @@ function MessageActionsBody({ chatId, row, lookupRef }: { chatId: string; row: M
 
     const streaming = copyState === 'streaming';
     const hasText = copyState === 'copyable';
-    const [copied, setCopied] = useState(false);
-
-    useEffect(() => {
-        if (!copied) {
-            return;
-        }
-
-        const timer = setTimeout(() => setCopied(false), COPIED_MS);
-
-        return () => clearTimeout(timer);
-    }, [copied]);
+    const [copied, flashCopied] = useFlash(COPIED_MS);
 
     // The row was derived from the structure, which a delta leaves alone; the text to copy is the one held now.
     const copy = (plain: boolean): void => {
@@ -113,7 +107,7 @@ function MessageActionsBody({ chatId, row, lookupRef }: { chatId: string; row: M
 
         if (text !== null) {
             copyWithChips(messageClipboardChips(current.item, text, lookupRef.current));
-            setCopied(true);
+            flashCopied();
         }
     };
 
@@ -123,7 +117,9 @@ function MessageActionsBody({ chatId, row, lookupRef }: { chatId: string; row: M
             aria-label={t('timeline.actions.label')}
             className={clsx(
                 'flex h-7 items-center gap-2 opacity-0 transition-opacity group-has-focus-visible/message:opacity-100 group-hover/message:opacity-100',
-                row.kind === 'user' && 'mt-1.5 justify-end'
+                row.kind === 'user' && 'mt-1.5 justify-end',
+                floating &&
+                    'pointer-events-none absolute top-[calc(100%+var(--chat-block-gap)/2)] right-0 -translate-y-1/2 rounded-md bg-surface-raised px-1 shadow-raised group-has-focus-visible/message:pointer-events-auto group-hover/message:pointer-events-auto'
             )}
         >
             {!streaming && (
@@ -144,7 +140,7 @@ function MessageActionsBody({ chatId, row, lookupRef }: { chatId: string; row: M
                     )}
                 </ButtonGroup>
             )}
-            {host.renderMessageActions?.({ chatId, id: row.id, kind: row.kind, text: row.item.text })}
+            {!streaming && host.renderMessageActions?.({ chatId, id: row.id, kind: row.kind, text: row.item.text })}
             <Tooltip label={formatDateTime(row.item.createdAt, TIMESTAMP_FORMAT)}>
                 <time
                     dateTime={new Date(row.item.createdAt).toISOString()}
@@ -157,7 +153,7 @@ function MessageActionsBody({ chatId, row, lookupRef }: { chatId: string; row: M
     );
 }
 
-function StandaloneMessageActions({ chatId, row }: { chatId: string; row: MessageRow }) {
+function StandaloneMessageActions({ chatId, row, floating }: MessageActionsProps) {
     const lookup = useReferenceLookup(chatId);
     const lookupRef = useRef(lookup);
 
@@ -165,17 +161,17 @@ function StandaloneMessageActions({ chatId, row }: { chatId: string; row: Messag
         lookupRef.current = lookup;
     }, [lookup]);
 
-    return <MessageActionsBody chatId={chatId} row={row} lookupRef={lookupRef} />;
+    return <MessageActionsBody chatId={chatId} row={row} floating={floating} lookupRef={lookupRef} />;
 }
 
-/* Hidden actions keep their height, so hovering never forces the virtualizer to remeasure. */
-export function MessageActions({ chatId, row }: { chatId: string; row: MessageRow }) {
+/* Hidden actions keep their height, or float, so hovering never forces the virtualizer to remeasure. */
+export function MessageActions({ chatId, row, floating }: MessageActionsProps) {
     const { id } = useChatScope();
     const lookupRef = useProvidedReferenceLookupRef(id, chatId);
 
     if (lookupRef === null) {
-        return <StandaloneMessageActions chatId={chatId} row={row} />;
+        return <StandaloneMessageActions chatId={chatId} row={row} floating={floating} />;
     }
 
-    return <MessageActionsBody chatId={chatId} row={row} lookupRef={lookupRef} />;
+    return <MessageActionsBody chatId={chatId} row={row} floating={floating} lookupRef={lookupRef} />;
 }

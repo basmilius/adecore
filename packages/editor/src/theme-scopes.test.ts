@@ -28,6 +28,23 @@ describe('scopeColorsOf', () => {
         expect(colors(['variables'])).toBeUndefined();
     });
 
+    test('takes the color a rule with only a font style leaves out from the rule it refines, and the other way around', () => {
+        const refined = scopeColorsOf([
+            { scope: 'variable', settings: { foreground: '#444444' } },
+            { scope: 'variable.parameter', settings: { fontStyle: 'italic' } },
+            { scope: 'keyword', settings: { foreground: '#555555', fontStyle: 'bold' } },
+            { scope: 'keyword.operator', settings: { foreground: '#666666' } },
+            { scope: 'keyword.control', settings: { fontStyle: '' } },
+            { scope: 'comment', settings: { fontStyle: 'italic' } },
+            { scope: 'variable' }
+        ]);
+
+        expect(refined(['variable.parameter'])).toEqual({ color: '#444444', fontStyle: 1 });
+        expect(refined(['keyword.operator'])).toEqual({ color: '#666666', fontStyle: 2 });
+        expect(refined(['keyword.control'])).toEqual({ color: '#555555', fontStyle: 0 });
+        expect(refined(['comment'])).toBeUndefined();
+    });
+
     test('says nothing where no rule colors the scope', () => {
         expect(colors(['keyword'])).toBeUndefined();
         expect(colors([])).toBeUndefined();

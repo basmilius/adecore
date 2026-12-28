@@ -39,7 +39,7 @@ function recentMessages(eligible: readonly MessageItem[], limit: number): Recent
             break;
         }
 
-        const text = message.text.length <= remaining ? message.text : `${message.text.slice(0, Math.max(0, remaining - 1))}…`;
+        const text = message.text.length <= remaining ? message.text : `${message.text.slice(0, remaining - 1)}…`;
         messages.unshift({ role: item.kind, text, createdAt: item.createdAt });
         characters += text.length;
         truncated ||= message.truncated || text.length < message.text.length;

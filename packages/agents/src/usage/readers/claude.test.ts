@@ -38,6 +38,11 @@ describe('the Claude reader', () => {
         expect(record?.dedupeKey).toBe('msg_1');
     });
 
+    test('takes Fast mode off the usage as the service tier', () => {
+        expect(parseClaudeLine(line({ usage: usage({ speed: 'fast' }) }))?.serviceTier).toBe('fast');
+        expect(parseClaudeLine(line({ usage: usage({ speed: 'standard' }) }))).not.toHaveProperty('serviceTier');
+    });
+
     test('skips a line that is not an assistant answer, has no counts or cannot be placed in time', () => {
         expect(parseClaudeLine(JSON.stringify({ type: 'user', message: { usage: usage() } }))).toBeNull();
         expect(parseClaudeLine(line({}))).toBeNull();

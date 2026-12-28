@@ -1,5 +1,5 @@
 import type { UiProps } from '@adecore/intelligent-ui';
-import { FileIcon, MiddleTruncate, Tooltip } from '@adecore/ui';
+import { MiddleTruncate, Pill, Tooltip } from '@adecore/ui';
 import { formatNumber } from '@adecore/ui/format';
 import clsx from 'clsx';
 import type { ReactNode } from 'react';
@@ -12,35 +12,17 @@ export function ChangesRenderer({ node, children }: UiRendererProps<UiProps<'Cha
     const { t } = useTranslation('agent-chat');
 
     return (
-        <ul
-            aria-label={t('blocks.changes.label', { count: uiChildrenOf(node, 'Change').length })}
-            className="chat-ui-nodes chat-ui-flat flex flex-col rounded-xl bg-ui-tile p-1.5"
-        >
+        <ul aria-label={t('blocks.changes.label', { count: uiChildrenOf(node, 'Change').length })} className="chat-ui-nodes chat-ui-bleed flex flex-col py-1.5">
             {children}
         </ul>
-    );
-}
-
-/* The share of added against removed lines, drawn only; the two numbers beside it say it in words. */
-function ChangeBar({ added, removed }: { added: number; removed: number }) {
-    const total = added + removed;
-
-    return (
-        <span aria-hidden className="flex h-1.5 w-12 shrink-0 overflow-hidden rounded-full bg-track">
-            {total > 0 && (
-                <>
-                    <span className="bg-positive" style={{ width: `${(added / total) * 100}%` }} />
-                    <span className="bg-status-error" style={{ width: `${(removed / total) * 100}%` }} />
-                </>
-            )}
-        </span>
     );
 }
 
 /*
  * One changed file as a row that opens its diff the way a Diff chip does, once the host says it can. Until
  * then, and for a file it cannot open, the row is text with the reason on its path. The note stands under
- * the row, outside the button, since its prose may hold a link of its own.
+ * the row, outside the button, since its prose may hold a link of its own. Only a file that is not simply
+ * changed says so.
  */
 export function ChangeRenderer({ node, children, context }: UiRendererProps<UiProps<'Change'>>) {
     const { t } = useTranslation('agent-chat');
@@ -61,37 +43,39 @@ export function ChangeRenderer({ node, children, context }: UiRendererProps<UiPr
 
     const row = (
         <>
-            <FileIcon path={path} size={14} className="shrink-0" />
             {name}
-            {state !== undefined && <span className="shrink-0 text-2xs text-text-muted">{t(`blocks.changes.state.${state}`)}</span>}
+            {state !== undefined && state !== 'modified' && (
+                <Pill shape="tag" size="sm" className="shrink-0">
+                    {t(`blocks.changes.state.${state}`)}
+                </Pill>
+            )}
             {counted && (
-                <>
-                    <span className="min-w-8 shrink-0 text-right text-2xs text-positive tabular-nums">
+                <span className="flex shrink-0 gap-2 tabular-nums">
+                    <span className="min-w-8 text-right text-chat-added">
                         <span aria-hidden>+{formatNumber(added ?? 0)}</span>
                         <span className="sr-only">{t('blocks.changes.added', { count: added ?? 0 })}</span>
                     </span>
-                    <span className="min-w-8 shrink-0 text-right text-2xs text-status-error tabular-nums">
+                    <span className="min-w-6 text-right text-chat-removed">
                         <span aria-hidden>-{formatNumber(removed ?? 0)}</span>
                         <span className="sr-only">{t('blocks.changes.removed', { count: removed ?? 0 })}</span>
                     </span>
-                    <ChangeBar added={added ?? 0} removed={removed ?? 0} />
-                </>
+                </span>
             )}
         </>
     );
 
-    const shape = 'flex min-h-8.5 w-full min-w-0 items-center gap-2.5 rounded-lg px-1.5 text-left text-xs';
+    const shape = 'flex min-h-8 w-full min-w-0 items-center gap-3 px-3.5 text-left';
 
     return (
         <li className="flex min-w-0 flex-col">
             {open === null ? (
                 <div className={shape}>{row}</div>
             ) : (
-                <button type="button" className={clsx(shape, 'hover:bg-text/4')} onClick={open}>
+                <button type="button" className={clsx(shape, 'hover:bg-surface-hover')} onClick={open}>
                     {row}
                 </button>
             )}
-            {uiNodeLabel(node) !== '' && <p className="pr-1.5 pb-1.5 pl-7.5 text-2xs wrap-break-word text-text-muted">{children}</p>}
+            {uiNodeLabel(node) !== '' && <p className="px-3.5 pb-1.5 text-2xs wrap-break-word text-text-muted">{children}</p>}
         </li>
     );
 }

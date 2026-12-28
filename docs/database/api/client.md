@@ -4,7 +4,7 @@ The views talk to the client, and an app can use it for data without a view. It 
 
 ```ts
 import { createDatabaseClient, DatabaseRequestError, useDatabaseClient } from '@adecore/database';
-import type { Connection, DatabaseClient, DatabaseSession, DatabaseTransport, SchemaChange } from '@adecore/database';
+import type { Connection, DatabaseClient, DatabaseSession, DatabaseTransport, RowsChange, SchemaChange } from '@adecore/database';
 ```
 
 ## createDatabaseClient
@@ -25,6 +25,8 @@ The second argument is a `DatabaseClientOptions` with one field, `createId`, whi
 | `sample(path, format, header, options?)` | The first lines of a CSV or TSV file, as `{ columns, rows }` of strings.                          |
 | `notifySchemaChange(change)`             | Tells the listeners that the shape of a database changed.                                         |
 | `onSchemaChange(listener)`               | Calls the listener on every schema change. Returns the function that stops listening.             |
+| `notifyRowsChange(change)`               | Tells the listeners that rows changed outside the views.                                         |
+| `onRowsChange(listener)`                 | Calls the listener on every announced rows change. Returns the function that stops listening.    |
 | `disconnect(connectionId)`               | Closes every session of that connection, on every channel.                                        |
 | `dispose()`                              | Closes every session.                                                                             |
 
@@ -36,7 +38,7 @@ A channel is a second key beside the connection id, with its own connection and 
 
 ## DatabaseSession
 
-One open connection. `session.connection` is its `Connection`.
+One open connection. `session.connection` is its `Connection`, and `session.inTransaction` says whether a transaction is open on the server. It turns `false` when the server loses the session, and when a failed write took the transaction along.
 
 ```ts
 const session = client.session(connection);
@@ -62,7 +64,7 @@ const page = await session.rows('main', 'customers', { offset: 0, limit: 100, wh
 | `import(schema, table, request, options?)`   | The number of rows inserted                                                                  |
 | `close()`                                    | Nothing. Closes the session.                                                                 |
 
-Every method but `close` takes `RequestOptions` (`{ signal? }`) last, and `execute` takes `ExecuteOptions`, which adds `schema`, `limit`, `cellLimit` and `maxBytes`. [Methods](/database/guide/protocol#methods) describes each on the server.
+Every method but `close` takes `RequestOptions` (`{ signal? }`) last, and `execute` takes `ExecuteOptions`, which adds `schema`, `limit`, `cellLimit`, `maxBytes` and `needsTransaction`. With `needsTransaction` it runs nothing and fails with `no-transaction` when no transaction is open in the session any more. [Methods](/database/guide/protocol#methods) describes each on the server.
 
 `export` takes an `ExportRequest`, `{ source, format, path, header?, tableName? }`, and `import` an `ImportRequest`, `{ path, format, header, columns }`; see [Files](/database/guide/files). A `TableRef` names a table by `connectionId`, `schema` and `table`.
 
@@ -87,15 +89,34 @@ const stop = client.onSchemaChange((change) => {
 });
 ```
 
-A `SchemaChange` is a `connectionId` and a `schema`. An `undefined` schema means reload every schema of the connection.
+A `SchemaChange` is a `connectionId`, a `schema`, and optionally the one `table` that changed and `by`, who changed it. An `undefined` schema means reload every schema of the connection.
 
 The client announces a change itself after an `execute` with a successful `CREATE`, `ALTER`, `DROP`, `RENAME` or `TRUNCATE` statement. Code that changes the shape another way calls `client.notifySchemaChange({ connectionId, schema })`. The client logs a listener that throws and still calls the others. [`DatabaseExplorer`](/database/views/explorer), [`StructureView`](/database/views/structure-view), [`TableView`](/database/views/table-view) and [`TableDesigner`](/database/views/table-designer) listen.
+
+## Changes from outside the views
+
+The client does not see what another program or an agent does in the same database. When the app knows, it says so:
+
+```ts
+client.notifyRowsChange({
+    connectionId: connection.id,
+    schema: 'shop',
+    table: 'orders',
+    by: { name: 'Order totals', open: () => openConversation(id) }
+});
+```
+
+A `RowsChange` is for rows that were added, changed or removed, and `notifySchemaChange` for a changed shape. Both take `by`, a `ChangeAuthor`: a `name` to show, and an `open()` that makes the name a button. Leave out what you do not know. Without a `table`, every open table of the schema reports the change, and without a `schema`, every open table of the connection.
+
+An open [`TableView`](/database/views/table-view#a-table-that-changes-meanwhile) never throws away edits for it. `onRowsChange(listener)` hears the same changes and returns the function that stops it.
 
 ## Abort and cancel
 
 Aborting a call's `signal` rejects it at once with code `cancelled` and sends a `cancel` request so the server stops. An already aborted signal rejects without sending anything.
 
-An `execute` the helper already began waits for its answer instead. The results hold what ran before the cancel, end with an `error` of code `cancelled`, and report `inTransaction`, so a committed write or an open transaction stays visible. It still rejects with `cancelled` when nothing ran or the `cancel` could not be sent.
+An `execute` the helper already began waits for its answer instead. The results hold what ran before the cancel, end with an `error` of code `cancelled`, and report `inTransaction`, so a committed write or an open transaction stays visible. It still rejects with `cancelled` when nothing ran or the `cancel` did not arrive. A `transaction` waits in the same way, since a commit may have gone through before the cancel arrived.
+
+A session runs its requests one at a time, in the order of the calls. Only `export` and `import` can fall behind, since the host checks their file first, so wait for one before you send what depends on it.
 
 ```ts
 const controller = new AbortController();

@@ -190,16 +190,6 @@ export function useCodeHighlighter(): CodeHighlighter {
     return codeHighlighter(useChatHost().code.highlighter);
 }
 
-/* Loads the grammar of one language into the web bundle's highlighter, once. */
-export function loadLanguage(lang: string): Promise<void> {
-    return codeHighlighter().loadLanguage(lang);
-}
-
-/* Loads a theme into the web bundle's highlighter, once: one of `custom` by its name, or a bundled one by its id. */
-export function loadTheme(theme: string, custom: ChatHost['code']['custom']): Promise<void> {
-    return codeHighlighter().loadTheme(theme, custom);
-}
-
 /* The inline style of one token; undefined when it only has the surrounding color. */
 export function tokenStyle(token: CodeToken): CSSProperties | undefined {
     const style = token.fontStyle ?? 0;

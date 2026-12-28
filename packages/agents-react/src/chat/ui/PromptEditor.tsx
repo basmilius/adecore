@@ -8,7 +8,7 @@ import { isImeKey } from '../ime-key';
 import { chipDecorations } from './composer/chips';
 import { ComposerBox } from './composer/ComposerBox';
 import { ComposerMenu } from './composer/ComposerMenu';
-import { pickInMenu } from './composer/key-handler';
+import { closeMenu, pickInMenu } from './composer/key-handler';
 import { pointSurface, pressSurface } from './composer/surface';
 import { usePromptMenus, type PromptDraft } from './composer/use-prompt-menus';
 import { ComposerInput, type ComposerInputHandle } from './ComposerInput';
@@ -108,16 +108,12 @@ export function PromptEditor({
             return false;
         }
 
-        // Escape closes the picker, and only that: the dialog around the field stays.
-        if (e.key === 'Escape' && menus.menuOpen) {
-            menus.close();
-            e.stopPropagation();
-
+        if (closeMenu(e, menus)) {
             return true;
         }
 
         // Enter adds a line here rather than sending, so on a command it completes like Tab.
-        if (e.key === 'Enter' && menus.commandMenuOpen) {
+        if (e.key === 'Enter' && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && menus.commandMenuOpen) {
             menus.completeCommand(menus.commands[menus.activeIndex]!);
 
             return true;

@@ -2,7 +2,7 @@ import { sqlLiteral } from '../sql.ts';
 import { columnSql } from './column.ts';
 import { columnList, quote, sqliteSchemaPrefix, tableName, type Dialect } from './dialect.ts';
 import { isAutoIndex, type ForeignKeyDraft, type IndexDraft, type TableDraft } from './draft.ts';
-import type { TableOptions } from './parse.ts';
+import { indexConditionOf, indexTargetOf, type KeyClauses, type TableOptions } from './parse.ts';
 
 const INDENT = '    ';
 
@@ -27,6 +27,10 @@ export function foreignKeySql(dialect: Dialect, schema: string, foreignKey: Fore
 
     if (foreignKey.onDelete !== null) {
         parts.push(`ON DELETE ${foreignKey.onDelete}`);
+    }
+
+    if (foreignKey.timing !== undefined) {
+        parts.push(foreignKey.timing);
     }
 
     return parts.join(' ');
@@ -58,8 +62,46 @@ export function inlineIndexSql(dialect: Dialect, index: IndexDraft): string {
     ].join(' ');
 }
 
-export function createIndexSql(dialect: Dialect, schema: string, table: string, index: Pick<IndexDraft, 'name' | 'columns' | 'unique'>): string {
-    return `CREATE ${index.unique ? 'UNIQUE ' : ''}INDEX ${dialect.engine === 'sqlite' ? sqliteSchemaPrefix(dialect, schema) : ''}${quote(dialect, index.name)} ON ${tableName(dialect, dialect.engine === 'sqlite' ? '' : schema, table)} (${columnList(dialect, index.columns)})`;
+function createIndexHead(dialect: Dialect, schema: string, index: Pick<IndexDraft, 'name' | 'unique'>): string {
+    return `CREATE ${index.unique ? 'UNIQUE ' : ''}INDEX ${dialect.engine === 'sqlite' ? sqliteSchemaPrefix(dialect, schema) : ''}${quote(dialect, index.name)}`;
+}
+
+export function createIndexSql(dialect: Dialect, schema: string, table: string, index: Pick<IndexDraft, 'name' | 'columns' | 'unique' | 'sql'>): string {
+    const target = `ON ${tableName(dialect, dialect.engine === 'sqlite' ? '' : schema, table)} (${columnList(dialect, index.columns)})`;
+    const condition = index.sql === undefined ? '' : indexConditionOf(index.sql);
+
+    return `${createIndexHead(dialect, schema, index)} ${condition === '' ? target : `${target} ${condition}`}`;
+}
+
+/* An index whose columns the person left alone, made as it was: an expression, an order or a collation is only in its own statement. */
+export function recreateIndexSql(dialect: Dialect, schema: string, table: string, index: IndexDraft): string {
+    return index.sql === undefined ? createIndexSql(dialect, schema, table, index) : `${createIndexHead(dialect, schema, index)} ${indexTargetOf(index.sql)}`;
+}
+
+/* A key of an SQLite table with what it said beyond its columns, or two values that differ only in case would no longer be the same. */
+function keySql(dialect: Dialect, word: 'PRIMARY KEY' | 'UNIQUE', columns: readonly string[], clauses?: KeyClauses): string {
+    const terms = columns.map((name) => `${quote(dialect, name)} ${clauses?.terms.get(name.toLowerCase()) ?? ''}`.trimEnd());
+
+    return `${word} (${terms.join(', ')}) ${clauses?.conflict ?? ''}`.trimEnd();
+}
+
+/* The key a column of an SQLite table has to declare itself: one with `AUTOINCREMENT`, or a descending one that is not the rowid. */
+function columnKeyOf(draft: TableDraft): { readonly column: string; readonly sql: string } | null {
+    const { primaryKey, primaryKeyClauses: clauses } = draft;
+    const column = draft.columns.find(({ name }) => name === primaryKey[0]);
+
+    // A WITHOUT ROWID table has no rowid to count or to be.
+    if (column === undefined || primaryKey.length !== 1 || draft.options.withoutRowid) {
+        return null;
+    }
+
+    const conflict = clauses?.conflict ? ` ${clauses.conflict}` : '';
+
+    if (column.autoIncrement) {
+        return { column: column.name, sql: `PRIMARY KEY${conflict} AUTOINCREMENT` };
+    }
+
+    return clauses?.descending === column.name.toLowerCase() ? { column: column.name, sql: `PRIMARY KEY DESC${conflict}` } : null;
 }
 
 interface CreateParts {
@@ -72,16 +114,11 @@ interface CreateParts {
 export function createTableParts(dialect: Dialect, schema: string, draft: TableDraft, name: string): CreateParts {
     const sqlite = dialect.engine === 'sqlite';
 
-    // SQLite declares AUTOINCREMENT on the column itself, which then is the whole primary key; a WITHOUT ROWID table has no rowid to count.
-    const autoColumn =
-        sqlite && draft.primaryKey.length === 1 && !draft.options.withoutRowid
-            ? draft.columns.find((column) => column.name === draft.primaryKey[0] && column.autoIncrement)?.name
-            : undefined;
+    const columnKey = sqlite ? columnKeyOf(draft) : null;
+    const lines = draft.columns.map((column) => columnSql(dialect, column, { primaryKey: column.name === columnKey?.column ? columnKey.sql : undefined }));
 
-    const lines = draft.columns.map((column) => columnSql(dialect, column, { inlinePrimaryKey: column.name === autoColumn }));
-
-    if (draft.primaryKey.length > 0 && autoColumn === undefined) {
-        lines.push(`PRIMARY KEY (${columnList(dialect, draft.primaryKey)})`);
+    if (draft.primaryKey.length > 0 && columnKey === null) {
+        lines.push(keySql(dialect, 'PRIMARY KEY', draft.primaryKey, draft.primaryKeyClauses));
     }
 
     const separate: IndexDraft[] = [];
@@ -90,7 +127,7 @@ export function createTableParts(dialect: Dialect, schema: string, draft: TableD
         if (!sqlite) {
             lines.push(inlineIndexSql(dialect, index));
         } else if (isAutoIndex(index.name) && index.unique) {
-            lines.push(`UNIQUE (${columnList(dialect, index.columns)})`);
+            lines.push(keySql(dialect, 'UNIQUE', index.columns, index.clauses));
         } else if (!isAutoIndex(index.name)) {
             separate.push(index);
         }
@@ -99,6 +136,8 @@ export function createTableParts(dialect: Dialect, schema: string, draft: TableD
     for (const foreignKey of draft.foreignKeys) {
         lines.push(foreignKeySql(dialect, schema, foreignKey));
     }
+
+    lines.push(...draft.checks);
 
     const options = sqlite ? sqliteOptionsSql(draft.options).join(', ') : mysqlOptionsSql(draft.options).join(' ');
     const head = `CREATE TABLE ${tableName(dialect, schema, name)} (\n${lines.map((line) => INDENT + line).join(',\n')}\n)`;

@@ -1,15 +1,13 @@
-import { mkdir, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { CHAT_BOOKMARK_LIMITS, ChatBookmarksSchema, clipText, type ChatBookmark } from '@adecore/agent-contracts';
 import { KeyedSerializer } from '@adecore/utils/async';
-import { isNotFound } from '@adecore/utils/errors';
-import { writeAtomic } from '@adecore/utils/fs';
 import { z } from 'zod';
 import { ChatError } from '../chat-error.ts';
+import { ChatListFile } from './chat-list-file.ts';
 
 const SUFFIX = '.bookmarks.json';
 
-const BookmarkFileSchema = z.object({ version: z.literal(1), bookmarks: ChatBookmarksSchema });
+const BookmarkFileSchema = z.object({ version: z.literal(1), bookmarks: ChatBookmarksSchema }).transform((file) => file.bookmarks);
 
 export function bookmarkFileName(chatId: string): string {
     return `${encodeURIComponent(chatId)}${SUFFIX}`;
@@ -43,23 +41,20 @@ function named(bookmark: ChatBookmark, name: string | undefined): ChatBookmark {
 export class BookmarkStore {
     readonly dir: string;
     private readonly writes = new KeyedSerializer();
-    private readonly listeners = new Set<BookmarkListener>();
+    private readonly file: ChatListFile<ChatBookmark>;
 
     constructor(home: string) {
         this.dir = join(home, 'chats');
+        this.file = new ChatListFile({ noun: 'bookmarks', path: (chatId) => join(this.dir, bookmarkFileName(chatId)), schema: BookmarkFileSchema });
     }
 
     listen(listener: BookmarkListener): () => void {
-        this.listeners.add(listener);
-
-        return () => {
-            this.listeners.delete(listener);
-        };
+        return this.file.listen(listener);
     }
 
     /* The bookmarks of one chat in the order they were made, after any write still on its way. */
     read(chatId: string): Promise<ChatBookmark[]> {
-        return this.writes.run(chatId, () => this.readFile(chatId));
+        return this.writes.run(chatId, () => this.file.read(chatId));
     }
 
     /* Marks a message; one that already has a bookmark keeps it, and takes the name when one is given. */
@@ -101,15 +96,15 @@ export class BookmarkStore {
     /* The bookmarks go with the chat or with a clear of it. A file that no longer parses goes too, since nothing could show it again. */
     removeChat(chatId: string): Promise<void> {
         return this.writes.run(chatId, async () => {
-            const had = await this.readFile(chatId).then(
+            const had = await this.file.read(chatId).then(
                 (bookmarks) => bookmarks.length > 0,
                 () => true
             );
 
-            await rm(join(this.dir, bookmarkFileName(chatId)), { force: true });
+            await this.file.write(chatId, []);
 
             if (had) {
-                this.tell(chatId, []);
+                this.file.tell(chatId, []);
             }
         });
     }
@@ -123,67 +118,25 @@ export class BookmarkStore {
         }
 
         await this.writes.run(toChatId, async () => {
-            await this.writeFile(toChatId, kept);
-            this.tell(toChatId, kept);
+            await this.file.write(toChatId, kept);
+            this.file.tell(toChatId, kept);
         });
     }
 
     /* One read, one decision and one write in the chat's chain; a change that returns null changes nothing and tells nobody. */
     private change(chatId: string, decide: (bookmarks: ChatBookmark[]) => ChatBookmark[] | null): Promise<ChatBookmark[]> {
         return this.writes.run(chatId, async () => {
-            const bookmarks = await this.readFile(chatId);
+            const bookmarks = await this.file.read(chatId);
             const next = decide(bookmarks);
 
             if (next === null) {
                 return bookmarks;
             }
 
-            await this.writeFile(chatId, next);
-            this.tell(chatId, next);
+            await this.file.write(chatId, next);
+            this.file.tell(chatId, next);
 
             return next;
         });
-    }
-
-    private tell(chatId: string, bookmarks: ChatBookmark[]): void {
-        for (const listener of this.listeners) {
-            listener(chatId, bookmarks);
-        }
-    }
-
-    private async readFile(chatId: string): Promise<ChatBookmark[]> {
-        let raw: string;
-
-        try {
-            raw = await readFile(join(this.dir, bookmarkFileName(chatId)), 'utf8');
-        } catch (e) {
-            if (isNotFound(e)) {
-                return [];
-            }
-
-            throw e;
-        }
-
-        // A file that does not parse is refused rather than read as empty, which the next write would make true.
-        const parsed = BookmarkFileSchema.safeParse(JSON.parse(raw));
-
-        if (!parsed.success) {
-            throw new Error(`The bookmarks file of chat ${chatId} is not valid: ${parsed.error.issues[0]?.message ?? 'unknown problem'}`);
-        }
-
-        return parsed.data.bookmarks;
-    }
-
-    private async writeFile(chatId: string, bookmarks: readonly ChatBookmark[]): Promise<void> {
-        const path = join(this.dir, bookmarkFileName(chatId));
-
-        if (bookmarks.length === 0) {
-            await rm(path, { force: true });
-
-            return;
-        }
-
-        await mkdir(this.dir, { recursive: true, mode: 0o700 });
-        await writeAtomic(path, JSON.stringify({ version: 1, bookmarks }));
     }
 }

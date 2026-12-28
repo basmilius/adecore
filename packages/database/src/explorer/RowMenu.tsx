@@ -1,4 +1,4 @@
-import { ContextMenu, copyText, Icon } from '@adecore/ui';
+import { ContextMenu, copyText, Icon, messageOf } from '@adecore/ui';
 import {
     Copy,
     Eraser,
@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import { Fragment, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { DatabaseAction } from '../actions.ts';
+import type { DatabaseAction, DatabaseNotice } from '../actions.ts';
 import { useDatabaseAction, useDatabaseClient } from '../client-context.ts';
 import type { Connection, TableRef } from '../client/types.ts';
 import type { TableKind } from '../protocol/index.ts';
@@ -29,10 +29,11 @@ interface RowMenuProps {
     onRefresh(target: LoadTarget): void;
     onDisconnect(connection: Connection): void;
     onRequest(request: TableRequest): void;
+    onNotice(notice: DatabaseNotice): void;
 }
 
 /* The items of a row's context menu. An item whose action has nowhere to go, or that writes to a read only connection, is left out. */
-export function RowMenu({ row, connection, onRefresh, onDisconnect, onRequest }: RowMenuProps) {
+export function RowMenu({ row, connection, onRefresh, onDisconnect, onRequest, onNotice }: RowMenuProps) {
     const { t } = useTranslation('database');
     const client = useDatabaseClient();
     const act = useDatabaseAction();
@@ -46,12 +47,16 @@ export function RowMenu({ row, connection, onRefresh, onDisconnect, onRequest }:
     });
 
     const copyDdl = async (ref: TableRef): Promise<void> => {
-        const structure = await client.session(connection).structure(ref.schema, ref.table);
+        const { ddl } = await client.session(connection).structure(ref.schema, ref.table);
 
-        if (structure.ddl !== null) {
-            copyText(structure.ddl);
+        if (ddl === null) {
+            throw new Error(t('structure.noDdl'));
         }
+
+        copyText(ddl);
     };
+
+    const failCopy = (e: unknown): void => onNotice({ tone: 'error', title: t('explorer.copyDdlFailed'), description: messageOf(e) });
 
     const item = (key: string, icon: LucideIcon, label: string, onClick: () => void, destructive = false): ReactNode => (
         <ContextMenu.Item key={key} className={destructive ? 'text-status-error' : undefined} onClick={onClick}>
@@ -75,7 +80,7 @@ export function RowMenu({ row, connection, onRefresh, onDisconnect, onRequest }:
             ],
             [
                 item('copy-name', Copy, t('explorer.copyName'), () => copyText(ref.table)),
-                item('copy-ddl', Copy, t('explorer.copyDdl'), () => void copyDdl(ref).catch(() => undefined))
+                item('copy-ddl', Copy, t('explorer.copyDdl'), () => void copyDdl(ref).catch(failCopy))
             ],
             writable && kind === 'table' ? [item('rename', Pencil, t('explorer.rename.action'), request('rename'))] : [],
             writable

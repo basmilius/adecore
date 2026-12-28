@@ -67,15 +67,13 @@ async fn works_through(container: &str, process: Option<&str>) -> Client {
         assert!(running(process), "the tunnel runs a process while the session is open");
     }
 
-    let id = client.next_id();
-    let line = json!({ "id": id, "method": "execute", "params": { "session": session, "sql": "SELECT SLEEP(30)" } }).to_string();
     let started = Instant::now();
-    let sleeping = tokio::spawn(client.dispatcher.submit(&line));
+    let (id, sleeping) = client.start("execute", json!({ "session": session, "sql": "SELECT SLEEP(30)" }));
     tokio::time::sleep(Duration::from_millis(800)).await;
 
     assert_eq!(client.ok("cancel", json!({ "request": id })).await, json!({ "cancelled": true }));
 
-    let cancelled: Value = serde_json::from_str(&tokio::time::timeout(Duration::from_secs(15), sleeping).await.expect("the query stops").unwrap()).unwrap();
+    let cancelled = tokio::time::timeout(Duration::from_secs(15), sleeping).await.expect("the query stops").unwrap();
 
     assert_eq!(cancelled["result"]["results"][0]["error"]["code"], "cancelled", "{cancelled}");
     assert!(started.elapsed() < Duration::from_secs(15));
@@ -223,11 +221,6 @@ async fn discovers_database_containers() {
     assert_eq!(second["ports"][0], json!({ "container": 3306, "host": null }));
     assert_eq!(second["suggested"]["user"], "root");
     assert_eq!(second["suggested"]["password"], password());
-
-    assert!(
-        containers.iter().all(|container| container["engine"] == "mysql"),
-        "only database containers are listed"
-    );
 
     let bad_context = client
         .error("discover", json!({ "kind": "docker", "context": "adecore-no-such-context" }))

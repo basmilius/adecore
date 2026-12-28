@@ -34,6 +34,17 @@ describe('onCopy', () => {
         ]);
     });
 
+    test('puts lines that several bare carets share on the clipboard once', () => {
+        const { editor, clip } = mountEditor({ text: 'one\ntwo\nthree' });
+
+        const caret = (line: number, character: number) => ({ start: { line, character }, end: { line, character } });
+
+        editor.setSelections([caret(0, 0), caret(0, 2), caret(1, 1)]);
+        expect(clip('copy')).toBe('one\ntwo\n');
+        expect(clip('cut')).toBe('one\ntwo\n');
+        expect(editor.getText()).toBe('three');
+    });
+
     test('tells a cut that a read-only editor refuses as a copy', () => {
         const { editor, clip } = mountEditor({ text: 'one\ntwo', readOnly: true });
         const copies: EditorCopy[] = [];

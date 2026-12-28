@@ -4,12 +4,12 @@ import {
     CHAT_ATTACHMENTS_MAX_BYTES,
     CHAT_ATTACHMENTS_MAX_COUNT,
     CHAT_ATTACHMENT_MAX_BYTES,
-    isChatImage,
     type ChatAttachment,
     type ChatAttachmentUpload
 } from '@adecore/agent-contracts';
 import { formatBytes as bytesOf } from '@adecore/ui/format';
 import i18next from 'i18next';
+import { dataUrlOf } from './image-display';
 
 export interface IncomingFile {
     name: string;
@@ -21,10 +21,6 @@ export interface IncomingFile {
 export interface AttachmentCheck<T extends IncomingFile> {
     accepted: T[];
     rejected: Array<{ name: string; reason: string }>;
-}
-
-export function isImageAttachment(mime: string): boolean {
-    return isChatImage({ mime });
 }
 
 /* The type on a file card: the extension, as long as it is short enough to read as one. */
@@ -76,18 +72,10 @@ export function filesOf(transfer: DataTransfer | null): File[] {
     return transfer ? [...transfer.files] : [];
 }
 
-function readAsBase64(file: File): Promise<string> {
-    return new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onerror = () => reject(reader.error ?? new Error(i18next.t('agent-chat:attachments.unreadable', { name: file.name })));
+async function readAsBase64(file: File): Promise<string> {
+    const url = await dataUrlOf(file);
 
-        reader.onload = () => {
-            const url = String(reader.result);
-            resolve(url.slice(url.indexOf(',') + 1));
-        };
-
-        reader.readAsDataURL(file);
-    });
+    return url.slice(url.indexOf(',') + 1);
 }
 
 // A pasted screenshot has no name; the clock gives it one so the row and the agent can tell them apart.

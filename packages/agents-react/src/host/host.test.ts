@@ -49,6 +49,23 @@ test('a bundle on both sides is merged one level down, so a layer overrides one 
     expect(host.prompts.answer).toBeDefined();
 });
 
+test('a getter in a bundle is read again, also through a provider inside the one that hands it', () => {
+    const themeOf = (name: string): ChatHost['code']['custom'][number] => ({ name, type: 'dark', tokenColors: [] });
+
+    let custom = [themeOf('first')];
+
+    const code: ChatHostLayer['code'] = {
+        get custom() {
+            return custom;
+        }
+    };
+
+    const host = read({ code }, { code: { useMode: () => 'dark' } });
+    expect(host.code.custom).toHaveLength(1);
+    custom = [...custom, themeOf('second')];
+    expect(host.code.custom).toHaveLength(2);
+});
+
 test('a member a layer sets to null replaces the bundle above it', () => {
     const host = read({ fileLinks: { target: () => null, open: () => undefined } }, { fileLinks: null });
     expect(host.fileLinks).toBeNull();

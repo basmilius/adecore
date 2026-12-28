@@ -9,7 +9,7 @@ use crate::error::{DatabaseError, Result};
 use crate::protocol::DelimitedFormat;
 
 const BYTE_ORDER_MARK: [u8; 3] = [0xEF, 0xBB, 0xBF];
-/// A TSV field that is exactly this stands for NULL.
+/// A field that is exactly this stands for NULL, in CSV and in TSV.
 const NULL_MARKER: &str = "\\N";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,24 +26,23 @@ struct LineCounter {
 }
 
 impl LineCounter {
-    /// The line that holds the byte at `offset`, or the line before it when that byte is the `\n` of a CRLF the csv crate has not passed yet.
+    /// The line a record at `offset` starts on. The csv crate counts the line breaks in front of a record as part of it,
+    /// those of blank lines included.
     fn line_at(&mut self, offset: u64) -> Result<u64> {
-        let target = offset + 1;
-
-        while self.scanned < target {
+        loop {
             let buffer = self.file.fill_buf()?;
+            let before = buffer.len().min(offset.saturating_sub(self.scanned) as usize);
+            let breaks = buffer[before..].iter().take_while(|byte| matches!(byte, b'\r' | b'\n')).count();
+            let take = before + breaks;
 
-            if buffer.is_empty() {
-                break;
+            if take == 0 {
+                return Ok(1 + self.newlines);
             }
 
-            let take = buffer.len().min((target - self.scanned) as usize);
             self.newlines += buffer[..take].iter().filter(|byte| **byte == b'\n').count() as u64;
             self.file.consume(take);
             self.scanned += take as u64;
         }
-
-        Ok(1 + self.newlines)
     }
 }
 
@@ -189,6 +188,15 @@ mod tests {
         assert_eq!(fields(&lines[2]), ["2", "two\nlines"]);
         assert_eq!(fields(&lines[3]), ["3", "say \"hi\""]);
         assert_eq!(lines.iter().map(|line| line.number).collect::<Vec<_>>(), vec![1, 2, 3, 5]);
+    }
+
+    #[test]
+    fn counts_the_blank_lines_it_skips() {
+        for content in [b"\na\n\n\nb\nc".as_slice(), b"\r\na\r\n\r\n\r\nb\r\nc\r\n"] {
+            let lines = read(content, DelimitedFormat::Csv);
+
+            assert_eq!(lines.iter().map(|line| line.number).collect::<Vec<_>>(), vec![2, 5, 6]);
+        }
     }
 
     #[test]

@@ -48,7 +48,7 @@ The package draws nothing and reads nothing. The app tells the agent the languag
 - [Getting started](/intelligent-ui/getting-started) wires blocks end to end: the note, the compiler, the wire and the page.
 - [Security model](/intelligent-ui/guide/security) covers what a block can and cannot do.
 - [Syntax](/intelligent-ui/language/syntax), [Expressions](/intelligent-ui/language/expressions) and [State and inputs](/intelligent-ui/language/state) cover the language.
-- [Status](/intelligent-ui/components/status), [Data](/intelligent-ui/components/data), [Structure](/intelligent-ui/components/structure), [Content](/intelligent-ui/components/content), [Places](/intelligent-ui/components/places), [Host links](/intelligent-ui/components/links), [Inputs](/intelligent-ui/components/inputs) and [Choices](/intelligent-ui/components/choices) cover the catalog.
+- [Status](/intelligent-ui/components/status), [Data](/intelligent-ui/components/data), [Structure](/intelligent-ui/components/structure), [Content](/intelligent-ui/components/content), [Host links](/intelligent-ui/components/links), [Inputs](/intelligent-ui/components/inputs) and [Choices](/intelligent-ui/components/choices) cover the catalog.
 - [Live queries](/intelligent-ui/host/queries), [Choices](/intelligent-ui/host/choices), [Links](/intelligent-ui/host/links) and [Compilation and streaming](/intelligent-ui/host/compilation) cover the host's side.
 - [Reference](/intelligent-ui/reference) lists every export of every entry point.
 

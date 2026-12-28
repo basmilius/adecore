@@ -1,8 +1,6 @@
 import { readdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { join, relative } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { transformAsync, type PluginItem, type PluginObj } from '@babel/core';
-import type { LoggerEvent, PluginOptions } from 'babel-plugin-react-compiler';
+import { join } from 'node:path';
+import { transform } from 'oxc-transform-react';
 
 export interface ReactCompilerReport {
     compiled: number;
@@ -10,49 +8,33 @@ export interface ReactCompilerReport {
     skipped: { file: string; reason: string }[];
 }
 
-const compilerPlugin = fileURLToPath(import.meta.resolve('babel-plugin-react-compiler'));
-const jsxPlugin = fileURLToPath(import.meta.resolve('@babel/plugin-transform-react-jsx'));
+export async function compileReactSource(code: string, path: string, report?: ReactCompilerReport): Promise<string> {
+    const enabled = compilable(code, path.endsWith('x'));
 
-function compilerOptions(file: string, report?: ReactCompilerReport): Partial<PluginOptions> {
-    return {
-        target: '19',
-        // A function the compiler cannot prove safe stays as written instead of failing the build.
-        panicThreshold: 'none',
-        logger: {
-            logEvent: (_filename: string | null, event: LoggerEvent) => {
-                if (!report) {
-                    return;
-                }
-                if (event.kind === 'CompileSuccess') {
-                    report.compiled += 1;
-                } else if (event.kind === 'CompileError') {
-                    report.skipped.push({ file, reason: event.detail.reason });
-                }
+    // Bun can run untouched TypeScript. The distribution still needs JSX lowered on opt-out.
+    if (!enabled && !report) {
+        return code;
+    }
+
+    const result = await transform(path, code, {
+        reactCompiler: enabled ? { target: '19', panicThreshold: 'none', reportCompilationOutcomes: report !== undefined } : false
+    });
+
+    if (result.fatal) {
+        throw new Error(`${path}: ${result.errors.map((error) => error.message).join('\n')}`);
+    }
+
+    if (report) {
+        for (const outcome of result.compilationOutcomes ?? []) {
+            if (outcome.kind === 'compiled') {
+                report.compiled += 1;
+            } else if (outcome.kind === 'bailout' || outcome.kind === 'skipped') {
+                report.skipped.push({ file: path, reason: outcome.reason ?? outcome.kind });
             }
         }
-    };
-}
+    }
 
-/* tsc points an import of a `.tsx` module at `.jsx` when it keeps JSX; the JSX transform below makes that file `.js`. */
-function jsxSpecifiersToJs(): PluginObj {
-    const rewrite = (source: { value: string } | null | undefined): void => {
-        if (source && source.value.startsWith('.') && source.value.endsWith('.jsx')) {
-            source.value = source.value.slice(0, -1);
-        }
-    };
-    return {
-        visitor: {
-            ImportDeclaration: (path) => rewrite(path.node.source),
-            ExportAllDeclaration: (path) => rewrite(path.node.source),
-            ExportNamedDeclaration: (path) => rewrite(path.node.source),
-            CallExpression: (path) => {
-                const [specifier] = path.node.arguments;
-                if (path.node.callee.type === 'Import' && specifier?.type === 'StringLiteral') {
-                    rewrite(specifier);
-                }
-            }
-        }
-    };
+    return result.code;
 }
 
 /*
@@ -82,42 +64,14 @@ async function* scripts(directory: string): AsyncGenerator<string> {
 export async function compileReactDist(directory: string): Promise<ReactCompilerReport> {
     const report: ReactCompilerReport = { compiled: 0, skipped: [] };
     for await (const path of scripts(directory)) {
-        const file = relative(directory, path);
-        const code = await readFile(path, 'utf8');
-        const compiler: PluginItem[] = compilable(code, path.endsWith('.jsx')) ? [[compilerPlugin, compilerOptions(file, report)]] : [];
-        const result = await transformAsync(code, {
-            filename: path,
-            babelrc: false,
-            configFile: false,
-            sourceType: 'module',
-            parserOpts: { plugins: ['jsx'] },
-            plugins: [...compiler, [jsxPlugin, { runtime: 'automatic' }], jsxSpecifiersToJs]
-        });
-        if (!result?.code) {
-            throw new Error(`The React Compiler wrote nothing for ${file}`);
-        }
-        await writeFile(path.replace(/\.jsx$/, '.js'), result.code);
+        const code = await compileReactSource(await readFile(path, 'utf8'), path, report);
+        await writeFile(path.replace(/\.jsx$/, '.js'), code);
+
         if (path.endsWith('.jsx')) {
             await rm(path);
         }
     }
     return report;
-}
-
-/* Compiles one TypeScript module the way its `dist` is compiled, and keeps it TypeScript, for a runtime that strips the types itself. */
-export async function compileReactSource(code: string, path: string): Promise<string> {
-    if (!compilable(code, path.endsWith('.tsx'))) {
-        return code;
-    }
-    const result = await transformAsync(code, {
-        filename: path,
-        babelrc: false,
-        configFile: false,
-        sourceType: 'module',
-        parserOpts: { plugins: path.endsWith('.tsx') ? ['typescript', 'jsx'] : ['typescript'] },
-        plugins: [[compilerPlugin, compilerOptions(path)]]
-    });
-    return result?.code ?? code;
 }
 
 /* For a build log: how much the compiler took, and each function it left as written, by module and why. */

@@ -72,6 +72,45 @@ describe('Move Statement', () => {
         expect(up('d();\nif (b) {\n    a();|\n    c();\n}')).toBe('d();\na();|\nif (b) {\n    c();\n}');
     });
 
+    it('moves past a literal, a class or a function instead of into it', () => {
+        for (const neighbor of [
+            'const o = {\n    a: 1,\n};',
+            'foo({\n    a: 1\n});',
+            'class A {\n    b() {}\n}',
+            'function f() {\n    c();\n}',
+            'if (a) foo({\n    b: 1\n});'
+        ]) {
+            expect(down(`x();|\n${neighbor}`)).toBe(`${neighbor}\nx();|`);
+            expect(up(`${neighbor}\nx();|`)).toBe(`x();|\n${neighbor}`);
+        }
+
+        expect(down('x();|\nswitch (a) {\n    case 1:\n        b();\n}')).toBe('switch (a) {\n    case 1:\n        b();\n}\nx();|');
+    });
+
+    it('walks into a block with its brace on a line of its own, and into a bare block', () => {
+        expect(down('a();|\nif (b)\n{\n    c();\n}')).toBe('if (b)\n{\n    a();|\n    c();\n}');
+        expect(up('if (b)\n{\n    c();\n}\na();|')).toBe('if (b)\n{\n    c();\n    a();|\n}');
+        expect(up('{\n    c();\n}\na();|')).toBe('{\n    c();\n    a();|\n}');
+        expect(up('foreach ($b as $c) {\n    $c();\n}\n$a();|', { language: 'php' })).toBe('foreach ($b as $c) {\n    $c();\n    $a();|\n}');
+    });
+
+    it('keeps the lines of a string as they are when it re-indents a statement', () => {
+        expect(down('const s = `x|\n  y`;|\nif (b) {\n    c();\n}')).toBe('if (b) {\n    const s = `x|\n  y`;|\n    c();\n}');
+    });
+
+    it('moves a member with its decorator on the same line alone', () => {
+        const members = (...lines: string[]): string => `class A {\n    ${lines.join('\n    ')}\n}`;
+
+        expect(down(members('@Input() a = 1;|', '@Input() b = 2;', 'c = 3;', 'd = 4;'))).toBe(
+            members('@Input() b = 2;', '@Input() a = 1;|', 'c = 3;', 'd = 4;')
+        );
+        expect(up(members('@Input() a = 1;', '@Input() b = 2;|', 'c = 3;'))).toBe(members('@Input() b = 2;|', '@Input() a = 1;', 'c = 3;'));
+        expect(down(members('#[Id] public int $a;|', "#[Col(')')] public int $b;", 'public int $c;'), { language: 'php' })).toBe(
+            members("#[Col(')')] public int $b;", '#[Id] public int $a;|', 'public int $c;')
+        );
+        expect(down("@import 'a';|\n@import 'b';", { language: 'scss' })).toBe("@import 'b';\n@import 'a';|");
+    });
+
     it('steps across the line that ends one block and opens the next', () => {
         expect(down('if (a) {\n    b();|\n} else {\n    c();\n}')).toBe('if (a) {\n} else {\n    b();|\n    c();\n}');
         expect(up('if (a) {\n    b();\n} else {\n    c();|\n}')).toBe('if (a) {\n    b();\n    c();|\n} else {\n}');

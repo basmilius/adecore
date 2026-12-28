@@ -44,6 +44,14 @@ describe('chipsToWhere', () => {
         );
     });
 
+    test('wraps a condition with XOR or ||, which bind weaker than AND too', () => {
+        expect(chipsToWhere([filter('a = 1 || b = 2'), filter('c = 3 xor d = 4'), filter('e = 5')])).toBe('(a = 1 || b = 2) AND (c = 3 xor d = 4) AND e = 5');
+    });
+
+    test('ends a condition with a comment on a line of its own', () => {
+        expect(chipsToWhere([filter('a = 1 -- note'), filter('b = 2 # note'), filter('c = 3')])).toBe('(a = 1 -- note\n) AND (b = 2 # note\n) AND c = 3');
+    });
+
     test('does not mistake a word that contains or for an OR', () => {
         expect(chipsToWhere([filter('color = 1'), filter('b = 2')])).toBe('color = 1 AND b = 2');
     });

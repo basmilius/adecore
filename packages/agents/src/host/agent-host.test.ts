@@ -18,8 +18,10 @@ import { ChatCore } from '../chat/chat-core.ts';
 import { ChatStore } from '../chat/chat-store.ts';
 import { fakeClaude } from '../testing/fake-claude.ts';
 import { inProcess, type InProcessCli } from '../testing/fake-cli.ts';
+import { EventLog } from '../testing/watch.ts';
 import { AgentHost } from './agent-host.ts';
 import { memoryPortPair } from './memory-port.ts';
+import { wireAgents } from './wiring.ts';
 
 /* The session a CLI was started to resume; the SDK writes the flag with `=`. */
 function resumed(argv: string[]): string | undefined {
@@ -45,7 +47,7 @@ class Client {
     info: ChatInfo | null = null;
     private readonly port: FramePort;
     private readonly waiting = new Map<string, (reply: ReplyOk | ReplyError) => void>();
-    private readonly watchers: Array<{ check(): boolean; resolve(): void }> = [];
+    private readonly frames = new EventLog<void>();
     private nextId = 1;
 
     constructor(port: FramePort) {
@@ -67,13 +69,7 @@ class Client {
 
     /* Settles once `check` holds, looked at after every frame; no clock is involved. */
     until(check: () => boolean): Promise<void> {
-        if (check()) {
-            return Promise.resolve();
-        }
-
-        return new Promise((resolve) => {
-            this.watchers.push({ check, resolve });
-        });
+        return this.frames.until(check);
     }
 
     private receive(raw: unknown): void {
@@ -94,12 +90,7 @@ class Client {
             this.apply(frame.event, frame.payload);
         }
 
-        for (const watcher of [...this.watchers]) {
-            if (watcher.check()) {
-                this.watchers.splice(this.watchers.indexOf(watcher), 1);
-                watcher.resolve();
-            }
-        }
+        this.frames.push();
     }
 
     private apply(event: string, payload: unknown): void {
@@ -128,22 +119,30 @@ let claude: InProcessCli;
 let host: AgentHost;
 let client: Client;
 
-beforeEach(async () => {
-    dataDir = await mkdtemp(join(tmpdir(), 'agents-host-'));
-    claude = inProcess(fakeClaude);
-
+/* Opens the host on the data folder of the test and connects a new client to it. */
+async function openHost(overrides: Partial<Parameters<typeof AgentHost.open>[0]> = {}): Promise<void> {
     host = await AgentHost.open({
         dataDir,
         env: { HOME: dataDir, PATH: process.env.PATH },
-        systemNote: 'You work in the motion editor.',
         background: false,
         command: ['claude'],
-        spawn: claude.spawn
+        spawn: claude.spawn,
+        ...overrides
     });
 
     const [renderer, utility] = memoryPortPair();
     host.connect(utility);
     client = new Client(renderer);
+}
+
+function answered(text: string): boolean {
+    return [...client.items.values()].some((item) => item.kind === 'assistant' && item.text === `echo: ${text}`);
+}
+
+beforeEach(async () => {
+    dataDir = await mkdtemp(join(tmpdir(), 'agents-host-'));
+    claude = inProcess(fakeClaude);
+    await openHost({ systemNote: 'You work in the motion editor.' });
 });
 
 afterEach(async () => {
@@ -234,14 +233,11 @@ describe('AgentHost over a port', () => {
         await host.close();
         await claude.started[0]!.exited;
 
-        host = await AgentHost.open({ dataDir, env: { HOME: dataDir, PATH: process.env.PATH }, background: false, command: ['claude'], spawn: claude.spawn });
-        const [renderer, utility] = memoryPortPair();
-        host.connect(utility);
-        client = new Client(renderer);
+        await openHost();
         expect(ok(await client.request('chat.create', { chatId: 'chat-3' }))).toMatchObject({ agentSessionId: session });
         ok(await client.request('chat.attach', { chatId: 'chat-3' }));
         ok(await client.request('chat.send', { chatId: 'chat-3', text: 'again' }));
-        await client.until(() => [...client.items.values()].some((item) => item.kind === 'assistant' && item.text === 'echo: again'));
+        await client.until(() => answered('again'));
         const argv = claude.started.at(-1)!.argv;
         expect(resumed(argv)).toBe(session!);
     });
@@ -250,32 +246,21 @@ describe('AgentHost over a port', () => {
         class BriefedCore extends ChatCore {}
         await host.close();
 
-        const briefed = await AgentHost.open({
-            dataDir,
-            env: { HOME: dataDir, PATH: process.env.PATH },
+        await openHost({
             systemNote: 'You work in the motion editor.',
-            background: false,
-            command: ['claude'],
-            spawn: claude.spawn,
             core: (options) => new BriefedCore({ ...options, hooks: { instructionsFor: (chatId) => `You are the agent of ${chatId}.` } })
         });
 
-        host = briefed;
-        expect(briefed.chats).toBeInstanceOf(BriefedCore);
-        const [renderer, utility] = memoryPortPair();
-        host.connect(utility);
-        client = new Client(renderer);
+        expect(host.chats).toBeInstanceOf(BriefedCore);
 
         ok(await client.request('chat.create', { chatId: 'chat-4', provider: 'claude', cwd: dataDir }));
         ok(await client.request('chat.attach', { chatId: 'chat-4' }));
         ok(await client.request('chat.send', { chatId: 'chat-4', text: 'hello there' }));
-        await client.until(() => [...client.items.values()].some((item) => item.kind === 'assistant' && item.text === 'echo: hello there'));
+        await client.until(() => answered('hello there'));
         expect(await systemPromptIn('chat-4')).toBe('You are the agent of chat-4.');
     });
 
     test('moves a running Claude chat onto another model and mode without a new process', async () => {
-        const answered = (text: string): boolean => [...client.items.values()].some((item) => item.kind === 'assistant' && item.text === `echo: ${text}`);
-
         // Out of full access would need a new process, which reads the stored folder trust only at its start.
         ok(await client.request('chat.create', { chatId: 'chat-m', provider: 'claude', cwd: dataDir, runtimeMode: 'supervised' }));
         ok(await client.request('chat.attach', { chatId: 'chat-m' }));
@@ -301,20 +286,7 @@ describe('AgentHost over a port', () => {
         const reading: string[] = ['/brand/kit'];
         await host.close();
 
-        host = await AgentHost.open({
-            dataDir,
-            env: { HOME: dataDir, PATH: process.env.PATH },
-            background: false,
-            command: ['claude'],
-            spawn: claude.spawn,
-            core: (options) => new ChatCore({ ...options, hooks: { foldersFor: () => [...reading] } })
-        });
-
-        const [renderer, utility] = memoryPortPair();
-        host.connect(utility);
-        client = new Client(renderer);
-
-        const answered = (text: string): boolean => [...client.items.values()].some((item) => item.kind === 'assistant' && item.text === `echo: ${text}`);
+        await openHost({ core: (options) => new ChatCore({ ...options, hooks: { foldersFor: () => [...reading] } }) });
 
         ok(await client.request('chat.create', { chatId: 'chat-5', provider: 'claude', cwd: dataDir }));
         ok(await client.request('chat.attach', { chatId: 'chat-5' }));
@@ -360,19 +332,7 @@ describe('AgentHost over a port', () => {
         };
 
         await host.close();
-
-        host = await AgentHost.open({
-            dataDir,
-            env: { HOME: dataDir, PATH: process.env.PATH },
-            background: false,
-            command: ['claude'],
-            spawn,
-            core: (options) => new ChatCore({ ...options, store: new BrokenStore(dataDir) })
-        });
-
-        const [renderer, utility] = memoryPortPair();
-        host.connect(utility);
-        client = new Client(renderer);
+        await openHost({ spawn, core: (options) => new ChatCore({ ...options, store: new BrokenStore(dataDir) }) });
         const launched = claude.started.length;
 
         for (const chatId of ['chat-broken', 'chat-fine']) {
@@ -389,7 +349,7 @@ describe('AgentHost over a port', () => {
 
         expect(closed).toBe('The disk is full');
         expect(signaled).toEqual(['SIGTERM', 'SIGTERM']);
-        host = await AgentHost.open({ dataDir, env: { HOME: dataDir, PATH: process.env.PATH }, background: false, command: ['claude'], spawn: claude.spawn });
+        await openHost();
     });
 
     test('keeps the visuals of a chat: on attach, as an event to its clients, and until a clear or a removal', async () => {
@@ -437,6 +397,37 @@ describe('AgentHost over a port', () => {
         expect(await client.request('chat.removeVisual', { chatId: 'nobody', visualId: 'x' })).toMatchObject({ ok: false, error: { code: 'chat-not-found' } });
     });
 
+    test('the late release of an old connection leaves the chats of the newer one attached', async () => {
+        const wiring = wireAgents({
+            dataDir: join(dataDir, 'wired'),
+            env: { HOME: dataDir, PATH: process.env.PATH },
+            command: ['claude'],
+            spawn: claude.spawn
+        });
+        await wiring.accounts.load();
+
+        try {
+            const heard: string[] = [];
+            const releaseOld = wiring.connect('client', () => undefined);
+            const releaseNew = wiring.connect('client', (event) => heard.push(event.event));
+            await wiring.handlers['chat.create']({ chatId: 'chat-9', provider: 'claude', cwd: dataDir }, 'client');
+            await wiring.handlers['chat.attach']({ chatId: 'chat-9' }, 'client');
+
+            releaseOld();
+            await wiring.handlers['chat.clear']({ chatId: 'chat-9' }, 'client');
+            expect(heard).toContain('chat.event');
+
+            // The last connection takes its chats along, so the next one starts attached to none.
+            releaseNew();
+            heard.length = 0;
+            wiring.connect('client', (event) => heard.push(event.event));
+            await wiring.handlers['chat.clear']({ chatId: 'chat-9' }, 'client');
+            expect(heard).not.toContain('chat.event');
+        } finally {
+            await wiring.stop();
+        }
+    });
+
     test('refuses a chat whose record it cannot read, and leaves the record and its log as they are', async () => {
         ok(await client.request('chat.create', { chatId: 'chat-6', provider: 'claude', cwd: dataDir }));
         ok(await client.request('chat.attach', { chatId: 'chat-6' }));
@@ -453,10 +444,7 @@ describe('AgentHost over a port', () => {
         const logPath = join(dataDir, 'chats', 'chat-6.log');
         const log = await readFile(logPath, 'utf8').catch(() => null);
 
-        host = await AgentHost.open({ dataDir, env: { HOME: dataDir, PATH: process.env.PATH }, background: false, command: ['claude'], spawn: claude.spawn });
-        const [renderer, utility] = memoryPortPair();
-        host.connect(utility);
-        client = new Client(renderer);
+        await openHost();
         expect(await client.request('chat.create', { chatId: 'chat-6' })).toMatchObject({ ok: false, error: { code: 'chat-unreadable' } });
         await host.chats.persisted('chat-6');
         expect(await readFile(recordPath, 'utf8')).toBe(bytes);

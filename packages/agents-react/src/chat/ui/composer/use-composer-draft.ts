@@ -9,6 +9,7 @@ import {
     joinDraftText,
     readDraft,
     takeDraftOffers,
+    takeDraftReplacements,
     writeDraft,
     writeDraftSoon,
     type ChatDraft,
@@ -37,7 +38,7 @@ import { removeFile } from './insert';
  * message that comes back reads it there and then: it joins a box that is quiet, and waits beside one
  * that is not, since what is under way was meant for the draft as it stands.
  */
-export interface ComposerBusy {
+interface ComposerBusy {
     /* A send waits for files that are still being read. */
     sendWaits: boolean;
     /* A queued message is open in the box, which is then that message and no draft. */
@@ -47,7 +48,7 @@ export interface ComposerBusy {
 }
 
 /* A queued message open in the box, and the chat's own draft that waits under it. */
-export interface QueuedEditing {
+interface QueuedEditing {
     messageId: string;
     before: ChatDraft;
 }
@@ -65,6 +66,7 @@ interface DraftState {
     editing: QueuedEditing | null;
     answered: Answer[];
     returned: number;
+    offeredUnder: number;
 }
 
 export interface ComposerDraft {
@@ -126,6 +128,8 @@ export interface ComposerDraft {
     putBack(message: HeldMessage): void;
     /* How many unsent messages were put back in the box, for whoever says so. */
     returned: number;
+    /* How many offered texts joined the draft under an open queued message, where nobody sees them arrive. */
+    offeredUnder: number;
     removeQuote(): void;
     /* Takes a file out with every pill that names it, by the key of its upload, as a step the editor can undo. */
     removeAttachment(key: string): void;
@@ -188,7 +192,8 @@ export function useComposerDraft(chatId: string, inputRef: RefObject<ComposerInp
             version: 0,
             editing: open === undefined ? null : { messageId: open.messageId, before: own },
             answered: [],
-            returned: 0
+            returned: 0,
+            offeredUnder: 0
         });
     });
 
@@ -265,14 +270,41 @@ export function useComposerDraft(chatId: string, inputRef: RefObject<ComposerInp
     useEffect(
         () =>
             takeDraftOffers(chatId, (offered) => {
-                setState((current) => ({
-                    ...current,
-                    version: current.version + 1,
-                    draft: { ...current.draft, text: joinDraftText(current.draft.text, offered) }
-                }));
-                inputRef.current?.focus();
+                const joined = (under: ChatDraft): ChatDraft => ({ ...under, text: joinDraftText(under.text, offered) });
+
+                setState((current) =>
+                    current.editing === null
+                        ? { ...current, version: current.version + 1, draft: joined(current.draft) }
+                        : {
+                              ...current,
+                              editing: { ...current.editing, before: joined(current.editing.before) },
+                              offeredUnder: current.offeredUnder + 1
+                          }
+                );
+
+                // The focus in a queued message would say the text went there.
+                if (!busy.current.editsQueued) {
+                    inputRef.current?.focus();
+                }
             }),
         [chatId, inputRef]
+    );
+
+    // Storage has it already. The focus stays where it is: a person may be typing somewhere else when it comes.
+    useEffect(
+        () =>
+            takeDraftReplacements(chatId, (next) => {
+                if (busy.current.editsQueued) {
+                    setState((current) => (current.editing === null ? current : { ...current, editing: { ...current.editing, before: next } }));
+
+                    return;
+                }
+
+                generationNow.current += 1;
+                const generation = generationNow.current;
+                setState((current) => ({ ...current, draft: next, generation, version: current.version + 1 }));
+            }),
+        [chatId]
     );
 
     useEffect(
@@ -445,6 +477,7 @@ export function useComposerDraft(chatId: string, inputRef: RefObject<ComposerInp
         held,
         putBack,
         returned: state.returned,
+        offeredUnder: state.offeredUnder,
         removeQuote,
         removeAttachment
     };

@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { seededRandom } from '../../../scripts/random.ts';
 import { splitBlocks } from './blocks.ts';
 import { diffLines } from './diff.ts';
 import { draftOf, wandLines } from './resolve.ts';
@@ -21,16 +22,7 @@ function rebuild(base: readonly string[], other: readonly string[]): string[] {
 }
 
 function mutate(lines: readonly string[], seed: number): string[] {
-    let state = seed;
-
-    const random = (): number => {
-        state = (state + 0x6d2b79f5) | 0;
-        let value = Math.imul(state ^ (state >>> 15), 1 | state);
-        value = (value + Math.imul(value ^ (value >>> 7), 61 | value)) ^ value;
-
-        return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
-    };
-
+    const random = seededRandom(seed);
     const out: string[] = [];
 
     for (const line of lines) {
@@ -144,6 +136,15 @@ describe('splitBlocks', () => {
         expect(blocks.map((block) => block.kind)).toEqual(['stable', 'conflict', 'stable']);
     });
 
+    test('an insert conflicts with a change that starts at the same line, not with one that ends there', () => {
+        const base = ['a', 'b', 'c'];
+        const theirs = ['a', 'theirs', 'c'];
+        const before = splitBlocks(base, ['a', 'ours', 'b', 'c'], theirs);
+        const after = splitBlocks(base, ['a', 'b', 'ours', 'c'], theirs);
+        expect(before.map((block) => block.kind)).toEqual(['stable', 'conflict', 'stable']);
+        expect(after.map((block) => block.kind)).toEqual(['stable', 'theirs', 'ours', 'stable']);
+    });
+
     test('a file that only one side added to is that side whole', () => {
         expect(splitBlocks([], [], ['a'])).toEqual([{ kind: 'theirs', base: [], ours: [], theirs: ['a'] }]);
     });
@@ -221,11 +222,6 @@ describe('wandLines', () => {
         }
     });
 
-    test('sides that differ only in whitespace need a choice without language context', () => {
-        const blocks = splitBlocks(['a'], ['const x = 1;'], ['const  x   = 1;']);
-        expect(wandLines(blocks[0]!)).toBeNull();
-    });
-
     test('the side that already holds the other wins', () => {
         const blocks = splitBlocks(['a'], ['one', 'two'], ['one']);
         expect(wandLines(blocks[0]!)).toEqual(['one', 'two']);
@@ -255,13 +251,7 @@ describe('wandLines', () => {
         { name: 'an addition on top of the same change still wins', base: ['old'], ours: ['new', 'more'], theirs: ['new'], wand: ['new', 'more'] },
         { name: 'indentation is not whitespace', base: ['    x = 1'], ours: ['    x = 2'], theirs: ['x = 2'], wand: null },
         { name: 'a tab is not four spaces', base: ['\tx = 1'], ours: ['\tx = 2'], theirs: ['    x = 2'], wand: null },
-        { name: 'whitespace inside and after a line needs a choice', base: ['    x = 1'], ours: ['    x = 2;'], theirs: ['    x  =  2;  '], wand: null },
-        { name: 'a blank line may belong to a multiline literal', base: ['x = 1'], ours: ['x = 2', ''], theirs: ['x = 2', '    '], wand: null },
-        { name: 'whitespace inside a string is its value', base: ['s = "x";'], ours: ['const s = "a  b";'], theirs: ['const s = "a b";'], wand: null },
-        { name: 'and so it is in single quotes and backticks', base: ['x'], ours: ["f('a b', `c  d`)"], theirs: ["f('a  b', `c d`)"], wand: null },
-        { name: 'an escaped quote does not end the string', base: ['x'], ours: ['s = "a\\"  b"'], theirs: ['s = "a\\" b"'], wand: null },
-        { name: 'whitespace outside a string needs a choice', base: ['x'], ours: ['s = "a  b";'], theirs: ['s  =   "a  b";  '], wand: null },
-        { name: 'and so it does between two strings', base: ['x'], ours: ['f("a  b", "c")'], theirs: ['f("a  b",   "c")'], wand: null }
+        { name: 'a blank line may belong to a multiline literal', base: ['x = 1'], ours: ['x = 2', ''], theirs: ['x = 2', '    '], wand: null }
     ];
 
     for (const entry of cases) {

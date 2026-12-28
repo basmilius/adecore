@@ -20,6 +20,16 @@ describe('fileIconFor', () => {
         expect(fileIconFor('Dockerfile.dev')).toBe('seti-blue-docker');
     });
 
+    test('keeps the icon of the type for a name that only holds the word of another icon', () => {
+        expect(fileIconFor('styles/_mixins.scss')).toBe('seti-pink-sass');
+        expect(fileIconFor('AudioMixer.tsx')).toBe('seti-blue-react');
+        expect(fileIconFor('license-check.ts')).toBe('seti-blue-typescript');
+        expect(fileIconFor('TodoList.tsx')).toBe('seti-blue-react');
+        expect(fileIconFor('mix.exs')).toBe('seti-red-hex');
+        expect(fileIconFor('LICENSE')).toBe('seti-yellow-license');
+        expect(fileIconFor('TODO.md')).toBe('seti-blue-todo');
+    });
+
     test('gives a dotfile the icon of the tool it configures', () => {
         expect(fileIconFor('.gitignore')).toBe('seti-gray-git');
         expect(fileIconFor('.editorconfig')).toBe('seti-gray-config');

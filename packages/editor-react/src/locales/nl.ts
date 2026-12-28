@@ -7,7 +7,8 @@ export default {
             references_one: '{{formatted}} referentie',
             references_other: '{{formatted}} referenties',
             line: 'Regel {{line}}',
-            none: 'Hier geen informatie'
+            none: 'Hier geen informatie',
+            failed: 'Kon de informatie niet opzoeken: {{message}}'
         },
         inlay: {
             failed: 'Kon de hintactie niet uitvoeren: {{message}}'
@@ -160,6 +161,9 @@ export default {
             latest: 'Laatste wijziging',
             showCommit: 'Commit tonen'
         },
+        signature: {
+            failed: 'Kon de parameters niet opzoeken: {{message}}'
+        },
         symbols: {
             unavailable: 'Symbolen niet beschikbaar in dit bestand',
             failed: 'Kon de symbolen niet lezen: {{message}}',
@@ -208,6 +212,7 @@ export default {
             replace: 'Vervangen',
             details: 'Details',
             none: 'Geen suggesties',
+            requestFailed: 'Kon de suggesties niet opzoeken: {{message}}',
             transformBusy: 'Het snippet is nog niet klaar. Probeer het opnieuw.',
             transformFailed: 'Kon het snippet niet invullen',
             failed: 'Kon de suggestie niet invoegen: {{message}}'

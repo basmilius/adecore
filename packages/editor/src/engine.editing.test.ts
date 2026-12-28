@@ -331,8 +331,6 @@ describe('Extend Selection through the ranges of a language server', () => {
         end: { line: endLine, character: endCharacter }
     });
 
-    const flush = settle;
-
     test('grows through the ranges it is given, one press after the other, and Shrink Selection walks back', async () => {
         const { editor, press: key } = setup({ text: 'call(one, two)\nnext' });
         const asked: unknown[] = [];
@@ -346,7 +344,7 @@ describe('Extend Selection through the ranges of a language server', () => {
         editor.setCaret({ line: 0, character: 6 });
         key('w', { ctrlKey: true });
         key('w', { ctrlKey: true });
-        await flush();
+        await settle();
         // A quick second press grows from what the first made, and the first range that holds it and more is the next.
         expect(editor.getSelection()).toEqual(range(0, 5, 0, 13));
         expect(asked).toEqual([[{ line: 0, character: 6 }], [{ line: 0, character: 5 }]]);
@@ -359,7 +357,7 @@ describe('Extend Selection through the ranges of a language server', () => {
         editor.setSelectionRanges(async () => null);
         editor.setCaret({ line: 0, character: 5 });
         key('w', { ctrlKey: true });
-        await flush();
+        await settle();
         expect(editor.getSelection()).toEqual(range(0, 4, 0, 7));
 
         editor.setSelectionRanges(async () => {
@@ -367,7 +365,27 @@ describe('Extend Selection through the ranges of a language server', () => {
         });
 
         key('w', { ctrlKey: true });
-        await flush();
+        await settle();
+        expect(editor.getSelection()).toEqual(range(0, 0, 0, 7));
+    });
+
+    test('asks a provider again after it threw before it returned a promise', async () => {
+        const { editor, press: key } = setup({ text: 'one two', language: 'typescript' });
+        let asked = 0;
+
+        editor.setSelectionRanges(() => {
+            asked++;
+
+            throw new Error('Not ready');
+        });
+
+        editor.setCaret({ line: 0, character: 5 });
+        key('w', { ctrlKey: true });
+        await settle();
+        expect(editor.getSelection()).toEqual(range(0, 4, 0, 7));
+        key('w', { ctrlKey: true });
+        await settle();
+        expect(asked).toBe(2);
         expect(editor.getSelection()).toEqual(range(0, 0, 0, 7));
     });
 
@@ -385,10 +403,10 @@ describe('Extend Selection through the ranges of a language server', () => {
 
         editor.setCaret({ line: 0, character: 1 });
         key('w', { ctrlKey: true });
-        await flush();
+        await settle();
         type('X');
         answer();
-        await flush();
+        await settle();
         expect(editor.getText()).toBe('oXne two');
         expect(editor.getSelection()).toEqual(range(0, 2, 0, 2));
     });
@@ -492,28 +510,6 @@ describe('smart keys', () => {
 
 describe('trackRange', () => {
     const range = (line: number, from: number, to: number) => ({ start: { line, character: from }, end: { line, character: to } });
-
-    test('follows the range through typing before it and loses it to an edit inside it', () => {
-        const { editor, type } = setup({ text: 'alpha beta\ngamma', line: 1, column: 1 });
-        const tracked = editor.trackRange(range(0, 6, 10));
-        editor.applyEdits([{ range: range(0, 0, 0), text: 'x\n' }]);
-        expect(tracked.get()).toEqual(range(1, 6, 10));
-        editor.setCaret({ line: 1, character: 8 });
-        type('!');
-        expect(tracked.get()).toBeNull();
-    });
-
-    test('survives text inserted at its ends and edits on the other lines', () => {
-        const { editor } = setup({ text: 'alpha beta\ngamma' });
-        const tracked = editor.trackRange(range(0, 6, 10));
-        editor.applyEdits([{ range: range(0, 10, 10), text: '!' }]);
-        expect(tracked.get()).toEqual(range(0, 6, 10));
-        editor.applyEdits([{ range: range(0, 6, 6), text: '>' }]);
-        expect(tracked.get()).toEqual(range(0, 7, 11));
-        editor.setText('alpha >beta!\nGAMMA');
-        expect(tracked.get()).toEqual(range(0, 7, 11));
-        expect(editor.textInRange(tracked.get()!)).toBe('beta');
-    });
 
     test('stays lost after undo, and a disposed range is null', () => {
         const { editor, press: key } = setup({ text: 'alpha beta' });

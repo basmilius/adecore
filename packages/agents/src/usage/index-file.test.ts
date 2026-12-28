@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
-import { decodeIndex, encodeIndex, type IndexedFile, type UsageIndex } from './index-file.ts';
+import { decodeIndex, type IndexedFile, type UsageIndex } from './index-file.ts';
 import type { UsageRecord } from './record.ts';
+import { encodeIndex } from './transcripts.fixture.test.ts';
 
 function record(patch: Partial<UsageRecord> = {}): UsageRecord {
     return {
@@ -35,21 +36,35 @@ describe('the usage index file', () => {
         expect(decodeIndex(encodeIndex(index))).toEqual(index);
     });
 
-    test('keeps the cost a CLI reported on the rows that have one', () => {
-        const index: UsageIndex = new Map([
-            [
-                '/grok/usage.json',
-                file({ provider: 'grok', head: null, records: [record({ provider: 'grok', costUsd: 1.699024 }), record({ provider: 'grok' })] })
-            ]
+    test('reads a stored version 3 index, with the account and the reported cost of the rows that have one', () => {
+        const row = [1_700_000_000_000, 0, 0, 0, 1, 10, 20, 30, 5, 40, 0, 'msg_1'];
+
+        const text = JSON.stringify({
+            version: 3,
+            models: ['claude-sonnet-5'],
+            sessions: ['session-1'],
+            folders: ['/work/demo'],
+            accounts: ['work'],
+            files: {
+                '/grok/usage.json': {
+                    p: 'grok',
+                    s: 1200,
+                    m: 1_700_000_000_500,
+                    o: 1100,
+                    r: [
+                        [...row, 1, 1.699024],
+                        [...row, 0]
+                    ],
+                    t: [],
+                    c: null
+                }
+            }
+        });
+
+        expect(decodeIndex(text)?.get('/grok/usage.json')?.records).toEqual([
+            record({ provider: 'grok', account: 'work', costUsd: 1.699024 }),
+            record({ provider: 'grok' })
         ]);
-
-        expect(decodeIndex(encodeIndex(index))).toEqual(index);
-    });
-
-    test('writes each model, session and folder once', () => {
-        const index: UsageIndex = new Map([['/claude/a.jsonl', file({ records: [record(), record(), record({ account: 'work' })] })]]);
-        const document = JSON.parse(encodeIndex(index)) as { models: string[]; sessions: string[]; folders: string[]; accounts: string[] };
-        expect(document).toMatchObject({ models: ['claude-sonnet-5'], sessions: ['session-1'], folders: ['/work/demo'], accounts: ['work'] });
     });
 
     test('reads a version 1 index as the default account', () => {

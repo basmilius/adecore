@@ -26,7 +26,7 @@ const words = {
 };
 
 /* A queue and a chat that writes down every turn it is woken for. */
-function fixture(waiting: Notice[], options: { placed?: boolean; chat?: boolean } = {}) {
+function fixture(waiting: Notice[], options: { placed?: boolean; chat?: Partial<WakeChat> | false; now?: () => number } = {}) {
     const woken: Parameters<WakeChat['wake']>[0][] = [];
 
     const chat: WakeChat = {
@@ -35,14 +35,16 @@ function fixture(waiting: Notice[], options: { placed?: boolean; chat?: boolean 
             woken.push(wake);
 
             return true;
-        }
+        },
+        ...options.chat
     };
 
     const handler = deliverMessageHandler({
         notices: { waiting: () => waiting },
         chat: async () => (options.chat === false ? null : chat),
         placed: () => options.placed ?? true,
-        words
+        words,
+        now: options.now
     });
 
     return { woken, handler };
@@ -57,7 +59,6 @@ describe('deliverMessageHandler', () => {
 
     test('opens no turn once messages opened as many as they may in the chat this hour, and marks them held', async () => {
         const now = 2 * MESSAGE_TURN_WINDOW_MS;
-        const woken: unknown[] = [];
 
         const turns: ChatItem[] = Array.from({ length: MAX_MESSAGE_TURNS }, (_, i) => ({
             id: `t${i}`,
@@ -73,45 +74,24 @@ describe('deliverMessageHandler', () => {
 
         const held: unknown[] = [];
 
-        const chat: WakeChat = {
-            items: () => turns,
-            inTurn: () => false,
-            holdMessages: (messages) => {
-                held.push(...messages.map((message) => message.text));
+        const { woken, handler } = fixture([notice('chat-1', 'Lead')], {
+            chat: {
+                items: () => turns,
+                inTurn: () => false,
+                holdMessages: (messages) => {
+                    held.push(...messages.map((message) => message.text));
+                }
             },
-            wake: (wake) => {
-                woken.push(wake);
-
-                return true;
-            }
-        };
-
-        const handler = deliverMessageHandler({
-            notices: { waiting: () => [notice('chat-1', 'Lead')] },
-            chat: async () => chat,
-            placed: () => true,
-            words,
             now: () => now
         });
+
         expect(await handler(entry)).toBeUndefined();
         expect(woken).toEqual([]);
         expect(held).toEqual(['hello']);
     });
 
     test('waits while the chat is being moved to another folder, and wakes nobody yet', async () => {
-        const woken: unknown[] = [];
-
-        const chat: WakeChat = {
-            items: () => [],
-            relocating: () => true,
-            wake: (wake) => {
-                woken.push(wake);
-
-                return true;
-            }
-        };
-
-        const handler = deliverMessageHandler({ notices: { waiting: () => [notice('chat-1', 'Lead')] }, chat: async () => chat, placed: () => true, words });
+        const { woken, handler } = fixture([notice('chat-1', 'Lead')], { chat: { relocating: () => true } });
         expect(await handler(entry)).toBe('wait');
         expect(woken).toEqual([]);
     });
@@ -142,8 +122,7 @@ describe('deliverMessageHandler', () => {
     });
 
     test('gives up on a wake a running turn turned away, since the end of that turn owes it again', async () => {
-        const chat: WakeChat = { items: () => [], inTurn: () => true, wake: () => false };
-        const handler = deliverMessageHandler({ notices: { waiting: () => [notice('chat-1', 'Lead')] }, chat: async () => chat, placed: () => true, words });
+        const { handler } = fixture([notice('chat-1', 'Lead')], { chat: { inTurn: () => true, wake: () => false } });
         expect(await handler(entry)).toBeUndefined();
     });
 

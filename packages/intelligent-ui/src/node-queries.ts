@@ -25,11 +25,7 @@ export function uiNodeQueries(block: UiBlock): Record<string, readonly string[]>
         }
 
         for (const child of Object.values(expression)) {
-            if (Array.isArray(child)) {
-                child.forEach((item) => references(item, into));
-            } else if (typeof child === 'object') {
-                references(child, into);
-            }
+            references(child, into);
         }
     };
 

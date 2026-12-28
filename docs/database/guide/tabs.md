@@ -134,7 +134,7 @@ The example leaves these decisions to you:
 
 - A table opened twice gets a second tab here. The workbench focuses the existing tab, except for a filtered table.
 - A designer that created or renamed a table sends `edit-table`, so the app can reuse that tab instead of opening another.
-- `TableView` calls `onDirtyChange` with `true` while it holds unsubmitted edits. Ask before such a tab closes, and keep background tabs mounted (`keepMounted` above), or the edits are lost.
+- `TableView` calls `onDirtyChange` with `true` while it holds unsubmitted edits, and `TableDesigner` while its draft is not applied. Ask before such a tab closes, and keep background tabs mounted (`keepMounted` above), or the edits are lost.
 - Give `QueryConsole` `value` and `onValueChange` to keep its text across a reload.
 
 ## What the explorer selects

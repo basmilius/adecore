@@ -64,7 +64,7 @@ describe('the Grok reader', () => {
         ).toEqual([
             ['grok-4.7-build-fast', 33128, 56064, 0, 5173, 0.250652],
             ['grok-4.7-build-fast', 562, 34688, 0, 864, 0.047304],
-            // A zero cost is one Grok did not report, so the price table gets to estimate it.
+            // A zero cost is one Grok did not report, so the turn stays unpriced.
             ['grok-4.7-build', 800, 0, 200, 10, undefined]
         ]);
         expect(records[0]).toMatchObject({

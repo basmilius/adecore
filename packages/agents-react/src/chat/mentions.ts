@@ -149,12 +149,20 @@ function isBoundary(char: string | undefined): boolean {
     return char === undefined || /\s/.test(char);
 }
 
+/* Where a token may open: after a boundary, and for a skill also after the `*` of bold or italic text. A path may hold a `*` itself. */
+function opensToken(char: string | undefined, sigil: string): boolean {
+    return isBoundary(char) || (sigil === '$' && char === '*');
+}
+
 const TOKEN_END = /[.,;:!?)\]}"'”’]/;
 
 // A path at the end of a sentence still counts, so "open @a.ts." is a mention of a.ts.
 function isTokenEnd(char: string | undefined): boolean {
     return isBoundary(char) || TOKEN_END.test(char!);
 }
+
+// More path behind a dot names another file than the one picked, so "@a.ts.bak" is no mention of a.ts.
+const LONGER_PATH = /^\.[\p{L}\p{N}_-]/u;
 
 // A path goes on after a dot or a colon (`a.ts`, `C:`), so only the rest ends a file query.
 const PATH_GOES_ON = /[.:]$/;
@@ -166,9 +174,14 @@ const PATH_GOES_ON = /[.:]$/;
  */
 function findQuery(text: string, caret: number, sigil: string): MentionQuery | null {
     const before = text.slice(0, caret);
-    const at = before.lastIndexOf(sigil);
+    let at = before.lastIndexOf(sigil);
 
-    if (at < 0 || !isBoundary(before[at - 1])) {
+    // A folder of a path may start with the sigil itself (`@app/@modal`).
+    while (sigil === '@' && at > 0 && before[at - 1] === '/') {
+        at = before.lastIndexOf(sigil, at - 1);
+    }
+
+    if (at < 0 || !opensToken(before[at - 1], sigil)) {
         return null;
     }
 
@@ -202,7 +215,7 @@ export function withoutRanges(text: string, ranges: readonly TextRange[]): strin
         cursor = range.to;
     }
 
-    return ranges.length === 0 ? text : out + text.slice(cursor);
+    return out + text.slice(cursor);
 }
 
 /* The query, unless its sigil opens a token that is already a chip, which the picker has nothing to add to. */
@@ -218,7 +231,7 @@ export function findMentionQuery(text: string, caret: number): MentionQuery | nu
 export function findSkillQuery(text: string, caret: number): MentionQuery | null {
     const found = findQuery(text, caret, '$');
 
-    return found === null || (found.query !== '' && !/^[A-Za-z]/.test(found.query)) ? null : found;
+    return found === null || (found.query !== '' && !/^[A-Za-z][^*]*$/.test(found.query)) ? null : found;
 }
 
 /*
@@ -290,7 +303,11 @@ function findToken(text: string, sigil: string, value: string, from: number): nu
     let index = text.indexOf(token, from);
 
     while (index >= 0) {
-        if (isBoundary(text[index - 1]) && isTokenEnd(text[index + token.length])) {
+        const after = index + token.length;
+        const end = text[after];
+        const ends = sigil === '@' ? isTokenEnd(end) && !LONGER_PATH.test(text.slice(after, after + 3)) : isTokenEnd(end) || (sigil === '$' && end === '*');
+
+        if (opensToken(text[index - 1], sigil) && ends) {
             return index;
         }
 
@@ -360,12 +377,13 @@ export function chipText(segment: ChipSegment): string {
 
 /*
  * The paths in a pasted text that is nothing but `@path` tokens, which is what copying mentions from
- * a list of files puts on the clipboard. Any other text, an email address included, is text.
+ * a list of files puts on the clipboard. Any other text, an email address included, is text; an `@`
+ * inside a path only starts a folder or a file.
  */
 export function pastedMentions(text: string): string[] {
     const tokens = text.trim().split(/\s+/);
 
-    if (tokens.some((token) => !/^@[^\s@]+$/.test(token))) {
+    if (tokens.some((token) => !/^@(?:\/@|[^\s@])+$/.test(token))) {
         return [];
     }
 

@@ -12,12 +12,6 @@ describe('codexRulesText', () => {
             '# Written by AfterMotion; it is rewritten when it changes.\nprefix_rule(pattern=["aftermotion-context"], decision="allow")\n'
         );
     });
-
-    test('writes what Ruimte always wrote', () => {
-        expect(codexRulesText({ app: 'Ruimte', commands: ['ruimte-context'] })).toBe(
-            '# Written by Ruimte; it is rewritten when it changes.\nprefix_rule(pattern=["ruimte-context"], decision="allow")\n'
-        );
-    });
 });
 
 describe('codexRulesPathIn', () => {

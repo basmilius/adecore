@@ -3,32 +3,12 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AgentStatus } from '@adecore/agent-contracts';
-import { ProviderRegistry } from '../providers/registry.ts';
-import { claudeProvider } from '../testing/providers.ts';
 import { AttachmentStore } from './attachment-store.ts';
 import { ChatCore } from './chat-core.ts';
+import { idleProviders } from './chat-session.fixture.test.ts';
 import { ChatStore } from './chat-store.ts';
 
-const providers = new ProviderRegistry({
-    detect: async () => ({ installed: true, version: 'test' }),
-    providers: [
-        {
-            ...claudeProvider,
-            createBackend: () => ({
-                running: true,
-                pid: null,
-                start: async () => undefined,
-                sendTurn: () => undefined,
-                compact: () => undefined,
-                interrupt: () => undefined,
-                respondApproval: () => false,
-                respondQuestion: () => false,
-                stop: () => undefined,
-                dispose: async () => undefined
-            })
-        }
-    ]
-});
+const providers = idleProviders();
 
 test('a host hold puts a running chat at needs-you and its release puts it back', async () => {
     const home = await mkdtemp(join(tmpdir(), 'adecore-holds-'));

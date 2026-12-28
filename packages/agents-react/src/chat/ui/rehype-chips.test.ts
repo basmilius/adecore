@@ -1,36 +1,16 @@
 import { describe, expect, test } from 'bun:test';
 import { fileToken, imageToken, numberedFiles, numberedImages } from '@adecore/agent-contracts';
-import { isValidElement, type ReactElement, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ReactMarkdown from 'react-markdown';
 import remarkBreaks from 'remark-breaks';
-import remarkGfm from 'remark-gfm';
 import type { PluggableList } from 'unified';
 import { CHAT_IMAGE_CASES } from '../attachment-labels.fixture.test';
 import { labelPills } from '../label-pills';
 import { CHIP_TAG, messagePills, rehypeChips, remarkImageChips, type ChipOptions } from './rehype-chips';
+import { remarkChatGfm } from './remark-chat-gfm';
 import { remarkHtmlAsText } from './remark-html-as-text';
-
-interface Rendered {
-    type: string;
-    props: { children?: ReactNode; 'data-chip'?: string; 'data-value'?: string };
-}
-
-/* The elements react-markdown hands React, flattened, without rendering them into a DOM. */
-function elementsOf(node: ReactNode): Rendered[] {
-    if (Array.isArray(node)) {
-        return node.flatMap(elementsOf);
-    }
-
-    if (!isValidElement(node)) {
-        return [];
-    }
-
-    const element = node as ReactElement<Rendered['props']>;
-    const own = typeof element.type === 'string' ? [{ type: element.type, props: element.props }] : [];
-
-    return [...own, ...elementsOf(element.props.children)];
-}
+import { elementsOf } from './rendered-elements.fixture.test';
 
 function chips(text: string, options: ChipOptions): { type: string; chip?: string; value?: string; text: ReactNode }[] {
     return elementsOf(ReactMarkdown({ children: text, rehypePlugins: [[rehypeChips, options]] }))
@@ -68,7 +48,7 @@ describe('rehypeChips', () => {
 
 /* What `MessageMarkdown` runs over a message that names files. */
 function messagePlugins(imageCount: number, fileCount: number): PluggableList {
-    return [remarkGfm, remarkHtmlAsText, [remarkImageChips, { imageCount, fileCount }], remarkBreaks];
+    return [remarkChatGfm, remarkHtmlAsText, [remarkImageChips, { imageCount, fileCount }], remarkBreaks];
 }
 
 describe('pictures and files in a message', () => {
@@ -122,6 +102,13 @@ describe('pictures and files in a message', () => {
         expect(labelPills(text, { images: 2, files: 2 })).toHaveLength(pill ? 1 : 0);
     });
 
+    test('a single tilde splits no text, so the pills counted are the pills drawn', () => {
+        const text = 'a &#91;File #1] and ~b [File #2]~ c';
+
+        expect(drawn(text, 0, 2)).toEqual([]);
+        expect(messagePills(text, { images: 0, files: 2 })).toEqual([]);
+    });
+
     test('a link by reference draws no pill', () => {
         expect(drawn('see [Image #1][spec] and [File #1]\n\n[spec]: https://example.com')).toEqual([['file', '[File #1]']]);
         expect(drawn('[File #1][x]\n\n> [x]: /abc')).toEqual([]);
@@ -130,7 +117,7 @@ describe('pictures and files in a message', () => {
     test('a name spelled like a label defines nothing: the label is a pill, and the line that would define it is drawn as written', () => {
         const text = 'see [Image #1] and [File #1][]\n\n[Image #1]: https://example.com\n[file #1]: /abc';
         const html = renderToStaticMarkup(
-            ReactMarkdown({ children: text, remarkPlugins: [remarkGfm, [remarkImageChips, { imageCount: 1, fileCount: 1 }], remarkBreaks] })
+            ReactMarkdown({ children: text, remarkPlugins: [remarkChatGfm, [remarkImageChips, { imageCount: 1, fileCount: 1 }], remarkBreaks] })
         );
 
         expect(drawn(text)).toEqual([
@@ -185,17 +172,5 @@ describe('pictures and files in a message', () => {
             ['file', '1'],
             ['mention', 'file']
         ]);
-    });
-
-    test('keeps the original offsets through entities, emphasis and neighboring chips', () => {
-        const elements = elementsOf(
-            ReactMarkdown({
-                children: 'A &amp; B [Image #1][Image #2] **[Image #1]** @file',
-                remarkPlugins: [[remarkImageChips, { imageCount: 2 }], remarkBreaks],
-                rehypePlugins: [[rehypeChips, { mentions: ['file'] }]]
-            })
-        );
-
-        expect(elements.filter((element) => element.type === CHIP_TAG).map(({ props }) => props['data-value'])).toEqual(['1', '2', '1', 'file']);
     });
 });

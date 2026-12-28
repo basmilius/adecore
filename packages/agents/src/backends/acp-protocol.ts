@@ -92,7 +92,7 @@ const GROK_OWN_ANSWER = 'Other';
  */
 const INTERACTION_PREFIX = 'interaction_';
 
-const SessionNotificationSchema = z.looseObject({ sessionId: z.string(), update: z.looseObject({ sessionUpdate: z.string() }) });
+export const SessionNotificationSchema = z.looseObject({ sessionId: z.string(), update: z.looseObject({ sessionUpdate: z.string() }) });
 
 /* Grok's own notifications beside `session/update`, in the same shape (Grok CLI 1.0.70). */
 export const GROK_SESSION_NOTIFICATION = '_x.ai/session_notification';
@@ -122,7 +122,7 @@ const GrokCompactedSchema = z.looseObject({
 /*
  * Copilot's own session events, sent only for the types `initialize` lists under `clientCapabilities._meta`. Copilot
  * holds the `session/prompt` response while an async shell it attached runs (github/copilot-cli#5293), so its root
- * agent's `assistant.idle` is what ends a foreground turn. Shapes from t3code (#36122, #37159), not from a capture.
+ * agent's `assistant.idle` is what ends a foreground turn. No capture of our own shows these shapes.
  */
 export const COPILOT_SESSION_EVENT = 'github.com/copilot/sessionEvent';
 
@@ -221,8 +221,8 @@ const ModelStateSchema = z.looseObject({
 const ModelEntrySchema = z.looseObject({ modelId: z.string(), name: z.string(), description: z.string().nullish(), _meta: z.unknown().optional() });
 
 /*
- * The reasoning effort a model lists in its `_meta` (`reasoningEfforts`, `reasoningEffort`), as Grok does over protocol 1
- * and T3 Code reads it (`grokReasoningOptionsFromModel`). Absent where the model lists none or none it runs at.
+ * The reasoning effort a model lists in its `_meta` (`reasoningEfforts`, `reasoningEffort`), as Grok does over protocol 1.
+ * Absent where the model lists none or none it runs at.
  */
 function metaThoughtLevel(meta: unknown): AcpThoughtLevel | undefined {
     if (!isRecord(meta) || meta.supportsReasoningEffort === false || !Array.isArray(meta.reasoningEfforts)) {
@@ -503,7 +503,7 @@ function thoughtOption(options: ConfigOption[]): ConfigOption | null {
     );
 }
 
-export type AcpSessionState = Omit<AcpSessionInfo, 'sessionId' | 'agent'>;
+type AcpSessionState = Omit<AcpSessionInfo, 'sessionId' | 'agent'>;
 
 /* What a response or an update that carries the session's config options says of them; undefined when it carries none. */
 export function configStateOf(result: unknown): AcpSessionState | undefined {
@@ -662,7 +662,7 @@ const AUTO_ALLOWED: Record<RuntimeMode, ReadonlySet<string> | 'all'> = {
 };
 
 // The kinds that write a file, which a mode below full access allows only inside the chat's folders.
-const WRITING_KINDS: ReadonlySet<string> = new Set(['edit', 'move']);
+export const WRITING_KINDS: ReadonlySet<string> = new Set(['edit', 'move']);
 
 /*
  * Whether a runtime mode answers a request of this kind on its own. `inFolders` says whether every file the call names
@@ -676,6 +676,15 @@ export function autoAllows(mode: RuntimeMode, kind: string | null, inFolders: bo
     }
 
     return kind !== null && allowed.has(kind) && (inFolders || !WRITING_KINDS.has(kind));
+}
+
+/* The hunk between two texts of the same lines, where one of them lacks the newline at its end. */
+function finalNewlineDiff(lines: readonly string[], gained: boolean): string {
+    const range = `${lines.length},1`;
+    const line = lines.at(-1)!;
+    const bare = '\\ No newline at end of file';
+
+    return [`@@ -${range} +${range} @@`, `-${line}`, ...(gained ? [bare] : []), `+${line}`, ...(gained ? [] : [bare])].join('\n') + '\n';
 }
 
 /* The trimmed hunk between two texts, as one unified diff; null when they are the same. */
@@ -708,7 +717,7 @@ export function unifiedDiff(oldText: string, newText: string): string | null {
     const added = after.slice(prefix, after.length - suffix);
 
     if (removed.length === 0 && added.length === 0) {
-        return null;
+        return oldText === newText ? null : finalNewlineDiff(before, newText.endsWith('\n'));
     }
 
     const range = (count: number): string => `${count === 0 ? prefix : prefix + 1},${count}`;
@@ -731,7 +740,7 @@ const WHOLE_DIFF_CHARS = 8 * 1024;
 // The unchanged lines a piece keeps on each side, as a unified diff has them.
 const PIECE_CONTEXT_LINES = 3;
 
-// An agent repeats the content of a call with its updates, and each one makes the row again.
+// A row is made again on an update without content of its own, such as a change of status, from the same diffs.
 const knownPieces = new WeakMap<Diff, EditPiece[]>();
 
 /* Lines with their endings, so joining them gives the text back. */
@@ -789,23 +798,52 @@ function patchHunks(text: string): Array<{ path: string; diff: string }> {
     });
 }
 
+/*
+ * The folder the paths of a patch are relative to: the one that fits the most files, then the highest. One file alone
+ * cannot tell, since `docs/notes.md` also ends with the path of a `notes.md` at the root.
+ */
+function patchRoot(paths: readonly string[], hunks: readonly { path: string }[]): string | undefined {
+    const fits = new Map<string, number>();
+
+    for (const path of paths) {
+        for (const hunk of hunks) {
+            if (path === hunk.path || path.endsWith(`/${hunk.path}`)) {
+                const root = path.slice(0, path.length - hunk.path.length);
+                fits.set(root, (fits.get(root) ?? 0) + 1);
+            }
+        }
+    }
+
+    return [...fits].sort(([one, oneFits], [other, otherFits]) => otherFits - oneFits || one.length - other.length)[0]?.[0];
+}
+
 /* The files a diff of version 2 changes, each with its part of the patch; a file the patch leaves out has none. */
 export function patchChanges(diff: z.infer<typeof PatchSchema>): ChatFileChange[] {
     const hunks = diff.patch?.format === 'git_patch' ? patchHunks(diff.patch.text) : [];
+    const diffs = new Map(hunks.map((hunk) => [hunk.path, hunk.diff]));
+    const changes = validItems(PatchChangeSchema, diff.changes);
 
-    return validItems(PatchChangeSchema, diff.changes).map((change) => ({
+    const root = patchRoot(
+        changes.map((change) => change.path),
+        hunks
+    );
+
+    return changes.map((change) => ({
         path: change.path,
         kind: change.operation === 'add' || change.operation === 'copy' ? 'add' : change.operation === 'delete' ? 'delete' : 'update',
-        diff: hunks.find((hunk) => change.path === hunk.path || change.path.endsWith(`/${hunk.path}`))?.diff ?? ''
+        diff: root !== undefined && change.path.startsWith(root) ? (diffs.get(change.path.slice(root.length)) ?? '') : ''
     }));
 }
 
 /*
  * How the agent itself marks a call as a tool of an MCP server, never as a title reads: by the server and the tool
- * (`server`, with `tool` null where the agent names none), or by the `<server>__<tool>` name of Grok's `use_tool`
- * (`qualified`), which only the launch's own server names can split.
+ * (`server`, with `tool` null where the agent names none, and `input` where the call wraps the tool's own), or by the
+ * `<server>__<tool>` name of Grok's `use_tool` (`qualified`), which only the launch's own server names can split.
  */
-type McpMark = { server: string; tool: string | null } | { qualified: string };
+type McpMark = { server: string; tool: string | null; input?: Record<string, unknown> } | { qualified: string };
+
+// The tool agy 1.5.26 and newer runs an MCP tool through, with `ServerName`, `ToolName` and `Arguments` as its input.
+const AGY_MCP_CALL = 'call_mcp_tool';
 
 interface ToolState {
     title: string;
@@ -817,9 +855,13 @@ interface ToolState {
     // Kept from the update that marked the call, since a later update or the permission request may name only its id.
     mcp: McpMark | null;
     locations: string[];
+    // Whether the call sent a location without a path, so not every file it touches is known.
+    unreadLocation: boolean;
     diffs: Diff[];
     // The files of a diff that came as a patch, which has no old and new text to draw an edit from.
     patches: ChatFileChange[];
+    // The diffs as they came, whose paths are read only once the call asks for permission.
+    rawDiffs: unknown[];
     text: string[];
     // What the thread last heard, so an update that changes nothing about the row sends nothing. Kept as the row,
     // not its JSON: encoding a diff of a megabyte took over a millisecond on every status update.
@@ -876,8 +918,10 @@ function rawField(raw: unknown, ...keys: string[]): string | null {
             return value.join(' ');
         }
 
-        if (filledStr(value) !== null) {
-            return value as string;
+        const text = filledStr(value);
+
+        if (text !== null) {
+            return text;
         }
     }
 
@@ -934,7 +978,9 @@ function mcpRow(mark: McpMark, raw: Readonly<Record<string, unknown>>): { name: 
     // own `toolSummary` to them.
     const { toolSummary: _summary, ...given } = raw;
 
-    return mark.tool === null ? null : { name: `mcp__${mark.server}__${mark.tool}`, input: isRecord(raw.arguments) ? raw.arguments : given };
+    const input = mark.input ?? (isRecord(raw.arguments) ? raw.arguments : given);
+
+    return mark.tool === null ? null : { name: `mcp__${mark.server}__${mark.tool}`, input };
 }
 
 /* The row a tool call becomes: a name the thread has words for where the kind says which, and an input it reads a subject from. */
@@ -1047,24 +1093,90 @@ function commandStreams(raw: Record<string, unknown>): string | null {
     return stdout.endsWith('\n') ? `${stdout}${stderr}` : `${stdout}\n${stderr}`;
 }
 
+/* Whether a command ended on another exit code than 0, which agy reports on a call it calls completed. */
+function exitedOnError(tool: Pick<ToolState, 'kind' | 'rawOutput'>): boolean {
+    const exitCode = tool.kind === 'execute' && isRecord(tool.rawOutput) ? tool.rawOutput.exit_code : null;
+
+    return typeof exitCode === 'number' && exitCode !== 0;
+}
+
 /* What an agent asks permission for, in the plain form the backend judges it by. */
 export interface AcpPermissionRequest {
     // The ACP tool kind (`execute`, `edit`, `fetch`, ...), or null when the agent names none.
     kind: string | null;
-    title: string | null;
     // The MCP server whose tool the call runs, where the agent marks it (`mcpServerOf`); null for any other call.
     mcpServer: string | null;
-    // Every file the call names, as the agent wrote the paths; empty where it names none.
+    // Every file the call names, as the agent wrote the paths; empty where it names none. One it names in a way that
+    // cannot be read is an empty text.
     paths: string[];
+    // The folders its input says it runs in.
+    workingFolders: string[];
 }
 
-/* The files a call touches: its locations, the paths of its diffs and the path its own input names. */
-function pathsOf(tool: Pick<ToolState, 'locations' | 'diffs' | 'patches' | 'rawInput'>): string[] {
-    // The last three are how Antigravity names the file of an edit.
-    const named = rawField(tool.rawInput, 'file_path', 'path', 'filePath', 'TargetFile', 'AbsolutePath', 'Path');
-    const changed = [...tool.diffs, ...tool.patches].map((change) => change.path);
+// The fields agents name a file or folder by, such as `file_path`, `TargetFile`, `oldPath` and `dst`.
+const PATH_FIELD = /(?:path|file|file_?name|dir|directory|folder|uri|src|dst|dest|destination)s?$/i;
 
-    return [...new Set([...tool.locations, ...changed, ...(named === null ? [] : [named])])];
+// The fields that name an end of a move. In an edit they hold text, as Antigravity puts what it replaces in `Target`.
+const MOVE_FIELD = /^(?:from|to|sources?|targets?|(?:old|new)_?name)$/i;
+
+// The folder a call runs in, which its relative paths may start from.
+const WORKING_FOLDER = /^(?:cwd|work_?dir|working_?dir(?:ectory)?)$/i;
+
+// The lines a patch names its files on, which hold a path no field has. A `---` counts only above its `+++`.
+const PATCH_FILES = [/^\*\*\* (?:(?:Add|Update|Delete) File|Move to): (.+)$/gm, /^--- (.+)\r?\n\+\+\+ (.+)$/gm, /^(?:rename|copy) (?:from|to) (.+)$/gm];
+
+/* The files a patch names. A unified diff puts `a/` or `b/` in front of a path, which may be a folder as well, so both readings count. */
+function patchFiles(text: string): string[] {
+    return PATCH_FILES.flatMap((pattern) => [...text.matchAll(pattern)].flatMap((match) => match.slice(1)))
+        .map((header) => header.replace(/\t.*$/, '').trim())
+        .filter((file) => file !== '/dev/null')
+        .flatMap((file) => (/^[ab]\//.test(file) ? [file, file.slice(2)] : [file]));
+}
+
+/* Every text under a path field, every key that reads as a path and every file a patch names, at any depth. */
+function namedPaths(value: unknown, kind: string | null, named = false): string[] {
+    if (typeof value === 'string') {
+        return named ? [value] : patchFiles(value);
+    }
+
+    if (Array.isArray(value)) {
+        return value.flatMap((entry) => namedPaths(entry, kind, named));
+    }
+
+    if (!isRecord(value)) {
+        return [];
+    }
+
+    return Object.entries(value).flatMap(([field, entry]) => {
+        const names = PATH_FIELD.test(field) || (kind === 'move' && MOVE_FIELD.test(field)) || (named && field === 'name');
+
+        return [...(/[\\/]/.test(field) ? [field] : []), ...(WORKING_FOLDER.test(field) ? [] : namedPaths(entry, kind, names))];
+    });
+}
+
+/* The files a call touches: its locations, the paths of its diffs and those its own input names. */
+function pathsOf(tool: Pick<ToolState, 'kind' | 'locations' | 'unreadLocation' | 'rawDiffs' | 'rawInput'>): string[] {
+    // An agent may send an optional field it left out as an empty text.
+    const input = namedPaths(tool.rawInput, tool.kind).filter((path) => path !== '');
+
+    return [...new Set([...tool.locations, ...(tool.unreadLocation ? [''] : []), ...namedPaths(tool.rawDiffs, tool.kind), ...input])];
+}
+
+/* The folders a call's own input says it runs in, at any depth. */
+function workingFoldersOf(value: unknown): string[] {
+    if (Array.isArray(value)) {
+        return value.flatMap(workingFoldersOf);
+    }
+
+    if (!isRecord(value)) {
+        return [];
+    }
+
+    return Object.entries(value).flatMap(([field, entry]) => {
+        const folder = WORKING_FOLDER.test(field) ? filledStr(entry) : null;
+
+        return folder === null ? workingFoldersOf(entry) : [folder];
+    });
 }
 
 /*
@@ -1090,7 +1202,6 @@ function mcpServerOf(tool: Pick<ToolState, 'kind' | 'mcp'>, servers: readonly st
 /* A permission request as the backend acts on it: the event it raises, and the tool kind a runtime mode may answer it by. */
 export interface AcpPermission {
     requestId: string;
-    rpcId: number | string;
     kind: string | null;
     request: AcpPermissionRequest;
     // Whether the agent offers to allow this one call, which is all an answer nobody gave may pick: an `allow_always`
@@ -1101,7 +1212,13 @@ export interface AcpPermission {
 
 export interface AcpQuestion {
     requestId: string;
+    events: BackendEvent[];
+}
+
+/* What a permission request or a question is answered with: the result the agent gets, and the events it leaves in the thread. */
+export interface AcpAnswer {
     rpcId: number | string;
+    result: unknown;
     events: BackendEvent[];
 }
 
@@ -1122,8 +1239,9 @@ export function acpStopWords(agentName: string): AcpStopWords {
     };
 }
 
-// Grok's code for a request its API turned down with a 429, after its own retry (`RATE_LIMITED_ERROR_CODE` in xai-org/grok-build).
-const GROK_RATE_LIMITED = -32003;
+// The code ACP's draft on quotas gives a request that ran into one, with the time it resets in `data.resetsAt`. Grok sends
+// it without that time after a 429 and its own retry (`RATE_LIMITED_ERROR_CODE` in xai-org/grok-build).
+const QUOTA_EXCEEDED = -32003;
 
 // What that 429 says when an account on the free tier spent its usage; any other 429 is a rate limit.
 const GROK_FREE_USAGE = 'subscription:free-usage-exhausted';
@@ -1132,14 +1250,19 @@ const GROK_FREE_USAGE = 'subscription:free-usage-exhausted';
 const OVERLOADED_TYPES = /\b(overloaded_error|service_unavailable_error)\b/;
 
 /*
- * The limit a failed `session/prompt` names in its JSON-RPC error; null for any other failure. ACP 1 has no code
- * for a limit, so this reads Grok 1.0.62's: -32003 after a 429, which only Grok means that way, and -32603 with the
- * HTTP status or the stream error of an overloaded model once its own retries ran out. Neither says when a limit lifts.
+ * The limit a failed turn names in its JSON-RPC error; null for any other failure. From any agent, -32003 with the time
+ * the quota resets is one. Without that time an agent may mean anything by the code, so only Grok 1.0.62's counts, and
+ * its -32603 with the HTTP status or the stream error of an overloaded model once its own retries ran out.
  */
 export function acpErrorLimit(code: number | null, data: unknown, kind: AgentKind | null): ChatTurnLimit | null {
     const text = typeof data === 'string' ? data : isRecord(data) && typeof data.message === 'string' ? data.message : '';
+    const resetsAt = isRecord(data) && typeof data.resetsAt === 'string' ? Date.parse(data.resetsAt) : Number.NaN;
 
-    if (code === GROK_RATE_LIMITED && kind === 'grok') {
+    if (code === QUOTA_EXCEEDED && !Number.isNaN(resetsAt)) {
+        return { kind: 'usage', resetsAt };
+    }
+
+    if (code === QUOTA_EXCEEDED && kind === 'grok') {
         return text.includes(GROK_FREE_USAGE) ? { kind: 'usage' } : { kind: 'overload' };
     }
 
@@ -1318,7 +1441,7 @@ export class AcpProtocol {
         return this.asyncCall;
     }
 
-    /* Reads a call named `<prefix><server>_<tool>` as a tool of that server, for one of `servers` only. */
+    /* Reads a call named `<prefix><server>_<tool>` as a tool of that server, for one of `servers` only, and a `call_mcp_tool` as the tool its input names. */
     nameMcpTools(prefix: string, servers: readonly string[]): void {
         this.mcpNames = { prefix, servers: [...servers].sort((left, right) => right.length - left.length) };
     }
@@ -1340,6 +1463,20 @@ export class AcpProtocol {
         const server = names.servers.find((candidate) => rest.startsWith(`${candidate}_`) && rest.length > candidate.length + 1);
 
         return server === undefined ? undefined : { server, tool: rest.slice(server.length + 1) };
+    }
+
+    /* The mark of agy's `call_mcp_tool`; undefined for any other call, and null for one whose input names no server or no tool. */
+    private wrappedMcpMark(tool: Pick<ToolState, 'name' | 'rawInput'>): McpMark | null | undefined {
+        if (this.mcpNames === null || tool.name !== AGY_MCP_CALL) {
+            return undefined;
+        }
+
+        const { ServerName, ToolName, Arguments = {} } = isRecord(tool.rawInput) ? tool.rawInput : {};
+        const server = filledStr(ServerName);
+        const name = filledStr(ToolName);
+
+        // Arguments that are no object stay in the raw input the row then shows.
+        return server === null || name === null ? null : { server, tool: name, ...(isRecord(Arguments) ? { input: Arguments } : {}) };
     }
 
     /* The next turn is the agent's `/compact`, which ends as one marker in place of its text. */
@@ -1531,12 +1668,12 @@ export class AcpProtocol {
 
         const asked: AcpPermissionRequest = {
             kind: tool.kind,
-            title: tool.title === '' ? null : tool.title,
             mcpServer: mcpServerOf(tool, mcpServers),
-            paths: pathsOf(tool)
+            paths: pathsOf(tool),
+            workingFolders: workingFoldersOf(tool.rawInput)
         };
 
-        return { requestId, rpcId, kind: tool.kind, request: asked, allowsOnce: options.some((option) => option.kind === 'allow_once'), events };
+        return { requestId, kind: tool.kind, request: asked, allowsOnce: options.some((option) => option.kind === 'allow_once'), events };
     }
 
     /*
@@ -1544,7 +1681,7 @@ export class AcpProtocol {
      * A decision the agent offered no option for falls to the narrower one, and a refusal with no reject option
      * at all is a cancelled outcome. A refusal draws the call's row again without its diff.
      */
-    answer(requestId: string, decision: ApprovalDecision): { rpcId: number | string; result: unknown; events: BackendEvent[] } | null {
+    answer(requestId: string, decision: ApprovalDecision): AcpAnswer | null {
         const pending = this.permissions.get(requestId);
 
         if (!pending) {
@@ -1643,11 +1780,11 @@ export class AcpProtocol {
         this.questions.set(requestId, pending);
         const questions = pending.shape === 'grok' ? pending.questions : [pending.question];
 
-        return { requestId, rpcId, events: [...this.closeText(), ...this.closeThought(), { type: 'question.requested', requestId, questions }] };
+        return { requestId, events: [...this.closeText(), ...this.closeThought(), { type: 'question.requested', requestId, questions }] };
     }
 
     /* The answer to a question in the agent's own shape, from the card's answers keyed by question id. */
-    answerQuestion(requestId: string, answers: Record<string, string>): { rpcId: number | string; result: unknown; events: BackendEvent[] } | null {
+    answerQuestion(requestId: string, answers: Record<string, string>): AcpAnswer | null {
         const pending = this.questions.get(requestId);
 
         if (!pending) {
@@ -1938,23 +2075,32 @@ export class AcpProtocol {
             rawOutput: undefined,
             mcp: null,
             locations: [],
+            unreadLocation: false,
             diffs: [],
             patches: [],
+            rawDiffs: [],
             text: [],
             shown: null,
             settled: false,
             refused: false
         };
 
-        const said = mcpMarkOf(call);
-        const mark = said === undefined ? this.namedMcpMark(call.name) : said;
         tool.title = call.title ?? tool.title;
         tool.name = call.name ?? tool.name;
         tool.kind = call.kind ?? tool.kind;
         tool.status = call.status ?? tool.status;
         tool.rawInput = call.rawInput ?? tool.rawInput;
         tool.rawOutput = call.rawOutput ?? tool.rawOutput;
+        const said = mcpMarkOf(call);
+        const wrapped = said === undefined ? this.wrappedMcpMark(tool) : undefined;
+        const unmarked = said === undefined && wrapped === undefined;
+        const mark = unmarked ? this.namedMcpMark(call.name) : said === undefined ? wrapped : said;
         tool.mcp = mark === undefined ? tool.mcp : mark;
+
+        // agy gives the call the kind of a command, under which no mark counts.
+        if (wrapped) {
+            tool.kind = 'other';
+        }
 
         if (isRecord(tool.rawInput) && tool.rawInput.mode === 'async') {
             this.asyncCall = call.toolCallId;
@@ -1962,11 +2108,13 @@ export class AcpProtocol {
 
         if (call.locations) {
             tool.locations = validItems(LocationSchema, call.locations).map((location) => location.path);
+            tool.unreadLocation = tool.locations.length < call.locations.length;
         }
 
         if (call.content) {
             tool.diffs = validItems(DiffSchema, call.content);
             tool.patches = validItems(PatchSchema, call.content).flatMap(patchChanges);
+            tool.rawDiffs = call.content.filter((entry) => isRecord(entry) && entry.type === 'diff');
 
             tool.text = validItems(ToolContentSchema, call.content).flatMap((entry) =>
                 entry.content.type === 'text' && entry.content.text ? [entry.content.text] : []
@@ -1997,7 +2145,7 @@ export class AcpProtocol {
                 type: 'tool.done',
                 ref: call.toolCallId,
                 output: toolOutput(tool),
-                state: tool.status === 'completed' ? 'done' : 'error',
+                state: tool.status === 'completed' && !exitedOnError(tool) ? 'done' : 'error',
                 ...(row.changes ? { changes: row.changes } : {})
             });
         }

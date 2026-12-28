@@ -8,17 +8,19 @@ import type { ComposerMenus } from './use-composer-menus';
 const BOARD = { id: 'board', name: 'Board', kind: 'canvas' } as const;
 const SITE = { id: 'site', name: 'Site', kind: 'design' } as const;
 
-/* Each row of the `#` menu with the class that indents it, or null for a row at the edge. */
-function rowsOf(referenceMatches: Referable[]): [string, string | null][] {
+function markupOf(referenceMatches: Referable[]): string {
     const menus = { listId: 'menu', menuIndex: 0, activeIndex: 0, referenceMenuOpen: true, referenceMatches } as unknown as ComposerMenus;
 
-    const markup = renderToStaticMarkup(
+    return renderToStaticMarkup(
         <ChatHostProvider host={{}}>
             <ComposerMenu menus={menus} />
         </ChatHostProvider>
     );
+}
 
-    return [...markup.matchAll(/role="option".*?class="([^"]*)".*?<span[^>]*>([^<]*)<\/span>/g)].map(([, className, name]) => [
+/* Each row of the `#` menu with the class that indents it, or null for a row at the edge. */
+function rowsOf(referenceMatches: Referable[]): [string, string | null][] {
+    return [...markupOf(referenceMatches).matchAll(/role="option".*?class="([^"]*)".*?<span[^>]*>([^<]*)<\/span>/g)].map(([, className, name]) => [
         name!,
         /\bpl-\d+/.exec(className!)?.[0] ?? null
     ]);
@@ -36,6 +38,17 @@ test('a chat of a design is indented under it, one step further where the design
         ['Site', 'pl-6'],
         ['Header', 'pl-10']
     ]);
+});
+
+test('what the agents made stands under a heading of its own, with a mark of its own', () => {
+    const markup = markupOf([
+        { ...BOARD, group: 'views' },
+        { id: 'report', name: 'Report', kind: 'artifact', group: 'output' }
+    ]);
+
+    expect(markup.match(/role="group"/g)).toHaveLength(2);
+    expect(markup).toContain('id="menu-output"');
+    expect(markup.match(/<svg/g)).toHaveLength(2);
 });
 
 test('a chat whose design is not in the menu stands at the edge', () => {

@@ -1,5 +1,6 @@
 import type { TableRef } from './client/types.ts';
-import type { TableKind } from './protocol/index.ts';
+import type { ConnectionConfig, FileFormat, TableKind } from './protocol/index.ts';
+import type { GridSelection, SelectionAction } from './selection-action.ts';
 
 /*
  * Something a view asks the app to open. The views draw no tabs and no windows of their own. The app
@@ -39,6 +40,33 @@ export interface DatabaseNotice {
     readonly action?: { readonly label: string; run(): void };
 }
 
+/* Where selected rows come from: a table with the filter and order on it, or a statement of a console. */
+export type SelectionOrigin =
+    | { readonly kind: 'table'; readonly schema: string; readonly table: string; readonly where?: string; readonly orderBy?: string }
+    | { readonly kind: 'statement'; readonly sql: string; readonly schema?: string };
+
+/* The connection a selection comes from. Without its config, which can hold a password: a selection is there to be handed on. */
+export interface SelectionConnection {
+    readonly id: string;
+    readonly name: string;
+    readonly engine: ConnectionConfig['engine'];
+}
+
+/* What a person points the app at in a view: rows of a table or a result, or the error a statement gave. */
+export type DatabaseSelection =
+    | ({ readonly kind: 'rows'; readonly connection: SelectionConnection; readonly origin: SelectionOrigin } & GridSelection)
+    | {
+          readonly kind: 'error';
+          readonly connection: SelectionConnection;
+          readonly schema?: string;
+          readonly sql: string;
+          readonly message: string;
+          readonly sqlState?: string;
+      };
+
+/* Something the app does with such a selection, such as handing it to a conversation. */
+export type DatabaseSelectionAction = SelectionAction<DatabaseSelection>;
+
 /* What is selected in the explorer: a connection, a schema in it, or a table in that schema. */
 export interface ExplorerSelection {
     readonly connectionId: string;
@@ -55,6 +83,6 @@ export interface DatabaseStorage {
 
 /* The app's file dialogs, for export and import. Each resolves the chosen absolute path, or `null` when the person canceled. */
 export interface DatabaseFiles {
-    save(options: { readonly suggestedName: string; readonly format: 'csv' | 'tsv' | 'json' | 'sql' }): Promise<string | null>;
+    save(options: { readonly suggestedName: string; readonly format: FileFormat }): Promise<string | null>;
     open(options: { readonly formats: readonly ('csv' | 'tsv')[] }): Promise<string | null>;
 }

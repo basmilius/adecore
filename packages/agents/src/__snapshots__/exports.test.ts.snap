@@ -23,6 +23,7 @@ exports[`the public API . exports these names 1`] = `
 
 exports[`the public API ./chat exports these names 1`] = `
 [
+  "ApiLimitError",
   "AttachmentStore",
   "BookmarkStore",
   "COMPACT_ABOVE_BYTES",
@@ -99,6 +100,7 @@ exports[`the public API ./context exports these names 1`] = `
   "DRY_RUN_PREVIEW",
   "REVISION_FIELD",
   "ToolRefusal",
+  "boundedTranscript",
   "defineTool",
   "defineToolkit",
   "field",
@@ -110,6 +112,7 @@ exports[`the public API ./context exports these names 1`] = `
   "renderTranscript",
   "requiredField",
   "toolInputSchema",
+  "type BoundedTranscript",
   "type ParsedRefusal",
   "type Tool",
   "type ToolAnnotations",
@@ -299,8 +302,11 @@ exports[`the public API ./usage exports these names 1`] = `
   "type LimitsUpdate",
   "type ProbeEnv",
   "type ProbeResult",
+  "type SessionModelUsage",
+  "type SessionUsage",
   "type UsageMonitorOptions",
   "type UsageRootPath",
+  "type UsageSession",
   "usageAccountsOf",
   "usageRoots",
   "usageRootsOf",

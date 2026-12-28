@@ -14,12 +14,27 @@ export type { ProjectChat, Referable, ReferableKind, Referables } from '../host/
 export { REFERENCE_ICONS } from './ui/reference-icons';
 export { type ChatSendAnswer, type ChatSendOutcome, failedSendOutcome, sendFromComposer } from './composer-send';
 export { stepEffortFromComposer } from './composer-effort';
-export { EMPTY_DRAFT, useDrafts, readDraft, writeDraft, offerDraft } from './drafts';
+export {
+    EMPTY_DRAFT,
+    isEmptyDraft,
+    useDrafts,
+    readDraft,
+    writeDraft,
+    setDraft,
+    listenDrafts,
+    offerDraft,
+    joinDrafts,
+    packDraft,
+    unpackDraft,
+    type ChatDraft,
+    type PackedDraft
+} from './drafts';
 export { stripAnsi } from './logic/ansi';
 
 export {
     canForkWith,
     forkRefusal,
+    forkTargets,
     summaryRefusal,
     lastSettledTurn,
     forkPointOf,
@@ -36,9 +51,12 @@ export { type Look } from '../host/timeline-row';
 export { mcpCallOf } from './logic/tool-looks';
 export { handbackReportOf } from './logic/handback';
 export { limitView } from './logic/limit';
-export { summarizeGroup, deriveTimelineRows } from './logic/timeline';
-export { type TimelineRow, type SubagentBranch } from '../host/timeline-row';
-export { toolSummary, type FileChange } from './logic/tools';
+export { type ChatState, chatStateOf } from './logic/chat-state';
+export { summarizeGroup, deriveTimelineRows, cardRunsOf } from './logic/timeline';
+export { questionCallsOf } from './logic/question-calls';
+export { todoListOf, todosOf } from './logic/todos';
+export { type TimelineRow, type SubagentBranch, type TodoItem, type TurnCounts } from '../host/timeline-row';
+export { toolLine, toolSummary, type FileChange } from './logic/tools';
 
 export {
     workflowPhases,
@@ -77,11 +95,12 @@ export {
     type ChatPreferences
 } from './preferences';
 
+export { CHAT_STASH_KEY, reloadStash } from './stash';
 export { CHAT_READING_WIDTHS, readingWidthLabel, readingWidthHint } from './reading-width';
 export { recentChatMessages, recentSubagentMessages } from './recent-messages';
 export { RUNTIME_MODES, runtimeModeLabel, runtimeModeHint } from './runtime-modes';
 export { CHAT_SEND_KEYS, SEND_AND_NEW_SHORTCUT, sendKeyLabel, sendKeyHint } from './send-key';
-export { subagentTitle, summaryWordOf, stopOf, type SubagentStop } from './subagent-list';
+export { statusWordOf, subagentTitle, summaryWordOf, stopOf, type SubagentStop } from './subagent-list';
 export { waitingOnOf, waitingOnLabel, type WaitingChild, type WaitingOn, type WaitingOnInput } from './waiting-on';
 export { useSubagentSupport } from './subagent-support';
 

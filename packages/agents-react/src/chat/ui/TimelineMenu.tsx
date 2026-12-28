@@ -14,7 +14,7 @@ import type { TimelineTarget } from '../logic/timeline-target';
 import { rememberReadingWidth, useChatPreferences } from '../preferences';
 import { CHAT_READING_WIDTHS, readingWidthLabel, type ChatReadingWidth } from '../reading-width';
 import { copyWithChips, rowClipboardChips } from './chip-clipboard';
-import { useFileLinkCwd, useFileLinkScopeId, useOpenFileLink } from './file-links';
+import { useOpenFileLink } from './file-links';
 import { useReferenceLookup } from './thread-references';
 
 /* The menu behind a right-click in a thread, mostly for copying: a whole message, a code block or an answer's markdown. */
@@ -39,23 +39,17 @@ export function TimelineMenuPopup({
     const forkBlocked = useChatRow(chatId ?? '', (row) => (turnId === null ? null : forkRefusal(row?.info ?? null, row?.structure[turnId], providers)));
     const markdown = target.row === null ? null : markdownOf(target.row);
     const markable = chatId !== null && (target.row?.kind === 'user' || target.row?.kind === 'assistant') ? target.row.id : null;
-    // A thread outside a chat (a sub-agent's transcript) has no cwd of its own; the app answers for it then.
-    const cwd = useFileLinkCwd();
-    const scopeId = useFileLinkScopeId();
     const lookup = useReferenceLookup(chatId ?? '');
     const { fork, fileLinks } = useChatHost();
     const openFileLink = useOpenFileLink();
 
     const openInPreview = (): void => {
-        if (target.file != null) {
+        if (target.file !== null) {
             openFileLink(target.file.cwd, target.file.ref, target.file.scopeId);
-        } else if (target.path !== null) {
-            openFileLink(cwd, { path: target.path, ...(target.line === null ? {} : { line: target.line }), directory: false }, scopeId);
         }
     };
 
-    const link = target.link ?? null;
-    const offered = target.actions ?? [];
+    const { link, actions: offered } = target;
     const opening = offered.filter((action) => action.group === 'open');
     const viewing = offered.filter((action) => action.group === 'view');
     const ending = offered.filter((action) => action.group === 'danger');

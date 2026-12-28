@@ -5,7 +5,8 @@ import i18next from 'i18next';
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { ChatHostProvider } from '../../host/host';
-import { ChatScopeContext, type ChatScope } from '../../scope';
+import { ChatScopeContext } from '../../scope';
+import { IDLE_TRANSPORT, testScope } from '../../scope.fixture.test';
 import { useProviderAccountsStore } from '../../state/provider-accounts';
 import { useProvidersStore } from '../../state/providers';
 import { usePlannedAccountChoice } from '../account-choice';
@@ -13,12 +14,7 @@ import { RunSettings } from './RunSettings';
 
 const SCOPE = 'run-settings-test';
 
-const scope = {
-    id: SCOPE,
-    keyOf: (chatId: string) => `${SCOPE}/${chatId}`,
-    owns: (key: string) => key.startsWith(`${SCOPE}/`),
-    transport: { status: 'open', request: async () => ({}), on: () => () => {}, subscribeStatus: () => () => {} }
-} as unknown as ChatScope;
+const scope = testScope(SCOPE, { transport: IDLE_TRANSPORT });
 
 const MODEL = {
     slug: 'model',

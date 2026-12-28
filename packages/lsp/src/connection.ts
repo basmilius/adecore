@@ -1,4 +1,5 @@
-import { asError } from './as-error.ts';
+import { asError } from '@adecore/utils/errors';
+import { listen } from './listeners.ts';
 import type { Disposable, LspTransport, RequestId, RequestOptions, RpcMessage, RpcRequest, WorkDoneProgress } from './protocol.ts';
 
 export const ErrorCodes = {
@@ -51,6 +52,7 @@ export class JsonRpcConnection {
     readonly timeoutMs: number;
     private nextId = 0;
     private closed = false;
+    private failure?: Error;
     private sendQueue: Promise<void> = Promise.resolve();
     private readonly pending = new Map<RequestId, PendingRequest>();
     private readonly incoming = new Map<RequestId, AbortController>();
@@ -79,7 +81,7 @@ export class JsonRpcConnection {
 
     request<T = unknown>(method: string, params?: unknown, options: RequestOptions = {}): Promise<T> {
         if (this.closed) {
-            return Promise.reject(new LspError('LSP connection is closed'));
+            return Promise.reject(this.closedError());
         }
 
         if (options.signal?.aborted) {
@@ -185,27 +187,17 @@ export class JsonRpcConnection {
     }
 
     onError(listener: (error: Error) => void): Disposable {
-        this.errors.add(listener);
-
-        return {
-            dispose: () => {
-                this.errors.delete(listener);
-            }
-        };
+        return listen(this.errors, listener);
     }
 
     onClose(listener: (error?: Error) => void): Disposable {
-        this.closes.add(listener);
+        const listening = listen(this.closes, listener);
 
         if (this.closed) {
-            listener();
+            listener(this.failure);
         }
 
-        return {
-            dispose: () => {
-                this.closes.delete(listener);
-            }
-        };
+        return listening;
     }
 
     reportError(error: unknown): void {
@@ -225,10 +217,14 @@ export class JsonRpcConnection {
         await this.transport.close();
     }
 
+    private closedError(): LspError {
+        return new LspError(this.failure === undefined ? 'LSP connection is closed' : `LSP connection is closed: ${this.failure.message}`);
+    }
+
     private send(message: RpcMessage): Promise<void> {
         const sent = this.sendQueue.then(async () => {
             if (this.closed) {
-                throw new LspError('LSP connection is closed');
+                throw this.closedError();
             }
 
             await this.transport.send(message);
@@ -285,12 +281,9 @@ export class JsonRpcConnection {
                     this.incoming.get(id)?.abort();
                 }
             } else {
+                // Every listener hears it before the next message, since a response in the same chunk disposes the progress listener of its request.
                 for (const listener of this.notifications.get(message.method) ?? []) {
-                    try {
-                        await listener(message.params);
-                    } catch (error) {
-                        this.reportError(error);
-                    }
+                    void this.deliver(listener, message.params);
                 }
             }
         } else if ('id' in message && message.id !== null) {
@@ -303,6 +296,14 @@ export class JsonRpcConnection {
             }
         } else {
             throw new LspError('Invalid JSON-RPC response', ErrorCodes.InvalidRequest);
+        }
+    }
+
+    private async deliver(listener: NotificationHandler, params: unknown): Promise<void> {
+        try {
+            await listener(params);
+        } catch (error) {
+            this.reportError(error);
         }
     }
 
@@ -341,6 +342,7 @@ export class JsonRpcConnection {
         }
 
         this.closed = true;
+        this.failure = error;
 
         for (const id of [...this.pending.keys()]) {
             this.settle(id, undefined, error ?? new LspError('LSP connection closed'));

@@ -1,6 +1,6 @@
 import { evenPace, type PaceStanding, type UsageLimitsSnapshot, type UsageWindow } from '@adecore/agent-contracts';
 import { Icon, Tooltip } from '@adecore/ui';
-import { formatClock, formatWeekdayClock, isSameDay, formatCountdown, formatPercent } from '@adecore/ui/format';
+import { formatCountdown, formatPercent } from '@adecore/ui/format';
 import clsx from 'clsx';
 import { ChevronRight } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -18,21 +18,19 @@ import {
     limitAccountKey,
     noteIsWarning,
     paceText,
+    resetAtLabel,
     showsWindows,
+    TEXT_TONES,
+    usageLevel,
     type LimitAccount,
-    type LimitGroup
+    type LimitGroup,
+    type UsageLevel
 } from './limit-groups';
 import { LimitProvenance } from './LimitProvenance';
 import { WindowRings } from './WindowRings';
 
-/* Red where a window is nearly spent, amber where it is worth knowing; room to spare is not news and takes the text color. */
-function toneOf(used: number): string {
-    return used >= 0.9 ? 'bg-status-error' : used >= 0.7 ? 'bg-status-needs-you' : 'bg-text';
-}
-
-function resetAtLabel(resetsAt: number, now: number): string {
-    return isSameDay(resetsAt, now) ? formatClock(resetsAt) : formatWeekdayClock(resetsAt);
-}
+// Room to spare is not news, so it takes the text color.
+const FILL_TONES: Record<UsageLevel, string> = { spent: 'bg-status-error', low: 'bg-status-needs-you', ok: 'bg-text' };
 
 function resetInLabel(resetsAt: number, now: number): string | null {
     return resetsAt <= now ? null : formatCountdown(resetsAt - now);
@@ -65,7 +63,7 @@ export function WindowBar({ window, now, compact }: { window: UsageWindow; now: 
         >
             <div className={clsx('absolute inset-x-0 rounded-full bg-track', compact ? 'inset-y-1' : 'inset-y-1.5')} />
             <div
-                className={clsx('absolute left-0 rounded-full', compact ? 'inset-y-1' : 'inset-y-1.5', toneOf(window.used))}
+                className={clsx('absolute left-0 rounded-full', compact ? 'inset-y-1' : 'inset-y-1.5', FILL_TONES[usageLevel(window.used)])}
                 style={{ width: `${Math.min(100, percent)}%` }}
             />
             {/* Past the mark is spending faster than the window gives back, short of it slower. */}
@@ -121,7 +119,7 @@ interface LimitsListProps {
     compact?: boolean;
 }
 
-/* Every provider with what its plan has left, shared by the usage page and the sidebar card. */
+/* Every provider with what its plan has left. */
 export function LimitsList({ limits, now, compact = false }: LimitsListProps) {
     return (
         <div className={clsx('flex flex-col', compact ? 'gap-4' : 'gap-6')}>
@@ -151,42 +149,83 @@ export function LimitsList({ limits, now, compact = false }: LimitsListProps) {
     );
 }
 
-function textToneOf(used: number): string {
-    return used >= 0.9 ? 'text-status-error' : used >= 0.7 ? 'text-status-needs-you' : 'text-text';
+/* A thin bar with the elapsed mark. `cut` is the ground under it, in which the mark is cut out of the fill; past the fill it is drawn on the track. */
+export function WindowTrack({ window, now, cut }: { window: UsageWindow; now: number; cut: string }) {
+    const { t } = useTranslation('agent-usage');
+    const percent = Math.round(window.used * 100);
+    const mark = evenPace(window, now)?.percent ?? null;
+
+    return (
+        <div
+            role="progressbar"
+            aria-label={t('limits.bar', { window: window.label, percent })}
+            aria-valuenow={percent}
+            aria-valuetext={paceText(window, now)}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            className="relative h-1.5 rounded-full bg-track"
+        >
+            <div
+                className={clsx('absolute inset-y-0 left-0 rounded-full', FILL_TONES[usageLevel(window.used)])}
+                style={{ width: `${Math.min(100, percent)}%` }}
+            />
+            {mark !== null && (
+                <span
+                    aria-hidden
+                    className={clsx('absolute -inset-y-0.5 w-px -translate-x-1/2', mark <= percent ? cut : 'bg-text-muted')}
+                    style={{ left: `${mark}%` }}
+                />
+            )}
+        </div>
+    );
+}
+
+/* One window in a card: its name over the bar, and what is used and when it resets at the end of that line. */
+export function WindowMeter({ window, now }: { window: UsageWindow; now: number }) {
+    const { t } = useTranslation('agent-usage');
+    const percent = Math.round(window.used * 100);
+    const pace = evenPace(window, now);
+    const resetsIn = window.resetsAt === null ? null : resetInLabel(window.resetsAt, now);
+
+    return (
+        <Tooltip
+            label={
+                <span className="flex flex-col gap-0.5">
+                    <span>
+                        {t('limits.used', { percent })}
+                        {pace !== null && ` · ${t('limits.windowPassed', { percent: pace.percent })}`}
+                    </span>
+                    {pace !== null && <span className="text-text-muted">{t(PACE_LINES[pace.standing])}</span>}
+                    {window.resetsAt !== null && <span className="text-text-muted">{t('limits.resets', { at: resetAtLabel(window.resetsAt, now) })}</span>}
+                </span>
+            }
+        >
+            <div className="flex cursor-default flex-col gap-1.5 text-xs">
+                <div className="flex items-baseline gap-2">
+                    <span className="min-w-0 truncate">{window.label}</span>
+                    <span className="ml-auto whitespace-nowrap text-text-muted tabular-nums">
+                        <span className={TEXT_TONES[usageLevel(window.used)]}>{formatPercent(percent)}</span>
+                        {resetsIn !== null && ` · ${resetsIn}`}
+                    </span>
+                </div>
+                <WindowTrack window={window} now={now} cut="bg-surface" />
+            </div>
+        </Tooltip>
+    );
 }
 
 const WINDOW_LINE = 'grid grid-cols-[104px_minmax(0,1fr)_34px_50px] items-center gap-x-2';
 
 /* One window on one line: the label, a thin bar with the elapsed mark, the percent, the time left. Fixed columns, so the bars of every account line up. */
 function WindowLine({ window, now }: { window: UsageWindow; now: number }) {
-    const { t } = useTranslation('agent-usage');
     const percent = Math.round(window.used * 100);
-    const mark = evenPace(window, now)?.percent ?? null;
     const resetsIn = window.resetsAt === null ? null : resetInLabel(window.resetsAt, now);
 
     return (
         <div className={WINDOW_LINE}>
             <span className="truncate text-text-muted">{window.label}</span>
-            <div
-                role="progressbar"
-                aria-label={t('limits.bar', { window: window.label, percent })}
-                aria-valuenow={percent}
-                aria-valuetext={paceText(window, now)}
-                aria-valuemin={0}
-                aria-valuemax={100}
-                className="relative h-1.5 rounded-full bg-track"
-            >
-                <div className={clsx('absolute inset-y-0 left-0 rounded-full', toneOf(window.used))} style={{ width: `${Math.min(100, percent)}%` }} />
-                {mark !== null && (
-                    // Cut out of the fill in the popup's own color, drawn on the track past it.
-                    <span
-                        aria-hidden
-                        className={clsx('absolute -inset-y-0.5 w-px -translate-x-1/2', mark <= percent ? 'bg-surface-raised' : 'bg-text-muted')}
-                        style={{ left: `${mark}%` }}
-                    />
-                )}
-            </div>
-            <span className={clsx('text-right tabular-nums', textToneOf(window.used))}>{formatPercent(percent)}</span>
+            <WindowTrack window={window} now={now} cut="bg-surface-raised" />
+            <span className={clsx('text-right tabular-nums', TEXT_TONES[usageLevel(window.used)])}>{formatPercent(percent)}</span>
             <span className="text-right whitespace-nowrap text-text-faint tabular-nums">{resetsIn ?? '-'}</span>
         </div>
     );

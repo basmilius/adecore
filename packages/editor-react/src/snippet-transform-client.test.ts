@@ -1,47 +1,18 @@
 import { expect, test } from 'bun:test';
-import type { WorkerRequestPort } from '@adecore/editor/worker-client';
-import {
-    createSnippetTransformClient,
-    compileSnippetTransformFormat,
-    type SnippetTransformOutput,
-    type SnippetTransformInput
-} from './snippet-transform-worker.ts';
-
-class Port implements WorkerRequestPort {
-    private readonly events = new EventTarget();
-    readonly messages: SnippetTransformInput[] = [];
-    stops = 0;
-    addEventListener = this.events.addEventListener.bind(this.events);
-    removeEventListener = this.events.removeEventListener.bind(this.events);
-
-    postMessage(message: SnippetTransformInput): void {
-        this.messages.push(message);
-    }
-
-    terminate(): void {
-        this.stops++;
-    }
-
-    reply(data: SnippetTransformOutput): void {
-        this.events.dispatchEvent(Object.assign(new Event('message'), { data }));
-    }
-
-    error(): void {
-        this.events.dispatchEvent(Object.assign(new Event('error'), { message: 'load failed' }));
-    }
-}
+import { createSnippetTransformClient, compileSnippetTransformFormat } from './snippet-transform-worker.ts';
+import { FakeTransformPort } from './test-support.ts';
 
 function jobs() {
     return [{ value: 'name', pattern: '(.*)', flags: '', format: compileSnippetTransformFormat('${1:/upcase}') }];
 }
 
 function setup() {
-    const workers: Port[] = [],
+    const workers: FakeTransformPort[] = [],
         timers: { callback: () => void; canceled: boolean }[] = [];
 
     const client = createSnippetTransformClient({
         workerFactory: () => {
-            const port = new Port();
+            const port = new FakeTransformPort();
             workers.push(port);
 
             return port;
@@ -128,7 +99,7 @@ test('a burst posts only its newest request and unavailable startup is sticky', 
     expect(host.workers).toHaveLength(1);
     expect(host.workers[0]!.messages).toHaveLength(1);
 
-    host.workers[0]!.error();
+    host.workers[0]!.fail();
 
     await expect(second).rejects.toMatchObject({ kind: 'unavailable' });
     await expect(host.client.transform(jobs())).rejects.toMatchObject({ kind: 'unavailable' });

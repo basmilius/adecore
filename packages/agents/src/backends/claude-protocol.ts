@@ -1,3 +1,4 @@
+import { stripVTControlCharacters } from 'node:util';
 import {
     scheduledWakeupId,
     type ChatGoal,
@@ -10,12 +11,14 @@ import {
     type ChatWorkflowPhase
 } from '@adecore/agent-contracts';
 import { isRecord } from '@adecore/utils/record';
+import type { ElicitationResult, PermissionResult, PermissionUpdate } from '@anthropic-ai/claude-agent-sdk';
 import { num, str } from '../fields.ts';
 import type { ApprovalDecision, BackendEvent } from './backend.ts';
 import { claudeRuntimeMode } from './claude.ts';
 import { readClaudeEvent } from './limits.ts';
 
 type Frame = Record<string, unknown>;
+type TaskStarted = Extract<BackendEvent, { type: 'task.started' }>;
 
 // A tool result is a string or a list of content blocks; only the text is worth showing.
 function resultText(content: unknown): string {
@@ -78,6 +81,9 @@ function contextTokens(usage: unknown): number {
  */
 const INTERIM_TASK_SUMMARY = 'This agent has not reported yet';
 
+/* What the summary says of a subagent that handed its report over with `SubagentHandback`: words for the main agent, and no report. */
+const HANDED_BACK_SUMMARY = "This agent's report was delivered to you as a message";
+
 // How long a prompt cache entry lives, by the field of `usage.cache_creation` that counts what a request wrote with it.
 const CACHE_TTL_MS: Record<string, number> = { ephemeral_5m_input_tokens: 5 * 60_000, ephemeral_1h_input_tokens: 60 * 60_000 };
 
@@ -103,9 +109,23 @@ function cacheTtlWritten(usage: unknown): number | null {
     return written.length === 0 ? null : Math.min(...written.map(([, ttl]) => ttl));
 }
 
-// The kinds of task Claude Code keeps beside its turns that are a command or a monitor; a subagent has a row of its own.
-const BACKGROUND_TASK_TYPES = new Set(['local_bash', 'monitor_mcp', 'monitor_ws']);
+// An MCP call Claude Code moved to the background because it ran long; the report it owes comes as the task's notification.
+const MCP_CALL_TASK = 'mcp_task';
+// The kinds of task Claude Code keeps beside its turns that are a command, a monitor or an MCP call; a subagent has a row of its own.
+const BACKGROUND_TASK_TYPES = new Set(['local_bash', 'monitor_mcp', 'monitor_ws', MCP_CALL_TASK]);
 const ENDED_TASK_STATUSES = new Set(['completed', 'failed', 'killed', 'stopped']);
+
+/*
+ * What Claude Code names as the parent of a frame from a skill with `context: fork` that a person ran: the skill, not a
+ * call, so two runs of one skill share it. The `agent_id` of the frame is the id of the task the skill runs as.
+ */
+const FORKED_COMMAND = 'forked-command-';
+
+function parentOf(frame: Frame): string | null {
+    const parent = str(frame.parent_tool_use_id);
+
+    return parent?.startsWith(FORKED_COMMAND) ? (str(frame.agent_id) ?? parent) : parent;
+}
 
 // How Claude Code (2.1.273 through 2.1.282) answers a Workflow call, with the id of the task the workflow runs as.
 const WORKFLOW_LAUNCHED = /^Workflow launched in background\. Task ID: (\S+)/;
@@ -167,7 +187,6 @@ function parseWorkflowProgress(entries: unknown[]): Pick<ChatWorkflow, 'phases' 
     return { phases: [...phases.values()].sort(byIndex), agents: [...agents.values()].sort(byIndex) };
 }
 
-// The CLI's AskUserQuestion input, as far as the person needs to see it.
 // The CLI hands a deny message to the model as the tool's error result, so a bare reason reads as a failure of the tool.
 function denyMessage(reason: string | undefined): string {
     if (reason === undefined || reason.trim() === '') {
@@ -177,6 +196,7 @@ function denyMessage(reason: string | undefined): string {
     return `The user declined this tool call and said:\n${reason}`;
 }
 
+// The CLI's AskUserQuestion input, as far as the person needs to see it.
 function parseQuestions(input: unknown): ChatQuestion[] {
     if (!isRecord(input) || !Array.isArray(input.questions)) {
         return [];
@@ -195,13 +215,12 @@ function parseQuestions(input: unknown): ChatQuestion[] {
 
 // What the CLI waits for on stdin, kept until `chat.approve` or `chat.answer` names the request.
 type Pending =
-    | { type: 'approval'; toolUseId: string | null; input: unknown; suggestions: unknown[] }
+    | { type: 'approval'; toolUseId: string | null; input: unknown; suggestions: PermissionUpdate[] }
     | { type: 'question'; toolUseId: string | null; input: unknown }
     | { type: 'elicitation' };
 
-function controlResponse(requestId: string, response: Frame): Frame {
-    return { type: 'control_response', response: { subtype: 'success', request_id: requestId, response } };
-}
+/* What a request is answered with; the SDK writes the `control_response` around it. */
+export type ClaudeAnswer = PermissionResult | ElicitationResult;
 
 /* A form that asks for no fields is a yes or no, which is all an approval card can answer; MCP reads a missing mode as a form. */
 function isConfirmation(request: Frame): boolean {
@@ -219,9 +238,23 @@ const GOAL_SET = 'Goal set: ';
 const GOAL_ACTIVE = /^Goal active: ([\s\S]+?) \(([^)]*)\)(?:\nLast check: ([\s\S]*))?$/;
 const GOAL_GONE = ['Goal cleared: ', 'Goal cleared after ', 'No goal set'];
 const GOAL_CLEARED_AFTER_ERROR = 'Goal cleared after an unrecoverable error';
+/*
+ * How Claude Code 2.1.336 starts the `informational` line it ends a turn with once Stop hooks sent the agent back eight
+ * times in a row. A goal's check is such a hook, and the goal it did not find met stays set in the CLI.
+ */
+const STOP_HOOKS_OVERRIDDEN = 'A hook blocked the turn from ending ';
+const GOAL_PAUSED_NOTE = 'Claude Code stopped working toward the goal after too many checks in a row sent it back. Send a message to go on.';
 // The tags of `informational` lines that tell a person something is not in effect: a hook that gave no verdict, MCP servers
 // or hooks of the organization that came late or not at all, and settings the CLI could not apply.
 const WARNING_TAGS = new Set(['hook_no_verdict', 'managed_mcp_arrived', 'managed_hooks_not_loaded', 'settings_not_in_effect']);
+
+// A refused key is reported as a failed login too, and logging in again does not replace it.
+const API_KEY_ERROR = /\bapi[- ]key\b/i;
+
+/* A CLI from before `source` only tells a connector by the prefix it puts before the name. */
+function isClaudeAiConnector(name: string, source: unknown): boolean {
+    return source === undefined ? name.startsWith('claude.ai ') : source === 'claudeai';
+}
 
 export function claudeGoalFromCommand(text: string, current: ChatGoal | null): ChatGoal | null | undefined {
     const said = text.trim();
@@ -308,15 +341,18 @@ export class ClaudeProtocol {
     private readonly streamBlocks = new Map<number, string>();
     private readonly frameTextCount = new Map<string, number>();
     private readonly frameThinkingCount = new Map<string, number>();
-    // Commands started in the foreground, which the CLI may still send to the background, and what runs there now.
-    private readonly foregroundShells = new Map<string, { ref: string | null; description: string | null }>();
-    private readonly backgroundTasks = new Set<string>();
+    // Work started in the foreground, which the CLI may still send to the background, and what runs there now.
+    private readonly foregroundShells = new Map<string, { ref: string | null; type: string; description: string | null }>();
+    // By task id, with the type of each.
+    private readonly backgroundTasks = new Map<string, string>();
     // Workflows still running, by task id, to the Workflow call that launched each.
     private readonly workflows = new Map<string, string>();
     // Tasks that run now as `background_tasks_changed` last listed them, the subagent that started each, and the run each subagent is on.
     private readonly liveTasks = new Set<string>();
     private readonly taskParents = new Map<string, string>();
     private readonly agentRuns = new Map<string, string>();
+    // Subagents no call opened, such as a skill with `context: fork`, with how each started; their rows go by the id of the task.
+    private readonly uncalledAgents = new Map<string, TaskStarted>();
     // The main-chain response whose cache lifetime the thread has, and the lifetime of the cache last written.
     private cacheMessageId: string | null = null;
     private cacheTtlMs: number | null;
@@ -328,12 +364,11 @@ export class ClaudeProtocol {
     private readonly subagentModels = new Map<string, string>();
     // Only main-chain errors classify the turn; each plan window can refuse it independently.
     private apiError: string | null = null;
+    // What the CLI said about a refused login, which its result does not always repeat.
+    private loginError: string | null = null;
     private readonly refusedWindows = new Map<string, number | null>();
     // Sparse refusals can omit a reset; cached metadata alone must never classify a later 429.
     private readonly refusedResets = new Map<string, number>();
-
-    // The task each `stop_task` request named, so an error answer finds it again.
-    private readonly stopRequests = new Map<string, string>();
 
     private readonly steerIds = new Set<string>();
     // The goal this process works toward, which `--resume` takes up from the transcript; a model answer since it was
@@ -367,6 +402,8 @@ export class ClaudeProtocol {
     // The model the person picked, and the one the main chain last answered with.
     private pickedModel: string | null = null;
     private answeredModel: string | null = null;
+    // The MCP servers this process could not use, and whether each waits for a login.
+    private readonly unavailableServers = new Map<string, boolean>();
     // The version of Claude Code this process runs, from its last `init`; null before the first.
     private version: string | null = null;
 
@@ -414,11 +451,16 @@ export class ClaudeProtocol {
     beginPrompt(promptId: string): void {
         this.steerIds.clear();
         this.promptId = promptId;
-        this.apiError = null;
-        this.refusedWindows.clear();
+        this.forgetRefusal();
         this.expireRefusedResets();
         this.lastUuid = null;
         this.replyRef = null;
+    }
+
+    private forgetRefusal(): void {
+        this.apiError = null;
+        this.loginError = null;
+        this.refusedWindows.clear();
     }
 
     handle(frame: unknown): BackendEvent[] {
@@ -451,10 +493,6 @@ export class ClaudeProtocol {
                 break;
             case 'control_request':
                 this.handleControlRequest(frame, events);
-
-                break;
-            case 'control_response':
-                this.handleControlResponse(frame, events);
 
                 break;
             case 'control_cancel_request': {
@@ -508,13 +546,13 @@ export class ClaudeProtocol {
         return events;
     }
 
-    approvalResponse(requestId: string, decision: ApprovalDecision, message?: string): unknown | null {
+    approvalResponse(requestId: string, decision: ApprovalDecision, message?: string): ClaudeAnswer | null {
         const pending = this.pending.get(requestId);
 
         if (pending?.type === 'elicitation') {
             this.pending.delete(requestId);
 
-            return controlResponse(requestId, decision === 'deny' ? { action: 'decline' } : { action: 'accept', content: {} });
+            return decision === 'deny' ? { action: 'decline' } : { action: 'accept', content: {} };
         }
 
         if (pending?.type !== 'approval') {
@@ -524,21 +562,18 @@ export class ClaudeProtocol {
         this.pending.delete(requestId);
         const toolUseID = pending.toolUseId ?? undefined;
 
-        const response =
-            decision === 'deny'
-                ? { behavior: 'deny', message: denyMessage(message), toolUseID }
-                : {
-                      behavior: 'allow',
-                      updatedInput: pending.input,
-                      toolUseID,
-                      // The CLI's own suggestion of a rule; sending it back is what makes "always" stick.
-                      ...(decision === 'allow-always' && pending.suggestions.length > 0 ? { updatedPermissions: pending.suggestions } : {})
-                  };
-
-        return controlResponse(requestId, response);
+        return decision === 'deny'
+            ? { behavior: 'deny', message: denyMessage(message), toolUseID }
+            : {
+                  behavior: 'allow',
+                  updatedInput: pending.input as Record<string, unknown>,
+                  toolUseID,
+                  // The CLI's own suggestion of a rule; sending it back is what makes "always" stick.
+                  ...(decision === 'allow-always' && pending.suggestions.length > 0 ? { updatedPermissions: pending.suggestions } : {})
+              };
     }
 
-    questionResponse(requestId: string, answers: Record<string, string>): unknown | null {
+    questionResponse(requestId: string, answers: Record<string, string>): ClaudeAnswer | null {
         const pending = this.pending.get(requestId);
 
         if (pending?.type !== 'question') {
@@ -559,17 +594,10 @@ export class ClaudeProtocol {
 
         const input = isRecord(pending.input) ? pending.input : {};
 
-        return {
-            type: 'control_response',
-            response: {
-                subtype: 'success',
-                request_id: requestId,
-                response: { behavior: 'allow', updatedInput: { ...input, answers: byText }, toolUseID: pending.toolUseId ?? undefined }
-            }
-        };
+        return { behavior: 'allow', updatedInput: { ...input, answers: byText }, toolUseID: pending.toolUseId ?? undefined };
     }
 
-    declineResponse(requestId: string, message: string): unknown | null {
+    declineResponse(requestId: string, message: string): ClaudeAnswer | null {
         const pending = this.pending.get(requestId);
 
         if (pending === undefined) {
@@ -580,10 +608,10 @@ export class ClaudeProtocol {
 
         // Nobody answered the MCP server's question, which MCP calls a cancel; a decline would say the person refused.
         if (pending.type === 'elicitation') {
-            return controlResponse(requestId, { action: 'cancel' });
+            return { action: 'cancel' };
         }
 
-        return controlResponse(requestId, { behavior: 'deny', message, toolUseID: pending.toolUseId ?? undefined });
+        return { behavior: 'deny', message, toolUseID: pending.toolUseId ?? undefined };
     }
 
     forgetPending(): void {
@@ -591,6 +619,10 @@ export class ClaudeProtocol {
     }
 
     private handleSystem(frame: Frame, events: BackendEvent[]): void {
+        if (this.fromEarlierRun(frame)) {
+            return;
+        }
+
         if (frame.subtype === 'init') {
             const commands = Array.isArray(frame.slash_commands)
                 ? frame.slash_commands.filter((command): command is string => typeof command === 'string')
@@ -610,6 +642,7 @@ export class ClaudeProtocol {
                 ...(permissionMode === null ? {} : { permissionMode }),
                 ...(effectiveRuntimeMode === undefined ? {} : { effectiveRuntimeMode })
             });
+            this.noteMcpServers(frame.mcp_servers, events);
         } else if (frame.subtype === 'status' && typeof frame.permissionMode === 'string') {
             const effectiveRuntimeMode = claudeRuntimeMode(frame.permissionMode);
             events.push({ type: 'permissions', permissionMode: frame.permissionMode, ...(effectiveRuntimeMode === undefined ? {} : { effectiveRuntimeMode }) });
@@ -620,7 +653,7 @@ export class ClaudeProtocol {
         } else if (frame.subtype === 'task_updated') {
             this.handleTaskUpdated(frame, events);
         } else if (frame.subtype === 'task_progress') {
-            const ref = str(frame.tool_use_id);
+            const ref = this.taskRef(frame);
 
             if (!ref) {
                 return;
@@ -657,8 +690,9 @@ export class ClaudeProtocol {
                 }
             }
         } else if (frame.subtype === 'task_notification') {
-            const ref = str(frame.tool_use_id);
+            const ref = this.taskRef(frame);
             const taskId = str(frame.task_id);
+            const summary = str(frame.summary);
 
             // The CLI wakes the main agent itself when a background task settles; this frame is the only
             // thing that says what it was about, and it arrives before the turn nobody asked for.
@@ -666,8 +700,9 @@ export class ClaudeProtocol {
                 type: 'task.done',
                 ref,
                 taskId,
-                summary: str(frame.summary),
+                summary: summary?.startsWith(HANDED_BACK_SUMMARY) ? null : summary,
                 ok: str(frame.status) === 'completed',
+                ...(str(frame.status) === 'stopped' ? { stopped: true } : {}),
                 usage: taskUsage(frame.usage),
                 outputFile: str(frame.output_file) || null
             };
@@ -677,7 +712,7 @@ export class ClaudeProtocol {
                 this.waitingAgents.delete(taskId);
             }
 
-            if (str(frame.status) === 'completed' && (str(frame.summary)?.startsWith(INTERIM_TASK_SUMMARY) || (taskId !== null && this.hasLiveChild(taskId)))) {
+            if (str(frame.status) === 'completed' && (summary?.startsWith(INTERIM_TASK_SUMMARY) || (taskId !== null && this.hasLiveChild(taskId)))) {
                 // `task_updated` already took it off the list of running agents.
                 if (taskId) {
                     this.backgroundAgents.add(taskId);
@@ -709,9 +744,55 @@ export class ClaudeProtocol {
         }
     }
 
-    private handleTaskStarted(frame: Frame, events: BackendEvent[]): void {
-        const ref = str(frame.tool_use_id);
+    /* The CLI lists its servers at the start of every turn, so a later list may hold one that failed or connected since. */
+    private noteMcpServers(servers: unknown, events: BackendEvent[]): void {
+        let changed = false;
 
+        for (const server of Array.isArray(servers) ? servers.filter(isRecord) : []) {
+            const name = str(server.name);
+            const needsLogin = server.status === 'needs-auth';
+
+            if (name !== null && server.status === 'connected') {
+                changed = this.unavailableServers.delete(name) || changed;
+
+                continue;
+            }
+
+            // Claude Code lists every connector of claude.ai, also those the person never logged in to.
+            if (name === null || (!needsLogin && server.status !== 'failed') || (needsLogin && isClaudeAiConnector(name, server.source))) {
+                continue;
+            }
+
+            changed ||= this.unavailableServers.get(name) !== needsLogin;
+            this.unavailableServers.set(name, needsLogin);
+        }
+
+        if (changed) {
+            events.push({ type: 'mcp.unavailable', servers: [...this.unavailableServers].map(([name, needsLogin]) => ({ name, needsLogin })) });
+        }
+    }
+
+    /*
+     * Whether a task frame is about a run its subagent already left behind: a notification may wait in the CLI while a
+     * message starts the subagent again. The Agent SDK promises that the run ids of one task sort in the order they began.
+     */
+    private fromEarlierRun(frame: Frame): boolean {
+        const taskId = str(frame.task_id);
+        const run = str(frame.run_id);
+        const current = taskId === null ? undefined : this.agentRuns.get(taskId);
+
+        return run !== null && current !== undefined && run < current;
+    }
+
+    /* The row a task frame is about: the call that opened it, or the task itself for a subagent without one. */
+    private taskRef(frame: Frame): string | null {
+        const ref = str(frame.tool_use_id);
+        const taskId = str(frame.task_id);
+
+        return ref || (taskId !== null && this.uncalledAgents.has(taskId) ? taskId : null);
+    }
+
+    private handleTaskStarted(frame: Frame, events: BackendEvent[]): void {
         // A task in the foreground ends before the agent that waits on it can stop.
         if (frame.is_backgrounded !== false) {
             this.noteTask(frame);
@@ -737,10 +818,14 @@ export class ClaudeProtocol {
                 this.agentRuns.set(agentTask, run);
             }
 
-            if (ref) {
-                events.push({
+            // The chat itself, once sent to the background, is a `local_agent` without a call too.
+            const uncalled = !str(frame.tool_use_id) && frame.subagent_type !== 'main-session';
+            const agentRef = uncalled ? agentTask : str(frame.tool_use_id);
+
+            if (agentRef) {
+                const started: TaskStarted = {
                     type: 'task.started',
-                    ref,
+                    ref: agentRef,
                     taskId: str(frame.task_id),
                     description: str(frame.description),
                     subagentType: str(frame.subagent_type),
@@ -748,12 +833,19 @@ export class ClaudeProtocol {
                     background: frame.is_backgrounded === true,
                     ...(typeof frame.spawn_depth === 'number' ? { depth: frame.spawn_depth } : {}),
                     ...(resumed ? { resumed: true } : {})
-                });
+                };
+
+                if (uncalled) {
+                    this.uncalledAgents.set(agentRef, started);
+                }
+
+                events.push(started);
             }
 
             return;
         }
 
+        const ref = str(frame.tool_use_id);
         const taskId = str(frame.task_id);
         const description = str(frame.description);
 
@@ -764,9 +856,9 @@ export class ClaudeProtocol {
 
         if (taskId && typeof frame.task_type === 'string' && BACKGROUND_TASK_TYPES.has(frame.task_type) && frame.ambient !== true) {
             if (frame.is_backgrounded === false) {
-                this.foregroundShells.set(taskId, { ref, description });
+                this.foregroundShells.set(taskId, { ref, type: frame.task_type, description });
             } else {
-                this.startBackground(taskId, ref, frame.task_type !== 'local_bash', description, events);
+                this.startBackground(taskId, ref, frame.task_type, description, events);
             }
         }
 
@@ -789,7 +881,15 @@ export class ClaudeProtocol {
 
         if (shell && patch.is_backgrounded === true) {
             this.foregroundShells.delete(taskId);
-            this.startBackground(taskId, shell.ref, false, str(patch.description) ?? shell.description, events);
+            this.startBackground(taskId, shell.ref, shell.type, str(patch.description) ?? shell.description, events);
+        }
+
+        // An agent with a call hears this from the answer to that call.
+        const uncalled = this.uncalledAgents.get(taskId);
+
+        if (uncalled && patch.is_backgrounded === true) {
+            this.backgroundAgents.add(taskId);
+            events.push({ ...uncalled, background: true, resumed: false });
         }
 
         const status = str(patch.status);
@@ -803,7 +903,7 @@ export class ClaudeProtocol {
         this.foregroundShells.delete(taskId);
         this.backgroundAgents.delete(taskId);
         this.endBackground(taskId, events);
-        this.endWorkflow(taskId, null, status === 'completed', events);
+        this.endWorkflow(taskId, status === 'completed', events);
 
         if (waiting !== undefined) {
             this.waitingAgents.delete(taskId);
@@ -815,8 +915,8 @@ export class ClaudeProtocol {
 
     /*
      * A line the CLI shows its own person beside the turn. Most are noise in a chat (a Stop hook's summary, slash command
-     * output), so only a goal the CLI dropped, a prompt a hook blocked and the tagged warnings of Claude Agent SDK 0.3.326
-     * to 0.3.330 say anything.
+     * output), so only a goal the CLI dropped or stopped working toward, a prompt a hook blocked and the tagged warnings of
+     * Claude Agent SDK 0.3.326 to 0.3.330 say anything.
      */
     private handleInformational(frame: Frame, events: BackendEvent[]): void {
         const content = str(frame.content)?.trim();
@@ -842,6 +942,13 @@ export class ClaudeProtocol {
             }
 
             events.push({ type: 'note', level: 'warning', text: content });
+
+            return;
+        }
+
+        if (content.startsWith(STOP_HOOKS_OVERRIDDEN) && this.goal?.status === 'active') {
+            this.setGoal({ ...this.goal, status: 'paused' }, events);
+            events.push({ type: 'note', level: 'warning', text: GOAL_PAUSED_NOTE });
 
             return;
         }
@@ -914,13 +1021,13 @@ export class ClaudeProtocol {
         return [...this.liveTasks].some((live) => this.taskParents.get(live) === taskId);
     }
 
-    private startBackground(taskId: string, ref: string | null, monitor: boolean, description: string | null, events: BackendEvent[]): void {
+    private startBackground(taskId: string, ref: string | null, type: string, description: string | null, events: BackendEvent[]): void {
         if (this.backgroundTasks.has(taskId)) {
             return;
         }
 
-        this.backgroundTasks.add(taskId);
-        events.push({ type: 'background.started', taskId, ref, monitor, description });
+        this.backgroundTasks.set(taskId, type);
+        events.push({ type: 'background.started', taskId, ref, monitor: type !== 'local_bash', description });
     }
 
     private endBackground(taskId: string, events: BackendEvent[]): void {
@@ -932,10 +1039,10 @@ export class ClaudeProtocol {
     }
 
     /*
-     * A workflow that ended, told by either its notification or the task's own status, whichever comes
-     * first: the stream of a workflow run was not seen live, and both are what every other task sends.
+     * A workflow that ended by the task's own status; `settleTask` takes its notification. Whichever comes first
+     * ends it: the stream of a workflow run was not seen live, and both are what every other task sends.
      */
-    private endWorkflow(taskId: string, summary: string | null, ok: boolean, events: BackendEvent[]): void {
+    private endWorkflow(taskId: string, ok: boolean, events: BackendEvent[]): void {
         const ref = this.workflows.get(taskId);
 
         if (ref === undefined) {
@@ -943,31 +1050,7 @@ export class ClaudeProtocol {
         }
 
         this.workflows.delete(taskId);
-        events.push({ type: 'task.done', ref, taskId, summary, ok });
-    }
-
-    stopTaskRequest(taskId: string): unknown {
-        const requestId = `stop-task-${taskId}-${Date.now()}`;
-        this.stopRequests.set(requestId, taskId);
-
-        return { type: 'control_request', request_id: requestId, request: { subtype: 'stop_task', task_id: taskId } };
-    }
-
-    /* Only a refused `stop_task` matters; every other answer is the CLI saying it took the request. */
-    private handleControlResponse(frame: Frame, events: BackendEvent[]): void {
-        const response = isRecord(frame.response) ? frame.response : null;
-        const requestId = str(response?.request_id);
-        const taskId = requestId === null ? undefined : this.stopRequests.get(requestId);
-
-        if (response === null || requestId === null || taskId === undefined) {
-            return;
-        }
-
-        this.stopRequests.delete(requestId);
-
-        if (response.subtype === 'error') {
-            events.push({ type: 'stop.refused', taskId, message: str(response.error) ?? 'The CLI refused to stop it' });
-        }
+        events.push({ type: 'task.done', ref, taskId, summary: null, ok });
     }
 
     private handleStreamEvent(frame: Frame, events: BackendEvent[]): void {
@@ -1065,7 +1148,7 @@ export class ClaudeProtocol {
     private handleAssistant(frame: Frame, events: BackendEvent[]): void {
         const message = isRecord(frame.message) ? frame.message : {};
         const messageId = str(message.id) ?? 'message';
-        const parentRef = str(frame.parent_tool_use_id);
+        const parentRef = parentOf(frame);
         const content = Array.isArray(message.content) ? message.content : [];
         const uuid = str(frame.uuid);
 
@@ -1081,6 +1164,9 @@ export class ClaudeProtocol {
             this.apiError = frame.error;
         }
 
+        const error = str(frame.error);
+        // The end of the turn says this text with what to do about it, so it is neither a reply nor a note here.
+        const loginRefused = !parentRef && error === 'authentication_failed';
         const model = str(message.model);
 
         if (!parentRef) {
@@ -1094,8 +1180,19 @@ export class ClaudeProtocol {
             events.push({ type: 'task.model', ref: parentRef, model });
         }
 
+        // The text would have opened a turn the CLI began itself, and without a turn the failure reaches no task.
+        if (loginRefused) {
+            events.push({ type: 'turn.started' });
+        }
+
         for (const block of content) {
             if (!isRecord(block)) {
+                continue;
+            }
+
+            if (loginRefused && block.type === 'text') {
+                this.loginError = str(block.text) ?? this.loginError;
+
                 continue;
             }
 
@@ -1162,9 +1259,7 @@ export class ClaudeProtocol {
             this.noteCache(str(message.id), message.usage, events);
         }
 
-        const error = str(frame.error);
-
-        if (error) {
+        if (error && !loginRefused) {
             events.push({ type: 'note', level: 'error', text: `The request failed: ${error.replaceAll('_', ' ')}` });
         }
     }
@@ -1242,13 +1337,15 @@ export class ClaudeProtocol {
     /*
      * Where a turn leaves the goal. Claude Code ends a turn on its own only once the goal's check passed, so
      * a turn that ends normally after the model answered met it; Claude Code 2.1.296 says nothing more
-     * about it in stream-json. A check it defers while background work runs leaves the goal active, and a
-     * stopped or failed turn leaves it set with nobody working on it.
+     * about it in stream-json. A check it defers while background work runs leaves the goal active. It
+     * waits for commands and agents and, in 2.1.336, not for an MCP call. A stopped or failed turn leaves the goal set
+     * with nobody working on it.
      */
     private settleGoal(failed: boolean, events: BackendEvent[]): void {
         const goal = this.goal;
         const interrupted = this.interrupting;
         const held = this.goalCheckHeld;
+        const deferred = [...this.backgroundTasks.values()].some((type) => type !== MCP_CALL_TASK) || this.workflows.size > 0 || this.backgroundAgents.size > 0;
         this.interrupting = false;
         this.goalCheckHeld = false;
 
@@ -1258,7 +1355,7 @@ export class ClaudeProtocol {
 
         if (failed || interrupted) {
             this.setGoal({ ...goal, status: 'paused' }, events);
-        } else if (!held && this.goalAnswered && this.backgroundTasks.size === 0 && this.workflows.size === 0 && this.backgroundAgents.size === 0) {
+        } else if (!held && !deferred && this.goalAnswered) {
             this.setGoal({ ...goal, status: 'complete' }, events);
         }
     }
@@ -1441,29 +1538,22 @@ export class ClaudeProtocol {
 
         this.turnOpen = true;
 
-        // A job fires a turn nobody prompted; a person's own prompt leaves it waiting.
-        if (this.promptId === null && this.fireCrons(this.now(), events) && this.wakeup === null) {
-            events.push({ type: 'turn.wakeup' });
-
-            return;
-        }
-
-        if (this.wakeup === null) {
-            return;
-        }
-
         const now = this.now();
+        const prompted = this.promptId !== null;
+        // A job fires a turn nobody prompted; a person's own prompt leaves it waiting.
+        const fired = !prompted && this.fireCrons(now, events);
+        const due = this.wakeup !== null && now >= this.wakeup.scheduledFor;
 
-        if (now >= this.wakeup.scheduledFor) {
+        if (due) {
             this.endWakeup(events);
-
-            // A prompt of the person's that starts after the time took the wakeup along; that turn stays theirs.
-            if (this.promptId === null) {
-                events.push({ type: 'turn.wakeup' });
-            }
-        } else {
-            this.earlyWake = this.promptId === null && now >= this.wakeup.scheduledFor - WAKEUP_EARLY_FIRE_MS;
         }
+
+        // A prompt of the person's that starts after the time took the wakeup along; that turn stays theirs.
+        if (!prompted && (fired || due)) {
+            events.push({ type: 'turn.wakeup' });
+        }
+
+        this.earlyWake = !prompted && !fired && this.wakeup !== null && now >= this.wakeup.scheduledFor - WAKEUP_EARLY_FIRE_MS;
     }
 
     private handleResult(frame: Frame, events: BackendEvent[]): void {
@@ -1498,6 +1588,8 @@ export class ClaudeProtocol {
 
             if (frame.is_error === true) {
                 events.push({ type: 'note', level: 'warning', text: 'Claude could not finish a turn in the background. Your message is still waiting.' });
+                // What refused that turn says nothing of the person's own.
+                this.forgetRefusal();
             }
 
             return;
@@ -1515,13 +1607,13 @@ export class ClaudeProtocol {
         this.lastUuid = null;
         const limit = failed ? this.limit([str(frame.result), ...errors].join('\n')) : null;
         const replaceProcess = failed && this.apiError === 'authentication_failed';
+        const error = (replaceProcess ? this.loginError : null) ?? errors[0] ?? str(frame.result) ?? `The turn ended with ${str(frame.subtype) ?? 'an error'}`;
 
         if (limit?.kind !== 'usage') {
             this.refusedResets.clear();
         }
 
-        this.apiError = null;
-        this.refusedWindows.clear();
+        this.forgetRefusal();
 
         // A Stop drops the wakeup in the CLI too; a turn that failed on a live process leaves it waiting.
         if (this.interrupting) {
@@ -1536,10 +1628,11 @@ export class ClaudeProtocol {
             ...(promptId === null ? {} : { promptId }),
             state: failed ? 'error' : 'done',
             costUsd: num(frame.total_cost_usd),
-            ...(failed ? { error: errors[0] ?? str(frame.result) ?? `The turn ended with ${str(frame.subtype) ?? 'an error'}` } : {}),
+            ...(failed ? { error } : {}),
             ...(lastUuid === null ? {} : { native: { lastUuid } }),
             ...(limit === null ? {} : { limit }),
-            ...(replaceProcess ? { replaceProcess: true } : {})
+            ...(replaceProcess ? { replaceProcess: true } : {}),
+            ...(replaceProcess && !API_KEY_ERROR.test(error) ? { signIn: true } : {})
         });
     }
 
@@ -1645,7 +1738,8 @@ export class ClaudeProtocol {
             return;
         }
 
-        const suggestions = Array.isArray(request.permission_suggestions) ? request.permission_suggestions : [];
+        const suggestions = Array.isArray(request.permission_suggestions) && request.suppress_always_allow_rule !== true ? request.permission_suggestions : [];
+        const reason = stripVTControlCharacters(str(request.decision_reason) ?? '').trim();
         this.pending.set(requestId, { type: 'approval', toolUseId, input: request.input ?? {}, suggestions });
 
         events.push({
@@ -1656,6 +1750,7 @@ export class ClaudeProtocol {
             toolName,
             input: request.input ?? {},
             description: str(request.description),
+            ...(reason === '' ? {} : { reason }),
             canAllowAlways: suggestions.length > 0,
             ...(suggestions.length > 0 ? { allowAlways: { label: 'Allow with these rules', description: JSON.stringify(suggestions, null, 2) } } : {})
         });

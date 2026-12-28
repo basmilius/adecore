@@ -131,6 +131,60 @@ describe('TokenCache', () => {
         expect(colors(cache, 4)).toEqual(['code', 'code', 'code', 'code']);
     });
 
+    test('comes back to a line an earlier edit left uncolored after an edit above it', () => {
+        const { model, cache, edit } = setup(Array.from({ length: 12 }, () => 'code').join('\n'));
+        cache.advance(20, 1000, stopped);
+        edit(model.getLine(8).start, model.getLine(8).start, '/*');
+        cache.advance(4, 1000, stopped);
+        edit(model.getLine(5).start, model.getLine(5).start, 'x');
+        edit(model.getLine(2).start, model.getLine(2).start, 'x\n');
+        cache.advance(4, 1000, stopped);
+        expect(cache.covers(5)).toBe(true);
+        expect(cache.covers(9)).toBe(false);
+        cache.advance(20, 1000, stopped);
+        expect(colors(cache, 13)).toEqual([...Array.from({ length: 9 }, () => 'code'), ...Array.from({ length: 4 }, () => 'comment')]);
+    });
+
+    test('comes back to every line edited below the frontier, whatever order the edits came in', () => {
+        const { model, cache, edit } = setup(Array.from({ length: 12 }, () => 'code').join('\n'));
+        cache.advance(20, 1000, stopped);
+        edit(model.getLine(2).start, model.getLine(2).start, 'x');
+        edit(model.getLine(8).start, model.getLine(8).start, '/*');
+        edit(model.getLine(1).start, model.getLine(1).start, 'x');
+        cache.advance(20, 1000, stopped);
+        expect(colors(cache, 12)).toEqual([...Array.from({ length: 8 }, () => 'code'), ...Array.from({ length: 4 }, () => 'comment')]);
+    });
+
+    test('recolors from the topmost change when a redo brings a change above the first one', () => {
+        const { model, cache } = setup(Array.from({ length: 12 }, () => 'code').join('\n'));
+        const below = model.getLine(8).start;
+        const above = model.getLine(2).start;
+        model.applyEdits([{ from: below, to: below, text: 'x' }]);
+        model.applyEdits([{ from: above, to: above, text: '/*' }], { joinPrevious: true });
+        model.undo();
+        cache.advance(20, 1000, stopped);
+
+        const listener = model.subscribe((snapshot) => cache.edited(snapshot.changes!, (offset) => model.positionAt(offset).line));
+
+        model.redo();
+        listener.dispose();
+        cache.advance(20, 1000, stopped);
+        expect(colors(cache, 12)).toEqual(['code', 'code', ...Array.from({ length: 10 }, () => 'comment')]);
+    });
+
+    test('goes on below what it recolored of an opened comment after a second edit on its line', () => {
+        const { model, cache, counter, edit } = setup(Array.from({ length: 12 }, () => 'code').join('\n'));
+        cache.advance(20, 1000, stopped);
+        edit(model.getLine(1).start, model.getLine(1).start, '/*');
+        cache.advance(4, 1000, stopped);
+        edit(model.getLine(1).end, model.getLine(1).end, ' a');
+        counter.lines = 0;
+        cache.advance(20, 1000, stopped);
+        expect(colors(cache, 12)).toEqual(['code', ...Array.from({ length: 11 }, () => 'comment')]);
+        // The changed line and the seven the first slice had not reached.
+        expect(counter.lines).toBe(8);
+    });
+
     test('keeps the old colors of the lines below an edit, in their new places, until it reaches them', () => {
         const { cache, edit } = setup('a\n/* c\nd */\ne');
         cache.advance(10, 1000, stopped);

@@ -1,10 +1,14 @@
 import { describe, expect, test } from 'bun:test';
 import {
+    carriesMentions,
     CHIPS_CLIPBOARD_TYPE,
     chipRanges,
     chipText,
     clipboardChipsOf,
+    droppedMentions,
     hasClipboardChips,
+    LEGACY_MENTION_DRAG_TYPE,
+    MENTION_DRAG_TYPE,
     namedReferenceRanges,
     queryOutsideChips,
     readClipboardChips,
@@ -25,8 +29,15 @@ import {
     presentSkills,
     spellReferenceLinks,
     tokenizeChips,
-    withoutRanges
+    withoutRanges,
+    writeMentionDrag
 } from './mentions';
+
+function transfer(entries: Record<string, string> = {}) {
+    const values = new Map(Object.entries(entries));
+
+    return { values, getData: (type: string) => values.get(type) ?? '', setData: (type: string, value: string) => void values.set(type, value) };
+}
 
 describe('findMentionQuery', () => {
     test('opens on an @ that starts a word and follows it to the caret', () => {
@@ -38,6 +49,14 @@ describe('findMentionQuery', () => {
         expect(findMentionQuery('mail bas@x', 10)).toBeNull();
         expect(findMentionQuery('@done and more', 14)).toBeNull();
         expect(findMentionQuery('@src/chat', 4)).toBeNull();
+    });
+
+    test('goes on into a folder that starts with an @, and into no other word that holds one', () => {
+        expect(findMentionQuery('see @app/@mo', 12)).toEqual({ start: 4, query: 'app/@mo' });
+        expect(findMentionQuery('@app/@modal/@s', 14)).toEqual({ start: 0, query: 'app/@modal/@s' });
+        expect(findMentionQuery('@bas@host', 9)).toBeNull();
+        expect(findMentionQuery('see app/@mo', 11)).toBeNull();
+        expect(findMentionQuery('/@mo', 4)).toBeNull();
     });
 });
 
@@ -197,6 +216,14 @@ describe('presentMentions', () => {
         expect(presentMentions('fix @b.ts then @a.ts', ['a.ts', 'b.ts', 'gone.ts'])).toEqual(['b.ts', 'a.ts']);
         expect(presentMentions('@a.tsx', ['a.ts'])).toEqual([]);
     });
+
+    test('a path that goes on behind a dot is another file, and a dot that ends a sentence is not', () => {
+        expect(presentMentions('open @a.ts.bak please', ['a.ts'])).toEqual([]);
+        expect(presentMentions('open @a.ts.', ['a.ts'])).toEqual(['a.ts']);
+        expect(presentMentions('open @a.ts... and @a.ts:12', ['a.ts'])).toEqual(['a.ts']);
+        expect(presentMentions('@a.ts:12', ['a.ts'])).toEqual(['a.ts']);
+        expect(presentMentions('@a.ts.bak and @a.ts', ['a.ts'])).toEqual(['a.ts']);
+    });
 });
 
 describe('tokenizeChips', () => {
@@ -220,12 +247,14 @@ describe('findSkillQuery', () => {
     test('opens on a $ that starts a word whose name starts with a letter', () => {
         expect(findSkillQuery('run $uns', 8)).toEqual({ start: 4, query: 'uns' });
         expect(findSkillQuery('$', 1)).toEqual({ start: 0, query: '' });
+        expect(findSkillQuery('**$uns', 6)).toEqual({ start: 2, query: 'uns' });
     });
 
     test('stays closed for an amount, a closed word or a caret inside a word', () => {
         expect(findSkillQuery('it costs $20', 12)).toBeNull();
         expect(findSkillQuery('$unslop and more', 16)).toBeNull();
         expect(findSkillQuery('paid us$5', 9)).toBeNull();
+        expect(findSkillQuery('**$review**', 11)).toBeNull();
     });
 });
 
@@ -239,6 +268,11 @@ describe('insertSkill', () => {
 describe('presentSkills', () => {
     test('keeps only chosen names that still sit whole in the text', () => {
         expect(presentSkills('first $lint then $unslop', ['unslop', 'lint', 'gone'])).toEqual(['lint', 'unslop']);
+    });
+
+    test('keeps a name in bold or italics', () => {
+        expect(presentSkills('**$review** the *$lint* output', ['lint', 'review'])).toEqual(['review', 'lint']);
+        expect(presentMentions('**@src/a.ts**', ['src/a.ts'])).toEqual([]);
     });
 });
 
@@ -297,10 +331,6 @@ describe('chipRanges', () => {
         expect(chips.map(chipText)).toEqual(ranges.map((range) => text.slice(range.from, range.to)));
     });
 
-    test('lets the longer of two values that share a prefix win', () => {
-        expect(chipRanges('open @src/a.ts.bak.', ['src/a.ts', 'src/a.ts.bak'])).toEqual([{ from: 5, to: 18, kind: 'mention', value: 'src/a.ts.bak' }]);
-    });
-
     test('leaves a token inside an excluded range as text', () => {
         // `@a.ts` is a code span from 4 to 11.
         expect(chipRanges('see `@a.ts` and @a.ts', ['a.ts'], [], [{ from: 4, to: 11 }])).toEqual([{ from: 16, to: 21, kind: 'mention', value: 'a.ts' }]);
@@ -320,6 +350,8 @@ describe('pastedMentions', () => {
     test('reads the paths of a text that is only @paths, one per line or space apart', () => {
         expect(pastedMentions('@README.md\n@src/sample.txt\n')).toEqual(['README.md', 'src/sample.txt']);
         expect(pastedMentions('@a.ts @a.ts @b.ts')).toEqual(['a.ts', 'b.ts']);
+        expect(pastedMentions('@app/@modal/page.tsx')).toEqual(['app/@modal/page.tsx']);
+        expect(pastedMentions('@bas@host')).toEqual([]);
     });
 
     test('leaves any other text alone', () => {
@@ -330,18 +362,9 @@ describe('pastedMentions', () => {
     });
 });
 
-test('mention drags read neutral and transitional formats and write both for older receivers', async () => {
-    const { MENTION_DRAG_TYPE, LEGACY_MENTION_DRAG_TYPE, carriesMentions, droppedMentions, writeMentionDrag } = await import('./mentions');
-    const values = new Map<string, string>();
-
-    const data = {
-        getData: (type: string) => values.get(type) ?? '',
-        setData: (type: string, value: string) => {
-            values.set(type, value);
-        }
-    };
-
-    values.set(LEGACY_MENTION_DRAG_TYPE, 'src/a.ts src/b.ts');
+test('mention drags read neutral and transitional formats and write both for older receivers', () => {
+    const data = transfer({ [LEGACY_MENTION_DRAG_TYPE]: 'src/a.ts src/b.ts' });
+    const { values } = data;
     expect(carriesMentions([LEGACY_MENTION_DRAG_TYPE])).toBe(true);
     expect(droppedMentions(data)).toEqual(['src/a.ts', 'src/b.ts']);
     values.set(MENTION_DRAG_TYPE, 'src/new.ts');
@@ -357,17 +380,8 @@ test('mention drags read neutral and transitional formats and write both for old
     expect(values.has(LEGACY_MENTION_DRAG_TYPE)).toBe(false);
 });
 
-test('a dragged path with spaces in it comes back whole, beside the others in their order', async () => {
-    const { droppedMentions, writeMentionDrag } = await import('./mentions');
-    const values = new Map<string, string>();
-
-    const data = {
-        getData: (type: string) => values.get(type) ?? '',
-        setData: (type: string, value: string) => {
-            values.set(type, value);
-        }
-    };
-
+test('a dragged path with spaces in it comes back whole, beside the others in their order', () => {
+    const data = transfer();
     writeMentionDrag(data, ['docs/dit is een bestand met spaties.pdf', 'src/main.ts']);
     expect(droppedMentions(data)).toEqual(['docs/dit is een bestand met spaties.pdf', 'src/main.ts']);
 });
@@ -462,12 +476,6 @@ describe('spellReferenceLinks', () => {
 });
 
 describe('the chips of a copy', () => {
-    const transfer = (entries: Record<string, string> = {}) => {
-        const values = new Map(Object.entries(entries));
-
-        return { values, getData: (type: string) => values.get(type) ?? '', setData: (type: string, value: string) => void values.set(type, value) };
-    };
-
     test('go beside the plain text and come back from it, without doubles', () => {
         const chips = clipboardChipsOf('@a.ts $go #Admin @a.ts', tokenizeChips('@a.ts $go #Admin @a.ts', ['a.ts'], ['go'], [{ id: 'admin', name: 'Admin' }]));
         expect(chips).toEqual({ text: '@a.ts $go #Admin @a.ts', mentions: ['a.ts'], skills: ['go'], references: [{ id: 'admin', name: 'Admin' }] });

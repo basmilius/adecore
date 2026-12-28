@@ -1,26 +1,21 @@
 import type { UiProps } from '@adecore/intelligent-ui';
 import { FileIcon, Icon, Tooltip } from '@adecore/ui';
 import clsx from 'clsx';
-import type { TFunction } from 'i18next';
-import { FileDiff, GitCommitHorizontal, SquareDashed } from 'lucide-react';
+import { FileDiff, GitCommitHorizontal, Link, SquareDashed } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { CHIP_IN_MESSAGE } from '../../chips';
+import { CHIP_IN_MESSAGE, MENTION_TONE, REFERENCE_TONE } from '../../chips';
+import { repoLink } from '../../repo-link';
+import { RepoChip } from '../../RepoChip';
 import { UI_PLAIN_LINK, uiBaseName, uiPlainLinkReason } from '../link-action';
+import { uiUrlDomain } from '../node-text';
 import type { UiLink, UiLinkTarget, UiRenderContext, UiRendererProps } from '../render-context';
 
-/* A link in a block is a quiet card on its tile, unlike a mention in a message, which wears the accent. */
-const UI_CHIP = 'bg-ui-inset font-mono text-text shadow-[inset_0_0_0_1px_var(--border)]';
+/* The states of a node that stand in words beside its chip. */
+const NODE_STATUS = ['running', 'needsYou', 'done'] as const;
 
-/* The states of a node a chip shows as a dot, each in the color the rest of the app gives that state. */
-const NODE_STATUS = {
-    running: 'bg-status-running',
-    needsYou: 'bg-status-needs-you',
-    done: 'bg-status-idle'
-} as const;
-
-function nodeStatus(link: UiLink): keyof typeof NODE_STATUS | null {
-    return link.status !== undefined && Object.hasOwn(NODE_STATUS, link.status) ? (link.status as keyof typeof NODE_STATUS) : null;
+function nodeStatus(link: UiLink): (typeof NODE_STATUS)[number] | null {
+    return NODE_STATUS.find((status) => status === link.status) ?? null;
 }
 
 function plainText(target: UiLinkTarget, link: UiLink): string {
@@ -36,7 +31,7 @@ function plainText(target: UiLinkTarget, link: UiLink): string {
     }
 }
 
-function chipFace(target: UiLinkTarget, link: UiLink, t: TFunction<'agent-chat'>): { face: ReactNode; hint: string | null } {
+function chipFace(target: UiLinkTarget, link: UiLink): { face: ReactNode; hint: string | null } {
     switch (target.type) {
         case 'File':
             return {
@@ -64,39 +59,29 @@ function chipFace(target: UiLinkTarget, link: UiLink, t: TFunction<'agent-chat'>
                 face: (
                     <>
                         <Icon icon={GitCommitHorizontal} size={12} />
-                        <span className="font-mono">{target.sha.slice(0, 7)}</span>
+                        <span className="tabular-nums">{target.sha.slice(0, 7)}</span>
                     </>
                 ),
                 hint: link.label ?? target.sha
             };
-        case 'Node': {
-            const status = nodeStatus(link);
-            const said = status === null ? null : t(`blocks.node.status.${status}`);
-
+        case 'Node':
             return {
                 face: (
                     <>
                         <Icon icon={SquareDashed} size={12} />
                         <span className="truncate">{link.label ?? target.id}</span>
-                        {status !== null && (
-                            <>
-                                <span aria-hidden className={clsx('size-1.5 shrink-0 rounded-full', NODE_STATUS[status])} />
-                                <span className="sr-only">{said}</span>
-                            </>
-                        )}
                     </>
                 ),
-                // The dot says the state by its color alone, so the chip says it in words too.
-                hint: said
+                hint: null
             };
-        }
     }
 }
 
 /*
- * A resource of the host as a chip, the shape a mention has in a message. The host says whether it
- * can open the target; one it cannot, outside the project or gone, stays mono text with the reason
- * in a tooltip. A chip fades in, since a link reads as text until the host checked it.
+ * A resource of the host as a chip, with the look a mention has in a message; a node is neutral, as a `#` is there,
+ * and what it is doing stands beside it. The host says whether it can open the target; one it cannot, outside the
+ * project or gone, stays mono text with the reason in a tooltip. A chip fades in, since a link reads as text until
+ * the host checked it.
  */
 export function UiLinkChip({
     target,
@@ -124,23 +109,26 @@ export function UiLinkChip({
         return reason === null ? text : <Tooltip label={reason}>{text}</Tooltip>;
     }
 
-    const { face, hint } = chipFace(target, link, t);
+    const { face, hint } = chipFace(target, link);
     const { openLink } = context;
+    const status = target.type === 'Node' ? nodeStatus(link) : null;
+    const look = clsx(CHIP_IN_MESSAGE, target.type === 'Node' ? REFERENCE_TONE : MENTION_TONE, 'transition-opacity duration-120 starting:opacity-0');
 
     const chip =
         openLink === undefined ? (
-            <span className={clsx(CHIP_IN_MESSAGE, UI_CHIP, 'transition-opacity duration-120 starting:opacity-0')}>{face}</span>
+            <span className={look}>{face}</span>
         ) : (
-            <button
-                type="button"
-                className={clsx(CHIP_IN_MESSAGE, UI_CHIP, 'transition-opacity duration-120 hover:bg-surface-hover starting:opacity-0')}
-                onClick={() => openLink(target)}
-            >
+            <button type="button" className={clsx(look, 'hover:underline')} onClick={() => openLink(target)}>
                 {face}
             </button>
         );
 
-    return hint === null ? chip : <Tooltip label={hint}>{chip}</Tooltip>;
+    return (
+        <>
+            {hint === null ? chip : <Tooltip label={hint}>{chip}</Tooltip>}
+            {status !== null && <span className="ml-1.5 text-2xs text-text-muted">{t(`blocks.node.status.${status}`)}</span>}
+        </>
+    );
 }
 
 /* A link with children is a row: the chip and what the agent says about it. */
@@ -149,14 +137,40 @@ export function LinkRow({ target, context, described, children }: { target: UiLi
         return <UiLinkChip target={target} context={context} />;
     }
 
+    return <DescribedLink chip={<UiLinkChip target={target} context={context} />}>{children}</DescribedLink>;
+}
+
+function DescribedLink({ chip, children }: { chip: ReactNode; children: ReactNode }) {
     return (
-        <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-xs">
-            <span className="max-w-full min-w-0">
-                <UiLinkChip target={target} context={context} />
-            </span>
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+            <span className="max-w-full min-w-0">{chip}</span>
             <span className="min-w-0 wrap-break-word text-text-muted">{children}</span>
         </div>
     );
+}
+
+/* A pull request or an issue by its address, which is all this knows of it: no state, and nothing is asked anywhere. */
+export function RefRenderer({ node, children, context }: UiRendererProps<UiProps<'Ref'>>) {
+    const { url } = node.props;
+    const { openUrl } = context;
+    const repo = repoLink(url);
+    const domain = uiUrlDomain(url);
+
+    const chip =
+        openUrl === undefined ? (
+            (repo?.label ?? domain)
+        ) : repo !== null ? (
+            <RepoChip link={repo} url={url} text="" onOpen={() => openUrl(url)} />
+        ) : (
+            <Tooltip label={url}>
+                <button type="button" className={clsx(CHIP_IN_MESSAGE, MENTION_TONE, 'hover:underline')} onClick={() => openUrl(url)}>
+                    <Icon icon={Link} size={12} />
+                    <span className="truncate">{domain}</span>
+                </button>
+            </Tooltip>
+        );
+
+    return node.children.length === 0 ? chip : <DescribedLink chip={chip}>{children}</DescribedLink>;
 }
 
 export function FileRenderer({ node, children, context }: UiRendererProps<UiProps<'File'>>) {

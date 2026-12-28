@@ -15,10 +15,10 @@ export interface TaskEvent {
 type TaskSink = (event: TaskEvent) => void;
 
 /*
- * What a chat asked of the nodes it opened with `--task`, one file per task under `<dataDir>/tasks`,
- * beside the lineage and for the same reason: an agent with a shell in the project folder can rewrite
- * the project's files, and waking the parent is a promise the host keeps. A settled task stays until
- * its parent leaves the project, so the parent can still list what came of it.
+ * What a chat asked of other agents, one file per task under `<dataDir>/tasks`, beside the lineage and
+ * for the same reason: an agent with a shell in the project folder can rewrite the project's files,
+ * and waking the parent is a promise the host keeps. A settled task stays until its parent leaves the
+ * project, so the parent can still list what came of it.
  */
 export class TaskStore {
     readonly dir: string;
@@ -80,7 +80,8 @@ export class TaskStore {
     }
 
     all(): Task[] {
-        return this.sorted();
+        // A stable sort: tasks made in the same millisecond keep the order they were made in.
+        return this.tasks.all().sort((a, b) => a.createdAt - b.createdAt);
     }
 
     async settled(): Promise<void> {
@@ -103,22 +104,22 @@ export class TaskStore {
         return this.tasks.get(id);
     }
 
-    /* The task a node is working on; a node has at most one, the one it was opened with. */
+    /* The open task of a node; it holds at most one at a time. */
     openFor(childId: string): Task | undefined {
         return this.tasks.all().find((task) => task.childId === childId && task.status === 'open');
     }
 
     /* Every task this node gave or was given, oldest first. */
     involving(nodeId: string): Task[] {
-        return this.sorted().filter((task) => task.parentId === nodeId || task.childId === nodeId);
+        return this.all().filter((task) => task.parentId === nodeId || task.childId === nodeId);
     }
 
     ofParent(parentId: string): Task[] {
-        return this.sorted().filter((task) => task.parentId === parentId);
+        return this.all().filter((task) => task.parentId === parentId);
     }
 
     ofProject(projectId: string): Task[] {
-        return this.sorted().filter((task) => task.projectId === projectId);
+        return this.all().filter((task) => task.projectId === projectId);
     }
 
     /*
@@ -176,7 +177,7 @@ export class TaskStore {
     async cancelOpen(childIds: ReadonlySet<string>, reason: string, now: number): Promise<Task[]> {
         const cancelled: Task[] = [];
 
-        for (const task of this.sorted()) {
+        for (const task of this.all()) {
             if (task.status === 'open' && childIds.has(task.childId)) {
                 const settled = await this.settle(task.id, 'cancelled', { text: reason, source: 'exit', at: now }, now);
 
@@ -204,7 +205,7 @@ export class TaskStore {
     }
 
     /*
-     * The part of `pendingWake` that may wake the parent now. A task of a `team --task` call is held back
+     * The part of `pendingWake` that may wake the parent now. A task of a team call is held back
      * until every task of that call settled, so one team is one answer however far apart its roles finish.
      */
     readyWake(parentId: string): Task[] {
@@ -241,7 +242,7 @@ export class TaskStore {
     async prune(projectId: string, ids: ReadonlySet<string>, now: number): Promise<Task[]> {
         const cancelled: Task[] = [];
 
-        for (const task of this.sorted()) {
+        for (const task of this.all()) {
             if (task.projectId !== projectId) {
                 continue;
             }
@@ -262,11 +263,6 @@ export class TaskStore {
         }
 
         return cancelled;
-    }
-
-    private sorted(): Task[] {
-        // A stable sort: tasks made in the same millisecond keep the order they were made in.
-        return this.tasks.all().sort((a, b) => a.createdAt - b.createdAt);
     }
 
     private write(task: Task): Promise<void> {

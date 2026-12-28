@@ -1,9 +1,9 @@
-import type { ChatAttachment, ChatToolItem } from '@adecore/agent-contracts';
-import { Button, ButtonGroup, copyText, ErrorBoundary, FileIcon, Icon, IconButton, Menu, Surface } from '@adecore/ui';
+import type { ChatAttachment, ChatThinkingItem, ChatToolItem } from '@adecore/agent-contracts';
+import { Button, ButtonGroup, copyText, ErrorBoundary, FileIcon, Icon, IconButton, Menu, Spinner, Surface } from '@adecore/ui';
 import clsx from 'clsx';
 import type { TFunction } from 'i18next';
 import { Check, Copy, Ellipsis, ExternalLink, FolderDown, ImageIcon, Maximize2 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { useChatHost } from '../../../host/host';
 import { useHostAttachmentUrl } from '../../../host/host-hooks';
@@ -11,35 +11,23 @@ import { useChatScope } from '../../../scope';
 import { useCurrentItem } from '../../../state/chats';
 import { formatBytes } from '../../attachments';
 import { attachmentAspect, generatedImageView, type GeneratedImageFailure } from '../../logic/generated-image';
+import { splitThought } from '../../logic/thought';
 import { toolStartedAt } from '../../logic/tools';
 import { CHIP_IN_MESSAGE, MENTION_TONE } from '../chips';
 import { useFileLinkCwd, useOpenFileLink } from '../file-links';
 import { HostMenuItems } from '../HostMenuItems';
-import { ROW_GUTTER } from '../icons';
 import { ImageThumb } from '../ImageView';
-import { RunningFor, WorkRow } from './WorkRows';
+import { useFlash } from '../use-flash';
+import { Elapsed } from '../WorkflowAgentLine';
+import { Line } from './Line';
+import { LINE_NAME, LINE_QUIET } from './line-look';
+import { LineCard } from './LineCard';
+import { WorkRow } from './WorkRows';
 
 const SAVED_FLASH_MS = 2000;
 
 // Where each image went, so a row the thread unmounts while scrolling still says so when it comes back.
 const savedPaths = new Map<string, string>();
-
-/* True for `ms` after `start()`, for a check mark that says an action landed. */
-function useFlash(ms: number): [boolean, () => void] {
-    const [on, setOn] = useState(false);
-
-    useEffect(() => {
-        if (!on) {
-            return;
-        }
-
-        const timer = setTimeout(() => setOn(false), ms);
-
-        return () => clearTimeout(timer);
-    }, [on, ms]);
-
-    return [on, () => setOn(true)];
-}
 
 function failureText(failure: GeneratedImageFailure, t: TFunction<'agent-chat'>): string | undefined {
     switch (failure.kind) {
@@ -52,21 +40,6 @@ function failureText(failure: GeneratedImageFailure, t: TFunction<'agent-chat'>)
         case 'too-large':
             return t('generatedImage.tooLarge', { size: formatBytes(failure.limit) });
     }
-}
-
-/* The line over the image, in the measures of a tool line but nothing to fold. */
-function HeadLine({ label, detail, live, startedAt }: { label: string; detail?: string; live?: boolean; startedAt?: number }) {
-    return (
-        <div className="-mx-1 mb-0.5 flex h-7 items-center gap-2 px-1 text-xs text-text-muted">
-            <span className={clsx(ROW_GUTTER, live && 'text-accent')}>
-                <Icon icon={ImageIcon} size={12} />
-            </span>
-            <span className={clsx('shrink-0', live && 'chat-live-text')}>{label}</span>
-            {detail && <span className="min-w-0 truncate text-text-faint">{detail}</span>}
-            <span className="grow" />
-            {startedAt !== undefined && <RunningFor startedAt={startedAt} />}
-        </div>
-    );
 }
 
 /* The file a saved image became, which opens where the app opens a file link. */
@@ -105,6 +78,7 @@ function ReadyImage({ chatId, attachment, prompt, transparent }: { chatId: strin
     const { attachments } = useChatHost();
     const source = useHostAttachmentUrl(scopeId, chatId, attachment.id);
     const savedKey = `${scopeId}\n${chatId}\n${attachment.id}`;
+    const [expanded, setExpanded] = useState(true);
     const [lightbox, setLightbox] = useState(false);
     const [saving, setSaving] = useState(false);
     const [savedPath, setSavedPath] = useState(() => savedPaths.get(savedKey) ?? null);
@@ -122,7 +96,7 @@ function ReadyImage({ chatId, attachment, prompt, transparent }: { chatId: strin
         transparent ? t('generatedImage.transparent') : null
     ]
         .filter((part) => part !== null)
-        .join(' · ');
+        .join(', ');
 
     const openFile = open === undefined ? undefined : () => open(scopeId, chatId, attachment.id, attachment.name);
 
@@ -155,9 +129,14 @@ function ReadyImage({ chatId, attachment, prompt, transparent }: { chatId: strin
     );
 
     return (
-        <div>
-            <HeadLine label={t('generatedImage.label')} detail={detail} />
-            <div className="flex max-w-90 flex-col gap-1.5">
+        <LineCard
+            icon={<Icon icon={ImageIcon} size={12} />}
+            name={t('generatedImage.label')}
+            detail={detail}
+            open={expanded}
+            onClick={() => setExpanded(!expanded)}
+        >
+            <div className="flex max-w-78 flex-col gap-2">
                 <div
                     className={clsx(
                         'group/image relative',
@@ -243,31 +222,40 @@ function ReadyImage({ chatId, attachment, prompt, transparent }: { chatId: strin
                     </div>
                 )}
             </div>
-        </div>
+        </LineCard>
     );
 }
 
 /*
- * The row of an image generation. Not a fold like other tool calls: the image is the result a person
- * came for, so it stays open, opens large in the lightbox and offers what the host lets a person do
- * with it. A failure is an ordinary failed tool line, with the reason as its detail.
+ * The row of an image generation: a line while it is made, with the thought that led to it, and after that
+ * a card that stands open, since the image is the result a person came for. It opens large in the lightbox
+ * and offers what the host lets a person do with it. A failure is a failed tool line, with the reason as its detail.
  */
-export function GeneratedImageRow({ chatId, tool: derived }: { chatId: string; tool: ChatToolItem }) {
+export function GeneratedImageRow({ chatId, tool: derived, thought }: { chatId: string; tool: ChatToolItem; thought?: ChatThinkingItem | undefined }) {
     const { t } = useTranslation('agent-chat');
     const tool = useCurrentItem(chatId, derived);
     const view = generatedImageView(tool);
 
     switch (view.state) {
         case 'generating':
-            return <HeadLine label={t('generatedImage.generating')} live startedAt={toolStartedAt(tool)} />;
+            return (
+                <Line icon={<Spinner size={12} className="text-status-running" />} side={<Elapsed startedAt={toolStartedAt(tool)} />}>
+                    <span className={LINE_NAME}>{t('generatedImage.generating')}</span>
+                    {thought !== undefined && (
+                        <span data-find-item={thought.id} data-find-field="text" className={LINE_QUIET}>
+                            {splitThought(thought.text).title}
+                        </span>
+                    )}
+                </Line>
+            );
         case 'failed':
             return (
                 <WorkRow
                     tool={tool}
                     icon={<Icon icon={ImageIcon} size={12} />}
-                    label={t('generatedImage.failed')}
+                    label={t('generatedImage.generating')}
                     detail={failureText(view.failure, t) ?? ''}
-                    failed
+                    failed={tool.stopped !== true}
                 />
             );
         case 'ready':

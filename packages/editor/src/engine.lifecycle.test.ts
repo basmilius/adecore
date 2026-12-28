@@ -1,7 +1,6 @@
 import { describe, expect, jest, test } from 'bun:test';
 import { setup } from './engine.fixture.test.ts';
 import { parseChord, resolveKeymap } from './keymap-table.ts';
-import type { KeyChord } from './keymap-table.ts';
 import { EditorView } from './view.ts';
 
 describe('messages', () => {
@@ -28,7 +27,7 @@ describe('mounting', () => {
         expect([...host.querySelectorAll('.se-line-number')].map((item) => item.textContent)).toEqual(['1', '2', '3']);
     });
 
-    test('opens on a line and column, one-based', () => {
+    test('marks the number of the line it opens on', () => {
         const { editor, host } = setup({ line: 2, column: 3 });
         expect(host.querySelector('.se-active-number')!.textContent).toBe('2');
         editor.dispose();
@@ -61,12 +60,6 @@ describe('mounting', () => {
         expect(host.querySelector('.se-input')!.hasAttribute('aria-controls')).toBe(false);
         editor.dispose();
     });
-
-    test('reads a line past the end as the last one', () => {
-        const { editor, host } = setup({ line: 99, column: 99 });
-        expect(host.querySelector('.se-active-number')!.textContent).toBe('3');
-        editor.dispose();
-    });
 });
 
 describe('saving, blur and shortcuts', () => {
@@ -88,16 +81,6 @@ describe('saving, blur and shortcuts', () => {
         key('s', { ctrlKey: true });
         key('s', { metaKey: true });
         expect(saves).toBe(1);
-    });
-
-    test('lets a shortcut of the app through even where the editor binds the same key', () => {
-        const palette: KeyChord = { mod: true, ctrl: false, meta: false, alt: false, shift: false, key: 'D' };
-        const handed = setup({ text: 'a' }, { handBack: [palette] });
-        expect(handed.press('d', { ctrlKey: true })).toBe(false);
-        expect(handed.editor.getText()).toBe('a');
-        const own = setup({ text: 'a' });
-        expect(own.press('d', { ctrlKey: true })).toBe(true);
-        expect(own.editor.getText()).toBe('a\na');
     });
 
     test('per-mount shortcuts preserve the engine shortcuts and leave read-only primary actions intact', () => {

@@ -70,9 +70,15 @@ function functionsOf(text: string): DocumentSymbol[] {
     });
 }
 
-/* The function a line is in, so a local name is renamed and lit only there. */
-function scopeOf(text: string, line: number): { first: number; last: number } {
-    const symbol = functionsOf(text).find((candidate) => candidate.range.start.line <= line && line <= candidate.range.end.line);
+/* Where a name means the same: the whole file for a function or an import, else the function the line is in. */
+function scopeOf(text: string, word: string, line: number): { first: number; last: number } {
+    const functions = functionsOf(text);
+
+    if (functions.some((candidate) => candidate.name === word) || new RegExp(`^import .*\\b${word}\\b`, 'm').test(text)) {
+        return WHOLE_FILE;
+    }
+
+    const symbol = functions.find((candidate) => candidate.range.start.line <= line && line <= candidate.range.end.line);
 
     return symbol === undefined ? WHOLE_FILE : { first: symbol.range.start.line, last: symbol.range.end.line };
 }
@@ -179,7 +185,7 @@ export function respondNavigation(service: FakeLanguageService): void {
             return null;
         }
 
-        const scope = DOCS[found.word]?.includes('function') === true ? WHOLE_FILE : scopeOf(text, position(call).line);
+        const scope = scopeOf(text, found.word, position(call).line);
         const all = usesOf(text, found.word, call.uri, scope.first, scope.last);
         const uses = found.word === 'formatNumber' ? [...all, ...usesOf(FORMAT_SOURCE, found.word, FORMAT_URI)] : all;
         const { context } = call.params as { context: { includeDeclaration?: boolean } };
@@ -204,7 +210,7 @@ export function respondHighlights(service: FakeLanguageService): void {
             return null;
         }
 
-        const scope = scopeOf(text, position(call).line);
+        const scope = scopeOf(text, found.word, position(call).line);
 
         return usesOf(text, found.word, call.uri, scope.first, scope.last).map((use) => ({ range: use.range }));
     });
@@ -228,7 +234,7 @@ export function respondRename(service: FakeLanguageService): void {
                 return null;
             }
 
-            const scope = scopeOf(text, position(call).line);
+            const scope = scopeOf(text, found.word, position(call).line);
             const edits: TextEdit[] = usesOf(text, found.word, call.uri, scope.first, scope.last).map((use) => ({ range: use.range, newText: newName }));
 
             return { changes: { [call.uri]: edits } };
@@ -250,7 +256,7 @@ export function reportProblems(service: FakeLanguageService): void {
             service.report({
                 uri: call.uri,
                 source: 'ts',
-                diagnostics: [MISSING_TYPE, missingType(range(11, 35, 44))]
+                diagnostics: [MISSING_TYPE, missingType(range(11, 37, 46))]
             })
         );
     });

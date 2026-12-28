@@ -64,7 +64,7 @@ export function ImportForm({
             <div className="flex items-center gap-3 text-sm text-text">
                 <Switch checked={header} label={t('table.import.header')} disabled={busy} onCheckedChange={onHeaderChange} />
                 <span>{t('table.import.header')}</span>
-                {sample === null && <Spinner size={12} label={t('table.import.sampling')} />}
+                {sample === null && error === null && <Spinner size={12} label={t('table.import.sampling')} />}
             </div>
             {sample !== null && (
                 <>

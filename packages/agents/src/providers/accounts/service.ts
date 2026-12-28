@@ -14,6 +14,7 @@ import {
     type ProviderInfo
 } from '@adecore/agent-contracts';
 import { Serializer } from '@adecore/utils/async';
+import { isRecord } from '@adecore/utils/record';
 import { ClientSinks } from '../../client-sinks.ts';
 import { errorText } from '../../error-text.ts';
 import type { AgentEvent, AgentSink } from '../../events.ts';
@@ -26,7 +27,6 @@ import {
     defaultFolder,
     expandHome,
     isDefaultAccount,
-    isOfferedKind,
     transcriptFolder,
     type AccountProviders,
     type Env
@@ -72,7 +72,7 @@ export interface ProviderAccountsOptions {
      */
     ownsSettings?: OwnsSettings;
     applyShared?: typeof applySharedConfig;
-    removeShared?: typeof removeSharedConfig;
+    removeShared?: (...args: Parameters<typeof removeSharedConfig>) => Promise<unknown>;
     linkApart?: typeof linkApartEntries;
     // Where sensitive values are kept; null on a machine without a keychain. Absent is the platform's own.
     secrets?: SecretStore | null;
@@ -115,7 +115,7 @@ function slugOf(label: string): string {
 }
 
 function sensitiveNames(entry: unknown): string[] {
-    const variables = typeof entry === 'object' && entry !== null ? (entry as { env?: unknown }).env : undefined;
+    const variables = isRecord(entry) ? entry.env : undefined;
 
     if (!Array.isArray(variables)) {
         return [];
@@ -166,6 +166,8 @@ export class ProviderAccountsService implements AccountLaunches {
     // When a CLI last started under each account, by id; kept in memory, so a restart forgets it.
     private readonly launches = new Map<string, number>();
     private readonly states = new Map<string, AccountState>();
+    // How often a save rewrote a secret of each account, by id: a check that began before one asked with the old value.
+    private readonly secretRewrites = new Map<string, number>();
     private stored: StoredAccounts = {};
     private accounts: ProviderAccountMap;
     private passes: Promise<void> = Promise.resolve();
@@ -295,7 +297,7 @@ export class ProviderAccountsService implements AccountLaunches {
 
         if (account.kind !== kind) {
             throw refuse(
-                `it is an account of ${isOfferedKind(account.kind, this.kinds()) ? this.providers.get(account.kind).name : account.kind}, not of ${provider.name}`
+                `it is an account of ${this.kinds().includes(account.kind) ? this.providers.get(account.kind).name : account.kind}, not of ${provider.name}`
             );
         }
 
@@ -403,7 +405,7 @@ export class ProviderAccountsService implements AccountLaunches {
                 throw new InvalidAccountError(`${id}: no account on this machine has that id`);
             }
 
-            const provider = isOfferedKind(account.kind, this.kinds()) ? this.providers.get(account.kind) : null;
+            const provider = this.kinds().includes(account.kind) ? this.providers.get(account.kind) : null;
             const share = provider?.home?.share;
 
             if (provider === null || share === undefined) {
@@ -537,8 +539,10 @@ export class ProviderAccountsService implements AccountLaunches {
         }
 
         await writeAccounts(this.path, stored);
+        const before = this.accounts;
         this.stored = stored;
         this.accounts = wireAccounts(stored, this.kinds());
+        this.forgetHomes(before);
 
         for (const key of removals) {
             this.secretValues.delete(key);
@@ -546,6 +550,10 @@ export class ProviderAccountsService implements AccountLaunches {
         }
 
         const rewritten = new Set([...writes.keys()].map((key) => key.slice(0, key.indexOf('/'))));
+
+        for (const id of rewritten) {
+            this.secretRewrites.set(id, (this.secretRewrites.get(id) ?? 0) + 1);
+        }
 
         for (const id of this.states.keys()) {
             // A new secret can be a new login, which the account as the file holds it does not show.
@@ -560,6 +568,32 @@ export class ProviderAccountsService implements AccountLaunches {
         return this.snapshot();
     }
 
+    /* Tells each provider which config folders of its accounts are gone, whether an account was removed or moved. */
+    private forgetHomes(before: ProviderAccountMap): void {
+        const foldersIn = (accounts: ProviderAccountMap, kind: AgentKind): Set<string> =>
+            new Set(
+                Object.entries(accounts)
+                    .filter(([, account]) => account.kind === kind)
+                    .map(([id, account]) => accountFolder(id, account, this.providers.get(kind), this.env))
+            );
+
+        for (const kind of this.kinds()) {
+            const provider = this.providers.get(kind);
+
+            if (provider.forgetHome === undefined) {
+                continue;
+            }
+
+            const kept = foldersIn(this.accounts, kind);
+
+            for (const folder of foldersIn(before, kind)) {
+                if (!kept.has(folder)) {
+                    provider.forgetHome(folder);
+                }
+            }
+        }
+    }
+
     /*
      * Takes every sensitive value out of the accounts about to be written, leaving the redacted form
      * the file keeps. Answers which values go into the keychain and which keys no account has any more.
@@ -571,7 +605,7 @@ export class ProviderAccountsService implements AccountLaunches {
         for (const [id, entry] of Object.entries(stored)) {
             const kind = (entry as { kind: string }).kind;
 
-            if (!isOfferedKind(kind, this.kinds())) {
+            if (!this.kinds().includes(kind)) {
                 for (const name of sensitiveNames(entry)) {
                     kept.add(secretKey(id, name));
                 }
@@ -709,7 +743,7 @@ export class ProviderAccountsService implements AccountLaunches {
         state: ProviderAccountStatus['state'],
         fields: Partial<Omit<ProviderAccountStatus, 'id' | 'kind' | 'state'>> = {}
     ): ProviderAccountStatus {
-        const provider = isOfferedKind(account.kind, this.kinds()) ? this.providers.get(account.kind) : null;
+        const provider = this.kinds().includes(account.kind) ? this.providers.get(account.kind) : null;
         const folder = provider === null ? '' : accountFolder(id, account, provider, this.env);
 
         return {
@@ -740,11 +774,20 @@ export class ProviderAccountsService implements AccountLaunches {
             return force || state === undefined || state.drawnFor !== JSON.stringify(account) || this.now() >= state.nextAt;
         });
 
-        const results = await Promise.all(due.map(async ([id, account]) => ({ id, account, status: await this.check(id, account, installed) })));
+        const results = await Promise.all(
+            due.map(async ([id, account]) => ({
+                id,
+                account,
+                rewrites: this.secretRewrites.get(id),
+                status: await this.check(id, account, installed)
+            }))
+        );
+
         let changed = false;
 
-        for (const { id, account, status } of results) {
-            if (this.accounts[id] === undefined) {
+        for (const { id, account, rewrites, status } of results) {
+            // The save that rewrote a secret queued a pass of its own, which asks with the new value.
+            if (this.accounts[id] === undefined || this.secretRewrites.get(id) !== rewrites) {
                 continue;
             }
 
@@ -784,7 +827,7 @@ export class ProviderAccountsService implements AccountLaunches {
     private async check(id: string, account: ProviderAccount, installed: ProviderInfo[]): Promise<ProviderAccountStatus> {
         const kind = account.kind;
 
-        if (!isOfferedKind(kind, this.kinds())) {
+        if (!this.kinds().includes(kind)) {
             return this.status(id, account, 'unavailable', { message: `This version of ${this.host.name} does not know this CLI` });
         }
 

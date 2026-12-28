@@ -10,7 +10,7 @@ import { ProviderLogo } from '../../agents/ProviderLogo';
 import { useChatHost } from '../../host/host';
 import { useHostMachineLabel } from '../../host/host-hooks';
 import { ChatScopeContext } from '../../scope';
-import { useReportedModels } from '../../state/chats';
+import { useReportedModelsByProvider } from '../../state/chats';
 import { pickerEntriesOf, type PickerEntry } from '../logic/picker-entries';
 import { favoriteModelsOf, toggleFavoriteModel, useChatPreferences } from '../preferences';
 import { ModelMarks } from './ModelMarks';
@@ -85,7 +85,7 @@ export function ModelPicker({
 
     const scope = useContext(ChatScopeContext);
     const machine = useHostMachineLabel(scope?.id ?? '');
-    const reported = useReportedModels(provider);
+    const reported = useReportedModelsByProvider()(provider);
 
     const requirementOf = (entry: PickerEntry & { kind: 'model' }) => modelRequirementOf(entry.model, entry.provider, reported);
 
@@ -121,7 +121,7 @@ export function ModelPicker({
         }
 
         if (entry.kind === 'legacy') {
-            setLegacyOpen(true);
+            setLegacyOpen((now) => !now);
             inputRef.current?.focus();
 
             return;
@@ -208,8 +208,7 @@ export function ModelPicker({
                     )}
                     {entries.map((entry, i) => {
                         if (entry.kind === 'all') {
-                            const before = entries[i - 1];
-                            const header = grouped && (before === undefined || before.kind === 'legacy' || before.provider.kind !== entry.provider.kind);
+                            const header = grouped && kindBefore(i) !== entry.provider.kind;
 
                             return (
                                 <div key={`all-${entry.provider.kind}`}>
@@ -239,6 +238,7 @@ export function ModelPicker({
                                 <button
                                     key="legacy"
                                     data-active={i === index}
+                                    aria-expanded={legacyOpen}
                                     className="cursor-row flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-text-faint"
                                     onMouseEnter={() => setIndex(i)}
                                     onClick={() => choose(entry)}
@@ -251,7 +251,7 @@ export function ModelPicker({
 
                         const previous = entries[i - 1];
                         // A provider's rows start where the one before it ended; its row that opens the rest belongs to it.
-                        const first = grouped && (previous === undefined || previous.kind === 'legacy' || previous.provider.kind !== entry.provider.kind);
+                        const first = grouped && kindBefore(i) !== entry.provider.kind;
                         // The makers read as groups only where the whole list is shown, so a short list is not cut by labels.
                         const vendorOpen = trimmed !== '' || expanded.has(entry.provider.kind);
 

@@ -37,8 +37,6 @@ interface PlanLocation {
     siblings: PlanItem[];
     index: number;
     parent: PlanSection | PlanStep | null;
-    /* How deep a step is among steps, 1 at the top or in a section; 0 for a section or a text block. */
-    depth: number;
 }
 
 function childrenOf(item: PlanItem): PlanItem[] {
@@ -54,13 +52,12 @@ function childrenOf(item: PlanItem): PlanItem[] {
 }
 
 export function locateItem(plan: Pick<Plan, 'items'>, id: string): PlanLocation | null {
-    const search = (siblings: PlanItem[], parent: PlanSection | PlanStep | null, depth: number): PlanLocation | null => {
+    const search = (siblings: PlanItem[], parent: PlanSection | PlanStep | null): PlanLocation | null => {
         for (let index = 0; index < siblings.length; index++) {
             const item = siblings[index]!;
-            const itemDepth = item.type === 'step' ? depth + 1 : 0;
 
             if (item.id === id) {
-                return { item, siblings, index, parent, depth: itemDepth };
+                return { item, siblings, index, parent };
             }
 
             const children = childrenOf(item);
@@ -69,7 +66,7 @@ export function locateItem(plan: Pick<Plan, 'items'>, id: string): PlanLocation 
                 continue;
             }
 
-            const found = search(children, item.type === 'text' ? null : item, item.type === 'step' ? itemDepth : depth);
+            const found = search(children, item.type === 'text' ? null : item);
 
             if (found) {
                 return found;
@@ -79,7 +76,7 @@ export function locateItem(plan: Pick<Plan, 'items'>, id: string): PlanLocation 
         return null;
     };
 
-    return search(plan.items, null, 0);
+    return search(plan.items, null);
 }
 
 export function findItem(plan: Pick<Plan, 'items'>, id: string): PlanItem | null {
@@ -229,37 +226,13 @@ export function leafSteps(items: readonly PlanItem[]): PlanStep[] {
 }
 
 export function activeStepIds(plan: Pick<Plan, 'items'>): string[] {
-    const ids: string[] = [];
-
-    visitSteps(
-        plan.items,
-        (step) => {
-            if (step.state === 'active') {
-                ids.push(step.id);
-            }
-        },
-        true
-    );
-
-    return ids;
+    return leafSteps(plan.items)
+        .filter((step) => step.state === 'active')
+        .map((step) => step.id);
 }
 
 export function holdsPersonState(item: PlanItem): boolean {
-    if (item.type === 'step' && !isParentStep(item)) {
-        return item.by === 'person' && item.state !== undefined;
-    }
-
-    const children = item.type === 'section' ? item.items : item.type === 'step' ? item.steps : undefined;
-
-    if (children !== undefined) {
-        for (const child of children) {
-            if (holdsPersonState(child)) {
-                return true;
-            }
-        }
-    }
-
-    return false;
+    return leafSteps([item]).some((step) => step.by === 'person' && step.state !== undefined);
 }
 
 /* The rules of a plan the schema cannot say, because they need the whole tree. */

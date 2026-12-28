@@ -1,13 +1,6 @@
 import type { DocumentChange, DocumentModel } from '@adecore/editor-core';
+import { scheduleTimer, type Schedule } from './schedule.ts';
 import type { LineTokenizer } from './types.ts';
-
-type Schedule = (callback: () => void, delay: number) => () => void;
-
-const scheduleTimer: Schedule = (callback, delay) => {
-    const timer = setTimeout(callback, delay);
-
-    return () => clearTimeout(timer);
-};
 
 const MAX_BUFFER = 64 * 1024;
 

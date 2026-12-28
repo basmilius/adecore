@@ -9,7 +9,7 @@ An editable `.patch` or `.diff` file can look like a [`DiffView`](/editor-react/
 - `lines` has one entry per line of `text.split('\n')`, with a `role` and, for hunk lines, the one-based `old` and `new` numbers (`null` where absent).
 - `files` lists the file sections: `oldPath` and `newPath` (`null` for `/dev/null`), `status`, the zero-based `firstLine` and `lastLine`, the `added` and `removed` counts and the `hunks`.
 - `truncated` says the text went past a limit.
-- Paths lose `a/` and `b/` only when the `diff --git` line shows both prefixes.
+- Paths lose `a/` and `b/` only when the `diff --git` line shows both prefixes. Without that line, every name on `---` and `+++` other than `/dev/null` needs its prefix.
 
 | Role                          | Lines                                                                                     |
 | ----------------------------- | ----------------------------------------------------------------------------------------- |
@@ -61,6 +61,6 @@ const decoration = decoratePatch(editor, {
 });
 ```
 
-In React, `usePatchDecorations(editor, options?)` does the same for the editor's lifetime, with labels from the `editor` namespace. It returns the layout, or `null` without an editor.
+In React, `usePatchDecorations(editor, options?)` does the same for the editor's lifetime, with labels from the `editor` namespace. It takes `numbers`, `limits`, `delay` and `immediateBelow`. It returns the layout, or `null` without an editor.
 
 The decorations use the editor's line highlights, line number provider and line labels, so a host that sets those on the same editor replaces them.

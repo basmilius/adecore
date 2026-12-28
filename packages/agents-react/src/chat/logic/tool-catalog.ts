@@ -16,7 +16,7 @@ interface ToolEntry {
     readsImage: boolean;
     /* Whether `command` in its input is a shell command, drawn as one. */
     shell: boolean;
-    /* The name whose group sentence this call shares, so a run of two shells counts as one. */
+    /* The name whose group sentence this call shares, so two shells count as one kind, and so do the ways to search. */
     sentenceOf?: string;
 }
 
@@ -39,11 +39,11 @@ function entry(icon: LucideIcon, summary: readonly string[], rest: Partial<ToolE
  */
 export const TOOL_CATALOG: Record<string, ToolEntry> = {
     Read: entry(Eye, ['file_path'], { readsImage: true }),
-    // Only `readImagePath` ever had this one, which is why it has no sentence of its own yet.
+    // The locales have no group sentence for this name, so a run of these reads as calls.
     NotebookRead: entry(Eye, ['file_path', 'notebook_path'], { grouped: false, readsImage: true }),
-    // These three read as "Edited 3 files" through `changesFiles`, so they carry no copy of that sentence.
+    // These read as "3 files edited" through `changesFiles`, so they carry no copy of that sentence.
     Edit: entry(SquarePen, ['file_path'], { grouped: false, changesFiles: true }),
-    Write: entry(SquarePen, ['file_path'], { changesFiles: true }),
+    Write: entry(SquarePen, ['file_path'], { grouped: false, changesFiles: true }),
     MultiEdit: entry(SquarePen, ['file_path'], { grouped: false, changesFiles: true }),
     NotebookEdit: entry(SquarePen, ['file_path', 'notebook_path']),
     // Codex reports a patch as the paths it touches; its own input carries no path of its own.
@@ -53,10 +53,10 @@ export const TOOL_CATALOG: Record<string, ToolEntry> = {
     // Claude Code's Windows shell tool; its input has a `command` like Bash.
     PowerShell: entry(Terminal, ['description', 'command'], { shell: true, sentenceOf: 'Bash' }),
     Grep: entry(Search, ['pattern']),
-    Glob: entry(FolderSearch, ['pattern']),
+    Glob: entry(FolderSearch, ['pattern'], { sentenceOf: 'Grep' }),
     WebFetch: entry(Globe, ['url', 'query']),
-    WebSearch: entry(Globe, ['url', 'query']),
-    Task: entry(Bot, ['description']),
+    WebSearch: entry(Globe, ['url', 'query'], { sentenceOf: 'Grep' }),
+    Task: entry(Bot, ['description'], { sentenceOf: 'Agent' }),
     Agent: entry(Bot, ['description']),
     Skill: entry(Zap, ['skill']),
     // A plan is a list of objects, so there is no line to lift out of it.
@@ -70,5 +70,5 @@ export function toolSentenceKey(name: string): string {
 }
 
 export function toolEntry(name: string): ToolEntry | undefined {
-    return TOOL_CATALOG[name];
+    return Object.hasOwn(TOOL_CATALOG, name) ? TOOL_CATALOG[name] : undefined;
 }

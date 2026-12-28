@@ -7,12 +7,14 @@ import {
     MAX_TRANSFORM_CHARACTERS,
     MAX_TRANSFORM_MATCHES,
     MAX_TRANSFORM_WORK,
+    SNIPPET_TRANSFORM_CASES,
     type SnippetTransformCase,
     type SnippetTransformFormatNode,
     type SnippetTransformJob
 } from './snippet-transform-protocol.ts';
 
-const CASES: ReadonlySet<string> = new Set(['upcase', 'downcase', 'capitalize', 'camelcase', 'pascalcase']);
+const CASES: ReadonlySet<string> = new Set(SNIPPET_TRANSFORM_CASES);
+const FLAGS = 'gimsu';
 
 function readFormat(source: string, start: number, stopAtSlash: boolean): { nodes: readonly SnippetTransformFormatNode[]; end: number } {
     const nodes: SnippetTransformFormatNode[] = [];
@@ -200,7 +202,7 @@ export function scanSnippetTransform(
     while (at < source.length && source[at] !== '}') {
         const flag = source[at++]!;
 
-        if (!'gimsu'.includes(flag) || flags.includes(flag)) {
+        if (!FLAGS.includes(flag) || flags.includes(flag)) {
             throw new SyntaxError('Invalid snippet transform flags.');
         }
 
@@ -274,7 +276,7 @@ export function validateSnippetTransformJobs(jobs: readonly SnippetTransformJob[
 
         if (
             typeof job.flags !== 'string' ||
-            Array.from(job.flags as string).some((flag) => !'gimsu'.includes(flag)) ||
+            Array.from(job.flags as string).some((flag) => !FLAGS.includes(flag)) ||
             new Set(job.flags).size !== job.flags.length
         ) {
             throw new SyntaxError('Snippet transforms support the flags g, i, m, s and u once each.');
@@ -347,12 +349,7 @@ function spend(budget: SnippetTransformBudget, amount: number): void {
     }
 }
 
-export function applySnippetTransform(
-    job: SnippetTransformJob,
-    maximum = MAX_TRANSFORM_CHARACTERS,
-    expression = new RegExp(job.pattern, job.flags),
-    budget = createSnippetTransformBudget()
-): string {
+export function applySnippetTransform(job: SnippetTransformJob, maximum: number, expression: RegExp, budget: SnippetTransformBudget): string {
     expression.lastIndex = 0;
     spend(budget, job.value.length);
     const pieces: string[] = [];

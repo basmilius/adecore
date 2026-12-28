@@ -1,5 +1,6 @@
 import type { UiComponentName, UiProps, UiViewNode } from '@adecore/intelligent-ui';
 import type { UiLinkTarget } from '@adecore/intelligent-ui/links';
+import type { LucideIcon } from 'lucide-react';
 import { createContext, type ReactNode } from 'react';
 
 export type { UiLinkTarget };
@@ -36,14 +37,6 @@ export type UiDiff =
           code?: string;
       };
 
-/* The point a Place stands at, in decimal degrees. */
-export interface UiPlacePoint {
-    lat: number;
-    lon: number;
-    /* What the host called the point it found, such as the street and town. */
-    label?: string;
-}
-
 /* The Choice that answered a block. `sending` already reads as sent, so a second click does nothing. */
 interface UiAnswer {
     choiceId: string;
@@ -59,7 +52,7 @@ export interface UiLiveStatus {
     readAt: number | null;
     /* The source that failed or was refused. */
     source?: string;
-    /* Why a reading failed, in its tooltip. */
+    /* Why a reading failed or was refused, on a line under the block. */
     reason?: string;
     /* The stable code of that reason, which a client words itself where it knows it. */
     code?: string;
@@ -97,12 +90,6 @@ export interface UiRenderContext {
     onChoose?(nodeId: string): void;
     /* Why the choices are closed while `onChoose` is absent, such as live data still being read; without it they say they are not available. */
     choiceReason?: string | null;
-    /*
-     * The point the host found for the `address` of the Place `nodeId`: undefined while it is not looked up
-     * yet, null when none was found. A reading counts only for the address it was made for, so a place that
-     * moved to another node, or whose address changed, does not wear another place's point.
-     */
-    place?(nodeId: string, address: string): UiPlacePoint | null | undefined;
     /* Table cells use the evaluated rows index and column key. */
     liveValue?(nodeId: string, prop: string, path?: readonly [row: number, key: string]): UiLiveValue | undefined;
     /* Undefined for a node that reads no live data. */
@@ -122,5 +109,20 @@ export type UiRenderer<Props> = (props: UiRendererProps<Props>) => ReactNode;
 /* A renderer for every name in the catalog, or null where the runtime draws the node some other way. */
 export type UiRenderers = { readonly [Name in UiComponentName]: UiRenderer<UiProps<Name>> | null };
 
-/* The id of the Summary that heads the block. Undefined outside a frame, where every Summary heads. */
-export const UiHeadContext = createContext<string | null | undefined>(undefined);
+/* What the head of the card already shows. */
+interface UiHead {
+    /* The Summary that heads the block. */
+    summaryId: string | null;
+    /* The one component whose name or totals stand in the head, so it leaves them out itself. */
+    mainId: string | null;
+    /* The icon of the head while its Summary has no tone. */
+    icon: LucideIcon;
+}
+
+/* Undefined outside a frame, where every Summary heads. */
+export const UiHeadContext = createContext<UiHead | undefined>(undefined);
+
+/* Draws nodes as the children of `parent`, which is `$block` for the nodes of the block itself. */
+export type UiDraw = (nodes: readonly UiViewNode[], parent: string) => ReactNode;
+
+export const UiDrawContext = createContext<UiDraw>(() => null);

@@ -33,7 +33,7 @@ export { WelcomeGreeting } from './Welcome';
 export { externalChange, composerEditorExtensions } from './composer/editor';
 
 export { FileLinkContext, useFileLinkCwd } from './file-links';
-export { type ChatFindField, type FindReveal } from './find-reveal';
+export type { ChatFindField, FindReveal } from '../../host/host';
 export type { DiffContents } from './full-diff';
 export { type UiBlockFrameProps, UiBlockFrame, type UiBlockFix } from './intelligent-ui/UiBlockFrame';
 export { uiChartData, type UiChartValues, type UiChartData } from './intelligent-ui/chart-data';
@@ -45,8 +45,11 @@ export type { UiRenderContext, UiRendererProps, UiLinkTarget, UiLiveStatus, UiLi
 export { uiTableColumns, type UiTableColumn } from './intelligent-ui/table-data';
 export { ForksRow } from './rows/ForksRow';
 export { GeneratedImageRow } from './rows/GeneratedImageRow';
+export { LineCard } from './rows/LineCard';
 export { ReportRow, NoteRow, AgentTurnRow, CompactionRow } from './rows/MessageRows';
 export { TaskRow, TaskRowHead } from './rows/TaskRow';
-export { WorkRow, WorkGroupRow, WorkingRow } from './rows/WorkRows';
+export { TodosRow } from './rows/TodosRow';
+export { WorkingRow } from './rows/TurnHeader';
+export { WorkRow, WorkGroupRow } from './rows/WorkRows';
 export { WorkflowRow } from './rows/WorkflowRow';
 export { WorkflowAgentLine } from './WorkflowAgentLine';

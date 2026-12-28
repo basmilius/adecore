@@ -3,6 +3,7 @@ import { isRecord } from '@adecore/utils/record';
 import { CodexTransport, type CodexClientInfo } from '../../backends/codex-transport.ts';
 import { filledStr as text } from '../../fields.ts';
 import { runProcess } from '../../run-process.ts';
+import { definedEnv } from './launch.ts';
 
 /* A CLI that has not said who is signed in by now is not going to; the next pass asks again. */
 export const ASK_TIMEOUT_MS = 20_000;
@@ -71,7 +72,7 @@ export async function askCodexAccount(command: readonly string[], env: Record<st
     const transport = new CodexTransport({
         command: [...command],
         cwd: process.cwd(),
-        env: env as Record<string, string>,
+        env: definedEnv(env),
         onFrame: () => undefined,
         onExit: () => undefined
     });

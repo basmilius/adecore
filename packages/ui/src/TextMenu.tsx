@@ -16,14 +16,16 @@ export type TextMenuProps = ComponentProps<'div'> & {
 };
 
 /* An app that draws every menu itself offers no Copy on a right-click without one of these. */
-export function TextMenu({ children, items, ref, ...rest }: TextMenuProps) {
+export function TextMenu({ children, items, ref, onKeyDown, ...rest }: TextMenuProps) {
     const { t } = useTranslation('ui');
     const host = useRef<HTMLDivElement>(null);
     // Read when the menu opens: a selection made after that is not the one the click was about.
     const [selection, setSelection] = useState('');
 
-    const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
-        if (!matchesShortcut(EDIT_SHORTCUTS.selectAll, event, isApplePlatform())) {
+    const keyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
+        onKeyDown?.(event);
+
+        if (event.defaultPrevented || !matchesShortcut(EDIT_SHORTCUTS.selectAll, event, isApplePlatform())) {
             return;
         }
 
@@ -33,7 +35,7 @@ export function TextMenu({ children, items, ref, ...rest }: TextMenuProps) {
 
     return (
         <ContextMenuRoot onOpenChange={(open) => setSelection(open ? selectionWithin(host.current) : '')}>
-            <ContextMenuTrigger {...rest} ref={mergeRefs(host, ref)} onKeyDown={onKeyDown}>
+            <ContextMenuTrigger {...rest} ref={mergeRefs(host, ref)} onKeyDown={keyDown}>
                 {children}
             </ContextMenuTrigger>
             <MenuPopup>

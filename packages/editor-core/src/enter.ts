@@ -1,10 +1,11 @@
 import { editRegions } from './edit-regions.ts';
-import type { EditSource } from './edit-source.ts';
+import type { CaretEdit, EditSource } from './edit-source.ts';
 import { commentSyntax } from './languages.ts';
 import { hasHashComments, isBraced, isPhp, openers } from './lexical.ts';
 import { whitespaceOf } from './line-text.ts';
 import { hasJsx, isJsxAttributeValue } from './markup-regions.ts';
 import type { DocumentLine } from './rope.ts';
+import { escapeRegExp } from './search.ts';
 import { indentationColumn } from './structure.ts';
 import type { TypingContext } from './typing-state.ts';
 
@@ -19,17 +20,10 @@ export interface EnterOptions {
     reach: boolean;
 }
 
-/* The text that replaces `[from, to)` and where the caret lands in it. */
-export interface EnterPlan {
-    from: number;
-    to: number;
-    text: string;
-    caret: number;
-}
-
+const plusLanguages = 'typescript javascript typescriptreact javascriptreact tsx jsx ts js mjs cjs mts cts java csharp cs kotlin scala dart swift go groovy';
 const concatenation = new Map<string, string>();
 
-for (const id of 'typescript javascript typescriptreact javascriptreact tsx jsx ts js java csharp cs kotlin scala dart swift go groovy'.split(' ')) {
+for (const id of plusLanguages.split(' ')) {
     concatenation.set(id, '+');
 }
 
@@ -42,15 +36,13 @@ const lookBack = 50;
 export const caseLabel = /^(?:case\b[^]*|default)\s*:$/;
 /* The longest text a JSX attribute is looked for in on an Enter. */
 const jsxScanLimit = 2_000_000;
-/* How far past the caret a comment is searched for its end. */
-const commentReach = 20_000;
+/* How much text is read at a time in search of the end of a comment. */
+const commentStep = 20_000;
+/* A `/*` where a comment can open, unlike the one in a glob such as `src/*.ts`. */
+const commentOpener = /(?:^|[\s([{,;=])\/\*/gm;
 
 function isIndentOnly(text: string): boolean {
     return /^[\t ]*$/.test(text);
-}
-
-function escapeForPattern(text: string): string {
-    return text.replace(/[.*+?^${}()|[\]\\/-]/g, '\\$&');
 }
 
 /*
@@ -91,7 +83,7 @@ class Enter {
         this.options = options;
     }
 
-    plan(from: number, to: number): EnterPlan {
+    plan(from: number, to: number): CaretEdit {
         const { source, options } = this;
         const index = source.lineAt(from);
 
@@ -108,7 +100,7 @@ class Enter {
     }
 
     /* The plan inside a comment or a string, or null where Enter acts as in code. */
-    private inLiteral(from: number, to: number, context: TypingContext, index: number): EnterPlan | null {
+    private inLiteral(from: number, to: number, context: TypingContext, index: number): CaretEdit | null {
         if (context.mode === 'block-comment') {
             return this.inBlockComment(from, to, context, index);
         }
@@ -151,7 +143,7 @@ class Enter {
         return lineContinues(this.source, this.options.language, index);
     }
 
-    private inCode(from: number, to: number, lineContext: TypingContext, index: number): EnterPlan {
+    private inCode(from: number, to: number, lineContext: TypingContext, index: number): CaretEdit {
         const { source, options } = this;
         const line = source.line(index);
         const before = source.slice(line.start, from);
@@ -170,7 +162,7 @@ class Enter {
         const base = context.mode === 'code' ? this.baseIndent(index) : leading;
         const start = leading.length < before.length ? base : leading;
 
-        const plain = (indent: string): EnterPlan => ({ from, to: afterWhitespace, text: newline + indent, caret: newline.length + indent.length });
+        const plain = (indent: string): CaretEdit => ({ from, to: afterWhitespace, text: newline + indent, caret: newline.length + indent.length });
 
         if (context.mode === 'code' || (isPhp(language) && context.mode === 'html')) {
             const tag = this.openTag(trimmed, index);
@@ -178,7 +170,7 @@ class Enter {
             if (tag) {
                 const inner = start + unit;
 
-                if (new RegExp(`^</${escapeForPattern(tag)}\\s*>`, 'i').test(source.slice(afterWhitespace, line.end))) {
+                if (new RegExp(`^</${escapeRegExp(tag)}\\s*>`, 'i').test(source.slice(afterWhitespace, line.end))) {
                     return { from, to: afterWhitespace, text: newline + inner + newline + start, caret: newline.length + inner.length };
                 }
 
@@ -228,7 +220,7 @@ class Enter {
         newline: string,
         base: string,
         inner: string
-    ): EnterPlan | null {
+    ): CaretEdit | null {
         const tail = rest.trimStart();
 
         if (tail === '' || /^[)\];,%<?]/.test(tail)) {
@@ -307,7 +299,7 @@ class Enter {
         return dashes ? start + ' '.repeat(dashes.length - whitespaceOf(text).length) : start;
     }
 
-    private inLineComment(from: number, context: TypingContext, index: number): EnterPlan | null {
+    private inLineComment(from: number, context: TypingContext, index: number): CaretEdit | null {
         const { source, options } = this;
         const line = source.line(index);
         const commentStart = context.commentStart;
@@ -319,7 +311,7 @@ class Enter {
             return null;
         }
 
-        const marker = new RegExp(`^${escapeForPattern(token)}${token === '//' ? '[/!]?' : token === '#' ? '#*' : ''}`).exec(
+        const marker = new RegExp(`^${escapeRegExp(token)}${token === '//' ? '[/!]?' : token === '#' ? '#*' : ''}`).exec(
             source.slice(commentStart, line.end)
         )?.[0];
 
@@ -357,7 +349,7 @@ class Enter {
         return { from, to: textStart, text, caret: text.length };
     }
 
-    private inString(from: number, context: TypingContext, index: number): EnterPlan | null {
+    private inString(from: number, context: TypingContext, index: number): CaretEdit | null {
         const { source, options } = this;
         const operator = concatenation.get(context.embedded ?? options.language.toLowerCase());
         const quote = context.quote;
@@ -467,7 +459,7 @@ class Enter {
         return false;
     }
 
-    private inBlockComment(from: number, to: number, context: TypingContext, index: number): EnterPlan | null {
+    private inBlockComment(from: number, to: number, context: TypingContext, index: number): CaretEdit | null {
         const { source, options } = this;
         const syntax = commentSyntax(options.language, source.region(index));
         const open = context.commentStart;
@@ -482,7 +474,7 @@ class Enter {
         const code = source.slice(startLine.start, open);
         const lead = this.commentLead(code);
         const newline = source.newline(index);
-        const closeAt = this.closingOf(open, from);
+        const closeAt = this.closingOf(from);
         const isDoc = source.slice(open, open + 3) === '/**' && source.slice(open, open + 4) !== '/**/';
         const caretText = line.text.trimStart();
         const onStar = index > startIndex && caretText.startsWith('*') && !caretText.startsWith('*/');
@@ -548,19 +540,39 @@ class Enter {
         return `${whitespaceOf(line.text)}*${isDoc && inside !== '' ? inside : ' '}`;
     }
 
-    /* Where the comment opened at `open` ends after `from`, or null when it runs on or swallows another comment. */
-    private closingOf(open: number, from: number): number | null {
-        const text = this.source.slice(from, from + commentReach);
-        const close = text.indexOf('*/');
+    /* Where the comment around `from` ends, or null when it runs on or swallows another comment. */
+    private closingOf(from: number): number | null {
+        const { source } = this;
+        const end = source.line(source.lineCount - 1).end;
 
-        if (close < 0) {
-            return null;
+        for (let at = from; at < end; at += commentStep) {
+            // One character extra finds a closer that sits across two steps.
+            const close = source.slice(at, at + commentStep + 1).indexOf('*/');
+
+            if (close >= 0) {
+                return this.opensComment(from, at + close) ? null : at + close;
+            }
         }
 
-        return this.source.slice(open + 2, from + close).includes('/*') ? null : from + close;
+        return null;
+    }
+
+    /* Whether another comment opens in the text. A line with a margin star belongs to the comment around it, whatever it quotes. */
+    private opensComment(from: number, to: number): boolean {
+        const { source } = this;
+
+        for (const match of source.slice(from, to).matchAll(commentOpener)) {
+            const line = source.line(source.lineAt(from + match.index + match[0].length));
+
+            if (!/^\s*\*(?:\s|$)/.test(line.text)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }
 
-export function planEnter(source: EditSource, from: number, to: number, options: EnterOptions): EnterPlan {
+export function planEnter(source: EditSource, from: number, to: number, options: EnterOptions): CaretEdit {
     return new Enter(source, options).plan(from, to);
 }

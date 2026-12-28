@@ -147,6 +147,8 @@ export default {
         newTable: 'New table',
         editConnection: 'Edit connection',
         copyDdl: 'Copy DDL',
+        copyDdlFailed: 'Could not copy the DDL',
+        dismiss: 'Dismiss',
         rename: {
             action: 'Rename…',
             title: 'Rename "{{name}}"',
@@ -276,6 +278,24 @@ export default {
         retry: 'Try again',
         dismiss: 'Dismiss',
         changed: 'The table changed. Reload to see it.',
+        unapplied: 'Apply or revert the text in the opened field first.',
+        outside: {
+            table: '{{name}} changed this table.',
+            database: '{{name}} changed this database.',
+            rows: '{{name}} changed rows here.',
+            rowsRepeated: '{{name}} changed rows here {{times}} times since {{time}}.',
+            edits_one: 'Your edit is still here.',
+            edits_other: 'Your {{formatted}} edits are still here.',
+            updated: 'Updated by {{name}}, {{time}}',
+            conflict: 'Nothing was saved. Row {{row}} changed in the meantime: {{values}}.',
+            useTheirs: 'Use theirs',
+            keepMine: 'Keep mine',
+            compare: 'Compare',
+            compareTitle: 'Row {{row}}',
+            compareMore: 'Show more',
+            theirs: 'Theirs',
+            mine: 'Mine'
+        },
         reload: 'Reload',
         conflict: 'Change {{number}} ({{row}}) did not match exactly one row. Nothing was saved. Refresh and try again.',
         queryTime: 'Query time',
@@ -288,9 +308,12 @@ export default {
         previousPage: 'Previous page',
         nextPage: 'Next page',
         discard: {
-            title: 'Discard changes?',
+            title_one: 'Discard your edit?',
+            title_other: 'Discard your {{formatted}} edits?',
             description: 'Unsubmitted changes are lost.',
-            confirm: 'Discard changes'
+            confirm: 'Discard changes',
+            reloadDescription: 'Reloading shows the table as it is now. You lose your changes.',
+            reloadConfirm: 'Discard and reload'
         },
         cloneRows: 'Duplicate selected rows',
         revertRows: 'Revert selected rows',
@@ -439,6 +462,7 @@ export default {
             rows_one: '{{formatted}} row',
             rows_other: '{{formatted}} rows'
         },
+        schemasFailed: 'Could not load schemas',
         pageFailed: 'Could not load page',
         exportFailed: 'Could not export'
     },
@@ -495,7 +519,8 @@ export default {
         applying: 'Applying',
         revert: 'Revert',
         dismiss: 'Dismiss',
-        changed: 'The table changed elsewhere. Reloading discards your edits.',
+        changed: 'The table changed elsewhere. If you reload, you lose your changes.',
+        halfway: 'Some statements ran, so the table is different now. If you reload, you lose your changes.',
         reload: 'Reload',
         failed: 'Could not apply changes.',
         copy: 'Copy',
@@ -596,6 +621,7 @@ export default {
         },
         discard: {
             title: 'Close {{table}}?',
+            newTable: 'Close the new table?',
             description: 'Unsubmitted changes are lost.',
             confirm: 'Close tab'
         }

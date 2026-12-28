@@ -58,8 +58,12 @@ describe('applyDrawingEdit', () => {
     });
 
     test('refuses an edit past the limits', () => {
-        const many = Array.from({ length: DRAWING_EDIT_LIMITS.perEdit + 1 }, () => 'box');
-        expect(applyDrawingEdit([rect], { remove: many }, counter()).ok).toBe(false);
+        const many = Array.from({ length: DRAWING_EDIT_LIMITS.perEdit + 1 }, (_, i): DrawingElement => ({ ...rect, id: `box-${i}` }));
+
+        expect(applyDrawingEdit(many, { remove: many.map((element) => element.id) }, counter())).toEqual({
+            ok: false,
+            problems: [{ path: [], message: 'an edit touches at most 200 elements; split it' }]
+        });
     });
 
     test('a field no element has and a color off the palette are refused by the schema', () => {

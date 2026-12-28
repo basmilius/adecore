@@ -63,9 +63,14 @@ export function SlidingColumn({
     /* Closed and done animating. */
     const [settled, setSettled] = useState(!open);
 
+    /* From the first frame of an opening, so a close before it ends still has contents to slide shut. */
+    if (open && settled) {
+        setSettled(false);
+    }
+
     /* A width that lands without a transition fires no `transitionend`. */
-    if (instant && settled !== !open) {
-        setSettled(!open);
+    if (instant && !open && !settled) {
+        setSettled(true);
     }
 
     const present = open || !settled;

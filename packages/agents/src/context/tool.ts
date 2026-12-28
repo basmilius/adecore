@@ -1,3 +1,4 @@
+import { describeError } from '@adecore/utils/errors';
 import { z } from 'zod';
 import { CodedError } from '../coded-error.ts';
 import { toolInputSchema } from './tool-schema.ts';
@@ -24,7 +25,7 @@ export interface ToolAnnotations {
 }
 
 export interface ToolSpec<Input extends z.ZodObject, Call extends ToolCallBase, Output> {
-    /* Lower snake case, unique across every toolkit of a registry, such as `note_write`. */
+    /* Lower snake case, unique across every toolkit of a host, such as `note_write`. */
     name: string;
     /* What the tool does, in the words a model picks it by. */
     description: string;
@@ -50,15 +51,6 @@ export interface Toolkit<Call extends ToolCallBase = ToolCallBase, Output = stri
     readonly tools: readonly Tool<Call, Output>[];
 }
 
-interface ToolRegistry<Call extends ToolCallBase = ToolCallBase, Output = string[]> {
-    readonly toolkits: readonly Toolkit<Call, Output>[];
-    /* Every tool of every toolkit, in the order of the toolkits. */
-    readonly tools: readonly Tool<Call, Output>[];
-    tool(name: string): Tool<Call, Output> | undefined;
-    /* Checks the input against the tool's schema and runs it; refuses `unknown-tool` for a name no toolkit has. */
-    run(name: string, input: unknown, call: Call): Promise<Output>;
-}
-
 const TOOL_NAME = /^[a-z][a-z0-9]*(_[a-z0-9]+)*$/;
 
 export function defineTool<Input extends z.ZodObject, Call extends ToolCallBase, Output>(
@@ -73,7 +65,7 @@ export function defineTool<Input extends z.ZodObject, Call extends ToolCallBase,
     try {
         toolInputSchema(spec.input);
     } catch (error) {
-        throw new Error(`${spec.name}: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
+        throw new Error(`${spec.name}: ${describeError(error, false)}`, { cause: error });
     }
 
     return {
@@ -159,47 +151,10 @@ export function parseToolInput<Input extends z.ZodObject>(tool: { readonly name:
     if (!parsed.success) {
         const [issue] = parsed.error.issues;
 
-        throw new ToolRefusal('bad-arguments', issue === undefined ? `${tool.name} cannot take this input` : issueMessage(issue), lines);
+        throw new ToolRefusal('bad-arguments', issueMessage(issue), lines);
     }
 
     return parsed.data;
-}
-
-/* Throws when two toolkits share a name or a tool name, so a registry always answers a name with one tool. */
-export function createToolRegistry<Call extends ToolCallBase, Output>(toolkits: readonly Toolkit<Call, Output>[]): ToolRegistry<Call, Output> {
-    const byName = new Map<string, Tool<Call, Output>>();
-    const kits = new Set<string>();
-
-    for (const toolkit of toolkits) {
-        if (kits.has(toolkit.name)) {
-            throw new Error(`Two toolkits are named ${toolkit.name}`);
-        }
-
-        kits.add(toolkit.name);
-
-        for (const tool of toolkit.tools) {
-            if (byName.has(tool.name)) {
-                throw new Error(`Two tools are named ${tool.name}`);
-            }
-
-            byName.set(tool.name, tool);
-        }
-    }
-
-    return {
-        toolkits,
-        tools: [...byName.values()],
-        tool: (name) => byName.get(name),
-        async run(name, input, call) {
-            const tool = byName.get(name);
-
-            if (tool === undefined) {
-                throw new ToolRefusal('unknown-tool', `${name} is no tool here`, [`tools\t${[...byName.keys()].join('\t')}`]);
-            }
-
-            return tool.run(parseToolInput(tool, input), call);
-        }
-    };
 }
 
 /* How much came in, for a refusal that counts: zod hands its error function the input it rejected. */
