@@ -4,7 +4,7 @@ import i18next from 'i18next';
 import { accountFor, readChatPreferences, rememberChatAccount } from '../chat/preferences';
 import type { ChatHost } from '../host/host';
 import type { ChatScope } from '../scope';
-import { providerAccountsOf, useProviderAccountsStore } from '../state/provider-accounts';
+import { hostAccountsOf, showAccountOrder, useProviderAccountsStore } from '../state/provider-accounts';
 import type { ChatTransport } from '../transport';
 
 function words(key: string, values?: Record<string, string>): string {
@@ -33,7 +33,7 @@ function inTurn<T>(scopeId: string, change: () => Promise<T>): Promise<T> {
 }
 
 function accountsOn(scopeId: string): ProviderAccountMap {
-    return providerAccountsOf(scopeId).accounts?.accounts ?? {};
+    return hostAccountsOf(scopeId)?.accounts ?? {};
 }
 
 /* The whole map, as `accounts.save` takes it. Answers false when the host refused, which a toast then says. */
@@ -84,33 +84,18 @@ export async function removeAccount(scope: ChatScope, host: Pick<ChatHost, 'noti
     }
 }
 
-/* Puts the accounts of one CLI in this order, showing it at once; a refusal puts the host's order back and says why. */
+/* Puts the accounts of one CLI in this order, showing it at once; a refusal takes only this order back and says why. */
 export async function reorderAccounts(scope: ChatScope, host: Pick<ChatHost, 'notify'>, kind: AgentKind, ids: readonly string[]): Promise<void> {
-    const store = useProviderAccountsStore.getState();
-    const before = providerAccountsOf(scope.id).accounts;
-
-    if (before !== null) {
-        const accounts = { ...before.accounts };
-
-        for (const [order, id] of ids.entries()) {
-            const account = accounts[id];
-
-            if (account !== undefined) {
-                accounts[id] = { ...account, order };
-            }
-        }
-
-        store.set(scope.id, { ...before, accounts });
-    }
+    const settle = showAccountOrder(scope.id, kind, ids);
 
     try {
-        store.set(scope.id, await linkTo(scope).request('accounts.reorder', { kind, ids: [...ids] }));
+        await inTurn(scope.id, async () => {
+            useProviderAccountsStore.getState().set(scope.id, await linkTo(scope).request('accounts.reorder', { kind, ids: [...ids] }));
+        });
     } catch (e) {
-        if (before !== null) {
-            store.set(scope.id, before);
-        }
-
         host.notify({ id: `providers-reorder-${scope.id}`, kind: 'error', title: words('account.reorderFailed'), description: messageOf(e) });
+    } finally {
+        settle();
     }
 }
 

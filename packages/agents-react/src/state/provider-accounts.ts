@@ -1,16 +1,46 @@
-import type { ProviderAccounts } from '@adecore/agent-contracts';
+import type { AgentKind, ProviderAccounts } from '@adecore/agent-contracts';
 import { create } from 'zustand';
 import { useChatScope } from '../scope';
 import { errorCode, whenOpen, type ChatTransport } from '../transport';
+
+interface AccountOrder {
+    kind: AgentKind;
+    ids: readonly string[];
+}
 
 export interface ProviderAccountsRow {
     /* Null until the host answered, and for a host too old to keep accounts. */
     accounts: ProviderAccounts | null;
     loaded: boolean;
+
+    /* The orders the host has not answered yet, oldest first, and its accounts without them. */
+    unanswered?: { accounts: ProviderAccounts; orders: readonly AccountOrder[] };
 }
 
 /* One object for a host that has not answered yet, so a selector gets a stable snapshot. */
 const NONE: ProviderAccountsRow = { accounts: null, loaded: false };
+
+function inOrder(said: ProviderAccounts, { kind, ids }: AccountOrder): ProviderAccounts {
+    const accounts = { ...said.accounts };
+
+    for (const [order, id] of ids.entries()) {
+        const account = accounts[id];
+
+        if (account?.kind === kind) {
+            accounts[id] = { ...account, order };
+        }
+    }
+
+    return { ...said, accounts };
+}
+
+function rowOf(accounts: ProviderAccounts | null, orders: readonly AccountOrder[]): ProviderAccountsRow {
+    if (accounts === null || orders.length === 0) {
+        return { accounts, loaded: true };
+    }
+
+    return { accounts: orders.reduce(inOrder, accounts), loaded: true, unanswered: { accounts, orders } };
+}
 
 interface ProviderAccountsStore {
     byScope: Record<string, ProviderAccountsRow>;
@@ -22,7 +52,8 @@ interface ProviderAccountsStore {
 export const useProviderAccountsStore = create<ProviderAccountsStore>((set, get) => ({
     byScope: {},
     set(scopeId, accounts) {
-        set({ byScope: { ...get().byScope, [scopeId]: { accounts, loaded: true } } });
+        const { byScope } = get();
+        set({ byScope: { ...byScope, [scopeId]: rowOf(accounts, byScope[scopeId]?.unanswered?.orders ?? []) } });
     },
     forget(scopeId) {
         const { [scopeId]: _gone, ...rest } = get().byScope;
@@ -38,6 +69,31 @@ export function useProviderAccounts<T>(select: (row: ProviderAccountsRow) => T):
 
 export function providerAccountsOf(scopeId: string): ProviderAccountsRow {
     return useProviderAccountsStore.getState().byScope[scopeId] ?? NONE;
+}
+
+/* The accounts as the host last said them, without an order it has not answered yet. */
+export function hostAccountsOf(scopeId: string): ProviderAccounts | null {
+    const row = providerAccountsOf(scopeId);
+
+    return row.unanswered?.accounts ?? row.accounts;
+}
+
+/* Shows the accounts of one CLI in this order over whatever the host says meanwhile. Answers the function that takes it away again. */
+export function showAccountOrder(scopeId: string, kind: AgentKind, ids: readonly string[]): () => void {
+    const shown: AccountOrder = { kind, ids };
+
+    const change = (next: (orders: readonly AccountOrder[]) => readonly AccountOrder[]): void => {
+        const accounts = hostAccountsOf(scopeId);
+
+        if (accounts !== null) {
+            const row = rowOf(accounts, next(providerAccountsOf(scopeId).unanswered?.orders ?? []));
+            useProviderAccountsStore.setState(({ byScope }) => ({ byScope: { ...byScope, [scopeId]: row } }));
+        }
+    };
+
+    change((orders) => [...orders, shown]);
+
+    return () => change((orders) => orders.filter((order) => order !== shown));
 }
 
 /* The accounts as `accountFor` takes them: undefined until the host answered, null for one that keeps none. */
