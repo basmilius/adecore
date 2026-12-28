@@ -15,7 +15,8 @@ import { RunSettings } from './RunSettings';
 
 const SCOPE = 'run-settings-test';
 
-const scope = testScope(SCOPE, { transport: IDLE_TRANSPORT });
+// The read of the limits stays under way: the idle answer is no snapshot, so it would count as a failed read.
+const scope = testScope(SCOPE, { transport: { ...IDLE_TRANSPORT, request: () => new Promise(() => {}) } });
 
 const MODEL = {
     slug: 'model',
