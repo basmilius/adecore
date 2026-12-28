@@ -152,11 +152,11 @@ export function useListReorder(options: ListReorderOptions): ListReorder {
     const landing = useRef<Landing | null>(null);
 
     const handlersOf = usePointerPress<number>({
-        start: (index, event) => {
-            const document = event.currentTarget.ownerDocument;
+        start: (index, element) => {
+            const document = element.ownerDocument;
             const rows = rowsOf(document, list);
 
-            if (!rows.some((row) => row.dataset.reorderRow === String(index) && row.contains(event.currentTarget))) {
+            if (!rows.some((row) => row.dataset.reorderRow === String(index) && row.contains(element))) {
                 return false;
             }
 
@@ -165,7 +165,7 @@ export function useListReorder(options: ListReorderOptions): ListReorder {
                 slot: null,
                 document,
                 count: options.count,
-                rows: rows.map((element) => ({ element, index: element.dataset.reorderRow }))
+                rows: rows.map((row) => ({ element: row, index: row.dataset.reorderRow }))
             };
             setDragging(index);
 
@@ -178,7 +178,7 @@ export function useListReorder(options: ListReorderOptions): ListReorder {
                 return;
             }
 
-            const boxes = boxesOf(rowsOf(event.currentTarget.ownerDocument, list));
+            const boxes = boxesOf(rowsOf(held.document, list));
             const found = reorderSlotAt(boxes, event.clientX, event.clientY);
             const next = found === null || reorderLanding(held.from, found) === held.from ? null : found;
 

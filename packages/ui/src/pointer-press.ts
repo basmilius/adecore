@@ -22,10 +22,10 @@ export interface PointerPressHandlers {
 }
 
 export interface PointerPressOptions<K> {
-    /* The press of `key` moved past the threshold; false leaves it a click. */
-    start(key: K, event: PointerEvent<HTMLElement>): boolean;
+    /* The press of `key` on `element` moved past the threshold; false leaves it a click. */
+    start(key: K, element: HTMLElement): boolean;
 
-    move(event: PointerEvent<HTMLElement>): void;
+    move(event: { readonly clientX: number; readonly clientY: number }): void;
 
     /* `drop` is false when Escape, a cancel or a lost capture ends the drag. */
     end(drop: boolean, event?: PointerEvent<HTMLElement>): void;
@@ -44,14 +44,14 @@ export function usePointerPress<K>(options: PointerPressOptions<K>): (key: K) =>
     const latest = useRef(options);
     const press = useRef<Press<K> | null>(null);
     const swallowClick = useRef(false);
-    const stopEscape = useRef<(() => void) | null>(null);
+    const stopListening = useRef<(() => void) | null>(null);
 
     const end = (drop: boolean, event?: PointerEvent<HTMLElement>): void => {
         const ended = press.current;
 
         press.current = null;
-        stopEscape.current?.();
-        stopEscape.current = null;
+        stopListening.current?.();
+        stopListening.current = null;
 
         if (ended === null || !ended.dragging) {
             return;
@@ -82,7 +82,45 @@ export function usePointerPress<K>(options: PointerPressOptions<K>): (key: K) =>
         };
 
         window.addEventListener('keydown', onKeyDown, true);
-        stopEscape.current = () => window.removeEventListener('keydown', onKeyDown, true);
+        stopListening.current = () => window.removeEventListener('keydown', onKeyDown, true);
+    };
+
+    // Heard on the document, since a fast press is already over something else by the time it passes the threshold.
+    const listenForDrag = (pressed: Press<K>): void => {
+        const { ownerDocument } = pressed.element;
+
+        const onMove = (event: globalThis.PointerEvent): void => {
+            if (pressed.pointerId !== event.pointerId) {
+                return;
+            }
+
+            // A release outside the element can be missed before it has pointer capture.
+            if (event.buttons === 0 || !pressed.element.isConnected) {
+                end(false);
+
+                return;
+            }
+
+            if (!pastDragThreshold(pressed.start, event.clientX, event.clientY)) {
+                return;
+            }
+
+            if (!latest.current.start(pressed.key, pressed.element)) {
+                end(false);
+
+                return;
+            }
+
+            pressed.dragging = true;
+            // Captured only now, so a click on something inside the element still lands on it.
+            pressed.element.setPointerCapture(event.pointerId);
+            stopListening.current?.();
+            listenForEscape();
+            latest.current.move(event);
+        };
+
+        ownerDocument.addEventListener('pointermove', onMove);
+        stopListening.current = () => ownerDocument.removeEventListener('pointermove', onMove);
     };
 
     // A drag whose element goes away ends there, without a drop.
@@ -91,7 +129,7 @@ export function usePointerPress<K>(options: PointerPressOptions<K>): (key: K) =>
             const ended = press.current;
 
             press.current = null;
-            stopEscape.current?.();
+            stopListening.current?.();
 
             if (ended?.dragging === true) {
                 latest.current.end(false);
@@ -114,40 +152,17 @@ export function usePointerPress<K>(options: PointerPressOptions<K>): (key: K) =>
             }
 
             swallowClick.current = false;
-            press.current = { key, element: event.currentTarget, pointerId: event.pointerId, start: { x: event.clientX, y: event.clientY }, dragging: false };
+            stopListening.current?.();
+
+            const pressed = { key, element: event.currentTarget, pointerId: event.pointerId, start: { x: event.clientX, y: event.clientY }, dragging: false };
+
+            press.current = pressed;
+            listenForDrag(pressed);
         },
         onPointerMove: (event) => {
-            const pressed = press.current;
-
-            if (pressed === null || pressed.pointerId !== event.pointerId) {
-                return;
+            if (press.current?.dragging && press.current.pointerId === event.pointerId) {
+                latest.current.move(event);
             }
-
-            if (!pressed.dragging) {
-                // A release outside the row can be missed before it has pointer capture.
-                if (event.buttons === 0) {
-                    press.current = null;
-
-                    return;
-                }
-
-                if (!pastDragThreshold(pressed.start, event.clientX, event.clientY)) {
-                    return;
-                }
-
-                if (!latest.current.start(pressed.key, event)) {
-                    press.current = null;
-
-                    return;
-                }
-
-                pressed.dragging = true;
-                // Captured only now, so a click on something inside the element still lands on it.
-                event.currentTarget.setPointerCapture(event.pointerId);
-                listenForEscape();
-            }
-
-            latest.current.move(event);
         },
         onPointerUp: (event) => {
             if (press.current?.pointerId === event.pointerId) {
