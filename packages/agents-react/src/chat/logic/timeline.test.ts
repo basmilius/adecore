@@ -668,6 +668,29 @@ describe('labels', () => {
 
         expect(turnCounts([])).toEqual(base);
         expect(turnCounts([tool('1', 'Read', {}), tool('2', 'mcp__x', {}, 'error'), child])).toEqual({ ...base, steps: 2, errors: 1 });
+
+        const failed: ChatSubagentItem = {
+            id: 's',
+            kind: 'subagent',
+            createdAt: 1,
+            turnId: 't1',
+            toolUseId: 'toolu_agent',
+            description: 'Look around',
+            subagentType: null,
+            prompt: null,
+            background: false,
+            status: 'failed',
+            startedAt: 1,
+            finishedAt: 2,
+            summary: null,
+            result: null,
+            usage: null,
+            lastTool: null,
+            itemsTruncated: false
+        };
+
+        expect(turnCounts([failed])).toEqual({ ...base, subagents: 1, errors: 1 });
+        expect(turnCounts([{ ...failed, stopped: true }])).toEqual({ ...base, subagents: 1 });
     });
 
     test('summarizeGroup', () => {

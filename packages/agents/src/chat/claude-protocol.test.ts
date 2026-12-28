@@ -913,6 +913,7 @@ describe('ClaudeProtocol', () => {
                 taskId: 'a91114f36f4c6b0ef',
                 summary: 'Merge-readiness review',
                 ok: false,
+                stopped: true,
                 usage: null,
                 outputFile: null
             }

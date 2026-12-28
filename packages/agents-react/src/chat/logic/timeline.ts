@@ -196,7 +196,7 @@ export function turnCounts(items: readonly ChatThreadItem[], looks?: readonly Co
         } else if (item.kind === 'subagent') {
             counts[item.origin === HOST_TASK_ORIGIN ? 'tasks' : 'subagents'] += 1;
 
-            if (item.status === 'failed') {
+            if (item.status === 'failed' && item.stopped !== true) {
                 const taskId = taskIdOfRow(item);
                 counts.errors += 1;
 

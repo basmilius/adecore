@@ -87,6 +87,10 @@ describe('subagent list', () => {
         expect(statusWordOf(subagent('a', { status: 'done' }), null)).toBe('done');
     });
 
+    test('a subagent that was stopped did not fail', () => {
+        expect(statusWordOf(subagent('a', { status: 'failed', stopped: true }), null)).toBe('cancelled');
+    });
+
     test('a task whose child stopped on a limit is paused, where the row itself only knows it runs', () => {
         const row = subagent('task-t1', { origin: 'ruimte', childId: 'child' });
         expect(statusWordOf(row, { ...task('open'), paused: {} })).toBe('paused');

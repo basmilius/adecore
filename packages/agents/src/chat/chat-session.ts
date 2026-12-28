@@ -2161,7 +2161,7 @@ export class ChatSession {
                 item.kind === 'turn' && item.state === 'running'
                     ? { ...item, state: 'aborted' as const, endedAt: now }
                     : item.kind === 'subagent' && item.origin !== HOST_TASK_ORIGIN && item.status === 'running'
-                      ? { ...item, status: 'failed' as const, finishedAt: now }
+                      ? { ...item, status: 'failed' as const, stopped: true, finishedAt: now }
                       : settleStoredItem(item, null, []);
 
             if (settled !== item) {
@@ -2304,7 +2304,7 @@ export class ChatSession {
         }
 
         // Settled only once the note is written, so a restart in between finds the rows running again.
-        this.settleRows(lost.map((row) => ({ ...row, status: 'failed', finishedAt: Date.now() })));
+        this.settleRows(lost.map((row) => ({ ...row, status: 'failed', stopped: true, finishedAt: Date.now() })));
         const events = this.settleWithNote.map((item) => this.thread.upsert(item));
         this.settleWithNote = [];
 
@@ -2461,7 +2461,7 @@ export class ChatSession {
         const now = Date.now();
 
         this.emit([
-            this.thread.upsert({ ...row, status: 'running', finishedAt: null }),
+            this.thread.upsert({ ...row, status: 'running', stopped: undefined, finishedAt: null }),
             this.thread.upsert({
                 id: `stop-refused-${row.toolUseId}-${now}`,
                 kind: 'note',
@@ -2499,7 +2499,7 @@ export class ChatSession {
         const now = Date.now();
 
         this.emit([
-            ...(row.status === 'running' ? [this.thread.upsert({ ...row, status: 'failed' as const, finishedAt: now })] : []),
+            this.thread.upsert({ ...row, status: 'failed', stopped: true, finishedAt: row.status === 'running' ? now : row.finishedAt }),
             this.thread.upsert({
                 id: `stopped-${row.toolUseId}`,
                 kind: 'note',
@@ -2578,7 +2578,7 @@ export class ChatSession {
         }
 
         this.emit([
-            ...rows.map((row) => this.thread.upsert({ ...row, status: 'failed', finishedAt: now })),
+            ...rows.map((row) => this.thread.upsert({ ...row, status: 'failed', stopped: true, finishedAt: now })),
             ...texts.map((text) => this.thread.upsert({ id: newId('note'), kind: 'note', createdAt: now, turnId: null, level: 'info', text }))
         ]);
 
@@ -4151,6 +4151,7 @@ export class ChatSession {
             settled.push({
                 ...current,
                 status: 'done',
+                stopped: undefined,
                 finishedAt: settlement.finishedAt ?? current.finishedAt ?? Date.now(),
                 result: settlement.report ?? current.result
             });

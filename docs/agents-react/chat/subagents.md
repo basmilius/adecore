@@ -22,7 +22,7 @@ The trail is a `SubagentTrail`, a list of `SubagentStep`s: the call that opened 
 
 ## Listing them outside the chat
 
-`info.subagents` names a chat's subagents without its thread, so a list of chats can put them under each one. `statusWordOf(subagent, task)` gives the state to draw, with the host's task telling a paused or canceled one apart. To open one, call `show` of `useSubagentView` with the chat's scope key and `openFromMain(step)`.
+`info.subagents` names a chat's subagents without its thread, so a list of chats can put them under each one. `statusWordOf(subagent, task)` gives the state to draw, with the host's task telling a paused or canceled one apart. One that was stopped reads as `cancelled`, not as `failed`. To open one, call `show` of `useSubagentView` with the chat's scope key and `openFromMain(step)`.
 
 ## Workflows
 

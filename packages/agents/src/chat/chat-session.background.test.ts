@@ -532,7 +532,7 @@ describe('stopping one subagent of the CLI', () => {
         expect(run.session.stopSubagent('t1')).toBe('stopping');
         expect(stopped).toEqual(['a-one']);
         run.event({ type: 'task.done', ref: 't1', taskId: 'a-one', summary: 'Stopped', ok: false });
-        expect(row(run.session, 't1')).toMatchObject({ status: 'failed' });
+        expect(row(run.session, 't1')).toMatchObject({ status: 'failed', stopped: true });
         expect(row(run.session, 't2')).toMatchObject({ status: 'running' });
         expect(run.session.thread.get('stopped-t1')).toMatchObject({ kind: 'note', text: '"t1" was stopped.' });
         expect(stopped).toEqual(['a-one']);
@@ -672,6 +672,7 @@ describe('stopping one subagent of the CLI', () => {
         run.event({ type: 'stop.refused', taskId: 'thread-1', message: 'the worker is still running' });
 
         expect(row(run.session, 't1')).toMatchObject({ status: 'running', finishedAt: null });
+        expect(row(run.session, 't1')?.stopped).toBeUndefined();
         expect(run.session.thread.list().at(-1)).toMatchObject({
             kind: 'note',
             level: 'warning',

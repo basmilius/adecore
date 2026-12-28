@@ -46,6 +46,12 @@ describe('subagent summaries', () => {
         expect(summaries.map((summary) => summary.native)).toEqual([{ agentId: 'a-one' }, undefined]);
     });
 
+    test('tell one that was stopped from one that failed', () => {
+        const summaries = subagentSummaries([subagent('a', { status: 'failed', stopped: true }), subagent('b', { status: 'failed' })]);
+
+        expect(summaries.map((summary) => summary.stopped)).toEqual([true, undefined]);
+    });
+
     test('stay the same while a subagent moves on', () => {
         expect(subagentSummaries([subagent('a', { lastTool: 'Grep', summary: 'Searching' })])).toEqual(subagentSummaries([subagent('a')]));
     });

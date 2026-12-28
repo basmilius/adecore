@@ -698,6 +698,7 @@ export class ClaudeProtocol {
                 taskId,
                 summary: str(frame.summary),
                 ok: str(frame.status) === 'completed',
+                ...(str(frame.status) === 'stopped' ? { stopped: true } : {}),
                 usage: taskUsage(frame.usage),
                 outputFile: str(frame.output_file) || null
             };

@@ -9,9 +9,12 @@ export function subagentTitle(item: ChatSubagentItem): string {
     return item.description || item.summary || item.subagentType || i18next.t('agent-chat:rows.subagent.label');
 }
 
-/* A canceled task is a failed row on the wire and a paused one a running row, and only the task itself still says which it is. */
-export function statusWordOf(item: Pick<ChatSubagentItem, 'status'>, task: SubagentTask | null): StatusWord {
-    if (item.status === 'failed' && task?.status === 'cancelled') {
+/*
+ * A subagent somebody stopped and a canceled task are both a failed row on the wire. The row says so of the first; of a
+ * task, only the task itself still says that it was canceled, or that it is paused where the row runs.
+ */
+export function statusWordOf(item: Pick<ChatSubagentItem, 'status' | 'stopped'>, task: SubagentTask | null): StatusWord {
+    if (item.status === 'failed' && (item.stopped === true || task?.status === 'cancelled')) {
         return 'cancelled';
     }
 

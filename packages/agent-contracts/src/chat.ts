@@ -334,6 +334,8 @@ export const ChatSubagentSummarySchema = z.object({
     // Empty when the call named neither the work nor a type.
     title: z.string(),
     status: ChatSubagentStatusSchema,
+    // Set on one in `failed` that was cut off, as on its item.
+    stopped: z.boolean().optional(),
     origin: z.enum(['native', HOST_TASK_ORIGIN]).optional(),
     childId: z.string().optional(),
     // Set for an agent a subagent opened, with the id of that subagent's own call.
@@ -710,6 +712,8 @@ export const ChatSubagentItemSchema = z.object({
     // Whether it runs beside the turn instead of blocking it, so the turn can end before it does.
     background: z.boolean(),
     status: ChatSubagentStatusSchema,
+    // Set on one in `failed` that was cut off by a stop, the end of its turn or a process that ended, not one that failed.
+    stopped: z.boolean().optional(),
     startedAt: z.number(),
     finishedAt: z.number().nullable(),
     // What the CLI says it is doing while it runs, and what it says came of it once it settled.

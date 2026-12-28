@@ -234,12 +234,14 @@ export type BackendEvent =
     | { type: 'task.model'; ref: string; model: string }
     // A task the CLI runs beside the turn (a background subagent, a backgrounded command) settled.
     // Its summary is what the CLI says came of it, and what a turn the CLI opens on its own is about.
+    // `stopped` is set beside a false `ok` for one that was stopped and did not fail.
     | {
           type: 'task.done';
           ref: string | null;
           taskId?: string | null;
           summary: string | null;
           ok: boolean;
+          stopped?: boolean;
           usage?: ChatSubagentUsage | null;
           outputFile?: string | null;
       }
