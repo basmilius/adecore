@@ -216,7 +216,7 @@ export function WindowMeter({ window, now }: { window: UsageWindow; now: number 
 
 const WINDOW_LINE = 'grid grid-cols-[104px_minmax(0,1fr)_34px_50px] items-center gap-x-2';
 
-/* One window on one line: the label, a thin bar with the elapsed mark, the percent, the time left. Fixed columns, so the bars of every account line up, unless `className` sets others. */
+/* One window on one line. The columns are fixed, so the bars of every account line up, unless `className` sets others. */
 export function WindowLine({ window, now, className = WINDOW_LINE }: { window: UsageWindow; now: number; className?: string }) {
     const percent = Math.round(window.used * 100);
     const resetsIn = window.resetsAt === null ? null : resetInLabel(window.resetsAt, now);

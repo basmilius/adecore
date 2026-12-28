@@ -34,7 +34,7 @@ function AccountWindows({ entry }: { entry: UsageLimitsProvider }) {
     );
 }
 
-/* What the tooltip says of an account, or null when there is nothing to say: a CLI without a plan to read, or an account the host does not read. */
+/* Null for a CLI without a plan to read and for an account the host does not read. */
 function limitsHint(kind: AgentKind, account: string, limits: UsageLimitsSnapshot | null, failed: boolean, t: TFunction<'agent-usage'>): ReactNode {
     if (limits === null) {
         return (USAGE_PROVIDERS as readonly string[]).includes(kind) ? t(failed ? 'limits.unreachable' : 'limits.loading') : null;
@@ -66,7 +66,7 @@ export interface AccountMenuItemProps {
     /* Makes it a choice inside a `Menu.RadioGroup`. */
     value?: string;
 
-    /* Why the account cannot be picked. The row is disabled then, and its tooltip gives this reason instead of the limits. */
+    /* Disables the row, and its tooltip gives this reason instead of the limits. */
     disabledReason?: string | null;
 
     onClick?(): void;
@@ -76,14 +76,13 @@ export interface AccountMenuItemProps {
 }
 
 /*
- * An account as a row of a menu, with how much of its plan is used at the end and every window in a tooltip beside the
- * menu, on hover and on keyboard focus alike. The row reads the limits itself, and that starts a CLI per account, so
- * mount it only while its menu is open, as the children of a `Menu.Popup` are.
+ * An account as a row of a menu, with every window of its plan in a tooltip. The row reads the limits itself, which
+ * starts a CLI per account, so mount it only while its menu is open, as the children of a `Menu.Popup` are.
  */
 export function AccountMenuItem({ kind, account = kind, mark, name, children, value, disabledReason = null, ...props }: AccountMenuItemProps) {
     const { t } = useTranslation('agent-usage');
     const limits = useUsageLimits();
-    const failed = useUsage((s) => s.limitsFailed);
+    const failed = useUsage((usage) => usage.limitsFailed);
     const hint = disabledReason ?? limitsHint(kind, account, limits, failed, t);
     const item = { ...props, disabled: disabledReason !== null };
 

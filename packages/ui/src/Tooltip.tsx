@@ -30,7 +30,7 @@ export interface TooltipProps {
     side?: TooltipSide;
     sideOffset?: number;
 
-    /* A sentence wraps past 288 pixels; `content` is for a label with a layout of its own, such as rows of numbers, which is as wide as it needs. */
+    /* `text` wraps past 288 pixels; `content` never does, for a label with a layout of its own, such as rows of numbers. */
     width?: 'text' | 'content';
 
     /* Makes the label the accessible name of the trigger as well, so the name and the tooltip never say two different things. */
@@ -70,7 +70,7 @@ export function Tooltip({
     };
 
     const change: ComponentProps<typeof BaseTooltip.Root>['onOpenChange'] = (next, details) => {
-        // A row under the arrow keys always shows its tooltip, so an Escape that stopped there would take a second one to close the menu.
+        // The arrow keys open the tooltip of every row they reach, so without this a menu takes two Escapes to close.
         if (details.reason === 'escape-key' && triggerRef.current?.closest('[role="menu"]')) {
             details.allowPropagation();
         }

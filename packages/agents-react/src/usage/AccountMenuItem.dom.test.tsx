@@ -89,6 +89,7 @@ async function hover(element: HTMLElement): Promise<void> {
         element.dispatchEvent(new MouseEvent('mouseenter'));
         element.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, movementX: 1 }));
     });
+
     // The delay every tooltip waits.
     await act(async () => jest.advanceTimersByTime(200));
 }
@@ -99,6 +100,7 @@ async function press(key: string): Promise<void> {
     await act(async () => {
         target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
     });
+
     await act(async () => jest.advanceTimersByTime(50));
 }
 
