@@ -16,7 +16,7 @@ The list has three groups, each shown only when it has providers:
 
 With several accounts, they sit under the provider with their plans, and the default one has a Default pill. A provider's detail shows its version, abilities, new-chat defaults and accounts. An account shows its state, name, color, folder and environment variables. The plus beside a provider adds an account, in a new folder or, under Advanced, an existing one.
 
-Drag an account in the list, or by its handle in the provider's detail, to change the order. Alt+Up and Alt+Down move the focused account. Every list and menu of accounts follows this order, and a new chat that names no account starts on the first one that is on. When the host's `useCanReorderAccounts` answers false, the accounts stay where they are.
+Drag an account in the list, or by its handle in the provider's detail, to change the order. Alt+Up and Alt+Down move the focused account. The menus that pick an account and the usage limits follow this order. The accounts to continue on after a usage limit do not: there the one with the most room comes first. A new chat that names no account starts on the first one that is on. When the host's `useCanReorderAccounts` answers false, the accounts stay where they are.
 
 Run `watchProviderAccounts(scopeId, transport)` for the scope; see [Getting started](/agents-react/getting-started#a-scope). Sign in runs the CLI's login through the host's `openLogin`; without it there is no button. A provider with a `home` but no `loginCommand` signs in from its first chat instead. The host checks every save and may refuse it, such as a reserved variable.
 

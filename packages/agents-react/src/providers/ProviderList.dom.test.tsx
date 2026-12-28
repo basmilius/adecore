@@ -35,6 +35,9 @@ let root: Root;
 let container: HTMLElement;
 let requests: { type: string; payload: unknown }[];
 let refuses: boolean;
+let canReorder: boolean;
+
+const host = { useCanReorderAccounts: () => canReorder };
 
 const scope = {
     id: SCOPE,
@@ -78,11 +81,13 @@ function pointer(type: string, clientY: number): Event {
     });
 }
 
-async function render(canReorder: boolean): Promise<void> {
+async function render(reorders: boolean): Promise<void> {
+    canReorder = reorders;
+
     await act(async () =>
         root.render(
             <UIProvider i18n={i18next}>
-                <ChatHostProvider host={{ useCanReorderAccounts: () => canReorder }}>
+                <ChatHostProvider host={host}>
                     <ChatScopeContext.Provider value={scope}>
                         <ProvidersPane />
                     </ChatScopeContext.Provider>
@@ -92,8 +97,8 @@ async function render(canReorder: boolean): Promise<void> {
     );
 }
 
-/* Drags the row at `from` onto the upper half of the one at `to`, each row 20px high from y 0. */
-async function drag(from: number, to: number): Promise<void> {
+/* Holds the row at `from` over the upper half of the one at `to`, each row 20px high from y 0. Answers the release. */
+async function hold(from: number, to: number): Promise<() => Promise<void>> {
     const all = rows();
 
     all.forEach((row, index) => {
@@ -106,7 +111,14 @@ async function drag(from: number, to: number): Promise<void> {
 
     await act(async () => void target.dispatchEvent(pointer('pointerdown', from * ROW_HEIGHT + 10)));
     await act(async () => void target.dispatchEvent(pointer('pointermove', landing)));
-    await act(async () => void target.dispatchEvent(pointer('pointerup', landing)));
+
+    return () => act(async () => void target.dispatchEvent(pointer('pointerup', landing)));
+}
+
+async function drag(from: number, to: number): Promise<void> {
+    const release = await hold(from, to);
+
+    await release();
 }
 
 beforeEach(() => {
@@ -154,6 +166,21 @@ test('a refused order goes back to the one the machine has', async () => {
     await drag(2, 0);
     expect(requests).toHaveLength(1);
     expect(names()).toEqual(['Shared', 'Home', 'Work']);
+});
+
+test('a drag ends once the machine stops keeping an order, and the next one works', async () => {
+    await render(true);
+    await hold(2, 0);
+    expect(rows()[2]!.className).toContain('opacity-50');
+
+    await render(false);
+    await render(true);
+    expect(rows()[2]!.className).not.toContain('opacity-50');
+    expect(container.querySelector('[data-reorder-line]')).toBeNull();
+    expect(requests).toEqual([]);
+
+    await drag(2, 0);
+    expect(names()).toEqual(['Work', 'Shared', 'Home']);
 });
 
 test('nothing drags while the machine keeps no order', async () => {

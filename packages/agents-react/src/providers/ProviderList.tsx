@@ -109,7 +109,7 @@ function AccountRows({ entries, providerName, picked, onReorder, onPick }: Accou
                         <Tooltip label={t('cli.reorderHandle', { account: name })}>
                             <span
                                 aria-hidden
-                                className="flex cursor-grab items-center text-text-faint opacity-0 group-focus-within:opacity-100 group-hover:opacity-100"
+                                className="flex cursor-grab items-center text-text-faint opacity-0 group-hover:opacity-100 group-has-focus-visible:opacity-100"
                             >
                                 <Icon icon={GripVertical} size={14} />
                             </span>
@@ -176,6 +176,8 @@ export function ProviderList({ groups, current, canAddAccount, canAddProvider, o
                 </ListRow>
                 {several && (
                     <AccountRows
+                        // A fresh mount ends a drag that was under way when the machine stopped keeping an order.
+                        key={onReorderAccounts === null ? 'fixed' : 'sortable'}
                         entries={entries}
                         providerName={provider.name}
                         picked={current?.kind === 'account' ? current.id : null}
