@@ -186,7 +186,8 @@ function ContinueOnRows({
                 aria-label={t(fork ? 'limit.continueInForkAria' : 'limit.continueOnAria', { account: name })}
                 onClick={() => onPick(entry)}
             >
-                {fork && <Menu.Hint>{t('limit.inFork')}</Menu.Hint>}
+                {/* Not a `Menu.Hint`, which goes to the end of the row, where the usage already stands. */}
+                {fork && <span className="shrink-0 text-xs text-text-faint">{t('limit.inFork')}</span>}
             </AccountMenuItem>
         );
     });
