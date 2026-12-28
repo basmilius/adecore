@@ -673,7 +673,7 @@ export class ThreadProjector {
             } else if (item.kind === 'question' && item.state === 'pending' && dropRequests) {
                 events.push(this.thread.upsert({ ...item, state: 'cancelled' }));
             } else if (item.kind === 'tool' && item.state === 'running' && (processGone || !this.callOutlivesTurn(item))) {
-                events.push(this.thread.upsert(this.ended({ ...item, state: 'error' })));
+                events.push(this.thread.upsert(this.ended({ ...item, state: 'error', stopped: true })));
             } else if (item.kind === 'subagent' && item.status === 'running' && (processGone || !this.outlivesTurn(item))) {
                 events.push(this.thread.upsert({ ...item, status: 'failed', finishedAt: this.now() }));
             }
@@ -1203,7 +1203,7 @@ export class ThreadProjector {
     private settleCallsOf(agent: ChatSubagentItem, events: ChatEvent[]): void {
         for (const item of this.thread.list()) {
             if (item.kind === 'tool' && item.state === 'running' && item.parentToolUseId === agent.toolUseId && !this.backgroundCalls.has(item.id)) {
-                events.push(this.thread.upsert(this.ended({ ...item, state: 'error' })));
+                events.push(this.thread.upsert(this.ended({ ...item, state: 'error', stopped: true })));
             }
         }
     }

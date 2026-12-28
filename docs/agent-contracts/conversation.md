@@ -74,7 +74,7 @@ The parts of an item have their own types:
 
 A running tool's `progress.output` holds only the last `TOOL_OUTPUT_TAIL` UTF-16 units. A tool `delta` carries only the new text, so grow the output with `appendToolOutput(output, text)`, which cuts it as the host does. Once the call settles, `output` replaces the progress.
 
-A tool in `error` with `stopped` ended because a person stopped the turn while it ran, not because it failed. Draw it neutral and leave it out of a count of failed calls; a client that ignores the field shows it as failed.
+A tool in `error` with `stopped` was cut off: a person stopped it, or its turn or process ended while it ran. It did not fail. Draw it neutral and leave it out of a count of failed calls; a client that ignores the field shows it as failed.
 
 A `thinking` item with `stopped` was cut off: the turn was stopped or failed, or the process ended, before the thought finished. Say so where it shows how long it thought; a client that ignores the field shows it as a finished thought.
 

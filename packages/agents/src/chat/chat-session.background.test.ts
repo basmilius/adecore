@@ -208,7 +208,7 @@ describe('background work recovered from a stored chat', () => {
         first.session.settleStored(first.session.info.selection, { resumeTurnId: null, reason: null });
         await first.session.settleOrphanedSubagents();
         expect(first.session.thread.get('worker')).toMatchObject({ status: 'failed' });
-        expect(first.session.thread.get('wf')).toMatchObject({ state: 'error' });
+        expect(first.session.thread.get('wf')).toMatchObject({ state: 'error', stopped: true });
         expect(first.session.preambles).toHaveLength(1);
 
         const second = rig({

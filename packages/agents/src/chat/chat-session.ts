@@ -4237,7 +4237,7 @@ function settleStoredItem(item: ChatItem, resumeTurnId: string | null, items: re
     }
 
     if (item.kind === 'tool' && item.state === 'running') {
-        return { ...item, state: 'error' };
+        return { ...item, state: 'error', stopped: true };
     }
 
     // Aborted rather than error: the turn did not fail, the machine went down under it. It ended with the last thing it
