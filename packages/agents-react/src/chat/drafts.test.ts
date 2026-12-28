@@ -153,6 +153,28 @@ describe('a queued message taken back to edit', () => {
         expect(presentReferences(three.text, three.references, tokens)).toEqual(['one', 'two', 'three']);
     });
 
+    test('takes no number that already stands in a text, nor a name a deleted pick still holds', () => {
+        const idsIn = ({ text, references, referenceNames = {} }: ChatDraft): string[] =>
+            presentReferences(
+                text,
+                references,
+                Object.entries(referenceNames).map(([id, name]) => ({ id, name }))
+            );
+        const plan = { ...EMPTY_DRAFT, text: 'see #Plan', references: ['two'], referenceNames: { two: 'Plan' } };
+
+        const counted = joinDrafts({ ...EMPTY_DRAFT, text: '#Plan 2 weeks', references: ['one'], referenceNames: { one: 'Plan' } }, plan).draft;
+        expect(counted.text).toBe('#Plan 2 weeks\n\nsee #Plan 3');
+        expect(idsIn(counted)).toEqual(['one', 'two']);
+
+        const deleted = { ...EMPTY_DRAFT, text: '#Plan', references: ['one', 'two'], referenceNames: { one: 'Plan', two: 'Old' } };
+        expect(idsIn(joinDrafts(deleted, plan).draft)).toEqual(['one', 'two']);
+        expect(idsIn(joinDrafts(plan, { ...deleted, text: 'nothing' }).draft)).toEqual(['two']);
+
+        // An id is the host's own, whatever an object already calls by that name.
+        const named = { ...plan, references: ['constructor'], referenceNames: { constructor: 'Plan' } } as unknown as ChatDraft;
+        expect(joinDrafts({ ...EMPTY_DRAFT, text: 'first' }, named).draft.text).toBe('first\n\nsee #Plan');
+    });
+
     test('gives two names of one thing the same spelling, and its files stay in place', () => {
         const a = { name: 'a.png', mime: 'image/png', data: 'aGVsbG8=' };
         const above = { ...EMPTY_DRAFT, text: 'see #Old', references: ['view-a'], referenceNames: { 'view-a': 'Old' } };

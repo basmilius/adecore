@@ -70,6 +70,7 @@ exports[`the public API . exports these names 1`] = `
   "type RowsQuery",
   "type SchemaChange",
   "type SelectionAction",
+  "type SelectionConnection",
   "type SelectionOrigin",
   "type SelectionText",
   "type SortDirection",

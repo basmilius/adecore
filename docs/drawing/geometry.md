@@ -9,6 +9,7 @@ The demo asks `elementAt` what is under the pointer and draws its `boundsOf` wit
 ## Bounds
 
 - `boundsOf(element)` is the stored box of one element. `boundsOfElements(elements)` is the box around all of them, or `null` for none.
+- `drawnBoundsOfElements(elements)` is the upright box around the elements as they are drawn, each turned by its angle. Use it for the frame of a selection of several elements, or a turned one sticks out.
 - `toSvg` and `elementsIn` use the stored box turned by the element's angle.
 
 No box includes the wobble, stroke width, arrow heads or text that runs past a note. Add room for those when you fit a view to its content.

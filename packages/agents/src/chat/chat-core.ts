@@ -1858,11 +1858,12 @@ export class ChatCore {
 
     /*
      * Ends the CLI of a chat and keeps its thread. A chat nobody loaded has no CLI to end, and a host
-     * that must not resume its turn later says so through `endedAt`.
+     * that must not resume its turn later says so through `endedAt`. `keepResume` leaves a resume owed
+     * after a limit standing, for a host that puts the chat away and holds that work until it is back.
      */
-    async stop(chatId: string, reason: string): Promise<void> {
+    async stop(chatId: string, reason: string, options: { keepResume?: boolean } = {}): Promise<void> {
         await this.loaded(chatId);
-        this.chats.get(chatId)?.end(reason);
+        this.chats.get(chatId)?.end(reason, options);
     }
 
     /* The chats with a CLI process, for a process monitor. */

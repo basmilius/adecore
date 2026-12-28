@@ -190,15 +190,80 @@ describe('the page of a table', () => {
         expect(captured!.origin).toEqual({ kind: 'table', schema: 'main', table: 'customers' });
     });
 
-    test('counts the rows of the page on screen after another filter failed', async () => {
+    test('counts nothing and goes nowhere while the page on screen is of other filters than the ones that failed', async () => {
         recorded.respond('rows', () => ({ ...pageOf([[1, 'Ada']]), hasMore: true }));
         await refresh();
         await waitFor(() => expect(cells()).toEqual(['1', 'Ada']));
         fail('rows', 'The rows failed.');
         await typeFilter('id > 1');
         await waitFor(() => expect(text()).toContain('The rows failed.'));
+        expect((byLabel('Count rows') as HTMLButtonElement).disabled).toBe(true);
+        expect((byLabel('Next page') as HTMLButtonElement).disabled).toBe(true);
+
+        recorded.respond('rows', () => ({ ...pageOf([[2, 'Grace']]), hasMore: true }));
+        const release = hold('rows');
+        await click(byText('button', 'Try again'));
+        expect((byLabel('Count rows') as HTMLButtonElement).disabled).toBe(true);
+        expect((byLabel('Next page') as HTMLButtonElement).disabled).toBe(true);
+        await release();
+        await waitFor(() => expect(cells()).toEqual(['2', 'Grace']));
         await click(byLabel('Count rows'));
-        expect(recorded.of('count').map((request) => request.params.where)).toEqual([undefined]);
+        expect(recorded.of('count').map((request) => request.params.where)).toEqual(['"id" > 1']);
+    });
+
+    test('leaves out a copy that was still being read when a person reverted', async () => {
+        await showRows(pageOf([[1, { kind: 'longText', preview: 'cut', length: 9000 }]]));
+        recorded.respond('cell', () => ({ value: 'cut whole' }));
+        const release = hold('cell');
+        await contextMenu(cellWith('1'));
+        await click(byText('[role=menuitem]', /^Duplicate row/));
+        await click(byLabel('Add row'));
+        await revertAll();
+        await release();
+        expect(cells()).toHaveLength(2);
+    });
+
+    test('keeps a copy that is still being read when a person reverts another row', async () => {
+        await showRows(
+            pageOf([
+                [1, { kind: 'longText', preview: 'cut', length: 9000 }],
+                [2, 'Grace']
+            ])
+        );
+        await edit('Grace', 'mine');
+        recorded.respond('cell', () => ({ value: 'cut whole' }));
+        const release = hold('cell');
+        await contextMenu(cellWith('1'));
+        await click(byText('[role=menuitem]', /^Duplicate row/));
+        await contextMenu(cellWith('mine'));
+        await click(byText('[role=menuitem]', /^Revert/));
+        await release();
+        expect(cells()).toHaveLength(6);
+        expect(cells()).toContain('Grace');
+    });
+
+    test('sends its changes once for two clicks in the same moment', async () => {
+        await edit('Ada', 'mine');
+        recorded.respond('cell', () => ({ value: 'Ada' }));
+        await rowsChanged();
+        await perform(() => {
+            const button = byText('button', /^Submit/);
+            button.click();
+            button.click();
+        });
+        await waitFor(() => expect(applied()).toHaveLength(1));
+        await perform(() => undefined);
+        expect(applied()).toHaveLength(1);
+        expect(recorded.of('cell')).toHaveLength(1);
+    });
+
+    test('hears of a change that spells its name in other letters', async () => {
+        await edit('Ada', 'mine');
+        recorded.respond('cell', () => ({ value: 'theirs' }));
+        await perform(() => client.notifyRowsChange({ ...here, table: 'Customers' }));
+        await submit();
+        await waitFor(() => expect(byText('button', 'Keep mine')).toBeDefined());
+        expect(applied()).toEqual([]);
     });
 
     test('is checked for a change that came in right before the submit, before the screen could say so', async () => {

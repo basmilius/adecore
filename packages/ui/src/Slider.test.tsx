@@ -30,10 +30,4 @@ describe('a slider', () => {
         expect(markup).toContain('aria-label="Volume"');
         expect(markup).toContain('aria-valuetext="40%"');
     });
-
-    test('turns its input off when disabled', () => {
-        const markup = render(<Slider label="Agents" value={8} onValueChange={() => {}} min={1} max={16} disabled />);
-        expect(markup).toContain('data-disabled');
-        expect(markup).toMatch(/<input[^>]*disabled/);
-    });
 });

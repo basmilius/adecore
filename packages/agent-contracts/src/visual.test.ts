@@ -5,12 +5,8 @@ import {
     ChatVisualSchema,
     VISUAL_DARK_THEME,
     VISUAL_HOST_PAGE,
-    VISUAL_LAYOUT_GUIDE,
     VISUAL_LIGHT_THEME,
     VISUAL_LIMITS,
-    VISUAL_MEASURE_WIDTHS,
-    VISUAL_PAGE_RULES,
-    VISUAL_THEME_GUIDE,
     VISUAL_THEME_VARIABLES,
     cleanVisualVariables,
     injectVisualBootstrap,
@@ -57,12 +53,6 @@ describe('ChatVisualSchema and the wire', () => {
         expect(ChatVisualSchema.safeParse({ ...visual, title: 't'.repeat(VISUAL_LIMITS.title + 1), maxHeight: 4000 }).success).toBe(true);
         expect(ChatVisualSchema.safeParse({ ...visual, title: '' }).success).toBe(false);
         expect(ChatVisualSchema.safeParse({ ...visual, heights: [[320]] }).success).toBe(false);
-    });
-
-    test('the measure widths run from a phone to a wide chat, ascending', () => {
-        expect([...VISUAL_MEASURE_WIDTHS].sort((a, b) => a - b)).toEqual([...VISUAL_MEASURE_WIDTHS]);
-        expect(VISUAL_MEASURE_WIDTHS[0]).toBeLessThanOrEqual(360);
-        expect(VISUAL_MEASURE_WIDTHS.at(-1)).toBeGreaterThanOrEqual(1200);
     });
 });
 
@@ -228,18 +218,6 @@ describe('the theme', () => {
         expect(fragment.startsWith('#visual-theme=')).toBe(true);
         expect(fragment).not.toMatch(/[#&]\S*[#&]/);
         expect(JSON.parse(decodeURIComponent(fragment.slice('#visual-theme='.length)))).toEqual(theme);
-    });
-
-    test('the guides for an agent name the limit, the widths and every variable', () => {
-        expect(VISUAL_PAGE_RULES).toContain('16 MiB');
-        expect(VISUAL_LAYOUT_GUIDE).toContain('768px');
-        expect(VISUAL_LAYOUT_GUIDE).toContain('wide layout');
-
-        for (const name of VISUAL_THEME_VARIABLES) {
-            expect(VISUAL_THEME_GUIDE).toContain(name);
-        }
-
-        expect(`${VISUAL_PAGE_RULES}${VISUAL_LAYOUT_GUIDE}${VISUAL_THEME_GUIDE}`).not.toMatch(/[–—]/);
     });
 });
 

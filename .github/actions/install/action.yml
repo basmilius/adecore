@@ -9,13 +9,14 @@ runs:
       with:
         bun-version-file: package.json
 
-    - name: 💾 Cache Bun packages
-      uses: actions/cache@v6
-      with:
-        path: ~/.bun/install/cache
-        key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
-        restore-keys: bun-${{ runner.os }}-
+    # Bun links packages out of its cache, which only works on one drive: from C: it copies every file to the
+    # checkout on D:, which took over two minutes on Windows runners.
+    - name: Keep Bun's cache on the drive of the checkout
+      if: runner.os == 'Windows'
+      shell: bash
+      run: echo "BUN_INSTALL_CACHE_DIR=${GITHUB_WORKSPACE%%\\*}\\bun-cache" >> "$GITHUB_ENV"
 
+    # No package cache: restoring one takes longer here than a fresh install.
     - name: 📦️ Install dependencies
       shell: bash
       run: bun install --frozen-lockfile

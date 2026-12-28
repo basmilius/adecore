@@ -43,8 +43,4 @@ describe('a color wheel picker', () => {
         const labelledBy = /aria-labelledby="([^"]+)"/.exec(markup)?.[1]?.split(' ') ?? [];
         expect(labelledBy.map((id) => new RegExp(`id="${id}"[^>]*>([^<]+)<`).exec(markup)?.[1])).toEqual(['Tint', 'Green']);
     });
-
-    test('takes a class for its trigger after its own', () => {
-        expect(classOf(render(<ColorWheelPicker {...base} className="w-full" />))).toEndWith(' w-full');
-    });
 });

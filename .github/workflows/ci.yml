@@ -66,7 +66,7 @@ jobs:
       - name: 🎨 Check the formatting
         run: bun run format:check
 
-      # Each worker keeps its compiled module cache; DOM tests retain their separate processes.
+      # Each worker keeps its compiled module cache; DOM tests run in shared workers of their own.
       - name: 🧪 Test
         run: bun run test --parallel=2 --no-isolate
 
@@ -230,7 +230,7 @@ jobs:
 
   pack:
     runs-on: ubuntu-latest
-    name: 📦 Build and pack workspaces
+    name: 📦 Build, pack and validate packages
     steps:
       - name: 👀 Checkout
         uses: actions/checkout@v6
@@ -244,34 +244,6 @@ jobs:
         run: bun run build
       - name: 📦 Pack workspaces
         run: bun run pack "$RUNNER_TEMP/packed-workspaces"
-      - name: ⬆️ Upload packed workspaces
-        uses: actions/upload-artifact@v7
-        with:
-          name: packed-workspaces
-          path: |
-            ${{ runner.temp }}/packed-workspaces/*.tgz
-            ${{ runner.temp }}/packed-workspaces/packages.json
-          if-no-files-found: error
-          retention-days: 1
-
-  packages:
-    runs-on: ubuntu-latest
-    name: 📦 Packed consumers
-    needs: pack
-    steps:
-      - name: 👀 Checkout
-        uses: actions/checkout@v6
-      - name: ✨ Setup Node
-        uses: actions/setup-node@v6
-        with:
-          node-version: '24.x'
-      - name: 📦️ Install dependencies
-        uses: ./.github/actions/install
-      - name: ⬇️ Download packed workspaces
-        uses: actions/download-artifact@v8
-        with:
-          name: packed-workspaces
-          path: ${{ runner.temp }}/packed-workspaces
       - name: 🧪 Validate packed exports and Node/Bun consumers
         run: bun run test:pack --artifacts "$RUNNER_TEMP/packed-workspaces"
 
@@ -279,7 +251,7 @@ jobs:
     runs-on: ubuntu-latest
     name: ✅ Check, test and build
     if: ${{ always() }}
-    needs: [changes, verify, windows, windows-helper, docs, helper-integration, helper, pack, packages]
+    needs: [changes, verify, windows, windows-helper, docs, helper-integration, helper, pack]
     steps:
       - name: Check all results
         env:

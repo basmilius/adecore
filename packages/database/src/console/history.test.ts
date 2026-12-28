@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { addEntry, historyKey, parseHistory, searchHistory, serializeHistory, type HistoryEntry } from './history.ts';
+import { addEntry, parseHistory, searchHistory, serializeHistory, type HistoryEntry } from './history.ts';
 
 function entry(sql: string, at = 1, ok = true): HistoryEntry {
     return { sql, at, connection: 'Notes', ok, rows: 1 };
@@ -67,11 +67,5 @@ describe('searchHistory', () => {
     test('matches every word in any case', () => {
         expect(searchHistory(entries, 'FROM USERS').map(({ sql }) => sql)).toEqual(['SELECT * FROM users', 'select name from users']);
         expect(searchHistory(entries, 'orders users')).toEqual([]);
-    });
-});
-
-describe('historyKey', () => {
-    test('is per connection', () => {
-        expect(historyKey('one')).toBe('database:console-history:one');
     });
 });

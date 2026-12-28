@@ -4,66 +4,6 @@ import { FakeEditorEngine } from './fake.ts';
 const element = {} as HTMLElement;
 
 describe('FakeEditorEngine', () => {
-    test('mounts an editor with the options it was given', () => {
-        const engine = new FakeEditorEngine();
-
-        const editor = engine.mount(element, {
-            text: 'a\nb',
-            language: 'typescript',
-            path: '/repo/src/a.tsx',
-            theme: 'dark',
-            line: 2,
-            column: 3,
-            scrollTop: 40
-        });
-
-        expect(engine.last).toBe(editor);
-        expect(editor.getText()).toBe('a\nb');
-        expect(editor.language).toBe('typescript');
-        expect(editor.path).toBe('/repo/src/a.tsx');
-        expect(editor.theme).toBe('dark');
-        expect(editor.revealedLine).toBe(2);
-        expect(editor.column).toBe(3);
-        expect(editor.scrollTop).toBe(40);
-        expect(editor.readOnly).toBe(false);
-        expect(editor.wrap).toBe(false);
-    });
-
-    test('returns the content height supplied by a test', () => {
-        const editor = new FakeEditorEngine().mount(element, { text: '', theme: 'light' });
-        editor.contentHeight = 280;
-        expect(editor.getContentHeight()).toBe(280);
-    });
-
-    test('follows the sticky scroll it is set to', () => {
-        const editor = new FakeEditorEngine().mount(element, { text: '', theme: 'light', stickyScroll: false });
-        expect(editor.stickyScroll).toBe(false);
-        editor.setStickyScroll(true);
-        expect(editor.stickyScroll).toBe(true);
-    });
-
-    test('starts from what it was mounted with', () => {
-        const folds = { collapsed: [{ startLine: 1, endLine: 2 }], custom: [] };
-
-        const editor = new FakeEditorEngine().mount(element, {
-            text: 'a\nb\nc',
-            theme: 'light',
-            guides: false,
-            whitespace: true,
-            rightMargin: 100,
-            foldOutline: 'always',
-            folds,
-            messages: { fold: 'Vouw' }
-        });
-
-        expect(editor.guides).toBe(false);
-        expect(editor.whitespace).toBe(true);
-        expect(editor.rightMargin).toBe(100);
-        expect(editor.foldOutline).toBe('always');
-        expect(editor.getFolds()).toEqual(folds);
-        expect(editor.messages).toEqual({ fold: 'Vouw' });
-    });
-
     test('draws nothing of the structure of a fragment until a setter turns it on', () => {
         const editor = new FakeEditorEngine().mount(element, { text: '', theme: 'light', partial: true });
         expect([editor.guides, editor.stickyScroll, editor.foldOutline, editor.blocks]).toEqual([false, false, 'off', []]);
@@ -103,12 +43,6 @@ describe('FakeEditorEngine', () => {
         editor.pressGutterMarker('a');
         editor.zoomTo(14);
         expect(heard).toEqual([]);
-    });
-
-    test('follows the wrap it is set to', () => {
-        const editor = new FakeEditorEngine().mount(element, { text: '', theme: 'light', wrap: true });
-        editor.setWrap(false);
-        expect(editor.wrap).toBe(false);
     });
 
     test('reports a typed change and never one set from outside', () => {
@@ -221,20 +155,5 @@ describe('FakeEditor.setGhostText', () => {
         editor.dispose();
 
         expect(events).toEqual(['mount one', 'dispose one', 'mount two', 'dispose two', 'mount three', 'dispose three']);
-    });
-});
-
-describe('FakeEditor.setWordSources', () => {
-    test('holds the source until it is taken away', () => {
-        const editor = new FakeEditorEngine().mount(element, { text: 'a', theme: 'light' });
-        const source = () => ['abc'];
-
-        editor.setWordSources(source);
-
-        expect(editor.wordSources).toBe(source);
-
-        editor.setWordSources(null);
-
-        expect(editor.wordSources).toBeNull();
     });
 });

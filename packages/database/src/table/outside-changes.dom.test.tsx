@@ -155,6 +155,15 @@ describe('a table that changes outside the view', () => {
         await waitFor(() => expect(page()).toContain('The rows failed.'));
         expect(page()).toContain('Order totals changed this table.');
         expect(find('footer').textContent).not.toContain('Updated by');
+
+        // The page a person asks for next is theirs.
+        recorded.respond('rows', () => ({ columns: [{ name: 'id', type: 'INTEGER', kind: 'integer' }], rows: [[7]], hasMore: false, elapsedMs: 0 }));
+        const command = findAll('input')[0] as HTMLInputElement;
+        await focus(command);
+        await type(command, 'id > 6');
+        await press(command, 'Enter');
+        await waitFor(() => expect(cellWith('7')).toBeDefined());
+        expect(find('footer').textContent).not.toContain('Updated by');
     });
 
     test('keeps the edits, counts them, and asks before a reload throws them away', async () => {

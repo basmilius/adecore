@@ -40,7 +40,7 @@ import { valueOfCell, type EditValue, type RowChange, type TableStructure, type 
 import type { LiteralValue, SqlTarget } from '../sql.ts';
 import { parseStoredSize } from '../stored-size.ts';
 import { useReportDirty } from '../use-report-dirty.ts';
-import { useRowsChange, useSchemaChange } from '../use-schema-change.ts';
+import { isSameName, useRowsChange, useSchemaChange } from '../use-schema-change.ts';
 import { useStableCallback } from '../use-stable-callback.ts';
 import {
     addChip,
@@ -188,6 +188,10 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
     const insertedBefore = useRef(0);
     // The conflict check of a submit that is still under way, until the changes are sent.
     const check = useRef<AbortController | null>(null);
+    // Set at once, unlike `submitting`, so a second click in the same moment sends nothing.
+    const underWay = useRef(false);
+    // Counts what a person reverted, so a copy that was still being read does not bring it back.
+    const reverts = useRef(0);
     // Counts what changed outside, so a submit checks again for a change that came in during its check.
     const outsideChanges = useRef(0);
     // Fields of the record view that hold a draft nobody applied, which is in no pending change yet either. All of one row, since the view stays on it.
@@ -250,6 +254,14 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
         setUpdated(reloadedFor);
         setReloadedFor(null);
     }
+
+    // The page never came, so the next one that does is no longer the answer to that change.
+    if (reloadedFor !== null && tablePage.error !== null && !tablePage.loading) {
+        setReloadedFor(null);
+    }
+
+    // The page of these filters is not there yet, or failed. A count or a page of them would not belong to the one on screen.
+    const isOfOtherFilters = page !== null && (page.where !== applied.where || page.orderBy !== applied.orderBy);
 
     const readOnlyReason = readOnlyReasonOf(connection, structure, t);
     const editable = readOnlyReason === null && structure !== null && loaded !== null && tablePage.current && submitting === null;
@@ -339,7 +351,7 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
     const sqlTarget = useMemo((): SqlTarget => ({ engine, schema, table }), [engine, schema, table]);
 
     useSchemaChange(connection.id, schema, (change) => {
-        if (change.table !== undefined && change.table !== table) {
+        if (change.table !== undefined && !isSameName(change.table, table)) {
             return;
         }
 
@@ -391,12 +403,14 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
         if (check.current !== null) {
             check.current.abort();
             check.current = null;
+            underWay.current = false;
             setSubmitting(null);
         }
     };
 
     const discardPending = (): void => {
         callOffCheck();
+        reverts.current++;
         setPending(emptyPending);
         setSelected(NO_KEYS);
     };
@@ -526,9 +540,7 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
         setCounting(true);
 
         try {
-            // After a filter failed, the page on screen is still that of the one before.
-            const where = tablePage.error === null ? applied.where : (page?.where ?? applied.where);
-            const total = await session.count(schema, table, where || undefined, { signal: controller.signal });
+            const total = await session.count(schema, table, applied.where || undefined, { signal: controller.signal });
 
             if (!controller.signal.aborted) {
                 setCounted(total);
@@ -680,12 +692,14 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
             return;
         }
 
+        const before = reverts.current;
+
         const whole = await Promise.all(
             copied.map((row) => Promise.all(columns.map((_, column) => (isCut(row, column) ? loadValue(row.key, column) : (row.cells[column] ?? null)))))
         );
 
         // One that could not be read said why, and no copy is better than half of one.
-        if (whole.every((cells) => cells.every((cell) => cell !== undefined))) {
+        if (before === reverts.current && whole.every((cells) => cells.every((cell) => cell !== undefined))) {
             addCopies(
                 page,
                 whole.map((cells) => cloneValues(columns, cells as GridRow['cells']))
@@ -842,12 +856,13 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
 
     /* `settled` are the conflicts a person chose a value for. The check runs again after a choice, since more may have changed meanwhile. */
     const submit = async (submitted: PendingChanges, settled: readonly EditConflict[]): Promise<void> => {
-        if (page === null || structure === null || loaded === null || !editable || refuseForDrafts()) {
+        if (page === null || structure === null || loaded === null || !editable || underWay.current || refuseForDrafts()) {
             return;
         }
 
         const changes = toRowChanges(structure, loaded, submitted);
         const checking = new AbortController();
+        underWay.current = true;
         check.current = checking;
         setSubmitting('checking');
         setFailure(null);
@@ -899,6 +914,7 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
             // Once called off, another submit may be under way.
             if (!checking.signal.aborted) {
                 check.current = null;
+                underWay.current = false;
                 setSubmitting(null);
             }
         }
@@ -936,7 +952,8 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
         }
     };
 
-    const bounds = pageBounds(loadedOffset, loaded?.rows.length ?? 0, loaded?.hasMore ?? false, counted);
+    const known = pageBounds(loadedOffset, loaded?.rows.length ?? 0, loaded?.hasMore ?? false, isOfOtherFilters ? null : counted);
+    const bounds = isOfOtherFilters ? { ...known, hasPrevious: false, hasNext: false } : known;
     const notice = failure ?? tablePage.error;
 
     return (
@@ -1089,6 +1106,7 @@ function TableBody({ connection, schema, table, toolbarStart, defaultWhere, defa
                         elapsedMs={loaded.elapsedMs}
                         bounds={bounds}
                         counting={counting}
+                        canCount={!isOfOtherFilters}
                         selection={selectionFigures}
                         updated={updated}
                         onCount={() => void countRows()}

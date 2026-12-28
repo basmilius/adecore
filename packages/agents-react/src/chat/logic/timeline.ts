@@ -618,7 +618,9 @@ export function latestCardOf(rows: readonly TimelineRow[]): string | null {
 function approvesCard(approval: ChatApprovalItem, items: readonly ChatThreadItem[], options: TimelineOptions): boolean {
     return (
         approval.toolUseId !== null &&
-        items.some((item) => item.kind === 'tool' && item.toolUseId === approval.toolUseId && runCardOf(item, options.toolLooks) !== null)
+        items.some(
+            (item) => item.kind === 'tool' && item.toolUseId === approval.toolUseId && parentOf(item) === null && runCardOf(item, options.toolLooks) !== null
+        )
     );
 }
 

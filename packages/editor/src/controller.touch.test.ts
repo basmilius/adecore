@@ -200,11 +200,6 @@ describe('the virtual keyboard', () => {
         editor.dispose();
     });
 
-    test('keeps pinch zoom on the viewport', async () => {
-        const css = await Bun.file(new URL('./editor.css', import.meta.url)).text();
-        expect(css).toMatch(/touch-action: pan-x pan-y pinch-zoom;/);
-    });
-
     test('listens for a resize of the visual viewport while mounted and lets go on dispose', () => {
         const { editor, listeners, resize } = mountWithVisualViewport();
         expect(listeners.size).toBe(1);

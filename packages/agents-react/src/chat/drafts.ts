@@ -5,7 +5,7 @@ import { chatStorageAdapter, chatStorageKey, chatStorageLegacyKeys, createChatSt
 import { checkAttachmentLimits, uploadBytes } from './attachments';
 import { createComposerRegistry } from './composer-registry';
 import { restoredImageRefs, shiftImageRefs, storedImageRefs, toWire, validImageRefs, withLineFeeds, type ImageRef, type StoredImageRef } from './image-refs';
-import { chipRanges, presentReferences, type ReferenceToken } from './mentions';
+import { chipRanges, presentReferences } from './mentions';
 import { withQuote } from './quote';
 
 function storageKey(): string {
@@ -358,7 +358,12 @@ function noteDraft(chatId: string, draft: ChatDraft): boolean {
 
 function tellListeners(chatId: string, draft: ChatDraft): void {
     for (const listener of [...listeners]) {
-        listener(chatId, draft);
+        // One that fails keeps nobody else from the draft, nor the message that empties the box from going out.
+        try {
+            listener(chatId, draft);
+        } catch (error) {
+            console.error('A listener for drafts failed.', error);
+        }
     }
 }
 
@@ -424,40 +429,33 @@ function spelledIn({ text, referenceNames = {} }: Spelled): string[] {
  * hold one name for two things, the one below gets a number, since a name finds what it stands for.
  */
 function spelledAlike(above: Spelled, below: ChatDraft): { below: Pick<ChatDraft, 'text' | 'imageRefs'>; names: Record<string, string> } {
-    const names = { ...below.referenceNames, ...above.referenceNames };
-    const usedAbove = new Set(spelledIn(above));
-    const other: ReferenceToken[] = [];
+    const both = { ...below.referenceNames, ...above.referenceNames };
+    const names: Record<string, string> = {};
 
-    for (const id of spelledIn(below)) {
-        const name = below.referenceNames![id]!;
-
-        if (!usedAbove.has(id)) {
-            names[id] = name;
-        } else if (names[id] !== name) {
-            other.push({ id, name });
+    const give = (id: string, name: string): void => {
+        if (Object.hasOwn(names, id)) {
+            return;
         }
-    }
 
-    const namesAbove = new Set(Object.keys(above.referenceNames ?? {}).map((id) => names[id]));
+        const taken = new Set(Object.values(names));
+        let given = name;
 
-    for (const [id, name] of Object.entries(below.referenceNames ?? {})) {
-        if (above.referenceNames?.[id] === undefined && namesAbove.has(name)) {
-            const taken = new Set(Object.values(names));
-            let number = 2;
-
-            while (taken.has(`${name} ${number}`)) {
-                number++;
-            }
-
-            names[id] = `${name} ${number}`;
-            other.push({ id, name });
+        // Nor a name that stands in a text already, where the number is a word of the sentence.
+        for (let number = 2; taken.has(given) || (given !== name && [above, below].some(({ text }) => text.includes(`#${given}`))); number++) {
+            given = `${name} ${number}`;
         }
-    }
+
+        names[id] = given;
+    };
+
+    spelledIn(above).forEach((id) => give(id, above.referenceNames![id]!));
+    spelledIn(below).forEach((id) => give(id, below.referenceNames![id]!));
+    Object.entries(both).forEach(([id, name]) => give(id, name));
 
     let { text, imageRefs } = below;
     const tokens = Object.entries(below.referenceNames ?? {}).map(([id, name]) => ({ id, name }));
 
-    const renamed = chipRanges(text, [], [], [], tokens).filter((range) => range.kind === 'reference' && other.some(({ id }) => id === range.value));
+    const renamed = chipRanges(text, [], [], [], tokens).filter(({ kind, value }) => kind === 'reference' && names[value] !== below.referenceNames![value]);
 
     // From the end, so the ranges before it stay where they are.
     for (const { from, to, value } of renamed.reverse()) {

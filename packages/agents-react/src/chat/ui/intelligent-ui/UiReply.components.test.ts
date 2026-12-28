@@ -180,13 +180,6 @@ test('an area chart describes itself as the other kinds do', () => {
     expect(markup).toContain('highest Tue at 5');
 });
 
-test('an open Diff stays the text a closed one is while no host reads diffs', () => {
-    const markup = drawn('<Diff path="src/compiler.ts" open>Reads a number</Diff>');
-    expect(markup).toContain('src/compiler.ts');
-    expect(markup).toContain('Reads a number');
-    expect(markup).not.toContain('<figure');
-});
-
 describe('a clipped patch', () => {
     const patch = [
         'diff --git a/a.ts b/a.ts',

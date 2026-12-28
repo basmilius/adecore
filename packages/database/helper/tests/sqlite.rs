@@ -1278,7 +1278,7 @@ async fn a_moved_row_replaces_none_that_another_change_is_meant_for() {
     let directory = tempfile::tempdir().unwrap();
     let mut client = Client::new();
     let mut db = scenario_db(&mut client, &directory).await;
-    db.script("CREATE TABLE r (id INTEGER PRIMARY KEY ON CONFLICT REPLACE, name TEXT); INSERT INTO r VALUES (1, 'A'), (2, 'B')")
+    db.script("CREATE TABLE r (id INTEGER PRIMARY KEY ON /* one row each */ CONFLICT REPLACE, name TEXT); INSERT INTO r VALUES (1, 'A'), (2, 'B')")
         .await;
 
     let to = |from: i64, id: i64| json!({ "kind": "update", "key": { "id": from }, "values": { "id": id } });
@@ -1296,4 +1296,19 @@ async fn a_moved_row_replaces_none_that_another_change_is_meant_for() {
     let state = db.script("SELECT id, name FROM r ORDER BY id").await;
 
     assert_eq!(state["results"][0]["rows"], json!([[2, "A"], [3, "B"]]));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_name_that_reads_like_a_replacing_constraint_leaves_the_triggers_of_a_moved_row_alone() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut client = Client::new();
+    let mut db = scenario_db(&mut client, &directory).await;
+    db.script("CREATE TABLE n (id INTEGER PRIMARY KEY, conflict_note TEXT DEFAULT 'on conflict replace', replacement TEXT); CREATE TABLE log (id INTEGER PRIMARY KEY); INSERT INTO n (id) VALUES (1); INSERT INTO log VALUES (2); CREATE TRIGGER n_log AFTER UPDATE ON n BEGIN INSERT OR IGNORE INTO log VALUES (NEW.id); END")
+        .await;
+
+    db.ok(
+        "apply",
+        json!({ "table": "n", "changes": [{ "kind": "update", "key": { "id": 1 }, "values": { "id": 2 } }] }),
+    )
+    .await;
 }

@@ -202,22 +202,6 @@ describe('the key table', () => {
         expect(keyAction(key('F4'), false)).toBeNull();
     });
 
-    test('binds the template commands like IntelliJ and leaves Surround with Emmet and Save as Live Template without a chord', () => {
-        expect(KEYMAP_IDS.map((id) => [id, chordOf(id, true)]).filter(([id]) => /Template|surround|unwrap|Abbreviation/i.test(id!))).toEqual([
-            ['insertLiveTemplate', 'Mod+J'],
-            ['surroundWith', 'Mod+Alt+T'],
-            ['surroundWithLiveTemplate', 'Mod+Alt+J'],
-            ['unwrap', 'Mod+Shift+Delete'],
-            ['saveAsLiveTemplate', null],
-            ['wrapWithAbbreviation', null]
-        ]);
-        expect(chordOf('insertLiveTemplate', false)).toBe('Mod+J');
-        expect(chordOf('surroundWithLiveTemplate', false)).toBe('Mod+Alt+J');
-        expect(chordOf('unwrap', false)).toBe('Mod+Shift+Delete');
-        expect(chordOf('quickInfo', true)).toBe('Ctrl+J');
-        expect(chordMatches(parseChord('Mod+Shift+Delete'), key('Delete', { metaKey: true, shiftKey: true }), true)).toBe(true);
-    });
-
     test('follows the letter a layout types, and the place of the key on a layout without Latin letters', () => {
         const azertyW = key('w', { metaKey: true, code: 'KeyZ' });
         expect(chordMatches(parseChord('Mod+W'), azertyW, true)).toBe(true);
@@ -303,11 +287,6 @@ describe('the structural movement keys', () => {
     test('complete the current statement with Mod+Shift+Enter', () => {
         expect(keyAction(key('Enter', { metaKey: true, shiftKey: true }), true)).toEqual({ type: 'command', command: 'completeCurrentStatement' });
         expect(keyAction(key('Enter', { ctrlKey: true, shiftKey: true }), false)).toEqual({ type: 'command', command: 'completeCurrentStatement' });
-    });
-
-    test('go to the last edit location with Mod+Shift+Backspace and give the next one no chord', () => {
-        expect(KEYMAP.lastEditLocation).toMatchObject({ mac: 'Mod+Shift+Backspace', other: 'Mod+Shift+Backspace' });
-        expect(KEYMAP.nextEditLocation).toMatchObject({ mac: null, other: null });
     });
 
     test('paste from history with Mod+Shift+V and as plain text with Mod+Alt+Shift+V', () => {

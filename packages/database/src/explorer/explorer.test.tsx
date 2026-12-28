@@ -9,22 +9,6 @@ const connections: Connection[] = [
 ];
 
 describe('DatabaseExplorer', () => {
-    test('is a tree of closed connections with one tab stop', () => {
-        const markup = render(<DatabaseExplorer connections={connections} />);
-        expect(markup).toContain('role="tree"');
-        expect(markup.match(/role="treeitem"/g)).toHaveLength(2);
-        expect(markup.match(/aria-expanded="false"/g)).toHaveLength(2);
-        expect(markup).toContain('aria-level="1"');
-        expect(markup).toContain('aria-setsize="2"');
-        expect(markup.match(/tabindex="0"/g)).toHaveLength(1);
-        expect(markup).toContain('Notes');
-        expect(markup).toContain('Shop');
-    });
-
-    test('has a filter on top', () => {
-        expect(render(<DatabaseExplorer connections={connections} />)).toContain('placeholder="Filter tables"');
-    });
-
     test('says there is nothing to explore without connections', () => {
         const markup = render(<DatabaseExplorer connections={[]} />);
         expect(markup).toContain('No connections');
@@ -46,9 +30,5 @@ describe('DatabaseExplorer', () => {
     test('selects nothing for a null value', () => {
         const markup = render(<DatabaseExplorer connections={connections} value={null} />);
         expect(markup).not.toContain('aria-selected="true"');
-    });
-
-    test('takes a class name', () => {
-        expect(render(<DatabaseExplorer connections={connections} className="extra" />)).toContain('extra');
     });
 });

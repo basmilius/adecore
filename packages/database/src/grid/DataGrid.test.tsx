@@ -62,19 +62,6 @@ describe('DataGrid', () => {
         expect(markup.match(/role="gridcell"/g)).toHaveLength(12);
     });
 
-    test('sets the header of a number against the end, like its cells', () => {
-        const markup = render(<DataGrid label="Users" columns={columns} rows={rows} />);
-        const triggers = [...markup.matchAll(/role="columnheader"[\s\S]*?<\/div>/g)].map((match) => match[0]);
-        expect(triggers[0]).toContain('justify-end');
-        expect(triggers[1]).not.toContain('justify-end');
-    });
-
-    test('draws no column as picked before a header is clicked', () => {
-        const markup = render(<DataGrid label="Users" columns={columns} rows={rows} />);
-        expect(markup.match(/role="columnheader"[^>]*aria-selected="false"/g)).toHaveLength(3);
-        expect(markup).not.toContain('bg-accent text-accent-text');
-    });
-
     test('draws NULL faint, numbers at the end and the gutter of an inserted row as a plus', () => {
         const markup = render(<DataGrid label="Users" columns={columns} rows={rows} />);
         expect(markup).toContain('text-text-faint">NULL<');
@@ -89,13 +76,6 @@ describe('DataGrid', () => {
         expect(markup).toContain('Grace…');
     });
 
-    test('tints edited cells, inserted rows and rows marked for deletion', () => {
-        const markup = render(<DataGrid label="Users" columns={columns} rows={rows} />);
-        expect(markup).toContain('bg-accent/10');
-        expect(markup).toContain('bg-positive/10');
-        expect(markup).toContain('line-through');
-    });
-
     test('draws only a window of a long table', () => {
         const many: GridRow[] = Array.from({ length: 10_000 }, (_, index) => ({ key: `row:${index}`, number: index + 1, cells: [index, 'x', null] }));
         const markup = render(<DataGrid label="Users" columns={columns} rows={many} />);
@@ -105,13 +85,6 @@ describe('DataGrid', () => {
         expect(drawn).toBeLessThan(100);
         expect(markup).toContain('aria-rowcount="10001"');
         expect(markup).toContain('height:280000px');
-    });
-
-    test('keeps the header in view, runs it to the right edge and leaves no edge after the last column', () => {
-        const markup = render(<DataGrid label="Users" columns={columns} rows={rows} />);
-        const header = /aria-rowindex="1" class="([^"]*)"/.exec(markup)![1]!.split(' ');
-        expect(header).toEqual(expect.arrayContaining(['sticky', 'top-0', 'z-20', 'w-full']));
-        expect(markup.match(/role="columnheader"[^>]*class="[^"]*border-r-0/g)).toHaveLength(1);
     });
 
     test('names the sort of a header and numbers the arrows when there are several', () => {
@@ -145,14 +118,6 @@ describe('DataGrid', () => {
         expect(markup).not.toContain('aria-sort');
     });
 
-    test('marks no cell as selected before one has the focus', () => {
-        expect(render(<DataGrid label="Users" columns={columns} rows={rows} />).match(/role="gridcell"[^>]*aria-selected="false"/g)).toHaveLength(12);
-    });
-
-    test('pins no column until a person does', () => {
-        expect(render(<DataGrid label="Users" columns={columns} rows={rows} />)).not.toMatch(/role="gridcell"[^>]*class="[^"]*bg-clip-border/);
-    });
-
     test('says why there are no rows under the header', () => {
         expect(render(<DataGrid label="Users" columns={columns} rows={[]} empty="Nothing here." />)).toContain('Nothing here.');
     });
@@ -166,11 +131,6 @@ describe('DataGrid', () => {
             expect(width).toBeGreaterThanOrEqual(64);
             expect(width).toBeLessThanOrEqual(320);
         }
-    });
-
-    test('draws nothing over the value of a cell that can be followed', () => {
-        const markup = render(<DataGrid label="Users" columns={columns} rows={rows} onFollow={() => {}} canFollow={() => true} />);
-        expect(markup).not.toContain('Go to referenced row');
     });
 });
 

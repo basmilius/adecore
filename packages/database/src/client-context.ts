@@ -1,5 +1,13 @@
 import { createContext, use } from 'react';
-import type { DatabaseAction, DatabaseFiles, DatabaseNotice, DatabaseSelectionAction, DatabaseStorage, SelectionOrigin } from './actions.ts';
+import type {
+    DatabaseAction,
+    DatabaseFiles,
+    DatabaseNotice,
+    DatabaseSelectionAction,
+    DatabaseStorage,
+    SelectionConnection,
+    SelectionOrigin
+} from './actions.ts';
 import type { Connection, DatabaseClient } from './client/types.ts';
 import type { NumberNotation } from './number-notation.ts';
 import type { GridSelection, SelectionAction } from './selection-action.ts';
@@ -54,6 +62,10 @@ export function useDatabaseSelectionAction(): DatabaseSelectionAction | undefine
     return useDatabaseContext().selectionAction;
 }
 
+export function selectionConnectionOf({ id, name, config }: Connection): SelectionConnection {
+    return { id, name, engine: config.engine };
+}
+
 /* The app's action for the grid of a view, which knows the cells but not where they come from. */
 export function gridSelectionAction(
     action: DatabaseSelectionAction | undefined,
@@ -64,11 +76,13 @@ export function gridSelectionAction(
         return undefined;
     }
 
+    const from = selectionConnectionOf(connection);
+
     return {
         ...(action.icon === undefined ? {} : { icon: action.icon }),
         ...(action.shortcut === undefined ? {} : { shortcut: action.shortcut }),
-        label: (selection) => action.label({ kind: 'rows', connection, origin, ...selection }),
-        run: (selection, anchor) => action.run({ kind: 'rows', connection, origin, ...selection }, anchor)
+        label: (selection) => action.label({ kind: 'rows', connection: from, origin, ...selection }),
+        run: (selection, anchor) => action.run({ kind: 'rows', connection: from, origin, ...selection }, anchor)
     };
 }
 

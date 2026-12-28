@@ -54,6 +54,12 @@ describe('the gaps a row wears', () => {
         expect(rowRhythm(card('c1'), call('w1'))).toBe('pt-(--chat-block-gap)');
     });
 
+    test('the row under a card of a run gets the block gap, also when it is another card', () => {
+        const run = (id: string): TimelineRow => ({ kind: 'work-card', id, card: { takes: () => true, Card: () => null }, items: [], expanded: false });
+        expect(rowRhythm(run('r2'), run('r1'))).toBe('pt-(--chat-block-gap)');
+        expect(rowRhythm(prose('a1'), run('r1'))).toBe('pt-(--chat-block-gap)');
+    });
+
     // A question already carries the gap before it, and the row after one is its answer.
     test('nothing around a question counts as a seam', () => {
         expect(rowRhythm(prose('a1'), user('u1'))).toBe('');

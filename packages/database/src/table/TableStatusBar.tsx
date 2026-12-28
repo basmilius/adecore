@@ -18,6 +18,8 @@ interface TableStatusBarProps {
     elapsedMs: number;
     bounds: PageBounds;
     counting: boolean;
+    /* False while the page on screen is not the one a count would be of. */
+    canCount?: boolean;
     /* Shown on the right; left out when fewer than two cells are selected. */
     selection?: SelectionFigures | null;
     /* Who changed the table, for a change that is on screen already. */
@@ -29,7 +31,19 @@ interface TableStatusBarProps {
     ref?: Ref<HTMLElement>;
 }
 
-export function TableStatusBar({ elapsedMs, bounds, counting, selection, updated, onCount, onPrevious, onNext, className, ref }: TableStatusBarProps) {
+export function TableStatusBar({
+    elapsedMs,
+    bounds,
+    counting,
+    canCount = true,
+    selection,
+    updated,
+    onCount,
+    onPrevious,
+    onNext,
+    className,
+    ref
+}: TableStatusBarProps) {
     const { t } = useTranslation('database');
 
     return (
@@ -42,7 +56,7 @@ export function TableStatusBar({ elapsedMs, bounds, counting, selection, updated
                     ) : (
                         <>
                             <span>{t('table.of')}</span>
-                            <Button size="xs" aria-label={t('table.count')} disabled={counting} onClick={onCount}>
+                            <Button size="xs" aria-label={t('table.count')} disabled={counting || !canCount} onClick={onCount}>
                                 {counting && <Spinner size={12} />}
                                 {t('table.atLeast', { total: formatNumber(bounds.total) })}
                             </Button>

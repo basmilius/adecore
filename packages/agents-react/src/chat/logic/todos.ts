@@ -2,7 +2,13 @@ import type { ChatToolItem } from '@adecore/agent-contracts';
 import { isRecord } from '@adecore/utils/record';
 import type { TodoItem } from '../../host/timeline-row';
 
-const STATES: Record<string, TodoItem['state']> = { in_progress: 'active', completed: 'done' };
+function stateOf(status: unknown): TodoItem['state'] {
+    if (status === 'completed') {
+        return 'done';
+    }
+
+    return status === 'in_progress' ? 'active' : 'open';
+}
 
 /* The agent's own to-do list as this call wrote it, empty when it cleared the list; null for any other call and for a write that failed, which left the list as it was. */
 export function todosOf(tool: ChatToolItem): TodoItem[] | null {
@@ -13,9 +19,7 @@ export function todosOf(tool: ChatToolItem): TodoItem[] | null {
     const written: unknown[] = tool.input.todos;
 
     const todos = written.flatMap((entry): TodoItem[] =>
-        isRecord(entry) && typeof entry.content === 'string' && entry.content.trim() !== ''
-            ? [{ text: entry.content, state: STATES[String(entry.status)] ?? 'open' }]
-            : []
+        isRecord(entry) && typeof entry.content === 'string' && entry.content.trim() !== '' ? [{ text: entry.content, state: stateOf(entry.status) }] : []
     );
 
     return todos.length === 0 && written.length > 0 ? null : todos;

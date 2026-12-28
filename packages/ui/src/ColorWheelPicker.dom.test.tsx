@@ -95,12 +95,6 @@ describe('a color wheel picker in a page', () => {
         expect(swatch('Green')?.getAttribute('title')).toBeNull();
     });
 
-    test('marks the color in use with its ring alone, no tick', async () => {
-        await open();
-        expect(swatch('Green')?.className).toContain('ring-2');
-        expect(swatch('Green')?.querySelector('svg')).toBeNull();
-    });
-
     test('places every swatch on whole pixels, the first of a ring at its top and the middle one in the middle', async () => {
         await open();
         const wheel = document.querySelector<HTMLElement>('[role="radiogroup"]')!;

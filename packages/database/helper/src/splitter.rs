@@ -78,6 +78,20 @@ pub fn split_statements(sql: &str, dialect: Dialect) -> Vec<String> {
 ///
 /// The server runs the inside of `/*! ... */` and `/*M! ... */`, so those words count.
 pub fn top_level_words(sql: &str, dialect: Dialect) -> Vec<String> {
+    words_with_depth(sql, dialect)
+        .into_iter()
+        .filter(|(_, depth)| *depth == 0)
+        .map(|(word, _)| word)
+        .collect()
+}
+
+/// The same words, with the ones inside parentheses.
+pub fn all_words(sql: &str, dialect: Dialect) -> Vec<String> {
+    words_with_depth(sql, dialect).into_iter().map(|(word, _)| word).collect()
+}
+
+/// Every word with the number of parentheses open around it.
+fn words_with_depth(sql: &str, dialect: Dialect) -> Vec<(String, usize)> {
     let bytes = sql.as_bytes();
     let mut words = Vec::new();
     let mut depth = 0_usize;
@@ -116,10 +130,7 @@ pub fn top_level_words(sql: &str, dialect: Dialect) -> Vec<String> {
             _ if is_word_byte(byte) => {
                 let end = word_end(bytes, i);
 
-                if depth == 0 {
-                    words.push(sql[i..end].to_uppercase());
-                }
-
+                words.push((sql[i..end].to_uppercase(), depth));
                 i = end;
             }
             _ => {

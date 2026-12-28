@@ -30,6 +30,7 @@ export type {
     DatabaseSelectionAction,
     DatabaseStorage,
     ExplorerSelection,
+    SelectionConnection,
     SelectionOrigin
 } from './actions.ts';
 export type { Cell, Value, ValueKind } from './protocol/index.ts';

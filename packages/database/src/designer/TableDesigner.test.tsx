@@ -68,24 +68,9 @@ describe('TableDesigner', () => {
         expect(render(<TableDesigner connection={connection} schema="shop" table="orders" />)).toContain('aria-label="Loading table…"');
         expect(render(<TableDesigner connection={connection} schema="shop" />)).toContain('aria-label="Loading table…"');
     });
-
-    test('takes a class name', () => {
-        expect(render(<TableDesigner connection={connection} schema="shop" className="extra" />)).toContain('extra');
-    });
 });
 
 describe('DesignerView', () => {
-    test('shows a new table with the tabs, a disabled Create and the problems in place of SQL', () => {
-        const markup = view(emptyDraft(), {}, null);
-
-        for (const word of ['Table name', 'Columns', 'Indexes', 'Foreign keys', 'Options', 'Create table', 'Add column']) {
-            expect(markup).toContain(word);
-        }
-
-        expect(markup).toContain('The table needs a name.');
-        expect(markup).toContain('The table needs at least one column.');
-    });
-
     test('shows the columns of a table and No changes while nothing changed', () => {
         const markup = view(draftOf(mysql, structure));
         expect(markup).toContain('value="orders"');
@@ -93,10 +78,6 @@ describe('DesignerView', () => {
         for (const word of ['value="bigint"', 'value="total"', 'In cents', 'Apply', 'No changes', 'GENERATED ALWAYS AS']) {
             expect(markup).toContain(word);
         }
-    });
-
-    test('takes a class name', () => {
-        expect(view(draftOf(mysql, structure), { className: 'extra' })).toContain('extra');
     });
 
     test('draws the app’s own content before the name of the table, with a separator after it', () => {

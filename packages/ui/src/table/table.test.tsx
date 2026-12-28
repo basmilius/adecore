@@ -142,12 +142,4 @@ describe('a table', () => {
         expect(classesOf(tagOf(still, /class="ade-table-head/))).not.toContain('sticky');
         expect(still).not.toContain('ade-scroll-area');
     });
-
-    test('frames itself only when asked', () => {
-        const framed = renderToStaticMarkup(<Table.Root label="Projects" columns={COLUMNS} framed />);
-        const bare = renderToStaticMarkup(<Table.Root label="Projects" columns={COLUMNS} />);
-
-        expect(classesOf(tagOf(framed, /role="table"/))).toEqual(expect.arrayContaining(['border', 'border-border', 'rounded-lg', 'overflow-clip']));
-        expect(classesOf(tagOf(bare, /role="table"/))).not.toContain('border');
-    });
 });

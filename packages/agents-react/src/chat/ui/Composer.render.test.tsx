@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, jest, setSystemTime, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, jest, setSystemTime, spyOn, test } from 'bun:test';
 import type {
     ChatQuestionItem,
     ChatQueuedMessage,
@@ -1633,7 +1633,7 @@ describe('continuing after a stop', () => {
         expect(continueButton(composer)).toBeDefined();
     });
 
-    const UNSURE = 'The answer never came, so Continue may have been sent. Check the conversation before you continue again.';
+    const UNSURE = 'Continue may already be sent. Check the conversation before you try again.';
 
     const lost: Array<[string, Options['onSend']]> = [
         ['the host says so', async () => 'uncertain' as const],
@@ -2035,6 +2035,29 @@ describe('the queue', () => {
 
             await composer.press('Escape');
             expect(composer.text()).toBe('From elsewhere');
+        });
+
+        test.each([
+            ['Escape', []],
+            ['Enter', ['First']]
+        ])('text offered from outside joins the draft under the message that is open, and is there after %s', async (key, saved) => {
+            const { composer, edits } = await mountEditing();
+            await composer.type('Typed');
+            await composer.click(composer.byLabel('Edit')!);
+            await settle();
+            const focus = spyOn(composer.view(), 'focus');
+            await act(async () => offerDraft(CHAT, 'Offered'));
+
+            expect(composer.text()).toBe('First');
+            expect(readDraft(CHAT).text).toBe('Typed\n\nOffered');
+            expect(notices(composer)).toEqual(['Added to your draft, not to this queued message.']);
+            expect(focus).not.toHaveBeenCalled();
+
+            await composer.press(key);
+            await settle();
+            expect(composer.text()).toBe('Typed\n\nOffered');
+            expect(readDraft(CHAT).text).toBe('Typed\n\nOffered');
+            expect(edits.map(([, , edit]) => (edit as { text: string }).text)).toEqual(saved);
         });
 
         test('a message that went out meanwhile keeps the new text in the draft', async () => {
@@ -3138,7 +3161,7 @@ describe('pictures named in the text', () => {
         });
 
         test('a file storage has no room for stays while the page lives, and the box says it ends with the page', async () => {
-            const kept = 'There is no room to keep this file with your draft. It is gone once you reload or close this window.';
+            const kept = 'No room to save this file. You lose it when you reload or close this window.';
             withStorage(400);
             const composer = await mount();
             const big = new File(['x'.repeat(600)], 'big.png', { type: 'image/png' });
@@ -3384,8 +3407,8 @@ describe('pictures named in the text', () => {
     });
 
     describe('a send whose answer never came', () => {
-        const MAYBE_SENT = 'The answer never came, so this message may have been sent. Check the conversation before you put it back.';
-        const MAYBE_QUEUED = 'The answer never came, so this message may still be in the queue. Check the queue before you put it back.';
+        const MAYBE_SENT = 'This message may already be sent. Check the conversation before you put it back.';
+        const MAYBE_QUEUED = 'This message may still be in the queue. Check the queue before you put it back.';
 
         const lost: Array<[string, Options['onSend']]> = [
             ['the host says so', async () => 'uncertain' as const],
@@ -3733,7 +3756,7 @@ describe('pictures named in the text', () => {
             await settle();
 
             expect(read(composer)).toBe('OTHER {new.png 1} ');
-            expect(notice(composer)).toBe('8 files that were still being read were not added: the box holds another message now');
+            expect(notice(composer)).toBe('8 files were not added, because the box has another message now');
         });
 
         test('a paste that was taken back does not hold up the next one', async () => {
@@ -4064,7 +4087,7 @@ describe('pictures named in the text', () => {
 
             expect(composer.text()).toBe('OTHER');
             expect(files(composer)).toEqual([]);
-            expect(notice(composer)).toBe('A file that was still being read was not added: the box holds another message now');
+            expect(notice(composer)).toBe('A file was not added, because the box has another message now');
         });
 
         test('does not land in another chat the same composer was drawn for, and neither does the draft', async () => {
@@ -4283,7 +4306,7 @@ describe('pictures named in the text', () => {
             expect(edits).toHaveLength(1);
             expect(files(composer)).toEqual(eight.map((file) => file.name));
             expect(strays(composer)).toBe(0);
-            expect(notices(composer)).toEqual(['This message waits here: its files do not fit beside the ones in the box.']);
+            expect(notices(composer)).toEqual(['This message waits here, because its files do not fit with the ones in the box.']);
 
             await composer.press('Enter');
             expect(composer.sent).toHaveLength(1);

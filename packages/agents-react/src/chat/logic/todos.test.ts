@@ -125,6 +125,12 @@ describe('the to-do list of a turn', () => {
     });
 });
 
+test('a state nobody knows is a step that is still open', () => {
+    for (const status of ['constructor', 'toString', 'cancelled', undefined, { toString: null }]) {
+        expect(todosOf(call('p1', 'TodoWrite', { todos: [{ content: 'Read', status }] }))).toEqual([{ text: 'Read', state: 'open' }]);
+    }
+});
+
 test('an input that holds no list stays a tool call', () => {
     expect(todosOf(call('p1', 'TodoWrite', { note: 'none' }))).toBeNull();
     expect(todosOf(call('p1', 'TodoWrite', { todos: [1, {}] }))).toBeNull();

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, jest, spyOn, test } from 'bun:test';
 import { lendLocalStorage } from '../local-storage.fixture.test';
 import {
     EMPTY_DRAFT,
@@ -113,6 +113,20 @@ describe('a host that follows the drafts', () => {
 
         expect(others).toEqual(['one']);
         expect(heard).toHaveLength(2);
+    });
+
+    test('is told to the others when one of them fails', () => {
+        const reported = spyOn(console, 'error').mockImplementation(() => undefined);
+        const stopFirst = listenDrafts(() => {
+            throw new Error('The listener failed.');
+        });
+        listen();
+        writeDraft(CHAT, typed('one'));
+        stopFirst();
+
+        expect(heard).toEqual([[CHAT, 'one']]);
+        expect(reported).toHaveBeenCalledTimes(1);
+        reported.mockRestore();
     });
 });
 

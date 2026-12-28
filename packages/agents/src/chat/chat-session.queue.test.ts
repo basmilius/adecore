@@ -485,6 +485,34 @@ describe('a resume owed after a limit', () => {
         await run.session.dispose();
     });
 
+    test('lapses when the host ends the chat, unless the host keeps it, and then runs once', async () => {
+        const { owed, hooks } = owing();
+        const run = rig({ limitResume: hooks });
+        run.session.send('original');
+        await flush();
+        const limitedId = run.session.info.activeTurnId!;
+        run.event({ type: 'turn.done', state: 'error', costUsd: 0, limit: { kind: 'usage', resetsAt: 100000 }, error: 'limit' });
+        await flush();
+
+        run.session.end('The project was closed', { keepResume: true });
+        expect(run.session.info.resumeAt).toBe(100000);
+        expect(run.session.info.running).toBe(false);
+        expect(owed.lapsed).toBe(0);
+
+        expect(run.session.takeUpAfterLimit(limitedId)).toBe('opened');
+        expect(run.session.info.resumeAt).toBeUndefined();
+        expect(run.session.takeUpAfterLimit(limitedId)).toBe('lapsed');
+
+        run.event({ type: 'turn.done', state: 'error', costUsd: 0, limit: { kind: 'usage', resetsAt: 900000 }, error: 'limit' });
+        await flush();
+        expect(run.session.info.resumeAt).toBe(900000);
+        const lapsed = owed.lapsed;
+        run.session.end('Stopped');
+        expect(run.session.info.resumeAt).toBeUndefined();
+        expect(owed.lapsed).toBe(lapsed + 1);
+        await run.session.dispose();
+    });
+
     test('takes its time off when it comes due and opens no turn', async () => {
         const { hooks } = owing();
         const run = rig({ limitResume: hooks });

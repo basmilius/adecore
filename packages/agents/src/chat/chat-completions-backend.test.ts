@@ -155,6 +155,15 @@ function isDone(event: BackendEvent) {
 }
 
 describe('a chat on a chat completions API', () => {
+    test('a chat closed while it starts stays closed', async () => {
+        const chat = await rig([]);
+        const starting = chat.backend.start();
+        await chat.backend.dispose();
+        await starting;
+        expect(chat.backend.running).toBe(false);
+        expect(chat.events.map((event) => event.type)).toEqual(['exit']);
+    });
+
     test('a tool runs only after approval and the model hears its result', async () => {
         const chat = await rig([listCall, () => reply('Two files.')]);
         await chat.backend.start();

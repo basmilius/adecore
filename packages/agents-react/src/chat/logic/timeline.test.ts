@@ -1115,6 +1115,10 @@ describe('a run of calls the host draws as a card', () => {
 
         expect(rows.map((row) => row.kind)).toEqual(['work-card']);
         expect(deriveTimelineRows([approval, at('2', 'mcp__orbit__act')], carded).map((row) => row.kind)).toEqual(['work-card']);
+
+        // The call of a subagent has no card here, so its answer would be nowhere.
+        const inner = { ...at('2', 'mcp__orbit__act'), parentToolUseId: 'toolu_agent' } as ChatThreadItem;
+        expect(deriveTimelineRows([{ ...approval, decision: 'deny' } as ChatThreadItem, inner], carded).map((row) => row.kind)).toEqual(['approval']);
     });
 
     test('keeps the thoughts between its calls when tool lines are left out', () => {

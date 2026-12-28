@@ -15,13 +15,14 @@ export function saidToChat(row: TimelineRow, hostSpeaks = false): boolean {
 }
 
 /*
- * A seam where tool lines meet prose gets the block gap, and so does the row under a visual or an app's
- * card, which have no margin of their own, and each end of a run of sent messages, which sit as tight as
- * work lines so a fan-out reads as one stretch. A question and the answer after it never take a seam.
+ * A seam where tool lines meet prose gets the block gap, and so does the row under a visual, an app's
+ * card or the card of a run, which have no margin of their own, and each end of a run of sent messages,
+ * which sit as tight as work lines so a fan-out reads as one stretch. A question and the answer after it
+ * never take a seam.
  */
 export function rowRhythm(row: TimelineRow, previous: TimelineRow | null, hostSpeaks = false): string {
     const question = saidToChat(row, hostSpeaks);
-    const bare = previous?.kind === 'visual' || previous?.kind === 'app-card';
+    const bare = previous?.kind === 'visual' || previous?.kind === 'app-card' || previous?.kind === 'work-card';
     const seam =
         !question &&
         previous !== null &&

@@ -39,7 +39,7 @@ import { assignRef } from '../assign-ref.ts';
 import { useNumberNotation } from '../client-context.ts';
 import { type NumberNotation } from '../number-notation.ts';
 import type { EditValue, Value } from '../protocol/index.ts';
-import type { CopyFormat, GridSelection, SelectionAction, SelectionText } from '../selection-action.ts';
+import type { CopyFormat, GridSelection, SelectionAction } from '../selection-action.ts';
 import type { SqlTarget } from '../sql.ts';
 import { useDatabaseResources } from '../use-database-resources.ts';
 import { usePopupPress } from '../use-popup-press.ts';
@@ -643,19 +643,20 @@ export function DataGrid({
         pasteText(event.clipboardData.getData('text/plain'));
     };
 
-    const wholeCellsOf = async (shown: readonly GridRow[], indexes: readonly number[]): Promise<WholeCells> => {
-        const whole = await loadWholeCells(
+    const wholeCellsOf = (shown: readonly GridRow[], indexes: readonly number[]): Promise<WholeCells> =>
+        loadWholeCells(
             shown.map((row) => indexes.map((index) => row.cells[index] ?? null)),
             loadValue === undefined ? undefined : (row, column) => loadValue(shown[row]!.key, indexes[column]!)
         );
 
+    const copyWhole = async (text: string, whole: WholeCells): Promise<void> => {
         const notice = previewsNotice(whole, t);
 
         if (notice !== null) {
             onNotice?.(notice);
         }
 
-        return whole;
+        await copyText(text);
     };
 
     /* The rows and columns a copy takes: the picked rows whole, else the block of cells. */
@@ -668,7 +669,7 @@ export function DataGrid({
               ? null
               : { rows: rows.slice(block.top, block.bottom + 1), columns: block.columns };
 
-    const textOf = async (cells: Taken, format: CopyFormat): Promise<SelectionText> => {
+    const textOf = async (cells: Taken, format: CopyFormat): Promise<{ text: string; whole: WholeCells }> => {
         const whole = await wholeCellsOf(cells.rows, cells.columns);
 
         const text = formatCopy(format, {
@@ -677,12 +678,13 @@ export function DataGrid({
             target: sqlTarget
         });
 
-        return { text, previews: whole.previews };
+        return { text, whole };
     };
 
     const copyAs = async (format: CopyFormat): Promise<void> => {
         if (taken !== null) {
-            await copyText((await textOf(taken, format)).text);
+            const { text, whole } = await textOf(taken, format);
+            await copyWhole(text, whole);
         }
     };
 
@@ -692,7 +694,11 @@ export function DataGrid({
             : {
                   columns: taken.columns.map((index) => ({ name: columns[index]!.name, type: columns[index]!.type, kind: columns[index]!.kind })),
                   rowCount: taken.rows.length,
-                  text: (format, { maxRows = Infinity } = {}) => textOf({ ...taken, rows: taken.rows.slice(0, maxRows) }, format)
+                  text: async (format, { maxRows = Infinity } = {}) => {
+                      const { text, whole } = await textOf({ ...taken, rows: taken.rows.slice(0, Math.max(0, maxRows)) }, format);
+
+                      return { text, previews: whole.previews };
+                  }
               };
 
     const runSelectionAction = (): void => {
@@ -705,7 +711,7 @@ export function DataGrid({
 
     const copyOne = async (row: GridRow, column: number): Promise<void> => {
         const whole = await wholeCellsOf([row], [column]);
-        await copyText(copyTextOf(whole.rows[0]?.[0] ?? null));
+        await copyWhole(copyTextOf(whole.rows[0]?.[0] ?? null), whole);
     };
 
     /* One cell copies as it reads; a block copies as TSV, which a spreadsheet pastes into cells. */
@@ -861,11 +867,14 @@ export function DataGrid({
     };
 
     const openCellMenu = (position: CellPosition): void => {
-        if (blockHolds(position)) {
-            setRowsPicked(false);
-        } else {
+        const row = rows[position.row];
+
+        if (!blockHolds(position)) {
             focusAt(position);
         }
+
+        // The menu of a cell in a picked row is about the picked rows still.
+        setRowsPicked(rowsPicked && row !== undefined && selection.has(row.key));
 
         setMenuTarget(position);
     };

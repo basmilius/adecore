@@ -4,7 +4,7 @@ import { ArrowUpRight, ChevronLeft, ChevronRight, CircleAlert, Download, PanelRi
 import { useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { DatabaseNotice, DatabaseSelection } from '../actions.ts';
-import { gridSelectionAction, useDatabaseSelectionAction } from '../client-context.ts';
+import { gridSelectionAction, selectionConnectionOf, useDatabaseSelectionAction } from '../client-context.ts';
 import type { Connection } from '../client/types.ts';
 import { EXPORT_FORMATS } from '../export-formats.ts';
 import { DataGrid } from '../grid/DataGrid.tsx';
@@ -96,7 +96,7 @@ export function StatementResultView({
                 ? null
                 : {
                       kind: 'error',
-                      connection,
+                      connection: selectionConnectionOf(connection),
                       ...(schema === undefined ? {} : { schema }),
                       sql: result.sql,
                       message: result.error.message,

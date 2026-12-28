@@ -140,6 +140,7 @@ export interface ChatCompletionsSpec {
 export class ChatCompletionsBackend implements ChatBackend {
     readonly pid = null;
     private opened = false;
+    private disposed = false;
     private controller: AbortController | null = null;
     private work: Promise<void> | null = null;
     private messages: Message[] = [];
@@ -186,6 +187,8 @@ export class ChatCompletionsBackend implements ChatBackend {
             return;
         }
 
+        this.disposed = false;
+
         if (!this.spec.apiKey()) {
             throw new Error(this.spec.words.noKey);
         }
@@ -201,6 +204,12 @@ export class ChatCompletionsBackend implements ChatBackend {
 
         // Read once: a system prompt that changes under a running chat costs its prompt cache.
         this.projectInstructions = this.launch.projectConfig === false ? null : await readProjectInstructions(this.launch.cwd);
+
+        // Closed while the files were read.
+        if (this.disposed) {
+            return;
+        }
+
         this.opened = true;
 
         this.host.onEvent({
@@ -444,6 +453,7 @@ export class ChatCompletionsBackend implements ChatBackend {
     }
 
     async dispose(): Promise<void> {
+        this.disposed = true;
         this.interrupt();
         await this.work;
         await this.tools.close();
