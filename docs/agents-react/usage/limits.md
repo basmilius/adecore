@@ -20,7 +20,7 @@ import { UsageLimits, UsageLimitsCard } from '@adecore/agents-react/usage';
 
 ## An account in a menu
 
-`AccountMenuItem({ kind, account?, mark, name, children?, value?, disabledReason?, onClick? })` is a menu row for an account: its name, the percent of its fullest window and a ring per window. A tooltip beside the menu lists every window with its use, pace and time to reset, on hover and on keyboard focus. After a failed read the row shows no ring, and the tooltip says so above the last known numbers and their age.
+`AccountMenuItem({ kind, account?, mark, name, children?, value?, disabledReason?, onClick? })` is a menu row for an account: its name, the percent of its fullest window and a ring for at most three windows, the fullest ones. A tooltip beside the menu lists every window with its use, pace and time to reset, on hover and on keyboard focus. After a failed read the row shows no ring, and the tooltip says so above the last known numbers and their age.
 
 <Demo src="agents/account-menu" />
 
@@ -34,7 +34,7 @@ import { UsageLimits, UsageLimitsCard } from '@adecore/agents-react/usage';
 - `value` makes the row a choice inside a `Menu.RadioGroup`.
 - `disabledReason` disables the row, and its tooltip then gives that reason instead of the limits.
 
-`AccountMenuItemProps` is its exported type. The row reads the limits of the scope in context itself. That read starts a CLI per account, so mount the row only while its menu is open, as the children of a `Menu.Popup` are.
+`AccountMenuItemProps` is its exported type. The row asks the host of the scope in context for its limits when it mounts, so mount it only while its menu is open, as the children of a `Menu.Popup` are.
 
 ## Reading the limits
 

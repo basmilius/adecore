@@ -204,6 +204,17 @@ test('a click picks the row, and typing jumps to a name', async () => {
     expect(picked).toEqual(['work']);
 });
 
+test('typing goes by the name, also with letters in the mark before it', async () => {
+    await draw(
+        <>
+            <AccountMenuItem kind="claude" mark={null} name="Personal" />
+            <AccountMenuItem kind="claude" account="work" mark={<span>AB</span>} name="Work" />
+        </>
+    );
+    await press('w');
+    expect(document.activeElement?.textContent).toBe('ABWork');
+});
+
 test('the limits are read once for all rows, and only with the menu open', async () => {
     await draw(ROWS, false);
     expect(asked).toEqual([]);

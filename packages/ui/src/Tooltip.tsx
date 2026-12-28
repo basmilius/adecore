@@ -70,9 +70,15 @@ export function Tooltip({
     };
 
     const change: ComponentProps<typeof BaseTooltip.Root>['onOpenChange'] = (next, details) => {
-        // The arrow keys open the tooltip of every row they reach, so without this a menu takes two Escapes to close.
-        if (details.reason === 'escape-key' && triggerRef.current?.closest('[role="menu"]')) {
-            details.allowPropagation();
+        if (details.reason === 'escape-key') {
+            const trigger = triggerRef.current;
+            const focused = trigger?.ownerDocument.activeElement;
+
+            // The arrow keys open the tooltip of every row they reach, so without this a menu takes two Escapes to close.
+            // A menu without the focus never hears the key, which would then reach whatever is behind it.
+            if (trigger?.closest('[role="menu"]') && focused?.closest('[role="menu"], [aria-haspopup="menu"]')) {
+                details.allowPropagation();
+            }
         }
 
         onOpenChange?.(next);

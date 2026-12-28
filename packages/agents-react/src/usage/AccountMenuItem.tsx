@@ -76,15 +76,16 @@ export interface AccountMenuItemProps {
 }
 
 /*
- * An account as a row of a menu, with every window of its plan in a tooltip. The row reads the limits itself, which
- * starts a CLI per account, so mount it only while its menu is open, as the children of a `Menu.Popup` are.
+ * An account as a row of a menu, with every window of its plan in a tooltip. The row asks the host for the limits when
+ * it mounts, so mount it only while its menu is open, as the children of a `Menu.Popup` are.
  */
 export function AccountMenuItem({ kind, account = kind, mark, name, children, value, disabledReason = null, ...props }: AccountMenuItemProps) {
     const { t } = useTranslation('agent-usage');
     const limits = useUsageLimits();
     const failed = useUsage((usage) => usage.limitsFailed);
     const hint = disabledReason ?? limitsHint(kind, account, limits, failed, t);
-    const item = { ...props, disabled: disabledReason !== null };
+    // Typing in the menu goes by the name, also past a mark with letters of its own.
+    const item = { ...props, label: name, disabled: disabledReason !== null };
 
     const row = (
         <span className="flex min-w-0 grow items-center gap-2">

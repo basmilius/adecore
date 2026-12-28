@@ -60,13 +60,40 @@ test('one Escape closes the tooltip of a menu row and the menu', async () => {
     expect(document.querySelector('[role="menu"]')).toBeNull();
 });
 
-test('elsewhere an Escape closes the tooltip and nothing behind it', async () => {
+/* Whether an Escape gets past the tooltip to a listener of the app. */
+async function escapeReachesWindow(): Promise<boolean> {
     let reached = false;
 
     const listen = () => {
         reached = true;
     };
 
+    window.addEventListener('keydown', listen);
+    await pressEscape();
+    window.removeEventListener('keydown', listen);
+
+    return reached;
+}
+
+test('an Escape on the tooltip of a menu without the focus stays with the tooltip', async () => {
+    await render(
+        <Menu.Root defaultOpen>
+            <Menu.Trigger>Open</Menu.Trigger>
+            <Menu.Popup>
+                <Tooltip label="Hint" open>
+                    <Menu.Item>Row</Menu.Item>
+                </Tooltip>
+            </Menu.Popup>
+        </Menu.Root>
+    );
+
+    await act(async () => (document.activeElement as HTMLElement).blur());
+    expect(document.activeElement).toBe(document.body);
+    expect(tooltip()?.textContent).toBe('Hint');
+    expect(await escapeReachesWindow()).toBe(false);
+});
+
+test('elsewhere an Escape closes the tooltip and nothing behind it', async () => {
     await render(
         <Tooltip label="Hint">
             <button type="button">Button</button>
@@ -75,10 +102,6 @@ test('elsewhere an Escape closes the tooltip and nothing behind it', async () =>
 
     await act(async () => container.querySelector('button')!.focus());
     expect(tooltip()?.textContent).toBe('Hint');
-
-    window.addEventListener('keydown', listen);
-    await pressEscape();
-    window.removeEventListener('keydown', listen);
+    expect(await escapeReachesWindow()).toBe(false);
     expect(tooltip()).toBeNull();
-    expect(reached).toBe(false);
 });
