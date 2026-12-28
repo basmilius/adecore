@@ -938,7 +938,8 @@ describe('content', () => {
         expect(html).toContain('@min-[420px]:grid-cols-3');
         expect(html).toContain('aria-label="3 images"');
         expect(html).toContain('src="blob:a1"');
-        expect(html).toContain('aspect-ratio:1');
+        expect(html).toContain('aspect-ratio:1.6');
+        expect(markup('<Gallery><Image attachment="a1"/><Image attachment="a2"/></Gallery>')).not.toContain('grid-cols-3');
         expect(html).toContain('>First screen</figcaption>');
         expect(html).toContain('>Never made</figcaption>');
         expect(html).toContain('>Home</figcaption>');

@@ -62,6 +62,8 @@ export function CodeBlockRenderer({ node, context }: UiRendererProps<UiProps<'Co
 // Set by a Gallery, so the images inside it draw as cells of its grid.
 const GalleryContext = createContext(false);
 
+const CELL_ASPECT = 8 / 5;
+
 /*
  * Its own component, so the host's hook is only called for an image that names an attachment. In a
  * gallery a cell that cannot show its picture says what it was, since the square alone tells nothing.
@@ -89,7 +91,7 @@ function AttachedImage({
 
     return (
         <>
-            <ImageThumb source={source} alt={alt} aspect={1} />
+            <ImageThumb source={source} alt={alt} aspect={CELL_ASPECT} />
             {unnamed && source.failure !== null && <figcaption className="text-xs wrap-anywhere text-text-faint">{alt}</figcaption>}
         </>
     );
@@ -109,7 +111,7 @@ export function ImageRenderer({ node, children, context }: UiRendererProps<UiPro
     return (
         <figure className={cell ? 'flex min-w-0 flex-col gap-1' : 'flex flex-col items-start gap-1.5'}>
             {attachment === undefined ? (
-                <ImageThumb source={{ url: null, failure: t('blocks.image.unavailable') }} alt={name} aspect={cell ? 1 : undefined} />
+                <ImageThumb source={{ url: null, failure: t('blocks.image.unavailable') }} alt={name} aspect={cell ? CELL_ASPECT : undefined} />
             ) : (
                 <AttachedImage scopeId={context.scopeId} chatId={context.chatId} attachmentId={attachment} alt={name} cell={cell} unnamed={caption === ''} />
             )}
@@ -121,14 +123,18 @@ export function ImageRenderer({ node, children, context }: UiRendererProps<UiPro
     );
 }
 
-/* Three columns, two in a narrow block; the container decides, not the window, since a chat can be any width. */
+/*
+ * Three columns, two in a narrow block or for two or four images; the container decides, not the window, since a
+ * chat can be any width.
+ */
 export function GalleryRenderer({ node, children }: UiRendererProps<UiProps<'Gallery'>>) {
     const { t } = useTranslation('agent-chat');
+    const count = uiChildrenOf(node, 'Image').length;
 
     return (
         <GalleryContext value>
-            <div role="group" aria-label={t('blocks.gallery.label', { count: uiChildrenOf(node, 'Image').length })} className="@container">
-                <div className="chat-ui-nodes grid grid-cols-2 gap-2 @min-[420px]:grid-cols-3">
+            <div role="group" aria-label={t('blocks.gallery.label', { count })} className="@container">
+                <div className={clsx('chat-ui-nodes grid grid-cols-2 gap-2', count !== 2 && count !== 4 && '@min-[420px]:grid-cols-3')}>
                     <ImageGroup>{children}</ImageGroup>
                 </div>
             </div>
@@ -395,7 +401,7 @@ export function SourceRenderer({ node, context }: UiRendererProps<UiProps<'Sourc
                 {title}
             </span>
             {detail !== undefined && (
-                <span ref={measureDomain} className="max-w-1/2 shrink-0 truncate text-2xs text-text-muted">
+                <span ref={measureDomain} className="min-w-0 shrink-4 truncate text-2xs text-text-muted">
                     {detail}
                 </span>
             )}
