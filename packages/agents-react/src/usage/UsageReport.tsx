@@ -223,7 +223,7 @@ export function UsageReport({ summary, view, before, limits, limitsFailed, proje
                     {tab === 'limits' ? (
                         <div className="flex flex-col gap-3 pt-1">
                             {limitsFailed && <FormError>{t('limits.refreshFailed')}</FormError>}
-                            {limits === null ? <EmptyState>{t('limits.failed')}</EmptyState> : <LimitCards groups={groups} />}
+                            {limits === null ? <EmptyState>{t('limits.failed')}</EmptyState> : <LimitCards groups={groups} now={now} />}
                         </div>
                     ) : view.models.length === 0 && view.projects.length === 0 ? (
                         <EmptyState>{t('empty.period')}</EmptyState>

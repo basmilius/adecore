@@ -1,5 +1,5 @@
 import type { UsageProvider } from '@adecore/agent-contracts';
-import { Button, Card, CardGrid, Icon, Tooltip, useNow } from '@adecore/ui';
+import { Button, Card, CardGrid, Icon, Tooltip } from '@adecore/ui';
 import { LogIn } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { AccountDot } from '../agents/AccountDot';
@@ -12,8 +12,6 @@ import { PROVIDER_LABELS } from './format';
 import { accountNote, isSignedOut, limitAccountKey, showsWindows, type LimitAccount, type LimitGroup } from './limit-groups';
 import { LimitProvenance } from './LimitProvenance';
 import { WindowMeter } from './LimitsList';
-
-const MINUTE_MS = 60_000;
 
 interface Login {
     /* Why a login cannot open a terminal right now, or null when it can. */
@@ -92,9 +90,8 @@ function LimitCard({ account, named, now, login }: { account: LimitAccount; name
 }
 
 /* A card per account, with a bar for every window its plan has. */
-export function LimitCards({ groups }: { groups: readonly LimitGroup[] }) {
+export function LimitCards({ groups, now }: { groups: readonly LimitGroup[]; now: number }) {
     const { openLogin } = useChatHost();
-    const now = useNow(MINUTE_MS);
     const scopeId = useChatScope().id;
     const loginCommands = useProviderAccounts((row) => row.accounts?.loginCommands);
     const blocked = useHostLoginBlocked(scopeId);
