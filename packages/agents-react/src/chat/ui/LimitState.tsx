@@ -4,7 +4,7 @@ import clsx from 'clsx';
 import { ChevronDown, Hourglass } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { continueTargets, hasUnreadAccount, limitsOfAccount } from '../../agents/account-limits';
+import { continueTargets, hasUnreadAccount } from '../../agents/account-limits';
 import { AccountDot } from '../../agents/AccountDot';
 import { canContinueOn, type AccountEntry } from '../../agents/accounts';
 import type { ChatThreadInfo } from '../../chat-sink';
@@ -13,11 +13,11 @@ import { useHostResumeAtReset } from '../../host/host-hooks';
 import { useChatScope, type ChatScope } from '../../scope';
 import { useChats } from '../../state/chats';
 import { useUsageStore } from '../../state/usage';
+import { AccountMenuItem } from '../../usage/AccountMenuItem';
 import { useUsageLimits } from '../../usage/limits';
 import { useAccountChoice, type AccountChoice } from '../account-choice';
 import { useChatActions } from '../actions';
 import { limitView } from '../logic/limit';
-import { AccountUsage } from './AccountUsage';
 
 // A time a limit names reads as a clock today and with its day after that, so the words follow the minute.
 const MINUTE_MS = 60_000;
@@ -171,25 +171,23 @@ function ContinueOnRows({
     onPick(entry: AccountEntry): void;
 }) {
     const { t } = useTranslation('agent-chat');
-    const limits = useUsageLimits();
 
     return targets.map((entry) => {
         const name = choice.nameOf(entry);
         const fork = !canContinueOn(choice.accounts, info.provider, info.account, entry.id);
 
         return (
-            <Menu.Item
+            <AccountMenuItem
                 key={entry.id}
+                kind={info.provider}
+                account={entry.id}
+                mark={<AccountDot color={entry.account.color} />}
+                name={name}
                 aria-label={t(fork ? 'limit.continueInForkAria' : 'limit.continueOnAria', { account: name })}
                 onClick={() => onPick(entry)}
             >
-                <span className="flex min-w-0 grow items-center gap-2">
-                    <AccountDot color={entry.account.color} />
-                    <span className="truncate">{name}</span>
-                    {fork && <Menu.Hint>{t('limit.inFork')}</Menu.Hint>}
-                    <AccountUsage entry={limitsOfAccount(limits, entry.id)} />
-                </span>
-            </Menu.Item>
+                {fork && <Menu.Hint>{t('limit.inFork')}</Menu.Hint>}
+            </AccountMenuItem>
         );
     });
 }

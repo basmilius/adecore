@@ -1,13 +1,13 @@
 import type { UsageLimitsProvider } from '@adecore/agent-contracts';
 import { formatPercent } from '@adecore/ui/format';
-import { usageLevel, type UsageLevel } from '../../usage/limit-groups';
-import { WindowRings } from '../../usage/WindowRings';
+import { usageLevel, type UsageLevel } from './limit-groups';
+import { WindowRings } from './WindowRings';
 
 const TEXT_TONES: Record<UsageLevel, string> = { spent: 'text-status-error', low: 'text-status-needs-you', ok: 'text-text-muted' };
 
 /*
  * How much room an account has, at the end of a row that names it: the fullest window's percent and a ring per window,
- * as the usage popover draws a folded account. When a window resets is left to that popover.
+ * as the usage popover draws a folded account. When a window resets is left to the row's tooltip.
  */
 export function AccountUsage({ entry }: { entry: UsageLimitsProvider | null }) {
     if (entry === null || entry.unavailable !== null || entry.windows.length === 0) {

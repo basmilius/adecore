@@ -7,6 +7,7 @@ export default {
         refreshFailed: 'Kon de limieten niet lezen. Probeer het opnieuw.',
         offline: 'Maak verbinding met deze machine om limieten te lezen.',
         lastKnown: 'Laatst bekende cijfers',
+        lastKnownWhen: 'Laatst bekende cijfers, {{when}}.',
         title: 'Limieten',
         explain: 'De markering toont waar het verbruik bij een gelijkmatig tempo zou staan. Voorbij de markering verbruik je sneller dan het weer vrijkomt.',
         loading: 'Limieten laden…',
