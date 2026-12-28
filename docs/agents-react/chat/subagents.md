@@ -60,7 +60,7 @@ A `WaitingOnInput` takes each of these as optional fields: `children` as `Waitin
 
 ## Stopping
 
-A subagent's stop button draws only when it can stop. `stopOf(item, turnRunning)` returns a `SubagentStop` (`task`, `native` or `mark`), or `null`:
+A subagent's stop button draws only when it can stop. `stopOf(item, turnRunning)` returns a `SubagentStop` (`task`, `native` or `mark`), or `null`. It takes a row of the thread or a `ChatSubagentSummary`:
 
 - `stop` `native`: the CLI named it by task id, and it ends on its own.
 - `stop` `mark`: no task id, so it can only be stopped once the turn ended. Codex then ends the subagent's own turn; with any other CLI the row is marked stopped.

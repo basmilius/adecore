@@ -11,6 +11,7 @@ export function subagentSummaries(items: readonly ChatItem[]): ChatSubagentSumma
             status: item.status,
             ...(item.origin === undefined ? {} : { origin: item.origin }),
             ...(item.childId === undefined ? {} : { childId: item.childId }),
-            ...(item.parentToolUseId === undefined ? {} : { parentToolUseId: item.parentToolUseId })
+            ...(item.parentToolUseId === undefined ? {} : { parentToolUseId: item.parentToolUseId }),
+            ...(item.status !== 'running' || item.native?.agentId === undefined ? {} : { native: { agentId: item.native.agentId } })
         }));
 }

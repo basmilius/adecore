@@ -337,7 +337,9 @@ export const ChatSubagentSummarySchema = z.object({
     origin: z.enum(['native', HOST_TASK_ORIGIN]).optional(),
     childId: z.string().optional(),
     // Set for an agent a subagent opened, with the id of that subagent's own call.
-    parentToolUseId: z.string().optional()
+    parentToolUseId: z.string().optional(),
+    // Set while one of the CLI's own runs and the CLI named it, so it can be stopped on its own.
+    native: z.object({ agentId: z.string() }).optional()
 });
 export type ChatSubagentSummary = z.infer<typeof ChatSubagentSummarySchema>;
 

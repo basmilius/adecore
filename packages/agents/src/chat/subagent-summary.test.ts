@@ -39,6 +39,13 @@ describe('subagent summaries', () => {
         expect(summaries.map((summary) => ChatSubagentSummarySchema.parse(summary))).toEqual(summaries);
     });
 
+    test('say how to stop one the CLI named, as long as it runs', () => {
+        const native = { agentId: 'a-one', threadId: 'thread' };
+        const summaries = subagentSummaries([subagent('a', { native }), subagent('b', { native, status: 'done' })]);
+
+        expect(summaries.map((summary) => summary.native)).toEqual([{ agentId: 'a-one' }, undefined]);
+    });
+
     test('stay the same while a subagent moves on', () => {
         expect(subagentSummaries([subagent('a', { lastTool: 'Grep', summary: 'Searching' })])).toEqual(subagentSummaries([subagent('a')]));
     });

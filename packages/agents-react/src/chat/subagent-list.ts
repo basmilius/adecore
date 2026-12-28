@@ -99,7 +99,7 @@ export function entryTimeOf(item: ChatSubagentItem, task: SubagentTask | null, n
  */
 export type SubagentStop = 'task' | 'native' | 'mark';
 
-export function stopOf(item: ChatSubagentItem, turnRunning: boolean): SubagentStop | null {
+export function stopOf(item: Pick<ChatSubagentItem, 'status' | 'origin' | 'childId' | 'native'>, turnRunning: boolean): SubagentStop | null {
     if (item.status !== 'running') {
         return null;
     }
