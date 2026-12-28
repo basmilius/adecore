@@ -1,4 +1,4 @@
-import { FileIcon, Icon, ScrollArea } from '@adecore/ui';
+import { FileIcon, Icon, ScrollArea, Tooltip } from '@adecore/ui';
 import clsx from 'clsx';
 import { Zap } from 'lucide-react';
 import { createContext, memo, useContext, useState, type ComponentProps, type MouseEvent, type ReactNode } from 'react';
@@ -6,6 +6,7 @@ import type { Components, ExtraProps, Options } from 'react-markdown';
 import remarkBreaks from 'remark-breaks';
 import { MarkGlyph } from '../../agents/AgentIcon';
 import { useChatHost, type ChatHost, type FileRef, type ShellCodeBlockContext } from '../../host/host';
+import { useHostCommitLink } from '../../host/host-hooks';
 import type { ReferenceToken } from '../mentions';
 import { MENTION_TONE, SKILL_TONE, TOKEN_ICON } from './chips';
 import { CodeStreamingContext } from './code-streaming';
@@ -182,9 +183,35 @@ function FileLink({ target, className, children }: { target: FileRef; className?
     );
 }
 
+// A number or a word of these letters alone is hardly ever a commit, and each hash is a question to the host.
+const COMMIT_HASH = /^(?=.*[a-f])(?=.*\d)[0-9a-f]{7,40}$/;
+
+/* A hash an agent wrote down, which opens its commit where the host has it. */
+function CommitCode({ hash, cwd, scopeId }: { hash: string; cwd: string; scopeId: string }) {
+    const commit = useHostCommitLink(hash, cwd, scopeId);
+
+    if (commit === null) {
+        return <PlainCode text={hash} />;
+    }
+
+    return (
+        <Tooltip label={commit.subject === '' ? hash : commit.subject}>
+            <button type="button" className="cursor-pointer text-left text-accent select-text" data-commit={hash} onClick={() => commit.open()}>
+                <code className={clsx(INLINE_CODE, 'hover:underline')}>{hash}</code>
+            </button>
+        </Tooltip>
+    );
+}
+
 /* Inline code, which is a file reference often enough that it is worth asking every time. */
 function InlineCode({ text }: { text: string }) {
     const target = useFileLinkTarget(text);
+    const cwd = useFileLinkCwd();
+    const scopeId = useFileLinkScopeId();
+
+    if (cwd !== null && scopeId !== null && COMMIT_HASH.test(text)) {
+        return <CommitCode hash={text} cwd={cwd} scopeId={scopeId} />;
+    }
 
     if (target === null) {
         return <PlainCode text={text} />;

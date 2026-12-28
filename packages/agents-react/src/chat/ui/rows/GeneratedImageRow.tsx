@@ -16,12 +16,12 @@ import { toolStartedAt } from '../../logic/tools';
 import { CHIP_IN_MESSAGE, MENTION_TONE } from '../chips';
 import { useFileLinkCwd, useOpenFileLink } from '../file-links';
 import { HostMenuItems } from '../HostMenuItems';
-import { ROW_GUTTER } from '../icons';
 import { ImageThumb } from '../ImageView';
 import { useFlash } from '../use-flash';
 import { Elapsed } from '../WorkflowAgentLine';
-import { Line, LineChevron } from './Line';
-import { CARD_FRAME, CARD_HEAD, LINE_NAME, LINE_QUIET } from './line-look';
+import { Line } from './Line';
+import { LINE_NAME, LINE_QUIET } from './line-look';
+import { LineCard } from './LineCard';
 import { WorkRow } from './WorkRows';
 
 const SAVED_FLASH_MS = 2000;
@@ -128,27 +128,15 @@ function ReadyImage({ chatId, attachment, prompt, transparent }: { chatId: strin
         </>
     );
 
-    const head = (
-        <button type="button" className={clsx(CARD_HEAD, 'hover:bg-surface-hover')} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-            <span className={ROW_GUTTER}>
-                <Icon icon={ImageIcon} size={12} />
-            </span>
-            <span className="flex min-w-0 grow items-baseline gap-2">
-                <span className={LINE_NAME}>{t('generatedImage.label')}</span>
-                <span className={clsx(LINE_QUIET, 'tabular-nums')}>{detail}</span>
-            </span>
-            <LineChevron open={expanded} />
-        </button>
-    );
-
-    if (!expanded) {
-        return <div className={CARD_FRAME}>{head}</div>;
-    }
-
     return (
-        <div className={CARD_FRAME}>
-            {head}
-            <div className="flex max-w-90 flex-col gap-2 pr-3 pb-3 pl-9">
+        <LineCard
+            icon={<Icon icon={ImageIcon} size={12} />}
+            name={t('generatedImage.label')}
+            detail={detail}
+            open={expanded}
+            onClick={() => setExpanded(!expanded)}
+        >
+            <div className="flex max-w-78 flex-col gap-2">
                 <div
                     className={clsx(
                         'group/image relative',
@@ -234,7 +222,7 @@ function ReadyImage({ chatId, attachment, prompt, transparent }: { chatId: strin
                     </div>
                 )}
             </div>
-        </div>
+        </LineCard>
     );
 }
 

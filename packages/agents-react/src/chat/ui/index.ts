@@ -45,6 +45,7 @@ export type { UiRenderContext, UiRendererProps, UiLinkTarget, UiLiveStatus, UiLi
 export { uiTableColumns, type UiTableColumn } from './intelligent-ui/table-data';
 export { ForksRow } from './rows/ForksRow';
 export { GeneratedImageRow } from './rows/GeneratedImageRow';
+export { LineCard } from './rows/LineCard';
 export { ReportRow, NoteRow, AgentTurnRow, CompactionRow } from './rows/MessageRows';
 export { TaskRow, TaskRowHead } from './rows/TaskRow';
 export { TodosRow } from './rows/TodosRow';

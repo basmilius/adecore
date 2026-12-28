@@ -21,6 +21,8 @@ A link to a pull request or an issue on GitHub draws as a chip with the reposito
 
 A path becomes a link when the host's `fileLinks.target(text, cwd)` finds one. `FileLinkContext` sets the folder for relative paths; the thread sets it to the chat's `cwd`.
 
+A commit hash of 7 to 40 characters in inline code becomes a link when the host's `useCommitLink` knows the commit. Look it up locally: a long thread names many hashes, and each one on screen asks.
+
 ## CodeBlock
 
 A fenced block, highlighted with Shiki in the theme of the host's `code`. The block keeps its size while the grammar loads. An unknown language stays plain text.

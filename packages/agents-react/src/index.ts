@@ -22,6 +22,7 @@ export {
     type ThreadCard,
     type VisualHost,
     type HostMenuAction,
+    type CommitLink,
     type ReplyAuthor,
     type UnknownItemWords,
     type ChatHost,

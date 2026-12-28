@@ -525,6 +525,12 @@ export interface HostSkill {
     readonly icon: AgentMark;
 }
 
+export interface CommitLink {
+    readonly subject: string;
+
+    open(): void;
+}
+
 /* The words of the row an item of a newer host gets, such as naming the app a person updates. */
 export interface UnknownItemWords {
     /* For an item that only shows something. */
@@ -653,6 +659,8 @@ export interface ChatHost {
         target(text: string, cwd: string | null, scopeId?: string | null): FileRef | null;
         open(cwd: string | null, ref: FileRef, scopeId?: string | null): void;
     } | null;
+    /* The commit a hash in inline code names, once the host knows it has that commit; left out, or null, the hash stays code. */
+    useCommitLink?(hash: string, cwd: string, scopeId: string): CommitLink | null;
     /* Renders in a main reply's shell block action group. Rendering must not execute an action. */
     renderShellCodeBlock?: (context: ShellCodeBlockContext) => ReactNode;
     /* Find in a thread; without one the thread has no find. */
