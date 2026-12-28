@@ -7,6 +7,7 @@ export default {
         refreshFailed: 'Could not read limits. Try again.',
         offline: 'Connect to this machine to read limits.',
         lastKnown: 'Last known numbers',
+        lastKnownWhen: 'Last known numbers, {{when}}.',
         title: 'Limits',
         explain: 'The mark shows where usage would be at an even pace. Past the mark, you use it up faster than it resets.',
         loading: 'Loading limits…',

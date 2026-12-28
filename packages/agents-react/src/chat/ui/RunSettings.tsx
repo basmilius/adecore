@@ -34,7 +34,6 @@ import {
 } from 'lucide-react';
 import { Fragment, useContext, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
-import { limitsOfAccount } from '../../agents/account-limits';
 import { AccountDot } from '../../agents/AccountDot';
 import { accountColor, canContinueOn } from '../../agents/accounts';
 import { AgentIcon } from '../../agents/AgentIcon';
@@ -46,15 +45,14 @@ import { useChatHost } from '../../host/host';
 import { useHostMachineLabel } from '../../host/host-hooks';
 import { ChatScopeContext } from '../../scope';
 import { useReportedModelsByProvider } from '../../state/chats';
+import { AccountMenuItem } from '../../usage/AccountMenuItem';
 import { PROVIDER_COLORS } from '../../usage/format';
-import { useUsageLimits } from '../../usage/limits';
 import type { AccountChoice, PlannedAccountChoice } from '../account-choice';
 import { CONTEXT_OPTION, contextFraction, contextSegments, orderOptions, type ContextPart } from '../logic/context-usage';
 import { EFFORT_OPTION } from '../logic/effort';
 import { favoritesFirst, searchModels, shortlistOf, wantsModelSearch } from '../logic/picker-entries';
 import { favoriteModelsOf, toggleFavoriteModel, useChatPreferences } from '../preferences';
 import { isKnownRuntimeMode, RUNTIME_MODES } from '../runtime-modes';
-import { AccountUsage } from './AccountUsage';
 import { ModelMarks } from './ModelMarks';
 
 const MODE_ICONS: Record<RuntimeMode, LucideIcon> = {
@@ -601,7 +599,21 @@ function AccountSubmenu({ provider, account }: { provider: AgentKind; account: A
                                 </span>
                             </Menu.RadioItem>
                         )}
-                        <AccountRows choice={choice} locked={(id) => started && !canContinueOn(choice.accounts, provider, currentId ?? undefined, id)} />
+                        {choice.offered.map((entry) => (
+                            <AccountMenuItem
+                                key={entry.id}
+                                kind={provider}
+                                account={entry.id}
+                                value={entry.id}
+                                mark={<AccountDot color={entry.account.color} />}
+                                name={choice.nameOf(entry)}
+                                disabledReason={
+                                    started && !canContinueOn(choice.accounts, provider, currentId ?? undefined, entry.id)
+                                        ? t('pickers.account.forkToSwitch', { account: choice.nameOf(entry) })
+                                        : null
+                                }
+                            />
+                        ))}
                     </Menu.RadioGroup>
                 </Menu.Group>
                 <Menu.Separator />
@@ -612,34 +624,6 @@ function AccountSubmenu({ provider, account }: { provider: AgentKind; account: A
             </Menu.Popup>
         </Menu.SubmenuRoot>
     );
-}
-
-/* Mounted only while the submenu is open, since asking for the plan windows starts a CLI per account. */
-function AccountRows({ choice, locked }: { choice: Pick<AccountChoice, 'offered' | 'nameOf'>; locked(id: string): boolean }) {
-    const { t } = useTranslation('agent-chat');
-    const limits = useUsageLimits();
-
-    return choice.offered.map((entry) => {
-        const disabled = locked(entry.id);
-
-        const row = (
-            <Menu.RadioItem key={entry.id} value={entry.id} disabled={disabled} className="data-disabled:opacity-50">
-                <span className="flex min-w-0 grow items-center gap-2">
-                    <AccountDot color={entry.account.color} />
-                    <span className="truncate">{choice.nameOf(entry)}</span>
-                    <AccountUsage entry={limitsOfAccount(limits, entry.id)} />
-                </span>
-            </Menu.RadioItem>
-        );
-
-        return disabled ? (
-            <Tooltip key={entry.id} label={t('pickers.account.forkToSwitch', { account: choice.nameOf(entry) })} side="right" sideOffset={12}>
-                {row}
-            </Tooltip>
-        ) : (
-            row
-        );
-    });
 }
 
 /* How full the context is, drawn small enough to sit in the pill beside the window's size. */

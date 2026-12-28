@@ -213,6 +213,13 @@ export function checkedLabel(entry: UsageLimitsProvider, now: number): string | 
     return entry.source === 'event' ? i18next.t('agent-usage:limits.checked.fromTurn', { when }) : when;
 }
 
+/* What the numbers beside a failed read are, and how old. */
+export function lastKnownLabel(entry: UsageLimitsProvider, now: number): string {
+    const age = checkedAge(entry, now);
+
+    return age === null ? `${i18next.t('agent-usage:limits.lastKnown')}.` : i18next.t('agent-usage:limits.lastKnownWhen', { when: formatAgo(age) });
+}
+
 export function explain(provider: UsageLimitsProvider): string | null {
     if (provider.unavailable === null) {
         return provider.windows.length === 0 ? i18next.t('agent-usage:limits.none') : null;

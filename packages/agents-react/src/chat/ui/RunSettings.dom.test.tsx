@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import type { ModelInfo, ProviderAccounts, ProviderInfo } from '@adecore/agent-contracts';
+import type { ModelInfo, ProviderAccounts, ProviderInfo, UsageLimitsProvider } from '@adecore/agent-contracts';
 import { UIProvider } from '@adecore/ui';
 import i18next from 'i18next';
 import { act, useState } from 'react';
@@ -9,6 +9,7 @@ import { ChatScopeContext } from '../../scope';
 import { IDLE_TRANSPORT, testScope } from '../../scope.fixture.test';
 import { useProviderAccountsStore } from '../../state/provider-accounts';
 import { useProvidersStore } from '../../state/providers';
+import { useUsageStore } from '../../state/usage';
 import { usePlannedAccountChoice } from '../account-choice';
 import { RunSettings } from './RunSettings';
 
@@ -56,7 +57,7 @@ const OLD_CLI = {
     models: [MODEL, { ...MODEL, slug: 'newer', name: 'Newer', isDefault: false, minCliVersion: '2.1' }]
 } as unknown as ProviderInfo;
 
-function Planned({ account, provider = CLAUDE }: { account?: string; provider?: ProviderInfo }) {
+function Planned({ account, provider = CLAUDE, started = false }: { account?: string; provider?: ProviderInfo; started?: boolean }) {
     const [open, setOpen] = useState(false);
     const choice = usePlannedAccountChoice('claude', account);
 
@@ -72,20 +73,20 @@ function Planned({ account, provider = CLAUDE }: { account?: string; provider?: 
             onModel={(_, slug) => models.push(slug)}
             onOption={() => undefined}
             onMode={() => undefined}
-            account={choice === null ? null : { choice, started: false, onPick: (id) => picked.push(id), onDefault: () => picked.push(null) }}
+            account={choice === null ? null : { choice, started, onPick: (id) => picked.push(id), onDefault: () => picked.push(null) }}
             kbd={null}
             side="bottom"
         />
     );
 }
 
-async function draw(account?: string, provider: ProviderInfo = CLAUDE): Promise<void> {
+async function draw(account?: string, provider: ProviderInfo = CLAUDE, started = false): Promise<void> {
     await act(async () =>
         root.render(
             <UIProvider i18n={i18next}>
                 <ChatHostProvider host={{}}>
                     <ChatScopeContext.Provider value={scope}>
-                        <Planned provider={provider} {...(account === undefined ? {} : { account })} />
+                        <Planned provider={provider} started={started} {...(account === undefined ? {} : { account })} />
                     </ChatScopeContext.Provider>
                 </ChatHostProvider>
             </UIProvider>
@@ -125,6 +126,7 @@ afterEach(async () => {
     container.remove();
     useProvidersStore.getState().forget(SCOPE);
     useProviderAccountsStore.getState().forget(SCOPE);
+    useUsageStore.getState().forget(SCOPE);
 });
 
 test('without a chat the window size reads as a word, and the menu holds no context meter', async () => {
@@ -155,6 +157,38 @@ test('the default account can be picked back, also from an account the machine n
     await click(accountTrigger());
     await click(accountRow('Default account'));
     expect(picked).toEqual([null]);
+});
+
+test('an account that cannot open the conversation says so in its one tooltip, and still shows its use', async () => {
+    const reading = (id: string, used: number): UsageLimitsProvider => ({
+        kind: 'claude',
+        account: { id, label: id },
+        plan: 'max',
+        checkedAt: Date.now(),
+        source: 'probe',
+        windows: [{ id: 'weekly', kind: 'weekly', label: 'Weekly', used, resetsAt: null, durationMs: null }],
+        cost: null,
+        unavailable: null
+    });
+
+    useUsageStore.getState().setLimits(SCOPE, { providers: [reading('claude', 0.4), reading('claude_work', 0.7)] });
+    await draw('claude', CLAUDE, true);
+    await click(pill());
+    await click(accountTrigger());
+    expect(accountRow('Work')?.textContent).toBe('Work70%');
+    expect(accountRow('Work')?.getAttribute('aria-disabled')).toBe('true');
+    expect(accountRow('Personal')?.getAttribute('aria-disabled')).not.toBe('true');
+
+    const tooltips = () => [...document.querySelectorAll('[role="tooltip"]')].map((tooltip) => tooltip.textContent);
+
+    await act(async () => accountRow('Work')!.focus());
+    expect(tooltips()).toEqual(['Work cannot open this conversation. Fork the chat to continue on Work.']);
+
+    await act(async () => accountRow('Personal')!.focus());
+    expect(tooltips()).toEqual(['Weekly40%-']);
+
+    await click(accountRow('Work'));
+    expect(picked).toEqual([]);
 });
 
 test('a model the CLI is too old for says what it needs and cannot be picked', async () => {

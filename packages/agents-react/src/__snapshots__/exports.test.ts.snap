@@ -406,6 +406,7 @@ exports[`the public API ./testing exports these names 1`] = `
 exports[`the public API ./usage exports these names 1`] = `
 [
   "AccountLimitsList",
+  "AccountMenuItem",
   "LimitsList",
   "UsageDialog",
   "UsageLimits",
@@ -414,6 +415,7 @@ exports[`the public API ./usage exports these names 1`] = `
   "UsagePane",
   "WindowBar",
   "niceScale",
+  "type AccountMenuItemProps",
   "type LimitAccount",
   "useLimitGroups",
   "useMoney",
