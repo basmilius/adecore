@@ -203,11 +203,19 @@ function CommitCode({ hash, cwd, scopeId }: { hash: string; cwd: string; scopeId
     );
 }
 
+/* Set for the words of a link, where code is no link of its own: a button may not stand inside an anchor. */
+const InLinkContext = createContext(false);
+
 /* Inline code, which is a file reference often enough that it is worth asking every time. */
 function InlineCode({ text }: { text: string }) {
+    const inLink = useContext(InLinkContext);
     const target = useFileLinkTarget(text);
     const cwd = useFileLinkCwd();
     const scopeId = useFileLinkScopeId();
+
+    if (inLink) {
+        return <PlainCode text={text} />;
+    }
 
     if (cwd !== null && scopeId !== null && COMMIT_HASH.test(text)) {
         return <CommitCode hash={text} cwd={cwd} scopeId={scopeId} />;
@@ -245,16 +253,18 @@ function hrefPath(href: string): string {
 function MarkdownLink({ href, children }: { href?: string; children?: ReactNode }) {
     const target = useFileLinkTarget(hrefPath(href ?? ''));
 
-    if (target !== null) {
-        return (
-            <FileLink target={target} className="text-accent underline underline-offset-2">
-                {children}
-            </FileLink>
-        );
-    }
-
-    // A file nothing here can open is no address a browser should follow.
-    return <ExternalLink href={href !== undefined && isFileHref(href) ? '' : href}>{children}</ExternalLink>;
+    return (
+        <InLinkContext value>
+            {target !== null ? (
+                <FileLink target={target} className="text-accent underline underline-offset-2">
+                    {children}
+                </FileLink>
+            ) : (
+                // A file nothing here can open is no address a browser should follow.
+                <ExternalLink href={href !== undefined && isFileHref(href) ? '' : href}>{children}</ExternalLink>
+            )}
+        </InLinkContext>
+    );
 }
 
 function ExternalLink({ href, children }: { href?: string; children?: ReactNode }) {

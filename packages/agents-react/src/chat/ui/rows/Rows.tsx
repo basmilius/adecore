@@ -101,7 +101,7 @@ export function Row({ row, chatId, latestCard, toggleGroup, toggleTurn, toggleSu
             return isImageGeneration(row.tool) ? (
                 <GeneratedImageRow chatId={chatId} tool={row.tool} thought={row.thought} />
             ) : (
-                <WorkLiveRow chatId={chatId} tool={row.tool} />
+                <WorkLiveRow chatId={chatId} tool={row.tool} nested={row.nested === true} />
             );
         case 'workflow':
             return <WorkflowRow chatId={chatId} tool={row.tool} workflow={row.workflow} onOpenAgent={openConversation} />;
@@ -119,6 +119,7 @@ export function Row({ row, chatId, latestCard, toggleGroup, toggleTurn, toggleSu
         case 'work-group':
             return (
                 <WorkGroupRow
+                    chatId={chatId}
                     tools={row.tools}
                     summary={row.summary}
                     look={row.look}

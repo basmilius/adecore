@@ -356,53 +356,70 @@ interface ToolRun {
     tools: ChatToolItem[];
 }
 
+const OPEN_BY_ITSELF = ':open';
+
+function openByItself(id: string): string {
+    return `${id}${OPEN_BY_ITSELF}`;
+}
+
+/* Whether what `toggleId` belongs to stands open until a person closes it, so its id among the toggled ones means closed. */
+export function opensByItself(toggleId: string): boolean {
+    return toggleId.endsWith(OPEN_BY_ITSELF);
+}
+
+function callRow(tool: ChatToolItem): TimelineRow {
+    return tool.state === 'running' ? { kind: 'work-live', id: tool.id, tool } : { kind: 'work', id: tool.id, tool };
+}
+
 /*
- * Draws the run gathered so far. A thought alone and a single call are lines of their own; two calls or
- * more, or a call under a thought, are one line that lists them. A call still running stands in full
- * under that line and counts in it once it is done.
+ * Draws the run gathered so far. A thought alone and a single call are lines of their own; two calls or more, or
+ * a call under a thought, are one line that lists them. A running call counts in that line from its start, so the
+ * line stays where it is while calls come and go.
  */
 function flushTools(run: ToolRun, rows: TimelineRow[], options: TimelineOptions, live: boolean, trace?: TurnTrace): void {
     const { thought } = run;
     const tools = run.tools.splice(0);
+    const [first] = tools;
     run.thought = null;
 
-    const settled = tools.filter((tool) => tool.state !== 'running');
-    const titled = thought !== null && settled.length > 0;
-
-    if (thought !== null && !titled) {
-        rows.push({ kind: 'thinking', id: thought.id, item: thought });
-    }
-
-    if (settled.length === 1 && !titled) {
-        rows.push({ kind: 'work', id: settled[0]!.id, tool: settled[0]! });
-    } else if (settled.length > 0) {
-        const id = `group-${settled[0]!.id}`;
-        // While the turn runs a failure is worth seeing at once. A key per way it opens by itself, so what a person did then never opens it afterwards.
-        const opens = live && settled.some(toolFailed);
-        const toggleId = opens ? `${id}:open` : id;
-        const toggled = options.expandedGroups.has(toggleId);
-        const expanded = toggled !== opens;
-        const looked = lookSummary(settled, options.commandLooks, options.toolLooks);
-
-        trace?.groupStates.push({ id: toggleId, expanded: toggled });
-
-        rows.push({
-            kind: 'work-group',
-            id,
-            tools: settled,
-            summary: looked?.summary ?? summarizeGroup(settled, options.commandLooks, options.toolLooks),
-            expanded,
-            toggleId,
-            ...(looked === null ? {} : { look: looked.look }),
-            ...(titled ? { thought } : {})
-        });
-
-        if (expanded) {
-            rows.push(...settled.map((tool): TimelineRow => ({ kind: 'work', id: tool.id, tool, nested: true })));
+    if (first === undefined) {
+        if (thought !== null) {
+            rows.push({ kind: 'thinking', id: thought.id, item: thought });
         }
+
+        return;
     }
 
-    rows.push(...tools.filter((tool) => tool.state === 'running').map((tool): TimelineRow => ({ kind: 'work-live', id: tool.id, tool })));
+    if (tools.length === 1 && thought === null) {
+        rows.push(callRow(first));
+
+        return;
+    }
+
+    const id = `group-${first.id}`;
+    // While the turn runs a failure is worth seeing at once. A key per way it opens by itself, so what a person did then never opens it afterwards.
+    const opens = live && tools.some(toolFailed);
+    const toggleId = opens ? openByItself(id) : id;
+    const toggled = options.expandedGroups.has(toggleId);
+    const expanded = toggled !== opens;
+    const looked = lookSummary(tools, options.commandLooks, options.toolLooks);
+
+    trace?.groupStates.push({ id: toggleId, expanded: toggled });
+
+    rows.push({
+        kind: 'work-group',
+        id,
+        tools,
+        summary: looked?.summary ?? summarizeGroup(tools, options.commandLooks, options.toolLooks),
+        expanded,
+        toggleId,
+        ...(looked === null ? {} : { look: looked.look }),
+        ...(thought === null ? {} : { thought })
+    });
+
+    if (expanded) {
+        rows.push(...tools.map((tool): TimelineRow => ({ ...callRow(tool), nested: true }) as TimelineRow));
+    }
 }
 
 /*
@@ -456,7 +473,7 @@ function todosRowOf(items: readonly ChatThreadItem[], running: boolean, options:
 
     // A key per way it opens by itself, so what a person did to the open list never opens the finished one.
     const closes = !running && todos.every((todo) => todo.state === 'done');
-    const toggleId = closes ? tool.id : `${tool.id}:open`;
+    const toggleId = closes ? tool.id : openByItself(tool.id);
     const toggled = options.expandedGroups.has(toggleId);
 
     trace?.groupStates.push({ id: toggleId, expanded: toggled });
@@ -870,7 +887,7 @@ function deriveActiveChunk(
             kind: 'working',
             id: `working-${turnId}`,
             turnId,
-            startedAt: turn?.createdAt ?? Date.now(),
+            startedAt: turn?.createdAt ?? chunkItems[0]?.createdAt ?? Date.now(),
             counts: turnCounts(work, options.commandLooks, options.toolLooks)
         });
     }

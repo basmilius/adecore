@@ -157,10 +157,10 @@ export function RefRenderer({ node, children, context }: UiRendererProps<UiProps
     const domain = uiUrlDomain(url);
 
     const chip =
-        repo !== null ? (
-            <RepoChip link={repo} url={url} text="" onOpen={openUrl === undefined ? undefined : () => openUrl(url)} />
-        ) : openUrl === undefined ? (
-            domain
+        openUrl === undefined ? (
+            (repo?.label ?? domain)
+        ) : repo !== null ? (
+            <RepoChip link={repo} url={url} text="" onOpen={() => openUrl(url)} />
         ) : (
             <Tooltip label={url}>
                 <button type="button" className={clsx(CHIP_IN_MESSAGE, MENTION_TONE, 'hover:underline')} onClick={() => openUrl(url)}>

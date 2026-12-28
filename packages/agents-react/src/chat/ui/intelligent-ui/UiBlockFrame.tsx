@@ -264,9 +264,12 @@ export function UiBlockFrame({ nodes, phase, draw, context, children, className,
             return;
         }
 
-        const primary = event.currentTarget.querySelector<HTMLButtonElement>('[data-ui-primary-choice]');
+        // A choice in a folded card or a closed tab is out of sight, so the key may not send it.
+        const primary = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('[data-ui-primary-choice]')].find(
+            (choice) => choice.closest('[hidden]') === null
+        );
 
-        if (primary !== null) {
+        if (primary !== undefined) {
             event.preventDefault();
             primary.click();
         }

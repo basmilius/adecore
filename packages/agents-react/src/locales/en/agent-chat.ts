@@ -358,6 +358,8 @@ export default {
     group: {
         failed_one: '{{count}} failed',
         failed_other: '{{count}} failed',
+        running_one: '{{count}} running',
+        running_other: '{{count}} running',
         tools: {
             Read_one: '{{count}} file',
             Read_other: '{{count}} files',

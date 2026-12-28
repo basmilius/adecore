@@ -391,24 +391,23 @@ export function WorkRow({ tool, chatId, nested, detail, icon, label, failed = to
 }
 
 /*
- * A call still running, in full: its time counts on the line and what it prints stands under it, until a person closes
- * that. One that waits for a permission says so, since the request itself stands at the composer.
+ * A call still running: its time counts on the line, and what it prints stands under it once a person opens it, so a line
+ * never grows by itself. One that waits for a permission says so, since the request itself stands at the composer.
  */
-export function WorkLiveRow({ chatId, tool: derived }: { chatId: string; tool: ChatToolItem }) {
-    // Null until a person chose, while the output shows by itself.
-    const [chosen, setChosen] = useState<boolean | null>(null);
+export function WorkLiveRow({ chatId, tool: derived, nested }: { chatId: string; tool: ChatToolItem; nested?: boolean }) {
+    const [chosen, setChosen] = useState(false);
     const tool = useCurrentItem(chatId, derived);
     const tail = liveOutput(tool);
     const { commandLooks, toolLooks } = useChatHost();
     const run = lookRunOf(tool, commandLooks, toolLooks);
-    const awaiting = useAwaitsApproval(chatId, tool.toolUseId);
+    const awaiting = useAwaitsApproval(chatId, [tool]);
     const { t } = useTranslation('agent-chat');
     const copyCommand = useCopyCommand(shellCommand(tool.name, tool.input));
     const opens = hasToolBody(tool) || tail !== null;
-    const open = opens && (chosen ?? tail !== null);
+    const open = opens && chosen;
 
     return (
-        <div ref={threadMenuActions([copyCommand])}>
+        <div ref={threadMenuActions([copyCommand])} className={nested ? LINE_CHILDREN : undefined}>
             <Line
                 icon={awaiting ? <Icon icon={Hand} size={12} /> : <Spinner size={12} className="text-status-running" />}
                 tone={awaiting ? 'waiting' : undefined}
@@ -424,7 +423,7 @@ export function WorkLiveRow({ chatId, tool: derived }: { chatId: string; tool: C
             >
                 {run === null ? <CallWords tool={tool} live /> : <LookWords run={run} chatId={chatId} live />}
             </Line>
-            {open && chosen === true && hasToolBody(tool) && <ToolBody tool={tool} chatId={chatId} />}
+            {open && hasToolBody(tool) && <ToolBody tool={tool} chatId={chatId} />}
             {open && tail !== null && (
                 <ScrollArea
                     render={<pre />}
@@ -438,7 +437,33 @@ export function WorkLiveRow({ chatId, tool: derived }: { chatId: string; tool: C
     );
 }
 
+/* What a run is at: the words of its one running call, or how many run side by side. */
+function RunningWords({ running, chatId }: { running: readonly ChatToolItem[]; chatId: string | undefined }) {
+    const { t } = useTranslation('agent-chat');
+    const { commandLooks, toolLooks } = useChatHost();
+    const [tool] = running;
+
+    if (tool === undefined) {
+        return null;
+    }
+
+    if (running.length > 1) {
+        return <span className={clsx(LINE_QUIET, 'tabular-nums')}>{t('group.running', { count: running.length })}</span>;
+    }
+
+    const run = lookRunOf(tool, commandLooks, toolLooks);
+
+    return (
+        <span className={clsx(LINE_QUIET, 'flex items-baseline gap-2')}>
+            {run === null ? <CallWords tool={tool} live={false} /> : <LookWords run={run} chatId={chatId ?? ''} live={false} />}
+        </span>
+    );
+}
+
 interface WorkGroupRowProps {
+    /* The chat the calls are in, which knows whether one waits for a permission. */
+    chatId?: string;
+    /* In the order they were made, a running one included. */
     tools: ChatToolItem[];
     summary: string;
     look?: Look | undefined;
@@ -449,26 +474,44 @@ interface WorkGroupRowProps {
 }
 
 /*
- * A run of settled calls as one line, "4 files, 2 searches"; opening it lists every call. The thought that led to them
- * comes first where there is one, and the count follows it.
+ * A run of calls as one line, "4 files, 2 searches"; opening it lists every call. The thought that led to them comes first
+ * where there is one, and the count follows it. While a call runs the line says which and for how long, in the same place.
  */
-export function WorkGroupRow({ tools, summary, look, thought, expanded, onToggle }: WorkGroupRowProps) {
+export function WorkGroupRow({ chatId, tools, summary, look, thought, expanded, onToggle }: WorkGroupRowProps) {
     const { t } = useTranslation('agent-chat');
     const failed = tools.filter(toolFailed).length;
+    const running = tools.filter((tool) => tool.state === 'running');
+    const awaiting = useAwaitsApproval(chatId, running);
     const reasoning = thought === undefined ? null : splitThought(thought.text);
-    const icon = reasoning !== null ? <Icon icon={Brain} size={12} /> : look === undefined ? toolIcon(tools[0]!.name) : <look.Mark size={12} />;
+    let icon = reasoning !== null ? <Icon icon={Brain} size={12} /> : look === undefined ? toolIcon(tools[0]!.name) : <look.Mark size={12} />;
+
+    if (awaiting) {
+        icon = <Icon icon={Hand} size={12} />;
+    } else if (running.length > 0) {
+        icon = <Spinner size={12} className="text-status-running" />;
+    }
 
     return (
         <div data-find-item={thought?.id}>
             <Line
                 icon={icon}
-                side={failed > 0 ? <span className="shrink-0 text-status-error tabular-nums">{t('group.failed', { count: failed })}</span> : undefined}
+                tone={awaiting ? 'waiting' : undefined}
+                side={
+                    <>
+                        {failed > 0 && <span className="shrink-0 text-status-error tabular-nums">{t('group.failed', { count: failed })}</span>}
+                        {awaiting ? (
+                            <span className="shrink-0 text-status-needs-you">{t('work.awaitingApproval')}</span>
+                        ) : (
+                            running.length > 0 && <Elapsed startedAt={Math.min(...running.map(toolStartedAt))} />
+                        )}
+                    </>
+                }
                 time={thought?.createdAt ?? tools[0]!.createdAt}
                 open={expanded}
                 onToggle={onToggle}
             >
                 {reasoning === null ? (
-                    <span className="min-w-0 truncate tabular-nums">{summary}</span>
+                    <span className={clsx('tabular-nums', running.length > 0 ? 'shrink-0' : 'min-w-0 truncate')}>{summary}</span>
                 ) : (
                     <>
                         <span data-find-field="text" className={clsx('min-w-0 truncate', expanded && 'font-medium text-text')}>
@@ -477,6 +520,8 @@ export function WorkGroupRow({ tools, summary, look, thought, expanded, onToggle
                         <span className={clsx(LINE_QUIET, 'shrink-0 tabular-nums')}>{summary}</span>
                     </>
                 )}
+                {/* Opened, the running call has a line of its own, and a title would change its length with every command. */}
+                {!expanded && reasoning === null && <RunningWords running={running} chatId={chatId} />}
             </Line>
             {expanded && reasoning !== null && reasoning.body !== '' && (
                 <div className={LINE_CHILDREN}>

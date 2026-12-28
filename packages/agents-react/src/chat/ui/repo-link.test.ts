@@ -22,6 +22,7 @@ test('is nothing for an address that only looks like one', () => {
     for (const url of [
         'https://github.com/sam/weather-station',
         'https://github.com/sam/weather-station/pull/new',
+        'https://github.com/sam/weather-station/pull/222/../../../../other/page',
         'https://github.com.example.com/sam/weather-station/pull/222',
         'https://example.com/github.com/sam/weather-station/pull/222',
         '#222',

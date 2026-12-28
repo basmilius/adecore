@@ -43,7 +43,7 @@ import {
     EARLIER_ROW
 } from '../logic/scrubber';
 import { createTimedRowKeeper, timedRowsOf, withTimedRows } from '../logic/thread-cards';
-import { createRowKeeper, createTimelineDeriver, findSubagentBranch, latestCardOf } from '../logic/timeline';
+import { createRowKeeper, createTimelineDeriver, findSubagentBranch, latestCardOf, opensByItself } from '../logic/timeline';
 import {
     EMPTY_TARGET,
     readTimelineTarget,
@@ -315,6 +315,7 @@ export function Timeline({
     }, []);
 
     const groups = useToggleSet(stopFollowing);
+    const { add: addGroup, remove: removeGroup } = groups;
     const turns = useToggleSet(stopFollowing);
     const subagents = useToggleSet(stopFollowing);
     const scrollGeometry = useRef({ top: 0, height: 0, viewport: 0 });
@@ -709,7 +710,8 @@ export function Timeline({
                 return virtualizer.getVirtualItems().find((virtualRow) => virtualRow.end > top)?.index ?? 0;
             },
             openTurn: turns.add,
-            openGroup: groups.add,
+            // In the set of one that opens by itself, an id means a person closed it.
+            openGroup: (id) => (opensByItself(id) ? removeGroup(id) : addGroup(id)),
             openSubagent: subagents.add,
             // A row already on screen stays put; the find scrolls to the match itself once it is drawn.
             scrollToRow: (index) => {
@@ -723,7 +725,7 @@ export function Timeline({
             coveredHeight: () => coveredHeightRef.current,
             stopFollowing
         }),
-        [chatId, onMainAgent, rows, items, order, virtualizer, turns.add, groups.add, subagents.add, stopFollowing]
+        [chatId, onMainAgent, rows, items, order, virtualizer, turns.add, addGroup, removeGroup, subagents.add, stopFollowing]
     );
 
     const chatFind = useHostTimelineFind(findOptions);

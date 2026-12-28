@@ -9,8 +9,13 @@ export interface RepoLink {
 
 const REPO_URL = /^https:\/\/(?:www\.)?github\.com\/([\w.-]+)\/([\w.-]+)\/(pull|issues)\/(\d{1,10})(?=[/?#]|$)/i;
 
+/* The address a browser would open, so a path that climbs out of the repository names no pull request. */
+function resolved(url: string): string {
+    return URL.canParse(url) ? new URL(url).href : '';
+}
+
 export function repoLink(url: string): RepoLink | null {
-    const [, , repo, path, number] = REPO_URL.exec(url) ?? [];
+    const [, , repo, path, number] = REPO_URL.exec(resolved(url)) ?? [];
 
     if (repo === undefined || path === undefined || number === undefined) {
         return null;

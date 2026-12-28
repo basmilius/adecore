@@ -85,9 +85,10 @@ describe('deriveTimelineRows', () => {
 
         const working = ['working', 'working-t1'];
 
-        expect(rowsOf('done', 'running', 'running')).toEqual([working, ['work', 'first'], ['work-live', 'second'], ['work-live', 'third']]);
-        expect(rowsOf('done', 'done', 'running')).toEqual([working, ['work-group', 'group-first'], ['work-live', 'third']]);
-        expect(rowsOf('done', 'done', 'done')).toEqual([working, ['work-group', 'group-first']]);
+        const line = [working, ['work-group', 'group-first']];
+        expect(rowsOf('running', 'running', 'running')).toEqual(line);
+        expect(rowsOf('done', 'running', 'running')).toEqual(line);
+        expect(rowsOf('done', 'done', 'done')).toEqual(line);
         expect(rowsOf('done', 'done', 'running', new Set(['group-first']))).toEqual([
             working,
             ['work-group', 'group-first'],
@@ -285,7 +286,7 @@ describe('deriveTimelineRows', () => {
         expect(everything.map((row) => row.kind)).toEqual(['user', 'turn-fold', 'work-group', 'work', 'work', 'work', 'assistant', 'changed-files']);
     });
 
-    test('the active turn opens with its header and shows a running call in full', () => {
+    test('the active turn opens with its header and counts a running call in the line of the calls before it', () => {
         const active: ChatThreadItem[] = [
             { id: 't2', kind: 'turn', createdAt: 1, turnId: 't2', state: 'running', endedAt: null, costUsd: 0 },
             { id: 'u2', kind: 'user', createdAt: 1, turnId: 't2', text: 'go' },
@@ -295,7 +296,8 @@ describe('deriveTimelineRows', () => {
         ];
 
         const rows = deriveTimelineRows(active, { ...options, activeTurnId: 't2' });
-        expect(rows.map((row) => row.kind)).toEqual(['user', 'working', 'work', 'work-live', 'assistant']);
+        expect(rows.map((row) => row.kind)).toEqual(['user', 'working', 'work-group', 'assistant']);
+        expect(rows[2]).toMatchObject({ summary: '2 commands', expanded: false });
     });
 
     test('a turn the agent started itself opens with a header line instead of a user bubble', () => {
@@ -849,13 +851,13 @@ describe('a thought before calls', () => {
             expandedGroups: new Set(expanded ? ['group-r1'] : [])
         });
 
-        expect(rows.map((row) => row.kind)).toEqual(['user', 'working', 'work-group', ...(expanded ? ['work' as const] : []), 'work-live']);
+        expect(rows.map((row) => row.kind)).toEqual(['user', 'working', 'work-group', ...(expanded ? (['work', 'work-live'] as const) : [])]);
         expect(rows[2]).toMatchObject({ id: 'group-r1', thought: { id: 'k1' }, expanded });
     });
 
-    test('stays a line of its own until a call it led to is done', () => {
+    test('stays a line of its own until it led to a call', () => {
         expect(kinds([running, asked, thought('k1')])).toEqual(['user', 'working', 'thinking']);
-        expect(kinds([running, asked, thought('k1'), call('r1', 'running')])).toEqual(['user', 'working', 'thinking', 'work-live']);
+        expect(kinds([running, asked, thought('k1'), call('r1', 'running')])).toEqual(['user', 'working', 'work-group']);
     });
 
     test('goes along with an image being made right after it, and with none that comes after other calls', () => {

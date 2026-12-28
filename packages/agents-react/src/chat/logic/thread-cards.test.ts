@@ -106,7 +106,7 @@ describe('visuals among the rows', () => {
         const rows = deriveTimelineRows(running, { ...options, activeTurnId: 't2' });
 
         const timed = timedRowsOf([], [visual('early', 3000), visual('late', 9000)], null);
-        expect(shape(withTimedRows(rows, timed))).toEqual(['user', 'working', 'work-group', 'visual-early', 'work-live', 'visual-late']);
+        expect(shape(withTimedRows(rows, timed))).toEqual(['user', 'working', 'work-group', 'visual-early', 'visual-late']);
         const opened = deriveTimelineRows(running, { ...options, activeTurnId: 't2', expandedGroups: new Set(['group-b3']) });
         expect(shape(withTimedRows(opened, timed))).toEqual(['user', 'working', 'work-group', 'work', 'visual-early', 'work', 'work-live', 'visual-late']);
     });

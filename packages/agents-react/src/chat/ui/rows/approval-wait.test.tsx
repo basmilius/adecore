@@ -11,7 +11,7 @@ import { testScope } from '../../../scope.fixture.test';
 import { useChats } from '../../../state/chats';
 import { emptyPromptDraft } from '../../prompts/logic/prompts';
 import { ApprovalBody } from '../../prompts/ui/ApprovalBody';
-import { WorkLiveRow } from './WorkRows';
+import { WorkGroupRow, WorkLiveRow } from './WorkRows';
 
 const scope = testScope('approval-wait-test');
 
@@ -81,6 +81,32 @@ test('a call that waits on the person says so instead of counting the wait as ru
     expect(running.text).not.toContain('waiting for you');
     expect(running.text).toMatch(/\d/);
     await running.done();
+});
+
+test('the line of a run says which call it is at, and turns to the person while that call waits', async () => {
+    const done = { ...tool, id: 'done', toolUseId: 'done', input: { command: 'ls' }, state: 'done' } as ChatToolItem;
+    const row = (tools: ChatToolItem[], expanded = false) => (
+        <WorkGroupRow chatId="chat" tools={tools} summary="2 commands" expanded={expanded} onToggle={() => {}} />
+    );
+
+    useChats.getState().reset(scope.keyOf('chat'), info, [done, tool]);
+    const running = await render(row([done, tool]));
+    expect(running.text).toMatch(/2 commands.*ruimte-context list.*\d/);
+    await running.done();
+
+    const several = await render(row([{ ...done, state: 'running' }, tool]));
+    expect(several.text).toContain('2 running');
+    expect(several.text).not.toContain('ruimte-context list');
+    await several.done();
+
+    const opened = await render(row([done, tool], true));
+    expect(opened.text).not.toContain('ruimte-context list');
+    await opened.done();
+
+    useChats.getState().reset(scope.keyOf('chat'), info, [done, tool, approvalOf(null)]);
+    const waiting = await render(row([done, tool]));
+    expect(waiting.text).toContain('waiting for you');
+    await waiting.done();
 });
 
 test('an approval leaves out a description that only repeats its command', async () => {

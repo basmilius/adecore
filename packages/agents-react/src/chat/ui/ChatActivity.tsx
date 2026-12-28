@@ -85,7 +85,6 @@ export function ChatActivity({ chatId, workflows: showsWorkflows = true }: { cha
                             )
                         }
                         label={label}
-                        heading={t('activity.subagents', { count: subagents.length })}
                     >
                         <SubagentRows chatId={chatId} items={subagents} />
                     </Flyout>
@@ -118,16 +117,15 @@ export function StatusIcon({ word }: { word: StatusWord }) {
     return <Icon icon={look.icon} size={14} className={clsx('shrink-0', look.tone, look.spins && 'animate-spin')} />;
 }
 
-/* A chip that opens a list over it, headed by what the chip says unless the list counts more than the chip does. */
-function Flyout({ icon, label, heading = label, children }: { icon: ReactNode; label: ReactNode; heading?: ReactNode; children: ReactNode }) {
+/* A chip that opens a list over it. The chip already says what the list holds, so the list has no heading. */
+function Flyout({ icon, label, children }: { icon: ReactNode; label: string; children: ReactNode }) {
     return (
         <Popover.Root>
             <Surface render={<Popover.Trigger />} className={CHIP}>
                 {icon}
                 {label}
             </Surface>
-            <Popover.Popup side="top" className="w-80">
-                <div className="px-2.5 pt-1.5 pb-1 text-xs text-text-faint">{heading}</div>
+            <Popover.Popup side="top" className="w-80" aria-label={label}>
                 {children}
             </Popover.Popup>
         </Popover.Root>
@@ -152,12 +150,9 @@ function BackgroundFlyout({ chatId, tasks, icon, label }: { chatId: string; task
                 {icon}
                 {label}
             </Surface>
-            <Popover.Popup side="top" className={opened === null ? 'w-80' : 'w-120'}>
+            <Popover.Popup side="top" className={opened === null ? 'w-80' : 'w-120'} aria-label={label}>
                 {opened === null ? (
-                    <>
-                        <div className="px-2.5 pt-1.5 pb-1 text-xs text-text-faint">{label}</div>
-                        <BackgroundTaskRows chatId={chatId} tasks={tasks} onOpen={setOpened} />
-                    </>
+                    <BackgroundTaskRows chatId={chatId} tasks={tasks} onOpen={setOpened} />
                 ) : (
                     <BackgroundCommand chatId={chatId} task={opened} running={running} onBack={() => setOpened(null)} className="p-1.5" />
                 )}
@@ -189,9 +184,8 @@ function WorkflowFlyout({ chatId, calls }: { chatId: string; calls: readonly Wor
                 <span className="truncate">{pill.label}</span>
                 {calls.length === 1 && <span className="sr-only">, {t(`rows.workflow.${pill.word}`)}</span>}
             </Surface>
-            <Popover.Popup side="top" className="w-96">
-                <div className="px-2.5 pt-1.5 pb-1 text-xs text-text-faint">{t('activity.workflows', { count: calls.length })}</div>
-                <ScrollArea className="max-h-96" viewportClassName="px-2.5 pb-1.5">
+            <Popover.Popup side="top" className="w-96" aria-label={t('activity.workflows', { count: calls.length })}>
+                <ScrollArea className="max-h-96" viewportClassName="px-2.5 py-1.5">
                     {calls.map((call) => (
                         <WorkflowRow key={call.id} chatId={chatId} tool={call} workflow={call.workflow} onOpenAgent={openAgent} place="flyout" />
                     ))}

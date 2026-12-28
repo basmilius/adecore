@@ -145,16 +145,17 @@ function SubagentWork({ chatId, item, work }: { chatId: string; item: ChatSubage
 interface SubagentBodyProps {
     chatId: string;
     item: ChatSubagentItem;
+    task: ReturnType<typeof useHostTask>;
     work: ChatThreadItem[];
     /* Null where there is no conversation to open. */
     onOpen: (() => void) | null;
 }
 
 /* What an agent's line opens to: its steps, what it found, and the way into the whole conversation. */
-function SubagentBody({ chatId, item, work, onOpen }: SubagentBodyProps) {
+function SubagentBody({ chatId, item, task, work, onOpen }: SubagentBodyProps) {
     const { t } = useTranslation('agent-chat');
     const isTask = item.origin === HOST_TASK_ORIGIN;
-    const waits = taskRowStateOf(item, null, useTaskChild(item)) === 'waiting';
+    const waits = taskRowStateOf(item, task, useTaskChild(item)) === 'waiting';
 
     return (
         <>
@@ -230,7 +231,7 @@ export function SubagentRow({ chatId, item, work, expanded, onToggle, onOpenConv
             </div>
             {expanded && (
                 <div className={clsx(LINE_CHILDREN, 'mb-1')}>
-                    <SubagentBody chatId={chatId} item={item} work={work} onOpen={opens} />
+                    <SubagentBody chatId={chatId} item={item} task={task} work={work} onOpen={opens} />
                 </div>
             )}
         </div>

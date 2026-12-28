@@ -180,6 +180,7 @@ exports[`the public API ./chat exports these names 1`] = `
   "type SubagentTrail",
   "type TimelineRow",
   "type TodoItem",
+  "type TurnCounts",
   "type TurnTarget",
   "type WaitingChild",
   "type WaitingOn",

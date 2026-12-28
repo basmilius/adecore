@@ -4,12 +4,12 @@ import { formatNumber } from '@adecore/ui/format';
 import clsx from 'clsx';
 import type { MouseEvent, ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { patchCounts } from '../../logic/patch-counts';
 import { LineCounts } from '../rows/ChangedFilesRow';
 import { LineChevron } from '../rows/Line';
 import { uiFindingStates, uiKindIcon, uiKindTitle } from './block-kind';
 import { uiLinkAction } from './link-action';
 import { uiChildrenOf } from './node-text';
-import { uiPatchCounts } from './patch-clip';
 import type { UiRenderContext } from './render-context';
 import { ShiftsLegend } from './renderers/shifts';
 
@@ -66,7 +66,7 @@ export function UiHeadTotals({ node, context, bar }: { node: UiViewNode; context
         case 'Diff': {
             const diff = context?.diff?.(node.id);
 
-            return diff?.state === 'patch' && !diff.truncated ? <LineCounts {...uiPatchCounts(diff.patch)} /> : null;
+            return diff?.state === 'patch' && !diff.truncated ? <LineCounts {...patchCounts(diff.patch)} /> : null;
         }
         case 'Checks': {
             const checks = uiChildrenOf(node, 'Check');

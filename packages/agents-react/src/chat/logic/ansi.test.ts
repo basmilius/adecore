@@ -1,8 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 import type { ChatToolItem } from '@adecore/agent-contracts';
+import { createPage } from '@adecore/editor/testing';
 import { parseHTML } from 'linkedom';
-import { createElement } from 'react';
+import { act, createElement } from 'react';
+import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { lendPage } from '../../page-globals.fixture.test';
 import { ChatScopeContext } from '../../scope';
 import { testScope } from '../../scope.fixture.test';
 import { AnsiOutput } from '../ui/AnsiOutput';
@@ -227,7 +230,7 @@ describe('ANSI tool output', () => {
         expect(plain('\n\n\n', { tailLines: 12 })).toBe('\n\n');
     });
 
-    test('the live tool row renders its last twelve lines with the buffered color state', () => {
+    test('the live tool row renders its last twelve lines with the buffered color state once it is opened', async () => {
         const scope = testScope('ansi-live-test');
 
         const lines = Array.from({ length: 20 }, (_, i) => `line ${i}`).join('\n');
@@ -246,10 +249,17 @@ describe('ANSI tool output', () => {
             progress: { startedAt: null, description: null, output: `\x1b[32m${lines}\n` }
         };
 
-        const markup = renderToStaticMarkup(createElement(ChatScopeContext.Provider, { value: scope }, createElement(WorkLiveRow, { chatId: 'chat', tool })));
+        const page = createPage();
+        const restoreGlobals = lendPage(page);
+        const root = createRoot(page.host);
+        await act(async () => root.render(createElement(ChatScopeContext.Provider, { value: scope }, createElement(WorkLiveRow, { chatId: 'chat', tool }))));
+        const closed = page.host.querySelector('pre');
+        await act(async () => page.host.querySelector('button')!.click());
+        const output = [...page.host.querySelectorAll('pre')].at(-1)!;
+        await act(async () => root.unmount());
+        restoreGlobals();
 
-        const { document } = parseHTML(markup);
-        const output = document.querySelector('pre')!;
+        expect(closed).toBeNull();
         expect(output.textContent).toBe(Array.from({ length: 12 }, (_, i) => `line ${i + 8}`).join('\n'));
         expect(output.querySelector('span')!.getAttribute('style')).toBe('color:var(--term-ansi-green)');
     });

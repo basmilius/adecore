@@ -101,6 +101,12 @@ describe('a commit hash in inline code', () => {
         expect(asked).toEqual(['studio /work/atlas 30e7316e3', 'studio /work/atlas aaaa1111']);
     });
 
+    test('is plain code in the words of a link, as a path is', () => {
+        const html = draw('[see `30e7316e3`](https://example.com) and [`src/a.ts`](https://example.com)');
+        expect(html).not.toContain('<button');
+        expect(html).toMatch(/<a href="https:\/\/example.com"[^>]*>see <code[^>]*>30e7316e3<\/code>/);
+    });
+
     test('is not looked for in a number, a word, a short hash or plain text', () => {
         const asked: string[] = [];
 

@@ -2,10 +2,11 @@ import type { UiProps } from '@adecore/intelligent-ui';
 import { Button, LazyBoundary, lazyNamed, Spinner } from '@adecore/ui';
 import { useContext, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { patchCounts } from '../../../logic/patch-counts';
 import { LineCounts } from '../../rows/ChangedFilesRow';
 import { uiLinkAction } from '../link-action';
 import { uiReasonText } from '../node-text';
-import { uiClipPatch, uiPatchCounts } from '../patch-clip';
+import { uiClipPatch } from '../patch-clip';
 import { UiHeadContext, type UiDiff, type UiLinkTarget, type UiRenderContext, type UiRendererProps } from '../render-context';
 import { LinkRow, UiLinkChip } from './links';
 
@@ -75,7 +76,7 @@ function OpenDiff({
                             </DiffHead>
                         )}
                     </span>
-                    {!counted && !diff.truncated && <LineCounts {...uiPatchCounts(diff.patch)} />}
+                    {!counted && !diff.truncated && <LineCounts {...patchCounts(diff.patch)} />}
                 </figcaption>
             )}
             {patch.trim() === '' ? (

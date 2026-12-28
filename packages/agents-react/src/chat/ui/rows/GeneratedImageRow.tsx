@@ -251,7 +251,7 @@ export function GeneratedImageRow({ chatId, tool: derived, thought }: { chatId: 
                     icon={<Icon icon={ImageIcon} size={12} />}
                     label={t('generatedImage.generating')}
                     detail={failureText(view.failure, t) ?? ''}
-                    failed
+                    failed={tool.stopped !== true}
                 />
             );
         case 'ready':

@@ -1,5 +1,6 @@
 import { toolFileEdit, type ChatFileChange, type ChatToolItem } from '@adecore/agent-contracts';
 import { isRecord } from '@adecore/utils/record';
+import { patchCounts } from './patch-counts';
 import { toolEntry } from './tool-catalog';
 
 export interface FileChange {
@@ -305,12 +306,9 @@ export function changedLines(tool: ChatToolItem): { added: number; removed: numb
     const patches = unifiedChanges(tool);
 
     if (patches.length > 0) {
-        const lines = patches.flatMap((patch) => patch.diff.split('\n'));
+        const counts = patches.map((patch) => patchCounts(patch.diff));
 
-        return {
-            added: lines.filter((line) => line.startsWith('+') && !line.startsWith('+++')).length,
-            removed: lines.filter((line) => line.startsWith('-') && !line.startsWith('---')).length
-        };
+        return { added: counts.reduce((sum, { added }) => sum + added, 0), removed: counts.reduce((sum, { removed }) => sum + removed, 0) };
     }
 
     const changes = fileChanges(tool.name, tool.input).map((change) => ({ before: linesOf(change.before), after: linesOf(change.after) }));

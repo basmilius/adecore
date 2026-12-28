@@ -97,6 +97,18 @@ test('Checks puts what was not done in sight and folds what was', () => {
     expect(drawn('<Checks><Check>Types</Check></Checks>')).not.toContain(' hidden=""');
 });
 
+test('a check that cannot be drawn stands once among what is left', () => {
+    const markup = drawn('<Checks><Check>Types</Check><Check done={false}>Windows</Check><Hop>Odd one</Hop></Checks>');
+    expect(markup.split('Odd one')).toHaveLength(2);
+    expect(markup).toMatch(/Odd one.*1 done.* hidden="".*Types/s);
+});
+
+test('a pull request is text where the host opens no address', () => {
+    const markup = drawn('<Ref url="https://github.com/sam/weather-station/pull/222" />');
+    expect(markup).toContain('weather-station#222');
+    expect(markup).not.toContain('<a ');
+});
+
 test('Flow numbers its hops and gives every one a place for the time once one has it', () => {
     const markup = drawn('<Flow><Hop at="0 s">Ask</Hop><Hop detail="Then it counts" aside="Else it asks again">Answer</Hop></Flow>');
     expect(markup).toMatch(/0 s.*>1<.*Ask.*>2<.*Answer.*Then it counts.*lucide-split.*Else it asks again/s);

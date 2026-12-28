@@ -4,7 +4,7 @@ import { createPage } from '@adecore/editor/testing';
 import { Activity, act, Profiler } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { ChatThreadInfo, ChatThreadItem } from '../../chat-sink';
-import { ChatHostProvider, type ChatHost, type CommandLook, type ToolLook } from '../../host/host';
+import { ChatHostProvider, type ChatHost, type CommandLook, type TimelineFindOptions, type ToolLook } from '../../host/host';
 import { lendPage } from '../../page-globals.fixture.test';
 import { ChatScopeContext } from '../../scope';
 import { IDLE_TRANSPORT, testScope } from '../../scope.fixture.test';
@@ -1027,6 +1027,52 @@ test('a structural update in the live turn does not re-render an earlier app-car
 
             expect(drawnCards).toEqual([]);
             expect(cardRenders).toBe(initialRenders);
+        },
+        { host }
+    );
+});
+
+test('a find opens a group that opened by itself and a person closed', async () => {
+    const call = (id: string, state: 'done' | 'error'): ChatThreadItem => ({
+        id,
+        kind: 'tool',
+        createdAt: 40,
+        turnId: 'turn-3',
+        toolUseId: id,
+        name: 'Bash',
+        input: { command: id },
+        output: null,
+        state,
+        parentToolUseId: null
+    });
+
+    let options: TimelineFindOptions | null = null;
+
+    const host: Partial<ChatHost> = {
+        useTimelineFind: (given) => {
+            options = given;
+
+            return { open: false, bar: null, reveal: null, hitRows: [], currentRow: null };
+        }
+    };
+
+    const group = () => options!.rows.find((row) => row.kind === 'work-group')!;
+
+    await mounted(
+        { rowHeights: Array.from({ length: 12 }, () => 40), composerHeight: 0 },
+        'turn-3',
+        async ({ page }) => {
+            await act(async () => useChats.getState().apply(KEY, { type: 'item', item: call('ok', 'done') }));
+            await act(async () => useChats.getState().apply(KEY, { type: 'item', item: call('bad', 'error') }));
+            expect(group()).toMatchObject({ expanded: true });
+            await act(async () => options!.openGroup(group().toggleId));
+            expect(group()).toMatchObject({ expanded: true });
+
+            const line = [...page.host.querySelectorAll('button')].find((button) => button.textContent!.includes('2 commands'))!;
+            await act(async () => line.click());
+            expect(group()).toMatchObject({ expanded: false });
+            await act(async () => options!.openGroup(group().toggleId));
+            expect(group()).toMatchObject({ expanded: true });
         },
         { host }
     );

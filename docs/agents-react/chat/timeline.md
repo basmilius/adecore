@@ -17,7 +17,7 @@ The timeline fills its parent and scrolls on its own. Every flex parent down to 
 ## What it draws
 
 - A turn opens with a header: a spinner and the time while it runs, a pause while it waits on the person, and what it did once it is done ("Worked, 2m 12s", "7 steps · 1 thought · 1 error"). A finished turn folds behind it. A turn that failed before it said anything keeps its last error in sight, and one that only replied gets no header.
-- Consecutive settled calls fold into one line ("2 files, 1 command"), with the thought that led to them as its title. The running call stands on a line of its own with its output. A group with a failed call opens by itself while its turn runs.
+- Consecutive calls fold into one line ("2 files, 1 command"), with the thought that led to them as its title. A running call counts in that line from its start: the line names it with its time (under a thought only the time), says how many run when there are more, and turns yellow while it waits for a permission. Opened it lists every call, and a running one opens to its output. A group with a failed call opens by itself while its turn runs.
 - Color is a status: red for an error, yellow for what waits on the person. Everything that went well is gray.
 - The files a turn changed gather in one card under its reply. A subagent's work hangs under its row.
 - The to-do list an agent keeps during a turn is one card, where the agent began it, that follows every change. It stays in sight after the turn and closes once every step is done. A long list folds the finished steps and the ones further on. An agent without a list gets no card. Codex and the agents on [ACP](/agents/acp) report one.
@@ -174,7 +174,7 @@ The `Timeline` draws each `TimelineRow` itself. These rows are exported from `@a
 
 `WorkRow` takes an optional `icon`, `label` and `failed` to name a call in your own words. `toolLine(name, input)` from `@adecore/agents-react/chat` is what a call's line shows: the command, the file or the pattern. `toolSummary(name, input)` prefers the description an agent gave its command.
 
-`WorkingRow({ startedAt, counts?, thinkingTokens?, waitingSince? })` is the header of a running turn. `waitingSince` turns it into "Waiting for you" with the time since. `counts` are the steps, thoughts, questions, subagents, tasks, messages and errors so far.
+`WorkingRow({ startedAt, counts?, thinkingTokens?, waitingSince? })` is the header of a running turn. `waitingSince` turns it into "Waiting for you" with the time since. `counts` is a `TurnCounts`: the steps, thoughts, questions, subagents, tasks, messages and errors so far.
 
 `TodosRow({ todos, running, expanded, onToggle })` draws a to-do list of `TodoItem`s, each a `text` and a `state` (`open`, `active` or `done`). With `running` false the active step shows a pause instead of a spinner. `todosOf(tool)` from `@adecore/agents-react/chat` reads the list out of a tool call, for a line of your own that says which step an agent is on. It returns `null` for a call that holds none.
 
