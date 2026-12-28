@@ -2,7 +2,8 @@ import { describe, expect, test } from 'bun:test';
 import { createElement, type ComponentProps } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { ChatHostProvider, type ChatHost } from '../../host/host';
-import { ChatScopeContext, type ChatScope } from '../../scope';
+import { ChatScopeContext } from '../../scope';
+import { testScope } from '../../scope.fixture.test';
 import { FileLinkContext } from './file-links';
 import { Markdown, MessageMarkdown, ReplyMarkdown } from './Markdown';
 
@@ -77,7 +78,7 @@ describe('a link to a file in markdown', () => {
 });
 
 describe('a commit hash in inline code', () => {
-    const scope = { id: 'studio', keyOf: (chatId: string) => chatId, owns: () => true } as unknown as ChatScope;
+    const scope = testScope('studio');
 
     function draw(text: string, asked: string[] = []): string {
         const useCommitLink: ChatHost['useCommitLink'] = (hash, cwd, scopeId) => {

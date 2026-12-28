@@ -1020,12 +1020,12 @@ export function UnknownRow({ id, waits }: { id: string; waits: boolean }) {
 const NOTE_TONE = { info: undefined, warning: 'waiting', error: 'failed' } as const;
 
 function NoteLine({ id, level, text, from, chatId, stops }: Pick<NoteRowProps, 'id' | 'level' | 'text' | 'from' | 'chatId' | 'stops'>) {
-    // What a person can stop is offered at once, before they look for it.
-    const [open, setOpen] = useState(stops !== undefined);
+    const waits = from !== undefined && id.startsWith(WAITING_NOTE_PREFIX);
+    // What a person can stop or has to answer is offered at once, before they look for it.
+    const [open, setOpen] = useState(waits || stops !== undefined);
     const breakAt = text.indexOf('\n');
     const head = breakAt === -1 ? text : text.slice(0, breakAt);
     const rest = breakAt === -1 ? '' : text.slice(breakAt + 1).trim();
-    const waits = from !== undefined && id.startsWith(WAITING_NOTE_PREFIX);
     const opens = rest !== '' || from !== undefined || stops !== undefined;
     useOpenForFind(id, 'output', setOpen);
 
