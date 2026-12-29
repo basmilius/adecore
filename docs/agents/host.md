@@ -102,6 +102,7 @@ const host = await AgentHost.open({ dataDir, core: (options) => new ChatCore({ .
 | `promptHeardFor(chatId, text)`                                          | What the agent hears in front of a prompt for what its text says, on every way a prompt is sent (a person's message, a steer, a wake). The thread shows none of it, and a slash command hears nothing.                                                 |
 | `hostSkillsFor(chatId)`                                                 | The names of the host's own skills. A message picks them like a CLI's skills and keeps `$name` in its text, but no CLI gets one as a skill to run.                                                                                                     |
 | `cliTitleFor(chatId, title)`                                            | A title the chat's CLI gave its session, pushed as an event or read from its transcript, as the host wants it stored. Without it the title stays as the CLI wrote it.                                                                                  |
+| `toolInputFor(chatId, toolName)` | A `ToolInputListener` for a call whose input the host follows while the model writes it, or undefined for one it does not. See [Following a tool input](#following-a-tool-input). |
 | `hiddenFor(chatId)`                                                     | Leaves the chat out of every list.                                                                                                                                                                                                                     |
 | `openingNotes`, `opened`, `recordExtras`                                | What the host lays down in a loaded chat above its task rows and below them, and keeps in its record beside the thread.                                                                                                                                |
 | `taskRows(chatId)`                                                      | The tasks a chat gave. The core lays a [row](/agents/chats#task-rows) for each when the chat opens and hides them for good on a clear. While one still owes the chat a wake, a goal's check does not send the agent on ([goals](/agents/chats#goals)). |
@@ -110,6 +111,34 @@ const host = await AgentHost.open({ dataDir, core: (options) => new ChatCore({ .
 | `lostWork(chatId, lost)`                                                | Background work a restart took from a chat that no resumed turn tells; see [Restarts](/agents/chats#restarts).                                                                                                                                         |
 
 No hook knows the client. Checking who asks belongs on the wire.
+
+### Following a tool input
+
+Return a `ToolInputListener` from `toolInputFor` to draw what a call will do before it runs. The core asks once as each call of the main agent begins and collects nothing for the others, so name only the tools you draw:
+
+```ts
+import { type ChatCoreOptions, readPartialJsonStrings } from '@adecore/agents/chat';
+
+const hooks: ChatCoreOptions['hooks'] = {
+    toolInputFor: (chatId, toolName) =>
+        toolName !== 'mcp__app__card_show'
+            ? undefined
+            : ({ toolUseId, json, state }) => {
+                  const { id, ui } = readPartialJsonStrings(json, ['id', 'ui']);
+
+                  if (state === 'broken') {
+                      cards.takeBack(chatId, toolUseId);
+                  } else if (id?.complete && ui) {
+                      cards.draw(chatId, toolUseId, id.text, ui.text);
+                  }
+              }
+};
+```
+
+The listener gets a `StreamedToolInput` with the whole raw `json` so far on every piece. `state` is `writing` until the last word on the call, which is `complete` for a whole input and `broken` when the turn, the message or the process ended first. A `complete` call can still be refused or stopped before it runs, which its row in the thread shows. None of this reaches the thread, the log or a client. Only Claude Code streams its inputs.
+
+`readPartialJsonStrings(json, names)` reads top-level string fields out of JSON that stops anywhere, each as a `PartialJsonString` (`text` and `complete`), or `null` before its value begins. It leaves out an escape or an emoji that is only half there and never throws.
+
 
 A host holds a `ChatCore` and gives it its hooks; it does not subclass it. What the host adds beside the core is its own object over `core`, and the state of threads, clients and writes stays private. `ChatCoreOptions.codexSideCommand` is the command of the app-server opened beside a chat to read or fork a thread, for a host whose chats run Codex with more on its command line. The host calls the public methods:
 

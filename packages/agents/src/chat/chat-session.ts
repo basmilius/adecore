@@ -57,6 +57,7 @@ import { isMainAgentOutput, ThreadProjector } from './projector.ts';
 import type { SubagentSettlement } from './subagent-settlement.ts';
 import { subagentSummaries } from './subagent-summary.ts';
 import { ChatThread, refreshStatus } from './thread.ts';
+import { isToolInputEvent, ToolInputStreams, type ToolInputListener } from './tool-input-streams.ts';
 import { UiReplies, type UiReplyHost } from './ui-replies.ts';
 
 /* What a host keeps of a chat's turns in git (or anything like it), so a turn can show what it changed. */
@@ -144,6 +145,8 @@ export interface ChatSessionOptions {
     subagent?(): boolean;
     owesWake?: BackendLaunch['owesWake'];
     onSuggestion?(suggestion: string | null): void;
+    // Who follows the input of a call of this tool while the model writes it, asked as each call begins; it reaches no thread, log or client.
+    toolInput?(toolName: string): ToolInputListener | undefined;
     promptNotes?: PromptNotes;
     // What the agent hears in front of a real prompt, a steered one too, read from its own text; the thread shows none of it.
     promptHeard?(text: string): readonly string[];
@@ -431,11 +434,14 @@ export class ChatSession {
     private readonly queuedBriefs = new Map<string, string>();
     private readonly capturedUiAccess: Map<string, unknown>;
     private readonly uiReplies: UiReplies;
+    // Null when the host follows no input, so the backend reports none.
+    private readonly toolInputs: ToolInputStreams | null;
     private readonly clock: Clock;
 
     constructor(options: ChatSessionOptions) {
         this.options = options;
         this.clock = options.clock ?? systemClock;
+        this.toolInputs = options.toolInput ? new ToolInputStreams((toolName) => options.toolInput?.(toolName)) : null;
         this.resumedForNaming = options.info.agentSessionId !== null;
         this.namingFailed = this.resumedForNaming && options.info.suggestedTitle === undefined;
         this.pendingPreambles = options.preambles ?? [];
@@ -2223,6 +2229,7 @@ export class ChatSession {
     /* Ends the process and stops listening to it, as the host goes down; the thread stays as it is. */
     freeze(): void {
         this.uiReplies.clear();
+        this.toolInputs?.breakOff();
         this.clearStartWarning();
         this.clearQuietWatch();
         this.clearWorkflowWarnings();
@@ -2233,6 +2240,7 @@ export class ChatSession {
     /* Ends the CLI and everything it started; settles once it exited or was sent the SIGKILL and no checkpoint asks git any more. */
     dispose(): Promise<void> {
         this.uiReplies.clear();
+        this.toolInputs?.breakOff();
         this.clearStartWarning();
         this.clearQuietWatch();
         this.clearWorkflowWarnings();
@@ -3347,6 +3355,7 @@ export class ChatSession {
             ...(this.options.promptSuggestions?.() ? { promptSuggestions: true } : {}),
             ...(this.options.subagent?.() ? { subagent: true } : {}),
             ...(this.options.owesWake ? { owesWake: this.options.owesWake } : {}),
+            ...(this.toolInputs ? { toolInputs: true } : {}),
             ...(this.options.spawn ? { spawn: this.options.spawn } : {})
         };
 
@@ -3426,6 +3435,8 @@ export class ChatSession {
 
     /* Ends a process a new one may follow; settles once it exited or was sent the SIGKILL. */
     private letGo(backend: ChatBackend): Promise<void> {
+        this.toolInputs?.breakOff();
+
         // A process that itself still waited for the one before it is gone at once, while that one is not.
         const left = Promise.all([this.leaving, backend.dispose()])
             .then(() => undefined)
@@ -3640,6 +3651,7 @@ export class ChatSession {
 
     /* The turn stays open and its send goes to a new session behind the handoff, so the thread shows the message once. */
     private sendInNewSession(turnId: string, input: TurnInput, handoff: string | null, note: string): void {
+        this.toolInputs?.breakOff();
         // The refusing process read nothing and exits on its own; its exit must not end the turn that goes on.
         this.backend?.stop();
         this.backend = null;
@@ -3665,6 +3677,16 @@ export class ChatSession {
         }
 
         this.clearQuietWatch();
+
+        if (isToolInputEvent(event)) {
+            this.toolInputs?.receive(event);
+
+            return;
+        }
+
+        if (event.type === 'turn.done' || event.type === 'failed' || event.type === 'exit') {
+            this.toolInputs?.breakOff();
+        }
 
         if (event.type === 'quiet.watch') {
             this.watchQuiet();

@@ -96,6 +96,8 @@ export interface BackendLaunch {
     promptSuggestions?: boolean;
     // Whether another agent delegated this chat its work, for a CLI that marks such a session as a subagent's.
     subagent?: boolean;
+    // Whether the backend reports the input of a tool call while the model writes it, for a protocol that streams it; absent is no.
+    toolInputs?: boolean;
     // Whether a task the chat gave still owes it a wake, asked at the end of a turn, so a CLI whose goal would send the agent on holds off.
     owesWake?(): boolean;
     spawn?: SpawnChatProcess;
@@ -189,6 +191,11 @@ export type BackendEvent =
     | { type: 'thinking.progress'; tokens: number }
     // The model went on to a tool call, whose input it may take long to write before `tool.started` can say so.
     | { type: 'thinking.ended' }
+    // The input of a main-chain call while the model writes it, only from a launch with `toolInputs`: raw JSON text in pieces,
+    // each under the id `tool.started` names later. `complete` is false for one whose message or turn ended first.
+    | { type: 'input.started'; ref: string; name: string }
+    | { type: 'input.delta'; ref: string; text: string }
+    | { type: 'input.ended'; ref: string; complete: boolean }
     | { type: 'tool.started'; ref: string; name: string; input: unknown; parentRef: string | null; changes?: ChatFileChange[] }
     | { type: 'tool.progress'; ref: string; startedAt: number | null; description: string | null }
     | { type: 'tool.output'; ref: string; text: string }
