@@ -84,7 +84,7 @@ export function TodosRow({ id, todos, running, expanded, onToggle }: TodosRowPro
     const active = todos.find((todo) => todo.state === 'active');
 
     return (
-        <div data-find-item={id} className={clsx(CARD_FRAME, 'mb-3')}>
+        <div data-find-item={id} className={CARD_FRAME}>
             <button type="button" className={clsx(CARD_HEAD, 'hover:bg-surface-hover')} aria-expanded={expanded} onClick={onToggle}>
                 <span className={ROW_GUTTER}>
                     <Icon icon={ListTodo} size={12} />

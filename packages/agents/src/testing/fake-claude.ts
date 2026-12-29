@@ -607,6 +607,21 @@ export function fakeClaude(io: FakeIo): FakeProgram {
             return;
         }
 
+        // Streams the input of a Write in pieces and stops halfway, until an interrupt ends the turn.
+        if (text === 'half a write') {
+            slow = true;
+            const event = (fields: Record<string, unknown>): void => out({ type: 'stream_event', event: fields, session_id: sessionId });
+
+            event({ type: 'message_start', message: { id: `msg_${nonce}_${++messageCounter}`, model } });
+            event({ type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'toolu_half', name: 'Write', input: {} } });
+
+            for (const piece of ['', '{"file_path": "a.md", "con', 'tent": "Half']) {
+                event({ type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: piece } });
+            }
+
+            return;
+        }
+
         if (text.startsWith('write:')) {
             const [path = '', ...rest] = text.slice(6).trim().split(' ');
             const content = `${rest.join(' ')}\n`;

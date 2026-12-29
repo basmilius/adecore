@@ -21,7 +21,7 @@ import { withoutRanges } from '../mentions';
 import { useChatPreferences } from '../preferences';
 import { dismissResumeCompaction } from '../resume-compaction-dismissals';
 import { sendShortcut } from '../send-key';
-import { scrollTimelineToEnd, subscribeTimelineEnd, timelineAtEnd } from '../timeline-scroll';
+import { scrollTimelineToEnd, subscribeTimelineEnd, timelineAtEnd, timelineReadBack } from '../timeline-scroll';
 import { ChatActivity } from './ChatActivity';
 import { chipDecorations } from './composer/chips';
 import { ComposerBox } from './composer/ComposerBox';
@@ -70,6 +70,12 @@ interface ComposerProps {
     readOnly?: boolean;
     /* Off where the app shows the chat's workflows somewhere else, such as beside its node. */
     workflowPill?: boolean;
+    /*
+     * Shows only the input while the focus is somewhere else and there is nothing to act on: no draft, running turn,
+     * queue or notice. For a view where the composer is not what a person comes for. With `scrolled` it does so while
+     * a person reads back in the thread, also with a draft, until they press or type in it.
+     */
+    collapsible?: boolean | 'scrolled';
     /* Opened for one CLI from a menu. The model is the remembered one and there is nothing to pick. */
     providerFixed: boolean;
     /*
@@ -118,6 +124,7 @@ function ChatComposer({
     disabled,
     readOnly = false,
     workflowPill = true,
+    collapsible = false,
     providerFixed,
     onSend,
     onRetarget
@@ -358,6 +365,19 @@ function ChatComposer({
     const altHeld = useAltHeld(editingId === null && !empty && usual !== withAlt);
     const destination = altHeld ? withAlt : usual;
 
+    const canContinue = continuable !== null && continuable !== sentFor && empty && writable && pending.length === 0 && extraPrompts.length === 0;
+    const byScroll = collapsible === 'scrolled';
+    const readBack = useSyncExternalStore(subscribeTimelineEnd, () => timelineReadBack(chatId));
+    const inUse =
+        (!empty && !byScroll) ||
+        busy ||
+        canContinue ||
+        hasTasks ||
+        editingId !== null ||
+        heldLine !== null ||
+        notice.notice !== null ||
+        controls.modelPickerOpen;
+
     useEffect(() => {
         if (focused) {
             inputRef.current?.focus();
@@ -399,6 +419,9 @@ function ChatComposer({
             {/* Above the status line, whose fade starts under the card's lower edge. */}
             <ComposerBox
                 dragging={files.dragging}
+                collapsible={collapsible !== false}
+                away={byScroll ? readBack : undefined}
+                expanded={inUse}
                 className="@container/composer pointer-events-auto relative z-1 shadow-float backdrop-blur-[14px]"
                 {...files.dropTarget}
             >
@@ -460,7 +483,7 @@ function ChatComposer({
                             draftId={box.generation}
                             placeholder={placeholder}
                             disabled={!writable}
-                            tabbable={focused}
+                            tabbable={focused || collapsible === true}
                             extensions={editorExtensions}
                             aria={menus.inputAria}
                             onChange={(value, selection, state) => {
@@ -554,10 +577,7 @@ function ChatComposer({
                                         : t('composer.save'),
                                 kbd: altHeld ? ALT_ENTER : sendShortcut(sendKey, draft.text.includes('\n')),
                                 onSend: (alternate) => submit(alternate ? 'alternate' : 'default'),
-                                onContinue:
-                                    continuable !== null && continuable !== sentFor && empty && writable && pending.length === 0 && extraPrompts.length === 0
-                                        ? continueTurn
-                                        : null
+                                onContinue: canContinue ? continueTurn : null
                             }}
                             dictationToolbar={setDictationToolbar}
                             onFiles={(picked) => {

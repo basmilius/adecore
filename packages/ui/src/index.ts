@@ -150,6 +150,7 @@ export { PointerDragLayer } from './PointerDragLayer.tsx';
 export { isApplePlatform, setApplePlatform, type ApplePlatformSource } from './platform.ts';
 export { prefetcher, type Loader, type WhenIdle } from './prefetch.ts';
 export { tintStyle } from './tint.ts';
+export { markScrollFade } from './scroll-fade.ts';
 export { selectAllWithin, selectionWithin } from './selection.ts';
 export { setWindowControlsSource, useWindowControlsInset, type WindowControlsSource } from './window-controls.ts';
 export {

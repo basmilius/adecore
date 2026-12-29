@@ -62,6 +62,7 @@ import {
     registerMessageStepper,
     registerTimeline,
     registerTurnJumper,
+    noteReadBack,
     setTimelineAtEnd,
     wantsEarlier,
     type ItemJumpOptions,
@@ -1061,6 +1062,7 @@ export function Timeline({
 
                                     scrollGeometry.current = { top: el.scrollTop, height: el.scrollHeight, viewport: el.clientHeight };
                                     setTimelineAtEnd(chatId, followRef.current);
+                                    noteReadBack(chatId, el.scrollHeight - el.scrollTop - el.clientHeight);
 
                                     if (followRef.current) {
                                         anchorRef.current = null;

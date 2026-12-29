@@ -52,13 +52,13 @@ function shownRows(rows: TimelineRow[], options: TimelineOptions): TimelineRow[]
 
 /*
  * A turn runs in two rhythms. The tool lines are a list and read as one when they sit tight
- * against each other; prose and cards are blocks and need room around them. Where the two meet,
- * the block gap marks the seam, so an answer never looks glued to the call above it.
+ * against each other; prose and cards are blocks and need room around them, also from each other, so
+ * an answer never looks glued to the call above it and two cards never touch.
  */
 const BLOCK_KINDS = new Set<TimelineRow['kind']>(['assistant', 'report', 'message', 'sent', 'work-card', 'changed-files', 'todos', 'app-card', 'visual']);
 
 export function isBlock(row: TimelineRow): boolean {
-    return BLOCK_KINDS.has(row.kind) || isImageRow(row);
+    return BLOCK_KINDS.has(row.kind) || isImageRow(row) || (row.kind === 'note' && row.signIn !== undefined);
 }
 
 /*

@@ -729,7 +729,7 @@ export function ReportRow({ id, text }: { id: string; text: string }) {
     useOpenForFind(id, 'text', setOpen);
 
     return (
-        <div data-find-item={id} className={clsx(CARD_FRAME, 'mb-2')}>
+        <div data-find-item={id} className={CARD_FRAME}>
             <MessageHeading>{t('rows.report.heading')}</MessageHeading>
             <button type="button" className={clsx(CARD_HEAD, 'hover:bg-surface-hover')} aria-expanded={open} onClick={() => setOpen((was) => !was)}>
                 <span className={ROW_GUTTER}>

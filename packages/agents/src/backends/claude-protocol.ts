@@ -339,6 +339,9 @@ export class ClaudeProtocol {
     private streamThinkingCount = 0;
     // Stream block index to the ref of the text block collecting its deltas.
     private readonly streamBlocks = new Map<number, string>();
+    // Stream block index to the id of the call whose input is being written; stays empty unless the host follows inputs.
+    private readonly inputBlocks = new Map<number, string>();
+    private readonly toolInputs: boolean;
     private readonly frameTextCount = new Map<string, number>();
     private readonly frameThinkingCount = new Map<string, number>();
     // Work started in the foreground, which the CLI may still send to the background, and what runs there now.
@@ -408,7 +411,8 @@ export class ClaudeProtocol {
     private version: string | null = null;
 
     // `cacheTtlMs` is the lifetime the chat knew before this process, so a resumed CLI that only reads the cache still moves its expiry.
-    constructor(goal: ChatGoal | null = null, now: () => number = () => Date.now(), cacheTtlMs: number | null = null) {
+    constructor(goal: ChatGoal | null = null, now: () => number = () => Date.now(), cacheTtlMs: number | null = null, toolInputs = false) {
+        this.toolInputs = toolInputs;
         this.goal = goal;
         this.now = now;
         this.cacheTtlMs = cacheTtlMs;
@@ -1061,6 +1065,8 @@ export class ClaudeProtocol {
         }
 
         if (event.type === 'message_start') {
+            // A message the CLI asks for again starts over without closing the blocks of the one that broke off.
+            this.breakInputs(events);
             this.beginTurn(events);
             const message = isRecord(event.message) ? event.message : {};
             this.noteCache(str(message.id), message.usage, events);
@@ -1093,12 +1099,41 @@ export class ClaudeProtocol {
 
             if (event.content_block.type === 'tool_use') {
                 events.push({ type: 'thinking.ended' });
+                const ref = str(event.content_block.id);
+                const name = str(event.content_block.name);
+
+                if (this.toolInputs && ref && name) {
+                    this.inputBlocks.set(index, ref);
+                    events.push({ type: 'input.started', ref, name });
+                }
 
                 return;
             }
         }
 
+        if (event.type === 'content_block_stop') {
+            const ref = this.inputBlocks.get(index);
+
+            if (ref !== undefined) {
+                this.inputBlocks.delete(index);
+                events.push({ type: 'input.ended', ref, complete: true });
+            }
+
+            return;
+        }
+
         if (event.type === 'content_block_delta' && isRecord(event.delta)) {
+            if (event.delta.type === 'input_json_delta') {
+                const ref = this.inputBlocks.get(index);
+                const text = str(event.delta.partial_json);
+
+                if (ref !== undefined && text) {
+                    events.push({ type: 'input.delta', ref, text });
+                }
+
+                return;
+            }
+
             // Read here and not from the CLI's `thinking_tokens` frames, which do not say when a subagent is the one thinking.
             const estimated = event.delta.type === 'thinking_delta' ? num(event.delta.estimated_tokens) : 0;
 
@@ -1119,6 +1154,14 @@ export class ClaudeProtocol {
                 events.push({ type: 'thinking.delta', ref, text });
             }
         }
+    }
+
+    private breakInputs(events: BackendEvent[]): void {
+        for (const ref of this.inputBlocks.values()) {
+            events.push({ type: 'input.ended', ref, complete: false });
+        }
+
+        this.inputBlocks.clear();
     }
 
     /*
@@ -1557,6 +1600,7 @@ export class ClaudeProtocol {
     }
 
     private handleResult(frame: Frame, events: BackendEvent[]): void {
+        this.breakInputs(events);
         this.turnOpen = false;
         const replyRef = this.replyRef;
         this.replyRef = null;

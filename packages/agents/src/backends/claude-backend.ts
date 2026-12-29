@@ -263,7 +263,7 @@ export class ClaudeBackend implements ChatBackend {
         this.options = options;
         this.selection = launch.selection;
         this.runtimeMode = launch.runtimeMode;
-        this.protocol = new ClaudeProtocol(launch.goal ?? null, launch.now, launch.cacheTtlMs ?? null);
+        this.protocol = new ClaudeProtocol(launch.goal ?? null, launch.now, launch.cacheTtlMs ?? null, launch.toolInputs === true);
         this.protocol.expectModel(claudeModel(launch.selection));
     }
 

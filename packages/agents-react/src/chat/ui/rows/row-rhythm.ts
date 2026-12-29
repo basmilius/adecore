@@ -1,4 +1,3 @@
-import clsx from 'clsx';
 import type { CSSProperties } from 'react';
 import { type TimelineRow } from '../../../host/timeline-row';
 import { isBlock } from '../../logic/timeline';
@@ -14,37 +13,51 @@ export function saidToChat(row: TimelineRow, hostSpeaks = false): boolean {
     return row.kind === 'user' || (row.kind === 'message' && row.opens === true) || (hostSpeaks && row.kind === 'note' && row.opens === true);
 }
 
-/* The messages to and from other nodes, which sit as tight as work lines so a run of them reads as one stretch. */
+/* The messages to and from other nodes, which sit closer together so a run of them reads as one stretch. */
 function isMessage(row: TimelineRow, hostSpeaks: boolean): boolean {
     return row.kind === 'message' || row.kind === 'sent' || (hostSpeaks && row.kind === 'note' && row.said === true);
 }
 
 /*
- * A seam where tool lines meet prose gets the block gap, and so does the row under a turn's header, a
- * visual, an app's card or the card of a run, which have no margin of their own, and each end of a run
- * of messages. A question and the answer after it never take a seam. The bar of actions under a person's
- * message already makes room for the answer.
+ * The space over a row, which is all the space between two rows: a card has no margin of its own, so two
+ * never touch whatever they are. Only lines of work sit tight, since a line has its own height around its
+ * words. `actionBars` says a message has its bar of actions under it, which already makes room for the
+ * answer to a question, and for what a turn leaves under its closing answer.
  */
-export function rowRhythm(row: TimelineRow, previous: TimelineRow | null, hostSpeaks = false): string {
-    const question = saidToChat(row, hostSpeaks);
+export function rowRhythm(row: TimelineRow, previous: TimelineRow | null, hostSpeaks = false, actionBars = true): string {
+    // The line over a turn the agent opened has a margin under it.
+    if (previous === null || previous.kind === 'turn-start') {
+        return '';
+    }
 
-    const bare =
-        previous?.kind === 'visual' ||
-        previous?.kind === 'app-card' ||
-        previous?.kind === 'work-card' ||
-        previous?.kind === 'turn-fold' ||
-        previous?.kind === 'working';
+    const opens = saidToChat(row, hostSpeaks);
+    const answers = saidToChat(previous, hostSpeaks);
 
-    const seam =
-        !question &&
-        previous !== null &&
-        !saidToChat(previous, hostSpeaks) &&
-        (isBlock(row) !== isBlock(previous) ||
-            bare ||
-            (row.kind === 'assistant' && previous.kind === 'assistant') ||
-            isMessage(row, hostSpeaks) !== isMessage(previous, hostSpeaks));
+    if (row.kind === 'user' || row.kind === 'turn-start' || (opens && !answers)) {
+        return 'pt-(--chat-turn-gap)';
+    }
 
-    return clsx(question && row.kind !== 'user' && 'pb-(--chat-answer-gap)', seam && 'pt-(--chat-block-gap)');
+    if (isMessage(row, hostSpeaks) && isMessage(previous, hostSpeaks) && opens === answers) {
+        return 'pt-[calc(var(--chat-block-gap)/2)]';
+    }
+
+    if (previous.kind === 'user') {
+        return actionBars ? '' : 'pt-(--chat-answer-gap)';
+    }
+
+    if (actionBars && previous.kind === 'assistant' && (row.kind === 'changed-files' || row.kind === 'forks')) {
+        return '';
+    }
+
+    if (answers) {
+        return 'pt-(--chat-answer-gap)';
+    }
+
+    const header = previous.kind === 'turn-fold' || previous.kind === 'working';
+    // A note is a line, except where the host draws it as a message.
+    const needsRoom = [row, previous].some((entry) => isBlock(entry) || isMessage(entry, hostSpeaks));
+
+    return header || needsRoom ? 'pt-(--chat-block-gap)' : '';
 }
 
 // What follows the closing answer of a turn, or opens the next one.

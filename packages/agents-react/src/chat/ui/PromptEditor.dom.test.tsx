@@ -105,7 +105,7 @@ test('the picker opens outside the card, which would cut it off', async () => {
     const option = container.querySelector('[role="option"]');
     expect(option?.textContent).toContain('report');
 
-    const card = container.querySelector('[data-testid="space"]')!.parentElement!.parentElement!;
+    const card = container.querySelector('[data-testid="space"]')!.closest('.focus-ring-within')!;
     expect(card.contains(editor().dom)).toBe(true);
     expect(card.contains(option)).toBe(false);
 });

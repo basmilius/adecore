@@ -362,6 +362,84 @@ describe('ClaudeProtocol', () => {
         ).toEqual([{ type: 'thinking.ended' }]);
     });
 
+    describe('the input of a call while the model writes it', () => {
+        const stream = (event: Record<string, unknown>, parent: string | null = null) => ({ type: 'stream_event', parent_tool_use_id: parent, event });
+        const start = (index: number, id: string, name: string) =>
+            stream({ type: 'content_block_start', index, content_block: { type: 'tool_use', id, name, input: {} } });
+        const piece = (index: number, text: string, parent: string | null = null) =>
+            stream({ type: 'content_block_delta', index, delta: { type: 'input_json_delta', partial_json: text } }, parent);
+        const stop = (index: number) => stream({ type: 'content_block_stop', index });
+        const message = (id: string) => stream({ type: 'message_start', message: { id } });
+
+        test('arrives in pieces under the id of its call, and two calls of one message stay apart', () => {
+            const protocol = new ClaudeProtocol(null, () => 0, null, true);
+            const frames = [
+                message('m-1'),
+                start(0, 'one', 'Write'),
+                piece(0, ''),
+                piece(0, '{"a"'),
+                start(1, 'two', 'Edit'),
+                piece(1, '{"b"'),
+                piece(0, ':1}')
+            ];
+
+            expect([...frames, stop(0), piece(1, ':2}'), stop(1)].flatMap((frame) => protocol.handle(frame))).toEqual([
+                { type: 'thinking.ended' },
+                { type: 'input.started', ref: 'one', name: 'Write' },
+                { type: 'input.delta', ref: 'one', text: '{"a"' },
+                { type: 'thinking.ended' },
+                { type: 'input.started', ref: 'two', name: 'Edit' },
+                { type: 'input.delta', ref: 'two', text: '{"b"' },
+                { type: 'input.delta', ref: 'one', text: ':1}' },
+                { type: 'input.ended', ref: 'one', complete: true },
+                { type: 'input.delta', ref: 'two', text: ':2}' },
+                { type: 'input.ended', ref: 'two', complete: true }
+            ]);
+        });
+
+        test('leaves out the frames of a subagent', () => {
+            const protocol = new ClaudeProtocol(null, () => 0, null, true);
+            protocol.handle(message('m-1'));
+            protocol.handle(start(0, 'one', 'Write'));
+
+            expect(protocol.handle(piece(0, '{"a"', 'toolu_task'))).toEqual([]);
+            expect(protocol.handle(stream({ type: 'content_block_stop', index: 0 }, 'toolu_task'))).toEqual([]);
+            expect(protocol.handle(stream({ type: 'message_start', message: { id: 'm-2' } }, 'toolu_task'))).toEqual([]);
+        });
+
+        test.each([
+            ['the message starts over', message('m-2')],
+            ['the turn ends', { type: 'result', subtype: 'error_during_execution', is_error: true }]
+        ])('ends incomplete when %s', (_name, frame) => {
+            const protocol = new ClaudeProtocol(null, () => 0, null, true);
+            protocol.handle(message('m-1'));
+            protocol.handle(start(0, 'one', 'Write'));
+
+            expect(protocol.handle(frame)[0]).toEqual({ type: 'input.ended', ref: 'one', complete: false });
+            expect(protocol.handle(piece(0, '{"a"'))).toEqual([]);
+        });
+
+        test('is the input the captured CLI then calls the tool with', () => {
+            const protocol = new ClaudeProtocol(null, () => 0, null, true);
+            const written = new Map<string, string>();
+            let compared = 0;
+
+            for (const event of nativeChildrenCapture.frames.flatMap((frame) => protocol.handle(frame))) {
+                if (event.type === 'input.delta') {
+                    written.set(event.ref, (written.get(event.ref) ?? '') + event.text);
+                } else if (event.type === 'input.ended') {
+                    expect(event.complete).toBe(true);
+                } else if (event.type === 'tool.started' && written.has(event.ref)) {
+                    // The CLI adds fields of its own to some calls.
+                    expect(event.input).toMatchObject(JSON.parse(written.get(event.ref) ?? ''));
+                    compared += 1;
+                }
+            }
+
+            expect(compared).toBeGreaterThan(1);
+        });
+    });
+
     test('blocks of a message keep counting while other messages come between, and the counts stay bounded', () => {
         const protocol = new ClaudeProtocol();
 

@@ -76,6 +76,7 @@ import { DeltaCoalescer } from './delta-coalescer.ts';
 import { toldLost, type LostWork } from './lost-work.ts';
 import { SubagentReader, type SubagentReaderOptions } from './subagent-reader.ts';
 import { clearedTaskIdsOf, clearedTasksExtras, DEFAULT_TASK_REMOVED_REASON, taskRowItems } from './task-rows.ts';
+import type { ToolInputListener } from './tool-input-streams.ts';
 import { ChatUiQueries, type ChatUiHost } from './ui-queries.ts';
 import type { VisualInput, VisualStore } from './visual-store.ts';
 
@@ -195,6 +196,12 @@ export interface ChatCoreHooks {
      * they stay in its text as typed, but no CLI gets one as a skill to run.
      */
     hostSkillsFor?(chatId: string): readonly string[];
+    /*
+     * Who follows the input of a call of `toolName` while the model still writes it, asked as each call of the main agent
+     * begins; undefined keeps nothing of that call. The listener hears the whole text so far with every piece, and
+     * `complete` or `broken` last. None of it reaches the thread, the log or a client. Only Claude Code streams inputs.
+     */
+    toolInputFor?(chatId: string, toolName: string): ToolInputListener | undefined;
     /*
      * A title the chat's CLI gave its session, pushed as an event or read from its transcript, as the host
      * wants it stored. A CLI names a session from the prompt, so a host can read its own words there as a
@@ -769,6 +776,7 @@ export class ChatCore {
                     this.sinks.to(clientId, { event: 'chat.suggestion', payload: { chatId: payload.chatId, suggestion } });
                 }
             },
+            ...(this.hooks.toolInputFor ? { toolInput: (toolName: string) => this.hooks.toolInputFor?.(payload.chatId, toolName) } : {}),
             ...(promptNotes ? { promptNotes } : {}),
             ...(references ? { references } : {}),
             ...(this.checkpoints ? { checkpoints: this.checkpoints } : {}),
