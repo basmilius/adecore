@@ -43,6 +43,7 @@ import { useChatScope } from '../../../scope';
 import { errorCode } from '../../../transport';
 import { useChatActions } from '../../actions';
 import { backgroundTaskName } from '../../activity';
+import { readableLabels } from '../../image-refs';
 import { waitingTasks } from '../../logic/send-destination';
 import { rememberTasksFolded, useChatPreferences } from '../../preferences';
 import { useStopTask } from '../../stop-task';
@@ -196,6 +197,12 @@ export function TaskList({ chatId, info, takingBack, editingId, onEdit }: TaskLi
     const held = info.queueHeld;
     const holding = held === undefined ? undefined : (info.background ?? []).find((task) => task.id === held.task);
 
+    /* What a row says: the task without a bracket of its files' labels, or how many files it is made of. */
+    const wordsOf = ({ text, attachments = [] }: Pick<ChatQueuedMessage, 'text' | 'attachments'>): string =>
+        text === ''
+            ? t('composer.queue.attachments', { count: attachments.length })
+            : readableLabels(text, attachments, (kind, n) => t(`attachments.${kind}.label`, { n }));
+
     const failed = (title: string, error: unknown): void => {
         if (errorCode(error) === 'request-not-found') {
             host.notify({ kind: 'error', title: t('composer.queue.alreadySent') });
@@ -312,13 +319,7 @@ export function TaskList({ chatId, info, takingBack, editingId, onEdit }: TaskLi
                     ) : (
                         folded &&
                         !asked &&
-                        next !== undefined && (
-                            <span className="min-w-0 truncate pl-1">
-                                {t('composer.tasks.next', {
-                                    task: next.text || t('composer.queue.attachments', { count: next.attachments?.length ?? 0 })
-                                })}
-                            </span>
-                        )
+                        next !== undefined && <span className="min-w-0 truncate pl-1">{t('composer.tasks.next', { task: wordsOf(next) })}</span>
                     )}
                 </button>
                 {orders &&
@@ -344,9 +345,7 @@ export function TaskList({ chatId, info, takingBack, editingId, onEdit }: TaskLi
                                     className={clsx(ROW, 'pl-6', state === 'done' || state === 'stopped' ? 'text-text-faint' : 'text-text')}
                                 >
                                     <TaskMark state={state} number={index + 1} />
-                                    <span className="min-w-0 grow truncate">
-                                        {task.text || t('composer.queue.attachments', { count: task.attachments?.length ?? 0 })}
-                                    </span>
+                                    <span className="min-w-0 grow truncate">{wordsOf(task)}</span>
                                     <TaskFiles chatId={chatId} attachments={task.attachments ?? []} />
                                 </li>
                             );
@@ -355,7 +354,7 @@ export function TaskList({ chatId, info, takingBack, editingId, onEdit }: TaskLi
                             const number = started.length + index + 1;
                             const editing = message.id === editingId;
                             const edit = (): void => onEdit(message);
-                            const text = message.text || t('composer.queue.attachments', { count: message.attachments?.length ?? 0 });
+                            const text = wordsOf(message);
                             const { onKeyDown, ...rowProps } = order.rowProps(index);
 
                             return (
@@ -473,7 +472,7 @@ export function TaskList({ chatId, info, takingBack, editingId, onEdit }: TaskLi
                         {started.length === 0 ? t('composer.tasks.askedNow') : t('composer.tasks.asked', { number: formatNumber(started.length) })}
                     </span>
                     {next !== undefined && (
-                        <Button size="sm" onClick={() => sendNow(next)}>
+                        <Button size="sm" variant="secondary" className="shrink-0" onClick={() => sendNow(next)}>
                             {t('composer.tasks.goOn', { number: formatNumber(started.length + 1) })}
                         </Button>
                     )}
@@ -482,7 +481,7 @@ export function TaskList({ chatId, info, takingBack, editingId, onEdit }: TaskLi
             {steering.map((message) => (
                 <p key={message.id} className="flex items-center gap-2 pr-3 pb-2 pl-4 text-xs text-text-muted" role="status">
                     <Icon icon={ArrowUp} size={14} className="shrink-0" />
-                    <span className="min-w-0 truncate">{t('composer.tasks.steering', { message: message.text })}</span>
+                    <span className="min-w-0 truncate">{t('composer.tasks.steering', { message: wordsOf(message) })}</span>
                 </p>
             ))}
             {editingId !== null && <p className="pr-3 pb-2 pl-4 text-xs text-text-muted">{t('composer.queue.editing')}</p>}

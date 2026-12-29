@@ -23,7 +23,7 @@ function infoOf(patch: Partial<ChatThreadInfo> = {}): ChatThreadInfo {
         status: 'running',
         activeTurnId: 'turn-1',
         queueStarted: [{ id: 'one', turnId: 'turn-1', text: 'Task one', state: 'running' }],
-        queue: [waiting('two', { attachments: [picture, notes] }), waiting('three'), waiting('four')],
+        queue: [waiting('two', { text: '[Image #1] Task two', attachments: [picture, notes] }), waiting('three'), waiting('four')],
         ...patch
     } as unknown as ChatThreadInfo;
 }
@@ -104,7 +104,7 @@ describe('the list of tasks in the composer', () => {
         );
 
         expect(list.head().textContent).toContain('2 of 5');
-        expect(list.rows()).toEqual(['Task 1, doneTask zero', 'Task 2, runningTask one', '3Task twonotes.md', '4Task three', '5Task four']);
+        expect(list.rows()).toEqual(['Task 1, doneTask zero', 'Task 2, runningTask one', '3Image 1 Task twonotes.md', '4Task three', '5Task four']);
         expect(host!.querySelector('img')?.getAttribute('alt')).toBe('sketch.png');
     });
 
@@ -115,7 +115,7 @@ describe('the list of tasks in the composer', () => {
         await list.click(list.head());
         expect(list.head().getAttribute('aria-expanded')).toBe('false');
         expect(host!.querySelector(`#${CSS.escape(list.head().getAttribute('aria-controls')!)}`)?.hasAttribute('hidden')).toBe(true);
-        expect(list.head().textContent).toContain('Next: Task two');
+        expect(list.head().textContent).toContain('Next: Image 1 Task two');
         await act(async () => root!.unmount());
         const again = await draw(infoOf());
         expect(again.head().getAttribute('aria-expanded')).toBe('false');
@@ -127,7 +127,7 @@ describe('the list of tasks in the composer', () => {
         await act(async () => handle.focus());
         await list.press(handle, { key: 'ArrowDown', altKey: true });
         expect(list.calls).toEqual([['moveQueued', 'chat', 'two', 'three']]);
-        expect(list.rows().slice(1)).toEqual(['2Task three', '3Task twonotes.md', '4Task four']);
+        expect(list.rows().slice(1)).toEqual(['2Task three', '3Image 1 Task twonotes.md', '4Task four']);
         expect(list.said()).toEqual(['Moved to place 3 of 4']);
         expect(document.activeElement?.getAttribute('aria-label')).toBe('Move task 3');
 
@@ -138,7 +138,7 @@ describe('the list of tasks in the composer', () => {
     test('a task that went out before it could move goes back to where the machine has it', async () => {
         const list = await draw(infoOf(), { moved: false });
         await list.press(list.byLabel('Move task 4')!, { key: 'ArrowUp', altKey: true });
-        expect(list.rows().slice(1)).toEqual(['2Task twonotes.md', '3Task three', '4Task four']);
+        expect(list.rows().slice(1)).toEqual(['2Image 1 Task twonotes.md', '3Task three', '4Task four']);
     });
 
     test('pauses after the running task, and goes on', async () => {
