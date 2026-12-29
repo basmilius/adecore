@@ -1,6 +1,6 @@
 import type { CSSProperties } from 'react';
 import { type TimelineRow } from '../../../host/timeline-row';
-import { isBlock } from '../../logic/timeline';
+import { isBlock, startOf } from '../../logic/timeline';
 
 /* Below this distance from the bottom a thread follows what the agent writes; above it the reader scrolled back on purpose. */
 export const FOLLOW_THRESHOLD_PX = 40;
@@ -33,7 +33,7 @@ export function rowRhythm(row: TimelineRow, previous: TimelineRow | null, hostSp
     const opens = saidToChat(row, hostSpeaks);
     const answers = saidToChat(previous, hostSpeaks);
 
-    if (row.kind === 'user' || row.kind === 'turn-start' || (opens && !answers)) {
+    if (row.kind === 'user' || row.kind === 'turn-start' || startOf(row) !== undefined || (opens && !answers)) {
         return 'pt-(--chat-turn-gap)';
     }
 
@@ -65,7 +65,7 @@ const AFTER_REPLY = new Set<TimelineRow['kind']>(['changed-files', 'forks', 'tur
 
 /* Whether a reply goes on after this row, so the actions of a text in it float instead of taking a line. */
 export function replyGoesOn(row: TimelineRow, next: TimelineRow | null, hostSpeaks = false): boolean {
-    return row.kind === 'assistant' && next !== null && !AFTER_REPLY.has(next.kind) && !saidToChat(next, hostSpeaks);
+    return row.kind === 'assistant' && next !== null && !AFTER_REPLY.has(next.kind) && startOf(next) === undefined && !saidToChat(next, hostSpeaks);
 }
 
 /*
@@ -74,7 +74,7 @@ export function replyGoesOn(row: TimelineRow, next: TimelineRow | null, hostSpea
  * starts halfway through a reply has no time to show.
  */
 export function replyHeader(row: TimelineRow, previous: TimelineRow | null, hostSpeaks = false): { at: number | null } | null {
-    if (saidToChat(row, hostSpeaks) || row.kind === 'turn-start') {
+    if (saidToChat(row, hostSpeaks) || row.kind === 'turn-start' || startOf(row) !== undefined) {
         return null;
     }
 
@@ -98,7 +98,9 @@ export function replyHeader(row: TimelineRow, previous: TimelineRow | null, host
         return { at: previous.turn.createdAt };
     }
 
-    return null;
+    const start = startOf(previous);
+
+    return start === undefined ? null : { at: start.turn.createdAt };
 }
 
 // A transform also shifts a descendant's sticky position after it was resolved against the scrollport.
