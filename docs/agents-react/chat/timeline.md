@@ -33,7 +33,7 @@ The timeline draws only the rows on screen. The thread follows new text while sc
 
 Code outside the thread can move it. `jumpToTimelineTurn(key, turnId, target)` scrolls a chat's thread to a turn, its prompt or its changed files (a `TurnTarget`, `prompt` or `changes`). It returns false when no thread of that chat is on screen, and the jump then waits for the next one. `stepTimelineMessage(key, direction)` moves to the previous or next message. A thread of your own takes jumps with `registerTurnJumper(key, jump)`, which returns its release.
 
-Hovering a message shows bookmark, fork (with a host `fork`) and copy. A right click adds copy as code or Markdown, and the reading width in a view of its own. Selecting text in a reply offers to quote it into the composer.
+Hovering a message shows bookmark, fork (with a host `fork`) and copy. A right click adds copy as code or Markdown, and the reading width in a view of its own. Selecting text in a reply offers to quote it into the composer, or to [reply per point](/agents-react/chat/composer#quoting-and-replying-per-point).
 
 ### Programs as tools
 

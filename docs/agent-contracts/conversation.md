@@ -120,6 +120,25 @@ attachmentTokenRanges(text, { images: 2, files: 1 }); // [{ from, to, n, kind }]
 
 Where a label is drawn as a pill is up to the reader that draws the message as Markdown, from its own parse of the text: never in code, a quote or a link. A name spelled like a label, such as `[Image #2]: https://example.com`, defines nothing, so a label never turns into a link by a number that changes with the order the files are named in.
 
+### Quotes in a message
+
+A message that quotes carries `quotes`, a list of `ChatQuote` (`ChatQuoteSchema`), on a send, an edit of a queued message, a queued message and a user item. The text stays the whole message as Markdown, so a reader that does not know `quotes` shows everything. One that does never has to guess what a blockquote is.
+
+```ts
+const text = '> Which port?\n\nKeep 4210.\n\n---\n\nThe rest is fine.';
+const quotes: ChatQuote[] = [{ from: 0, to: 13, answer: { from: 15, to: 25 }, source: { kind: 'reply', itemId: 'item-7' } }];
+
+messageParts(text, quotes); // the quote with its words, then { kind: 'text', from: 32, to: 49 }
+quotedText(text, quotes[0]); // 'Which port?'
+```
+
+- `from` and `to` are UTF-16 offsets of the blockquote. `answer` is the text that answers it, and is absent for a quote without one.
+- `source` (`ChatQuoteSourceSchema`, `ChatQuoteSource`) says what the quote is from. The only `kind` is `reply`, an assistant item of the chat by its `itemId`. A reader drops a source of a kind it does not know and keeps the quote.
+- `QUOTE_BREAK` is the rule (`---`) between an answer and text that answers no quote. `messageParts(text, quotes)` returns the message in reading order as `ChatMessagePart`s, without that rule.
+- `standingQuotes(text, quotes)` returns the quotes whose ranges fit the text and do not overlap. The host stores no others, and removes a source that names no assistant item of the chat. A wrong quote never refuses a message.
+
+A host reads stored chats and queues that still have `quoteSource` as `quotes`, and writes only `quotes`.
+
 ## Approvals and questions
 
 ```ts
@@ -173,9 +192,7 @@ A turn that ends on an error leaves its chat `idle` while the CLI still runs, so
 
 A tool named `ImageGeneration` stores a `GeneratedImageInput` (`GeneratedImageInputSchema`): an optional attachment, the revised prompt and whether the image is transparent. `generatedImageAttachment(item)` returns the attachment or `null`. A failed generation keeps its error in the tool output. Image bytes never go in a chat item. An attachment may carry `width` and `height` in pixels. An assistant item may carry the provider's `phase`, such as `commentary` or `final_answer`.
 
-## Quoted replies and waiting notes
-
-`ChatQuoteSourceSchema` and `ChatQuoteSource` name the assistant item a quote came from, as an optional `quoteSource` on a send, a queued message and a user item. The host keeps it only when that item is an assistant item of the chat. Forks keep it.
+## Waiting notes
 
 `WAITING_NOTE_PREFIX` starts the note a parent gets when a delegated child waits on a question or approval. Recognize such notes by this prefix.
 
