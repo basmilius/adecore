@@ -25,16 +25,33 @@ async function read(stream: ReadableStream<Uint8Array>) {
     const thinking: string[] = [];
     const usage: ChatCompletionsTokens[] = [];
 
-    const answer = await readChatCompletionsStream(stream, 'Api', {
+    const { answer, refused } = await readChatCompletionsStream(stream, 'Api', {
         onText: (piece) => text.push(piece),
         onThinking: (piece) => thinking.push(piece),
         onUsage: (counts) => usage.push(counts)
     });
 
-    return { answer, text, thinking, usage };
+    return { answer, refused, text, thinking, usage };
 }
 
 describe('readChatCompletionsStream', () => {
+    test('reads a refusal as text of the answer and says it was one', async () => {
+        const refusal = await read(
+            streamBody(
+                frame({ choices: [{ delta: { content: null, refusal: 'I cannot ' } }] }),
+                frame({ choices: [{ delta: { refusal: 'help with that.' }, finish_reason: 'stop' }] }),
+                'data: [DONE]\n\n'
+            )
+        );
+
+        expect(refusal.answer).toEqual({ role: 'assistant', content: 'I cannot help with that.' });
+        expect(refusal.refused).toBe(true);
+        expect(refusal.text).toEqual(['I cannot ', 'help with that.']);
+
+        const plain = await read(streamBody(frame({ choices: [{ delta: { content: 'Hi.', refusal: null }, finish_reason: 'stop' }] }), 'data: [DONE]\n\n'));
+        expect(plain.refused).toBe(false);
+    });
+
     test('streams text and thinking as they come and keeps the whole answer', async () => {
         const { answer, text, thinking, usage } = await read(
             streamBody(

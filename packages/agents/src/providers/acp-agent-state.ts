@@ -105,7 +105,7 @@ export function adoptInto(catalog: ModelCatalog, adopted: Adopted): boolean {
 }
 
 /* Makes `target` say what `next` says, in place, since a host may hold the object itself. */
-export function replaceCapabilities(target: Partial<ProviderCapabilities>, next: ProviderCapabilities): void {
+function replaceCapabilities(target: Partial<ProviderCapabilities>, next: ProviderCapabilities): void {
     for (const key of Object.keys(target) as Array<keyof ProviderCapabilities>) {
         delete target[key];
     }
@@ -148,6 +148,8 @@ export class AcpAgentState {
     private reportsContext = false;
     // The slash commands the last session listed; null until one did.
     private commands: string[] | null = null;
+    // Whether the last process said that a prompt may carry a JSON Schema; false until one did, also after a restart of the host.
+    private outputSchemas = false;
     // When a session last reported the agent's models, on the host's clock; null until one did.
     private checkedAt: number | null = null;
     // The sign-in line of the last process that listed its sign-ins; null until one listed a sign-in a terminal runs.
@@ -248,6 +250,23 @@ export class AcpAgentState {
         this.settle(this.refresh());
     }
 
+    /*
+     * Whether the last process said it takes a schema with a prompt. A no is never final: the agent may have been updated
+     * since, and only a start tells.
+     */
+    get takesOutputSchemas(): boolean {
+        return this.outputSchemas;
+    }
+
+    outputSchemasTold(takes: boolean): void {
+        this.outputSchemas = takes;
+
+        // Nothing is saved: an agent updated while the host was down may answer otherwise.
+        if (this.refresh()) {
+            this.listeners.notify();
+        }
+    }
+
     private restore(): void {
         let stored: unknown;
 
@@ -281,7 +300,8 @@ export class AcpAgentState {
         return {
             ...(this.reportsContext ? { reportsContextWindow: true } : {}),
             ...(commands.includes('compact') ? { compaction: 'prompt' as const } : {}),
-            ...(commands.includes('goal') ? { goals: 'command' as const } : {})
+            ...(commands.includes('goal') ? { goals: 'command' as const } : {}),
+            ...(this.outputSchemas ? { structuredOutput: 'turn' as const } : {})
         };
     }
 

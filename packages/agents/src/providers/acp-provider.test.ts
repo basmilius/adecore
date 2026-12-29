@@ -2,8 +2,9 @@ import { expect, test } from 'bun:test';
 import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { GROK_SCHEMAS } from '../backends/acp-structured-output.ts';
 import type { BackendEvent, BackendLaunch } from '../backends/backend.ts';
-import { fakeAcp, fakeAcpWith } from '../testing/fake-acp.ts';
+import { fakeAcp, fakeAcpWith, type FakeAcpOptions } from '../testing/fake-acp.ts';
 import { inProcess } from '../testing/fake-cli.ts';
 import { UsageScanner } from '../usage/scanner.ts';
 import { ACP_CAPABILITIES, createAcpProvider } from './acp-provider.ts';
@@ -261,6 +262,20 @@ test('refreshes its models with a session of its own only once the last report i
     now = 1_100;
     expect(await provider.refreshModels?.(provider.command, {}, refresh)).toBe(true);
     expect(fake.started).toHaveLength(2);
+});
+
+test('a session of its own also tells whether the agent takes a schema, in its own way too', async () => {
+    const spec = { kind: 'example', name: 'Example', command: 'example', catalog: agentDefaultCatalog(), outputSchemas: GROK_SCHEMAS } as const;
+    const provider = createAcpProvider(spec);
+    const known = async (options: FakeAcpOptions) => {
+        await provider.refreshModels?.(provider.command, {}, { maxAgeMs: 0, spawn: inProcess(fakeAcpWith(options)).spawn });
+
+        return [provider.structuredOutputKnown?.(), provider.capabilities.structuredOutput];
+    };
+
+    expect(await known({ outputSchemas: 'announced' })).toEqual([true, 'turn']);
+    expect(await known({ metaVersion: '1.0.44' })).toEqual([false, undefined]);
+    expect(await known({ metaVersion: '1.0.45' })).toEqual([true, 'turn']);
 });
 
 test('counts a report dated ahead of the clock as none', async () => {

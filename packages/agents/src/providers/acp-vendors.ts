@@ -1,13 +1,15 @@
 import { join } from 'node:path';
 import type { ProviderInstall } from '@adecore/agent-contracts';
-import { olderThan, type AcpClientInfo } from '../backends/acp-backend.ts';
+import type { AcpClientInfo } from '../backends/acp-backend.ts';
 import type { AcpModeMap } from '../backends/acp-protocol.ts';
+import { GROK_SCHEMAS } from '../backends/acp-structured-output.ts';
 import { copilotMcpAllowArgs, copilotMcpArgs } from '../backends/cli-mcp.ts';
+import { olderThan } from '../backends/version.ts';
 import type { SpawnChatProcess } from '../chat-process.ts';
 import { Listeners } from '../listeners.ts';
 import { runProcess } from '../run-process.ts';
 import type { AccountReading } from './accounts/status.ts';
-import { AdoptedSchema, adoptInto, replaceCapabilities, type AcpCatalogStore, type Adopted } from './acp-agent-state.ts';
+import { AdoptedSchema, adoptInto, type AcpCatalogStore, type Adopted } from './acp-agent-state.ts';
 import { createAcpProvider, type AcpProviderSpec } from './acp-provider.ts';
 import antigravityModels from './antigravity-models.json' with { type: 'json' };
 import { ModelCatalog } from './catalog.ts';
@@ -108,10 +110,12 @@ const GROK_SPEC: VendorSpec = {
     args: ['--no-auto-update', 'agent', 'stdio'],
     model: agentModel,
     modes: GROK_MODES,
+    authMethod: grokAuthMethod,
     loginHint: 'Run `grok login` in a terminal, or set `XAI_API_KEY`.',
     capabilities: { terminal: true, hooks: true, steer: true },
     steer: 'interject',
     repliesEndOnQuiet: true,
+    outputSchemas: GROK_SCHEMAS,
     resumeCommand: 'grok {flags} --resume {id}',
     home: { env: 'GROK_HOME', fallback: '.grok', loginEnv: ['XAI_API_KEY'], loginCommand: 'grok login' },
     install: {
@@ -263,40 +267,17 @@ export function adoptGrokModels(catalog: ModelCatalog, store: AcpCatalogStore | 
 }
 
 /*
- * Grok's login follows the launch's environment, so a chat runs on the provider of its login: the stored one or the key.
- * Both share the catalog and the store, and what either learns is laid over the listed one and told to its listeners.
+ * One provider for both of Grok's logins, since what the CLI can do follows from the executable; `authMethod` in the spec
+ * picks the login of a launch. The account check reads `grok models`, so it tells the listeners itself when those changed.
  */
 export function createGrokProvider(options: AcpVendorOptions = {}): ChatProvider {
     const catalog = shippedAgentCatalog('grok');
     const listeners = new Listeners();
-    const byLogin = new Map<string, ChatProvider>();
-
-    const learned = (source: ChatProvider): void => {
-        if (source !== listed) {
-            replaceCapabilities(listed.capabilities, source.capabilities);
-        }
-
-        listeners.notify();
-    };
-
-    const forLogin = (authMethod: string): ChatProvider => {
-        const known = byLogin.get(authMethod);
-
-        if (known !== undefined) {
-            return known;
-        }
-
-        const provider = createAcpProvider({ ...GROK_SPEC, catalog, authMethod, ...hostSpec(options) });
-        provider.onChange?.(() => learned(provider));
-        byLogin.set(authMethod, provider);
-
-        return provider;
-    };
-
-    const listed = forLogin(grokAuthMethod({}));
+    const provider = createAcpProvider({ ...GROK_SPEC, catalog, ...hostSpec(options) });
+    provider.onChange?.(() => listeners.notify());
 
     return {
-        ...listed,
+        ...provider,
         onChange: (listener) => listeners.add(listener),
         askAccount: async (command, env): Promise<AccountReading> => {
             const listed = await askGrokModels(command, env);
@@ -307,8 +288,7 @@ export function createGrokProvider(options: AcpVendorOptions = {}): ChatProvider
             }
 
             return { signedIn: listed.signedIn, email: null, plan: null, organization: null };
-        },
-        createBackend: (backendLaunch, host) => forLogin(grokAuthMethod(backendLaunch.env)).createBackend(backendLaunch, host)
+        }
     };
 }
 

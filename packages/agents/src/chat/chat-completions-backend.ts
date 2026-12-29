@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
-import type { ChatTurnLimit, ModelSelection, RuntimeMode } from '@adecore/agent-contracts';
+import type { ChatOutputSchema, ModelSelection, RuntimeMode } from '@adecore/agent-contracts';
 import { asError } from '@adecore/utils/errors';
 import { z } from 'zod';
 import type { ApprovalDecision, BackendHost, BackendLaunch, ChatBackend, TurnInput } from '../backends/backend.ts';
+import { jsonAnswer } from '../output-schema.ts';
 import {
     ApiLimitError,
     ApiTools,
@@ -14,11 +15,13 @@ import {
     readThread,
     writeThread,
     type ApiHostTools,
-    type ToolRounds
+    type ToolRounds,
+    type TurnEnd
 } from './api-chat.ts';
 import { apiEffectiveMode, executeApiTool, type ExecuteApiTool } from './api-tools.ts';
-import { readChatCompletionsStream, type ChatCompletionsAnswer, type ChatCompletionsTokens } from './chat-completions-stream.ts';
+import { readChatCompletionsStream, type ChatCompletionsReply, type ChatCompletionsTokens } from './chat-completions-stream.ts';
 import { readProjectInstructions } from './project-instructions.ts';
+import { refusesSchema } from './schema-refusal.ts';
 
 const MessageSchema = z.object({
     role: z.enum(['user', 'assistant', 'tool']),
@@ -40,8 +43,13 @@ type Message = z.infer<typeof MessageSchema>;
 // A request that streams nothing for this long is not coming back.
 const REQUEST_TIMEOUT_MS = 180_000;
 
+/* The API turned down the schema a turn has to answer in, so no message in this schema can work on this model. */
+class SchemaRefusedError extends Error {}
+
 interface IdleTimeout {
     signal: AbortSignal;
+    /** Starts the wait over. */
+    restart(): void;
     /** A stream that passes its chunks on and starts the wait over at each one. */
     watch(): TransformStream<Uint8Array, Uint8Array>;
     stop(): void;
@@ -53,18 +61,40 @@ function idleTimeout(ms: number): IdleTimeout {
     const expire = (): void => controller.abort(new DOMException('The request timed out.', 'TimeoutError'));
     let timer = setTimeout(expire, ms);
 
+    const restart = (): void => {
+        clearTimeout(timer);
+        timer = setTimeout(expire, ms);
+    };
+
     return {
         signal: controller.signal,
+        restart,
         watch: () =>
             new TransformStream({
                 transform(chunk, output) {
-                    clearTimeout(timer);
-                    timer = setTimeout(expire, ms);
+                    restart();
                     output.enqueue(chunk);
                 }
             }),
         stop: () => clearTimeout(timer)
     };
+}
+
+/* What `work` comes to, unless a stop or the time a request may take ends the wait first. */
+async function untilAborted<Value>(work: () => Value | Promise<Value>, signal: AbortSignal): Promise<Value> {
+    signal.throwIfAborted();
+    let stop = (): void => undefined;
+
+    const stopped = new Promise<never>((_resolve, reject) => {
+        stop = () => reject(asError(signal.reason));
+        signal.addEventListener('abort', stop, { once: true });
+    });
+
+    try {
+        return await Promise.race([work(), stopped]);
+    } finally {
+        signal.removeEventListener('abort', stop);
+    }
 }
 
 /** One request a chat made, with the tokens the API counted for it. */
@@ -244,8 +274,7 @@ export class ChatCompletionsBackend implements ChatBackend {
 
     private async run(input: TurnInput, controller: AbortController): Promise<void> {
         const { name } = this.spec;
-        let failure: string | undefined;
-        let limit: ChatTurnLimit | undefined;
+        let end: TurnEnd = {};
 
         try {
             this.messages.push({ role: 'user', content: [input.preamble, input.text].filter(Boolean).join('\n\n') });
@@ -262,11 +291,14 @@ export class ChatCompletionsBackend implements ChatBackend {
                     await this.save();
                 }
 
-                const answer = await this.exchange(randomUUID(), controller.signal);
+                // The schema goes with every round, tools and all: which one is the last shows only once its answer asks for no tool.
+                const { answer, refused } = await this.exchange(randomUUID(), input.outputSchema, controller.signal);
                 this.messages.push(answer);
                 await this.save();
 
                 if (!answer.tool_calls?.length) {
+                    end = input.outputSchema === undefined || refused ? {} : { answer: jsonAnswer(answer.content) };
+
                     return;
                 }
 
@@ -279,21 +311,25 @@ export class ChatCompletionsBackend implements ChatBackend {
 
             throw new Error(`${name} reached ${rounds} tool rounds. Send another message to continue.`);
         } catch (error) {
-            failure = this.sentenceOf(error) ?? this.spec.words.failed;
-            limit = error instanceof ApiLimitError ? error.limit : undefined;
+            const failure = this.sentenceOf(error) ?? this.spec.words.failed;
+
+            if (error instanceof ApiLimitError) {
+                end = { failure, cause: { kind: 'limit', limit: error.limit } };
+            } else {
+                end = error instanceof SchemaRefusedError ? { failure, cause: { kind: 'schema-refused' } } : { failure };
+            }
         } finally {
             this.repairPendingTools();
 
             try {
                 await this.save();
             } catch (error) {
-                failure = this.sentenceOf(error) ?? `${name} could not save this conversation.`;
-                // Waiting for a limit to pass does not help a conversation that cannot be kept.
-                limit = undefined;
+                // Without a cause: waiting for a limit to pass does not help a conversation that cannot be kept.
+                end = { failure: this.sentenceOf(error) ?? `${name} could not save this conversation.` };
             }
 
             this.controller = null;
-            endTurn(this.host, controller, failure, limit);
+            endTurn(this.host, controller, end);
         }
     }
 
@@ -305,17 +341,17 @@ export class ChatCompletionsBackend implements ChatBackend {
     }
 
     /* One request of a round, streamed into the thread under `ref`, with the tokens it spent logged before a stop can end the turn. */
-    private async exchange(ref: string, signal: AbortSignal): Promise<ChatCompletionsAnswer> {
+    private async exchange(ref: string, outputSchema: ChatOutputSchema | undefined, signal: AbortSignal): Promise<ChatCompletionsReply> {
         const idle = idleTimeout(REQUEST_TIMEOUT_MS);
 
         try {
-            return await this.stream(ref, signal, idle);
+            return await this.stream(ref, outputSchema, signal, idle);
         } finally {
             idle.stop();
         }
     }
 
-    private async stream(ref: string, signal: AbortSignal, idle: IdleTimeout): Promise<ChatCompletionsAnswer> {
+    private async stream(ref: string, outputSchema: ChatOutputSchema | undefined, signal: AbortSignal, idle: IdleTimeout): Promise<ChatCompletionsReply> {
         const key = this.spec.apiKey();
         const { model } = this.launch.selection;
 
@@ -336,12 +372,26 @@ export class ChatCompletionsBackend implements ChatBackend {
                 // The API sends the counts of a streamed request only when asked, and both the context meter and a usage log read them.
                 stream_options: { include_usage: true },
                 messages: [{ role: 'system', content: apiInstructions(this.launch, this.projectInstructions) }, ...this.messages],
-                ...(this.spec.supportsTools(model) ? { tools: (await this.tools.definitions()).map((tool) => ({ type: 'function', function: tool })) } : {})
+                ...(this.spec.supportsTools(model) ? { tools: (await this.tools.definitions()).map((tool) => ({ type: 'function', function: tool })) } : {}),
+                // Without `strict` an API may treat the schema as a hint.
+                ...(outputSchema === undefined
+                    ? {}
+                    : { response_format: { type: 'json_schema', json_schema: { name: 'answer', strict: true, schema: outputSchema } } })
             })
         });
 
         if (!response.ok) {
-            throw await this.refusalOf(response.status, ended);
+            // The status came, so what is read or asked about it gets a full wait of its own.
+            idle.restart();
+
+            if (outputSchema !== undefined && (await refusesSchema(response, signal))) {
+                throw new SchemaRefusedError(
+                    `${this.spec.name} did not take the JSON Schema for this answer (HTTP ${response.status}). The model may not support one, or not everything this one uses.`
+                );
+            }
+
+            // The host may ask the API for more before it answers.
+            throw await untilAborted(() => this.spec.httpError(response.status), ended);
         }
 
         if (!response.body) {
@@ -350,7 +400,7 @@ export class ChatCompletionsBackend implements ChatBackend {
 
         let counted: ChatCompletionsTokens | null = null;
 
-        const answer = await readChatCompletionsStream(response.body.pipeThrough(idle.watch()), this.spec.name, {
+        const reply = await readChatCompletionsStream(response.body.pipeThrough(idle.watch()), this.spec.name, {
             onText: (text) => this.host.onEvent({ type: 'text.delta', ref, text }),
             onThinking: (text) => this.host.onEvent({ type: 'thinking.delta', ref: `${ref}-thinking`, text }),
             onUsage: (usage) => {
@@ -369,6 +419,7 @@ export class ChatCompletionsBackend implements ChatBackend {
         }
 
         signal.throwIfAborted();
+        const { answer } = reply;
 
         if (answer.content) {
             this.host.onEvent({ type: 'text.done', ref, text: answer.content });
@@ -378,24 +429,7 @@ export class ChatCompletionsBackend implements ChatBackend {
             this.host.onEvent({ type: 'thinking.done', ref: `${ref}-thinking`, text: answer.reasoning_content });
         }
 
-        return answer;
-    }
-
-    /* What the host makes of a status. It may ask the API for more first, which neither a stop nor the time a request may take waits for. */
-    private async refusalOf(status: number, signal: AbortSignal): Promise<Error> {
-        signal.throwIfAborted();
-        let stop = (): void => undefined;
-
-        const stopped = new Promise<never>((_resolve, reject) => {
-            stop = () => reject(asError(signal.reason));
-            signal.addEventListener('abort', stop, { once: true });
-        });
-
-        try {
-            return await Promise.race([this.spec.httpError(status), stopped]);
-        } finally {
-            signal.removeEventListener('abort', stop);
-        }
+        return reply;
     }
 
     /* A crash may leave assistant calls without results; the ones that came stay and the rest read as interrupted. */

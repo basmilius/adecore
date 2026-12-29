@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { RuntimeMode } from '@adecore/agent-contracts';
+import type { ChatOutputSchema, RuntimeMode } from '@adecore/agent-contracts';
 import type { BackendEvent, BackendLaunch, TurnInput } from '../backends/backend.ts';
 import { EventLog } from '../testing/watch.ts';
 import { ApiLimitError, type ApiHostTools, type ToolRounds } from './api-chat.ts';
@@ -57,11 +57,12 @@ interface Body {
     model: string;
     messages: Array<{ role: string; content: string; tool_call_id?: string }>;
     tools?: Array<{ type: string; function: { name: string } }>;
+    response_format?: unknown;
     stream_options?: unknown;
 }
 
 /* A backend against a fake API that answers each request with the next response given. */
-async function rig(responses: Array<() => Response>, options: RigOptions = {}) {
+async function rig(responses: Array<() => Response | Promise<Response>>, options: RigOptions = {}) {
     const directory = options.directory ?? (await mkdtemp(join(tmpdir(), 'chat-completions-')));
 
     if (options.directory === undefined) {
@@ -503,6 +504,148 @@ describe('a chat on a chat completions API', () => {
     test('a chat does not start without a key', async () => {
         const keyless = await rig([], { key: '' });
         await expect(keyless.backend.start()).rejects.toThrow('Add an Api key.');
+    });
+});
+
+describe('an answer in a JSON Schema', () => {
+    const COUNT: ChatOutputSchema = { type: 'object', properties: { count: { type: 'integer' } }, required: ['count'], additionalProperties: false };
+    const asked: TurnInput = { ...turn, outputSchema: COUNT };
+
+    /* The end of one turn in the schema, against an API that answers with these. */
+    async function ask(responses: Array<() => Response>, options: RigOptions = {}) {
+        const chat = await rig(responses, { mode: 'full-access', ...options });
+        await chat.backend.start();
+        chat.backend.sendTurn(asked);
+
+        return { chat, done: await chat.until(isDone) };
+    }
+
+    test('the schema goes with every round beside the tools, and the last message is the answer', async () => {
+        const { chat, done } = await ask([listCall, () => reply('{"count":2}')]);
+
+        expect(done).toEqual({ type: 'turn.done', state: 'done', costUsd: 0, answer: { value: { count: 2 } } });
+        expect(chat.bodies).toHaveLength(2);
+
+        for (const body of chat.bodies) {
+            expect(body.response_format).toEqual({ type: 'json_schema', json_schema: { name: 'answer', strict: true, schema: COUNT } });
+            expect(body.tools?.length).toBeGreaterThan(0);
+        }
+    });
+
+    test('a turn without a schema after one sends none and carries no answer', async () => {
+        const { chat } = await ask([() => reply('{"count":2}'), () => reply('{"count":3}')]);
+        const before = chat.events.length;
+        chat.backend.sendTurn(turn);
+        await chat.until((event) => isDone(event) && chat.events.indexOf(event) >= before);
+
+        expect(chat.bodies[1]!.response_format).toBeUndefined();
+        expect(chat.events.findLast(isDone)).not.toHaveProperty('answer');
+    });
+
+    test('text that is not JSON is an answer with errors, and none at all is no answer', async () => {
+        expect((await ask([() => reply('Two files.')])).done).toMatchObject({ state: 'done', answer: { errors: [expect.any(String)], value: 'Two files.' } });
+        expect((await ask([() => reply('')])).done).toEqual({ type: 'turn.done', state: 'done', costUsd: 0 });
+    });
+
+    test('a refusal of the model is its reply and not an answer, even when it reads as JSON', async () => {
+        const { chat, done } = await ask([() => stream({ choices: [{ delta: { refusal: '{"count":1}' }, finish_reason: 'stop' }] })]);
+
+        expect(done).toEqual({ type: 'turn.done', state: 'done', costUsd: 0 });
+        expect(chat.events).toContainEqual(expect.objectContaining({ type: 'text.done', text: '{"count":1}' }));
+    });
+
+    test('an answer cut off by its length fails the turn', async () => {
+        const { done } = await ask([() => stream({ choices: [{ delta: { content: '{"count":' }, finish_reason: 'length' }] })]);
+
+        expect(done).toMatchObject({ state: 'error' });
+        expect(done).not.toHaveProperty('answer');
+        expect(done).not.toHaveProperty('schemaRefused');
+    });
+
+    test('an API that turns the schema down ends the turn as refused, and nothing of its body gets out', async () => {
+        const logs = (['log', 'info', 'warn', 'error', 'debug'] as const).map((level) => spyOn(console, level).mockImplementation(() => undefined));
+
+        try {
+            const body = { error: { message: 'Invalid schema for response_format, sent with api-key', code: 'invalid_json_schema' } };
+            const statuses: number[] = [];
+
+            const { chat, done } = await ask([() => Response.json(body, { status: 400 })], {
+                httpError: (status) => {
+                    statuses.push(status);
+
+                    return new Error('Api request failed.');
+                }
+            });
+
+            expect(done).toMatchObject({
+                state: 'error',
+                schemaRefused: true,
+                error: expect.stringMatching(/^Api did not take the JSON Schema for this answer \(HTTP 400\)/)
+            });
+            expect(statuses).toEqual([]);
+
+            expect(JSON.stringify(chat.events)).not.toContain('api-key');
+            expect(await readFile(join(chat.directory, `${chat.sessionId}.json`), 'utf8')).not.toContain('api-key');
+            expect(logs.flatMap((log) => log.mock.calls)).toEqual([]);
+        } finally {
+            logs.forEach((log) => log.mockRestore());
+        }
+    });
+
+    test('another error of a request with a schema, or that error on one without, is told by its status', async () => {
+        const other = await ask([() => Response.json({ error: { message: 'Too long for api-key', code: 'context_length_exceeded' } }, { status: 400 })]);
+        expect(other.done).toEqual({ type: 'turn.done', state: 'error', costUsd: 0, error: 'Api request failed (HTTP 400).' });
+
+        const plain = await rig([() => Response.json({ error: { code: 'invalid_json_schema' } }, { status: 400 })]);
+        await plain.backend.start();
+        plain.backend.sendTurn(turn);
+        expect(await plain.until(isDone)).toEqual({ type: 'turn.done', state: 'error', costUsd: 0, error: 'Api request failed (HTTP 400).' });
+    });
+
+    test('an error body that stays open costs a few seconds, and the turn still ends on its status', async () => {
+        jest.useFakeTimers();
+
+        try {
+            const answered = Promise.withResolvers<void>();
+            const reading = Promise.withResolvers<void>();
+            const answer = Promise.withResolvers<Response>();
+            const open = new ReadableStream<Uint8Array>({ pull: () => reading.resolve() }, { highWaterMark: 0 });
+
+            const chat = await rig([
+                () => {
+                    answered.resolve();
+
+                    return answer.promise;
+                }
+            ]);
+
+            await chat.backend.start();
+            chat.backend.sendTurn(asked);
+            await answered.promise;
+            // Its status came just before the request would have timed out.
+            jest.advanceTimersByTime(179_000);
+            answer.resolve(new Response(open, { status: 400 }));
+            await reading.promise;
+            jest.advanceTimersByTime(4_999);
+            expect(chat.events.some(isDone)).toBe(false);
+            jest.advanceTimersByTime(1);
+
+            expect(await chat.until(isDone)).toEqual({ type: 'turn.done', state: 'error', costUsd: 0, error: 'Api request failed (HTTP 400).' });
+        } finally {
+            jest.useRealTimers();
+        }
+    });
+
+    test('a stop does not wait for an error body that never ends', async () => {
+        const reading = Promise.withResolvers<void>();
+        const endless = new ReadableStream<Uint8Array>({ pull: () => reading.resolve() }, { highWaterMark: 0 });
+        const chat = await rig([() => new Response(endless, { status: 400 })]);
+        await chat.backend.start();
+        chat.backend.sendTurn(asked);
+        await reading.promise;
+        chat.backend.interrupt();
+
+        expect(await chat.until(isDone)).toEqual({ type: 'turn.done', state: 'aborted', costUsd: 0 });
     });
 });
 

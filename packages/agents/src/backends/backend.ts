@@ -5,6 +5,7 @@ import type {
     ChatFileChange,
     ChatGoal,
     ChatGoalAction,
+    ChatOutputSchema,
     ChatQuestion,
     ChatSkill,
     ChatSubagentUsage,
@@ -15,6 +16,7 @@ import type {
 } from '@adecore/agent-contracts';
 import type { SpawnChatProcess } from '../chat-process.ts';
 import type { Clock } from '../clock.ts';
+import type { BackendAnswer } from '../output-schema.ts';
 import type { LimitsUpdate } from './limits.ts';
 
 /* A request the CLI left unanswered in its time, which says nothing about whether it would answer a second time. */
@@ -94,6 +96,9 @@ export interface BackendLaunch {
     mcpServers?: readonly ChatMcpServer[];
     // Whether the CLI predicts the next prompt after each turn, which costs a model request of its own.
     promptSuggestions?: boolean;
+    // The schema every turn of this process answers in, for a provider with `structuredOutput: 'session'`; one with
+    // `'turn'` reads it from the `TurnInput`.
+    outputSchema?: ChatOutputSchema;
     // Whether another agent delegated this chat its work, for a CLI that marks such a session as a subagent's.
     subagent?: boolean;
     // Whether the backend reports the input of a tool call while the model writes it, for a protocol that streams it; absent is no.
@@ -117,6 +122,8 @@ export interface TurnInput {
     // True for a steer a person sent. A backend may then move a running command to the background so its CLI reads the steer
     // sooner; a message of another agent waits until the command ended.
     byPerson?: boolean;
+    // The schema this turn answers in; what came of it goes in `answer` on the `turn.done`.
+    outputSchema?: ChatOutputSchema;
 }
 
 export type ApprovalDecision = 'allow' | 'allow-always' | 'deny';
@@ -146,7 +153,8 @@ export interface UnavailableMcpServer {
 export type BackendEvent =
     | { type: 'turn.accepted'; promptId: string }
     // The CLI opened a turn, for a CLI that says so before the turn's first item; a turn it opened itself runs from here.
-    | { type: 'turn.started' }
+    // `outputSchema` is the one that turn answers in, where the backend asked for a turn the chat has not opened.
+    | { type: 'turn.started'; outputSchema?: ChatOutputSchema }
     // The turn the CLI opened by itself is the wakeup the agent scheduled; for one that came early, only at its end.
     | { type: 'turn.wakeup' }
     // `title` is the name the CLI already has for the thread, as a resumed Codex thread carries it.
@@ -293,11 +301,16 @@ export type BackendEvent =
           replaceProcess?: boolean;
           // The API no longer takes the CLI's login, which a person renews by logging in again.
           signIn?: boolean;
+          // What the CLI answered in the turn's schema, unchecked; absent when it gave nothing.
+          answer?: BackendAnswer;
+          // The CLI or its API turned down the schema itself, on a turn that ends as `error` for it; `error` has its reason.
+          schemaRefused?: boolean;
       }
     // The CLI could not be reached or refused the request; the turn ends and the chat needs a new one.
     | { type: 'failed'; message: string; processAlive?: boolean }
     // `stderr` is the last of what the CLI wrote there, for an exit with an error code. `signal` is one the backend did not send.
-    | { type: 'exit'; exitCode: number | null; stderr?: string; signal?: string };
+    // `schemaRefused` is that of `turn.done`, for a CLI that ends over a schema it was started with.
+    | { type: 'exit'; exitCode: number | null; stderr?: string; signal?: string; schemaRefused?: boolean };
 
 export interface BackendHost {
     onEvent(event: BackendEvent): void;
@@ -313,6 +326,9 @@ export type BackgroundOutput = Omit<ChatBackgroundOutputResult, 'ended'>;
 export interface ChatBackend {
     readonly acknowledgesTurns?: boolean;
     readonly running: boolean;
+    // Whether this process takes a JSON Schema with each turn, once `start` resolved, for an agent whose processes can
+    // differ in it. It then counts over the provider's `structuredOutput`; absent leaves it to that.
+    readonly takesOutputSchema?: boolean;
     // The CLI's process while it runs, so the process panel can put its tree under the node.
     readonly pid: number | null;
     // Starts the process if it has not started; resolves once the CLI can take a turn. Rejects with an `AgentTimeoutError` where the CLI stayed silent.
@@ -325,7 +341,8 @@ export interface ChatBackend {
     interrupt(stop?: BackendInterrupt): void;
     // False when nothing waits under that id, so the caller can answer the client with an error.
     respondApproval(requestId: string, decision: ApprovalDecision, message?: string): boolean;
-    respondQuestion(requestId: string, answers: Record<string, string>): boolean;
+    // `outputSchema` is that of the turn that asked, for an answer that starts a turn because that one has ended.
+    respondQuestion(requestId: string, answers: Record<string, string>, outputSchema?: ChatOutputSchema): boolean;
     // Pauses, resumes or clears the goal without a turn, for a protocol that has calls for it; what changed arrives as a `goal` event.
     goal?(action: ChatGoalAction): Promise<void>;
     // Ends one command or monitor the CLI runs beside its turns, for a protocol that can name one.

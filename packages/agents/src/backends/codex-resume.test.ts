@@ -226,6 +226,32 @@ test('a prompt sent while that goal turn runs waits for it, and its turn ends wi
     ]);
 });
 
+test('a prompt with a schema that waited for that goal turn takes it along, and is answered by its own turn', async () => {
+    const outputSchema = { type: 'object', properties: { count: { type: 'integer' } } };
+    const run = await resumeGoal((frame, io) => {
+        if (frame.method !== 'turn/start') {
+            answerTurns(frame, io);
+
+            return;
+        }
+
+        const turn = { id: 'person-turn', items: [], status: 'inProgress', error: null };
+        const item = { type: 'agentMessage', id: 'answer', text: '{"count":7}', phase: 'final_answer' };
+        io.out({ id: frame.id, result: { turn } });
+        io.out({ method: 'turn/started', params: { threadId: THREAD, turn } });
+        io.out({ method: 'item/completed', params: { threadId: THREAD, turnId: turn.id, item } });
+        io.out({ method: 'turn/completed', params: { threadId: THREAD, turn: { ...turn, status: 'completed' } } });
+    });
+    run.backend.sendTurn({ ...PROMPT, outputSchema });
+    await run.playTo(goalTurnCompleted.t);
+    await run.backend.dispose();
+
+    expect(run.sent.filter((entry) => entry.frame.method === 'turn/start').map((entry) => entry.frame.params?.outputSchema)).toEqual([outputSchema]);
+    expect(run.events.filter((event) => event.type === 'turn.done')).toEqual([
+        { type: 'turn.done', promptId: 'prompt-1', state: 'done', costUsd: 0, native: { turnId: 'person-turn' }, answer: { value: { count: 7 } } }
+    ]);
+});
+
 test('a Stop during that goal turn ends the prompt waiting for it, which never goes out', async () => {
     const run = await resumeGoal(answerTurns);
     run.backend.sendTurn(PROMPT);

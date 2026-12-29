@@ -1,10 +1,11 @@
-import type { AgentKind, ProviderCapabilities, ProviderInfo } from '@adecore/agent-contracts';
+import type { AgentKind, ModelInfo, ProviderCapabilities, ProviderInfo } from '@adecore/agent-contracts';
 import { DEFAULT_CODEX_CLIENT } from '../backends/codex-transport.ts';
 import { ModelCatalog } from './catalog.ts';
 import { createClaudeProvider } from './claude-provider.ts';
 import { createCodexProvider } from './codex-provider.ts';
 import type { CliDetection } from './detect.ts';
 import { cliExecutable, type ChatProvider } from './provider.ts';
+import { outputSchemaSupport } from './schema-support.ts';
 
 // How long a "is it installed" answer stays good; an install mid-session shows up on the next check.
 const DETECTION_TTL_MS = 60_000;
@@ -51,6 +52,16 @@ export function unofferedProvider(kind: AgentKind): ChatProvider {
 /* The chat CLIs this package ships, for a registry made without a list of its own. */
 function shippedProviders(): ChatProvider[] {
     return [createClaudeProvider(), createCodexProvider({ client: DEFAULT_CODEX_CLIENT })];
+}
+
+/*
+ * The models as a client reads them. It takes a model that says nothing of a schema as one that follows the provider, so
+ * where a message with one is refused on that model, the list says so.
+ */
+function offeredModels(provider: ChatProvider): ModelInfo[] {
+    return provider.catalog
+        .list()
+        .map((model) => (outputSchemaSupport(provider, model.slug) === 'unsupported-model' ? { ...model, structuredOutput: false } : model));
 }
 
 export interface ProviderRegistryOptions {
@@ -121,7 +132,7 @@ export class ProviderRegistry {
                 kind: provider.kind,
                 name: provider.name,
                 ...(await this.detection(provider)),
-                models: provider.catalog.list(),
+                models: offeredModels(provider),
                 defaultModel: provider.catalog.defaultModel || null,
                 capabilities: provider.capabilities,
                 resumeCommand: provider.resumeCommand,

@@ -36,6 +36,8 @@ export function createApiChatProvider({ kind, name, version, service, createBack
         resumeCommand: '',
         catalog: service.catalog,
         ignoresProjectConfig: true,
+        // The models are of many makers, so one the host did not mark is refused a schema.
+        structuredOutputByModel: true,
         capabilities: {
             chat: true,
             terminal: false,
@@ -52,7 +54,8 @@ export function createApiChatProvider({ kind, name, version, service, createBack
             reportsContextWindow: true,
             reportsThinking: true,
             slashCommands: false,
-            skills: false
+            skills: false,
+            structuredOutput: 'turn'
         },
         detect: async () => {
             const { configured, models } = service.status();

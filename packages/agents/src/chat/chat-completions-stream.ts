@@ -20,6 +20,7 @@ const ChunkSchema = z.object({
                 delta: z
                     .object({
                         content: z.string().nullish(),
+                        refusal: z.string().nullish(),
                         reasoning_content: z.string().nullish(),
                         reasoning: z.string().nullish(),
                         tool_calls: z
@@ -51,6 +52,12 @@ export interface ChatCompletionsAnswer {
     tool_calls?: ChatCompletionsToolRequest[];
 }
 
+/** One streamed answer; `refused` when the model turned the request down, in words that are then its content. */
+export interface ChatCompletionsReply {
+    answer: ChatCompletionsAnswer;
+    refused: boolean;
+}
+
 /** What one request cost in tokens, as the API counts them: the prompt holds its cached part, the completion its reasoning. */
 export interface ChatCompletionsTokens {
     prompt: number;
@@ -70,9 +77,10 @@ export async function readChatCompletionsStream(
     body: ReadableStream<Uint8Array>,
     name: string,
     { onText, onThinking, onUsage }: ChatCompletionsStreamHandlers
-): Promise<ChatCompletionsAnswer> {
+): Promise<ChatCompletionsReply> {
     const answer: ChatCompletionsAnswer = { role: 'assistant', content: '' };
     const tools = new Map<number, ChatCompletionsToolRequest>();
+    let refused = false;
     let complete = false;
     let finish: string | null = null;
 
@@ -106,9 +114,16 @@ export async function readChatCompletionsStream(
 
         const delta = choice?.delta;
 
-        if (delta?.content) {
-            answer.content += delta.content;
-            onText(delta.content);
+        // A refusal comes in a field of its own, so it is not taken for an answer in the schema that was asked for.
+        for (const text of [delta?.content, delta?.refusal]) {
+            if (text) {
+                answer.content += text;
+                onText(text);
+            }
+        }
+
+        if (delta?.refusal) {
+            refused = true;
         }
 
         const thinking = delta?.reasoning_content ?? delta?.reasoning;
@@ -161,5 +176,5 @@ export async function readChatCompletionsStream(
         }
     }
 
-    return answer;
+    return { answer, refused };
 }

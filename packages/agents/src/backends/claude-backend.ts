@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { Readable, Writable } from 'node:stream';
 import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
-import type { ModelSelection, RuntimeMode } from '@adecore/agent-contracts';
+import type { ChatOutputSchema, ModelSelection, RuntimeMode } from '@adecore/agent-contracts';
 import { unrefTimeout } from '@adecore/utils/async';
 import { asError } from '@adecore/utils/errors';
 import type {
@@ -24,7 +24,6 @@ import { ChatError } from '../chat-error.ts';
 import { ChatChild } from '../chat-process.ts';
 import { systemClock, type Clock } from '../clock.ts';
 import { errorText } from '../error-text.ts';
-import { olderThan } from './acp-backend.ts';
 import type {
     ApprovalDecision,
     BackendChange,
@@ -40,6 +39,7 @@ import { ClaudeProtocol, type ClaudeAnswer } from './claude-protocol.ts';
 import { claudeEffort, claudeEnv, claudeModel, claudePermissionMode, claudeSettings, promptPrefix } from './claude.ts';
 import { cliMcpHeaders } from './cli-mcp.ts';
 import { buildUserMessage, lastSkillToken } from './input.ts';
+import { olderThan } from './version.ts';
 
 // How long the messages of a CLI that exited may still take through the SDK.
 const EXIT_DRAIN_MS = 500;
@@ -190,6 +190,16 @@ class MessageQueue implements AsyncIterable<SDKUserMessage> {
         wake?.();
     }
 }
+
+/* The CLI refuses a schema that names a draft it does not know, 2020-12 among them (measured on Claude Code 2.1.358). */
+function claudeOutputSchema(schema: ChatOutputSchema): ChatOutputSchema {
+    const { $schema: _draft, ...rest } = schema;
+
+    return rest;
+}
+
+// How Claude Code 2.1.358 names the schema it ended over at its start, such as one with a `title` that is no string.
+const REFUSED_SCHEMA = '--json-schema is not a valid JSON Schema';
 
 /* What the SDK puts after the executable. A script it would run through a runtime comes first there, and the launch command names it already. */
 function cliArgs(options: SpawnOptions, executable: string): string[] {
@@ -545,6 +555,9 @@ export class ClaudeBackend implements ChatBackend {
             systemPrompt: { type: 'preset', preset: 'claude_code', ...(instructions === null ? {} : { append: instructions }) },
             includePartialMessages: true,
             ...(this.launch.promptSuggestions ? { promptSuggestions: true } : {}),
+            ...(this.launch.outputSchema === undefined
+                ? {}
+                : { outputFormat: { type: 'json_schema' as const, schema: claudeOutputSchema(this.launch.outputSchema) } }),
             canUseTool: (toolName, input, permission) => this.askPermission(toolName, input, permission),
             // Without it the SDK declines every elicitation, which tells the MCP server the person refused a question nobody saw.
             onElicitation: (request, { requestId, signal }) => this.askElicitation(request, requestId, signal),
@@ -1100,7 +1113,8 @@ export class ClaudeBackend implements ChatBackend {
         // Ends a stream a process the CLI started may still hold open; the CLI is gone, so this signals nothing.
         running?.close();
         const foreign = signal === null || child.signaled ? {} : { signal };
-        this.host.onEvent({ type: 'exit', exitCode, ...(stderr === null ? {} : { stderr }), ...foreign });
+        const schemaRefused = stderr?.includes(REFUSED_SCHEMA) === true ? { schemaRefused: true } : {};
+        this.host.onEvent({ type: 'exit', exitCode, ...(stderr === null ? {} : { stderr }), ...foreign, ...schemaRefused });
     }
 
     private runsOlderThanInstalled(): boolean {

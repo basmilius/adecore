@@ -11,6 +11,8 @@ export interface FakeAcpV2Options {
     authMethod?: string;
     // Advertises and answers `session/fork`.
     fork?: boolean;
+    // Announces that a prompt may carry a JSON Schema, by the proposal of the protocol, and gives the answer on its idle.
+    outputSchemas?: boolean;
 }
 
 function base64(text: string): string {
@@ -37,7 +39,7 @@ export function fakeAcpV2With(options: FakeAcpV2Options = {}): FakeCli {
             update({ sessionUpdate: 'agent_message', messageId, content: [{ type: 'text', text }] });
         };
 
-        const idle = (stopReason: string, error?: unknown): void => {
+        const idle = (stopReason: string, error?: unknown, answer: Frame = {}): void => {
             if (!running) {
                 return;
             }
@@ -49,7 +51,8 @@ export function fakeAcpV2With(options: FakeAcpV2Options = {}): FakeCli {
                 state: 'idle',
                 stopReason,
                 usage: { totalTokens: 30, inputTokens: 20, outputTokens: 10 },
-                ...(error === undefined ? {} : { error })
+                ...(error === undefined ? {} : { error }),
+                ...answer
             });
         };
 
@@ -109,6 +112,13 @@ export function fakeAcpV2With(options: FakeAcpV2Options = {}): FakeCli {
             if (last === 'mode?') {
                 say('m1', `mode: ${mode}, model: ${model}`);
                 idle('end_turn');
+
+                return;
+            }
+
+            if (last.startsWith('answer:')) {
+                say('m1', 'answered');
+                idle('end_turn', undefined, params.responseFormat === undefined ? {} : { output: JSON.parse(last.slice(7)) });
 
                 return;
             }
@@ -243,7 +253,11 @@ export function fakeAcpV2With(options: FakeAcpV2Options = {}): FakeCli {
                         protocolVersion: 2,
                         info: { name: 'fake-acp-v2', title: 'Fake ACP 2', version: '0.0.1' },
                         capabilities: {
-                            session: { prompt: { image: {}, embeddedContext: {} }, mcp: { http: {} }, ...(options.fork ? { fork: {} } : {}) }
+                            session: {
+                                prompt: { image: {}, embeddedContext: {}, ...(options.outputSchemas ? { responseFormat: { jsonSchema: {} } } : {}) },
+                                mcp: { http: {} },
+                                ...(options.fork ? { fork: {} } : {})
+                            }
                         },
                         authMethods: options.authMethod === undefined ? [] : [{ type: 'agent', methodId: options.authMethod, name: 'Sign in' }]
                     });

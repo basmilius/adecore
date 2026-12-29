@@ -96,7 +96,9 @@ export const CLAUDE_CAPABILITIES: ProviderCapabilities = {
     reportsThinking: true,
     slashCommands: true,
     goals: 'command',
-    fork: true
+    fork: true,
+    // The CLI takes the schema as an argument at its start.
+    structuredOutput: 'session'
 };
 
 // Claude Code takes its flags before `--resume`, which takes the id.

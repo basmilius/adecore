@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { withDeadline, type DeadlineTimer } from '@adecore/utils/async';
 import { DEFAULT_ACP_CLIENT, type AcpClientInfo } from '../../backends/acp-backend.ts';
 import { ACP_AUTH_REQUIRED, parseSessionInfo, sessionIdOf, sessionUpdateOf, type AcpAuthMethod, type AcpSessionInfo } from '../../backends/acp-protocol.ts';
+import { schemaRoute, type AcpOwnSchemas } from '../../backends/acp-structured-output.ts';
 import { acpInitialize, sessionV1 } from '../../backends/acp-versions.ts';
 import { JsonRpcError, JsonRpcTransport, refuseRequest, type JsonRpcFrame } from '../../backends/json-rpc-transport.ts';
 import type { SpawnChatProcess } from '../../chat-process.ts';
@@ -22,6 +23,9 @@ interface AcpAccountProbe {
     onSession?(info: AcpSessionInfo): void;
     // The ways to sign in the agent listed, which a signed-out agent tells too.
     onAuth?(methods: AcpAuthMethod[]): void;
+    // Whether a prompt may carry a JSON Schema, and the agent's own way to take one, as in the spec of its backend.
+    onOutputSchemas?(takes: boolean): void;
+    outputSchemas?: AcpOwnSchemas;
     // The slash commands the probe's session offered, when the agent listed them before the session closed.
     onCommands?(commands: string[]): void;
 }
@@ -92,6 +96,7 @@ export async function askAcpAccount(probe: AcpAccountProbe): Promise<AccountRead
             });
 
             probe.onAuth?.(capabilities.auth);
+            probe.onOutputSchemas?.(schemaRoute(version, capabilities, probe.outputSchemas) !== null);
             let result: unknown;
 
             try {

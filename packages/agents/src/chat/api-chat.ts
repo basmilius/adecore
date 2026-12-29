@@ -5,8 +5,9 @@ import { isNotFound } from '@adecore/utils/errors';
 import { writeAtomic } from '@adecore/utils/fs';
 import { isRecord } from '@adecore/utils/record';
 import type { z } from 'zod';
-import type { ApprovalDecision, BackendHost, BackendLaunch } from '../backends/backend.ts';
+import type { ApprovalDecision, BackendEvent, BackendHost, BackendLaunch } from '../backends/backend.ts';
 import { errorText } from '../error-text.ts';
+import type { BackendAnswer } from '../output-schema.ts';
 import {
     API_TOOL_NAMES,
     API_TOOLS,
@@ -116,14 +117,29 @@ export class ApiLimitError extends Error {
     }
 }
 
-/* The end of every turn, whatever ended it; a stopped turn carries no error and no limit. */
-export function endTurn(host: BackendHost, controller: AbortController, failure: string | undefined, limit?: ChatTurnLimit): void {
-    host.onEvent({
-        type: 'turn.done',
-        state: controller.signal.aborted ? 'aborted' : failure ? 'error' : 'done',
-        costUsd: 0,
-        ...(failure && !controller.signal.aborted ? { error: failure, ...(limit === undefined ? {} : { limit }) } : {})
-    });
+/*
+ * How a turn ended: with what the model gave in the schema of the turn, if it had one, or with why it failed, as a person
+ * reads it. `cause` is a failure the chat acts on: a limit, or an API that turned down the schema.
+ */
+export type TurnEnd = { answer?: BackendAnswer } | { failure: string; cause?: { kind: 'limit'; limit: ChatTurnLimit } | { kind: 'schema-refused' } };
+
+/* The fields of `turn.done` that say how the turn ended. */
+function endFields(end: TurnEnd): Pick<Extract<BackendEvent, { type: 'turn.done' }>, 'state' | 'error' | 'limit' | 'schemaRefused' | 'answer'> {
+    if (!('failure' in end)) {
+        return { state: 'done', ...(end.answer === undefined ? {} : { answer: end.answer }) };
+    }
+
+    return {
+        state: 'error',
+        error: end.failure,
+        ...(end.cause?.kind === 'limit' ? { limit: end.cause.limit } : {}),
+        ...(end.cause?.kind === 'schema-refused' ? { schemaRefused: true } : {})
+    };
+}
+
+/* The end of every turn, whatever ended it; a stopped turn carries no error, no limit and no answer. */
+export function endTurn(host: BackendHost, controller: AbortController, end: TurnEnd): void {
+    host.onEvent({ type: 'turn.done', costUsd: 0, ...(controller.signal.aborted ? { state: 'aborted' } : endFields(end)) });
 }
 
 interface ApiToolsOptions {
