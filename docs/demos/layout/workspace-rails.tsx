@@ -38,6 +38,7 @@ export default function WorkspaceRailsDemo() {
     const [panel, setPanel] = useState(true);
     const [glow, setGlow] = useState<string | null>('var(--chart-2)');
     const [subtle, setSubtle] = useState(false);
+    const [grain, setGrain] = useState(false);
 
     const rails: WorkspaceRails = {
         top: edges.top && (
@@ -92,12 +93,16 @@ export default function WorkspaceRailsDemo() {
                 <Button variant="secondary" aria-pressed={subtle} onClick={() => setSubtle(!subtle)}>
                     Subtle glow
                 </Button>
+                <Button variant="secondary" aria-pressed={grain} onClick={() => setGrain(!grain)}>
+                    Grain everywhere
+                </Button>
             </div>
             <div className="h-[420px] overflow-hidden rounded-lg border border-border">
                 <Workspace
                     layout={layout}
                     glow={glow}
                     glowStrength={subtle ? 0.25 : 0.5}
+                    glowGrain={grain ? 'workspace' : 'glow'}
                     rails={rails}
                     sidebarPlacement={outside ? 'outside' : 'inside'}
                     sidebarWidth={160}

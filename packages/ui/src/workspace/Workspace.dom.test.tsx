@@ -3,7 +3,7 @@ import { act, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
 import { useTopRowSlot } from './top-row-slot.ts';
-import { Workspace, type WorkspaceRails } from './Workspace.tsx';
+import { Workspace, type WorkspaceProps, type WorkspaceRails } from './Workspace.tsx';
 import { WorkspaceTopRow } from './WorkspaceTopRow.tsx';
 
 const FRAME: WorkspaceRails = { top: 'Title', left: 'Rail' };
@@ -102,5 +102,45 @@ describe('the glow', () => {
 
         expect(off).toBe(light);
         expect(off.dataset.off).toBe('true');
+    });
+});
+
+describe('the grain of the glow', () => {
+    async function drawGrain(props: Pick<WorkspaceProps, 'glow' | 'glowStrength' | 'glowGrain' | 'rails' | 'style'>): Promise<HTMLElement> {
+        root ??= createRoot(document.body.appendChild(document.createElement('div')));
+
+        await act(async () => root!.render(<Workspace rails={FRAME} {...props} />));
+
+        return document.querySelector<HTMLElement>('.ade-workspace')!;
+    }
+
+    const grains = (workspace: HTMLElement) => [...workspace.querySelectorAll<HTMLElement>('.ade-workspace-glow')].map((light) => light.dataset.grain);
+
+    test('stays in the light unless told otherwise, and leaves the well as it is', async () => {
+        const workspace = await drawGrain({ glow: 'red' });
+
+        expect(workspace.dataset.glowGrain).toBe('glow');
+        expect(grains(workspace)).toEqual(['glow', 'glow']);
+        expect(workspace.style.getPropertyValue('--workspace-glow-strength')).toBe('');
+    });
+
+    test('lies over the whole well, in the corners too, with a well that follows its strength', async () => {
+        const workspace = await drawGrain({ glow: 'red', glowStrength: 0.25, glowGrain: 'workspace', style: { height: 300 } });
+
+        expect(workspace.dataset.glowGrain).toBe('workspace');
+        expect(grains(workspace)).toEqual(['workspace', 'workspace']);
+        expect(workspace.style.getPropertyValue('--workspace-glow-strength')).toBe('0.25');
+        expect(workspace.style.height).toBe('300px');
+    });
+
+    test('gives the well back its own color once the glow is off', async () => {
+        const workspace = await drawGrain({ glow: null, glowGrain: 'workspace' });
+
+        expect(workspace.style.getPropertyValue('--workspace-glow-strength')).toBe('0');
+    });
+
+    test('is not there without a glow or without rails', async () => {
+        expect((await drawGrain({ glowGrain: 'workspace' })).dataset.glowGrain).toBeUndefined();
+        expect((await drawGrain({ glow: 'red', glowGrain: 'workspace', rails: undefined })).dataset.glowGrain).toBeUndefined();
     });
 });

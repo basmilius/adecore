@@ -45,6 +45,12 @@ export interface WorkspaceProps extends useRender.ComponentProps<'div'> {
     /** How strong the glow is, from 0 to 1. Half by default; another strength fades in. */
     glowStrength?: number;
 
+    /**
+     * How far the grain of the glow reaches: only the light, the default, or the whole well, in the glow's color near
+     * the light and neutral past it. Over the whole well the side panel lets it through as well.
+     */
+    glowGrain?: 'glow' | 'workspace';
+
     /** Auto-sized regions keep their own width, separators and opening animation. */
     sidebarWidth?: number | 'auto';
 
@@ -57,12 +63,19 @@ const SHEET_RADIUS = 12;
 
 type Corner = 'top-left' | 'top-right' | 'bottom-right' | 'bottom-left';
 
-function WorkspaceGlow({ color, strength }: { color: string | null; strength: number }) {
+interface WorkspaceGlowProps {
+    color: string | null;
+    strength: number;
+    grain: 'glow' | 'workspace';
+}
+
+function WorkspaceGlow({ color, strength, grain }: WorkspaceGlowProps) {
     return (
         <span
             aria-hidden
             className="ade-workspace-glow"
             data-off={color === null || undefined}
+            data-grain={grain}
             style={{ '--workspace-glow': color ?? undefined, '--workspace-glow-strength': strength } as CSSProperties}
         />
     );
@@ -83,6 +96,7 @@ export function Workspace({
     sidebarPlacement = 'inside',
     glow,
     glowStrength = 0.5,
+    glowGrain = 'glow',
     sidebarWidth = 248,
     sidePanelWidth = 320,
     sidebarOpen,
@@ -103,6 +117,7 @@ export function Workspace({
     const hasPanel = hasNode(sidePanel);
     const hasRail = !framed && hasNode(rail);
     const glowing = framed && glow !== undefined;
+    const grained = glowing && glowGrain === 'workspace';
     const outside = framed && sidebarPlacement === 'outside';
     const leftOpen = hasSidebar && (sidebarOpen ?? true);
     const rightOpen = hasPanel && (sidePanelOpen ?? true);
@@ -183,7 +198,7 @@ export function Workspace({
 
         body = (
             <>
-                {glowing && <WorkspaceGlow color={glow} strength={glowStrength} />}
+                {glowing && <WorkspaceGlow color={glow} strength={glowStrength} grain={glowGrain} />}
                 {hasTop && <TopRowSlotContext value={{ slot: topRowSlot, register: setTopRowSlot }}>{edge('top', rails.top)}</TopRowSlotContext>}
                 {hasLeft && edge('left', rails.left)}
                 <WindowControlsOffsetContext value={controlsOffset}>
@@ -196,7 +211,7 @@ export function Workspace({
                 {glowing &&
                     roundCorners.map((corner) => (
                         <span key={corner} aria-hidden className="ade-workspace-corner" data-corner={corner}>
-                            <WorkspaceGlow color={glow} strength={glowStrength} />
+                            <WorkspaceGlow color={glow} strength={glowStrength} grain={glowGrain} />
                         </span>
                     ))}
             </>
@@ -218,10 +233,11 @@ export function Workspace({
         props: {
             ...props,
             className: clsx('ade-workspace', className),
-            style,
+            style: grained ? ({ '--workspace-glow-strength': glow === null ? 0 : glowStrength, ...style } as CSSProperties) : style,
             'data-layout': layout,
             'data-rails': framed || undefined,
             'data-glow': glowing || undefined,
+            'data-glow-grain': glowing ? glowGrain : undefined,
             'data-toolbar': hasToolbar || undefined,
             'data-sidebar': leftOpen || undefined,
             'data-sidebar-placement': framed ? sidebarPlacement : undefined,
