@@ -66,3 +66,11 @@ export function messageParts(text: string, quotes: readonly ChatQuote[] = []): C
 
     return parts;
 }
+
+/* A message for a place with room for one line: the first answer in one that quotes, or its first question while none is answered. */
+export function messageLine(text: string, quotes?: readonly ChatQuote[]): string {
+    const quoted = messageParts(text, quotes).filter((part) => part.kind === 'quote');
+    const answers = quoted.map(({ quote: { answer } }) => (answer === undefined ? '' : text.slice(answer.from, answer.to).trim()));
+
+    return answers.find((answer) => answer !== '') ?? quoted[0]?.text ?? text;
+}

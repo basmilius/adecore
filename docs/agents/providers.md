@@ -107,7 +107,7 @@ A new chat starts its first turn without waiting for the person's claude.ai conn
 
 Attached pictures (PNG, JPEG, GIF, WebP) go along as `image` blocks in front of the text, up to 32 MB per message, and the CLI scales a large one down itself. The text still names every attachment by path, and other files, HEIC and SVG included, go by path alone.
 
-On Stop, a message sent into the running turn that the CLI has not taken in yet goes back to the queue. With an SDK that lacks the call for this, such a message runs after the Stop.
+On Stop, a message sent into the running turn that the CLI has not taken in yet waits for the person to send it. With an SDK that lacks the call for this, such a message runs after the Stop.
 
 ### On an API key
 
@@ -270,7 +270,7 @@ Measured on Claude Code 2.1.300 and Codex 0.162.1. A provider of your own sets `
 
 A `ChatProvider` is data plus a backend: `kind`, `name`, `catalog`, `capabilities`, `command`, `resumeCommand`, `home` for accounts (the variable the CLI reads its folder from and the folder it uses without it), `detect`, the first-prompt and one-shot arguments, and `createBackend(launch, host)`. The `ChatBackend` owns the process, speaks the CLI's protocol, and reports `BackendEvent`s through `host.onEvent`. See [`backends/backend`](https://github.com/basmilius/adecore/blob/main/packages/agents/src/backends/backend.ts) for the interface (exported from `@adecore/agents/chat`) and the built-ins as examples. The optional `forgetHome(folder)` tells a provider that no account uses a config folder any more, so it drops what it keeps of that folder. A backend reads its CLI's output line by line, and a line longer than `MAX_LINE_LENGTH` is dropped and reported as `failed`.
 
-The optional `ChatBackend.steerTurn(input)` adds user input to the running turn without interrupting it. Resolve `true` only once the CLI accepted it, `false` when the input did not join the turn, and reject when the outcome is unknown. A message answered with `false` waits for a turn of its own. Both the Claude and the Codex backend answer `false` for a message that picks a skill, which their CLIs only load at the start of a turn.
+The optional `ChatBackend.steerTurn(input)` adds user input to the running turn without interrupting it. Resolve `true` only once the CLI accepted it, `false` when the input did not join the turn, and reject when the outcome is unknown. A message answered with `false` gets a turn of its own, ahead of the tasks that wait. Both the Claude and the Codex backend answer `false` for a message that picks a skill, which their CLIs only load at the start of a turn.
 
 The optional `ChatBackend.stopSubagents(threadIds?)` ends the running turns of the CLI's own subagents, by thread, or of all of them without an argument, and returns the threads it had one for. The session calls it when a person stops a subagent or stops the turn together with its subagents. Without it, their rows are only marked as stopped.
 

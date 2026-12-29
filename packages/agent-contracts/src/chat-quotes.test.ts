@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { messageParts, standingQuotes } from './chat-quotes.ts';
+import { messageLine, messageParts, standingQuotes } from './chat-quotes.ts';
 import { ChatUserItemSchema, type ChatQuote } from './chat.ts';
 
 const TEXT = 'First this.\n\n> Which name?\n> Or none?\n\nThe short one.\n\n---\n\nThanks.';
@@ -30,6 +30,21 @@ describe('messageParts', () => {
 
     test('keeps the indent the text opens with', () => {
         expect(shown('\n    code', [])).toEqual(['    code']);
+    });
+});
+
+describe('messageLine', () => {
+    const text = '> One\n\n> Two\n\nyes';
+
+    test('is the first answer, or the first question while none is answered', () => {
+        const answered = { from: 7, to: 12, answer: { from: 14, to: 17 } };
+
+        expect(messageLine(text, [{ from: 0, to: 5 }, answered])).toBe('yes');
+        expect(messageLine(text, [{ from: 0, to: 5, answer: { from: 5, to: 6 } }])).toBe('One');
+    });
+
+    test('is the message itself without quotes', () => {
+        expect(messageLine(text)).toBe(text);
     });
 });
 

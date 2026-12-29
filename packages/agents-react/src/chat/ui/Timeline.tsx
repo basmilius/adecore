@@ -42,6 +42,7 @@ import {
     ticksWithHits,
     EARLIER_ROW
 } from '../logic/scrubber';
+import { steeredRows } from '../logic/steered-messages';
 import { createTimedRowKeeper, timedRowsOf, withTimedRows } from '../logic/thread-cards';
 import { createRowKeeper, createTimelineDeriver, findSubagentBranch, latestCardOf, opensByItself } from '../logic/timeline';
 import {
@@ -85,6 +86,7 @@ import { ReplyHeader } from './rows/MessageRows';
 import { FOLLOW_THRESHOLD_PX, replyGoesOn, replyHeader } from './rows/row-rhythm';
 import { RowContainer } from './rows/RowContainer';
 import { Row, type RowProps } from './rows/Rows';
+import { SteeredMessageState } from './rows/SteeredMessageState';
 import { Scrubber, type CardChat } from './Scrubber';
 import { ThreadReferenceContext, useThreadReferenceLookup } from './thread-references';
 import { useTimelineVirtualizer } from './timeline-virtualizer';
@@ -206,7 +208,11 @@ function MarkableRow({
             <BookmarkMarker chatId={chatId} itemId={row.id} bookmark={bookmark} />
             <div className="group/message relative">
                 {children}
-                <MessageActions chatId={chatId} row={row} floating={goesOn} />
+                {row.kind === 'user' && row.delivery !== undefined ? (
+                    <SteeredMessageState chatId={chatId} delivery={row.delivery} />
+                ) : (
+                    <MessageActions chatId={chatId} row={row} floating={goesOn} />
+                )}
             </div>
         </>
     );
@@ -412,7 +418,10 @@ export function Timeline({
         () => keepTimedRows(timedRowsOf(cards, drawsVisuals ? (visuals ?? []) : null, heldFrom)),
         [keepTimedRows, cards, drawsVisuals, visuals, heldFrom]
     );
-    const rows = useMemo(() => withTimedRows(threadRows, timed), [threadRows, timed]);
+    const heldRows = useMemo(() => withTimedRows(threadRows, timed), [threadRows, timed]);
+    const queue = useChatRow(chatId, (row) => row?.info.queue);
+    const steered = useMemo(() => steeredRows(queue, items), [queue, items]);
+    const rows = useMemo(() => (steered.length === 0 ? heldRows : [...heldRows, ...steered]), [heldRows, steered]);
     const latestCard = useMemo(() => latestCardOf(rows), [rows]);
 
     const welcomes = useHostWelcome(chatId);
@@ -421,8 +430,9 @@ export function Timeline({
     const empty = rows.length === 0;
     // A chat that took a turn before is one whose thread has not come in yet, not one to greet.
     const welcome = !loadingHistory && welcomes && empty && !hasTurns && activeTurnId === null;
-    const marks = useMemo(() => bookmarkRows(rows, bookmarks ?? [], items ?? {}), [rows, bookmarks, items]);
-    const ticks = useMemo(() => ticksOf(rows, marks, outlineBefore, bookmarks), [rows, marks, outlineBefore, bookmarks]);
+    const marks = useMemo(() => bookmarkRows(heldRows, bookmarks ?? [], items ?? {}), [heldRows, bookmarks, items]);
+    // Without the messages at the end the agent does not have yet, which no bookmark or jump can name.
+    const ticks = useMemo(() => ticksOf(heldRows, marks, outlineBefore, bookmarks), [heldRows, marks, outlineBefore, bookmarks]);
     // A message a jump is on its way to; it may first have to open the turn its reply folded into.
     const [seeking, setSeeking] = useState<{ itemId: string; block?: UiReplyTarget; key: string; options?: ItemJumpOptions } | null>(null);
     const [landing, setLanding] = useState<{ target: UiReplyTarget; key: string } | null>(null);

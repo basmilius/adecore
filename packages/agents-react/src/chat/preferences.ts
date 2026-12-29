@@ -30,6 +30,8 @@ export interface ChatPreferences {
     readingWidth: ChatReadingWidth;
     /* Which key sends from the composer. It never reaches a machine either. */
     sendKey: ChatSendKey;
+    /* Whether the task list of a composer opens as one line, as the person left the last one. Nor does this. */
+    tasksFolded: boolean;
     /* The models a person starred, per CLI, which the pickers list first. Neither does this. */
     favoriteModels: Partial<Record<AgentKind, string[]>>;
     /* When a person last changed any of it; what settles whose pick a machine uses when several clients told it one. */
@@ -44,6 +46,7 @@ export const DEFAULT_CHAT_PREFERENCES: ChatPreferences = {
     accountByMachine: {},
     readingWidth: DEFAULT_READING_WIDTH,
     sendKey: DEFAULT_SEND_KEY,
+    tasksFolded: false,
     favoriteModels: {},
     changedAt: 0
 };
@@ -84,6 +87,7 @@ export function parseChatPreferences(raw: string | null): ChatPreferences {
             accountByMachine: { ...stored.accountByMachine },
             readingWidth: isChatReadingWidth(stored.readingWidth) ? stored.readingWidth : DEFAULT_READING_WIDTH,
             sendKey: isChatSendKey(stored.sendKey) ? stored.sendKey : DEFAULT_SEND_KEY,
+            tasksFolded: stored.tasksFolded === true,
             favoriteModels: parseFavoriteModels(stored.favoriteModels),
             changedAt: typeof stored.changedAt === 'number' ? stored.changedAt : 0
         };
@@ -222,6 +226,11 @@ export function rememberReadingWidth(readingWidth: ChatReadingWidth): void {
 /* Leaves `changedAt` alone, like the reading width. */
 export function rememberSendKey(sendKey: ChatSendKey): void {
     store({ ...useChatPreferences.getState(), sendKey });
+}
+
+/* Leaves `changedAt` alone, like the reading width. */
+export function rememberTasksFolded(tasksFolded: boolean): void {
+    store({ ...useChatPreferences.getState(), tasksFolded });
 }
 
 export function rememberChatSelection(provider: AgentKind, selection: ModelSelection): void {

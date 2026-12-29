@@ -1,6 +1,6 @@
 import { holdsConversation } from '@adecore/agent-contracts';
 import { Button, ErrorBoundary, Icon, Tooltip, type Shortcut } from '@adecore/ui';
-import { ArrowUp, Play, Square } from 'lucide-react';
+import { Play, Square, type LucideIcon } from 'lucide-react';
 import { useEffect, useRef, type MouseEvent, type Ref } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ChatThreadInfo } from '../../../chat-sink';
@@ -21,6 +21,8 @@ interface SendProps {
     /* Absent while a turn runs and the box is empty, when the stop button stands alone. */
     visible: boolean;
     disabled: boolean;
+    /* Says with the label what this press does, which Option or Alt can change while it is held. */
+    icon: LucideIcon;
     label: string;
     kbd: Shortcut;
     onSend(alternate: boolean): void;
@@ -36,7 +38,7 @@ function SendButton({ send }: { send: SendProps }) {
                 disabled={send.disabled}
                 onClick={(event) => send.onSend(event.altKey)}
             >
-                <Icon icon={ArrowUp} size={16} />
+                <Icon icon={send.icon} size={16} />
             </button>
         </Tooltip>
     );

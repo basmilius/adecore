@@ -83,7 +83,7 @@ function openerOf(turn: ChatThreadTurn | undefined, openSubagent: (toolUseId: st
 export function Row({ row, chatId, latestCard, toggleGroup, toggleCall, toggleTurn, toggleSubagent, openSubagent, openConversation }: RowProps) {
     switch (row.kind) {
         case 'user':
-            return <UserRow chatId={chatId} item={row.item} />;
+            return <UserRow chatId={chatId} item={row.item} pending={row.delivery !== undefined} />;
         case 'turn-start':
             return <AgentTurnRow label={row.label} wakeup={wokeOnItsOwn(row.turn)} at={row.turn.createdAt} onOpen={openerOf(row.turn, openSubagent)} />;
         case 'assistant':

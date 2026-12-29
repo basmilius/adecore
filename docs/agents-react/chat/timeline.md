@@ -31,6 +31,8 @@ The timeline fills its parent and scrolls on its own. Every flex parent down to 
 
 The timeline draws only the rows on screen. The thread follows new text while scrolled to the end and loads older pages near the top. A scrubber along the edge marks every message and bookmark. Each mark is one of three kinds: a message of the person (`person`), a turn the host opened with the results of tasks (`wake`), or a message with a bookmark (`bookmark`).
 
+A message sent into the running turn stands at the end of the thread from the start. Its bubble is a dashed outline until the agent has it, with a line under it that says it waits. A message with only files has that outline around the files. After a stop, an error or a lost confirmation that line says the agent does not have it, or may not, and offers Send and Remove. The `user` row then has `delivery` with the `state` and the `messageId` in the queue.
+
 Code outside the thread can move it. `jumpToTimelineTurn(key, turnId, target)` scrolls a chat's thread to a turn, its prompt or its changed files (a `TurnTarget`, `prompt` or `changes`). It returns false when no thread of that chat is on screen, and the jump then waits for the next one. `stepTimelineMessage(key, direction)` moves to the previous or next message. A thread of your own takes jumps with `registerTurnJumper(key, jump)`, which returns its release.
 
 Hovering a message shows bookmark, fork (with a host `fork`) and copy. A right click adds copy as code or Markdown, and the reading width in a view of its own. Selecting text in a reply offers to quote it into the composer, or to [reply per point](/agents-react/chat/composer#quoting-and-replying-per-point).

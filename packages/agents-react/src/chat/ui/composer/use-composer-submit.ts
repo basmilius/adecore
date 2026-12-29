@@ -24,10 +24,8 @@ interface SubmitInput {
     chatId: string;
     writable: boolean;
     guard: PromptGuard;
-    /* Whether the provider lets a send join a running turn; without it every send queues. */
-    steerable: boolean;
-    /* Where a running turn takes a send by default; Alt sends the other way. */
-    sendDelivery: 'queue' | 'steer';
+    /* What the send, or the same send with Alt, does with the message. */
+    deliver(alternate: boolean): Pick<ChatSendExtras, 'delivery' | 'listed'>;
     draft: ComposerDraft;
     menus: ComposerMenus;
     controls: ChatControls;
@@ -52,8 +50,7 @@ export function useComposerSubmit({
     chatId,
     writable,
     guard,
-    steerable,
-    sendDelivery,
+    deliver,
     draft: box,
     menus,
     controls,
@@ -158,9 +155,6 @@ export function useComposerSubmit({
             return;
         }
 
-        const alternate = how === 'alternate';
-        const delivery = steerable && (alternate ? sendDelivery === 'queue' : sendDelivery === 'steer') ? 'steer' : 'queue';
-
         if (reading > 0) {
             wait({ how, picks, generation: generationNow.current, version, started, lost });
 
@@ -229,7 +223,7 @@ export function useComposerSubmit({
         send(
             text,
             {
-                delivery,
+                ...deliver(how === 'alternate'),
                 ...named,
                 quotes,
                 attachments,

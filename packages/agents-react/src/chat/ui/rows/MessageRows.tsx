@@ -202,6 +202,8 @@ function AttachmentThumb({ chatId, attachment }: { chatId: string; attachment: C
 interface UserRowProps {
     chatId: string;
     item: ChatUserItem;
+    /* The agent does not have the message yet, so its bubble is an outline. */
+    pending?: boolean;
 }
 
 /* An attachment the text of a message names, with the number its label has and how often the text names it. */
@@ -331,7 +333,7 @@ function namedAttachments(item: ChatUserItem): Named[] {
     });
 }
 
-export function UserRow({ chatId, item }: UserRowProps) {
+export function UserRow({ chatId, item, pending = false }: UserRowProps) {
     const { t } = useTranslation('agent-chat');
     const [open, setOpen] = useState(false);
     const parts = messageParts(item.text, item.quotes);
@@ -379,7 +381,13 @@ export function UserRow({ chatId, item }: UserRowProps) {
             <div data-find-item={item.id} className="flex flex-col items-end" onCopy={(e) => copySelectionWithChips(e.nativeEvent)}>
                 <MessageHeading>{t('rows.user.heading')}</MessageHeading>
                 {attachments.length > 0 && (
-                    <div className="mb-1.5 flex max-w-[80%] flex-wrap justify-end gap-1.5">
+                    <div
+                        className={clsx(
+                            'mb-1.5 flex max-w-[80%] flex-wrap justify-end gap-1.5',
+                            // Without words there is no bubble to say it, and an outline takes no room from the files.
+                            pending && item.text === '' && 'rounded-xl outline-1 outline-offset-4 outline-text-muted outline-dashed'
+                        )}
+                    >
                         <ImageGroup>
                             {attachments.map((attachment) => {
                                 const entry = named.find((candidate) => candidate.attachment.id === attachment.id);
@@ -411,7 +419,13 @@ export function UserRow({ chatId, item }: UserRowProps) {
                 )}
                 {item.uiChoice !== undefined && <ChoiceLine chatId={chatId} choice={item.uiChoice} />}
                 {item.text !== '' && (
-                    <div className="relative max-w-[80%] rounded-2xl bg-surface-active px-3.5 py-2.5 text-sm wrap-anywhere text-text select-text">
+                    <div
+                        className={clsx(
+                            'relative max-w-[80%] rounded-2xl text-sm wrap-anywhere text-text select-text',
+                            // The border takes a pixel of the padding, so the words stay where they are once the bubble fills.
+                            pending ? 'border border-dashed border-text-muted px-3.25 py-2.25' : 'bg-surface-active px-3.5 py-2.5'
+                        )}
+                    >
                         <div data-find-field="text" className={clsx(long && !open && FOLD)}>
                             {parts.some((part) => part.kind === 'quote') ? (
                                 <QuotedMessage chatId={chatId} text={item.text} parts={parts} draw={draw} />

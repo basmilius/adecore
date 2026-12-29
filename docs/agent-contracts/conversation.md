@@ -20,7 +20,10 @@ The fields a client reads most:
 | `status`                                | `running`, `needs-you`, `idle`, `error` or `exited`.                                                     |
 | `running`, `activeTurnId`               | Whether the CLI process is alive, and the turn in flight. A live process can be idle between turns.      |
 | `queue`, `queuePaused`                  | Messages sent during a turn, in send order, each a `ChatQueuedMessage`.                                  |
-| `queueHeld`                             | Set while the queue waits for work of the process to end before a change to the chat applies. Its `task` is the background task in the way, when it is one. |
+| `queueHeld`                             | Set while the queue waits for work of the process to end before a change to the chat applies. Its `task` is the background task in the way, when it is one. Set too while the last task of a list still has subagents or a workflow at work. |
+| `queueStarted`                          | The list so far: each message that went out of the queue while others wait, and the one the list began behind, oldest first, as a `ChatStartedTask` (`ChatStartedTaskSchema`) with its `state`. Absent without a list. Its text is cut at `CHAT_STARTED_TASK_LIMITS.text`. |
+| `queueStops`                            | A person paused the queue: the running turn goes on, and nothing goes out after it.                      |
+| `queueAsked`                            | The turn whose reply ended with a question, while the queue waits for the answer.                        |
 | `background`, `delegating`              | Shell commands and monitors the CLI keeps running, each a `ChatBackgroundTask` (`ChatBackgroundTaskSchema`), and whether its own subagent still works. |
 | `subagents`                             | The subagents at work and those that settled since the last message, in thread order, each a `ChatSubagentSummary` (`ChatSubagentSummarySchema`), at most `CHAT_SUBAGENT_LIMITS.perChat`. Past that number the oldest settled ones go first. A nested one names the call of its parent in `parentToolUseId`. A running one has `native` once its CLI named it. |
 | `requests`                              | The approvals and questions waiting on a person, oldest first, at most `CHAT_REQUEST_LIMITS.perChat`.    |
@@ -98,7 +101,9 @@ A client sends an upload, a `ChatAttachmentUpload` `{ name, mime, data }`, with 
 | `mentions`                             | At most 64                            |
 | `skills`, `chats`                      | At most 16 each                       |
 
-The limits count decoded bytes. The port enforces no frame size, so the transport must. `ChatSendPayloadSchema` requires nonblank text or at least one attachment. Its optional `delivery` is a `ChatDelivery` (`ChatDeliverySchema`, `"steer"` or `"queue"`), queueing by default. Steering returns the active turn id, queueing a new one.
+The limits count decoded bytes. The port enforces no frame size, so the transport must. `ChatSendPayloadSchema` requires nonblank text or at least one attachment. Its optional `delivery` is a `ChatDelivery` (`ChatDeliverySchema`, `"steer"` or `"queue"`), queueing by default. Steering returns the active turn id, queueing a new one. `listed: true` puts the message on the list wherever a message would go to the agent otherwise: behind a turn the CLI opened itself, and behind a queue that waits for the person.
+
+A queued message with `steering` set was sent into a turn and is no task of the list. It has no item in the thread until the agent has it, and then one with the id `steeredItemId(message.id)`, so a client can draw one row before and after. `undelivered` says that it goes out only when the person sends it: `unsent` after a stop, an error or a limit, `unsure` where the agent may have it already. A client that knows neither field shows it as a queued message.
 
 `attachmentBytes(data)` is the decoded size of base64. `attachmentImageMime({ name, mime })` returns `image/png`, `image/jpeg`, `image/webp`, `image/gif` or `null`. It trusts the declared type and checks the extension only for an empty or generic binary type. It never reads the bytes.
 
@@ -135,6 +140,7 @@ quotedText(text, quotes[0]); // 'Which port?'
 - `from` and `to` are UTF-16 offsets of the blockquote. `answer` is the text that answers it, and is absent for a quote without one.
 - `source` (`ChatQuoteSourceSchema`, `ChatQuoteSource`) says what the quote is from. The only `kind` is `reply`, an assistant item of the chat by its `itemId`. A reader drops a source of a kind it does not know and keeps the quote.
 - `QUOTE_BREAK` is the rule (`---`) between an answer and text that answers no quote. `messageParts(text, quotes)` returns the message in reading order as `ChatMessagePart`s, without that rule.
+- `messageLine(text, quotes)` is the message for one line of a list: its first answer, or its first question while none is answered. A `ChatStartedTask` has that line as its `text`.
 - `standingQuotes(text, quotes)` returns the quotes whose ranges fit the text and do not overlap. The host stores no others, and removes a source that names no assistant item of the chat. A wrong quote never refuses a message.
 
 A host reads stored chats and queues that still have `quoteSource` as `quotes`, and writes only `quotes`.

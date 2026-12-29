@@ -55,6 +55,10 @@ export {
     type ChatQuote,
     ChatQueuedMessageSchema,
     type ChatQueuedMessage,
+    steeredItemId,
+    CHAT_STARTED_TASK_LIMITS,
+    ChatStartedTaskSchema,
+    type ChatStartedTask,
     ChatBackgroundTaskSchema,
     type ChatBackgroundTask,
     scheduledWakeupId,
@@ -251,6 +255,12 @@ export {
     type ChatEditQueuedPayload,
     ChatEditQueuedResultSchema,
     type ChatEditQueuedResult,
+    ChatMoveQueuedPayloadSchema,
+    type ChatMoveQueuedPayload,
+    ChatMoveQueuedResultSchema,
+    type ChatMoveQueuedResult,
+    ChatStopQueuePayloadSchema,
+    type ChatStopQueuePayload,
     ChatApprovePayloadSchema,
     type ChatApprovePayload,
     ChatDismissPayloadSchema,
@@ -307,7 +317,7 @@ export {
     numberedFiles,
     numberedImages
 } from './chat.ts';
-export { type ChatMessagePart, QUOTE_BREAK, messageParts, quotedText, standingQuotes } from './chat-quotes.ts';
+export { type ChatMessagePart, QUOTE_BREAK, messageLine, messageParts, quotedText, standingQuotes } from './chat-quotes.ts';
 export {
     ErrorSchema,
     type WireError,

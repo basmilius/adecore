@@ -89,6 +89,13 @@ export interface ChatActions {
      * `useCanEditQueued` says the chat's machine does not answer it, Edit takes the message back into the draft.
      */
     editQueued?(chatId: string, messageId: string, edit: QueuedEdit): Promise<ChatQueuedMessage | null>;
+    /*
+     * Puts a queued message behind the one `after` names, or first; false when it went out meanwhile. Absent, or where
+     * `useCanOrderQueue` says the chat's machine does not answer it, a task keeps its place.
+     */
+    moveQueued?(chatId: string, messageId: string, after: string | null): Promise<boolean>;
+    /* Keeps the queue from going on after the running task, or lets it go on. Offered beside `moveQueued`, and only with it. */
+    stopQueue?(chatId: string, stops: boolean): Promise<void>;
     sendNow(chatId: string, messageId: string): Promise<void>;
     /* Sends a prompt as the person from outside the composer; absent where the host offers none, which leaves such a button out. */
     send?(chatId: string, text: string): Promise<void>;
@@ -711,6 +718,11 @@ export interface ChatHost {
      * it stands. Left out, it does not: a machine from before the request would refuse it.
      */
     useCanEditQueued?(scopeId: string, chatId: string): boolean;
+    /*
+     * Whether the machine of a chat answers `chat.moveQueued` and `chat.stopQueue`, so a person can put the
+     * waiting tasks in another order and pause them. Left out, it does not, and neither is offered.
+     */
+    useCanOrderQueue?(scopeId: string, chatId: string): boolean;
     /*
      * What the project of a chat says about its accounts: per CLI the account its new chats start on and
      * the accounts it never offers. Left out, or null, every account that is on is offered.

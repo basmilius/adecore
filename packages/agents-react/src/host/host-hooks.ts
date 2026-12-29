@@ -206,6 +206,12 @@ export function useHostCanEditQueued(scopeId: string, chatId: string): boolean {
     return useCanEdit(scopeId, chatId);
 }
 
+export function useHostCanOrderQueue(scopeId: string, chatId: string): boolean {
+    const useCanOrder = useChatHost().useCanOrderQueue ?? (() => false);
+
+    return useCanOrder(scopeId, chatId);
+}
+
 export function useHostAccountRule(scopeId: string, chatId: string): AccountRule | null {
     const useRule = useChatHost().useAccountRule ?? (() => null);
 

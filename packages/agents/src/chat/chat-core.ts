@@ -1575,6 +1575,16 @@ export class ChatCore {
         return message;
     }
 
+    /* Puts a queued message behind the one `after` names, or first; false when nothing waits under that id. */
+    moveQueued(chatId: string, messageId: string, after: string | null): boolean {
+        return this.require(chatId).moveQueued(messageId, after);
+    }
+
+    /* A person's own pause of the queue after the task that runs, or its end. */
+    stopQueue(chatId: string, stops: boolean): void {
+        this.require(chatId).stopQueue(stops);
+    }
+
     sendNow(chatId: string, messageId: string): void {
         if (!this.require(chatId).sendNow(messageId)) {
             throw new ChatError('request-not-found', `No queued message ${messageId} in chat ${chatId}`);
