@@ -35,7 +35,7 @@ describe('notes a host reads from the prompt', () => {
         run.event({ type: 'turn.done', state: 'done', costUsd: 0 });
         await flush();
         run.event({ type: 'turn.done', state: 'done', costUsd: 0 });
-        run.session.wake({ text: 'woken $own-wake', label: 'Morning', taskIds: [] });
+        run.session.wake({ text: 'woken $own-wake', label: 'Morning', taskIds: [], work: 'new' });
         await flush();
 
         expect(run.sent.map((input) => [input.text, input.preamble])).toEqual([
@@ -54,7 +54,7 @@ describe("a host's own skills", () => {
         run.session.send('$own-design then $review', { skills: ['own-design', 'review'] });
         await flush();
         run.event({ type: 'turn.done', state: 'done', costUsd: 0 });
-        run.session.wake({ text: 'again $own-design', label: 'Morning', taskIds: [], skills: ['own-design'] });
+        run.session.wake({ text: 'again $own-design', label: 'Morning', taskIds: [], work: 'new', skills: ['own-design'] });
         await flush();
 
         expect(run.sent.map((input) => [input.text, input.skills])).toEqual([

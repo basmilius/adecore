@@ -278,7 +278,7 @@ describe('provider acceptance of a wake', () => {
         const saved = Promise.withResolvers<void>();
         const run = rig({ save: () => saved.promise });
         Object.defineProperty(run.backend, 'acknowledgesTurns', { value: true });
-        const turnId = run.session.wake({ text: 'settled result', label: 'Task', taskIds: ['task'] })!;
+        const turnId = run.session.wake({ text: 'settled result', label: 'Task', taskIds: ['task'], work: 'continued' })!;
         await flush();
         expect(run.sent).toEqual([]);
         expect(run.session.thread.get(turnId)).toMatchObject({ deliveryPending: true });
@@ -306,7 +306,7 @@ describe('provider acceptance of a wake', () => {
                 };
             }
 
-            const turnId = first.session.wake({ text: 'result', label: 'Task', taskIds: ['task'] })!;
+            const turnId = first.session.wake({ text: 'result', label: 'Task', taskIds: ['task'], work: 'continued' })!;
 
             if (failure === 'start') {
                 first.start.reject(new Error('failed start'));
@@ -343,7 +343,7 @@ describe('provider acceptance of a wake', () => {
 test('a legacy result proves wake acceptance, while a failed durable save sends nothing', async () => {
     const legacy = rig();
     Object.defineProperty(legacy.backend, 'acknowledgesTurns', { value: true });
-    const turnId = legacy.session.wake({ text: 'result', label: 'Task', taskIds: ['task'] })!;
+    const turnId = legacy.session.wake({ text: 'result', label: 'Task', taskIds: ['task'], work: 'continued' })!;
     await flush();
     legacy.event({ type: 'turn.done', state: 'done', costUsd: 0 });
     expect(legacy.session.thread.get(turnId)).not.toHaveProperty('deliveryPending', true);
@@ -354,7 +354,7 @@ test('a legacy result proves wake acceptance, while a failed durable save sends 
         }
     });
 
-    const failedTurn = failed.session.wake({ text: 'result', label: 'Task', taskIds: ['task'] })!;
+    const failedTurn = failed.session.wake({ text: 'result', label: 'Task', taskIds: ['task'], work: 'continued' })!;
     await flush();
     expect(failed.sent).toEqual([]);
     expect(failed.session.thread.get(failedTurn)).toMatchObject({ state: 'error', deliveryPending: true });
@@ -461,7 +461,7 @@ describe('a resume owed after a limit', () => {
         expect(run.session.info.limit).toBeUndefined();
         expect(run.session.info.failure).toBeUndefined();
         expect(owed.lapsed).toBe(1);
-        expect(run.session.wake({ text: 'A task you gave has settled.', label: 'Lexer', taskIds: [] })).not.toBeNull();
+        expect(run.session.wake({ text: 'A task you gave has settled.', label: 'Lexer', taskIds: [], work: 'continued' })).not.toBeNull();
         await run.session.dispose();
     });
 
@@ -921,7 +921,7 @@ describe('what a message pointed at', () => {
 
     test('hands the CLI the files and skills a wake names, as a sent message would', async () => {
         const run = rig();
-        run.session.wake({ text: 'Run again', label: 'Routine', taskIds: [], mentions: ['src/a.ts'], skills: ['report'] });
+        run.session.wake({ text: 'Run again', label: 'Routine', taskIds: [], work: 'new', mentions: ['src/a.ts'], skills: ['report'] });
         await flush();
         expect(run.sent[0]).toMatchObject({ text: 'Run again', mentions: ['src/a.ts'], skills: ['report'] });
         await run.session.dispose();

@@ -27,6 +27,7 @@ The fields a client reads most:
 | `usage`                                 | `ChatUsage` (`ChatUsageSchema`): context tokens, context window, cost, turns and an estimated context `breakdown`. `cacheTtlMs` and `cacheExpiresAt` give the prompt cache lifetime when the CLI reports it. `contextPending` is set after a compaction whose CLI named no size: the context tokens read 0 until the next count. |
 | `limit`, `resumeAt`, `resumeAtReset`    | The limit the last turn stopped on, when the host resumes, and the chat's switch for that.               |
 | `failure`                               | `ChatFailure` (`ChatFailureSchema`): set while the last turn is one that ended on an error. See [Failures](#failures). |
+| `schemaTurnId`                          | The turn whose `outputSchema` the work of the chat still answers in, see [structured output](/agents/chats#what-a-schema-goes-with). |
 | `goal`                                  | `ChatGoal`: the objective, its status and progress. Absent without a goal.                               |
 | `thinking`                              | `{ tokens }` while the model thinks: the CLI's running estimate, also for thinking it shows no text of. Absent otherwise, and from a CLI that gives no estimate. |
 | `forkOf`, `hidden`, `suggestedTitle`    | Where a fork came from, a chat no list should show, and the CLI's session title.                         |
@@ -64,6 +65,8 @@ The parts of an item have their own types:
 - A subagent's `status` is a `ChatSubagentStatus` (`ChatSubagentStatusSchema`): `running`, `done` or `failed`. Its `usage` is a `ChatSubagentUsage` (`ChatSubagentUsageSchema`): total tokens, tool uses and duration.
 - An approval's `decision` is a `ChatApprovalDecision` (`ChatApprovalDecisionSchema`): `pending`, `allow`, `allow-always`, `deny` or `cancelled`.
 - A question item holds `ChatQuestion`s (`ChatQuestionSchema`): an `id`, a `header`, the `question`, its `choices` and whether more than one may be picked.
+- A turn a host asked for [structured output](/agents/chats#structured-output) has the JSON Schema in `outputSchema`, a `ChatOutputSchema` (`ChatOutputSchemaSchema`). Once it is `done`, `structuredOutput` is what came of it, a `ChatStructuredOutput` (`ChatStructuredOutputSchema`), a union on `state`: `valid` with the `value`, `invalid` with the `errors` and the `value` when there was one to show, or `missing`. A queued message that still waits for its turn carries its `outputSchema` as well.
+- A turn that ended as `error` may say why in `errorCode`, a `ChatTurnErrorCode` (`ChatTurnErrorCodeSchema`): `output-schema-unsupported` or `output-schema-refused`, see [Refusals](/agents/chats#refusals). The text for a person is the error note in the turn.
 - A turn's `limit` is a `ChatTurnLimit` (`ChatTurnLimitSchema`), see [Limits](#limits).
 - A note about a message that waits may name in `stops` the background task it waits for. Offer to stop it (`chat.stopTask`) while `background` still lists that task.
 - A note may carry the `message` another chat sent this one, a `ChatNoteMessage` (`ChatNoteMessageSchema`) with who sent it, their title and the text.
