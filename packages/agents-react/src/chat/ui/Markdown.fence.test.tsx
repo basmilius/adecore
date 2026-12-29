@@ -70,7 +70,7 @@ function renderReply(text: string, streaming: boolean): Rendered {
 function normalized(html: string): string {
     return html
         .split(/(<code[^>]*>[\s\S]*?<\/code>)/)
-        .map((part, index) => (index % 2 === 1 ? part : part.replace(/>\n+</g, '><').replace(/ id="base-ui-[^"]*"/g, ' id="base-ui"')))
+        .map((part, index) => (index % 2 === 1 ? part : part.replace(/>\n+</g, '><').replace(/ id="(base-ui|tooltip-trigger)-[^"]*"/g, ' id="$1"')))
         .join('');
 }
 
