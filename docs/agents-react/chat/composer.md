@@ -24,6 +24,16 @@ import { Composer } from '@adecore/agents-react/chat/ui';
 
 A composer belongs to one chat. Drawn for another `chatId`, it starts over as that chat's composer: the draft, a file still being read, a send that waits and the undo history all stay with the chat they were for. No key is needed for that.
 
+## Collapsed until it has the focus
+
+Set `collapsible` where the composer stands under something a person came for, such as a dashboard. It then shows only the input while the focus is somewhere else. The controls open when the input or one of them gets the focus. They also stay while there is something to act on: a draft, a running turn, a queued message, Continue or a notice. The default is `false`.
+
+With `collapsible="scrolled"` the composer of a chat shows only its input while a person reads back in the thread, also with a draft in it. It opens again at the end of the thread, or as soon as they press or type in it.
+
+`focused` still puts the focus in the input, which opens the composer. Pass `focused={false}` to start collapsed; the input stays reachable with Tab.
+
+`ComposerBox` takes the same `collapsible` for a `footer` of your own, with `expanded` to keep that footer in view and `away` to fold by a state of your own and not by the focus.
+
 ## A prompt in a form
 
 `PromptEditor` is the composer's editor as a form field, for a prompt sent later, such as a template. It has the same `@`, `$`, `/` and `#` pickers and chips, without a chat. Pass the CLI's `skills` (and your own as `hostSkills`), the `cwd` that `@` searches and the `referables` that `#` offers, and keep the `PromptDraft` it returns. `promptPicks(draft, referables)` turns the picks into `ChatSendExtras` for the send.
