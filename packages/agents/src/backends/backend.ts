@@ -5,6 +5,7 @@ import type {
     ChatFileChange,
     ChatGoal,
     ChatGoalAction,
+    ChatOutputSchema,
     ChatQuestion,
     ChatSkill,
     ChatSubagentUsage,
@@ -15,6 +16,7 @@ import type {
 } from '@adecore/agent-contracts';
 import type { SpawnChatProcess } from '../chat-process.ts';
 import type { Clock } from '../clock.ts';
+import type { BackendAnswer } from '../output-schema.ts';
 import type { LimitsUpdate } from './limits.ts';
 
 /* A request the CLI left unanswered in its time, which says nothing about whether it would answer a second time. */
@@ -94,6 +96,9 @@ export interface BackendLaunch {
     mcpServers?: readonly ChatMcpServer[];
     // Whether the CLI predicts the next prompt after each turn, which costs a model request of its own.
     promptSuggestions?: boolean;
+    // The schema every turn of this process answers in, for a provider with `structuredOutput: 'session'`; one with
+    // `'turn'` reads it from the `TurnInput`.
+    outputSchema?: ChatOutputSchema;
     // Whether another agent delegated this chat its work, for a CLI that marks such a session as a subagent's.
     subagent?: boolean;
     // Whether the backend reports the input of a tool call while the model writes it, for a protocol that streams it; absent is no.
@@ -117,6 +122,8 @@ export interface TurnInput {
     // True for a steer a person sent. A backend may then move a running command to the background so its CLI reads the steer
     // sooner; a message of another agent waits until the command ended.
     byPerson?: boolean;
+    // The schema this turn answers in; what came of it goes in `answer` on the `turn.done`.
+    outputSchema?: ChatOutputSchema;
 }
 
 export type ApprovalDecision = 'allow' | 'allow-always' | 'deny';
@@ -293,11 +300,16 @@ export type BackendEvent =
           replaceProcess?: boolean;
           // The API no longer takes the CLI's login, which a person renews by logging in again.
           signIn?: boolean;
+          // What the CLI answered in the turn's schema, unchecked; absent when it gave nothing.
+          answer?: BackendAnswer;
+          // The CLI or its API turned down the schema itself, on a turn that ends as `error` for it; `error` has its reason.
+          schemaRefused?: boolean;
       }
     // The CLI could not be reached or refused the request; the turn ends and the chat needs a new one.
     | { type: 'failed'; message: string; processAlive?: boolean }
     // `stderr` is the last of what the CLI wrote there, for an exit with an error code. `signal` is one the backend did not send.
-    | { type: 'exit'; exitCode: number | null; stderr?: string; signal?: string };
+    // `schemaRefused` is that of `turn.done`, for a CLI that ends over a schema it was started with.
+    | { type: 'exit'; exitCode: number | null; stderr?: string; signal?: string; schemaRefused?: boolean };
 
 export interface BackendHost {
     onEvent(event: BackendEvent): void;

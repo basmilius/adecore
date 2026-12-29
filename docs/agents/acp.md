@@ -213,4 +213,6 @@ A reading carries no email or plan.
 
 Plan limits, file system and terminal client capabilities, MCP servers over stdio, `elicitation/create`, notices and compaction updates. `compaction` is `none` unless the agent lists a `compact` command.
 
+There is no [structured output](/agents/chats#structured-output) either. No released version of the protocol has a field for a schema or a capability an agent could announce it with, so `structuredOutput` is absent and a message with an `outputSchema` is refused with `output-schema-unsupported`. The host does not ask for JSON in the prompt instead.
+
 `@adecore/agents/testing` has `fakeAcpWith`, an agent for backend tests that can require a login (`authMethod`) or refuse one where no browser opens (`noBrowser`), support `session/close` (`closeSession`) or `session/delete` (`deleteSession`), report `usage` per prompt (`turnUsage`), name a version in `initialize` (`version`), name context windows (`contextWindows`), list slash commands (`commands`) or take MCP servers over HTTP or SSE (`mcp`). A prompt `mcp: <server> <tool>` asks permission for a tool of that server as Antigravity marks it, and `use_tool: <server>__<tool>` as Grok does. A prompt `continued` sends one message that goes on under its `messageId` after a thought.

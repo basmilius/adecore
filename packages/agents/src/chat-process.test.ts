@@ -199,21 +199,47 @@ describe('killProcessTree', () => {
 });
 
 describe('StreamTail', () => {
-    test('keeps no more than the tail of a long stream, and a note gets less than that', async () => {
-        const encoder = new TextEncoder();
-
+    const tailOf = async (...chunks: string[]): Promise<string | null> => {
         const tail = new StreamTail(
             new ReadableStream<Uint8Array>({
                 start: (controller) => {
-                    controller.enqueue(encoder.encode('x'.repeat(100_000)));
-                    controller.enqueue(encoder.encode(`${'y'.repeat(3000)}\n`));
+                    for (const chunk of chunks) {
+                        controller.enqueue(new TextEncoder().encode(chunk));
+                    }
+
                     controller.close();
                 }
             })
         );
-
         await tail.done;
-        expect(tail.lines()).toBe('y'.repeat(2000));
+
+        return tail.lines();
+    };
+
+    test('keeps the last lines of a long stream', async () => {
+        const lines = Array.from({ length: 5000 }, (_, i) => `line ${i}`);
+
+        expect(await tailOf(`${lines.join('\n')}\n\n`)).toBe(lines.slice(-10).join('\n'));
+        expect(await tailOf('first li', 'ne\nsec', 'ond')).toBe('first line\nsecond');
+    });
+
+    test('keeps the start of a line that is too long for a note, also with a line after it', async () => {
+        const long = `Error: refused${'x'.repeat(100_000)}`;
+
+        expect(await tailOf(long.slice(0, 5000), long.slice(5000))).toBe(long.slice(0, 2000));
+        expect(await tailOf(`before\n${long}\nat main\n`)).toBe(`${long.slice(0, 1992)}\nat main`);
+    });
+
+    test('keeps an error printed over a line the CLI kept redrawing', async () => {
+        const progress = Array.from({ length: 1000 }, (_, i) => `working ${i}\r`).join('');
+        const told = await tailOf(progress, 'Error: refused\n');
+
+        expect(told).toEndWith('\nError: refused');
+        expect(told!.split('\n')).toHaveLength(10);
+    });
+
+    test('takes a carriage return with its line feed as one line break, also over two chunks', async () => {
+        expect(await tailOf('first\r\nsecond\r', '\nthird\r\n')).toBe('first\nsecond\nthird');
     });
 
     test('says nothing for a stream of only whitespace', async () => {

@@ -13,6 +13,10 @@ export type ChatErrorCode =
     // The host asked for a chat that ignores the configuration of its folder, and this CLI cannot.
     | 'project-config-unsupported'
     | 'invalid-attachments'
+    // The host asked for an answer in a schema from a provider or a model that takes none.
+    | 'output-schema-unsupported'
+    // The host asked for an answer in a schema no turn can be held to; the message says which part.
+    | 'output-schema-invalid'
     | 'subagent-not-found'
     // The sub-agent was started by a CLI process that has ended, so no process here can stop it.
     | 'subagent-stale'

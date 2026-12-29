@@ -54,7 +54,9 @@ describe('deliverMessageHandler', () => {
     test('opens one turn for everything waiting, with the senders on it and the words of the host', async () => {
         const { woken, handler } = fixture([notice('chat-1', 'Lead'), notice('chat-3', 'Builder'), notice('chat-1', 'Lead')]);
         expect(await handler(entry)).toBeUndefined();
-        expect(woken).toEqual([{ text: '3 messages above, 3 named', label: 'From Lead, Builder, Lead', taskIds: [], messageFrom: ['chat-1', 'chat-3'] }]);
+        expect(woken).toEqual([
+            { text: '3 messages above, 3 named', label: 'From Lead, Builder, Lead', taskIds: [], messageFrom: ['chat-1', 'chat-3'], work: 'continued' }
+        ]);
     });
 
     test('opens no turn once messages opened as many as they may in the chat this hour, and marks them held', async () => {

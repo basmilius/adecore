@@ -14,6 +14,7 @@ import { clipText } from '@adecore/agent-contracts/text';
 import { isRecord } from '@adecore/utils/record';
 import type { BackendEvent, UnavailableMcpServer } from '../backends/backend.ts';
 import { str } from '../fields.ts';
+import { structuredOutputOf, type BackendAnswer } from '../output-schema.ts';
 import { estimateContextBreakdown } from './context-breakdown.ts';
 import { refreshStatus, type ChatThread } from './thread.ts';
 
@@ -625,7 +626,11 @@ export class ThreadProjector {
                     events.push(this.note('error', event.error));
                 }
 
-                this.finishTurn(event.state, event.costUsd, events, event.native, event.limit);
+                if (event.state === 'error' && event.schemaRefused === true) {
+                    this.noteRefusedSchema(events);
+                }
+
+                this.finishTurn(event.state, event.costUsd, events, event.native, event.limit, event.answer);
 
                 break;
             case 'failed':
@@ -638,12 +643,27 @@ export class ThreadProjector {
             case 'exit':
                 this.pendingMetadata.clear();
                 events.push(this.thread.patchInfo({ effectiveRuntimeMode: undefined, permissionMode: undefined }));
+
+                if (event.schemaRefused === true) {
+                    this.noteRefusedSchema(events);
+                }
+
                 this.finishProcess(event.exitCode, event.stderr ?? null, event.signal ?? null, events);
 
                 break;
         }
 
         return events;
+    }
+
+    /* On the turn itself, so a host can tell it from a turn that failed on its work. */
+    private noteRefusedSchema(events: ChatEvent[]): void {
+        const turnId = this.thread.info.activeTurnId;
+        const turn = turnId === null ? undefined : this.thread.get(turnId);
+
+        if (turn?.kind === 'turn' && turn.outputSchema !== undefined) {
+            events.push(this.thread.upsert({ ...turn, errorCode: 'output-schema-refused' }));
+        }
     }
 
     /* A turn nobody asked for: no message of the person in front of it, the task's summary as its label. */
@@ -1366,7 +1386,8 @@ export class ThreadProjector {
         costUsd: number,
         events: ChatEvent[],
         native: { turnId?: string; lastUuid?: string } | undefined,
-        limit: ChatTurnLimit | undefined
+        limit: ChatTurnLimit | undefined,
+        answer: BackendAnswer | undefined
     ): void {
         // A turn that ended on its own finished its thought; every other end leaves the thought cut off.
         if (state === 'done') {
@@ -1374,7 +1395,7 @@ export class ThreadProjector {
         }
 
         this.settleOpenItems(events, false, state === 'aborted');
-        this.closeTurn(state, costUsd, events, native, limit);
+        this.closeTurn(state, costUsd, events, native, limit, answer);
         const { usage, activeTurnId } = this.thread.info;
 
         events.push(
@@ -1420,7 +1441,8 @@ export class ThreadProjector {
         costUsd: number,
         events: ChatEvent[],
         native?: { turnId?: string; lastUuid?: string },
-        limit?: ChatTurnLimit
+        limit?: ChatTurnLimit,
+        answer?: BackendAnswer
     ): void {
         const turnId = this.thread.info.activeTurnId;
         const turn = turnId ? this.thread.get(turnId) : undefined;
@@ -1439,7 +1461,8 @@ export class ThreadProjector {
                 endedAt: this.now(),
                 costUsd: Math.max(0, costUsd - costBefore),
                 ...(native === undefined ? {} : { native }),
-                ...(limit === undefined || state !== 'error' ? {} : { limit })
+                ...(limit === undefined || state !== 'error' ? {} : { limit }),
+                ...(turn.outputSchema === undefined || state !== 'done' ? {} : { structuredOutput: structuredOutputOf(turn.outputSchema, answer) })
             })
         );
     }

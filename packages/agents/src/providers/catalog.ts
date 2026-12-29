@@ -148,8 +148,14 @@ export class ModelCatalog {
             isDefault: model.slug === this.data.defaultModel,
             options: this.data.profiles[models.get(model.slug)!.profile]?.options ?? [],
             ...(model.minCliVersion === undefined ? {} : { minCliVersion: model.minCliVersion }),
-            ...(model.tools === undefined ? {} : { tools: model.tools })
+            ...(model.tools === undefined ? {} : { tools: model.tools }),
+            ...(model.structuredOutput === undefined ? {} : { structuredOutput: model.structuredOutput })
         }));
+    }
+
+    /* Whether the catalog says a model can answer in a JSON Schema; undefined for one it does not say it of, or does not know. */
+    answersInSchema(slug: string): boolean | undefined {
+        return this.data.models.find((entry) => entry.slug === slug)?.structuredOutput;
     }
 
     /* What a person reads for a model, so an error in a thread names it the way the picker does. */

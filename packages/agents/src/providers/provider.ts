@@ -166,6 +166,18 @@ export interface ChatProvider {
     prepareHome?(folder: string): Promise<void>;
     /* Drops what the provider keeps of a config folder no account uses any more; absent on one that keeps nothing per folder. */
     forgetHome?(folder: string): void;
+    /*
+     * Set on a provider whose models differ in whether they answer in a JSON Schema: only a model the catalog marks with
+     * `structuredOutput: true` is then given one, and one without the mark or outside the catalog is refused. Absent takes
+     * every model the catalog does not mark `false`, one newer than the catalog among them.
+     */
+    readonly structuredOutputByModel?: true;
+    /*
+     * Whether `capabilities.structuredOutput` can be relied on yet, for an agent that says only in its handshake whether it
+     * takes a schema with each turn; absent is always. While it answers false, a message with a schema starts the agent, and
+     * is refused before its prompt goes out when the capability is still absent once `ChatBackend.start` resolved.
+     */
+    structuredOutputKnown?(): boolean;
     /* Calls the listener whenever the models or the capabilities changed, for a provider that learns them from its CLI; answers how to stop. */
     onChange?(listener: () => void): () => void;
     createBackend(launch: BackendLaunch, host: BackendHost): ChatBackend;

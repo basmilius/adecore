@@ -28,4 +28,5 @@ export { type CliDetection, detectCli } from './detect.ts';
 export { type ChatProvider, type ClaudeCodeRuntime, type LaunchDecorator, type ModelRefresh, cliExecutable } from './provider.ts';
 export { nanoGptVendorOf } from './nanogpt-vendor.ts';
 export { ProviderRegistry, type ProviderRegistryOptions } from './registry.ts';
+export { type OutputSchemaSupport, outputSchemaSupport } from './schema-support.ts';
 export { MODE_ORDER, narrowerMode, ceilingForOpening, modeField } from '../modes.ts';
