@@ -59,6 +59,166 @@ test.each(['answer', 'stop'] as const)('an asynchronous Codex question survives 
     }
 });
 
+test('the answer to a question that outlived its turn goes on in the schema of that turn', async () => {
+    const outputSchema = { type: 'object', properties: { count: { type: 'integer' } }, required: ['count'], additionalProperties: false };
+    const requests: NonNullable<FakeCodexOptions['requests']> = [];
+    let complete = () => {};
+
+    const fake = inProcess((io) =>
+        fakeCodexWith({ requests })({
+            ...io,
+            out: (frame) => {
+                if (isRecord(frame) && frame.method === 'turn/started') {
+                    const params = frame.params as { threadId: string; turn: { id: string } };
+
+                    complete = () =>
+                        io.out({ method: 'turn/completed', params: { threadId: params.threadId, turn: { id: params.turn.id, status: 'completed' } } });
+                }
+
+                io.out(frame);
+            }
+        })
+    );
+
+    const session = codexSession(fake.spawn);
+
+    try {
+        session.send('async: How many?', { outputSchema });
+        await flush();
+        complete();
+        await flush();
+        expect(session.info).toMatchObject({ status: 'needs-you', activeTurnId: null });
+
+        const question = session.thread.find('question', () => true)!;
+        expect(session.answer(question.requestId, { '0': 'answer: {"count":7}' })).toBe(true);
+        await flush();
+
+        expect(requests.filter((frame) => frame.method === 'turn/start').map((frame) => frame.params?.outputSchema)).toEqual([outputSchema, outputSchema]);
+        expect(session.thread.list().flatMap((item) => (item.kind === 'turn' ? [[item.origin, item.outputSchema, item.structuredOutput]] : []))).toEqual([
+            ['user', outputSchema, { state: 'missing' }],
+            ['agent', outputSchema, { state: 'valid', value: { count: 7 } }]
+        ]);
+    } finally {
+        await session.dispose();
+    }
+});
+
+const COUNT = { type: 'object', properties: { count: { type: 'integer' } }, required: ['count'], additionalProperties: false };
+
+/* A chat whose first turn left an optional question open. While `holding`, what Codex says waits for `release`. */
+async function openQuestion(outputSchema?: typeof COUNT) {
+    const requests: NonNullable<FakeCodexOptions['requests']> = [];
+    const held: Array<() => void> = [];
+    const gate = { holding: false };
+    let complete = () => {};
+
+    const fake = inProcess((io) =>
+        fakeCodexWith({ requests })({
+            ...io,
+            out: (frame) => {
+                if (isRecord(frame) && frame.method === 'turn/started') {
+                    const params = frame.params as { threadId: string; turn: { id: string } };
+
+                    complete = () =>
+                        io.out({ method: 'turn/completed', params: { threadId: params.threadId, turn: { id: params.turn.id, status: 'completed' } } });
+                }
+
+                if (gate.holding) {
+                    held.push(() => io.out(frame));
+                } else {
+                    io.out(frame);
+                }
+            }
+        })
+    );
+
+    const session = codexSession(fake.spawn);
+    session.send('async: How many?', outputSchema === undefined ? {} : { outputSchema });
+    await flush();
+    complete();
+    await flush();
+    const { requestId } = session.thread.find('question', () => true)!;
+
+    return {
+        session,
+        gate,
+        answer: (text: string) => session.answer(requestId, { '0': text }),
+        // One frame at a time, as they come over a pipe.
+        release: async () => {
+            for (let next = held.shift(); next !== undefined; next = held.shift()) {
+                next();
+                await flush();
+            }
+        },
+        sent: () =>
+            requests.flatMap(({ method, params }) =>
+                method === 'turn/start' || method === 'turn/steer'
+                    ? [[method, (params?.input as Array<{ text: string }> | undefined)?.[0]?.text, params?.outputSchema]]
+                    : []
+            ),
+        lastTurn: () => session.thread.list().findLast((item) => item.kind === 'turn')
+    };
+}
+
+test('an answer to an old question joins the turn that was sent but has no name yet', async () => {
+    const chat = await openQuestion();
+
+    try {
+        chat.gate.holding = true;
+        chat.session.send('answer: {"count":7}', { outputSchema: COUNT });
+        await flush();
+        expect(chat.answer('Blue')).toBe(true);
+        await flush();
+        expect(chat.sent().slice(1)).toEqual([['turn/start', 'answer: {"count":7}', COUNT]]);
+
+        await chat.release();
+        expect(chat.sent().slice(2)).toEqual([['turn/steer', 'Blue', undefined]]);
+        expect(chat.lastTurn()).toMatchObject({ state: 'done', structuredOutput: { state: 'valid', value: { count: 7 } } });
+    } finally {
+        await chat.session.dispose();
+    }
+});
+
+test('a message that goes out while the turn of a late answer starts waits for it and keeps its own schema', async () => {
+    const chat = await openQuestion();
+
+    try {
+        chat.gate.holding = true;
+        chat.session.send('answer: {"count":7}', { outputSchema: COUNT });
+        // Before the message reached Codex, since its turn is still being prepared.
+        expect(chat.answer('Blue')).toBe(true);
+        await flush();
+        expect(chat.sent().slice(1)).toEqual([['turn/start', 'Blue', undefined]]);
+
+        await chat.release();
+        expect(chat.sent().slice(2)).toEqual([['turn/start', 'answer: {"count":7}', COUNT]]);
+        expect(chat.lastTurn()).toMatchObject({ state: 'done', structuredOutput: { state: 'valid', value: { count: 7 } } });
+    } finally {
+        await chat.session.dispose();
+    }
+});
+
+test('work that goes on from a late answer keeps its schema, whatever was sent in between', async () => {
+    const chat = await openQuestion(COUNT);
+
+    try {
+        chat.session.send('hello');
+        await flush();
+        expect(chat.session.info.schemaTurnId).toBeUndefined();
+
+        chat.answer('answer: {"count":7}');
+        await flush();
+        expect(chat.lastTurn()).toMatchObject({ structuredOutput: { state: 'valid', value: { count: 7 } } });
+        expect(chat.session.info.schemaTurnId).toBe(chat.lastTurn()!.id);
+
+        chat.session.wake({ text: 'answer: {"count":8}', label: 'Task', taskIds: ['task-1'], work: 'continued' });
+        await flush();
+        expect(chat.lastTurn()).toMatchObject({ outputSchema: COUNT, structuredOutput: { state: 'valid', value: { count: 8 } } });
+    } finally {
+        await chat.session.dispose();
+    }
+});
+
 function codexChat(runtimeMode: RuntimeMode, version: string | null) {
     const requests: Frame[] = [];
 

@@ -70,7 +70,8 @@ export function deliverMessageHandler(deps: DeliverMessageDeps) {
             text: deps.words.prompt(waiting.length, waiting),
             label: deps.words.label(waiting),
             taskIds: [],
-            messageFrom: [...new Set(waiting.map((notice) => notice.from))]
+            messageFrom: [...new Set(waiting.map((notice) => notice.from))],
+            work: 'continued'
         });
 
         // An idle chat that turned the wake away (a process waiting to be replaced, an owed resume) has

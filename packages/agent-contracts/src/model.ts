@@ -42,7 +42,11 @@ export const ModelInfoSchema = z.object({
     // The oldest CLI that offers this model; absent when no minimum is known.
     minCliVersion: z.string().optional(),
     // Whether the model can call tools, for a provider whose models differ in that. Absent when the provider does not say.
-    tools: z.boolean().optional()
+    tools: z.boolean().optional(),
+    // Whether the model can answer in a JSON Schema, for a provider whose models differ in that. `false` refuses a message
+    // with a schema. Absent leaves it to the provider's `structuredOutput`, so a provider that is not sure of a model sets
+    // `false` on it.
+    structuredOutput: z.boolean().optional()
 });
 export type ModelInfo = z.infer<typeof ModelInfoSchema>;
 
@@ -74,7 +78,8 @@ export const ModelCatalogEntrySchema = z.object({
         .string()
         .regex(/^\d+\.\d+(\.\d+)?$/, 'Expected a version such as 2.1 or 2.1.4')
         .optional(),
-    tools: z.boolean().optional()
+    tools: z.boolean().optional(),
+    structuredOutput: z.boolean().optional()
 });
 export type ModelCatalogEntry = z.infer<typeof ModelCatalogEntrySchema>;
 
@@ -134,7 +139,10 @@ export const ProviderCapabilitiesSchema = z.object({
     fork: z.boolean().optional(),
     // False where the backend runs no skill of a CLI, so a composer offers none; the host's own skills go along as
     // text and stay. Absent where it can, which is also what a host from before this field reports.
-    skills: z.boolean().optional()
+    skills: z.boolean().optional(),
+    // Whether a turn can answer in a JSON Schema, and what another schema costs: nothing (`turn`), or a new process of the
+    // CLI on the same conversation (`session`). Absent where it cannot. A model may still refuse one: see `ModelInfo`.
+    structuredOutput: z.enum(['turn', 'session']).optional()
 });
 export type ProviderCapabilities = z.infer<typeof ProviderCapabilitiesSchema>;
 

@@ -36,7 +36,7 @@ const selection = ModelSelectionSchema.parse({ model: catalog.defaultModel, opti
 
 A catalog holds one provider's models. A newer copy can replace the shipped one, and `updatedAt` orders them. The schema requires an ISO date and time, at least one model, a profile per model, and a default model from the list. A slug is lowercase letters, digits, dots, underscores and hyphens, never starting with a hyphen, as it goes on a command line. A profile holds its models' options and context size, per `contextWindow` option value or under `*`. The schema does not check that slugs and aliases are unique or that a `defaultChoice` exists.
 
-`ModelCatalogData` is the whole catalog. Each of its `models` is a `ModelCatalogEntry` (`ModelCatalogEntrySchema`) with a `slug`, a `name` and the name of its `profile`, and optionally a `badge`, a `vendor`, `aliases`, `legacy` and a `minCliVersion`. Each profile is a `ModelCatalogProfile` (`ModelCatalogProfileSchema`): `options` and `contextWindowTokens`.
+`ModelCatalogData` is the whole catalog. Each of its `models` is a `ModelCatalogEntry` (`ModelCatalogEntrySchema`) with a `slug`, a `name` and the name of its `profile`, and optionally a `badge`, a `vendor`, `aliases`, `legacy` and a `minCliVersion`. `structuredOutput: false` marks a model that cannot answer in a JSON Schema, for a provider whose models differ in that. Each profile is a `ModelCatalogProfile` (`ModelCatalogProfileSchema`): `options` and `contextWindowTokens`.
 
 `ModelSelection` is `{ model, options }`, with options as strings and booleans. Parsing checks the shape only, and the host's catalog normalizes it. `ModelInfo` (`ModelInfoSchema`) is a model as `provider.list` describes it, with `options` as `ModelOptionDescriptor`s (`ModelOptionDescriptorSchema`): a `select` with `choices` and a `defaultChoice`, or a `boolean` with a `defaultValue`. A choice is a `ModelOptionChoice` (`ModelOptionChoiceSchema`), `{ id, label, description? }`.
 
@@ -59,6 +59,7 @@ A catalog holds one provider's models. A newer copy can replace the shipped one,
 | `slashCommands`        | Whether the CLI takes slash commands.                                                |
 | `skills`               | `false` where the backend runs no skills of a CLI, so a composer offers only the host's own. Absent where it does. |
 | `goals`                | How `/goal` reaches the CLI: calls that pause, resume and clear (`native`), the slash command only (`command`), or absent. |
+| `structuredOutput`     | Whether a host can ask for an answer in a JSON Schema: another one for each turn (`turn`), one for the whole process, so another schema starts a new one (`session`), or absent. |
 
 `install`, a `ProviderInstall`, tells a person how to get a CLI that is not installed, for an install page such as the one in the [providers pane](/agents-react/providers/providers-pane#install-page). It is absent when the host knows no way.
 

@@ -172,7 +172,7 @@ describe('backend replacement with live work', () => {
             expect(run.instances).toHaveLength(1);
             expect(run.instances[0]!.stopped).toBe(false);
             expect(run.session.approve('permission', 'deny')).toBe(true);
-            expect(run.session.wake({ text: 'task result', label: 'task result', taskIds: ['task'] })).toBeNull();
+            expect(run.session.wake({ text: 'task result', label: 'task result', taskIds: ['task'], work: 'continued' })).toBeNull();
             run.event({ type: 'task.done', ref: 'agent', taskId: 'native-agent', summary: 'Research complete', ok: true });
             expect(run.instances).toHaveLength(1);
             expect(run.session.sendNow(run.session.info.queue![0]!.id)).toBe(true);
@@ -602,7 +602,7 @@ describe('backend replacement with live work', () => {
             run.done();
             run.session.configure({ runtimeMode: 'auto' });
             revealWork = true;
-            const wakeId = run.session.wake({ text: 'task result', label: 'Task result', taskIds: ['task'] })!;
+            const wakeId = run.session.wake({ text: 'task result', label: 'Task result', taskIds: ['task'], work: 'continued' })!;
             await flush();
             expect(run.instances).toHaveLength(1);
             expect(run.instances[0]!.stopped).toBe(false);
@@ -973,7 +973,7 @@ describe('a Codex send held behind the background work of a thread the API refus
     });
 
     test('of a turn the host opened makes a message of the person wait with it', async () => {
-        const run = await refused((opened) => opened.session.wake({ text: 'A task finished', label: 'Task', taskIds: [] }));
+        const run = await refused((opened) => opened.session.wake({ text: 'A task finished', label: 'Task', taskIds: [], work: 'continued' }));
         expect(run.session.send('second').queued).toBe(true);
 
         run.event({ type: 'background.ended', taskId: 'b1' });

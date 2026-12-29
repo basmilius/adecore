@@ -991,6 +991,31 @@ describe('CodexProtocol', () => {
         ]);
         expect(protocol.handle({ method: 'model/rerouted', params: { toModel: 'gpt-5.6-sol' } })).toEqual([{ type: 'model', model: 'gpt-5.6-sol' }]);
     });
+
+    test('a refused schema is remembered from the error for a failed turn that does not name it, and for that turn alone', () => {
+        const protocol = new CodexProtocol(1);
+        const body = JSON.stringify({ error: { code: 'invalid_json_schema', message: 'Invalid schema' }, headers: { authorization: 'secret' } });
+        const start = { method: 'turn/started', params: { turn: { id: 'turn' } } };
+        const refuse = (message: string) => protocol.handle({ method: 'error', params: { error: { message }, willRetry: false } });
+        const fail = (message: string | null) =>
+            protocol
+                .handle({ method: 'turn/completed', params: { turn: { id: 'turn', status: 'failed', error: message === null ? null : { message } } } })
+                .find((event) => event.type === 'turn.done');
+
+        protocol.handle(start);
+        expect(refuse(body)).toEqual([]);
+        expect(fail(null)).toMatchObject({ error: 'Invalid schema', schemaRefused: true });
+
+        // One left over from a turn that never completed says nothing of the next.
+        refuse(body);
+        protocol.handle(start);
+        expect(fail('overloaded')).toMatchObject({ error: 'overloaded' });
+        expect(fail('overloaded')).not.toHaveProperty('schemaRefused');
+
+        // A body cut short cannot be told apart from its headers, so none of it is shown.
+        protocol.handle(start);
+        expect(fail(body.slice(0, -4))).toMatchObject({ error: 'The API does not take this JSON Schema', schemaRefused: true });
+    });
 });
 
 describe('unwrapCommand', () => {

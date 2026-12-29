@@ -155,7 +155,8 @@ export const CODEX_CAPABILITIES: ProviderCapabilities = {
     reportsThinking: true,
     slashCommands: false,
     goals: 'native',
-    fork: true
+    fork: true,
+    structuredOutput: 'turn'
 };
 
 // `codex resume` is a subcommand that reads `[OPTIONS] [SESSION_ID]`, so the flags go after it.

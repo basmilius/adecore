@@ -18,7 +18,7 @@ A list of an open union also leaves out a member without the `base` fields, beca
 
 `wireStampOf(schema)` returns the stamp on one schema object, as a `WireStamp`. `wireStampsIn(schema)` returns every stamp below a schema as `WireStampAt` entries, each with the path of the input it applies to. A generator for another language reads them, so a client in that language degrades the same values. The stamps live in a `WeakMap` keyed by the schema object, so they still work when the app and the contracts load different copies of zod.
 
-These contracts stamp `ChatItemSchema` (tag `kind`, base `id`, `createdAt` and `turnId`), `ChatEventSchema` (tag `type`), the pending requests of `chat.subagent`, the `chats` of `chat.list`, and the vocabularies of agent and goal statuses, request kinds, runtime modes, usage providers, turn limits, background tasks and tasks. An app stamps its own schemas with the same helpers, and also an ADE CORE schema it wants to treat as open.
+These contracts stamp `ChatItemSchema` (tag `kind`, base `id`, `createdAt` and `turnId`), `ChatEventSchema` (tag `type`), `ChatStructuredOutputSchema` (tag `state`), the pending requests of `chat.subagent`, the `chats` of `chat.list`, and the vocabularies of agent and goal statuses, request kinds, runtime modes, usage providers, turn limits, turn error codes, background tasks and tasks. An app stamps its own schemas with the same helpers, and also an ADE CORE schema it wants to treat as open.
 
 ## Reading
 
@@ -51,7 +51,7 @@ A client can report these, for example once per request type, so a version misma
 
 ## Unknown items and events
 
-`ChatUnknownItem` is `{ kind: 'unknown', id, createdAt, turnId, raw }`, where `raw` is the item as the host sent it. `ChatUnknownEvent` is `{ type: 'unknown', raw }`. No host ever sends either one. A thread leaves an unknown event unapplied. Nothing waits on an unknown item, answers it, forks from it or bookmarks it. An approval or question that did not read is also unknown, so a client never answers a request it cannot read.
+`ChatUnknownItem` is `{ kind: 'unknown', id, createdAt, turnId, raw }`, where `raw` is the item as the host sent it. `ChatUnknownEvent` is `{ type: 'unknown', raw }`. No host ever sends either one. A thread leaves an unknown event unapplied. Nothing waits on an unknown item, answers it, forks from it or bookmarks it. An approval or question that did not read is also unknown, so a client never answers a request it cannot read. A structured output that did not read is a `ChatUnknownStructuredOutput`, `{ state: 'unknown', raw }`, on a turn that otherwise reads.
 
 ## Types
 
