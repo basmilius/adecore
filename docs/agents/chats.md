@@ -20,11 +20,21 @@ The CLI starts on the first message, not on create, and stays up between turns. 
 
 ## Sending
 
-`chat.send` returns `{ queued, turnId }`. During a turn, a message waits in `info.queue` (`delivery: "queue"`, the default). With `delivery: "steer"` it joins the running turn, and the reply carries that turn's id. Slash commands, settings changes, backends without `steerTurn` and turns not yet started still queue. If a steer goes unconfirmed, the queue pauses until an explicit retry.
+`chat.send` returns `{ queued, turnId }`. During a turn, a message waits in `info.queue` (`delivery: "queue"`, the default). With `delivery: "steer"` it joins the running turn, and the reply carries that turn's id. Slash commands, active goals and backends without `steerTurn` still queue.
 
 A client that names a `requestId` may repeat a send whose answer it lost. The message keeps the id, so a repeat after the host restarted answers as the first one did and sends nothing twice.
 
-`ChatSession.sendInput` delivers what a person sends. `ChatSession.send` queues the host's own follow-ups for a new turn. `chat.unqueue` takes a message back for editing, or fails with `request-not-found` when it already went. `chat.sendNow` moves a queued message to the front and stops the running turn. Stopping a turn or hitting the usage limit can pause the queue (`queuePaused`), so check the info before you count on the rest going out.
+`ChatSession.sendInput` delivers what a person sends. `ChatSession.send` queues the host's own follow-ups for a new turn. `chat.unqueue` takes a message back for editing, or fails with `request-not-found` when it already went. `chat.sendNow` hands a queued message to the agent at once: it steers it into the running turn, or, where that turn cannot take it, moves it to the front and stops the turn. Stopping a turn or hitting the usage limit can pause the queue (`queuePaused`), so check the info before you count on the rest going out.
+
+### A message sent into the turn
+
+Until the CLI takes it, a steered message is in `info.queue` with `steering: true`, ahead of the tasks. `chat.send` waits a few seconds for the CLI and then answers `queued: true`. Once taken, the message leaves the queue and is in the thread under `steeredItemId(message.id)`.
+
+- When the turn ends before the CLI took the message, it goes out in a turn of its own ahead of the next task. Several go out in the order they were sent. It is no task, so a list the person paused or that waits for an answer does not hold it. That list waits on after its turn.
+- After a stop, an error or a limit nothing sends it by itself. It stays in the queue with `undelivered: "unsent"`.
+- When the CLI never confirmed it, or the host restarted meanwhile, the agent may have it. It stays with `undelivered: "unsure"`, and nothing sends it again by itself.
+
+`chat.sendNow` sends an undelivered message and `chat.unqueue` drops it. Both refuse one the CLI is taking in at that moment. Tasks do not wait for an undelivered message.
 
 ### A list of tasks
 
@@ -133,7 +143,7 @@ The MCP servers that Claude Code could not start, or that need a login of their 
 
 A message the CLI had not taken yet goes out again as it was, with its attachments, instead of the prompt of `resumeWords`. The turn says so with `deliveryPending` until the CLI takes the prompt. A message whose history Codex refused waits the same way until a new thread takes it. A CLI that had just taken it without confirming it hears the message twice.
 
-Messages that waited behind a turn nobody resumes stay in the queue, which loads as paused. A message that only waited for background work to end (`queueHeld`) goes out once the chat has loaded, since that work ended with the host.
+Messages that waited behind a turn nobody resumes stay in the queue, which loads as paused. One that was on its way into the turn loads as `undelivered: "unsure"`. A message that only waited for background work to end (`queueHeld`) goes out once the chat has loaded, since that work ended with the host.
 
 A turn that hit the usage limit or an overloaded model ends as an `error` turn with a `limit`. Resuming it when the limit lifts needs `limitResume` on the core, which `AgentHost` does not install. `resumeAtReset` on a chat turns it off for that chat. `stop(chatId, reason)` on the core drops the resume; with `{ keepResume: true }` the chat keeps it and still shows its time, for a host that only puts the chat away and runs the owed work once it is back. Moving the chat to another account is always the person's choice.
 

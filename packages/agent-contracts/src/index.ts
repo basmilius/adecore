@@ -53,6 +53,7 @@ export {
     type ChatQuoteSource,
     ChatQueuedMessageSchema,
     type ChatQueuedMessage,
+    steeredItemId,
     CHAT_STARTED_TASK_LIMITS,
     ChatStartedTaskSchema,
     type ChatStartedTask,

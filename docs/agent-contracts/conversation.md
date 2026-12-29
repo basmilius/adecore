@@ -101,7 +101,9 @@ A client sends an upload, a `ChatAttachmentUpload` `{ name, mime, data }`, with 
 | `mentions`                             | At most 64                            |
 | `skills`, `chats`                      | At most 16 each                       |
 
-The limits count decoded bytes. The port enforces no frame size, so the transport must. `ChatSendPayloadSchema` requires nonblank text or at least one attachment. Its optional `delivery` is a `ChatDelivery` (`ChatDeliverySchema`, `"steer"` or `"queue"`), queueing by default. Steering returns the active turn id, queueing a new one. `listed: true` puts the message on the list wherever a message would go to the agent otherwise: behind a turn the CLI opened itself, and behind a queue that waits for the person. A queued message with `steering` set is on its way into the running turn and holds no place in the queue.
+The limits count decoded bytes. The port enforces no frame size, so the transport must. `ChatSendPayloadSchema` requires nonblank text or at least one attachment. Its optional `delivery` is a `ChatDelivery` (`ChatDeliverySchema`, `"steer"` or `"queue"`), queueing by default. Steering returns the active turn id, queueing a new one. `listed: true` puts the message on the list wherever a message would go to the agent otherwise: behind a turn the CLI opened itself, and behind a queue that waits for the person.
+
+A queued message with `steering` set was sent into a turn and is no task of the list. It has no item in the thread until the agent has it, and then one with the id `steeredItemId(message.id)`, so a client can draw one row before and after. `undelivered` says that it goes out only when the person sends it: `unsent` after a stop, an error or a limit, `unsure` where the agent may have it already. A client that knows neither field shows it as a queued message.
 
 `attachmentBytes(data)` is the decoded size of base64. `attachmentImageMime({ name, mime })` returns `image/png`, `image/jpeg`, `image/webp`, `image/gif` or `null`. It trusts the declared type and checks the extension only for an empty or generic binary type. It never reads the bytes.
 

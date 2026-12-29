@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { ChatAttachment } from '@adecore/agent-contracts';
+import { steeredItemId, type ChatAttachment } from '@adecore/agent-contracts';
 import type { TurnInput } from '../backends/backend.ts';
 import { flush, rig } from './chat-session.fixture.test.ts';
 import type { ChatSession } from './chat-session.ts';
@@ -139,15 +139,280 @@ describe('a list of tasks', () => {
         expect(run.session.info.queue).toEqual([]);
         await run.session.dispose();
     });
+});
 
-    test('a message the running turn did not take waits as a task', async () => {
-        const run = await listOf('one');
+describe('a message sent into the running turn', () => {
+    /* A chat at work on `one` with `tasks` behind it, whose turn takes no message in. */
+    async function refusing(...tasks: string[]): Promise<Rig> {
+        const run = await listOf('one', ...tasks);
         run.backend.steerTurn = async () => false;
-        await run.session.sendInput('look here', { delivery: 'steer' });
-        expect(run.session.info.queue![0]!.steering).toBeUndefined();
+
+        return run;
+    }
+
+    const steer = (run: Rig, text: string) => run.session.sendInput(text, { delivery: 'steer' });
+    const undelivered = (run: Rig) =>
+        (run.session.info.queue ?? []).flatMap((message) => (message.steering ? [`${message.text}: ${message.undelivered}`] : []));
+
+    test('that the turn missed goes to the agent before the next task, and is no task itself', async () => {
+        const run = await refusing('two');
+        await steer(run, 'look here');
+        expect(run.session.info.queue).toMatchObject([{ text: 'look here', steering: true }, { text: 'two' }]);
+        expect(undelivered(run)).toEqual(['look here: undefined']);
+        const messageId = run.session.info.queue![0]!.id;
+
+        await finish(run);
+        expect(sent(run)).toEqual(['one', 'look here']);
+        expect(run.session.thread.find('user', (item) => item.text === 'look here')?.id).toBe(steeredItemId(messageId));
+        expect(started(run.session)).toEqual(['one: done']);
+        expect(waiting(run.session)).toEqual(['two']);
+
+        await finish(run);
+        expect(sent(run)).toEqual(['one', 'look here', 'two']);
+        expect(started(run.session)).toEqual(['one: done', 'two: running']);
+        await run.session.dispose();
+    });
+
+    test('is in the thread before it leaves the queue', async () => {
+        const seen: string[] = [];
+
+        const run = rig({
+            emit: (event) => {
+                if (event.type === 'item' && event.item.kind === 'user' && event.item.text === 'look here') {
+                    seen.push('in the thread');
+                } else if (event.type === 'info' && !event.info.queue?.some((message) => message.steering)) {
+                    seen.push('out of the queue');
+                }
+            }
+        });
+
+        run.backend.steerTurn = async () => false;
+        run.session.send('one');
+        await flush();
+        await steer(run, 'look here');
+        seen.length = 0;
+        await finish(run);
+        expect(sent(run)).toEqual(['one', 'look here']);
+        expect(seen[0]).toBe('in the thread');
+        expect(seen).toContain('out of the queue');
+        await run.session.dispose();
+    });
+
+    test('keeps its order when several were missed', async () => {
+        const run = await refusing('two');
+        await steer(run, 'first');
+        await steer(run, 'second');
+        await finish(run);
+        await finish(run);
+        await finish(run);
+        expect(sent(run)).toEqual(['one', 'first', 'second', 'two']);
+        await run.session.dispose();
+    });
+
+    test('makes no list where no task waits', async () => {
+        const run = await refusing();
+        await steer(run, 'look here');
+        expect(run.session.info.queueStarted).toBeUndefined();
+        await finish(run, 'Shall I?');
+        expect(sent(run)).toEqual(['one', 'look here']);
+        expect(run.session.info.queueAsked).toBeUndefined();
+        expect(run.session.info.queue).toEqual([]);
+        await run.session.dispose();
+    });
+
+    test('goes out while the person holds the list, which stays held after it', async () => {
+        const run = await refusing('two');
+        run.session.stopQueue(true);
+        await steer(run, 'look here');
+        await finish(run);
+        expect(sent(run)).toEqual(['one', 'look here']);
+        await finish(run);
+        expect(sent(run)).toEqual(['one', 'look here']);
+        expect(run.session.info).toMatchObject({ queueStops: true, queuePaused: true });
+        expect(waiting(run.session)).toEqual(['two']);
+        await run.session.dispose();
+    });
+
+    test('is no answer to a question the agent asked after it', async () => {
+        const run = await refusing('two');
+        await steer(run, 'look here');
+        await finish(run, 'Shall I keep the color?');
+        expect(sent(run)).toEqual(['one', 'look here']);
         expect(started(run.session)).toEqual(['one: running']);
         await finish(run);
         expect(sent(run)).toEqual(['one', 'look here']);
+        expect(run.session.info.queueAsked).toBeDefined();
+
+        await run.session.sendInput('Yes');
+        await flush();
+        await finish(run);
+        expect(sent(run)).toEqual(['one', 'look here', 'Yes', 'two']);
+        await run.session.dispose();
+    });
+
+    test('waits for the person after Stop, while a task they let go passes it', async () => {
+        const run = await refusing('two');
+        await steer(run, 'look here');
+        run.session.cancel(false, true);
+        run.event({ type: 'turn.done', state: 'aborted', costUsd: 0 });
+        await flush();
+        expect(sent(run)).toEqual(['one']);
+        expect(undelivered(run)).toEqual(['look here: unsent']);
+
+        run.session.stopQueue(false);
+        await flush();
+        expect(sent(run)).toEqual(['one', 'two']);
+        await finish(run);
+        expect(sent(run)).toEqual(['one', 'two']);
+        expect(run.session.info.queueStarted).toBeUndefined();
+
+        const { id } = run.session.info.queue![0]!;
+        expect(run.session.sendNow(id)).toBe(true);
+        await flush();
+        expect(sent(run)).toEqual(['one', 'two', 'look here']);
+        expect(run.session.info.queue).toEqual([]);
+        await run.session.dispose();
+    });
+
+    test('written after Stop goes out once the turn ended, and the one before it does not', async () => {
+        const run = await refusing('two');
+        run.backend.interrupt = () => undefined;
+        await steer(run, 'before');
+        run.session.cancel(false, true);
+        await steer(run, 'after');
+        run.event({ type: 'turn.done', state: 'aborted', costUsd: 0 });
+        await flush();
+        expect(sent(run)).toEqual(['one', 'after']);
+        expect(undelivered(run)).toEqual(['before: unsent']);
+        await run.session.dispose();
+    });
+
+    test.each([
+        ['an error', { error: 'broken' }],
+        ['a usage limit', { error: 'limit', limit: { kind: 'usage' as const, resetsAt: 100000 } }]
+    ])('waits for the person after %s and can be removed', async (_, end) => {
+        const run = await refusing('two');
+        await steer(run, 'look here');
+        run.event({ type: 'turn.done', state: 'error', costUsd: 0, ...end });
+        await flush();
+        expect(sent(run)).toEqual(['one']);
+        expect(undelivered(run)).toEqual(['look here: unsent']);
+        expect(run.session.unqueue(run.session.info.queue![0]!.id)?.text).toBe('look here');
+        expect(waiting(run.session)).toEqual(['two']);
+        await run.session.dispose();
+    });
+
+    test.each([
+        ['an error', { error: 'broken' }],
+        ['a usage limit', { error: 'limit', limit: { kind: 'usage' } }]
+    ] as const)('waits for the person when the turn ends in %s', async (_end, end) => {
+        const run = await refusing('two');
+        await steer(run, 'look here');
+        run.event({ type: 'turn.done', state: 'error', costUsd: 0, ...end });
+        await flush();
+        expect(sent(run)).toEqual(['one']);
+        expect(undelivered(run)).toEqual(['look here: unsent']);
+        await run.session.dispose();
+    });
+
+    test('waits for the person when the process goes with the turn', async () => {
+        const run = await refusing();
+        await steer(run, 'look here');
+        run.event({ type: 'exit', message: 'gone' } as unknown as Parameters<Rig['event']>[0]);
+        await flush();
+        expect(sent(run)).toEqual(['one']);
+        expect(undelivered(run)).toEqual(['look here: unsent']);
+        await run.session.dispose();
+    });
+
+    test('is never sent again by itself when its acknowledgement was lost', async () => {
+        const run = await listOf('one');
+
+        run.backend.steerTurn = async () => {
+            throw new Error('lost connection');
+        };
+
+        expect(await steer(run, 'look here')).toMatchObject({ queued: true });
+        expect(undelivered(run)).toEqual(['look here: unsure']);
+        await finish(run);
+        expect(await run.session.sendInput('something else')).toMatchObject({ queued: false });
+        await flush();
+        await finish(run);
+        expect(sent(run)).toEqual(['one', 'something else']);
+        expect(undelivered(run)).toEqual(['look here: unsure']);
+        await run.session.dispose();
+    });
+
+    test('that was under way when the host went down is kept for the person', async () => {
+        const run = await listOf('one', 'two');
+        run.backend.steerTurn = () => new Promise(() => undefined);
+        void steer(run, 'look here');
+        const next = reloaded(run);
+        expect(undelivered(next)).toEqual(['look here: unsure']);
+        next.session.stopQueue(false);
+        await flush();
+        expect(sent(next)).toEqual(['two']);
+        await run.session.dispose();
+        await next.session.dispose();
+    });
+
+    test('cannot be edited, moved or withdrawn while it is under way', async () => {
+        const run = await listOf('one', 'two');
+        run.backend.steerTurn = () => new Promise(() => undefined);
+        void steer(run, 'look here');
+        const [message, two] = run.session.info.queue!;
+        expect(run.session.unqueue(message!.id)).toBeNull();
+        expect(run.session.editQueued(message!.id, 'other')).toBeNull();
+        expect(run.session.moveQueued(message!.id, two!.id)).toBe(false);
+        expect(run.session.sendNow(message!.id)).toBe(false);
+        expect(run.session.moveQueued(two!.id, null)).toBe(true);
+        expect(waiting(run.session)).toEqual(['look here', 'two']);
+        await run.session.dispose();
+    });
+});
+
+describe('Send now on a task while a turn runs', () => {
+    test('hands it to that turn, and it leaves the list', async () => {
+        const run = await listOf('one', 'two', 'three');
+        const steered: TurnInput[] = [];
+        const taken = Promise.withResolvers<boolean>();
+
+        run.backend.steerTurn = (input) => {
+            steered.push(input);
+
+            return taken.promise;
+        };
+
+        const { id } = run.session.info.queue![1]!;
+        const turnId = run.session.info.activeTurnId!;
+        expect(run.session.sendNow(id)).toBe(true);
+        expect(run.session.info.queue).toMatchObject([{ text: 'three', steering: true }, { text: 'two' }]);
+        taken.resolve(true);
+        await flush();
+        expect(steered).toMatchObject([{ text: 'three', byPerson: true }]);
+        expect(run.session.info.activeTurnId).toBe(turnId);
+        expect(run.session.thread.find('user', (item) => item.text === 'three')).toMatchObject({ id: steeredItemId(id), turnId });
+        expect(waiting(run.session)).toEqual(['two']);
+        await run.session.dispose();
+    });
+
+    test('goes ahead of the list as its own turn when the turn missed it', async () => {
+        const run = await listOf('one', 'two', 'three');
+        run.backend.steerTurn = async () => false;
+        run.session.sendNow(run.session.info.queue![1]!.id);
+        await flush();
+        await finish(run);
+        expect(sent(run)).toEqual(['one', 'three']);
+        expect(started(run.session)).toEqual(['one: done']);
+        await run.session.dispose();
+    });
+
+    test('stops the turn where the provider cannot steer', async () => {
+        const run = await listOf('one', 'two', 'three');
+        run.session.sendNow(run.session.info.queue![1]!.id);
+        await flush();
+        expect(sent(run)).toEqual(['one', 'three']);
+        expect(started(run.session)).toEqual(['one: stopped', 'three: running']);
         await run.session.dispose();
     });
 });

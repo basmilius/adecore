@@ -170,10 +170,17 @@ export const ChatQueuedMessageSchema = z.object({
     references: z.array(z.string()).optional(),
     // The `requestId` it was sent under, so a send repeated after the host restarted finds it.
     requestId: z.string().optional(),
-    // Set while the running turn is asked to take it in, so it waits for that and not for its place in the queue.
-    steering: z.boolean().optional()
+    // Set on a message sent into the running turn. It stands in the thread and is no task: missed, it goes to the agent ahead of them.
+    steering: z.boolean().optional(),
+    // Set once a `steering` message goes out only when the person sends it: `unsent` after a stop, an error or a limit, `unsure` where the agent may have it.
+    undelivered: z.enum(['unsent', 'unsure']).optional()
 });
 export type ChatQueuedMessage = z.infer<typeof ChatQueuedMessageSchema>;
+
+/* The id a `steering` message has in the thread once the agent has it, so a client draws one row before and after. */
+export function steeredItemId(messageId: string): string {
+    return `user-${messageId}`;
+}
 
 /* How much of a task that went out the info repeats: the start of its text, in UTF-16 code units, and how many of them. */
 export const CHAT_STARTED_TASK_LIMITS = { text: 300, perChat: 50 } as const;
