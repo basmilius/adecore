@@ -166,6 +166,17 @@ The stash holds prompts for every chat. Mod+S puts the draft there, and the stas
 
 A send during a turn queues the message. Option or Alt with Send or Enter steers the running agent instead, and `useSendDelivery` reverses the two. The composer passes `delivery: "steer"` or `delivery: "queue"` in `ChatSendExtras`. Steering needs the provider's [`steer` capability](/agent-contracts/providers#providers); without it every send queues. A person can send a queued message at once or take it back into the draft.
 
+The send button says what a press does. Where nothing runs it is an arrow. While a turn runs it is a list icon when the message queues and an arrow when it steers, and it changes with Option or Alt held; the tooltip names it.
+
+### The task list
+
+What waits stands in the top of the box as a list of tasks, with what already went out: the row that runs, the ones that are done, stopped or failed, and the pictures and files of each. It goes once the last task is over. The heading folds it to one line with the count, the progress and the next task, and the next composer opens the way a person left the last one.
+
+- Drag a waiting task by its handle, or press Option or Alt with the up and down arrows on it. The context menu has Move up and Move down. The pause button stops the list after the task that runs. Both need a host that answers them ([`useCanOrderQueue`](/agents-react/guide/host)).
+- Send now, Edit and Remove show on a row under the pointer or the focus.
+- When the agent ends its turn with a question (`info.queueAsked`), the list waits and says so, with a button that goes on with the next task. What a person sends then goes to the agent as the answer; Option or Alt puts it on the list. The same goes for a list they paused.
+- After a stop or an error, a message joins the back of the list and the list goes on. Option or Alt sends it to the agent first.
+
 Where the host changes a queued message where it stands ([`useCanEditQueued`](/agents-react/guide/host)), Edit opens it in the box over the draft, Enter saves it and Escape puts the draft back. The box is that message meanwhile and no draft of the chat: storage keeps the chat's own draft, which waits under it. The next composer of the chat on the page goes on with the edit where the last one left it. The edit is kept in memory only, so after a reload the box holds the chat's own draft and the queued message stands as the host has it. A host may say for a while that it does not change queued messages, such as before its machine told what it answers. An edit that is open stays open through that: Enter says it cannot be saved now, and Escape still puts the draft back.
 
 ## Holding a prompt card

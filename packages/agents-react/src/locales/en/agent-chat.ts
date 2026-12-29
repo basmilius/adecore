@@ -523,11 +523,45 @@ export default {
             editFailed: 'Could not edit message',
             removeFailed: 'Could not remove message',
             sendNowFailed: 'Could not send message',
-            editing: 'Editing a queued message. Escape cancels.',
+            editing: 'Editing a task. Escape cancels.',
             sendNow: 'Send now',
             paused: 'Queue paused. Send a message or choose Send now.',
             heldBy: 'Waiting for {{command}} to end',
             heldByWork: 'Waiting for work in the background to end'
+        },
+        tasks: {
+            title: 'Tasks',
+            progress: '{{number}} of {{total}}',
+            waiting_one: '{{number}} waiting',
+            waiting_other: '{{number}} waiting',
+            next: 'Next: {{task}}',
+            pause: 'Stop after this task',
+            resume: 'Go on with the list',
+            stopsAfter: 'Stops after this task',
+            paused: 'Paused',
+            asked: 'Task {{number}} ended with a question. The list waits for your answer.',
+            askedNow: 'The agent ended with a question. The list waits for your answer.',
+            goOn: 'Go on with task {{number}}',
+            steering: 'On its way to the agent: {{message}}',
+            move: 'Move task {{number}}',
+            moveHint: 'Drag to reorder, or press Option or Alt with an arrow key',
+            moveUp: 'Move up',
+            moveDown: 'Move down',
+            moved: 'Moved to place {{number}} of {{total}}',
+            sendNowOf: 'Send task {{number}} now',
+            editOf: 'Edit task {{number}}',
+            removeOf: 'Remove task {{number}}',
+            moreFiles: '+{{number}}',
+            moveFailed: 'Could not move the task',
+            pauseFailed: 'Could not pause the list',
+            resumeFailed: 'Could not go on with the list',
+            state: {
+                running: 'Task {{number}}, running',
+                done: 'Task {{number}}, done',
+                asked: 'Task {{number}}, ended with a question',
+                stopped: 'Task {{number}}, stopped',
+                failed: 'Task {{number}}, failed'
+            }
         },
         quote: {
             add: 'Quote',
@@ -548,20 +582,27 @@ export default {
         },
         tooLong: 'characters, too long to send',
         stop: 'Stop. Shift-click stops sub-agents too',
-        queueButton: 'Queue',
         continue: 'Continue',
         continueHint: 'Continue the stopped turn',
         continueUnsure: 'Continue may already be sent. Check the conversation before you try again.',
         send: 'Send',
+        sendTo: {
+            agent: 'Send',
+            agentOrList: 'Send. Hold Option or Alt to add it to the list.',
+            answer: 'Answer',
+            answerOrList: 'Answer. Hold Option or Alt to add it to the list.',
+            list: 'Add to the list',
+            listOrAgent: 'Add to the list. Hold Option or Alt to send it now.',
+            steer: 'Steer now',
+            steerOrList: 'Steer now. Hold Option or Alt to add it to the list.'
+        },
         save: 'Save',
         clear: {
             title: 'Clear thread?',
             description: 'A turn is running.',
             confirm: 'Stop and clear'
         },
-        waitingBelow: 'Answer below',
-        steerButton: 'Send now. Hold Option or Alt to queue.',
-        queueWithSteerButton: 'Queue after this turn. Hold Option or Alt to send now.'
+        waitingBelow: 'Answer below'
     },
     activity: {
         subagents_one: '{{count}} sub-agent',

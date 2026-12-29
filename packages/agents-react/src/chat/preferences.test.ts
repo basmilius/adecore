@@ -82,6 +82,7 @@ describe('reading what is stored', () => {
             accountByMachine: { local: { claude: 'claude_work' }, studio: { codex: 'codex_client' } },
             readingWidth: 'narrow',
             sendKey: 'mod-enter',
+            tasksFolded: true,
             favoriteModels: { claude: ['opus'], codex: ['gpt-5-codex', 'gpt-5'] },
             changedAt: 42
         };

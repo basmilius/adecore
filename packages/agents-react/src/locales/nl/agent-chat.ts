@@ -523,11 +523,45 @@ export default {
             editFailed: 'Kon het bericht niet bewerken',
             removeFailed: 'Kon het bericht niet verwijderen',
             sendNowFailed: 'Kon het bericht niet versturen',
-            editing: 'Je bewerkt een bericht in de wachtrij. Escape annuleert.',
+            editing: 'Je bewerkt een taak. Escape annuleert.',
             sendNow: 'Nu versturen',
             paused: 'Wachtrij gepauzeerd. Verstuur een bericht of kies Nu versturen.',
             heldBy: 'Wacht tot {{command}} klaar is',
             heldByWork: 'Wacht tot werk op de achtergrond klaar is'
+        },
+        tasks: {
+            title: 'Taken',
+            progress: '{{number}} van {{total}}',
+            waiting_one: '{{number}} wacht',
+            waiting_other: '{{number}} wachten',
+            next: 'Hierna: {{task}}',
+            pause: 'Stop na deze taak',
+            resume: 'Verder met de lijst',
+            stopsAfter: 'Stopt na deze taak',
+            paused: 'Gepauzeerd',
+            asked: 'Taak {{number}} eindigde met een vraag. De lijst wacht op je antwoord.',
+            askedNow: 'De agent eindigde met een vraag. De lijst wacht op je antwoord.',
+            goOn: 'Toch door met taak {{number}}',
+            steering: 'Onderweg naar de agent: {{message}}',
+            move: 'Taak {{number}} verplaatsen',
+            moveHint: 'Sleep om te verplaatsen, of druk op Option of Alt met een pijltjestoets',
+            moveUp: 'Omhoog',
+            moveDown: 'Omlaag',
+            moved: 'Verplaatst naar plaats {{number}} van {{total}}',
+            sendNowOf: 'Taak {{number}} nu versturen',
+            editOf: 'Taak {{number}} bewerken',
+            removeOf: 'Taak {{number}} verwijderen',
+            moreFiles: '+{{number}}',
+            moveFailed: 'Kon de taak niet verplaatsen',
+            pauseFailed: 'Kon de lijst niet pauzeren',
+            resumeFailed: 'Kon niet verdergaan met de lijst',
+            state: {
+                running: 'Taak {{number}}, bezig',
+                done: 'Taak {{number}}, klaar',
+                asked: 'Taak {{number}}, eindigde met een vraag',
+                stopped: 'Taak {{number}}, gestopt',
+                failed: 'Taak {{number}}, mislukt'
+            }
         },
         quote: {
             add: 'Citeren',
@@ -548,20 +582,27 @@ export default {
         },
         tooLong: 'tekens, te lang om te versturen',
         stop: 'Stoppen. Shift-klik stopt ook de sub-agents',
-        queueButton: 'In de wachtrij zetten',
         continue: 'Doorgaan',
         continueHint: 'Ga verder met de gestopte turn',
         continueUnsure: 'Doorgaan is mogelijk al verstuurd. Kijk in het gesprek voordat je het opnieuw probeert.',
         send: 'Versturen',
+        sendTo: {
+            agent: 'Versturen',
+            agentOrList: 'Versturen. Houd Option of Alt ingedrukt om het op de lijst te zetten.',
+            answer: 'Antwoorden',
+            answerOrList: 'Antwoorden. Houd Option of Alt ingedrukt om het op de lijst te zetten.',
+            list: 'Op de lijst',
+            listOrAgent: 'Op de lijst. Houd Option of Alt ingedrukt om het nu te versturen.',
+            steer: 'Nu bijsturen',
+            steerOrList: 'Nu bijsturen. Houd Option of Alt ingedrukt om het op de lijst te zetten.'
+        },
         save: 'Opslaan',
         clear: {
             title: 'Thread wissen?',
             description: 'Er loopt een turn.',
             confirm: 'Stoppen en wissen'
         },
-        waitingBelow: 'Antwoord hieronder',
-        steerButton: 'Nu versturen. Houd Option of Alt ingedrukt om in de wachtrij te zetten.',
-        queueWithSteerButton: 'In de wachtrij na deze turn. Houd Option of Alt ingedrukt om nu te versturen.'
+        waitingBelow: 'Antwoord hieronder'
     },
     activity: {
         subagents_one: '{{count}} sub-agent',

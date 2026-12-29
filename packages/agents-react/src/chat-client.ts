@@ -34,6 +34,8 @@ interface ChatOpenOptions {
 
 export interface ChatSendExtras {
     delivery?: 'steer' | 'queue';
+    /* Puts the message on the list also where it would go to the agent; a machine that does not know the field drops it. */
+    listed?: boolean;
     /* Paths picked with `@`; they also sit in the text, this is what the timeline highlights. */
     mentions?: string[];
     /* Skills picked with `$`; they also sit in the text, this is what the timeline chips. */
@@ -261,6 +263,7 @@ export class ChatClient {
             chatId,
             text,
             delivery: extras.delivery,
+            ...(extras.listed === true ? { listed: true } : {}),
             mentions: extras.mentions,
             skills: extras.skills,
             chats: extras.chats,
