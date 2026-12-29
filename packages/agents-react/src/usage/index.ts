@@ -7,6 +7,6 @@ export { UsageLimitsCard } from './UsageLimitsCard';
 export { UsagePage } from './UsagePage';
 export { UsagePane } from './UsagePane';
 export { type LimitAccount } from './limit-groups';
-export { useLimitGroups } from './limits';
+export { useLimitGroups, useUsageLimits } from './limits';
 export { useMoney } from './money';
 export { niceScale } from './summary';

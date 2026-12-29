@@ -273,6 +273,20 @@ describe('the tabs', () => {
         expect(document.querySelector('[role="tabpanel"] [role="alert"]')).not.toBeNull();
     });
 
+    test('a failed refresh marks the numbers as old in every view, until new ones come in', async () => {
+        await open({}, { limits: LIMITS });
+        await click(named('button', 'Claude Code is at 93% until'));
+        refuses = true;
+        await click(document.querySelector('[aria-label="Scan again"]')!);
+        expect(useUsageStore.getState().byScope[SCOPE]!.limitsFailed).toBe(true);
+        expect(tabs()[2]).toBe('Limits');
+        expect(document.querySelector('[role="tabpanel"]')!.textContent).toContain('Last known numbers');
+
+        refuses = false;
+        await click(document.querySelector('[aria-label="Scan again"]')!);
+        expect(document.querySelector('[role="tabpanel"]')!.textContent).not.toContain('Last known numbers');
+    });
+
     test('a period of one model by one provider has nothing to choose', async () => {
         await open(
             {},

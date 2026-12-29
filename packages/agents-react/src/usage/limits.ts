@@ -15,25 +15,31 @@ interface Hold {
 /* Asking the CLIs is expensive, so everything that shows the windows shares one read per host. */
 const holds = new Map<string, Hold>();
 
+/* The snapshot a host last gave, for `failedRead` to compare with. */
+export function knownLimits(scopeId: string): UsageLimitsSnapshot | null {
+    return useUsageStore.getState().byScope[scopeId]?.limits ?? null;
+}
+
+/* Marks the numbers as old in every view after a request for new ones failed; `before` is what was known as it was sent. */
+export function failedRead(scopeId: string, before: UsageLimitsSnapshot | null, error: unknown): void {
+    // A link that dropped asks again once it is back, so the read still counts as under way.
+    // Numbers that came in since are newer than this read.
+    if (!isConnectionError(error) && knownLimits(scopeId) === before) {
+        useUsageStore.getState().failLimits(scopeId);
+    }
+}
+
 /* On the scope's transport as it stands: reading the windows never makes the host connect, so they fill once it is connected for another reason. */
 function hold(scope: ChatScope): Hold {
     const link = scope.transport;
     const scopeId = scope.id;
 
-    const known = (): UsageLimitsSnapshot | null => useUsageStore.getState().byScope[scopeId]?.limits ?? null;
-
     const offStatus = whenOpen(link, () => {
-        const before = known();
+        const before = knownLimits(scopeId);
 
         link.request('usage.limits', {})
             .then((snapshot) => useUsageStore.getState().setLimits(scopeId, snapshot))
-            .catch((error) => {
-                // A link that dropped asks again once it is back, so the read still counts as under way.
-                // Numbers that came in since are newer than this read.
-                if (!isConnectionError(error) && known() === before) {
-                    useUsageStore.getState().failLimits(scopeId);
-                }
-            });
+            .catch((error) => failedRead(scopeId, before, error));
     });
 
     // A running turn reports its own numbers, which is what keeps a bar moving between reads.
