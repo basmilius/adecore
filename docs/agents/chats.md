@@ -26,6 +26,16 @@ A client that names a `requestId` may repeat a send whose answer it lost. The me
 
 `ChatSession.sendInput` delivers what a person sends. `ChatSession.send` queues the host's own follow-ups for a new turn. `chat.unqueue` takes a message back for editing, or fails with `request-not-found` when it already went. `chat.sendNow` moves a queued message to the front and stops the running turn. Stopping a turn or hitting the usage limit can pause the queue (`queuePaused`), so check the info before you count on the rest going out.
 
+### A list of tasks
+
+Messages that queue during a turn go out one per turn, so a person can write the next tasks while the agent works on the first. `info.queueStarted` keeps what went out, with how each turn ended, until nothing waits and the last one is over.
+
+- `chat.moveQueued` changes the order, and `chat.stopQueue` pauses the list after the running turn or lets it go on. The pause survives a restart, a `chat.sendNow` and a message to the agent.
+- A task counts as finished once its turn ended and no subagent or workflow it left in the background still works. Background commands hold nothing, since a server never ends. Claude Code opens a turn of its own to report on that work, and the list waits for it.
+- A question the CLI asks through its own tool holds the turn, so the list waits by itself. One the agent only writes has no signal in any CLI. The session reads the last line of the turn's last reply: when it ends in a question mark, or the reply offers a choice in a UI block, it sets `info.queueAsked` and sends nothing. A question with more text after it counts as none.
+- While the list waits for the person, what they send goes to the agent ahead of it, and the list goes on once that turn is done. With `listed: true` the message joins the list instead. `chat.sendNow` on the next task goes on without an answer.
+- A stop, an error or a limit pauses the list. There a message joins the back and lets the list go on, unless it is sent with `delivery: "steer"`, which goes to the agent first.
+
 Claude Code reads a steer only once its running tool call returned. When a person steers and a shell command of the main agent has run for 10 seconds, or gets there while the steer waits, the Claude backend asks the CLI to move that command to the background. The command runs on, is in `info.background` where `chat.stopTask` stops it, and its end wakes the agent. A shorter command, a command of a subagent and a CLI with background tasks turned off keep the steer waiting. Another call of the same step that still runs, such as a web fetch or an MCP call, does too, even once the command moved. So does a message through `steerMessages`, which never moves a command. A backend of your own reads `byPerson` on the `TurnInput` to tell the two apart.
 
 Clients get deltas joined into fewer events. The host's thread always holds the whole text. `chat.status` goes to every client with the chat's info and a summary of open requests. A turn is `running`, `done`, `aborted` or `error`. `info.running` only says whether the process lives. An idle chat can still run a background shell or subagent.

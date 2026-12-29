@@ -15,6 +15,7 @@ import type {
     ChatQuoteSource,
     ChatSecretItem,
     ChatSkill,
+    ChatStartedTask,
     ChatSubagentItem,
     ChatToolItem,
     ChatTurnItem,
@@ -26,7 +27,7 @@ import type {
     ModelSelection,
     RuntimeMode
 } from '@adecore/agent-contracts';
-import { ENDED_NOTE_PREFIX, HOST_TASK_ORIGIN, notResumedNote, scheduledWakeupAt } from '@adecore/agent-contracts';
+import { CHAT_STARTED_TASK_LIMITS, ENDED_NOTE_PREFIX, HOST_TASK_ORIGIN, notResumedNote, scheduledWakeupAt } from '@adecore/agent-contracts';
 import { resolveUiChoice, UI_FENCE_LANGUAGE, UiFailure } from '@adecore/intelligent-ui';
 import { asError } from '@adecore/utils/errors';
 import { AgentTimeoutError, ResumeFailedError, type BackendEvent, type BackendLaunch, type ChatBackend, type TurnInput } from '../backends/backend.ts';
@@ -54,6 +55,7 @@ import {
 import { lostWorkNote, lostWorkNoteId, toldLost, type LostWork } from './lost-work.ts';
 import { messageWaitNote, shortLabel } from './message-wait.ts';
 import { isMainAgentOutput, ThreadProjector } from './projector.ts';
+import { turnAsks } from './reply-asks.ts';
 import type { SubagentSettlement } from './subagent-settlement.ts';
 import { subagentSummaries } from './subagent-summary.ts';
 import { ChatThread, refreshStatus } from './thread.ts';
@@ -219,6 +221,11 @@ export interface ChatSendExtras {
     brief?: string;
     /* The client's id for this send, kept with the message so a repeat after a restart finds it. */
     requestId?: string;
+    /*
+     * The person put it on the list: it waits behind the turn that runs, one the CLI opened itself included, and behind a
+     * queue that waits for them, where a message goes to the agent otherwise.
+     */
+    listed?: boolean;
 }
 
 /*
@@ -280,6 +287,25 @@ function queuedPicks(extras: ChatSendExtras): Pick<ChatQueuedMessage, 'mentions'
         ...(extras.references?.length ? { references: extras.references } : {})
     };
 }
+
+function withoutSteering(message: ChatQueuedMessage): ChatQueuedMessage {
+    const { steering: _steering, ...kept } = message;
+
+    return kept;
+}
+
+/* A task that went out, cut down to what a list shows of it. */
+function startedTask(id: string, turnId: string, message: Pick<ChatQueuedMessage, 'text' | 'attachments'>): ChatStartedTask {
+    return {
+        id,
+        turnId,
+        text: message.text.slice(0, CHAT_STARTED_TASK_LIMITS.text),
+        ...(message.attachments?.length ? { attachments: message.attachments } : {}),
+        state: 'running'
+    };
+}
+
+const ENDED_TASK_STATE = { done: 'done', aborted: 'stopped', error: 'failed' } as const;
 
 function quotedAgent(row: ChatSubagentItem): string {
     return `"${row.description || row.subagentType || 'Sub-agent'}"`;
@@ -573,7 +599,11 @@ export class ChatSession {
             throw new ChatError('chat-busy', 'Stop the turn that works toward the goal first');
         }
 
-        this.send(`/goal ${action}`);
+        const command = `/goal ${action}`;
+
+        if (this.sendAhead(command, {}) === null) {
+            this.send(command);
+        }
     }
 
     /* The next process uses these settings; live work keeps the process it started in. */
@@ -717,11 +747,17 @@ export class ChatSession {
 
     /* Internal follow-ups wait for a new turn. User input goes through `sendInput`, which can steer native work. */
     send(text: string, sent: ChatSendExtras = {}): { queued: boolean; turnId: string } {
-        const extras = this.vetted(sent);
+        return this.sendOrQueue(text, this.vetted(sent), false);
+    }
+
+    private sendOrQueue(text: string, extras: ChatSendExtras, steering: boolean): { queued: boolean; turnId: string } {
         const turnId = newId('turn');
 
         // Behind whatever still waits (a CLI that crashed leaves its queue), so everything goes out in the order it was sent.
-        if (this.busy || this.queue.length > 0 || this.holdsMessages() || this.relocating) {
+        // A turn the CLI opened itself is stepped on by a message, but not by one that was put on the list.
+        const behindOwnTurn = extras.listed === true && this.info.activeTurnId !== null;
+
+        if (this.busy || behindOwnTurn || this.queue.length > 0 || this.holdsMessages() || this.relocating) {
             if (this.busy && this.info.queuePaused) {
                 this.sendAfterStop = true;
             }
@@ -733,7 +769,8 @@ export class ChatSession {
                 createdAt: Date.now(),
                 ...(extras.uiChoice ? { uiChoice: extras.uiChoice } : {}),
                 ...queuedPicks(extras),
-                ...(extras.requestId === undefined ? {} : { requestId: extras.requestId })
+                ...(extras.requestId === undefined ? {} : { requestId: extras.requestId }),
+                ...(steering ? { steering } : {})
             };
 
             if (extras.brief !== undefined) {
@@ -742,7 +779,8 @@ export class ChatSession {
 
             this.setQueue([...this.queue, message]);
             this.lapseResume();
-            this.drainQueue(true);
+            // Writing one more task is no word that a queue that waits for the person, or for the task before it, may go on.
+            this.drainQueue(!behindOwnTurn && !this.waitsForPerson() && !this.goesOnInBackground());
 
             return { queued: true, turnId };
         }
@@ -750,6 +788,64 @@ export class ChatSession {
         this.dispatch(text, extras, turnId);
 
         return { queued: false, turnId };
+    }
+
+    /* Whether the queue stands still until the person says more: they paused it, or the agent asked them something. */
+    private waitsForPerson(): boolean {
+        return this.info.queueStops === true || this.info.queueAsked !== undefined;
+    }
+
+    /*
+     * Whether the last task of the list is still under way after its turn: subagents or a workflow it left in the
+     * background, or the turn the CLI opens to report on them. A command holds nothing here, since a dev server never ends.
+     */
+    private goesOnInBackground(): boolean {
+        return (
+            this.started.length > 0 &&
+            (this.info.delegating === true || this.inOwnTurn() || (this.info.queueHeld !== undefined && this.backgroundReport !== null))
+        );
+    }
+
+    /* Whether a turn runs that no message of a person opened, which `busy` leaves out. */
+    private inOwnTurn(): boolean {
+        return this.info.activeTurnId !== null && !this.busy;
+    }
+
+    /*
+     * Hands a person's message to the agent ahead of the queue, where nothing runs and the queue waits for the person: it
+     * is their answer, or a word about the task before, and no task of its own. A steer goes ahead of a queue that a stop
+     * or an error paused, too. Null when the message has to take its place in the queue.
+     */
+    private sendAhead(text: string, extras: ChatSendExtras): { queued: boolean; turnId: string } | null {
+        if (
+            this.busy ||
+            this.relocating ||
+            this.queue.length === 0 ||
+            this.steering.size > 0 ||
+            extras.listed === true ||
+            (!this.waitsForPerson() && extras.delivery !== 'steer') ||
+            this.holdsMessages()
+        ) {
+            return null;
+        }
+
+        const goesOn = this.info.queueAsked !== undefined;
+        const turnId = newId('turn');
+        this.lapseResume();
+        this.dispatch(text, extras, turnId);
+        this.reopenTask(turnId, goesOn);
+
+        return { queued: false, turnId };
+    }
+
+    /* The last task goes on in another turn, unless it was done and `asked` nothing. */
+    private reopenTask(turnId: string, asked = false): void {
+        const started = this.started;
+        const last = started.at(-1);
+
+        if (last !== undefined && last.state !== 'running' && (asked || last.state !== 'done')) {
+            this.setStarted([...started.slice(0, -1), { ...last, turnId, state: 'running' }]);
+        }
     }
 
     /* What the send under this `requestId` was answered with, from the message itself; null when the chat holds none. */
@@ -859,7 +955,7 @@ export class ChatSession {
             at: Date.now()
         };
 
-        const result = this.send(selected.context, { uiChoice: origin });
+        const result = this.sendAhead(selected.context, { uiChoice: origin }) ?? this.send(selected.context, { uiChoice: origin });
         this.recordUiAnswer({ ...origin, ...result });
 
         return result;
@@ -904,6 +1000,12 @@ export class ChatSession {
 
     async sendInput(text: string, sent: ChatSendExtras = {}): Promise<{ queued: boolean; turnId: string }> {
         const extras = this.vetted(sent);
+        const ahead = this.sendAhead(text, extras);
+
+        if (ahead !== null) {
+            return ahead;
+        }
+
         const backend = this.backend;
         const turnId = this.info.activeTurnId;
 
@@ -922,7 +1024,7 @@ export class ChatSession {
             return this.send(text, extras);
         }
 
-        const queued = this.send(text, extras);
+        const queued = this.sendOrQueue(text, extras, true);
         const message = this.queue.find((entry) => entry.turnId === queued.turnId);
 
         if (!message) {
@@ -996,7 +1098,7 @@ export class ChatSession {
                     ...keptNames(attached.names),
                     ...(extras.requestId === undefined ? {} : { requestId: extras.requestId })
                 }),
-                this.thread.patchInfo({ queue: this.queue.filter((entry) => entry.id !== message.id) })
+                this.thread.patchInfo(this.queuePatch(this.queue.filter((entry) => entry.id !== message.id)))
             ]);
 
             this.queuedBriefs.delete(message.id);
@@ -1011,6 +1113,12 @@ export class ChatSession {
             throw error;
         } finally {
             this.steering.delete(message.id);
+
+            // It did not join the turn, so from here on it waits for its place like any other.
+            if (this.queue.some((entry) => entry.id === message.id)) {
+                this.setQueue(this.queue.map((entry) => (entry.id === message.id ? withoutSteering(entry) : entry)));
+            }
+
             this.drainQueue();
         }
     }
@@ -1059,6 +1167,52 @@ export class ChatSession {
         return message;
     }
 
+    /*
+     * Puts a queued message behind the one `after` names, or first; false when nothing waits under `messageId`, or while
+     * it is being steered in. What `after` names went out when it is gone, and the front is the place behind that.
+     */
+    moveQueued(messageId: string, after: string | null): boolean {
+        const message = this.queue.find((entry) => entry.id === messageId);
+
+        if (!message || this.steering.has(message.id)) {
+            return false;
+        }
+
+        if (after !== messageId) {
+            const rest = this.queue.filter((entry) => entry.id !== messageId);
+            const place = after === null ? 0 : rest.findIndex((entry) => entry.id === after) + 1;
+            this.setQueue([...rest.slice(0, place), message, ...rest.slice(place)]);
+        }
+
+        return true;
+    }
+
+    /*
+     * A person's own pause: the turn that runs goes on, and nothing of the queue goes out after it until they lift the
+     * pause or send a task themselves. Lifting it also lets a queue go that a stop, an error or a question holds.
+     */
+    stopQueue(stops: boolean): void {
+        if (stops) {
+            if (this.queue.length > 0 && this.info.queueStops !== true) {
+                this.sendAfterReplacement = false;
+                this.emit([this.thread.patchInfo({ queueStops: true })]);
+                this.options.persist();
+                this.pauseWaitingQueue();
+            }
+
+            return;
+        }
+
+        this.emit([this.thread.patchInfo({ queueStops: undefined, ...(this.busy ? {} : { queueAsked: undefined }) })]);
+        this.options.persist();
+
+        if (!this.busy) {
+            this.lapseResume();
+            this.pauseQueue(false);
+            this.drainQueue(!this.inOwnTurn() && !this.goesOnInBackground());
+        }
+    }
+
     /* Puts a queued message first and stops the turn in its way; the settle sends it. */
     sendNow(messageId: string): boolean {
         const queue = this.queue;
@@ -1086,12 +1240,83 @@ export class ChatSession {
         return this.thread.info.queue ?? [];
     }
 
-    private setQueue(queue: ChatQueuedMessage[]): void {
-        this.emit([this.thread.patchInfo({ queue, ...(queue.length === 0 ? { queueHeld: undefined } : {}) })]);
+    private setQueue(queue: ChatQueuedMessage[], started = this.started): void {
+        this.emit([this.thread.patchInfo(this.queuePatch(queue, started))]);
         this.options.persist();
     }
 
+    private get started(): readonly ChatStartedTask[] {
+        return this.info.queueStarted ?? [];
+    }
+
+    private setStarted(started: readonly ChatStartedTask[]): void {
+        this.setQueue(this.queue, started);
+    }
+
+    /*
+     * The queue with the tasks that went out of it. The list begins with the message whose turn runs as the first one
+     * waits, and is through once nothing waits and the last task ended. One task with nothing behind it is no list.
+     */
+    private queuePatch(queue: ChatQueuedMessage[], started = this.started): Partial<ChatInfo> {
+        const waits = queue.some((message) => message.steering !== true);
+        const tasks = waits && started.length === 0 ? this.runningTask() : started;
+        const through = !waits && (tasks.length < 2 || tasks.every((task) => task.state !== 'running'));
+
+        return {
+            queue,
+            ...(through || tasks.length === 0 ? { queueStarted: undefined } : { queueStarted: tasks.slice(-CHAT_STARTED_TASK_LIMITS.perChat) }),
+            ...(queue.length === 0 ? { queueHeld: undefined, queueStops: undefined, queueAsked: undefined } : {})
+        };
+    }
+
+    /* The message the running turn opened with, as the first task of a list; none for a turn no person's message opened. */
+    private runningTask(): ChatStartedTask[] {
+        const turnId = this.info.activeTurnId;
+        const opened = turnId === null ? undefined : this.thread.find('user', (item) => item.turnId === turnId);
+
+        return turnId === null || opened === undefined ? [] : [startedTask(opened.id, turnId, opened)];
+    }
+
+    /* Takes over how the turns of the started tasks ended. */
+    private settleStarted(): void {
+        const started = this.started;
+
+        if (!started.some((task) => task.state === 'running')) {
+            return;
+        }
+
+        const goesOn = this.goesOnInBackground();
+
+        const next = started.map((task) => {
+            const turn = task.state === 'running' ? this.thread.get(task.turnId) : undefined;
+
+            return turn?.kind === 'turn' && turn.state !== 'running' && !(goesOn && turn.state === 'done')
+                ? { ...task, state: ENDED_TASK_STATE[turn.state] }
+                : task;
+        });
+
+        if (next.some((task, i) => task !== started[i])) {
+            this.setStarted(next);
+        }
+    }
+
+    /* A turn that ended with a question in its reply leaves the queue waiting for the answer, unless the person asked for the next task meanwhile. */
+    private holdForQuestion(turnId: string): void {
+        if (this.queue.length > 0 && !this.sendAfterStop && !this.goalWorks() && turnAsks(this.thread.list(), turnId)) {
+            this.emit([this.thread.patchInfo({ queueAsked: { turnId } })]);
+            this.options.persist();
+        }
+    }
+
+    /* `queuePaused` too where the queue waits for the person at rest, which is all an older client knows of it. */
+    private pauseWaitingQueue(): void {
+        if (!this.busy && this.queue.length > 0 && this.waitsForPerson()) {
+            this.pauseQueue(true);
+        }
+    }
+
     private drainQueue(asked = false): void {
+        this.settleStarted();
         this.sendLostWhenFree();
         this.sendQueued(asked);
         this.syncQueueHeld();
@@ -1107,7 +1332,12 @@ export class ChatSession {
             this.steering.size > 0 ||
             this.busy ||
             this.relocating ||
-            (!explicit && (this.info.queuePaused || (limited !== null && (limited.limit.kind === 'usage' || this.info.resumeAt !== undefined))))
+            (!explicit &&
+                (this.info.queuePaused ||
+                    this.waitsForPerson() ||
+                    this.inOwnTurn() ||
+                    this.goesOnInBackground() ||
+                    (limited !== null && (limited.limit.kind === 'usage' || this.info.resumeAt !== undefined))))
         ) {
             return;
         }
@@ -1141,7 +1371,8 @@ export class ChatSession {
 
         this.sendAfterReplacement = false;
         this.pauseQueue(false);
-        this.setQueue(rest);
+        const turnId = next.turnId ?? newId('turn');
+        this.setQueue(rest, [...this.started, startedTask(next.id, turnId, next)]);
 
         const brief = this.queuedBriefs.get(next.id);
         this.queuedBriefs.delete(next.id);
@@ -1159,13 +1390,18 @@ export class ChatSession {
                 requestId: next.requestId,
                 brief
             },
-            next.turnId
+            turnId
         );
     }
 
     private dispatch(text: string, extras: ChatSendExtras, requestedTurnId?: string): void {
         this.pauseQueue(false);
         this.settleAgentTurn();
+
+        // Whatever goes to the agent now is the person's answer to what it asked, or their word to go on without one.
+        if (this.info.queueAsked !== undefined) {
+            this.emit([this.thread.patchInfo({ queueAsked: undefined })]);
+        }
 
         // A goal that was met has said what it had to; the next message of the person leaves it behind.
         if (this.thread.info.goal?.status === 'complete') {
@@ -1469,6 +1705,9 @@ export class ChatSession {
                 queue: [],
                 queuePaused: false,
                 queueHeld: undefined,
+                queueStarted: undefined,
+                queueStops: undefined,
+                queueAsked: undefined,
                 background: [],
                 delegating: undefined,
                 subagents: undefined,
@@ -1563,6 +1802,11 @@ export class ChatSession {
         // The window stored is whatever the session that went left behind; the next CLI starts on the pick.
         const contextWindow = this.options.provider.catalog.contextWindowFor(selection);
 
+        // Nothing steers any more; what was on its way into the turn waits in the queue.
+        if (this.queue.some((message) => message.steering === true)) {
+            patch.queue = this.queue.map(withoutSteering);
+        }
+
         if (contextWindow !== info.usage.contextWindow) {
             patch.usage = { ...info.usage, contextWindow };
         }
@@ -1571,6 +1815,7 @@ export class ChatSession {
             JSON.stringify(selection) !== JSON.stringify(info.selection) ||
             patch.usage !== undefined ||
             patch.queuePaused !== undefined ||
+            patch.queue !== undefined ||
             info.running ||
             info.effectiveRuntimeMode !== undefined ||
             info.permissionMode !== undefined ||
@@ -1581,6 +1826,7 @@ export class ChatSession {
         }
 
         this.emit(events);
+        this.settleStarted();
     }
 
     /*
@@ -1825,6 +2071,7 @@ export class ChatSession {
         }
 
         this.pauseQueue(false);
+        this.reopenTask(opened);
 
         return 'opened';
     }
@@ -2180,7 +2427,7 @@ export class ChatSession {
                 permissionMode: undefined,
                 status: 'idle',
                 activeTurnId: null,
-                ...(this.queue.length > 0 ? { queue: [], queueHeld: undefined } : {}),
+                ...(this.queue.length > 0 || this.started.length > 0 ? this.queuePatch([], []) : {}),
                 ...(this.thread.info.background?.length ? { background: [] } : {})
             })
         );
@@ -3176,14 +3423,17 @@ export class ChatSession {
 
     /* Says in the info that the queue waits for work of the process, so a client shows a chat that waits and not one at rest. */
     private syncQueueHeld(): void {
+        // After every event too, since a turn can end in more ways than the one that sends what waits.
+        this.settleStarted();
+
         // Asked after every event of the CLI, most of which find no queue.
         if (this.queue.length === 0 && this.info.queueHeld === undefined) {
             return;
         }
 
-        const paused = this.info.queuePaused === true && !this.sendAfterReplacement;
-        const held = this.queue.length > 0 && this.info.activeTurnId === null && !paused && this.holdsMessages();
-        const task = held ? this.heldBy().task : undefined;
+        const paused = (this.info.queuePaused === true || this.waitsForPerson()) && !this.sendAfterReplacement;
+        const held = this.queue.length > 0 && this.info.activeTurnId === null && !paused && (this.holdsMessages() || this.goesOnInBackground());
+        const task = held && this.holdsMessages() ? this.heldBy().task : undefined;
         const next = held ? (task === undefined ? {} : { task }) : undefined;
 
         if (JSON.stringify(next) !== JSON.stringify(this.info.queueHeld)) {
@@ -3794,7 +4044,12 @@ export class ChatSession {
 
         const openTurnId = this.thread.info.activeTurnId;
 
-        if ((event.type === 'turn.done' && event.state !== 'done') || ((event.type === 'failed' || event.type === 'exit') && openTurnId !== null)) {
+        if (
+            (event.type === 'turn.done' && event.state !== 'done') ||
+            ((event.type === 'failed' || event.type === 'exit') && openTurnId !== null) ||
+            // The work the queue waited for goes with the process, and no turn is left whose end would send what waits.
+            (event.type === 'exit' && this.queue.length > 0 && this.goesOnInBackground())
+        ) {
             this.pauseQueue(true);
         }
 
@@ -3893,8 +4148,13 @@ export class ChatSession {
                 this.oweResume(true);
             }
 
+            if (event.state === 'done' && openTurnId !== null) {
+                this.holdForQuestion(openTurnId);
+            }
+
             this.drainQueue(event.state === 'aborted' && this.sendAfterStop);
             this.sendAfterStop = false;
+            this.pauseWaitingQueue();
         } else if (
             event.type === 'request.withdrawn' ||
             (!this.reportsOnBackgroundWork && (event.type === 'task.done' || event.type === 'tool.done' || event.type === 'background.ended'))

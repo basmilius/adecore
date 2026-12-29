@@ -82,7 +82,8 @@ export function chatHandlers(chats: ChatCore, providers: ProviderRegistry): { [T
                     skills: payload.skills,
                     chats: payload.chats,
                     quoteSource: payload.quoteSource,
-                    references: payload.references
+                    references: payload.references,
+                    listed: payload.listed
                 },
                 payload.attachments,
                 payload.requestId
@@ -101,6 +102,12 @@ export function chatHandlers(chats: ChatCore, providers: ProviderRegistry): { [T
                 payload.attachments
             )
         }),
+        'chat.moveQueued': (payload) => ({ moved: chats.moveQueued(payload.chatId, payload.messageId, payload.after) }),
+        'chat.stopQueue': (payload) => {
+            chats.stopQueue(payload.chatId, payload.stops);
+
+            return {};
+        },
         'chat.sendNow': (payload) => {
             chats.sendNow(payload.chatId, payload.messageId);
 

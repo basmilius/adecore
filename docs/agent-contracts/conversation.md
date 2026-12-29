@@ -20,7 +20,10 @@ The fields a client reads most:
 | `status`                                | `running`, `needs-you`, `idle`, `error` or `exited`.                                                     |
 | `running`, `activeTurnId`               | Whether the CLI process is alive, and the turn in flight. A live process can be idle between turns.      |
 | `queue`, `queuePaused`                  | Messages sent during a turn, in send order, each a `ChatQueuedMessage`.                                  |
-| `queueHeld`                             | Set while the queue waits for work of the process to end before a change to the chat applies. Its `task` is the background task in the way, when it is one. |
+| `queueHeld`                             | Set while the queue waits for work of the process to end before a change to the chat applies. Its `task` is the background task in the way, when it is one. Set too while the last task of a list still has subagents or a workflow at work. |
+| `queueStarted`                          | The list so far: each message that went out of the queue while others wait, and the one the list began behind, oldest first, as a `ChatStartedTask` (`ChatStartedTaskSchema`) with its `state`. Absent without a list. Its text is cut at `CHAT_STARTED_TASK_LIMITS.text`. |
+| `queueStops`                            | A person paused the queue: the running turn goes on, and nothing goes out after it.                      |
+| `queueAsked`                            | The turn whose reply ended with a question, while the queue waits for the answer.                        |
 | `background`, `delegating`              | Shell commands and monitors the CLI keeps running, each a `ChatBackgroundTask` (`ChatBackgroundTaskSchema`), and whether its own subagent still works. |
 | `subagents`                             | The subagents at work and those that settled since the last message, in thread order, each a `ChatSubagentSummary` (`ChatSubagentSummarySchema`), at most `CHAT_SUBAGENT_LIMITS.perChat`. Past that number the oldest settled ones go first. A nested one names the call of its parent in `parentToolUseId`. A running one has `native` once its CLI named it. |
 | `requests`                              | The approvals and questions waiting on a person, oldest first, at most `CHAT_REQUEST_LIMITS.perChat`.    |
@@ -98,7 +101,7 @@ A client sends an upload, a `ChatAttachmentUpload` `{ name, mime, data }`, with 
 | `mentions`                             | At most 64                            |
 | `skills`, `chats`                      | At most 16 each                       |
 
-The limits count decoded bytes. The port enforces no frame size, so the transport must. `ChatSendPayloadSchema` requires nonblank text or at least one attachment. Its optional `delivery` is a `ChatDelivery` (`ChatDeliverySchema`, `"steer"` or `"queue"`), queueing by default. Steering returns the active turn id, queueing a new one.
+The limits count decoded bytes. The port enforces no frame size, so the transport must. `ChatSendPayloadSchema` requires nonblank text or at least one attachment. Its optional `delivery` is a `ChatDelivery` (`ChatDeliverySchema`, `"steer"` or `"queue"`), queueing by default. Steering returns the active turn id, queueing a new one. `listed: true` puts the message on the list wherever a message would go to the agent otherwise: behind a turn the CLI opened itself, and behind a queue that waits for the person. A queued message with `steering` set is on its way into the running turn and holds no place in the queue.
 
 `attachmentBytes(data)` is the decoded size of base64. `attachmentImageMime({ name, mime })` returns `image/png`, `image/jpeg`, `image/webp`, `image/gif` or `null`. It trusts the declared type and checks the extension only for an empty or generic binary type. It never reads the bytes.
 
