@@ -53,7 +53,7 @@ function StashedPrompts({
                 {prompts.map((prompt) => (
                     <Menu.Row key={prompt.id} className="group/stash">
                         <Menu.Item className="flex-col items-start gap-0.5" label={prompt.text} onClick={() => onRestore(prompt)}>
-                            <span className="line-clamp-2 whitespace-pre-wrap">{prompt.text || prompt.quote?.text || t('pickers.stash.noText')}</span>
+                            <span className="line-clamp-2 whitespace-pre-wrap">{prompt.text || t('pickers.stash.noText')}</span>
                             {prompt.attachments.length > 0 && (
                                 <span className="text-text-faint">{t('pickers.stash.files', { count: prompt.attachments.length })}</span>
                             )}

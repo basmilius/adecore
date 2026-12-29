@@ -188,6 +188,21 @@ describe('the list of tasks in the composer', () => {
         ]);
     });
 
+    test('a task that quotes reads as its first answer, and as its question while it has none', async () => {
+        const text = '> Which port?\n\nKeep it.';
+
+        const list = await draw(
+            infoOf({
+                queue: [
+                    waiting('two', { text, quotes: [{ from: 0, to: 13, answer: { from: 15, to: 23 } }] }),
+                    waiting('three', { text, quotes: [{ from: 0, to: 13 }] })
+                ]
+            })
+        );
+
+        expect(list.rows().slice(1)).toEqual(['2Keep it.', '3Which port?']);
+    });
+
     test('a message sent into the turn is no task, and the list says nothing of it', async () => {
         const list = await draw(infoOf({ queue: [waiting('aside', { steering: true }), waiting('two')] }));
         expect(list.head().textContent).toContain('1 of 2');

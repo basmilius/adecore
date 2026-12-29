@@ -5,9 +5,8 @@ import { useChatHost } from '../../../host/host';
 import { useChatScope } from '../../../scope';
 import { checkAttachmentLimits, uploadBytes } from '../../attachments';
 import { failedSendOutcome, registerComposerSender, sendOutcome, type ChatSendAnswer, type ChatSendOutcome, type ComposerSend } from '../../composer-send';
-import { isEmptyDraft, outgoingText } from '../../drafts';
+import { isEmptyDraft, outgoingMessage } from '../../drafts';
 import type { PromptGuard } from '../../guards';
-import { toWire } from '../../image-refs';
 import { CONTINUE_PROMPT } from '../../logic/continue-after-stop';
 import { returnMessage } from '../../returned-messages';
 import { restorableChats, stashDraft, unstashInto, useStash, type StashedPrompt } from '../../stash';
@@ -156,10 +155,6 @@ export function useComposerSubmit({
             return;
         }
 
-        const { quote, quoteSource } = draft;
-        // The one way out: pills leave as the wire's labels, with the pictures they name first.
-        const wire = toWire(draft);
-
         if (reading > 0) {
             wait({ how, picks, generation: generationNow.current, version, started, lost });
 
@@ -220,15 +215,18 @@ export function useComposerSubmit({
             return;
         }
 
-        const { references, ...named } = promptPicks({ ...draft, text: wire.text }, menus.referables);
+        // The one way out: pills leave as the wire's labels, with the pictures they name first.
+        const { text, attachments, quotes } = outgoingMessage(draft);
+        // A question names nothing the person picked, and one without an answer is not sent.
+        const { references, ...named } = promptPicks({ ...draft, text, quotes }, menus.referables);
 
         send(
-            outgoingText(draft),
+            text,
             {
                 ...deliver(how === 'alternate'),
                 ...named,
-                quoteSource: quote !== '' && quoteSource !== null ? { itemId: quoteSource } : undefined,
-                attachments: wire.attachments,
+                quotes,
+                attachments,
                 references: references?.length ? references : undefined
             },
             how === 'and-new'

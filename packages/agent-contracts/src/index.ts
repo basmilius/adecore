@@ -51,6 +51,8 @@ export {
     type ChatUiAnswer,
     ChatQuoteSourceSchema,
     type ChatQuoteSource,
+    ChatQuoteSchema,
+    type ChatQuote,
     ChatQueuedMessageSchema,
     type ChatQueuedMessage,
     steeredItemId,
@@ -315,6 +317,7 @@ export {
     numberedFiles,
     numberedImages
 } from './chat.ts';
+export { type ChatMessagePart, QUOTE_BREAK, messageLine, messageParts, quotedText, standingQuotes } from './chat-quotes.ts';
 export {
     ErrorSchema,
     type WireError,

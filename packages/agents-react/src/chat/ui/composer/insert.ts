@@ -3,6 +3,7 @@ import { Transaction, type EditorState, type StateEffect, type TransactionSpec }
 import { uploadBytes } from '../../attachments';
 import { placeholderOf, uploadKey } from '../../image-refs';
 import { addImages, changeImages, checkDraftRoom, imagesOf, releaseImport, reserveImport } from './image-field';
+import { outsideQuestions } from './quote-field';
 
 function isSpace(text: string): boolean {
     return /^\s/.test(text);
@@ -18,7 +19,7 @@ export function insertAtSelection(state: EditorState, text: string, at?: number)
         return {};
     }
 
-    const place = at === undefined ? null : Math.max(0, Math.min(at, state.doc.length));
+    const place = at === undefined ? null : outsideQuestions(state, Math.max(0, Math.min(at, state.doc.length)));
     const { from, to } = place === null ? state.selection.main : { from: place, to: place };
     const before = state.doc.sliceString(Math.max(0, from - 1), from);
     const after = state.doc.sliceString(to, to + 1);
@@ -64,7 +65,7 @@ function pillText(state: EditorState, place: TextPlace, placeholders: readonly s
 }
 
 function clamped(state: EditorState, place: TextPlace | number | null | undefined): TextPlace {
-    const within = (pos: number): number => Math.max(0, Math.min(pos, state.doc.length));
+    const within = (pos: number): number => outsideQuestions(state, Math.max(0, Math.min(pos, state.doc.length)));
 
     if (place === null || place === undefined) {
         return { from: state.selection.main.from, to: state.selection.main.to };

@@ -570,8 +570,12 @@ export default {
         },
         quote: {
             add: 'Quote',
-            remove: 'Remove quote',
-            goToSource: 'Go to reply'
+            perPoint: 'Reply per point',
+            goToSource: 'Go to reply',
+            noneAnswered: 'No point has an answer yet. Enter again to send them as they are.',
+            unanswered_one: '1 point has no answer and stays out. Enter again to send.',
+            unanswered_other: '{{count}} points have no answer and stay out. Enter again to send.',
+            show: 'Show'
         },
         plus: {
             label: 'Add to the message',

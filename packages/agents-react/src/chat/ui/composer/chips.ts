@@ -18,6 +18,7 @@ import { referenceGlyph } from '../reference-icons';
 import { ReferenceTrail } from '../ReferenceTrail';
 import { codeRanges } from './editor';
 import { imagesOf, pillsOf } from './image-field';
+import { quotesOf } from './quote-field';
 
 interface ChipChoices {
     mentions: string[];
@@ -282,8 +283,8 @@ function chipMarks(state: EditorState): ChipMarks {
     const text = state.doc.toString();
     const code = codeRanges(state);
     const lit = state.facet(choices).images?.lit ?? null;
-    // No token reaches into a pill: the placeholder under it is the file's, whatever a name happens to spell.
-    const taken = [...code, ...imagesOf(state).refs];
+    // Nor is a word of a question something the person picked, and no token reaches into a pill: the placeholder under it is the file's, whatever a name happens to spell.
+    const taken = [...code, ...imagesOf(state).refs, ...quotesOf(state)];
 
     for (const pill of pillsOf(state)) {
         const widget = pill.pill ? new ImageChipWidget(pill.key, pill.n, pill.upload, pill.key === lit) : new ImageLabelWidget(tokenOf(pill.kind, pill.n));
@@ -344,7 +345,8 @@ const chipField = StateField.define<ChipMarks>({
         tr.docChanged ||
         tr.startState.facet(choices) !== tr.state.facet(choices) ||
         syntaxTree(tr.startState) !== syntaxTree(tr.state) ||
-        imagesOf(tr.startState) !== imagesOf(tr.state)
+        imagesOf(tr.startState) !== imagesOf(tr.state) ||
+        quotesOf(tr.startState) !== quotesOf(tr.state)
             ? chipMarks(tr.state)
             : marks,
     provide: (field) => [EditorView.decorations.from(field, (value) => value.marks), EditorView.atomicRanges.of((view) => view.state.field(field).atoms)]

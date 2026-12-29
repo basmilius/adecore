@@ -46,7 +46,7 @@ Pass `footer` to draw it as the composer's card, with that row under the text. [
 
 ## Sending
 
-`onSend(text, extras)` gets the text without the white space around it and `ChatSendExtras`: the picked `mentions`, `skills` and `chats`, and the `attachments` as uploads. A quote becomes a Markdown quote above the text. Paths and skill names stay in the text too; the lists are what the thread draws as chips. A file named in the text is the label `[Image #N]` or `[File #N]` there, and the named files come first in `attachments`; see [Files named in the text](#files-named-in-the-text).
+`onSend(text, extras)` gets the text without the white space around it and `ChatSendExtras`: the picked `mentions`, `skills` and `chats`, and the `attachments` as uploads. `quotes` says which parts of the text quote a reply and which answer it. Paths and skill names stay in the text too; the lists are what the thread draws as chips. A file named in the text is the label `[Image #N]` or `[File #N]` there, and the named files come first in `attachments`; see [Files named in the text](#files-named-in-the-text).
 
 A copy from a message or the composer puts the chips as JSON under `application/x-adecore-chips` beside the plain text, where a reply's `[Name](#id)` reads `#Name`. Pasting it back restores the chips while the plain text is unchanged. Plain text gets chips for a known `$skill` and a `#Name`, and for `@path` only when the paste holds nothing else.
 
@@ -172,7 +172,7 @@ A message that comes back with its own files (taken back from the queue, opened 
 
 Each chat keeps its draft while the composer is away; see [Persistence](/agents-react/guide/persistence). `offerDraft(chatId, text)` puts text under the draft for a person to send, mounted or not. While a queued message is open in the box, the text joins the draft that waits under it, and a line under the box says so.
 
-The stash holds prompts for every chat. Mod+S puts the draft there, and the stash picker lists them. A restored prompt brings back its text, mentions, skills and references, not its files. In a box that holds a draft it goes under that draft. A pill goes on the shelf as its label, `[Image #N]` or `[File #N]`, which is plain text when the prompt comes back.
+The stash holds prompts for every chat. Mod+S puts the draft there, and the stash picker lists them. A restored prompt brings back its text, quotes, mentions, skills and references, not its files. In another chat its quotes no longer lead back to a reply. In a box that holds a draft it goes under that draft. A pill goes on the shelf as its label, `[Image #N]` or `[File #N]`, which is plain text when the prompt comes back.
 
 A send during a turn queues the message. Option or Alt with Send or Enter steers the running agent instead, and `useSendDelivery` reverses the two. The composer passes `delivery: "steer"` or `delivery: "queue"` in `ChatSendExtras`. Steering needs the provider's [`steer` capability](/agent-contracts/providers#providers); without it every send queues. A person can send a queued message at once, which steers it where that is possible, or take it back into the draft. A steered message stands [in the thread](/agents-react/chat/timeline), not in the task list.
 
@@ -193,9 +193,22 @@ Where the host changes a queued message where it stands ([`useCanEditQueued`](/a
 
 While a person types, an approval or question card stays out of the way, so a key meant for the text never answers it. The composer shows a Show now bar meanwhile. A typing pause of two seconds lifts the hold. Sending or leaving the box lifts it at once.
 
-## Quoting
+## Quoting and replying per point
 
-`splitQuote` separates a quoted block from the text under it. A quote leads back to its reply with `jumpToTimelineItem`, which takes options (`flash`, `onMissing`). A stashed prompt keeps its quote. The thread hands a selected quote to the composer under it through `QuoteTakerContext`; the taker gets the quote and the id of the reply it came from.
+Selecting text in a reply offers Quote. A selection that touches two or more items of a list also offers Reply per point, with their number. A partly selected item counts whole, and a nested list belongs to the item it is in.
+
+Both put questions in the text at the caret. A question is gray and locked, and its answer goes on the line under it:
+
+- Tab goes to the next point without an answer.
+- Shift+Enter adds a line to the answer. On an empty last line it leaves the answer, and what follows is text of its own. An arrow or a click past the first or the last point leads there too.
+- Backspace at the start of an answer selects the question. Another Backspace removes it and keeps the answer as text.
+- With two or more points, Enter waits once while one has no answer and says so. The next Enter sends. Mod+Enter and the send button never wait.
+
+Points without an answer stay out of the message, unless it holds nothing else. `onSend` gets the text as Markdown and the `quotes` in it as ranges, in `ChatSendExtras`; see [Quotes in a message](/agent-contracts/conversation#quotes-in-a-message). Under a quote the `/` menu offers only skills and the host's expanding commands, since any other command has to be the whole message.
+
+In the thread a message with `quotes` draws in the same form. A click on a question leads back to the reply with `jumpToTimelineItem`, which takes options (`flash`, `onMissing`).
+
+The text field of the composer under a `Timeline` grows to 40% of the thread's height, at least 200px and at most 320px, and scrolls from there. Anywhere else it stops at 200px. Set `--composer-max-height` around it for a limit of your own.
 
 ## Props
 

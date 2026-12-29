@@ -150,9 +150,20 @@ export const ChatUiAnswerSchema = ChatUiChoiceOriginSchema.extend({
 });
 export type ChatUiAnswer = z.infer<typeof ChatUiAnswerSchema>;
 
-/* The reply a quoted passage was taken from, so a client can lead the reader back to it. */
-export const ChatQuoteSourceSchema = z.object({ itemId: z.string().min(1).max(256) });
+/* What a quote was taken from, so a client can lead the reader back to it: a reply of the same chat, by its item. */
+export const ChatQuoteSourceSchema = z.object({ kind: z.literal('reply'), itemId: z.string().min(1).max(256) });
 export type ChatQuoteSource = z.infer<typeof ChatQuoteSourceSchema>;
+
+// UTF-16 offsets into the text of the message, `to` exclusive.
+const ChatTextRangeSchema = z.object({ from: z.number().int().nonnegative(), to: z.number().int().nonnegative() });
+
+/* A quote in the text of a message: where it stands, markers included, and which part of the text answers it. */
+export const ChatQuoteSchema = ChatTextRangeSchema.extend({
+    answer: ChatTextRangeSchema.optional(),
+    // A source this version cannot read is no source: the quote and the message it stands in still read.
+    source: ChatQuoteSourceSchema.optional().catch(undefined)
+});
+export type ChatQuote = z.infer<typeof ChatQuoteSchema>;
 
 // A message typed while a turn was running; the daemon sends it when that turn settles.
 export const ChatQueuedMessageSchema = z.object({
@@ -166,7 +177,7 @@ export const ChatQueuedMessageSchema = z.object({
     attachments: z.array(ChatAttachmentSchema).optional(),
     createdAt: z.number(),
     uiChoice: ChatUiChoiceOriginSchema.optional(),
-    quoteSource: ChatQuoteSourceSchema.optional(),
+    quotes: z.array(ChatQuoteSchema).optional(),
     references: z.array(z.string()).optional(),
     // The `requestId` it was sent under, so a send repeated after the host restarted finds it.
     requestId: z.string().optional(),
@@ -521,8 +532,8 @@ export const ChatUserItemSchema = z.object({
     chats: z.array(z.string()).optional(),
     attachments: z.array(ChatAttachmentSchema).optional(),
     uiChoice: ChatUiChoiceOriginSchema.optional(),
-    // The reply the quote at the head of the text was taken from; absent when it names none or the reply is gone.
-    quoteSource: ChatQuoteSourceSchema.optional(),
+    // The quotes in the text, in reading order; absent when it holds none.
+    quotes: z.array(ChatQuoteSchema).optional(),
     // Views and nodes the person picked with `#`, by id; like `chats`, the agent reads them itself.
     references: z.array(z.string()).optional(),
     // The name each of `chats` and `references` had when this was sent, by id, which is how the text spells it.
@@ -1381,7 +1392,7 @@ const ChatMessageFieldsSchema = z.object({
     mentions: z.array(z.string().min(1)).max(64).optional(),
     skills: z.array(z.string().min(1)).max(16).optional(),
     chats: z.array(ChatIdSchema).max(16).optional(),
-    quoteSource: ChatQuoteSourceSchema.optional(),
+    quotes: z.array(ChatQuoteSchema).optional(),
     attachments: ChatAttachmentUploadsSchema.optional(),
     references: z.array(z.string().min(1)).max(16).optional(),
     // Chosen by the client per message, so a send repeated after a dropped connection answers as the first one did.
@@ -1444,7 +1455,7 @@ export const ChatUnqueueResultSchema = z.object({
 export type ChatUnqueueResult = z.infer<typeof ChatUnqueueResultSchema>;
 
 // A queued message written anew where it stands in the queue, keeping its id, turn and time.
-export const ChatEditQueuedPayloadSchema = ChatMessageFieldsSchema.omit({ delivery: true, quoteSource: true, requestId: true, listed: true })
+export const ChatEditQueuedPayloadSchema = ChatMessageFieldsSchema.omit({ delivery: true, requestId: true, listed: true })
     .extend({ messageId: z.string().min(1) })
     .refine(hasMessageContent, MESSAGE_CONTENT_ERROR);
 export type ChatEditQueuedPayload = z.infer<typeof ChatEditQueuedPayloadSchema>;

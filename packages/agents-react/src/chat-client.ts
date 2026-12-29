@@ -4,7 +4,7 @@ import type {
     ChatAttachResult,
     ChatBookmark,
     ChatPreferencesPayload,
-    ChatQuoteSource,
+    ChatQuote,
     ChatSkill,
     ChatVisual,
     ModelSelection,
@@ -43,7 +43,7 @@ export interface ChatSendExtras {
     /* Chats of the project picked with `@`; only their ids travel, the agent reads them itself. */
     chats?: string[];
     /* The reply a quote at the head of the text was taken from. */
-    quoteSource?: ChatQuoteSource;
+    quotes?: ChatQuote[];
     attachments?: ChatAttachmentUpload[];
     /* Views and nodes picked with `#`; a machine that does not know the field drops it. */
     references?: string[];
@@ -267,7 +267,7 @@ export class ChatClient {
             mentions: extras.mentions,
             skills: extras.skills,
             chats: extras.chats,
-            quoteSource: extras.quoteSource,
+            quotes: extras.quotes,
             attachments: extras.attachments,
             references: extras.references,
             requestId: crypto.randomUUID()

@@ -15,13 +15,13 @@ export function steeredRows(queue: ChatThreadInfo['queue'], items: Readonly<Reco
             return [];
         }
 
-        const { text, createdAt, mentions, skills, chats, attachments, references, quoteSource, uiChoice } = message;
+        const { text, createdAt, mentions, skills, chats, attachments, references, quotes, uiChoice } = message;
 
         return [
             {
                 kind: 'user',
                 id,
-                item: { id, kind: 'user', turnId: null, text, createdAt, mentions, skills, chats, attachments, references, quoteSource, uiChoice },
+                item: { id, kind: 'user', turnId: null, text, createdAt, mentions, skills, chats, attachments, references, quotes, uiChoice },
                 delivery: { messageId: message.id, state: message.undelivered ?? 'waiting' }
             }
         ];

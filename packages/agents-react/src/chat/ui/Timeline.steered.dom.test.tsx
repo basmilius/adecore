@@ -115,6 +115,24 @@ describe('a message sent into the running turn', () => {
         expect(element.textContent).not.toContain('A task');
     });
 
+    test('shows its quotes as questions with their answers inside the outline', async () => {
+        await draw([steered('one', { text: '> Which port?\n\nKeep it.', quotes: [{ from: 0, to: 13, answer: { from: 15, to: 23 } }] })]);
+        const bubble = rowOf('one').querySelector('.border-dashed')!;
+        expect(bubble.textContent).toBe('Which port?Keep it.');
+        expect(bubble.querySelector('blockquote')).toBeNull();
+    });
+
+    test('with only files has the outline around them until the agent has it', async () => {
+        await draw([steered('one', { text: '', attachments: [picture] })]);
+        const row = rowOf('one');
+        expect(row.querySelector('.outline-dashed img')).not.toBeNull();
+        expect(row.querySelector('[role="status"]')?.textContent).toBe('Waiting for the agent to pick this up');
+
+        await apply({ type: 'item', item: { id: steeredItemId('one'), kind: 'user', turnId: 'turn', createdAt: 5, text: '', attachments: [picture] } });
+        expect(row.querySelector('img')).not.toBeNull();
+        expect(row.querySelector('.outline-dashed')).toBeNull();
+    });
+
     test('stays below what the agent goes on writing, in the order the messages were sent', async () => {
         await draw([steered('one'), steered('two')]);
         await apply({ type: 'item', item: { id: 'more', kind: 'assistant', turnId: 'turn', createdAt: 9, text: 'And more', streaming: true } });

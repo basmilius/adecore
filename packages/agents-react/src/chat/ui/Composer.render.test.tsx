@@ -41,6 +41,7 @@ import { forgetReturnedMessages } from '../returned-messages';
 import { forgetStashed, reloadStash, useStash, type StashedPrompt } from '../stash';
 import { Composer } from './Composer';
 import { imagesOf, pillsOf } from './composer/image-field';
+import { QuoteTakerContext, type QuoteTaker } from './quote-selection';
 
 const SCOPE_ID = 'composer-test';
 const CHAT = 'chat';
@@ -148,6 +149,8 @@ interface Mounted {
     switchChat(chatId: string): Promise<void>;
     /* The chat moves on under the mounted composer, such as a turn that ends. */
     update(info: ChatThreadInfo, items: ChatThreadItem[]): Promise<void>;
+    /* What the buttons on a selection in an answer hand the composer. */
+    quote: QuoteTaker;
     /* The chat each send went to, beside `sent`. */
     sentTo: string[];
 }
@@ -273,25 +276,34 @@ async function mount(options: Options = {}): Promise<Mounted> {
     const sentTo: string[] = [];
     let chat = CHAT;
     const chats = new Set([CHAT]);
+    let taker: QuoteTaker | null = null;
+
+    const registerTaker = (take: QuoteTaker): (() => void) => {
+        taker = take;
+
+        return () => (taker = null);
+    };
 
     const elementOf = (chatId: string) => (
         <ChatHostProvider host={host}>
             <ChatScopeContext.Provider value={scope}>
-                <Composer
-                    chatId={chatId}
-                    info={{ ...info, chatId }}
-                    focused={options.focused ?? false}
-                    disabled={options.disabled ?? false}
-                    readOnly={options.readOnly ?? false}
-                    providerFixed={false}
-                    onSend={(text, extras) => {
-                        sent.push({ text, extras });
-                        sentTo.push(chatId);
+                <QuoteTakerContext.Provider value={registerTaker}>
+                    <Composer
+                        chatId={chatId}
+                        info={{ ...info, chatId }}
+                        focused={options.focused ?? false}
+                        disabled={options.disabled ?? false}
+                        readOnly={options.readOnly ?? false}
+                        providerFixed={false}
+                        onSend={(text, extras) => {
+                            sent.push({ text, extras });
+                            sentTo.push(chatId);
 
-                        return options.onSend?.(text, extras);
-                    }}
-                    onRetarget={async () => undefined}
-                />
+                            return options.onSend?.(text, extras);
+                        }}
+                        onRetarget={async () => undefined}
+                    />
+                </QuoteTakerContext.Provider>
             </ChatScopeContext.Provider>
         </ChatHostProvider>
     );
@@ -331,6 +343,7 @@ async function mount(options: Options = {}): Promise<Mounted> {
         sent,
         calls,
         sentTo,
+        quote: (quotes, itemId) => taker?.(quotes, itemId),
         view,
         visibility,
         switchChat: async (chatId) => {
@@ -521,6 +534,157 @@ describe('sending', () => {
         await composer.press('Enter', { shiftKey: true });
         expect(composer.sent).toEqual([]);
         expect(composer.text()).toBe('First\n');
+    });
+});
+
+describe('replying per point', () => {
+    const NOTICE = '1 point has no answer and stays out. Enter again to send.';
+
+    const withPoints = async (options: Options = {}, points = ['One', 'Two']): Promise<Mounted> => {
+        const composer = await mount(options);
+        await act(async () => composer.quote(points, 'reply'));
+
+        return composer;
+    };
+
+    test('each answer leaves under its question, with where both stand and the reply they are about', async () => {
+        const composer = await withPoints();
+        await composer.type('yes');
+        await composer.press('Tab');
+        await composer.type('no');
+        await composer.press('Enter');
+
+        expect(composer.sent).toHaveLength(1);
+        const { text, extras } = composer.sent[0]!;
+        expect(text).toBe('> One\n\nyes\n\n> Two\n\nno');
+        expect(extras.quotes).toEqual([
+            { from: 0, to: 5, answer: { from: 7, to: 10 }, source: { kind: 'reply', itemId: 'reply' } },
+            { from: 12, to: 17, answer: { from: 19, to: 21 }, source: { kind: 'reply', itemId: 'reply' } }
+        ]);
+        expect(composer.text()).toBe('');
+        expect(readDraft(CHAT)).toEqual(EMPTY_DRAFT);
+    });
+
+    test('Shift+Enter twice leaves the answer, and that text is kept apart in the message', async () => {
+        const composer = await withPoints({}, ['One']);
+        await composer.type('yes');
+        await composer.press('Enter', { shiftKey: true });
+        await composer.press('Enter', { shiftKey: true });
+        await composer.type('And more.');
+        await composer.press('Enter');
+
+        expect(composer.sent.map((entry) => entry.text)).toEqual(['> One\n\nyes\n\n---\n\nAnd more.']);
+        expect(composer.sent[0]!.extras.quotes).toHaveLength(1);
+    });
+
+    test('Enter waits once while a point has no answer, and the next one sends without it', async () => {
+        const composer = await withPoints();
+        await composer.type('yes');
+        await composer.press('Enter');
+        expect(composer.sent).toEqual([]);
+        expect(notices(composer)).toEqual([NOTICE]);
+        await composer.press('Enter');
+        expect(composer.sent.map((entry) => entry.text)).toEqual(['> One\n\nyes']);
+    });
+
+    test('an edit after the notice makes the next Enter wait again, and Tab goes to the open point', async () => {
+        const composer = await withPoints();
+        await composer.type('yes');
+        await composer.press('Enter');
+        await composer.type('!');
+        await composer.press('Enter');
+        expect(composer.sent).toEqual([]);
+        await composer.press('Tab');
+        await composer.type('no');
+        await composer.press('Enter');
+        expect(composer.sent.map((entry) => entry.text)).toEqual(['> One\n\nyes!\n\n> Two\n\nno']);
+    });
+
+    test('Command+Enter and a message with one quote never wait', async () => {
+        const composer = await withPoints();
+        await composer.press('Enter', { metaKey: true });
+        await act(async () => composer.quote(['Three'], 'reply'));
+        await composer.press('Enter');
+        // Nothing but questions still goes, since there is nothing else to send.
+        expect(composer.sent.map((entry) => entry.text)).toEqual(['> One\n\n> Two', '> Three']);
+    });
+
+    test('a command in an answer expands there and leaves the points alone', async () => {
+        const expand = async (args: string): Promise<string> => `Check ${args}`;
+        const composer = await withPoints({
+            host: { useExpandingCommands: () => [{ name: 'check', hint: '', expand }] }
+        });
+
+        await composer.type('/check it');
+        await composer.press('Enter');
+        await settle();
+        expect(composer.sent).toEqual([]);
+        expect(composer.text()).toBe('One\nCheck it\nTwo\n');
+        await composer.press('Enter', { metaKey: true });
+        expect(composer.sent.map((entry) => entry.text)).toEqual(['> One\n\nCheck it']);
+    });
+
+    test('a mention in an answer goes along with the message, and the words of a question name nothing', async () => {
+        const text = 'See @a.ts\n@b.ts then';
+        writeDraft(CHAT, { ...EMPTY_DRAFT, text, mentions: ['a.ts', 'b.ts'], quotes: [{ from: 0, to: 9, answer: { from: 10, to: text.length } }] });
+        const composer = await mount();
+        await composer.press('Enter');
+        expect(composer.sent[0]!.text).toBe('> See @a.ts\n\n@b.ts then');
+        expect(composer.sent[0]!.extras.mentions).toEqual(['b.ts']);
+    });
+
+    test('points come back as they were after the composer is drawn anew', async () => {
+        const composer = await withPoints();
+        await composer.type('yes');
+        await composer.remount();
+        expect(composer.text()).toBe('One\nyes\nTwo\n');
+        await composer.press('Enter', { metaKey: true });
+        expect(composer.sent[0]!.extras.quotes).toHaveLength(1);
+    });
+
+    test.each([
+        ['queue', 'Add to the list. Hold Option or Alt to send it now.'],
+        ['steer', 'Steer now. Hold Option or Alt to add it to the list.']
+    ] as const)('an Enter that waits for a point leaves the send on %s, with a list above the box', async (delivery, label) => {
+        const composer = await withPoints({
+            info: infoOf({ activeTurnId: 'turn-1', status: 'running', running: true, queue: [{ id: 'task', text: 'Later', createdAt: 1 }] }),
+            host: { useSendDelivery: () => delivery }
+        });
+
+        await composer.type('yes');
+        await composer.press('Enter');
+        expect(composer.sent).toEqual([]);
+        expect(notices(composer)).toContain(NOTICE);
+        expect(composer.byLabel(label)).not.toBeNull();
+        expect(composer.byLabel('Tasks')).not.toBeNull();
+        expect(composer.text()).toContain('yes');
+        await composer.press('Enter');
+        expect(composer.sent.map((entry) => entry.extras.delivery)).toEqual([delivery]);
+        expect(composer.sent[0]!.extras.quotes).toHaveLength(1);
+    });
+
+    test('a question that opens with a slash is steered, since it is no command', async () => {
+        const busy = infoOf({ activeTurnId: 'turn-1', status: 'running', running: true });
+        const composer = await withPoints({ info: busy, host: { useSendDelivery: () => 'steer' } }, ['/compact now?']);
+        await composer.type('no');
+        await composer.press('Enter');
+        expect(composer.sent[0]!.extras.delivery).toBe('steer');
+    });
+
+    test('a message taken back from the queue is points again', async () => {
+        const composer = await mount({
+            info: infoOf({
+                activeTurnId: 'turn-1',
+                status: 'running',
+                running: true,
+                queue: [{ id: 'queued', text: '> One\n\nyes\n\n---\n\nMore', quotes: [{ from: 0, to: 5, answer: { from: 7, to: 10 } }], createdAt: 1 }]
+            })
+        });
+
+        await composer.click(composer.byLabel('Edit task 1')!);
+        await settle();
+        expect(composer.text()).toBe('One\nyes\nMore');
+        expect(readDraft(CHAT).quotes).toEqual([{ from: 0, to: 3, answer: { from: 4, to: 7 } }]);
     });
 });
 
@@ -2191,7 +2355,8 @@ describe('the surface around the text', () => {
         return focus;
     };
 
-    const surfaceOf = (composer: Mounted): HTMLElement => composer.page.host.querySelector('.composer-input')!.parentElement!.parentElement!.parentElement!;
+    const surfaceOf = (composer: Mounted): HTMLElement =>
+        composer.page.host.querySelector('.composer-input')!.parentElement!.parentElement!.parentElement!.parentElement!;
 
     const press = async (composer: Mounted, target: Element): Promise<Event> => {
         let pressed: Event | null = null;
@@ -3016,15 +3181,7 @@ describe('pictures named in the text', () => {
             const sent = JSON.stringify(composer.sent);
             expect(sent).not.toContain('[image]');
             expect(sent).not.toContain('[file]');
-            expect(Object.keys(composer.sent[0]!.extras).sort()).toEqual([
-                'attachments',
-                'chats',
-                'delivery',
-                'mentions',
-                'quoteSource',
-                'references',
-                'skills'
-            ]);
+            expect(Object.keys(composer.sent[0]!.extras).sort()).toEqual(['attachments', 'chats', 'delivery', 'mentions', 'quotes', 'references', 'skills']);
             expect(composer.sent[0]!.extras.attachments?.every((file) => Object.keys(file).sort().join() === 'data,mime,name')).toBe(true);
 
             for (const key of keys) {

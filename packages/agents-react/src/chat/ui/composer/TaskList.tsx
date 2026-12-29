@@ -1,4 +1,4 @@
-import { attachmentImageMime, type ChatAttachment, type ChatQueuedMessage, type ChatStartedTask } from '@adecore/agent-contracts';
+import { attachmentImageMime, messageLine, type ChatAttachment, type ChatQueuedMessage, type ChatStartedTask } from '@adecore/agent-contracts';
 import {
     Button,
     ButtonGroup,
@@ -196,11 +196,11 @@ export function TaskList({ chatId, info, takingBack, editingId, onEdit }: TaskLi
     const held = info.queueHeld;
     const holding = held === undefined ? undefined : (info.background ?? []).find((task) => task.id === held.task);
 
-    /* What a row says: the task without a bracket of its files' labels, or how many files it is made of. */
-    const wordsOf = ({ text, attachments = [] }: Pick<ChatQueuedMessage, 'text' | 'attachments'>): string =>
+    /* What a row says: the task without the Markdown of its quotes or a bracket of its files' labels, or how many files it is made of. */
+    const wordsOf = ({ text, quotes, attachments = [] }: Pick<ChatQueuedMessage, 'text' | 'quotes' | 'attachments'>): string =>
         text === ''
             ? t('composer.queue.attachments', { count: attachments.length })
-            : readableLabels(text, attachments, (kind, n) => t(`attachments.${kind}.label`, { n }));
+            : readableLabels(messageLine(text, quotes), attachments, (kind, n) => t(`attachments.${kind}.label`, { n })).text;
 
     const failed = (title: string, error: unknown): void => {
         if (errorCode(error) === 'request-not-found') {

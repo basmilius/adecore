@@ -8,10 +8,10 @@ import { useHostCanEditQueued } from '../../../host/host-hooks';
 import { useChatScope } from '../../../scope';
 import { useChatActions } from '../../actions';
 import { failedSendOutcome } from '../../composer-send';
-import { fromWire } from '../../image-refs';
+import { sentDraft } from '../../drafts';
 import { returnMessage } from '../../returned-messages';
 import type { ComposerDraft } from './use-composer-draft';
-import { queuedDraft, useQueuedFiles } from './use-take-back';
+import { useQueuedFiles } from './use-take-back';
 
 interface QueueEditInput {
     chatId: string;
@@ -63,7 +63,7 @@ export function useQueueEdit({ chatId, draft: { editing, queuedStamp, openQueued
             }
 
             // Another draft in the box: a file still being read for the one before does not land in this message.
-            const opened = openQueued(message.id, queuedDraft(message, uploads), stamp);
+            const opened = openQueued(message.id, sentDraft(message, uploads), stamp);
 
             if (opened) {
                 onStarted();
@@ -96,6 +96,7 @@ export function useQueueEdit({ chatId, draft: { editing, queuedStamp, openQueued
             mentions: extras.mentions ?? [],
             skills: extras.skills ?? [],
             chats: extras.chats ?? [],
+            quotes: extras.quotes,
             attachments: extras.attachments ?? [],
             references: extras.references ?? []
         };
@@ -112,11 +113,7 @@ export function useQueueEdit({ chatId, draft: { editing, queuedStamp, openQueued
         // sending it would put the same message in the queue twice.
         const keep = (saved: 'no' | 'unknown' = 'no'): void => {
             restore();
-            returnMessage(
-                key,
-                { ...edit, ...fromWire(edit.text, edit.attachments), quote: '', quoteSource: null },
-                saved === 'unknown' ? 'maybe-queued' : 'taken'
-            );
+            returnMessage(key, sentDraft(edit, edit.attachments), saved === 'unknown' ? 'maybe-queued' : 'taken');
         };
 
         closeQueued('save');

@@ -8,13 +8,16 @@ import {
     flushDrafts,
     giveBackUnsent,
     joinDrafts,
-    joinDraftText,
     offerDraft,
-    outgoingText,
+    outgoingMessage,
+    packDraft,
     readDraft,
+    sentDraft,
     takeBackIntoDraft,
     takeDraftOffers,
     useDrafts,
+    unpackDraft,
+    withText,
     writeDraft,
     writeDraftSoon,
     type ChatDraft
@@ -24,8 +27,8 @@ import { presentReferences } from './mentions';
 
 describe('text offered to a chat prompt', () => {
     test('goes under what was typed, never over it', () => {
-        expect(joinDraftText('', 'Results')).toBe('Results');
-        expect(joinDraftText('Look at this  \n', 'Results')).toBe('Look at this\n\nResults');
+        expect(withText(EMPTY_DRAFT, 'Results').text).toBe('Results');
+        expect(withText({ ...EMPTY_DRAFT, text: 'Look at this  \n' }, 'Results').text).toBe('Look at this\n\nResults');
     });
 
     test('a composer on screen takes it, and only the one of that chat', () => {
@@ -63,18 +66,16 @@ describe('a queued message taken back to edit', () => {
             references: ['view-a']
         };
 
-        expect(takeBackIntoDraft(EMPTY_DRAFT, taken)).toEqual({ draft: { ...taken, quote: '', quoteSource: null }, rejected: [] });
+        expect(takeBackIntoDraft(EMPTY_DRAFT, taken)).toEqual({ draft: taken, rejected: [] });
     });
 
-    test('goes above what was typed since, with a blank line between, joins its mentions, chats and files, and leaves the quote in place', () => {
+    test('goes above what was typed since, with a blank line between, joins its mentions, chats and files', () => {
         const current = {
             text: 'and @src/b.ts',
             mentions: ['src/b.ts', 'src/a.ts'],
             skills: [],
             chats: ['chat-b', 'chat-a'],
             attachments: [upload('b.txt')],
-            quote: 'The cache is per machine.',
-            quoteSource: 'answer-1',
             references: ['node-b']
         };
 
@@ -93,8 +94,6 @@ describe('a queued message taken back to edit', () => {
             skills: ['review'],
             chats: ['chat-a', 'chat-b'],
             attachments: [upload('a.txt'), upload('b.txt')],
-            quote: 'The cache is per machine.',
-            quoteSource: 'answer-1',
             references: ['view-a', 'node-b']
         });
     });
@@ -196,10 +195,66 @@ describe('a queued message taken back to edit', () => {
     });
 });
 
-test('the source of a quote survives a write and a read', () => {
-    writeDraft('chat-quote', { ...EMPTY_DRAFT, text: 'Why?', quote: 'One.', quoteSource: 'answer-1' });
-    expect(readDraft('chat-quote')).toMatchObject({ quote: 'One.', quoteSource: 'answer-1' });
-    writeDraft('chat-quote', EMPTY_DRAFT);
+describe('a draft with quotes', () => {
+    const source = { kind: 'reply' as const, itemId: 'answer-1' };
+    const text = 'One.\nWhy?\nTwo.\n';
+    const quotes = [
+        { from: 0, to: 4, answer: { from: 5, to: 9 }, source },
+        { from: 10, to: 14, answer: { from: 15, to: 15 }, source }
+    ];
+    const quoted: ChatDraft = { ...EMPTY_DRAFT, text, quotes };
+
+    test('survives a write and a read', () => {
+        writeDraft('chat-quote', quoted);
+        expect(readDraft('chat-quote')).toEqual(quoted);
+        writeDraft('chat-quote', EMPTY_DRAFT);
+    });
+
+    test('keeps its places over the labels when its files are left out', () => {
+        const shot = { name: 'a.png', mime: 'image/png', data: 'AAAA' };
+        const draft = { ...quoted, text: 'One.\n[image]\nTwo.\n', attachments: [shot], imageRefs: [{ from: 5, to: 12, key: uploadKey(shot) }] };
+        draft.quotes = [
+            { from: 0, to: 4, answer: { from: 5, to: 12 }, source },
+            { from: 13, to: 17, answer: { from: 18, to: 18 }, source }
+        ];
+        const read = unpackDraft(packDraft(draft, { files: false }));
+
+        expect(read.text).toBe('One.\n[Image #1]\nTwo.\n');
+        expect(read.quotes?.map((quote) => read.text.slice(quote.from, quote.to))).toEqual(['One.', 'Two.']);
+    });
+
+    test('drops a quote its text no longer holds, and keeps the words', () => {
+        expect(unpackDraft({ text: 'One. Why?', quotes })).toEqual({ ...EMPTY_DRAFT, text: 'One. Why?' });
+    });
+
+    test('from before `quotes` reads as one point that the whole text answers, its pills moved along', () => {
+        const old = {
+            text: 'Why [image]?\n\nReally.',
+            quote: 'One.\nTwo.',
+            quoteSource: 'answer-1',
+            attachments: [{ name: 'a.png', mime: 'image/png', data: 'AAAA' }],
+            imageRefs: [{ from: 4, to: 11, at: 0 }]
+        };
+        const read = unpackDraft(old);
+
+        expect(read.text).toBe('One.\nTwo.\nWhy [image]?\n\nReally.');
+        expect(read.quotes).toEqual([{ from: 0, to: 9, answer: { from: 10, to: 31 }, source }]);
+        expect(read.imageRefs).toMatchObject([{ from: 14, to: 21 }]);
+        expect(packDraft(read)).not.toHaveProperty('quote');
+    });
+
+    test('takes offered text under its last answer, which stays empty', () => {
+        const next = withText(quoted, 'Results');
+
+        expect(next.text).toBe('One.\nWhy?\nTwo.\n\nResults');
+        expect(next.quotes).toEqual(quotes);
+    });
+
+    test('joins another one below it, each quote over its own words', () => {
+        const both = joinDrafts(quoted, quoted).draft;
+        expect(both.text).toBe(`${text}\n${text}`);
+        expect(both.quotes?.map((quote) => both.text.slice(quote.from, quote.to))).toEqual(['One.', 'Two.', 'One.', 'Two.']);
+    });
 });
 
 test('the views and nodes picked with # survive a write and a read', () => {
@@ -348,8 +403,8 @@ describe('pictures named in the text', () => {
                 { from: 16, to: 23, key: uploadKey(shot) }
             ]
         };
-        const taken = fromWire('see [File #1]\n', [first]);
-        const merged = takeBackIntoDraft(current, { ...EMPTY_DRAFT, ...taken, attachments: [first] }).draft;
+        const message = { text: 'see [File #1]\n' };
+        const merged = takeBackIntoDraft(current, sentDraft(message, [first])).draft;
 
         expect(merged.text).toBe('see [file]\n\nand [file] with [image]');
         expect(toWire(merged)).toEqual({ text: 'see [File #1]\n\nand [File #2] with [Image #1]', attachments: [first, second, shot] });
@@ -370,8 +425,8 @@ describe('pictures named in the text', () => {
         const first = picture('first.png');
         const second = picture('second.png');
         const current = { ...naming([second]), text: 'and [image]', imageRefs: [{ from: 4, to: 11, key: uploadKey(second) }] };
-        const taken = fromWire('see [Image #1]\n', [first]);
-        const merged = takeBackIntoDraft(current, { ...EMPTY_DRAFT, ...taken, attachments: [first] }).draft;
+        const message = { text: 'see [Image #1]\n' };
+        const merged = takeBackIntoDraft(current, sentDraft(message, [first])).draft;
 
         expect(merged.text).toBe('see [image]\n\nand [image]');
         expect(merged.imageRefs?.map((ref) => ref.key)).toEqual([uploadKey(first), uploadKey(second)]);
@@ -380,8 +435,8 @@ describe('pictures named in the text', () => {
 
     test('a message taken into an empty composer keeps its pills where they were', () => {
         const a = picture('a.png');
-        const taken = fromWire('see [Image #1]', [a]);
-        expect(takeBackIntoDraft({ ...EMPTY_DRAFT, text: '  ' }, { ...EMPTY_DRAFT, ...taken, attachments: [a] }).draft.imageRefs).toEqual(taken.imageRefs);
+        const taken = sentDraft({ text: 'see [Image #1]' }, [a]);
+        expect(takeBackIntoDraft({ ...EMPTY_DRAFT, text: '  ' }, taken).draft.imageRefs).toEqual(taken.imageRefs);
     });
 
     test('a message with a pill whose file does not fit is not joined at all, so no placeholder is left that names nothing', () => {
@@ -402,38 +457,26 @@ describe('pictures named in the text', () => {
             const unsent = {
                 ...naming([a]),
                 text: 'sent [image]',
-                imageRefs: [{ from: 5, to: 12, key: uploadKey(a) }],
-                quote: 'Quoted.',
-                quoteSource: 'answer-1'
+                imageRefs: [{ from: 5, to: 12, key: uploadKey(a) }]
             };
             const since = { ...naming([b]), text: 'since [image]', imageRefs: [{ from: 6, to: 13, key: uploadKey(b) }] };
             const back = giveBackUnsent(since, unsent);
 
             expect(back.rejected).toEqual([]);
-            expect(back.draft).toMatchObject({ text: 'sent [image]\n\nsince [image]', quote: 'Quoted.', quoteSource: 'answer-1', attachments: [a, b] });
+            expect(back.draft).toMatchObject({ text: 'sent [image]\n\nsince [image]', attachments: [a, b] });
             expect(toWire(back.draft).text).toBe('sent [Image #1]\n\nsince [Image #2]');
-        });
-
-        test('keeps its quote as the blockquote it was sent with when another one was picked meanwhile', () => {
-            const a = picture('a.png');
-            const unsent = { ...naming([a]), text: 'see [image]', imageRefs: [{ from: 4, to: 11, key: uploadKey(a) }], quote: 'Old.', quoteSource: 'answer-1' };
-            const back = giveBackUnsent({ ...EMPTY_DRAFT, text: 'typed', quote: 'New.', quoteSource: 'answer-2' }, unsent).draft;
-
-            expect(back).toMatchObject({ text: '> Old.\n\nsee [image]\n\ntyped', quote: 'New.', quoteSource: 'answer-2' });
-            // The pill moved down with its text, under the quote.
-            expect(toWire(back).text).toBe('> Old.\n\nsee [Image #1]\n\ntyped');
         });
 
         test('into an empty box it is the draft it was, with nothing joined', () => {
             const a = picture('a.png');
-            const unsent = { ...naming([a]), quote: 'Quoted.', quoteSource: 'answer-1', referenceNames: { 'view-a': 'Sketch' } };
+            const unsent = { ...naming([a]), referenceNames: { 'view-a': 'Sketch' } };
             expect(giveBackUnsent(EMPTY_DRAFT, unsent)).toEqual({ draft: unsent, rejected: [] });
         });
 
-        test('the length limit counts the text the send hands over: trimmed, pills as labels, under the quote', () => {
+        test('the length limit counts the text the send hands over: trimmed, pills as labels', () => {
             const a = picture('a.png');
-            const draft = { ...naming([a]), text: '  [image] and more \n\n', imageRefs: [{ from: 2, to: 9, key: uploadKey(a) }], quote: 'Quoted.' };
-            expect(outgoingText(draft)).toBe('> Quoted.\n\n[Image #1] and more');
+            const draft = { ...naming([a]), text: '  [image] and more \n\n', imageRefs: [{ from: 2, to: 9, key: uploadKey(a) }] };
+            expect(outgoingMessage(draft).text).toBe('[Image #1] and more');
         });
 
         test('counts the room that files still being read are spoken for, also in a box that looks empty', () => {
@@ -517,7 +560,7 @@ describe('the text a draft leaves as, beside how the draft was read', () => {
                 ]);
 
                 const indent = lead.slice(lead.lastIndexOf('\n') + 1);
-                const sent = outgoingText(draft);
+                const sent = outgoingMessage(draft).text;
                 const files = toWire(draft).attachments;
 
                 // The indentation that makes it code leaves with it; the blank lines before and the white space after do not.
@@ -550,7 +593,7 @@ describe('the text a draft leaves as, beside how the draft was read', () => {
 
                 // Round one: out of the composer.
                 const indent = lead.slice(lead.lastIndexOf('\n') + 1);
-                const sent = outgoingText(draft);
+                const sent = outgoingMessage(draft).text;
                 const files = toWire(draft).attachments;
                 expect(sent).toBe(`${indent}[${label} #2]`);
                 expect(files).toEqual([first, second]);
@@ -558,17 +601,17 @@ describe('the text a draft leaves as, beside how the draft was read', () => {
                 // Back out of the queue: no label is a pill, so the draft holds no range.
                 const back = fromWire(sent, files);
                 expect(back).toEqual({ text: sent, imageRefs: [] });
-                const taken = takeBackIntoDraft(EMPTY_DRAFT, { ...EMPTY_DRAFT, ...back, attachments: files }).draft;
+                const taken = takeBackIntoDraft(EMPTY_DRAFT, sentDraft({ text: sent }, files)).draft;
                 expect(taken.imageRefs).toBeUndefined();
 
                 // Round two: the same text and the same files in the same order, and still no mention for whoever reads it.
-                expect(outgoingText(taken)).toBe(sent);
+                expect(outgoingMessage(taken).text).toBe(sent);
                 expect(toWire(taken).attachments).toEqual(files);
-                expect(fromWire(outgoingText(taken), toWire(taken).attachments).imageRefs).toEqual([]);
+                expect(fromWire(outgoingMessage(taken).text, toWire(taken).attachments).imageRefs).toEqual([]);
 
                 // And with something typed under it, which is how a message joins a box that was not empty.
-                const joined = takeBackIntoDraft({ ...EMPTY_DRAFT, text: 'typed since' }, { ...EMPTY_DRAFT, ...back, attachments: files }).draft;
-                expect(outgoingText(joined)).toBe(`${sent}\n\ntyped since`);
+                const joined = takeBackIntoDraft({ ...EMPTY_DRAFT, text: 'typed since' }, sentDraft({ text: sent }, files)).draft;
+                expect(outgoingMessage(joined).text).toBe(`${sent}\n\ntyped since`);
             });
         }
     }
@@ -576,26 +619,32 @@ describe('the text a draft leaves as, beside how the draft was read', () => {
     test('a label a person typed in indented code leaves as code too, and text without a label leaves trimmed', () => {
         const file = { name: 'a.pdf', mime: 'application/pdf', data: 'AAAA' };
 
-        expect(outgoingText({ ...EMPTY_DRAFT, text: '\n    [File #1]  \n', attachments: [file] })).toBe('    [File #1]');
-        expect(outgoingText({ ...EMPTY_DRAFT, text: '\n    typed  \n', attachments: [file] })).toBe('typed');
-        expect(outgoingText({ ...EMPTY_DRAFT, text: '\n    typed (File 1)  \n' })).toBe('typed (File 1)');
-        expect(outgoingText({ ...EMPTY_DRAFT, text: '\n    [File #N] and [Image #  \n', attachments: [file] })).toBe('[File #N] and [Image #');
+        expect(outgoingMessage({ ...EMPTY_DRAFT, text: '\n    [File #1]  \n', attachments: [file] }).text).toBe('    [File #1]');
+        expect(outgoingMessage({ ...EMPTY_DRAFT, text: '\n    typed  \n', attachments: [file] }).text).toBe('typed');
+        expect(outgoingMessage({ ...EMPTY_DRAFT, text: '\n    typed (File 1)  \n' }).text).toBe('typed (File 1)');
+        expect(outgoingMessage({ ...EMPTY_DRAFT, text: '\n    [File #N] and [Image #  \n', attachments: [file] }).text).toBe('[File #N] and [Image #');
     });
 
     test('under a quote the indented first line is code as well', () => {
         const file = { name: 'a.pdf', mime: 'application/pdf', data: 'AAAA' };
-        const draft = { ...EMPTY_DRAFT, quote: 'you said', text: '    [file]', attachments: [file], imageRefs: [{ from: 4, to: 10, key: uploadKey(file) }] };
+        const draft = {
+            ...EMPTY_DRAFT,
+            text: 'you said\n    [file]',
+            quotes: [{ from: 0, to: 8, answer: { from: 9, to: 19 } }],
+            attachments: [file],
+            imageRefs: [{ from: 13, to: 19, key: uploadKey(file) }]
+        };
 
-        expect(outgoingText(draft)).toBe('> you said\n\n    [File #1]');
-        expect(fromWire(outgoingText(draft), [file]).imageRefs).toEqual([]);
+        expect(outgoingMessage(draft).text).toBe('> you said\n\n    [File #1]');
+        expect(fromWire(outgoingMessage(draft).text, [file]).imageRefs).toEqual([]);
     });
 
     test('a pill on a first line that is no code leaves without the spaces before it, which mean nothing', () => {
         const file = { name: 'a.pdf', mime: 'application/pdf', data: 'AAAA' };
         const draft = { ...EMPTY_DRAFT, text: '\n  [file] here ', attachments: [file], imageRefs: [{ from: 3, to: 9, key: uploadKey(file) }] };
 
-        expect(outgoingText(draft)).toBe('[File #1] here');
-        expect(fromWire(outgoingText(draft), [file]).imageRefs).toHaveLength(1);
+        expect(outgoingMessage(draft).text).toBe('[File #1] here');
+        expect(fromWire(outgoingMessage(draft).text, [file]).imageRefs).toHaveLength(1);
     });
 
     test('a list item on the first line keeps its place, which the lines under it count from', () => {
@@ -615,8 +664,8 @@ describe('the text a draft leaves as, beside how the draft was read', () => {
         };
 
         expect(draftPills(draft.text, draft.imageRefs, draft.attachments).map((pill) => pill.pill)).toEqual([true, true]);
-        expect(outgoingText(draft)).toBe('  - [File #1]\n\n      [File #2]');
-        expect(fromWire(outgoingText(draft), [first, second]).imageRefs).toHaveLength(2);
+        expect(outgoingMessage(draft).text).toBe('  - [File #1]\n\n      [File #2]');
+        expect(fromWire(outgoingMessage(draft).text, [first, second]).imageRefs).toHaveLength(2);
     });
 });
 

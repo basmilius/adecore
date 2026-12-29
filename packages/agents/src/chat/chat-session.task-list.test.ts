@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { steeredItemId, type ChatAttachment } from '@adecore/agent-contracts';
+import { steeredItemId, type ChatAttachment, type ChatQuote } from '@adecore/agent-contracts';
 import type { TurnInput } from '../backends/backend.ts';
 import { flush, rig } from './chat-session.fixture.test.ts';
 import type { ChatSession } from './chat-session.ts';
@@ -42,7 +42,21 @@ function reloaded(run: Rig): Rig {
 
 const picture: ChatAttachment = { id: 'att-1', name: 'sketch.png', mime: 'image/png', size: 5, path: '/tmp/sketch.png' };
 
+const quoted = '> Which port?\n\nKeep it.';
+const quote: ChatQuote = { from: 0, to: 13, answer: { from: 15, to: 23 } };
+
 describe('a list of tasks', () => {
+    test('keeps the quotes of a task that moved, and names it by its answer once it went out', async () => {
+        const run = await listOf('one', 'two');
+        await run.session.sendInput(quoted, { quotes: [quote] });
+        run.session.moveQueued(run.session.info.queue![1]!.id, null);
+        expect(run.session.info.queue).toMatchObject([{ text: quoted, quotes: [quote] }, { text: 'two' }]);
+        await finish(run);
+        expect(run.session.thread.find('user', (item) => item.text === quoted)?.quotes).toEqual([quote]);
+        expect(started(run.session)).toEqual(['one: done', 'Keep it.: running']);
+        await run.session.dispose();
+    });
+
     test('goes out one per turn, in order and with its files, and keeps what went out until it is through', async () => {
         const run = await listOf('one');
         expect(run.session.info.queueStarted).toBeUndefined();
@@ -206,6 +220,30 @@ describe('a message sent into the running turn', () => {
         await finish(run);
         await finish(run);
         expect(sent(run)).toEqual(['one', 'first', 'second', 'two']);
+        await run.session.dispose();
+    });
+
+    test('keeps its quotes when it was missed, and the ones the text does not hold are dropped once', async () => {
+        const run = await refusing('two');
+        await run.session.sendInput(quoted, { delivery: 'steer', quotes: [quote, { from: 0, to: 900 }] });
+        expect(run.session.info.queue?.[0]).toMatchObject({ steering: true, quotes: [quote] });
+        await finish(run);
+        expect(run.session.thread.find('user', (item) => item.text === quoted)?.quotes).toEqual([quote]);
+        await run.session.dispose();
+    });
+
+    test('keeps its quotes while it waits for the person, and when they edit and send it', async () => {
+        const run = await refusing();
+        await run.session.sendInput(quoted, { delivery: 'steer', quotes: [quote] });
+        run.session.cancel();
+        await flush();
+        const [message] = run.session.info.queue!;
+        expect(message).toMatchObject({ undelivered: 'unsent', quotes: [quote] });
+        run.session.editQueued(message!.id, quoted, { quotes: [quote] });
+        expect(run.session.info.queue).toMatchObject([{ undelivered: 'unsent', quotes: [quote] }]);
+        run.session.sendNow(message!.id);
+        await flush();
+        expect(run.session.thread.find('user', (item) => item.text === quoted)?.quotes).toEqual([quote]);
         await run.session.dispose();
     });
 

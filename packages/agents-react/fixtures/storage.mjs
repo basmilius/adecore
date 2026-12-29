@@ -38,8 +38,9 @@ assert.equal(reads, 0);
 assert.equal(chat.CHAT_PREFERENCES_KEY, 'custom.preferences');
 assert.equal(state.USAGE_PREFERENCES_KEY, 'example.usage');
 assert.deepEqual(chat.useDrafts.getState().ids, ['chat']);
-assert.equal(chat.readDraft('chat').text, 'unsent');
-assert.equal(chat.readDraft('chat').quote, 'remember');
+// A draft of before `quotes` holds its quote as text it answers.
+assert.equal(chat.readDraft('chat').text, 'remember\nunsent');
+assert.deepEqual(chat.readDraft('chat').quotes, [{ from: 0, to: 8, answer: { from: 9, to: 15 } }]);
 assert.equal(chat.readChatPreferences().lastProvider, 'codex');
 assert.equal(chat.readChatPreferences().changedAt, 42);
 assert.equal(state.useUsageStore.getState().currency, 'EUR');
