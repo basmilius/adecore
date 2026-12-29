@@ -128,7 +128,8 @@ export function wakeParentHandler(deps: WakeParentDeps) {
                 text: wakePrompt(tasks, deps.words, teamsOut),
                 label: wakeLabel(tasks),
                 note: wakeNote(tasks),
-                taskIds: tasks.map((task) => task.id)
+                taskIds: tasks.map((task) => task.id),
+                work: 'continued'
             })
         ) {
             return 'wait';

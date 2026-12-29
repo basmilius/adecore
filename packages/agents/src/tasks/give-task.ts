@@ -51,7 +51,7 @@ export function giveTaskHandler(deps: GiveTaskDeps) {
         const from = deps.titleFor(task.parentId) ?? task.parentId;
         const text = deps.assignment?.(task) ?? task.prompt;
 
-        if (!chat.wake({ text, label: task.title, note: taskNote(from), taskIds: [task.id] })) {
+        if (!chat.wake({ text, label: task.title, note: taskNote(from), taskIds: [task.id], work: 'new' })) {
             return 'wait';
         }
 

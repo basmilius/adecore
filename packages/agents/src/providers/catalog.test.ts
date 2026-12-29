@@ -76,6 +76,32 @@ describe('ModelCatalog', () => {
         expect('tools' in own.list()[2]!).toBe(false);
     });
 
+    test('a model says whether it can answer in a JSON Schema only when the catalog does', () => {
+        const own = new ModelCatalog({
+            defaultModel: 'one',
+            profiles: { plain: { options: [], contextWindowTokens: {} } },
+            models: [
+                { slug: 'one', name: 'One', profile: 'plain', structuredOutput: true },
+                { slug: 'two', name: 'Two', profile: 'plain', structuredOutput: false },
+                { slug: 'three', name: 'Three', profile: 'plain' }
+            ]
+        });
+
+        expect(own.list().map((model) => model.structuredOutput)).toEqual([true, false, undefined]);
+        expect('structuredOutput' in own.list()[2]!).toBe(false);
+        expect(['one', 'two', 'three', 'gone'].map((slug) => own.answersInSchema(slug))).toEqual([true, false, undefined, undefined]);
+
+        // What the agent reports for itself names no such thing, so a model the base knows keeps the base's word.
+        own.adopt(
+            [
+                { slug: 'two', name: 'Two' },
+                { slug: 'new', name: 'New' }
+            ],
+            'two'
+        );
+        expect(['two', 'new'].map((slug) => own.answersInSchema(slug))).toEqual([false, undefined]);
+    });
+
     test('fast mode is an option of the models that offer it, off by default', () => {
         const options = (slug: string) => catalog.list().find((model) => model.slug === slug)?.options ?? [];
 

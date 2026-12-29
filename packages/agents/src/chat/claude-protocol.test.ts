@@ -1293,6 +1293,10 @@ describe('ClaudeProtocol', () => {
 
         expect(finals([narration, call, answer])).toEqual([{ type: 'text.final', ref: 'm3:t0' }]);
         expect(finals([narration, call])).toEqual([]);
+
+        // The answer of a turn in a schema is a call too, but the text before it is still what the turn ended on.
+        const inSchema = { type: 'assistant', message: { id: 'm4', content: [{ type: 'tool_use', id: 'toolu_2', name: 'StructuredOutput', input: {} }] } };
+        expect(finals([answer, inSchema])).toEqual([{ type: 'text.final', ref: 'm3:t0' }]);
         expect(finals([narration, call, answer], { subtype: 'error_during_execution', is_error: true })).toEqual([]);
     });
 
@@ -2313,3 +2317,77 @@ function isPrompt(frame: Record<string, unknown>): boolean {
         (typeof content === 'string' || (Array.isArray(content) && content.some((block) => (block as { type?: string }).type === 'text')))
     );
 }
+
+describe('the answer of a turn in a schema', () => {
+    const call = (id: string, input: unknown) => ({
+        type: 'assistant',
+        parent_tool_use_id: null,
+        message: { id: `message-${id}`, content: [{ type: 'tool_use', id, name: 'StructuredOutput', input }] }
+    });
+    const refusal = (id: string, content: string) => ({
+        type: 'user',
+        parent_tool_use_id: null,
+        message: { content: [{ type: 'tool_result', tool_use_id: id, content, is_error: true }] }
+    });
+    const doneOf = (protocol: ClaudeProtocol, frame: Record<string, unknown>) =>
+        protocol.handle({ type: 'result', total_cost_usd: 0, ...frame }).find((event) => event.type === 'turn.done');
+
+    test('is what the CLI took, also after a call it turned down', () => {
+        const protocol = new ClaudeProtocol(null, () => 0);
+        protocol.handle(call('first', { count: 'one' }));
+        protocol.handle(refusal('first', '/count: must be integer'));
+        protocol.handle(call('second', { count: 1 }));
+
+        expect(doneOf(protocol, { subtype: 'success', structured_output: { count: 1 } })).toMatchObject({ state: 'done', answer: { value: { count: 1 } } });
+        // The next turn starts without it.
+        expect(doneOf(protocol, { subtype: 'success' })).not.toHaveProperty('answer');
+    });
+
+    test('is the same when the host follows the inputs of calls, which hears it written as the input of that tool', () => {
+        const protocol = new ClaudeProtocol(null, () => 0, null, true);
+        const stream = (event: Record<string, unknown>) => ({ type: 'stream_event', parent_tool_use_id: null, event });
+        const written = [
+            stream({ type: 'message_start', message: { id: 'message-first' } }),
+            stream({ type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'first', name: 'StructuredOutput', input: {} } }),
+            stream({ type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: '{"count":1}' } }),
+            stream({ type: 'content_block_stop', index: 0 })
+        ].flatMap((frame) => protocol.handle(frame));
+
+        expect(written.filter((event) => event.type.startsWith('input.'))).toEqual([
+            { type: 'input.started', ref: 'first', name: 'StructuredOutput' },
+            { type: 'input.delta', ref: 'first', text: '{"count":1}' },
+            { type: 'input.ended', ref: 'first', complete: true }
+        ]);
+
+        protocol.handle(call('first', { count: 1 }));
+        expect(doneOf(protocol, { subtype: 'success', structured_output: { count: 1 } })).toMatchObject({ state: 'done', answer: { value: { count: 1 } } });
+    });
+
+    test('is the last call the CLI turned down when it ended without one, and the turn did not fail', () => {
+        const protocol = new ClaudeProtocol(null, () => 0);
+        protocol.handle(call('first', { count: 'one' }));
+        protocol.handle(refusal('first', '/count: must be integer'));
+
+        expect(doneOf(protocol, { subtype: 'success' })).toMatchObject({
+            state: 'done',
+            answer: { errors: ['/count: must be integer'], value: { count: 'one' } }
+        });
+    });
+
+    test('is not that of a turn before it that ended without a result', () => {
+        const protocol = new ClaudeProtocol(null, () => 0);
+        protocol.beginPrompt('first');
+        protocol.handle(call('first', { count: 'one' }));
+        protocol.handle(refusal('first', '/count: must be integer'));
+        protocol.beginPrompt('second');
+
+        expect(doneOf(protocol, { subtype: 'success' })).not.toHaveProperty('answer');
+    });
+
+    test('is an error of its own when the CLI gave up asking for it', () => {
+        const done = doneOf(new ClaudeProtocol(null, () => 0), { subtype: 'error_max_structured_output_retries', is_error: true, errors: ['No valid answer'] });
+
+        expect(done).toMatchObject({ state: 'done', answer: { errors: [expect.any(String)] } });
+        expect(done).not.toHaveProperty('error');
+    });
+});

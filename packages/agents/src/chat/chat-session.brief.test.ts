@@ -98,9 +98,9 @@ describe('a brief for one prompt', () => {
         run.session.send('start');
         await flush();
 
-        expect(run.session.wake({ text: 'too soon', label: 'Morning', taskIds: [], brief: 'refused' })).toBeNull();
+        expect(run.session.wake({ text: 'too soon', label: 'Morning', taskIds: [], work: 'new', brief: 'refused' })).toBeNull();
         run.event({ type: 'turn.done', state: 'done', costUsd: 0 });
-        expect(run.session.wake({ text: 'run again', label: 'Morning', taskIds: [], brief: 'the brief' })).not.toBeNull();
+        expect(run.session.wake({ text: 'run again', label: 'Morning', taskIds: [], work: 'new', brief: 'the brief' })).not.toBeNull();
         await flush();
         run.event({ type: 'turn.done', state: 'done', costUsd: 0 });
         run.session.send('by hand');
@@ -116,7 +116,7 @@ describe('a brief for one prompt', () => {
 
     test('rides after a slash command of a wake too', async () => {
         const run = rig({ promptNotes: titledNotes() });
-        run.session.wake({ text: '/review', label: 'Morning', taskIds: [], brief: 'publish it' });
+        run.session.wake({ text: '/review', label: 'Morning', taskIds: [], work: 'new', brief: 'publish it' });
         await flush();
 
         expect(run.sent.map((input) => input.text)).toEqual(['/review\n\n---\npublish it']);

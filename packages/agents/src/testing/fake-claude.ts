@@ -60,6 +60,19 @@ function flagValue(args: readonly string[], flag: string): string | undefined {
 
 export function fakeClaude(io: FakeIo): FakeProgram {
     const args = io.argv;
+    const schema = JSON.parse(flagValue(args, '--json-schema') ?? '{}') as { title?: unknown; properties?: Record<string, { title?: unknown }> };
+    const problems = [['data', schema] as const, ...Object.entries(schema.properties ?? {}).map(([name, rule]) => [`data/properties/${name}`, rule] as const)]
+        .filter(([, rule]) => rule.title !== undefined && typeof rule.title !== 'string')
+        .map(([at]) => `${at}/title must be string`);
+
+    // One of the checks the CLI does on a schema before anything else, in its words, with every problem on the one line.
+    if (problems.length > 0) {
+        io.err(`Error: --json-schema is not a valid JSON Schema: ${problems.join(', ')}\n`);
+        io.exit(1);
+
+        return { onLine: () => undefined };
+    }
+
     const newSessionId = (): string => `fake-${Math.random().toString(36).slice(2, 8)}`;
     // `/clear` moves the session to a new conversation.
     let sessionId = flagValue(args, '--resume') ?? newSessionId();
@@ -174,7 +187,7 @@ export function fakeClaude(io: FakeIo): FakeProgram {
     };
 
     // `origin` says why a turn the CLI opened by itself ran, as in `{ kind: 'task-notification' }`.
-    const result = (origin?: { kind: string }): void => {
+    const result = (origin?: { kind: string }, fields: Record<string, unknown> = {}): void => {
         out({
             type: 'result',
             subtype: 'success',
@@ -185,6 +198,7 @@ export function fakeClaude(io: FakeIo): FakeProgram {
             // The real CLI reports the model's maximum here whatever `[1m]` said, so the fake does too.
             modelUsage: { [model]: { contextWindow: 1000000 } },
             ...(origin === undefined ? {} : { origin }),
+            ...fields,
             session_id: sessionId
         });
     };
@@ -487,6 +501,28 @@ export function fakeClaude(io: FakeIo): FakeProgram {
             });
 
             refusal("You've hit your session limit · resets 3pm", 'rate_limit', 429);
+
+            return;
+        }
+
+        // With a schema the model answers through a tool of the CLI; `refused answer:` is one the CLI turns down, which Claude
+        // Code 2.1.358 still ends as a success without `structured_output`.
+        const answer = /^(refused )?answer:(.*)$/s.exec(text);
+
+        if (answer !== null && flagValue(args, '--json-schema') !== undefined) {
+            const toolUseId = `toolu_${nonce}_${++messageCounter}`;
+            const value: unknown = JSON.parse(answer[2]!);
+            assistantText('here it is');
+            assistant([{ type: 'tool_use', id: toolUseId, name: 'StructuredOutput', input: value }]);
+
+            if (answer[1] === undefined) {
+                toolResult(toolUseId, 'Structured output provided successfully');
+                result(undefined, { structured_output: value });
+            } else {
+                toolResult(toolUseId, 'Output does not match required schema: /count: must be integer', true);
+                assistantText('no such answer');
+                result();
+            }
 
             return;
         }

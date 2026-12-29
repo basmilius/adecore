@@ -21,10 +21,44 @@ type Frame = Record<string, unknown>;
  */
 export const CODEX_REJECTED_HISTORY = 'invalid_encrypted_content';
 
-function rejectedHistoryCode(error: Frame): string | null {
-    const texts = [str(error.message), str(error.additionalDetails)];
+// Its code for a turn whose `outputSchema` breaks a rule of strict structured output, passed on the same way.
+const REFUSED_SCHEMA = 'invalid_json_schema';
 
-    return texts.some((text) => text?.includes(CODEX_REJECTED_HISTORY) === true) ? CODEX_REJECTED_HISTORY : null;
+function passesOn(error: Frame, code: string): boolean {
+    return [str(error.message), str(error.additionalDetails)].some((text) => text?.includes(code) === true);
+}
+
+function rejectedHistoryCode(error: Frame): string | null {
+    return passesOn(error, CODEX_REJECTED_HISTORY) ? CODEX_REJECTED_HISTORY : null;
+}
+
+/*
+ * What an error says to a person. An error body of the API is cut down to its own message, since the rest of it may carry
+ * the request's headers and the thread is kept on disk; null for a body that cannot be read.
+ */
+function errorMessage(text: string): string | null {
+    const start = text.indexOf('{');
+
+    if (start === -1) {
+        return text;
+    }
+
+    try {
+        const body: unknown = JSON.parse(text.slice(start, text.lastIndexOf('}') + 1));
+
+        return isRecord(body) && isRecord(body.error) ? str(body.error.message) : null;
+    } catch {
+        return null;
+    }
+}
+
+/* Why the API refused the turn's schema; null for an error about anything else. */
+function schemaRefusal(error: Frame): string | null {
+    if (!passesOn(error, REFUSED_SCHEMA)) {
+        return null;
+    }
+
+    return errorMessage(str(error.message) ?? '') || 'The API does not take this JSON Schema';
 }
 
 const GOAL_STATUSES: Record<string, ChatGoalStatus> = {
@@ -328,10 +362,14 @@ export class CodexProtocol {
     // The input the thread shows for an item, so an approval about it can repeat what it is for.
     private readonly toolInputs = new Map<string, RequestOwner & { input: unknown; changes: ChatFileChange[] }>();
     private codexTurnId: string | null = null;
+    // The last message of the turn that is no commentary along the way, which is the answer once the turn completed.
+    private answerText: string | null = null;
     // The row of the turn's plan, which every `turn/plan/updated` replaces and the turn's end settles.
     private planRef: string | null = null;
     // The code of the turn's last error Codex gave up on, kept for the failed turn, whose own error may lack it.
     private failureCode: string | null = null;
+    // Why the API refused the turn's schema, kept from that same error for the same reason.
+    private refusedSchema: string | null = null;
     // Command items with a terminal session of their own, by item id, to the process id that ending one names.
     private readonly openTerminals = new Map<string, string>();
     private readonly backgroundTerminals = new Map<string, string>();
@@ -363,6 +401,11 @@ export class CodexProtocol {
 
     constructor(generation: number) {
         this.generation = generation;
+    }
+
+    /* The final message of the turn that runs, or of the last one that completed. */
+    get turnAnswer(): string | null {
+        return this.answerText;
     }
 
     /* The turn Codex is running, what `turn/interrupt` needs. */
@@ -520,6 +563,8 @@ export class CodexProtocol {
             case 'turn/started':
                 this.codexTurnId = isRecord(params.turn) ? str(params.turn.id) : null;
                 this.failureCode = null;
+                this.refusedSchema = null;
+                this.answerText = null;
                 events.push({ type: 'turn.started' });
 
                 break;
@@ -635,10 +680,12 @@ export class CodexProtocol {
             case 'error': {
                 const error = isRecord(params.error) ? params.error : {};
                 const code = params.willRetry === true ? null : rejectedHistoryCode(error);
+                const refusal = params.willRetry === true ? null : schemaRefusal(error);
 
                 // The failed turn says why in words of its own; the API's body may carry the request's headers.
-                if (code !== null) {
-                    this.failureCode = code;
+                if (code !== null || refusal !== null) {
+                    this.failureCode = code ?? this.failureCode;
+                    this.refusedSchema = refusal ?? this.refusedSchema;
 
                     break;
                 }
@@ -1055,6 +1102,10 @@ export class CodexProtocol {
                     return;
                 }
 
+                if (completed && item.phase !== 'commentary') {
+                    this.answerText = str(item.text);
+                }
+
                 this.text(ref, str(item.text) ?? '', completed, events, str(item.phase) ?? undefined);
 
                 return;
@@ -1270,9 +1321,11 @@ export class CodexProtocol {
         const error = isRecord(turn.error) ? str(turn.error.message) : null;
         const limit = status === 'failed' && isRecord(turn.error) ? this.limitOf(turn.error.codexErrorInfo) : null;
         const code = status === 'failed' ? ((isRecord(turn.error) ? rejectedHistoryCode(turn.error) : null) ?? this.failureCode) : null;
+        const refusal = status === 'failed' ? ((isRecord(turn.error) ? schemaRefusal(turn.error) : null) ?? this.refusedSchema) : null;
         const turnId = str(turn.id) ?? this.codexTurnId;
         this.codexTurnId = null;
         this.failureCode = null;
+        this.refusedSchema = null;
         this.withdrawOwner(str(params.threadId) ?? this.ownThreadId, turnId, events, status === 'completed');
 
         // A terminal session still open as the turn ends is one Codex left running; it only completes once its process does.
@@ -1294,7 +1347,8 @@ export class CodexProtocol {
             state: status === 'interrupted' ? 'aborted' : status === 'failed' ? 'error' : 'done',
             // Codex reports no cost; the turn keeps a zero so the fold label can still say how long it took.
             costUsd: 0,
-            ...(status === 'failed' ? { error: error ?? 'The turn failed' } : {}),
+            ...(status === 'failed' ? { error: refusal ?? error ?? 'The turn failed' } : {}),
+            ...(refusal === null ? {} : { schemaRefused: true }),
             ...(code === null ? {} : { code }),
             ...(turnId === null ? {} : { native: { turnId } }),
             ...(limit === null ? {} : { limit })
