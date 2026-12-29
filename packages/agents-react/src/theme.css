@@ -640,9 +640,12 @@
 }
 
 /* A question from an answer and the lines that answer it. `QuotedMessage` draws a sent one the same. */
+/* Inline, or the editor's buffers on either side of the widget would each take a line of their own. */
 .composer-input .cm-quote-text {
-    display: -webkit-box;
+    display: -webkit-inline-box;
+    width: 100%;
     overflow: hidden;
+    vertical-align: top;
     border-radius: 4px;
     color: var(--text-muted);
     white-space: normal;

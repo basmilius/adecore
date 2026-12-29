@@ -52,3 +52,25 @@ test('a quote that lies past the text costs the message nothing', async () => {
     const row = await mountRows([quoted([{ from: 90, to: 99 }], 'Just text')]);
     expect(row.textContent).toContain('Just text');
 });
+
+function answered(answers: readonly string[]): ChatUserItem {
+    const quotes: ChatQuote[] = [];
+    let text = '';
+
+    for (const answer of answers) {
+        const from = text === '' ? 0 : text.length + 2;
+        text += `${text === '' ? '' : '\n\n'}> One\n\n${answer}`;
+        quotes.push({ from, to: from + 5, answer: { from: from + 7, to: from + 7 + answer.length }, source: SOURCE });
+    }
+
+    return quoted(quotes, text);
+}
+
+test('short answers to many questions stay unfolded, and a long answer folds', async () => {
+    const short = await mountRows([answered(['yes', 'no', 'later', 'yes', 'no'])]);
+    expect(short.textContent).not.toContain('Show all');
+    await unmountRows();
+
+    const long = await mountRows([answered(['yes', Array.from({ length: 9 }, () => 'more').join('\n')])]);
+    expect(long.textContent).toContain('Show all');
+});

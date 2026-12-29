@@ -65,7 +65,7 @@ import { threadMenuActions, type ThreadMenuAction } from '../../logic/thread-men
 import { stripMarkdown } from '../../logic/timeline-copy';
 import { toolEntry } from '../../logic/tool-catalog';
 import { toolLine, toolStartedAt, toolSummaryIsPath } from '../../logic/tools';
-import { presentReferences, withoutRanges } from '../../mentions';
+import { presentReferences } from '../../mentions';
 import { useStopTask } from '../../stop-task';
 import { copySelectionWithChips } from '../chip-clipboard';
 import { ATTACHMENT_LIT, ATTACHMENT_NUMBER, ATTACHMENT_TIMES } from '../chips';
@@ -336,8 +336,11 @@ export function UserRow({ chatId, item }: UserRowProps) {
     const [open, setOpen] = useState(false);
     const parts = messageParts(item.text, item.quotes);
     // A question is short already, so only what the person wrote themselves folds a message.
-    const own = withoutRanges(item.text, item.quotes ?? []).trim();
-    const long = own.split('\n').length > USER_FOLD_LINES || own.replace(/ {2,}/g, ' ').length > USER_FOLD_CHARS;
+    const own = parts
+        .map((part) => (part.kind === 'text' ? part : part.quote.answer))
+        .map((range) => (range === undefined ? '' : item.text.slice(range.from, range.to)))
+        .join('\n');
+    const long = own.split('\n').length > USER_FOLD_LINES || own.length > USER_FOLD_CHARS;
     const attachments = item.attachments ?? [];
     const named = namedAttachments(item);
     const [lit, setLit] = useState(NOTHING_LIT);
