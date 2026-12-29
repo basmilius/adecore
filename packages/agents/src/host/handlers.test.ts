@@ -70,7 +70,7 @@ describe('the handlers of a host', () => {
         await handlers['chat.send']({ chatId: 'chat-1', text: 'hello', delivery: 'queue' }, 'client-1');
 
         expect(calls).toEqual([
-            ['send', 'chat-1', 'hello', { delivery: 'queue', mentions: undefined, skills: undefined, chats: undefined, quoteSource: undefined }, undefined]
+            ['send', 'chat-1', 'hello', { delivery: 'queue', mentions: undefined, skills: undefined, chats: undefined, quotes: undefined }, undefined]
         ]);
     });
 

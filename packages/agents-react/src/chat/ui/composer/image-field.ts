@@ -2,7 +2,6 @@ import { CHAT_ATTACHMENTS_MAX_BYTES, CHAT_ATTACHMENTS_MAX_COUNT, type ChatAttach
 import type { ChatAttachmentKind } from '@adecore/agent-contracts';
 import { invertedEffects, isolateHistory } from '@codemirror/commands';
 import {
-    Annotation,
     EditorSelection,
     EditorState,
     MapMode,
@@ -29,9 +28,9 @@ import {
     type ImageRef
 } from '../../image-refs';
 import { sameItems } from '../../logic/same-items';
-
-/* Marks a transaction that brings the editor in line with a value set from outside, so it is not reported back. */
-export const externalChange = Annotation.define<boolean>();
+import type { DraftQuote } from '../../quote';
+import { externalChange } from './external-change';
+import { quotesOf, sameQuoteList, setQuotes } from './quote-field';
 
 /*
  * A place held in the text for files that are still being read. It is no text and no step of the
@@ -520,6 +519,8 @@ interface OutsideDraft {
     text: string;
     attachments: readonly ChatAttachmentUpload[];
     refs: readonly ImageRef[] | null;
+    /* As `refs`: null leaves the quotes the editor holds where they stand. */
+    quotes?: readonly DraftQuote[] | null;
 }
 
 /* The one span that differs, so everything before and after it keeps its place and the ranges there stand. */
@@ -564,7 +565,9 @@ export function syncFromOutside(state: EditorState, draft: OutsideDraft, replace
     const emptied = outside.text === '' && draft.attachments.length === 0 && (doc !== '' || current.uploads.length > 0);
     // Ranges handed in that the editor already holds over the same text set nothing.
     const refs = draft.refs === null || (changes === null && sameRefs(outside.refs, current.refs)) ? null : outside.refs;
-    const fresh = replaced || emptied || refs !== null || current.uploads.some((upload) => !draft.attachments.includes(upload));
+    const quotes = draft.quotes ?? null;
+    const quoted = quotes !== null && !(changes === null && sameQuoteList(quotes, quotesOf(state)));
+    const fresh = replaced || emptied || refs !== null || quoted || current.uploads.some((upload) => !draft.attachments.includes(upload));
 
     if (changes === null && !files && !fresh) {
         return null;
@@ -574,18 +577,21 @@ export function syncFromOutside(state: EditorState, draft: OutsideDraft, replace
         spec: {
             // The end of the document the change leaves, never the length of a text counted somewhere else.
             ...(changes === null ? {} : { changes, selection: { anchor: changes.newLength } }),
-            effects: files || fresh ? setImages.of({ uploads: draft.attachments, refs, fresh, replaced }) : [],
+            effects: [
+                ...(files || fresh ? [setImages.of({ uploads: draft.attachments, refs, fresh, replaced })] : []),
+                ...(quoted ? [setQuotes.of(quotes)] : [])
+            ],
             annotations: [externalChange.of(true), Transaction.addToHistory.of(false)]
         },
         fresh
     };
 }
 
-/* Whether the editor holds the files and ranges a draft says it does. */
+/* Whether the editor holds the files, ranges and quotes a draft says it does. */
 export function holdsImages(state: EditorState, images: DraftImages): boolean {
     const current = imagesOf(state);
 
-    return sameItems(current.uploads, images.attachments) && sameRefs(current.refs, images.refs);
+    return sameItems(current.uploads, images.attachments) && sameRefs(current.refs, images.refs) && sameQuoteList(quotesOf(state), images.quotes ?? []);
 }
 
 export interface ImagesChange {

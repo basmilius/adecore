@@ -9,7 +9,8 @@ import { EditorState, Transaction, type Extension, type TransactionSpec } from '
 import { parse, upload } from '../../attachment-labels.fixture.test';
 import { uploadKey, type ImageRef } from '../../image-refs';
 import { composerEditorExtensions } from './editor';
-import { externalChange, imagesOf, pillsOf, setImages } from './image-field';
+import { externalChange } from './external-change';
+import { imagesOf, pillsOf, setImages } from './image-field';
 
 export { parse, upload };
 

@@ -2,19 +2,9 @@ import { describe, expect, test } from 'bun:test';
 import { CHAT_ATTACHMENTS_MAX_COUNT } from '@adecore/agent-contracts';
 import { EditorSelection, Transaction, type TransactionSpec } from '@codemirror/state';
 import { FILE_PLACEHOLDER, IMAGE_PLACEHOLDER, toWire, uploadKey, type ImageRef } from '../../image-refs';
+import { externalChange } from './external-change';
 import { Draft, parse, stateWith, upload } from './image-draft.fixture.test';
-import {
-    addImages,
-    changeImages,
-    externalChange,
-    imagesChange,
-    imagesOf,
-    pillsOf,
-    releaseImport,
-    reserveImport,
-    setImages,
-    syncFromOutside
-} from './image-field';
+import { addImages, changeImages, imagesChange, imagesOf, pillsOf, releaseImport, reserveImport, setImages, syncFromOutside } from './image-field';
 import { insertAtPlaceHeld } from './insert';
 
 describe('a pill and its picture leave and come back together', () => {

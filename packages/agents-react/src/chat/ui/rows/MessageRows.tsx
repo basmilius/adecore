@@ -11,7 +11,7 @@ import type {
     ChatUserItem,
     ModelSelection
 } from '@adecore/agent-contracts';
-import { isChatImage, numberedFiles, numberedImages, WAITING_NOTE_PREFIX, type ChatAttachmentKind } from '@adecore/agent-contracts';
+import { isChatImage, messageParts, numberedFiles, numberedImages, WAITING_NOTE_PREFIX, type ChatAttachmentKind } from '@adecore/agent-contracts';
 import { Button, Icon, IconButton, messageOf, MiddleTruncate, Spinner, Tooltip, useTickingText } from '@adecore/ui';
 import { formatAgo, formatClock, formatElapsedShort, formatMoment, formatNumber, formatTokens, useFormatLocale } from '@adecore/ui/format';
 import clsx from 'clsx';
@@ -65,10 +65,8 @@ import { threadMenuActions, type ThreadMenuAction } from '../../logic/thread-men
 import { stripMarkdown } from '../../logic/timeline-copy';
 import { toolEntry } from '../../logic/tool-catalog';
 import { toolLine, toolStartedAt, toolSummaryIsPath } from '../../logic/tools';
-import { presentReferences } from '../../mentions';
-import { splitQuote } from '../../quote';
+import { presentReferences, withoutRanges } from '../../mentions';
 import { useStopTask } from '../../stop-task';
-import { jumpToTimelineItem } from '../../timeline-scroll';
 import { copySelectionWithChips } from '../chip-clipboard';
 import { ATTACHMENT_LIT, ATTACHMENT_NUMBER, ATTACHMENT_TIMES } from '../chips';
 import { useOpenForFind } from '../find-reveal';
@@ -88,6 +86,7 @@ import { useReferenceLookup } from '../thread-references';
 import { Elapsed } from '../WorkflowAgentLine';
 import { Line, LineChevron } from './Line';
 import { CARD_FILL, CARD_FRAME, CARD_HEAD, LINE_BODY, LINE_NAME, LINE_SIDE } from './line-look';
+import { QuotedMessage } from './QuotedMessage';
 import { ToolBody } from './WorkRows';
 
 // A long prompt folds so the answer stays in view; the reader can open it.
@@ -335,7 +334,10 @@ function namedAttachments(item: ChatUserItem): Named[] {
 export function UserRow({ chatId, item }: UserRowProps) {
     const { t } = useTranslation('agent-chat');
     const [open, setOpen] = useState(false);
-    const long = item.text.split('\n').length > USER_FOLD_LINES || item.text.length > USER_FOLD_CHARS;
+    const parts = messageParts(item.text, item.quotes);
+    // A question is short already, so only what the person wrote themselves folds a message.
+    const own = withoutRanges(item.text, item.quotes ?? []).trim();
+    const long = own.split('\n').length > USER_FOLD_LINES || own.replace(/ {2,}/g, ' ').length > USER_FOLD_CHARS;
     const attachments = item.attachments ?? [];
     const named = namedAttachments(item);
     const [lit, setLit] = useState(NOTHING_LIT);
@@ -357,25 +359,17 @@ export function UserRow({ chatId, item }: UserRowProps) {
     // Undefined for a kind the text names none of, which the text is then not searched for.
     const pictures = named.some((entry) => entry.kind === 'image') ? named.filter((entry) => entry.kind === 'image').map(pillOf) : undefined;
     const files = named.some((entry) => entry.kind === 'file') ? named.filter((entry) => entry.kind === 'file').map(pillOf) : undefined;
-    const [missing, setMissing] = useState(false);
-    const { keyOf } = useChatScope();
     const lookup = useReferenceLookup(chatId);
     const referenced = [...(item.chats ?? []), ...(item.references ?? [])];
     const references = messageReferenceTokens(item, lookup.items);
     // A chat attached before `#` existed, or a view renamed since a message that kept no names, is not in the text; it stands beside it.
-    const placed = presentReferences(item.text, referenced, references);
+    const placed = presentReferences(own, referenced, references);
     const beside = referenced.filter((id) => !placed.includes(id));
     useOpenForFind(item.id, 'text', setOpen);
-    // A quote only leads somewhere when the message still opens with the blockquote it was sent with.
-    const quoted = item.quoteSource === undefined ? null : splitQuote(item.text);
-    const source = item.quoteSource?.itemId;
 
-    function goToSource(): void {
-        if (source !== undefined) {
-            setMissing(false);
-            jumpToTimelineItem(keyOf(chatId), source, { flash: true, onMissing: () => setMissing(true) });
-        }
-    }
+    const draw = (text: string): ReactNode => (
+        <MessageMarkdown text={text} mentions={item.mentions} skills={item.skills} references={references} pictures={pictures} files={files} />
+    );
 
     return (
         <ReferenceLookupContext value={lookup}>
@@ -416,46 +410,10 @@ export function UserRow({ chatId, item }: UserRowProps) {
                 {item.text !== '' && (
                     <div className="relative max-w-[80%] rounded-2xl bg-surface-active px-3.5 py-2.5 text-sm wrap-anywhere text-text select-text">
                         <div data-find-field="text" className={clsx(long && !open && FOLD)}>
-                            {quoted !== null && source !== undefined ? (
-                                <>
-                                    {/* A div, since the quote is block markdown and a button holds none. */}
-                                    <Tooltip label={t('composer.quote.goToSource')}>
-                                        <div
-                                            role="button"
-                                            tabIndex={0}
-                                            className="mb-2 cursor-pointer rounded-sm border-l-2 border-border-strong pl-2.5 text-text-muted hover:bg-text/5 hover:text-text focus-visible:outline-2 focus-visible:outline-accent-on-surface"
-                                            onClick={goToSource}
-                                            onKeyDown={(e) => {
-                                                if (e.key === 'Enter' || e.key === ' ') {
-                                                    e.preventDefault();
-                                                    goToSource();
-                                                }
-                                            }}
-                                        >
-                                            <MessageMarkdown text={quoted.quote} />
-                                        </div>
-                                    </Tooltip>
-                                    {missing && <div className="mb-2 text-xs text-text-faint">{t('rows.user.quoteGone')}</div>}
-                                    {quoted.rest !== '' && (
-                                        <MessageMarkdown
-                                            text={quoted.rest}
-                                            mentions={item.mentions}
-                                            skills={item.skills}
-                                            references={references}
-                                            pictures={pictures}
-                                            files={files}
-                                        />
-                                    )}
-                                </>
+                            {parts.some((part) => part.kind === 'quote') ? (
+                                <QuotedMessage chatId={chatId} text={item.text} parts={parts} draw={draw} />
                             ) : (
-                                <MessageMarkdown
-                                    text={item.text}
-                                    mentions={item.mentions}
-                                    skills={item.skills}
-                                    references={references}
-                                    pictures={pictures}
-                                    files={files}
-                                />
+                                draw(item.text)
                             )}
                         </div>
                         {long && (

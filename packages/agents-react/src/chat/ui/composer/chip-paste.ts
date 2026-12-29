@@ -1,9 +1,10 @@
-import type { EditorState, TransactionSpec } from '@codemirror/state';
+import type { ChatAttachmentUpload } from '@adecore/agent-contracts';
+import type { EditorState, StateEffect, TransactionSpec } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
 import type { Referable } from '../../../host/references';
 import { uploadBytes } from '../../attachments';
 import type { ChatDraft } from '../../drafts';
-import { placeholderOf, tokenOf, uploadKey, type ImageRef } from '../../image-refs';
+import { placeholderOf, rewritten, tokenOf, uploadKey, type ImageRef } from '../../image-refs';
 import {
     chipRanges,
     clipboardChipsOf,
@@ -15,9 +16,10 @@ import {
     type ReferenceToken,
     type TextRange
 } from '../../mentions';
-import { withPillLabels } from '../chip-clipboard';
+import { movedQuotes, quotesAsMarkdown, type DraftQuote } from '../../quote';
 import { codeRanges } from './editor';
 import { addImages, changeImages, checkDraftRoom, imagesOf, pillsOf } from './image-field';
+import { quotesOf, replaceWithPoints } from './quote-field';
 
 /* What a composer knows of the chips a paste may make: the skills there are and what `#` points at. */
 export interface PasteChoices {
@@ -114,10 +116,16 @@ export function pasteWithChips(view: EditorView, clip: string, copied: Clipboard
 /* Beside the plain text of a copy from a composer: the files its pills name, for a paste into the same draft. */
 export const IMAGE_PILLS_CLIPBOARD_TYPE = 'application/x-adecore-image-pills';
 
-/* Where the labels of the copied pills stand in the copied text, in its order and each with the key of its upload. */
+/*
+ * What a copy from a composer holds beside its plain text: the text as the draft has it, where the labels of its pills
+ * stand in it, in its order and each with the key of its upload, and the quotes in it.
+ */
 export interface ClipboardPills {
     text: string;
     pills: ImageRef[];
+    quotes?: DraftQuote[];
+    /* The plain text, where that is not `text`: with quotes it is the Markdown a message with them is. */
+    plain?: string;
 }
 
 let page: string | null = null;
@@ -171,8 +179,8 @@ export function readImagePillDrag(data: Pick<DataTransfer, 'getData'>): string |
 
 /*
  * What a selection in the editor copies: its text with every pill as the wire's label, so a paste
- * anywhere reads `[Image #2]` or `[File #1]`, and beside it the chips and the pills it holds. Null for a selection
- * that holds neither, which the editor copies itself.
+ * anywhere reads `[Image #2]` or `[File #1]`, its questions as blockquotes, and beside it the chips, the pills and the
+ * quotes it holds. Null for a selection that holds none of them, which the editor copies itself.
  */
 export function copiedFromEditor(
     state: EditorState,
@@ -185,45 +193,46 @@ export function copiedFromEditor(
         return null;
     }
 
-    const raw = state.sliceDoc(from, to);
     const held = pillsOf(state).filter((pill) => pill.from >= from && pill.to <= to);
-    const text = withPillLabels(
-        raw,
-        held.map((pill) => ({ from: pill.from - from, to: pill.to - from, n: pill.n, kind: pill.kind }))
+    const labels = held.map((pill) => tokenOf(pill.kind, pill.n));
+    // Placed by where each pill stood, never searched for in the text: a label a person typed reads the same.
+    const copy = rewritten(
+        state.sliceDoc(from, to),
+        held.map((pill) => ({ from: pill.from - from, to: pill.to - from })),
+        (index) => labels[index]!
     );
 
-    const chips = clipboardChipsOf(text, tokenizeChips(text, draft.mentions, draft.skills, references));
+    const { quotes } = movedQuotes(
+        quotesOf(state).filter((quote) => from <= quote.from && quote.to < to),
+        (place) => copy.at(Math.min(place, to) - from)
+    );
 
-    if (!hasClipboardChips(chips) && held.length === 0) {
+    const plain = quotes === undefined ? copy.text : quotesAsMarkdown({ text: copy.text, quotes }, { all: true }).text;
+    const chips = clipboardChipsOf(plain, tokenizeChips(plain, draft.mentions, draft.skills, references));
+
+    if (!hasClipboardChips(chips) && held.length === 0 && quotes === undefined) {
         return null;
     }
 
-    const pills: ImageRef[] = [];
-    let grown = 0;
+    const pills = held.map((pill, index) => {
+        const start = copy.at(pill.from - from);
 
-    // Each label stands where its pill stood, moved by how much the labels before it are longer than the placeholders they replaced.
-    // Never searched for in the text: a label a person typed reads the same.
-    for (const pill of held) {
-        const length = tokenOf(pill.kind, pill.n).length;
-        const at = pill.from - from + grown;
+        return { from: start, to: start + labels[index]!.length, key: pill.key };
+    });
 
-        pills.push({ from: at, to: at + length, key: pill.key });
-        grown += length - (pill.to - pill.from);
-    }
-
-    return { chips, pills: { text, pills } };
+    return { chips, pills: { text: copy.text, pills, ...(quotes === undefined ? {} : { quotes, plain }) } };
 }
 
 export function writeClipboardPills(data: Pick<DataTransfer, 'setData'>, pills: ClipboardPills): void {
-    data.setData('text/plain', pills.text);
+    data.setData('text/plain', pills.plain ?? pills.text);
 
-    if (pills.pills.length > 0) {
+    if (pills.pills.length > 0 || pills.quotes !== undefined) {
         data.setData(IMAGE_PILLS_CLIPBOARD_TYPE, remember(pills));
     }
 }
 
 /*
- * The pills of a paste, or null when it has none, they were copied in another window, or its plain
+ * The pills and quotes of a paste, or null when it has none, they were copied in another window, or its plain
  * text is no longer the text they were copied with. Whether a key still names a picture of this draft
  * is for the draft to say.
  */
@@ -231,7 +240,7 @@ export function readClipboardPills(data: Pick<DataTransfer, 'getData'>): Clipboa
     const copy = remembered.get(data.getData(IMAGE_PILLS_CLIPBOARD_TYPE)) as ClipboardPills | string | undefined;
     const plain = data.getData('text/plain').replace(/\r\n/g, '\n');
 
-    if (copy === undefined || typeof copy === 'string' || copy.text !== plain) {
+    if (copy === undefined || typeof copy === 'string' || (copy.plain ?? copy.text) !== plain) {
         return null;
     }
 
@@ -241,7 +250,8 @@ export function readClipboardPills(data: Pick<DataTransfer, 'getData'>): Clipboa
 /*
  * A paste of copied pills into the draft they came from: each label whose file the draft holds, or
  * held until a cut took it, is a pill of that file again, so a copy names it twice and a cut moves
- * it. A label whose file is gone, or no longer fits, stays the text it is. Null when no label is a pill here.
+ * it. A label whose file is gone, or no longer fits, stays the text it is, and a quote is one again. Null when
+ * the paste is plain text here.
  */
 export function pastePills(state: EditorState, clip: ClipboardPills): TransactionSpec | null {
     const { uploads, bin } = imagesOf(state);
@@ -257,39 +267,35 @@ export function pastePills(state: EditorState, clip: ClipboardPills): Transactio
 
     const binned = new Map(fits.map((entry) => [uploadKey(entry.upload), entry.upload]));
     const { from, to } = state.selection.main;
-    const refs: ImageRef[] = [];
-    const restore: Array<{ key: string; index: number }> = [];
-    let text = '';
-    let cursor = 0;
+    const uploadOf = (pill: ImageRef): ChatAttachmentUpload | undefined => held.get(pill.key) ?? binned.get(pill.key);
+    const pills = clip.pills.filter((pill) => uploadOf(pill) !== undefined);
 
-    for (const pill of clip.pills) {
-        const upload = held.get(pill.key) ?? binned.get(pill.key);
-
-        if (upload === undefined) {
-            continue;
-        }
-
-        const placeholder = placeholderOf(upload);
-
-        if (!held.has(pill.key) && !restore.some((entry) => entry.key === pill.key)) {
-            restore.push({ key: pill.key, index: uploads.length + restore.length });
-        }
-
-        text += clip.text.slice(cursor, pill.from);
-        refs.push({ from: from + text.length, to: from + text.length + placeholder.length, key: pill.key });
-        text += placeholder;
-        cursor = pill.to;
-    }
-
-    if (refs.length === 0) {
+    if (pills.length === 0 && clip.quotes === undefined) {
         return null;
     }
 
-    text += clip.text.slice(cursor);
+    const placeholders = pills.map((pill) => placeholderOf(uploadOf(pill)!));
+    const { text, at } = rewritten(clip.text, pills, (index) => placeholders[index]!);
+    const back = [...new Set(pills.map((pill) => pill.key))].filter((key) => !held.has(key));
+    const restore = back.map((key, index) => ({ key, index: uploads.length + index }));
+
+    const effects = (start: number): Array<StateEffect<unknown>> => {
+        const refs = pills.map((pill, index) => {
+            const place = start + at(pill.from);
+
+            return { from: place, to: place + placeholders[index]!.length, key: pill.key };
+        });
+
+        return refs.length === 0 ? [] : [changeImages.of({ restore, revive: [], remove: [] }), addImages.of({ uploads: [], refs })];
+    };
+
+    if (clip.quotes !== undefined) {
+        return replaceWithPoints(state, { text, ...movedQuotes(clip.quotes, at) }, effects);
+    }
 
     return {
         changes: { from, to, insert: text },
-        effects: [changeImages.of({ restore, revive: [], remove: [] }), addImages.of({ uploads: [], refs })],
+        effects: effects(from),
         selection: { anchor: from + text.length },
         scrollIntoView: true,
         userEvent: 'input.paste'

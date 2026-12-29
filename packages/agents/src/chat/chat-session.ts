@@ -12,7 +12,7 @@ import type {
     ChatNoteItem,
     ChatNoteMessage,
     ChatQueuedMessage,
-    ChatQuoteSource,
+    ChatQuote,
     ChatSecretItem,
     ChatSkill,
     ChatSubagentItem,
@@ -26,7 +26,7 @@ import type {
     ModelSelection,
     RuntimeMode
 } from '@adecore/agent-contracts';
-import { ENDED_NOTE_PREFIX, HOST_TASK_ORIGIN, notResumedNote, scheduledWakeupAt } from '@adecore/agent-contracts';
+import { ENDED_NOTE_PREFIX, HOST_TASK_ORIGIN, notResumedNote, scheduledWakeupAt, standingQuotes } from '@adecore/agent-contracts';
 import { resolveUiChoice, UI_FENCE_LANGUAGE, UiFailure } from '@adecore/intelligent-ui';
 import { asError } from '@adecore/utils/errors';
 import { AgentTimeoutError, ResumeFailedError, type BackendEvent, type BackendLaunch, type ChatBackend, type TurnInput } from '../backends/backend.ts';
@@ -209,7 +209,7 @@ export interface ChatSendExtras {
     mentions?: string[];
     skills?: string[];
     chats?: string[];
-    quoteSource?: ChatQuoteSource;
+    quotes?: ChatQuote[];
     attachments?: ChatAttachment[];
     references?: string[];
 
@@ -273,12 +273,12 @@ function joinedParts(parts: readonly (string | null)[]): string | null {
 }
 
 /* What a person picked with a message, as the queue keeps it: without the fields that hold nothing. */
-function queuedPicks(extras: ChatSendExtras): Pick<ChatQueuedMessage, 'mentions' | 'skills' | 'chats' | 'quoteSource' | 'attachments' | 'references'> {
+function queuedPicks(extras: ChatSendExtras): Pick<ChatQueuedMessage, 'mentions' | 'skills' | 'chats' | 'quotes' | 'attachments' | 'references'> {
     return {
         ...(extras.mentions?.length ? { mentions: extras.mentions } : {}),
         ...(extras.skills?.length ? { skills: extras.skills } : {}),
         ...(extras.chats?.length ? { chats: extras.chats } : {}),
-        ...(extras.quoteSource ? { quoteSource: extras.quoteSource } : {}),
+        ...(extras.quotes?.length ? { quotes: extras.quotes } : {}),
         ...(extras.attachments?.length ? { attachments: extras.attachments } : {}),
         ...(extras.references?.length ? { references: extras.references } : {})
     };
@@ -723,7 +723,7 @@ export class ChatSession {
 
     /* Internal follow-ups wait for a new turn. User input goes through `sendInput`, which can steer native work. */
     send(text: string, sent: ChatSendExtras = {}): { queued: boolean; turnId: string } {
-        const extras = this.vetted(sent);
+        const extras = this.vetted(text, sent);
         const turnId = newId('turn');
 
         // Behind whatever still waits (a CLI that crashed leaves its queue), so everything goes out in the order it was sent.
@@ -886,16 +886,17 @@ export class ChatSession {
         this.options.persist();
     }
 
-    /* A quote whose source is no reply of this thread is sent as the plain text it is; the message itself is never refused for it. */
-    private vetted(extras: ChatSendExtras): ChatSendExtras {
-        if (extras.quoteSource === undefined || this.thread.get(extras.quoteSource.itemId)?.kind === 'assistant') {
+    /* A quote outside the text is dropped, and so is a source that is no reply of this thread; the message itself is never refused for either. */
+    private vetted(text: string, extras: ChatSendExtras): ChatSendExtras {
+        if (extras.quotes === undefined) {
             return extras;
         }
 
-        const plain = { ...extras };
-        delete plain.quoteSource;
+        const quotes = standingQuotes(text, extras.quotes).map(({ source, ...quote }) =>
+            source === undefined || this.thread.get(source.itemId)?.kind !== 'assistant' ? quote : { ...quote, source }
+        );
 
-        return plain;
+        return { ...extras, quotes };
     }
 
     /* The chats and views a message pointed at as the host names them; without a host's `references` they are dropped. */
@@ -909,7 +910,7 @@ export class ChatSession {
     }
 
     async sendInput(text: string, sent: ChatSendExtras = {}): Promise<{ queued: boolean; turnId: string }> {
-        const extras = this.vetted(sent);
+        const extras = this.vetted(text, sent);
         const backend = this.backend;
         const turnId = this.info.activeTurnId;
 
@@ -997,7 +998,7 @@ export class ChatSession {
                     skills: extras.skills,
                     chats: attached.chats,
                     attachments: extras.attachments,
-                    ...(extras.quoteSource ? { quoteSource: extras.quoteSource } : {}),
+                    ...(extras.quotes?.length ? { quotes: extras.quotes } : {}),
                     ...(attached.references.length > 0 ? { references: attached.references } : {}),
                     ...keptNames(attached.names),
                     ...(extras.requestId === undefined ? {} : { requestId: extras.requestId })
@@ -1048,7 +1049,7 @@ export class ChatSession {
             return null;
         }
 
-        const extras = this.vetted(sent);
+        const extras = this.vetted(text, sent);
 
         const message: ChatQueuedMessage = {
             id: old.id,
@@ -1160,7 +1161,7 @@ export class ChatSession {
                 chats: next.chats,
                 attachments: next.attachments,
                 uiChoice: next.uiChoice,
-                quoteSource: next.quoteSource,
+                quotes: next.quotes,
                 references: next.references,
                 requestId: next.requestId,
                 brief
@@ -2687,7 +2688,7 @@ export class ChatSession {
                     chats,
                     attachments,
                     ...(extras.uiChoice ? { uiChoice: extras.uiChoice } : {}),
-                    ...(extras.quoteSource ? { quoteSource: extras.quoteSource } : {}),
+                    ...(extras.quotes?.length ? { quotes: extras.quotes } : {}),
                     ...(extras.references?.length ? { references: extras.references } : {}),
                     ...keptNames(extras.referenceNames),
                     ...(extras.requestId === undefined ? {} : { requestId: extras.requestId })

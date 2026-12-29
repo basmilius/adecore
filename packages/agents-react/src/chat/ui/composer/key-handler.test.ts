@@ -78,7 +78,9 @@ describe('composerKeyHandler', () => {
             toggleStash: () => {},
             submit: (how) => sent.push(how),
             cancelEdit: () => false,
-            cancelImport: () => false
+            cancelImport: () => false,
+            holdPoints: () => false,
+            pointsHeld: false
         });
     }
 

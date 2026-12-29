@@ -9,7 +9,6 @@ import {
     IMAGE_PLACEHOLDER,
     imageNumbers,
     restoredImageRefs,
-    shiftImageRefs,
     storedImageRefs,
     toWire,
     uploadKey,
@@ -495,10 +494,6 @@ describe('a stored draft', () => {
         // A range that points at a file of the other kind no longer fits its text.
         expect(restoredImageRefs(stored.text, [{ from: 0, to: 7, at: 0 }], stored.attachments)).toEqual([]);
     });
-});
-
-test('ranges move with the text put before them', () => {
-    expect(shiftImageRefs([{ from: 1, to: 8, key: 'k' }], 5)).toEqual([{ from: 6, to: 13, key: 'k' }]);
 });
 
 describe('the strip of a draft', () => {

@@ -1,18 +1,18 @@
 import { Button, Icon, Surface } from '@adecore/ui';
-import { Quote } from 'lucide-react';
-import { useEffect, useState, type RefObject } from 'react';
+import { formatNumber } from '@adecore/ui/format';
+import { Quote, TextQuote } from 'lucide-react';
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
-import { selectedAnswerQuote, type QuoteTaker } from './quote-selection';
+import { selectedAnswerQuote, type AnswerSelection, type QuoteTaker } from './quote-selection';
 
 const GAP_PX = 6;
-// Keeps the button's middle far enough from the edges that it never sticks out of the thread.
-const EDGE_PX = 40;
+const EDGE_PX = 8;
 
-interface Offer {
-    quote: string;
-    itemId: string | null;
+interface Offer extends AnswerSelection {
     x: number;
     y: number;
+    /* How wide the frame is that the offer stays inside. */
+    width: number;
 }
 
 /* The last line the range covers. A triple-click ends on an empty rect at the start of the next row. */
@@ -23,8 +23,9 @@ function lastLineOf(range: Range): DOMRect | null {
 }
 
 /*
- * A button under a selection in an answer that hands it to the composer. It shows once the pointer is
- * up: quoting on the selection alone grew the composer mid-drag and moved the thread under the pointer.
+ * What a selection in an answer can become in the composer: a quote, and with several items of a list
+ * in it a reply per point. It shows once the pointer is up: quoting on the selection alone grew the
+ * composer mid-drag and moved the thread under the pointer.
  */
 export function QuoteButton({
     thread,
@@ -37,6 +38,12 @@ export function QuoteButton({
 }) {
     const { t } = useTranslation('agent-chat');
     const [offer, setOffer] = useState<Offer | null>(null);
+    const [width, setWidth] = useState(0);
+    const surfaceRef = useRef<HTMLDivElement>(null);
+
+    useLayoutEffect(() => {
+        setWidth(surfaceRef.current?.offsetWidth ?? 0);
+    }, [offer]);
 
     useEffect(() => {
         let pressed = false;
@@ -56,9 +63,8 @@ export function QuoteButton({
             const bounds = box.getBoundingClientRect();
             // The canvas may zoom the cell; the button is placed in the frame's own pixels.
             const zoom = box.offsetWidth > 0 ? bounds.width / box.offsetWidth : 1;
-            const x = Math.min(Math.max((line.right - bounds.left) / zoom, EDGE_PX), box.offsetWidth - EDGE_PX);
             const y = (line.bottom - bounds.top) / zoom + GAP_PX;
-            setOffer({ quote: quote.text, itemId: quote.itemId, x: Math.round(x), y: Math.round(y) });
+            setOffer({ ...quote, x: (line.right - bounds.left) / zoom, y: Math.round(y), width: box.offsetWidth });
         };
 
         const press = (): void => {
@@ -98,21 +104,37 @@ export function QuoteButton({
         return null;
     }
 
+    const take = (quotes: readonly string[]): void => {
+        document.getSelection()?.removeAllRanges();
+        taker.current?.(quotes, offer.itemId);
+        setOffer(null);
+    };
+
+    // By its left edge, on a whole pixel, so the words in it never blur.
+    const left = Math.round(Math.max(EDGE_PX, Math.min(offer.x - width / 2, offer.width - width - EDGE_PX)));
+
     return (
         <Surface
-            render={<Button size="sm" />}
-            className="absolute z-10 -translate-x-1/2 select-none"
-            style={{ left: offer.x, top: offer.y }}
+            ref={surfaceRef}
+            className="absolute z-10 flex w-max items-center gap-0.5 p-0.5 select-none"
+            style={{ left, top: offer.y }}
             // Pressing a button moves the selection, and the selection is what it quotes.
             onMouseDown={(e) => e.preventDefault()}
-            onClick={() => {
-                document.getSelection()?.removeAllRanges();
-                taker.current?.(offer.quote, offer.itemId);
-                setOffer(null);
-            }}
         >
-            <Icon icon={Quote} size={12} />
-            {t('composer.quote.add')}
+            <Button size="sm" variant="ghost" onClick={() => take([offer.text])}>
+                <Icon icon={Quote} size={12} />
+                {t('composer.quote.add')}
+            </Button>
+            {offer.points.length > 0 && (
+                <>
+                    <span className="h-4 w-px bg-border" aria-hidden />
+                    <Button size="sm" variant="ghost" onClick={() => take(offer.points)}>
+                        <Icon icon={TextQuote} size={12} />
+                        {t('composer.quote.perPoint')}
+                        <span className="text-text-faint tabular-nums">{formatNumber(offer.points.length)}</span>
+                    </Button>
+                </>
+            )}
         </Surface>
     );
 }

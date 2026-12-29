@@ -1,12 +1,13 @@
 import type { ChatSendExtras } from '../../../chat-client';
 import { type Referables } from '../../../host/references';
 import { referenceTokens } from '../../chat-references';
-import { presentMentions, presentReferences, presentSkills } from '../../mentions';
+import { presentMentions, presentReferences, presentSkills, withoutRanges } from '../../mentions';
 import type { PromptDraft } from './use-prompt-menus';
 
 /* What a prompt still holds of what was picked in it, as a send of the composer carries it. */
 export function promptPicks(value: PromptDraft, referables: Referables): Pick<ChatSendExtras, 'mentions' | 'skills' | 'chats' | 'references'> {
-    const text = value.text.trim();
+    // The words of a quote are not the person's, so what they spell is no pick.
+    const text = withoutRanges(value.text, value.quotes ?? []).trim();
     const tokens = referenceTokens([...value.chats, ...value.references], referables.items, value.referenceNames);
 
     return {

@@ -1,12 +1,13 @@
-import type { ChatAttachment, ChatAttachmentKind, ChatAttachmentUpload, ChatUserItem } from '@adecore/agent-contracts';
+import type { ChatAttachment, ChatAttachmentKind, ChatAttachmentUpload, ChatQuote, ChatUserItem } from '@adecore/agent-contracts';
 import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useChatHost } from '../../../host/host';
 import { useChatScope } from '../../../scope';
 import { useChatRow } from '../../../state/chats';
 import { readStoredAttachments } from '../../attachments';
-import { draftWithLineFeeds, takeBackIntoDraft, type ChatDraft } from '../../drafts';
-import { fromWire, readableLabels } from '../../image-refs';
+import { draftWithLineFeeds, sameQuotes, sentDraft, takeBackIntoDraft, type ChatDraft } from '../../drafts';
+import { readableLabels } from '../../image-refs';
+import { quotesAsDraft } from '../../quote';
 import type { ComposerDraft } from './use-composer-draft';
 
 // How many sent prompts the arrow keys walk back through, per chat.
@@ -28,6 +29,7 @@ export interface PromptHistory {
 interface SentPrompt {
     id: string;
     text: string;
+    quotes?: ChatQuote[];
     picks: Pick<ChatDraft, 'mentions' | 'skills' | 'chats' | 'references' | 'referenceNames'>;
     attachments: readonly ChatAttachment[];
 }
@@ -36,6 +38,7 @@ function sentPrompt(item: ChatUserItem): SentPrompt {
     return {
         id: item.id,
         text: item.text,
+        ...(item.quotes === undefined ? {} : { quotes: item.quotes }),
         picks: {
             mentions: item.mentions ?? [],
             skills: item.skills ?? [],
@@ -58,12 +61,7 @@ interface Walk {
 
 /* Whether the box still holds a recalled prompt as it was put there, without an edit, a quote or a message that came back. */
 function stillShows(draft: ChatDraft, shown: ChatDraft): boolean {
-    return (
-        draft.text === shown.text &&
-        draft.quote === shown.quote &&
-        draft.quoteSource === shown.quoteSource &&
-        draft.attachments.length === shown.attachments.length
-    );
+    return draft.text === shown.text && sameQuotes(draft.quotes, shown.quotes) && draft.attachments.length === shown.attachments.length;
 }
 
 /*
@@ -77,14 +75,16 @@ function recalledDraft(
     wordOf: (kind: ChatAttachmentKind, n: number) => string
 ): ChatDraft {
     if (uploads !== null) {
-        const named = takeBackIntoDraft(before, { ...prompt.picks, ...fromWire(prompt.text, uploads), attachments: uploads });
+        const named = takeBackIntoDraft(before, { ...sentDraft(prompt, uploads), ...prompt.picks });
 
         if (named.rejected.length === 0) {
             return named.draft;
         }
     }
 
-    return takeBackIntoDraft(before, { ...prompt.picks, text: readableLabels(prompt.text, prompt.attachments, wordOf), attachments: [] }).draft;
+    const words = quotesAsDraft(readableLabels(prompt.text, prompt.attachments, wordOf, prompt.quotes));
+
+    return takeBackIntoDraft(before, { ...prompt.picks, ...words, attachments: [] }).draft;
 }
 
 /* The prompts sent in this chat, for the arrow keys to put back in an empty box with the files they were sent with. */

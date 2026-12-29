@@ -486,7 +486,8 @@
 /* The chat composer is a CodeMirror editor, whose base theme lands in an unlayered style tag at
    mount. These rules stay unlayered too, and carry one class more than the theme's selectors. */
 .composer-input .cm-editor {
-    max-height: 200px;
+    /* A thread hands down 40% of its height (`Timeline`); a composer anywhere else keeps this. */
+    max-height: var(--composer-max-height, 200px);
 }
 .composer-input .cm-editor.cm-focused {
     outline: none;
@@ -636,6 +637,40 @@
     padding-bottom: 4px;
     border-bottom-left-radius: 6px;
     border-bottom-right-radius: 6px;
+}
+
+/* A question from an answer and the lines that answer it. `QuotedMessage` draws a sent one the same. */
+.composer-input .cm-quote-text {
+    display: -webkit-box;
+    overflow: hidden;
+    border-radius: 4px;
+    color: var(--text-muted);
+    white-space: normal;
+    overflow-wrap: anywhere;
+    cursor: text;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+}
+.composer-input .cm-quote-selected .cm-quote-text {
+    background: var(--selection);
+}
+.composer-input .cm-content .cm-line.cm-answer {
+    position: relative;
+    margin-left: 22px;
+}
+.composer-input .cm-content .cm-line.cm-answer-first::before {
+    content: '';
+    position: absolute;
+    top: 4px;
+    left: -22px;
+    width: 14px;
+    height: 14px;
+    background: var(--text-muted);
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m15 10 5 5-5 5'/%3E%3Cpath d='M20 15H8.5a4.5 4.5 0 0 1 0-9H11'/%3E%3C/svg%3E")
+        center / contain no-repeat;
+}
+.composer-input .cm-content .cm-line.cm-quote-gap {
+    padding-top: 8px;
 }
 
 /* The empty thread's scene: a question that goes out, and the model typing before its answer stands. */

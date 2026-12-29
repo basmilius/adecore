@@ -1,5 +1,6 @@
 import type { MouseEvent, PointerEvent } from 'react';
 import type { ComposerInputHandle } from '../ComposerInput';
+import { lineBesidePoints } from './quote-field';
 
 /* Anything with an action of its own; `data-composer-action` marks one a role cannot name, such as a control of the host's. */
 const ACTIONS = [
@@ -57,7 +58,10 @@ export function pointSurface(event: PointerEvent<HTMLDivElement>): void {
     event.currentTarget.toggleAttribute('data-text-cursor', surfacePartOf(event.target, event.currentTarget) !== 'action');
 }
 
-/* A press on the space around the text field writes at the end of the text. */
+/*
+ * A press on the space around the text field writes at the end of the text. Where the text ends in an answer, or
+ * opens with a question and the press is above it, that is a line of free text of its own.
+ */
 export function pressSurface(event: MouseEvent<HTMLDivElement>, input: ComposerInputHandle | null): void {
     if (event.button !== 0 || event.defaultPrevented || surfacePartOf(event.target, event.currentTarget) !== 'surface') {
         return;
@@ -65,5 +69,12 @@ export function pressSurface(event: MouseEvent<HTMLDivElement>, input: ComposerI
 
     // Nothing around the field selects, so the default would only blur it on the way, closing its picker and lifting a held prompt card.
     event.preventDefault();
-    input?.setCaret(Infinity);
+    const field = event.currentTarget.querySelector('.cm-content');
+    const added = input?.edit((state) => (field === null ? null : lineBesidePoints(state, field.getBoundingClientRect(), event.clientY)));
+
+    if (added === true) {
+        input?.focus();
+    } else {
+        input?.setCaret(Infinity);
+    }
 }

@@ -8,6 +8,7 @@ import { withLineFeeds, type DraftImages } from '../image-refs';
 import { composerEditorExtensions, externalChange, restartHistory } from './composer/editor';
 import { holdsImages, imagesChange, imagesOf, NOTHING_CHANGED, syncFromOutside, type ImagesChange } from './composer/image-field';
 import { insertAtSelection, insertSigil } from './composer/insert';
+import { quotesOf } from './composer/quote-field';
 
 export interface ComposerInputHandle {
     focus(): void;
@@ -51,7 +52,7 @@ interface ComposerInputProps {
      */
     value: string;
     /*
-     * The files of the draft and where its text names a picture. The editor is where both live, so hand
+     * The files of the draft, where its text names a picture and what it quotes. The editor is where they live, so hand
      * back what `onImagesChange` reported and keep each list's reference while it did not change. A new
      * list of ranges is a draft set from outside. Without it the editor holds no file.
      */
@@ -81,11 +82,17 @@ const NO_EXTENSIONS: Extension = [];
 
 const NO_ARIA: Readonly<Record<string, string>> = {};
 
-const NO_IMAGES: DraftImages = { attachments: [], refs: [] };
+const NO_IMAGES: DraftImages = { attachments: [], refs: [], quotes: [] };
 
 interface Reported extends DraftImages {
     text: string;
     draftId: string | number | undefined;
+}
+
+function heldBy(state: EditorState): Required<DraftImages> {
+    const { uploads, refs } = imagesOf(state);
+
+    return { attachments: uploads, refs, quotes: quotesOf(state) };
 }
 
 /*
@@ -104,10 +111,11 @@ function reconcile(
     const another = draftId !== last.draftId;
     let replaced = false;
 
-    if (another || text !== last.text || images.attachments !== last.attachments || images.refs !== last.refs) {
+    if (another || text !== last.text || images.attachments !== last.attachments || images.refs !== last.refs || images.quotes !== last.quotes) {
         const refs = another || images.refs !== last.refs ? images.refs : null;
-        const synced = syncFromOutside(view.state, { text, attachments: images.attachments, refs }, another);
-        reported.current = { text, attachments: images.attachments, refs: images.refs, draftId };
+        const quotes = another || images.quotes !== last.quotes ? (images.quotes ?? []) : null;
+        const synced = syncFromOutside(view.state, { text, attachments: images.attachments, refs, quotes }, another);
+        reported.current = { ...images, text, draftId };
 
         if (synced !== null) {
             view.dispatch(synced.spec);
@@ -121,9 +129,9 @@ function reconcile(
 
     // Also for a draft that was replaced by one the editor holds as given: whoever offered to undo a step of the old one hears it is gone.
     if (replaced || !holdsImages(view.state, reported.current)) {
-        const now = imagesOf(view.state);
-        reported.current = { ...reported.current, attachments: now.uploads, refs: now.refs };
-        draft.handlers.onImagesChange?.({ attachments: now.uploads, refs: now.refs }, NOTHING_CHANGED);
+        const now = heldBy(view.state);
+        reported.current = { ...reported.current, ...now };
+        draft.handlers.onImagesChange?.(now, NOTHING_CHANGED);
     }
 }
 
@@ -164,7 +172,7 @@ export function ComposerInput({
 
     const latest = useRef({ value, images, draftId, handlers });
     // What the editor last reported. The parent handing that back is catching up, not setting a value of its own.
-    const reported = useRef<Reported>({ text: value, attachments: images.attachments, refs: images.refs, draftId });
+    const reported = useRef<Reported>({ ...images, text: value, draftId });
 
     useLayoutEffect(() => {
         latest.current = { value, images, draftId, handlers };
@@ -222,9 +230,9 @@ export function ComposerInput({
                                 current.onBlur?.();
                             }
 
-                            const before = imagesOf(update.startState);
-                            const now = imagesOf(update.state);
-                            const files = before.uploads !== now.uploads || before.refs !== now.refs;
+                            const before = heldBy(update.startState);
+                            const now = heldBy(update.state);
+                            const files = before.attachments !== now.attachments || before.refs !== now.refs || before.quotes !== now.quotes;
 
                             if ((!update.docChanged && !update.selectionSet && !files) || update.transactions.some((tr) => tr.annotation(externalChange))) {
                                 return;
@@ -241,11 +249,8 @@ export function ComposerInput({
                             }
 
                             if (files) {
-                                reported.current = { ...reported.current, attachments: now.uploads, refs: now.refs };
-                                current.onImagesChange?.(
-                                    { attachments: now.uploads, refs: now.refs },
-                                    imagesChange(update.startState, update.state, update.transactions)
-                                );
+                                reported.current = { ...reported.current, ...now };
+                                current.onImagesChange?.(now, imagesChange(update.startState, update.state, update.transactions));
                             }
                         })
                     ]
@@ -259,7 +264,7 @@ export function ComposerInput({
         // A new editor holds the text and no file yet. The files reach it below as a change of their own rather than
         // as part of its configuration, which would keep every upload it started on for as long as the editor lives.
         if (resume === null) {
-            reported.current = { text: latest.current.value, attachments: NO_IMAGES.attachments, refs: NO_IMAGES.refs, draftId: latest.current.draftId };
+            reported.current = { ...NO_IMAGES, text: latest.current.value, draftId: latest.current.draftId };
         }
 
         // A state kept through a hidden stretch, or a draft read from storage, may hold other ranges than it was handed.

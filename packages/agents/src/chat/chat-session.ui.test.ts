@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from 'bun:test';
-import type { ChatEvent, ChatItem } from '@adecore/agent-contracts';
+import type { ChatEvent, ChatItem, ChatQuote } from '@adecore/agent-contracts';
 import { compileUiBlock, evaluateUiBlock } from '@adecore/intelligent-ui';
 import { ManualClock } from '../testing/manual-clock.ts';
 import { flush, rig } from './chat-session.fixture.test.ts';
@@ -220,50 +220,58 @@ describe('choices from saved UI blocks', () => {
     });
 });
 
-describe('the source of a quote', () => {
+describe('the quotes of a message', () => {
     const reply: ChatItem = { id: 'answer', kind: 'assistant', createdAt: 5, turnId: null, streaming: false, text: 'An earlier reply' };
     const quoted = '> An earlier\n\nWhy?';
+    const place = { from: 0, to: 12, answer: { from: 14, to: 18 } };
+    const quote: ChatQuote = { ...place, source: { kind: 'reply', itemId: 'answer' } };
 
     function userItems(run: ReturnType<typeof rig>) {
         return run.session.thread.list().filter((item) => item.kind === 'user');
     }
 
-    test('is written on the user item', async () => {
+    test('are written on the user item', async () => {
         const run = rig({ items: [reply] });
-        run.session.send(quoted, { quoteSource: { itemId: 'answer' } });
+        run.session.send(quoted, { quotes: [quote] });
         await flush();
-        expect(userItems(run)[0]).toMatchObject({ text: quoted, quoteSource: { itemId: 'answer' } });
+        expect(userItems(run)[0]).toMatchObject({ text: quoted, quotes: [quote] });
         await run.session.dispose();
     });
 
-    test('survives the queue', async () => {
+    test('survive the queue and an edit of the queued message', async () => {
         const run = rig({ items: [reply] });
         run.session.send('original');
         await flush();
-        run.session.send(quoted, { quoteSource: { itemId: 'answer' } });
-        expect(run.session.info.queue?.[0]?.quoteSource).toEqual({ itemId: 'answer' });
+        run.session.send(quoted, { quotes: [quote] });
+        expect(run.session.info.queue?.[0]?.quotes).toEqual([quote]);
+        run.session.editQueued(run.session.info.queue![0]!.id, quoted, { quotes: [quote] });
         run.event({ type: 'turn.done', state: 'done', costUsd: 0 });
         await flush();
-        expect(userItems(run).find((item) => item.text === quoted)).toMatchObject({ quoteSource: { itemId: 'answer' } });
+        expect(userItems(run).find((item) => item.text === quoted)).toMatchObject({ quotes: [quote] });
         await run.session.dispose();
     });
 
-    test('is kept when the message steers a running turn', async () => {
+    test('are kept when the message steers a running turn', async () => {
         const run = rig({ items: [reply] });
         run.backend.steerTurn = async () => true;
         run.session.send('original');
         await flush();
-        await run.session.sendInput(quoted, { delivery: 'steer', quoteSource: { itemId: 'answer' } });
-        expect(userItems(run).find((item) => item.text === quoted)).toMatchObject({ quoteSource: { itemId: 'answer' } });
+        await run.session.sendInput(quoted, { delivery: 'steer', quotes: [quote] });
+        expect(userItems(run).find((item) => item.text === quoted)).toMatchObject({ quotes: [quote] });
         await run.session.dispose();
     });
 
-    test('is dropped for an item that is no reply, and the message still goes out', async () => {
+    test('lose a source that is no reply and a range outside the text, and the message still goes out', async () => {
         const run = rig({ items: [reply] });
-        run.session.send(quoted, { quoteSource: { itemId: 'nowhere' } });
+        run.session.send(quoted, {
+            quotes: [
+                { ...place, source: { kind: 'reply', itemId: 'nowhere' } },
+                { from: 14, to: 90 }
+            ]
+        });
         await flush();
         expect(run.sent.map((input) => input.text)).toEqual([quoted]);
-        expect(userItems(run)[0]).not.toHaveProperty('quoteSource');
+        expect(userItems(run)[0]?.quotes).toEqual([place]);
         await run.session.dispose();
     });
 });
