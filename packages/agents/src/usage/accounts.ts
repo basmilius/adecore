@@ -43,7 +43,7 @@ function usageAccount({ id, kind, label, color }: MachineAccount): UsageAccount 
     return { id, kind, label, ...(color === undefined ? {} : { color }) };
 }
 
-/* What the usage page may filter by: every account, whether it is on or signed in or not, since what it spent still counts. */
+/* What the usage page may filter by: every account, whether it is on or signed in or not, since what it spent still counts. `UsageService` leaves out a default account that spent nothing. */
 export function usageAccountsOf(service: ProviderAccountsService, nameOf: (kind: UsageProvider) => string): UsageAccount[] {
     return machineAccounts(service.snapshot(), nameOf).map(usageAccount);
 }

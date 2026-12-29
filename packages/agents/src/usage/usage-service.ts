@@ -27,21 +27,27 @@ interface UsageServiceOptions {
     accounts?: () => UsageAccount[];
 }
 
-/* The accounts of the machine, and after them any a record names that the machine no longer has, under its id. */
-function withRecordAccounts(accounts: UsageAccount[], records: readonly UsageRecord[]): UsageAccount[] {
-    const listed = new Set(accounts.map((account) => account.id));
-    const gone: UsageAccount[] = [];
+/*
+ * The accounts the page can filter by: those of the machine, and after them any a record names that the
+ * machine no longer has, under its id. Every CLI has a default account, installed or not, so one no
+ * record names is left out; an account a person added stays, also before its first turn.
+ */
+function filterAccounts(accounts: UsageAccount[], records: readonly UsageRecord[]): UsageAccount[] {
+    const used = new Map<string, UsageAccount['kind']>();
 
     for (const record of records) {
         const id = accountOfRecord(record);
 
-        if (!listed.has(id)) {
-            listed.add(id);
-            gone.push({ id, kind: record.provider, label: id });
+        if (!used.has(id)) {
+            used.set(id, record.provider);
         }
     }
 
-    return [...accounts, ...gone];
+    const listed = accounts.filter((account) => account.id !== account.kind || used.has(account.id));
+    const known = new Set(listed.map((account) => account.id));
+    const gone = [...used].filter(([id]) => !known.has(id)).map(([id, kind]) => ({ id, kind, label: id }));
+
+    return [...listed, ...gone];
 }
 
 const EMPTY_SCAN: ScanReport = { at: 0, files: 0, changedFiles: 0, durationMs: 0, roots: [] };
@@ -129,7 +135,7 @@ export class UsageService {
             pricing: this.prices.pricing,
             rate: this.rates.current,
             roots: this.report.roots,
-            ...(this.accounts === null ? {} : { accounts: withRecordAccounts(this.accounts(), records) })
+            ...(this.accounts === null ? {} : { accounts: filterAccounts(this.accounts(), records) })
         };
     }
 
