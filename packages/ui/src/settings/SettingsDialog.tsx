@@ -10,6 +10,7 @@ import { Icon } from '../Icon.tsx';
 import { IconButton } from '../IconButton.tsx';
 import { Input } from '../Input.tsx';
 import { LazyBoundary } from '../LazyBoundary.tsx';
+import { markScrollFade } from '../scroll-fade.ts';
 import { ScrollArea } from '../ScrollArea.tsx';
 import { Select } from '../Select.tsx';
 import { SettingsTabSlotContext } from './tab-slot.ts';
@@ -109,35 +110,11 @@ function NavTab({ section }: { section: SettingsSectionEntry }) {
 
 function SettingsNav({ groups, footer, account }: Required<Pick<SettingsDialogProps, 'groups' | 'footer'>> & Pick<SettingsDialogProps, 'account'>) {
     const { t } = useTranslation('ui');
-    const list = useRef<HTMLDivElement>(null);
-
-    // A list cut off by the footer fades at the edge that hides a section, so the cut never reads as the end.
-    useEffect(() => {
-        const element = list.current;
-
-        if (!element) {
-            return;
-        }
-
-        const mark = (): void => {
-            element.toggleAttribute('data-fade-start', element.scrollTop > 0);
-            element.toggleAttribute('data-fade-end', Math.ceil(element.scrollTop + element.clientHeight) < element.scrollHeight);
-        };
-
-        mark();
-        const observer = new ResizeObserver(mark);
-        observer.observe(element);
-        element.addEventListener('scroll', mark, { passive: true });
-
-        return () => {
-            observer.disconnect();
-            element.removeEventListener('scroll', mark);
-        };
-    }, []);
 
     return (
         <Tabs.List aria-label={t('settings.sections')} activateOnFocus className="flex min-h-0 grow flex-col">
-            <ScrollArea viewportRef={list} viewportClassName="scroll-fade-y flex flex-col gap-3.5">
+            {/* A list cut off by the footer fades at the edge that hides a section, so the cut never reads as the end. */}
+            <ScrollArea viewportRef={markScrollFade} viewportClassName="scroll-fade-y flex flex-col gap-3.5">
                 {groups.map((group) => (
                     <div key={group.sections[0]!.id} className="flex flex-col gap-0.5">
                         {group.label !== null && <span className="px-2.5 pt-2.5 pb-1 text-xs font-medium text-text-faint">{group.label}</span>}

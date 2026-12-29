@@ -119,6 +119,7 @@ exports[`the public API . exports these names 1`] = `
   "isModHeld",
   "lazyDialog",
   "lazyNamed",
+  "markScrollFade",
   "matchScore",
   "matchesShortcut",
   "messageOf",

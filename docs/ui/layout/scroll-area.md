@@ -28,6 +28,18 @@ A bar is a 6 pixel pill, 8 pixels with a faint track while the pointer is on it 
 
 The colors are the `--scrollbar-thumb`, `--scrollbar-thumb-hover`, `--scrollbar-thumb-active` and `--scrollbar-track` tokens of the theme. A scroller that cannot be wrapped, such as one an editor or a list library creates, gets the same bars from [`useOverlayScrollbars`](/ui/hooks/use-overlay-scrollbars).
 
+## A fade at the ends
+
+A column that runs on under a header or a footer can fade there. Put `scroll-fade-y` on the viewport for both ends, or `scroll-fade-top` for the top alone, and pass `markScrollFade` as its ref. It marks the ends that hide something, so a column at rest keeps its first row sharp.
+
+```tsx
+<ScrollArea viewportRef={markScrollFade} viewportClassName="scroll-fade-y scroll-py-6" className="h-full">
+    {rows}
+</ScrollArea>
+```
+
+The fade is 24 pixels high. `scroll-py-6` stops a row that takes focus clear of it. In a callback ref of your own, call `markScrollFade(element)` and return the cleanup it gives back.
+
 ## A virtualized list
 
 `viewportRef` hands over the element that scrolls:
