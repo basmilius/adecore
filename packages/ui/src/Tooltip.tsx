@@ -1,6 +1,7 @@
 import { Tooltip as BaseTooltip } from '@base-ui/react/tooltip';
 import clsx from 'clsx';
 import { useId, useLayoutEffect, useRef, useState, type ComponentProps, type ReactElement, type ReactNode } from 'react';
+import { tooltipTriggerId } from './field-context.ts';
 import { Kbd } from './Kbd.tsx';
 import { registerShortcutHint } from './shortcut-hints.ts';
 import type { Shortcut } from './shortcut.ts';
@@ -186,7 +187,14 @@ export function Tooltip({
 
     return (
         <BaseTooltip.Root disabled={disabled} open={open} onOpenChange={change} disableHoverablePopup={children === undefined}>
-            {children && <BaseTooltip.Trigger ref={hintRef} render={children} aria-label={name && typeof label === 'string' ? label : undefined} />}
+            {children && (
+                <BaseTooltip.Trigger
+                    ref={hintRef}
+                    id={tooltipTriggerId(popupId)}
+                    render={children}
+                    aria-label={name && typeof label === 'string' ? label : undefined}
+                />
+            )}
             <BaseTooltip.Portal>
                 <BaseTooltip.Positioner anchor={anchor} side={side} sideOffset={sideOffset} className="tooltip-positioner">
                     <BaseTooltip.Popup ref={setPopup} id={popupId} role="tooltip" className="tooltip-popup">

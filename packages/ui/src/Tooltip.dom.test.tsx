@@ -215,6 +215,30 @@ test('an input keeps the hint of its field', async () => {
     expect(descriptions(container.querySelector('input')!)).toEqual(['No spaces', 'Hint']);
 });
 
+test('a tooltip around an input leaves the label of its field on it, and an id of its own too', async () => {
+    await render(
+        <>
+            <Field label="Branch">
+                <Tooltip label="Hint">
+                    <Input />
+                </Tooltip>
+            </Field>
+            <Field label="Path">
+                <Tooltip label="Hint">
+                    <Input id="own" />
+                </Tooltip>
+            </Field>
+        </>
+    );
+
+    const [branch, path] = [...container.querySelectorAll('input')];
+    expect(container.querySelector('label')!.htmlFor).toBe(branch!.id);
+    expect(path!.id).toBe('own');
+
+    await act(async () => branch!.focus());
+    expect(tooltip()?.textContent).toBe('Hint');
+});
+
 test('an error the field gets while the tooltip is open joins its description', async () => {
     // The tooltip is not drawn again with the field, as with an element an app keeps.
     const control = (
