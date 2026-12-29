@@ -143,6 +143,23 @@ describe('ticksOf', () => {
         ]);
     });
 
+    test('a wake whose line went into the header of its work lands on that header, which keeps the mark of a reply it folds', () => {
+        const woken: ChatThreadItem[] = [
+            { id: 't6', kind: 'turn', createdAt: 1, turnId: 't6', state: 'done', endedAt: 2, costUsd: 0, origin: 'agent', taskIds: ['k1'], label: 'Lint' },
+            { id: 'a6', kind: 'assistant', createdAt: 1, turnId: 't6', text: 'Looking.', streaming: false },
+            { id: 'x6', kind: 'tool', createdAt: 1, turnId: 't6', toolUseId: 'x6', name: 'Bash', input: {}, state: 'done', output: '', parentToolUseId: null },
+            { id: 'b6', kind: 'assistant', createdAt: 2, turnId: 't6', text: 'Clean.', streaming: false }
+        ];
+
+        const rows = deriveTimelineRows(woken, options);
+        const marks = bookmarkRows(rows, [{ itemId: 'a6', excerpt: 'Looking.', createdAt: 1 }], Object.fromEntries(woken.map((item) => [item.id, item])));
+        const ticks = ticksOf(rows, marks);
+
+        expect(rows[0]?.id).toBe('fold-t6');
+        expect(ticks.map((tick) => [tick.id, tick.kind, tick.rowIndex, tick.bookmark?.itemId ?? null])).toEqual([['start-t6', 'wake', 0, 'a6']]);
+        expect(rowOfTick(rows, 'start-t6')).toBe(0);
+    });
+
     test('a message of only attachments reads as their names', () => {
         const ticks = ticksOf(deriveTimelineRows(thread, options));
         expect(ticks[2]!.text).toBe('shot.png');

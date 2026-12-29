@@ -2,7 +2,7 @@ import type { ChatBookmark } from '@adecore/agent-contracts';
 import type { ChatThreadItem } from '../../chat-sink';
 import { type TimelineRow } from '../../host/timeline-row';
 import { DEFAULT_READING_WIDTH, readingMeasure } from '../reading-width';
-import { agentTurnLabel } from './timeline';
+import { agentTurnLabel, startOf } from './timeline';
 
 // The strip of ticks at the left edge of a chat view, as numbers; the component only draws what comes out of here.
 
@@ -50,7 +50,7 @@ const TURN_START = 'start-';
 
 /*
  * The tick of an item of the thread, the same before and after its page loads, or null for one without; its id is
- * the one of the row the thread draws, except for a turn that opened under its message (`rowOfTick`).
+ * the one of the row the thread draws, except for a turn that opened under its message or on the header of its work (`rowOfTick`).
  */
 function tickOfItem(item: ChatThreadItem, rowIndex: number, bookmark: ChatBookmark | null): ScrubberTick | null {
     if (item.kind === 'user') {
@@ -95,11 +95,12 @@ export function ticksOf(
 
     const held = rows.flatMap((row, rowIndex): ScrubberTick[] => {
         const bookmark = marks.get(row.id) ?? null;
-        const item = row.kind === 'user' || row.kind === 'assistant' ? row.item : row.kind === 'turn-start' ? row.turn : null;
-        const tick = item === null ? null : tickOfItem(item, rowIndex, bookmark);
+        const item = row.kind === 'user' || row.kind === 'assistant' ? row.item : row.kind === 'turn-start' ? row.turn : startOf(row)?.turn;
+        const tick = item === undefined ? null : tickOfItem(item, rowIndex, bookmark);
 
+        // A header that took in the line of its start also holds the replies its fold hides, so it keeps their mark.
         if (tick !== null) {
-            return [tick];
+            return [{ ...tick, bookmark: tick.bookmark ?? bookmark }];
         }
 
         // A message another node sent stands in for the turn it opened, whose own line it hides.
@@ -136,7 +137,14 @@ export function rowOfTick(
         return own;
     }
 
-    const opened = order.indexOf(id.slice(TURN_START.length));
+    const turnId = id.slice(TURN_START.length);
+    const header = rows.findIndex((row) => startOf(row)?.turn.id === turnId);
+
+    if (header !== -1) {
+        return header;
+    }
+
+    const opened = order.indexOf(turnId);
 
     const message = order.slice(0, Math.max(0, opened)).findLast((itemId) => {
         const item = items[itemId];

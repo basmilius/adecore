@@ -341,7 +341,7 @@ describe('deriveTimelineRows', () => {
         expect(rows[2]).toMatchObject({ summary: '2 commands', expanded: false });
     });
 
-    test('a turn the agent started itself opens with a header line instead of a user bubble', () => {
+    test('a turn the agent started itself opens on one line that says why it went on and how its work went', () => {
         const turn: ChatTurnItem = {
             id: 'ta',
             kind: 'turn',
@@ -362,11 +362,17 @@ describe('deriveTimelineRows', () => {
             { id: 'a9', kind: 'assistant', createdAt: 3000, turnId: 'ta', text: 'The report is ready.', streaming: false }
         ];
         const rows = deriveTimelineRows(items, options);
-        expect(rows.map((row) => row.kind)).toEqual(['turn-start', 'turn-fold', 'assistant']);
-        expect(rows[0]).toMatchObject({ label: 'Went on, "Report written" is done' });
+        expect(rows.map((row) => row.kind)).toEqual(['turn-fold', 'assistant']);
+        expect(rows[0]).toMatchObject({ id: 'fold-ta', label: 'Worked, 3s', start: { turn, label: 'Went on, "Report written" is done' } });
 
         const running: ChatThreadItem[] = [{ ...turn, state: 'running', endedAt: null }, work];
-        expect(deriveTimelineRows(running, { ...options, activeTurnId: 'ta' }).map((row) => row.kind)).toEqual(['turn-start', 'working', 'work']);
+        const live = deriveTimelineRows(running, { ...options, activeTurnId: 'ta' });
+        expect(live.map((row) => row.kind)).toEqual(['working', 'work']);
+        expect(live[0]).toMatchObject({ start: { label: 'Went on, "Report written" is done' } });
+
+        // With nothing folded behind it, the turn has no header to take the line in.
+        const answer: ChatThreadItem[] = [turn, items[2]!];
+        expect(deriveTimelineRows(answer, options).map((row) => row.kind)).toEqual(['turn-start', 'assistant']);
     });
 
     test('a message another node sent is said to the chat, and the turn it opened needs no line of its own', () => {
