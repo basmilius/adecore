@@ -1,6 +1,7 @@
 import type { AgentKind, ChatQueuedMessage, ModelSelection } from '@adecore/agent-contracts';
 import { Button, Icon, Kbd, PromptDialog, Surface, Tooltip } from '@adecore/ui';
 import { formatNumber } from '@adecore/ui/format';
+import type { EditorState } from '@codemirror/state';
 import clsx from 'clsx';
 import { ChevronDown } from 'lucide-react';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
@@ -12,12 +13,13 @@ import { useHostComposerStatus, useHostExtraPrompts, useHostSendDelivery } from 
 import { useChatScope } from '../../scope';
 import { useProviders } from '../../state/providers';
 import { failedSendOutcome, sendOutcome, type ChatSendAnswer } from '../composer-send';
-import { isEmptyDraft, outgoingText, useUnstoredPart } from '../drafts';
+import { isEmptyDraft, outgoingMessage, useUnstoredPart } from '../drafts';
 import { PROMPT_MAX_CHARS, promptGuard } from '../guards';
 import { draftFiles, type DraftImages, type ImageRef } from '../image-refs';
 import { canSteer } from '../logic/steer';
 import { withoutRanges } from '../mentions';
 import { useChatPreferences } from '../preferences';
+import type { DraftQuote } from '../quote';
 import { dismissResumeCompaction } from '../resume-compaction-dismissals';
 import { sendShortcut } from '../send-key';
 import { scrollTimelineToEnd, subscribeTimelineEnd, timelineAtEnd, timelineReadBack } from '../timeline-scroll';
@@ -27,11 +29,13 @@ import { ComposerBox } from './composer/ComposerBox';
 import { ComposerControls } from './composer/ComposerControls';
 import { ComposerMenu } from './composer/ComposerMenu';
 import { ComposerStatusLine } from './composer/ComposerStatusLine';
-import { DraftAttachments, DraftQuote } from './composer/DraftParts';
+import { DraftAttachments } from './composer/DraftParts';
 import { imagesOf, type ImagesChange } from './composer/image-field';
 import { composerKeyHandler } from './composer/key-handler';
 import { useHintedPlaceholder } from './composer/placeholder';
+import { QuestionHint } from './composer/QuestionHint';
 import { QueuedMessages } from './composer/QueuedMessages';
+import { quotesOf } from './composer/quote-field';
 import { pointSurface, pressSurface } from './composer/surface';
 import { useChatControls } from './composer/use-chat-controls';
 import { useCompactionOffer } from './composer/use-compaction-offer';
@@ -43,6 +47,7 @@ import { LEAVE_DROPS_TO_THE_CARD, useDraftFiles } from './composer/use-draft-fil
 import { useEffortStepper } from './composer/use-effort-stepper';
 import { heldMessageNotice, imagesChangeNotice, UNDO_SHORTCUT, useNotice } from './composer/use-notice';
 import { usePendingRequests } from './composer/use-pending-requests';
+import { usePointHold } from './composer/use-point-hold';
 import { usePromptHistory } from './composer/use-prompt-history';
 import { usePromptHold } from './composer/use-prompt-hold';
 import { usePromptSuggestion } from './composer/use-prompt-suggestion';
@@ -92,6 +97,12 @@ interface ComposerProps {
 }
 
 const NO_IMAGE_REFS: readonly ImageRef[] = [];
+const NO_QUOTES: readonly DraftQuote[] = [];
+
+/* What the person wrote: the text with spaces where a pill or a question stands. */
+function ownText(text: string, state: EditorState): string {
+    return withoutRanges(text, [...imagesOf(state).refs, ...quotesOf(state)]);
+}
 
 function sendLabelKey(busy: boolean, steerable: boolean, delivery: 'queue' | 'steer'): string {
     if (!busy) {
@@ -164,7 +175,7 @@ function ChatComposer({
     });
 
     // Counted as it leaves: trimmed, and with each pill as the label it is sent as.
-    const guard = promptGuard(outgoingText(draft));
+    const guard = promptGuard(outgoingMessage(draft).text);
     const continuable = useContinuableTurn(chatId, info);
     // The stopped turn something went out for, since the chat takes a moment to answer and Continue must not stand there meanwhile.
     const [sentFor, setSentFor] = useState<string | null>(null);
@@ -353,6 +364,8 @@ function ChatComposer({
         }
     }, [focused]);
 
+    const points = usePointHold({ draft, generation: box.generation, inputRef, setNotice: notice.setNotice });
+
     const onKeyDown = composerKeyHandler({
         chatId,
         host,
@@ -365,7 +378,9 @@ function ChatComposer({
         toggleStash,
         submit,
         cancelEdit: () => queueEdit?.cancel() ?? false,
-        cancelImport: files.cancelImport
+        cancelImport: files.cancelImport,
+        holdPoints: points.hold,
+        pointsHeld: points.held
     });
 
     return (
@@ -433,55 +448,48 @@ function ChatComposer({
                                 onEdit={editQueued}
                             />
                         )}
-                        {draft.quote !== '' && (
-                            <DraftQuote
-                                chatId={chatId}
-                                quote={draft.quote}
-                                source={draft.quoteSource}
-                                onRemove={box.removeQuote}
-                                onSourceGone={() => notice.setNotice(t('rows.user.quoteGone'), 'info')}
-                            />
-                        )}
                         {strip.length > 0 && (
                             <DraftAttachments files={strip} lit={lit} onLit={setLit} onRemove={box.removeAttachment} onName={files.nameImage} />
                         )}
-                        <ComposerInput
-                            ref={inputRef}
-                            dictationToolbar={dictationToolbar}
-                            className="composer-input select-text text-sm leading-normal text-text"
-                            value={draft.text}
-                            images={{ attachments: draft.attachments, refs: draft.imageRefs ?? NO_IMAGE_REFS }}
-                            draftId={box.generation}
-                            placeholder={placeholder}
-                            disabled={!writable}
-                            tabbable={focused || collapsible === true}
-                            extensions={editorExtensions}
-                            aria={menus.inputAria}
-                            onChange={(value, selection, state) => {
-                                hold.noteInput();
-                                // The next edit closes an offer to undo the one before it.
-                                notice.dismissAction();
+                        <QuestionHint>
+                            <ComposerInput
+                                ref={inputRef}
+                                dictationToolbar={dictationToolbar}
+                                className="composer-input select-text text-sm leading-normal text-text"
+                                value={draft.text}
+                                images={{ attachments: draft.attachments, refs: draft.imageRefs ?? NO_IMAGE_REFS, quotes: draft.quotes ?? NO_QUOTES }}
+                                draftId={box.generation}
+                                placeholder={placeholder}
+                                disabled={!writable}
+                                tabbable={focused || collapsible === true}
+                                extensions={editorExtensions}
+                                aria={menus.inputAria}
+                                onChange={(value, selection, state) => {
+                                    hold.noteInput();
+                                    // The next edit closes an offer to undo the one before it.
+                                    notice.dismissAction();
 
-                                if (!files.landing.current) {
-                                    cancelWaiting();
-                                }
+                                    if (!files.landing.current) {
+                                        cancelWaiting();
+                                    }
 
-                                box.edited(value);
-                                menus.setMenuIndex(0);
-                                menus.trackTriggers(withoutRanges(value, imagesOf(state).refs), selection, state);
-                                history.edited(value);
-                            }}
-                            onImagesChange={onImagesChange}
-                            onSelectionChange={(value, selection, state) => menus.trackTriggers(withoutRanges(value, imagesOf(state).refs), selection, state)}
-                            onBlur={() => {
-                                menus.close();
-                                hold.release('blur');
-                            }}
-                            onComposing={hold.setComposing}
-                            onKeyDown={onKeyDown}
-                            onPaste={files.onPaste}
-                            onCopy={files.onCopy}
-                        />
+                                    box.edited(value);
+                                    menus.setMenuIndex(0);
+                                    menus.trackTriggers(ownText(value, state), selection, state);
+                                    history.edited(value);
+                                }}
+                                onImagesChange={onImagesChange}
+                                onSelectionChange={(value, selection, state) => menus.trackTriggers(ownText(value, state), selection, state)}
+                                onBlur={() => {
+                                    menus.close();
+                                    hold.release('blur');
+                                }}
+                                onComposing={hold.setComposing}
+                                onKeyDown={onKeyDown}
+                                onPaste={files.onPaste}
+                                onCopy={files.onCopy}
+                            />
+                        </QuestionHint>
                         {waitingBeside && heldLine && (
                             <div className="flex items-center gap-2 px-5 pb-1 text-xs text-status-error @max-md/composer:px-3.5" role="alert">
                                 <span className="min-w-0">{heldLine.text}</span>

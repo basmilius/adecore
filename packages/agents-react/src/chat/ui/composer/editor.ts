@@ -4,7 +4,9 @@ import { Compartment, Transaction, type EditorState, type Extension, type Range 
 import { Decoration, EditorView, ViewPlugin, keymap, type DecorationSet, type ViewUpdate } from '@codemirror/view';
 import { tagHighlighter, tags } from '@lezer/highlight';
 import { composerMarkdown } from '../../label-pills';
-import { externalChange, imageDraftExtension } from './image-field';
+import { externalChange } from './external-change';
+import { imageDraftExtension } from './image-field';
+import { quoteExtension } from './quote-field';
 
 export { externalChange };
 
@@ -132,6 +134,7 @@ export function composerEditorExtensions(): Extension {
     return [
         historyOf.of(history()),
         imageDraftExtension(),
+        quoteExtension(),
         keymap.of([...standardKeymap, ...historyKeymap]),
         EditorView.lineWrapping,
         // What Tab and Shift+Tab in a fence add and take away, so a selection indents in the same steps as a caret.

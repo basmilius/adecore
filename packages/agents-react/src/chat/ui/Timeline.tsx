@@ -112,6 +112,11 @@ function showRowAtTop(virtualizer: Virtualizer<HTMLDivElement, Element>, followR
     virtualizer.scrollToIndex(index, { align: 'start' });
 }
 
+/* How tall the composer's text grows before it scrolls: 40% of the thread, for every message, but never too small to write in nor most of a tall one. */
+function composerMaxHeight(frameHeight: number): number {
+    return Math.round(Math.min(320, Math.max(200, frameHeight * 0.4)));
+}
+
 /* What of the composer's height covers the thread: all of it while it fits, none in a welcome or once it fills the frame. */
 function coveredBy(composerHeight: number, frameHeight: number, welcome: boolean): number {
     return !welcome && composerHeight < frameHeight - FOLLOW_THRESHOLD_PX ? composerHeight : 0;
@@ -1182,6 +1187,7 @@ export function Timeline({
                     >
                         <div
                             ref={composerRef}
+                            style={{ '--composer-max-height': `${composerMaxHeight(frame.height)}px` } as CSSProperties}
                             // The card is translucent so the thread shows through it, but the pb-3 strip under it must stay opaque.
                             className={clsx(
                                 composer && 'px-3 pb-3 pt-3 bg-[linear-gradient(to_bottom,transparent_calc(100%-12px),var(--surface)_calc(100%-12px))]'

@@ -4,6 +4,7 @@ import { ChatEventSchema, type ChatEvent } from '@adecore/agent-contracts';
 import { writeAtomicSync } from '@adecore/utils/fs';
 import { z } from 'zod';
 import { errorText } from '../error-text.ts';
+import { parseStoredJson } from './stored-json.ts';
 
 export interface ChatLogLine {
     seq: number;
@@ -31,7 +32,7 @@ export function parseLog(raw: string): ChatLogLine[] {
         let parsed: ReturnType<typeof LineSchema.safeParse>;
 
         try {
-            parsed = LineSchema.safeParse(JSON.parse(text));
+            parsed = LineSchema.safeParse(parseStoredJson(text));
         } catch {
             continue;
         }

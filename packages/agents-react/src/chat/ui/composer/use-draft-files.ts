@@ -130,8 +130,12 @@ export function useDraftFiles({
         }
 
         const appended = fresh.map((path) => `@${path}`).join(' ');
-        const before = draft.text.replace(/\s+$/, '');
-        setText(before === '' ? `${appended} ` : `${before} ${appended} `, [...draft.mentions, ...fresh.filter((path) => !draft.mentions.includes(path))]);
+        // An answer that is still empty keeps its line, which then takes them.
+        const before = draft.text.slice(0, Math.max(draft.text.trimEnd().length, draft.quotes?.at(-1)?.answer.from ?? 0));
+        setText(`${before}${before === '' || before.endsWith('\n') ? '' : ' '}${appended} `, [
+            ...draft.mentions,
+            ...fresh.filter((path) => !draft.mentions.includes(path))
+        ]);
     };
 
     /* Says what is being read and for which draft, where a message that comes back reads it at once. */

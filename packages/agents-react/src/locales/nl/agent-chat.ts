@@ -531,8 +531,12 @@ export default {
         },
         quote: {
             add: 'Citeren',
-            remove: 'Citaat verwijderen',
-            goToSource: 'Naar het antwoord'
+            perPoint: 'Reageer per punt',
+            goToSource: 'Naar het antwoord',
+            noneAnswered: 'Nog geen punt heeft een antwoord. Nogmaals Enter verstuurt ze zoals ze zijn.',
+            unanswered_one: '1 punt heeft geen antwoord en blijft weg. Nogmaals Enter verstuurt.',
+            unanswered_other: '{{count}} punten hebben geen antwoord en blijven weg. Nogmaals Enter verstuurt.',
+            show: 'Toon'
         },
         plus: {
             label: 'Toevoegen aan het bericht',

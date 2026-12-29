@@ -1,65 +1,16 @@
 import { ContextMenu, FileIcon, Icon, IconButton, Tooltip } from '@adecore/ui';
 import { formatNumber } from '@adecore/ui/format';
 import clsx from 'clsx';
-import { CornerLeftUp, TextCursorInput, X } from 'lucide-react';
+import { TextCursorInput, X } from 'lucide-react';
 import type { DragEvent } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useChatScope } from '../../../scope';
 import { formatBytes, uploadBytes } from '../../attachments';
 import type { DraftFile } from '../../image-refs';
-import { jumpToTimelineItem } from '../../timeline-scroll';
 import { ATTACHMENT_LIT, ATTACHMENT_NUMBER, ATTACHMENT_TIMES } from '../chips';
 import { UploadThumb } from '../UploadThumb';
 import { writeImagePillDrag } from './chip-paste';
 
 const ROW = 'px-5 pt-4 @max-md/composer:px-3.5 @max-md/composer:pt-3';
-
-interface DraftQuoteProps {
-    chatId: string;
-    quote: string;
-    /* The reply the quote came from, which a click scrolls to; null for a quote that names none. */
-    source: string | null;
-    onRemove(): void;
-    onSourceGone(): void;
-}
-
-export function DraftQuote({ chatId, quote, source, onRemove, onSourceGone }: DraftQuoteProps) {
-    const { t } = useTranslation('agent-chat');
-    const scope = useChatScope();
-    const goToSource = source === null ? null : () => void jumpToTimelineItem(scope.keyOf(chatId), source, { flash: true, onMissing: onSourceGone });
-
-    return (
-        <ContextMenu.Root>
-            <ContextMenu.Trigger className={`flex items-center gap-2 ${ROW}`}>
-                {goToSource === null ? (
-                    <span className="min-w-0 grow truncate border-l-2 border-border-strong pl-2.5 text-xs text-text-muted">{quote}</span>
-                ) : (
-                    <Tooltip label={t('composer.quote.goToSource')}>
-                        <button
-                            type="button"
-                            className="min-w-0 grow truncate border-l-2 border-border-strong pl-2.5 text-left text-xs text-text-muted hover:text-text"
-                            onClick={goToSource}
-                        >
-                            {quote}
-                        </button>
-                    </Tooltip>
-                )}
-                <IconButton icon={X} size="2xs" label={t('composer.quote.remove')} onClick={onRemove} />
-            </ContextMenu.Trigger>
-            <ContextMenu.Popup>
-                {goToSource !== null && (
-                    <>
-                        <ContextMenu.Item onClick={goToSource}>
-                            <Icon icon={CornerLeftUp} size={14} /> {t('composer.quote.goToSource')}
-                        </ContextMenu.Item>
-                        <ContextMenu.Separator />
-                    </>
-                )}
-                <RemoveItem onRemove={onRemove} />
-            </ContextMenu.Popup>
-        </ContextMenu.Root>
-    );
-}
 
 function RemoveItem({ onRemove }: { onRemove(): void }) {
     const { t } = useTranslation('agent-chat');

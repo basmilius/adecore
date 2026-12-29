@@ -309,7 +309,7 @@ export function chatItems(): ChatItem[] {
             createdAt: at(6),
             turnId: 'turn-2',
             kind: 'assistant',
-            text: 'Only `src/station.ts` lets the error escape: `refresh()` awaits `fetchJson` without a `try`. The two sensors already catch it and keep their last reading.',
+            text: 'Only `src/station.ts` lets the error escape: `refresh()` awaits `fetchJson` without a `try`. The two sensors already catch it and keep their last reading.\n\nThree things to decide:\n\n1. Should `refresh()` keep the last reading too?\n2. Do we show how old a reading is?\n3. Is a warning in the log enough?',
             streaming: false,
             parentToolUseId: null
         }
