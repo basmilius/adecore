@@ -304,6 +304,41 @@
     --tw-prose-code: var(--text-muted);
     --tw-prose-pre-code: var(--text-muted);
 }
+/* A blockquote a person sent reads as a question does in the composer: muted, with what they wrote right
+   under it. `QuotedMessage` draws the ones a message lists in `quotes`. */
+.chat-markdown.chat-message blockquote {
+    --tw-prose-body: var(--text-muted);
+    --tw-prose-headings: var(--text-muted);
+    --tw-prose-bold: var(--text-muted);
+    --tw-prose-quotes: var(--text-muted);
+    --tw-prose-code: var(--text-muted);
+    margin-block: 0;
+    padding: 0;
+    border: 0;
+    font-style: normal;
+    font-weight: 400;
+}
+.chat-markdown.chat-message blockquote p::before,
+.chat-markdown.chat-message blockquote p::after {
+    content: none;
+}
+.chat-markdown.chat-message blockquote > :first-child,
+.chat-markdown.chat-message blockquote + * {
+    margin-top: 0;
+}
+.chat-markdown.chat-message blockquote > :last-child {
+    margin-bottom: 0;
+}
+.chat-markdown.chat-message :has(+ blockquote) {
+    margin-bottom: 8px;
+}
+/* Muted already, so only the indentation tells a quote in a quote apart. */
+.chat-markdown.chat-message blockquote blockquote {
+    padding-left: 12px;
+}
+.chat-markdown.chat-message hr {
+    margin-block: 12px;
+}
 /* Headings stay on the app's scale, which is flatter than the one prose brings. */
 .chat-markdown :is(h1, h2, h3, h4) {
     font-weight: 600;
