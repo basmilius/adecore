@@ -60,7 +60,9 @@ export interface TurnCounts {
  * of every turn that folds it once the turn is done, and the file changes of a turn gathered into one card.
  */
 export type TimelineRow =
-    | { kind: 'user'; id: string; item: ChatUserItem }
+    // `delivery` is set while the message is still in the queue under `messageId`, and the thread holds no item for it: the running
+    // turn did not take it in yet (`waiting`), or it goes out only when the person sends it (`unsent`, `unsure`).
+    | { kind: 'user'; id: string; item: ChatUserItem; delivery?: { messageId: string; state: 'waiting' | 'unsent' | 'unsure' } }
     | { kind: 'turn-start'; id: string; turn: ChatThreadTurn; label: string }
     | { kind: 'assistant'; id: string; item: ChatAssistantItem }
     // A subagent's `SubagentHandback` call, drawn as the report it carries rather than as a tool call.

@@ -174,7 +174,7 @@ Each chat keeps its draft while the composer is away; see [Persistence](/agents-
 
 The stash holds prompts for every chat. Mod+S puts the draft there, and the stash picker lists them. A restored prompt brings back its text, mentions, skills and references, not its files. In a box that holds a draft it goes under that draft. A pill goes on the shelf as its label, `[Image #N]` or `[File #N]`, which is plain text when the prompt comes back.
 
-A send during a turn queues the message. Option or Alt with Send or Enter steers the running agent instead, and `useSendDelivery` reverses the two. The composer passes `delivery: "steer"` or `delivery: "queue"` in `ChatSendExtras`. Steering needs the provider's [`steer` capability](/agent-contracts/providers#providers); without it every send queues. A person can send a queued message at once or take it back into the draft.
+A send during a turn queues the message. Option or Alt with Send or Enter steers the running agent instead, and `useSendDelivery` reverses the two. The composer passes `delivery: "steer"` or `delivery: "queue"` in `ChatSendExtras`. Steering needs the provider's [`steer` capability](/agent-contracts/providers#providers); without it every send queues. A person can send a queued message at once, which steers it where that is possible, or take it back into the draft. A steered message stands [in the thread](/agents-react/chat/timeline), not in the task list.
 
 The send button says what a press does. Where nothing runs it is an arrow. While a turn runs it is a list icon when the message queues and an arrow when it steers, and it changes with Option or Alt held; the tooltip names it.
 

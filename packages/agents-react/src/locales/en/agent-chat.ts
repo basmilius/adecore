@@ -166,7 +166,13 @@ export default {
             heading: 'You',
             showAll: 'Show all',
             showLess: 'Show less',
-            quoteGone: 'Quoted reply no longer in this chat.'
+            quoteGone: 'Quoted reply no longer in this chat.',
+            delivery: {
+                waiting: 'Waiting for the agent to pick this up',
+                unsent: 'Not sent to the agent',
+                unsure: 'The agent may not have this message',
+                send: 'Send'
+            }
         },
         message: {
             heading: 'Message from {{name}}',
@@ -542,7 +548,6 @@ export default {
             asked: 'Task {{number}} ended with a question. The list waits for your answer.',
             askedNow: 'The agent ended with a question. The list waits for your answer.',
             goOn: 'Go on with task {{number}}',
-            steering: 'On its way to the agent: {{message}}',
             move: 'Move task {{number}}',
             moveHint: 'Drag to reorder, or press Option or Alt with an arrow key',
             moveUp: 'Move up',

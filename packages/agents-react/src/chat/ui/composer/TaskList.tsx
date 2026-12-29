@@ -178,7 +178,6 @@ export function TaskList({ chatId, info, takingBack, editingId, onEdit }: TaskLi
     const [said, setSaid] = useState('');
 
     const started = info.queueStarted ?? [];
-    const steering = (info.queue ?? []).filter((message) => message.steering === true);
     const inQueue = waitingTasks(info);
     const waiting =
         ordered !== null && ordered.queue === info.queue ? ordered.ids.flatMap((id) => inQueue.find((message) => message.id === id) ?? []) : inQueue;
@@ -478,12 +477,6 @@ export function TaskList({ chatId, info, takingBack, editingId, onEdit }: TaskLi
                     )}
                 </div>
             )}
-            {steering.map((message) => (
-                <p key={message.id} className="flex items-center gap-2 pr-3 pb-2 pl-4 text-xs text-text-muted" role="status">
-                    <Icon icon={ArrowUp} size={14} className="shrink-0" />
-                    <span className="min-w-0 truncate">{t('composer.tasks.steering', { message: wordsOf(message) })}</span>
-                </p>
-            ))}
             {editingId !== null && <p className="pr-3 pb-2 pl-4 text-xs text-text-muted">{t('composer.queue.editing')}</p>}
             {paused && !orders && <p className="pr-3 pb-2 pl-4 text-xs text-text-muted">{t('composer.queue.paused')}</p>}
             {held !== undefined && !paused && !asked && (

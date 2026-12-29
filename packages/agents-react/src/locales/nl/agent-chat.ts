@@ -166,7 +166,13 @@ export default {
             heading: 'Jij',
             showAll: 'Alles tonen',
             showLess: 'Minder tonen',
-            quoteGone: 'Geciteerd antwoord staat niet meer in deze chat.'
+            quoteGone: 'Geciteerd antwoord staat niet meer in deze chat.',
+            delivery: {
+                waiting: 'Wacht tot de agent dit oppakt',
+                unsent: 'Niet verstuurd naar de agent',
+                unsure: 'Mogelijk heeft de agent dit bericht niet',
+                send: 'Versturen'
+            }
         },
         message: {
             heading: 'Bericht van {{name}}',
@@ -542,7 +548,6 @@ export default {
             asked: 'Taak {{number}} eindigde met een vraag. De lijst wacht op je antwoord.',
             askedNow: 'De agent eindigde met een vraag. De lijst wacht op je antwoord.',
             goOn: 'Toch door met taak {{number}}',
-            steering: 'Onderweg naar de agent: {{message}}',
             move: 'Taak {{number}} verplaatsen',
             moveHint: 'Sleep om te verplaatsen, of druk op Option of Alt met een pijltjestoets',
             moveUp: 'Omhoog',

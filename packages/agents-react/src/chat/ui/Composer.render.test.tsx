@@ -535,6 +535,16 @@ describe('steering', () => {
         expect(composer.sent[0]?.extras.delivery).toBe('steer');
     });
 
+    test('a message on its way into the turn draws no list, and a task beside it does', async () => {
+        const aside = { id: 'aside', text: 'Also this', createdAt: 1, steering: true };
+        const composer = await mount({ info: { ...busy, queue: [aside] } });
+        expect(composer.byLabel('Tasks')).toBeNull();
+        expect(composer.page.host.textContent).not.toContain('Also this');
+        await composer.update({ ...busy, queue: [aside, { id: 'task', text: 'Later', createdAt: 2 }] }, []);
+        expect(composer.byLabel('Tasks')).not.toBeNull();
+        expect(composer.page.host.textContent).not.toContain('Also this');
+    });
+
     test('Alt sends the other way', async () => {
         const composer = await mount({ info: busy, host: { useSendDelivery: () => 'queue' } });
         await composer.type('Also this');

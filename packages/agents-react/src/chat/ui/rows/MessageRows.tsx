@@ -203,6 +203,8 @@ function AttachmentThumb({ chatId, attachment }: { chatId: string; attachment: C
 interface UserRowProps {
     chatId: string;
     item: ChatUserItem;
+    /* The agent does not have the message yet, so its bubble is an outline. */
+    pending?: boolean;
 }
 
 /* An attachment the text of a message names, with the number its label has and how often the text names it. */
@@ -332,7 +334,7 @@ function namedAttachments(item: ChatUserItem): Named[] {
     });
 }
 
-export function UserRow({ chatId, item }: UserRowProps) {
+export function UserRow({ chatId, item, pending = false }: UserRowProps) {
     const { t } = useTranslation('agent-chat');
     const [open, setOpen] = useState(false);
     const long = item.text.split('\n').length > USER_FOLD_LINES || item.text.length > USER_FOLD_CHARS;
@@ -414,7 +416,13 @@ export function UserRow({ chatId, item }: UserRowProps) {
                 )}
                 {item.uiChoice !== undefined && <ChoiceLine chatId={chatId} choice={item.uiChoice} />}
                 {item.text !== '' && (
-                    <div className="relative max-w-[80%] rounded-2xl bg-surface-active px-3.5 py-2.5 text-sm wrap-anywhere text-text select-text">
+                    <div
+                        className={clsx(
+                            'relative max-w-[80%] rounded-2xl text-sm wrap-anywhere text-text select-text',
+                            // The border takes a pixel of the padding, so the words stay where they are once the bubble fills.
+                            pending ? 'border border-dashed border-text-muted px-3.25 py-2.25' : 'bg-surface-active px-3.5 py-2.5'
+                        )}
+                    >
                         <div data-find-field="text" className={clsx(long && !open && FOLD)}>
                             {quoted !== null && source !== undefined ? (
                                 <>

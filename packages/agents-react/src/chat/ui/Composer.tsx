@@ -15,7 +15,7 @@ import { failedSendOutcome, sendOutcome, type ChatSendAnswer } from '../composer
 import { isEmptyDraft, outgoingText, useUnstoredPart } from '../drafts';
 import { PROMPT_MAX_CHARS, promptGuard } from '../guards';
 import { draftFiles, type DraftImages, type ImageRef } from '../image-refs';
-import { sendDestination, type SendDestination } from '../logic/send-destination';
+import { sendDestination, waitingTasks, type SendDestination } from '../logic/send-destination';
 import { canSteer } from '../logic/steer';
 import { withoutRanges } from '../mentions';
 import { useChatPreferences } from '../preferences';
@@ -358,7 +358,7 @@ function ChatComposer({
 
     const strip = draftFiles(draft.text, draft.imageRefs ?? NO_IMAGE_REFS, draft.attachments);
     const empty = isEmptyDraft(draft);
-    const hasTasks = (info.queue ?? []).length > 0 || (info.queueStarted ?? []).length > 0;
+    const hasTasks = waitingTasks(info).length > 0 || (info.queueStarted ?? []).length > 0;
 
     const usual = sendDestination(sendInput, false);
     const withAlt = sendDestination(sendInput, true);

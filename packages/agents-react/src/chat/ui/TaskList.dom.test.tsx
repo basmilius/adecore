@@ -188,10 +188,11 @@ describe('the list of tasks in the composer', () => {
         ]);
     });
 
-    test('a message on its way into the turn is no task', async () => {
-        const list = await draw(infoOf({ queue: [waiting('two'), waiting('aside', { steering: true })] }));
+    test('a message sent into the turn is no task, and the list says nothing of it', async () => {
+        const list = await draw(infoOf({ queue: [waiting('aside', { steering: true }), waiting('two')] }));
         expect(list.head().textContent).toContain('1 of 2');
         expect(list.rows()).toHaveLength(2);
-        expect(list.said()).toEqual(['On its way to the agent: Task aside']);
+        expect(list.said()).toEqual([]);
+        expect(host!.textContent).not.toContain('Task aside');
     });
 });

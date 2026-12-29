@@ -74,7 +74,7 @@ function TurnWorkingRow({ chatId, row }: { chatId: string; row: Extract<Timeline
 export function Row({ row, chatId, latestCard, toggleGroup, toggleCall, toggleTurn, toggleSubagent, openSubagent, openConversation }: RowProps) {
     switch (row.kind) {
         case 'user':
-            return <UserRow chatId={chatId} item={row.item} />;
+            return <UserRow chatId={chatId} item={row.item} pending={row.delivery !== undefined} />;
         case 'turn-start': {
             const toolUseId = row.turn.taskToolUseId;
 

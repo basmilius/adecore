@@ -17,7 +17,7 @@ export interface SendDestinationInput {
     ordersQueue: boolean;
 }
 
-/* The messages that wait for their turn; one on its way into the running turn waits for that instead. */
+/* The messages that are tasks of the list; one sent into the running turn stands in the thread instead. */
 export function waitingTasks(info: Pick<ChatThreadInfo, 'queue'>): NonNullable<ChatThreadInfo['queue']> {
     return (info.queue ?? []).filter((message) => message.steering !== true);
 }
