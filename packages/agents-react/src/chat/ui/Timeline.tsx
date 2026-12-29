@@ -64,9 +64,11 @@ import {
     registerTimeline,
     registerTurnJumper,
     noteReadBack,
+    scrollGeometryOf,
     setTimelineAtEnd,
     wantsEarlier,
     type ItemJumpOptions,
+    type ScrollGeometry,
     type ReadingAnchor,
     type TurnTarget
 } from '../timeline-scroll';
@@ -326,7 +328,7 @@ export function Timeline({
     const calls = useOpenCalls(addGroup);
     const turns = useToggleSet(stopFollowing);
     const subagents = useToggleSet(stopFollowing);
-    const scrollGeometry = useRef({ top: 0, height: 0, viewport: 0 });
+    const scrollGeometry = useRef<ScrollGeometry>({ top: 0, height: 0, viewport: 0, width: 0 });
     const [target, setTarget] = useState<TimelineTarget>(EMPTY_TARGET);
     const { trail, show } = useSubagentTrail(chatId);
     const frameRef = useRef<HTMLDivElement>(null);
@@ -476,7 +478,7 @@ export function Timeline({
         }
 
         element.scrollTop = element.scrollHeight;
-        scrollGeometry.current = { top: element.scrollTop, height: element.scrollHeight, viewport: element.clientHeight };
+        scrollGeometry.current = scrollGeometryOf(element);
     }, []);
 
     const coverRef = useRef({ frameHeight: frame.height, welcome });
@@ -1070,9 +1072,9 @@ export function Timeline({
                                         followRef.current = true;
                                     }
 
-                                    scrollGeometry.current = { top: el.scrollTop, height: el.scrollHeight, viewport: el.clientHeight };
+                                    scrollGeometry.current = scrollGeometryOf(el);
                                     setTimelineAtEnd(chatId, followRef.current);
-                                    noteReadBack(chatId, el.scrollHeight - el.scrollTop - el.clientHeight);
+                                    noteReadBack(chatId, previous, scrollGeometry.current);
 
                                     if (followRef.current) {
                                         anchorRef.current = null;
