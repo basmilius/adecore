@@ -4,7 +4,7 @@ import { formatElapsedShort, formatLocale } from '@adecore/ui/format';
 import i18next from 'i18next';
 import type { ChatThreadItem, ChatThreadTurn } from '../../chat-sink';
 import type { CommandLook, ToolLook, ToolRunCard, ToolRunStep } from '../../host/host';
-import type { Look, SubagentBranch, TimelineRow, TurnCounts } from '../../host/timeline-row';
+import type { Look, SubagentBranch, TimelineRow, TurnCounts, TurnStart } from '../../host/timeline-row';
 import { waitsOnTheHost } from '../../state/chats';
 import { lookKey, lookRunOf, sentMessageOf } from './command-looks';
 import { isImageGeneration } from './generated-image';
@@ -254,6 +254,11 @@ export function agentTurnLabel(turn: ChatThreadTurn): string {
     return command === undefined
         ? i18next.t('agent-chat:turn.backgroundFinished', { label: turn.label })
         : i18next.t('agent-chat:turn.subagentFinished', { label: command });
+}
+
+/* Whether the agent went on at a wake-up of its own, not over the work of a task, a sub-agent or a message. */
+export function wokeOnItsOwn(turn: ChatThreadTurn): boolean {
+    return turn.wakeup === true || (turn.taskToolUseId === undefined && (turn.taskIds ?? turn.messageFrom) === undefined);
 }
 
 /* The items of the turn tell a turn a person stopped from one the machine ended after a restart. */
@@ -879,6 +884,27 @@ function openingRows(turnId: string, turn: ChatThreadTurn | undefined, previousS
     return rows;
 }
 
+/* Why the agent went on, on a header that took in the line that says so. */
+export function startOf(row: TimelineRow): TurnStart | undefined {
+    return row.kind === 'turn-fold' || row.kind === 'working' ? row.start : undefined;
+}
+
+/*
+ * The line of why the agent went on, taken into the header of its work right under it, so the turn
+ * opens on one line. Words the agent said before it started working keep the two apart.
+ */
+function joinStart(rows: TimelineRow[]): TimelineRow[] {
+    const index = rows.findIndex((row) => row.kind === 'turn-start');
+    const start = rows[index];
+    const header = rows[index + 1];
+
+    if (start?.kind !== 'turn-start' || (header?.kind !== 'turn-fold' && header?.kind !== 'working')) {
+        return rows;
+    }
+
+    return [...rows.slice(0, index), { ...header, start: { turn: start.turn, label: start.label } }, ...rows.slice(index + 2)];
+}
+
 /* What a turn draws rows of. */
 function conversationOf(chunkItems: readonly ChatThreadItem[]): ChatThreadItem[] {
     const asked = questionCallsOf(chunkItems);
@@ -938,7 +964,7 @@ function deriveActiveChunk(
 
     rows.push(...shownRows(rowsForItems(work, todos, options, children), options));
 
-    return rows;
+    return joinStart(rows);
 }
 
 function deriveSettledTurn(
@@ -1016,7 +1042,7 @@ function deriveSettledTurn(
         rows.push({ kind: 'forks', id: `forks-${turnId}`, turnId });
     }
 
-    return rows;
+    return joinStart(rows);
 }
 
 /* The whole thread as rows; items without a turn (older records) are shown as they are. */

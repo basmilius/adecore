@@ -54,6 +54,12 @@ export interface TurnCounts {
     failedTasks?: readonly string[];
 }
 
+/* Why the agent went on by itself, on the header of the turn's work when nothing stands between the two lines. */
+export interface TurnStart {
+    turn: ChatThreadTurn;
+    label: string;
+}
+
 /*
  * What the thread shows, row by row. Items are what the host knows; rows are what a reader
  * wants: one line per tool call, runs of tool calls folded into a summary, a header over the work
@@ -128,11 +134,21 @@ export type TimelineRow =
           // Set when `diff` holds back the diffs past its first few, which the host answers whole.
           heldBack?: boolean;
       }
-    // The header of a settled turn, which folds the work under it.
-    | { kind: 'turn-fold'; id: string; turn: ChatThreadTurn; label: string; counts: TurnCounts; hiddenCount: number; expanded: boolean; expandable: boolean }
+    // The header of a settled turn, which folds the work under it. `start` stands in for the `turn-start` it took in.
+    | {
+          kind: 'turn-fold';
+          id: string;
+          turn: ChatThreadTurn;
+          label: string;
+          counts: TurnCounts;
+          hiddenCount: number;
+          expanded: boolean;
+          expandable: boolean;
+          start?: TurnStart;
+      }
     | { kind: 'forks'; id: string; turnId: string }
     // The header of a running turn, in the place its `turn-fold` takes once it is done.
-    | { kind: 'working'; id: string; turnId: string; startedAt: number; counts: TurnCounts }
+    | { kind: 'working'; id: string; turnId: string; startedAt: number; counts: TurnCounts; start?: TurnStart }
     // A card of the app's own (`thread-cards.ts`), never derived from an item.
     | { kind: 'app-card'; id: string; card: ThreadCard }
     // A page an agent published, placed by when it was published (`thread-cards.ts`), never derived from an item.
