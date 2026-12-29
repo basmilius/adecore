@@ -459,7 +459,7 @@ describe('while a relocation runs', () => {
     test('a wake finds the chat busy, and the same wake opens a turn once the move is done', async () => {
         await open('chat', 'claude');
         await turn('chat', 'hello');
-        const wake = { text: 'a child finished', label: 'Child', taskIds: [] };
+        const wake = { text: 'a child finished', label: 'Child', taskIds: [], work: 'continued' as const };
 
         const woken: { turnId?: string | null } = {};
 

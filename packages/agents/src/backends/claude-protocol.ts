@@ -13,12 +13,32 @@ import {
 import { isRecord } from '@adecore/utils/record';
 import type { ElicitationResult, PermissionResult, PermissionUpdate } from '@anthropic-ai/claude-agent-sdk';
 import { num, str } from '../fields.ts';
+import type { BackendAnswer, RejectedAnswer } from '../output-schema.ts';
 import type { ApprovalDecision, BackendEvent } from './backend.ts';
 import { claudeRuntimeMode } from './claude.ts';
 import { readClaudeEvent } from './limits.ts';
 
 type Frame = Record<string, unknown>;
 type TaskStarted = Extract<BackendEvent, { type: 'task.started' }>;
+
+// The tool Claude Code adds in a session with a schema, which the model calls with its answer.
+const ANSWER_TOOL = 'StructuredOutput';
+
+/*
+ * The answer of a turn in a session with a schema. Claude Code 2.1.358 ends a turn the model gave no valid answer in as a
+ * plain success without `structured_output`, so a call it turned down is the only word on why.
+ */
+function claudeAnswer(frame: Frame, rejected: RejectedAnswer | null, gaveUp: string | null): { answer?: BackendAnswer } {
+    if (frame.structured_output !== undefined) {
+        return { answer: { value: frame.structured_output } };
+    }
+
+    if (rejected !== null) {
+        return { answer: rejected };
+    }
+
+    return gaveUp === null ? {} : { answer: { errors: [gaveUp] } };
+}
 
 // A tool result is a string or a list of content blocks; only the text is worth showing.
 function resultText(content: unknown): string {
@@ -363,6 +383,9 @@ export class ClaudeProtocol {
     private lastUuid: string | null = null;
     // The main-chain text no call came after yet, which is the reply a `result` ends the turn on.
     private replyRef: string | null = null;
+    // The answers the model gave through `ANSWER_TOOL`, by call, and the last one the CLI turned down.
+    private readonly answerCalls = new Map<string, unknown>();
+    private rejectedAnswer: RejectedAnswer | null = null;
     // The model each subagent last answered with, so a frame only reports one it had not named yet.
     private readonly subagentModels = new Map<string, string>();
     // Only main-chain errors classify the turn; each plan window can refuse it independently.
@@ -459,6 +482,9 @@ export class ClaudeProtocol {
         this.expireRefusedResets();
         this.lastUuid = null;
         this.replyRef = null;
+        // A turn that ended without a `result` left these, and they say nothing about this one.
+        this.rejectedAnswer = null;
+        this.answerCalls.clear();
     }
 
     private forgetRefusal(): void {
@@ -1278,7 +1304,10 @@ export class ClaudeProtocol {
                     this.agentCalls.add(ref);
                 }
 
-                if (!parentRef) {
+                if (!parentRef && block.name === ANSWER_TOOL) {
+                    // No work after the reply, so the text before it stays the one the turn ends on.
+                    this.answerCalls.set(ref, block.input ?? {});
+                } else if (!parentRef) {
                     this.replyRef = null;
                 }
 
@@ -1469,6 +1498,12 @@ export class ClaudeProtocol {
                 }
 
                 const failed = block.is_error === true;
+
+                if (this.answerCalls.has(ref)) {
+                    this.rejectedAnswer = failed ? { errors: [output], value: this.answerCalls.get(ref) } : null;
+                    this.answerCalls.delete(ref);
+                }
+
                 const stopped = failed && this.stoppedTool(frame, ref);
                 events.push({ type: 'tool.done', ref, output, state: failed ? 'error' : 'done', ...(stopped ? { stopped } : {}) });
             }
@@ -1604,7 +1639,12 @@ export class ClaudeProtocol {
         this.turnOpen = false;
         const replyRef = this.replyRef;
         this.replyRef = null;
-        const failed = frame.is_error === true || (typeof frame.subtype === 'string' && frame.subtype.startsWith('error'));
+        const rejected = this.rejectedAnswer;
+        this.rejectedAnswer = null;
+        this.answerCalls.clear();
+        // The CLI gave up on the schema, not on the turn: the agent did its work and never put it in the form asked for.
+        const gaveUp = frame.subtype === 'error_max_structured_output_retries';
+        const failed = !gaveUp && (frame.is_error === true || (typeof frame.subtype === 'string' && frame.subtype.startsWith('error')));
 
         if (replyRef !== null && !failed) {
             events.push({ type: 'text.final', ref: replyRef });
@@ -1676,7 +1716,8 @@ export class ClaudeProtocol {
             ...(lastUuid === null ? {} : { native: { lastUuid } }),
             ...(limit === null ? {} : { limit }),
             ...(replaceProcess ? { replaceProcess: true } : {}),
-            ...(replaceProcess && !API_KEY_ERROR.test(error) ? { signIn: true } : {})
+            ...(replaceProcess && !API_KEY_ERROR.test(error) ? { signIn: true } : {}),
+            ...claudeAnswer(frame, rejected, gaveUp ? error : null)
         });
     }
 

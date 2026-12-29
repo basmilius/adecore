@@ -161,32 +161,56 @@ const EXIT_GRACE_MS = 3000;
 export const KILL_GRACE_MS = 2000;
 // How long a crash note waits for the last of stderr; a process the CLI started may hold the pipe open.
 const STDERR_DRAIN_MS = 250;
-// A pipe nobody reads is buffered in memory for as long as the CLI lives, so stderr is read into this much and no more.
-const STDERR_TAIL_CHARS = 8 * 1024;
-// What of that tail goes into the note, which the log and every client carry.
+// What of stderr goes into the note, which the log and every client carry. A pipe nobody reads is buffered in memory for as
+// long as the CLI lives, so it is read all along, and no more than this is kept.
 const NOTE_TAIL_LINES = 10;
 const NOTE_TAIL_CHARS = 2000;
 
-/* The last few kilobytes a stream carried. */
+/* The last lines a stream carried. */
 export class StreamTail {
     readonly done: Promise<void>;
-    private text = '';
+    private closed: string[] = [];
+    private open = '';
 
     constructor(stream: ReadableStream<Uint8Array>) {
         this.done = this.read(stream);
     }
 
-    /* The last lines, short enough for a note; null when nothing but whitespace came. */
+    /*
+     * The last lines, short enough for a note; null when nothing but whitespace came. A line that does not fit keeps its
+     * start, where a CLI says what went wrong before it lists every place.
+     */
     lines(): string | null {
-        const lines = this.text
-            .split('\n')
-            .map((line) => line.trimEnd())
-            .filter((line) => line.trim() !== '')
-            .slice(-NOTE_TAIL_LINES);
+        const lines = [...this.closed, this.open].map((line) => line.trimEnd()).filter((line) => line.trim() !== '');
+        const kept: string[] = [];
+        let room = NOTE_TAIL_CHARS;
 
-        const tail = lines.join('\n').slice(-NOTE_TAIL_CHARS);
+        for (const line of lines.slice(-NOTE_TAIL_LINES).reverse()) {
+            if (room <= 0) {
+                break;
+            }
 
-        return tail === '' ? null : tail;
+            kept.unshift(line.slice(0, room));
+            room -= line.length + 1;
+        }
+
+        return kept.length === 0 ? null : kept.join('\n');
+    }
+
+    /* Only lines that can still end up in the note are kept, each no longer than the note. */
+    private add(text: string): void {
+        // A lone `\r` starts a line as well, since a CLI that redraws its progress can print an error over it. A `\r\n` then
+        // leaves an empty line, which is not kept.
+        const [rest = '', ...lines] = text.split(/[\r\n]/);
+        this.open = (this.open + rest).slice(0, NOTE_TAIL_CHARS);
+
+        for (const line of lines) {
+            if (this.open.trim() !== '') {
+                this.closed = [...this.closed, this.open].slice(-NOTE_TAIL_LINES);
+            }
+
+            this.open = line.slice(0, NOTE_TAIL_CHARS);
+        }
     }
 
     private async read(stream: ReadableStream<Uint8Array>): Promise<void> {
@@ -201,7 +225,7 @@ export class StreamTail {
                     break;
                 }
 
-                this.text = (this.text + decoder.decode(value, { stream: true })).slice(-STDERR_TAIL_CHARS);
+                this.add(decoder.decode(value, { stream: true }));
             }
         } catch {
             // The pipe went with the process; what came before it is still the tail.

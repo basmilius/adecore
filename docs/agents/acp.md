@@ -31,7 +31,7 @@ Put it in the `ProviderRegistry` beside the others. A `kind` is any name the hos
 | `catalog` | The models a person picks from. The selection's slug is the agent's model id, unless `model(selection)` maps it. `null` leaves the choice to the agent. |
 | `env` | Variables set over the launch environment. |
 | `modes` | The agent's mode ids per runtime mode, best first. |
-| `authMethod`, `loginHint` | The method passed to `authenticate` when the agent needs a login, and the error text when there is no method. |
+| `authMethod`, `loginHint` | The method passed to `authenticate` when the agent needs a login, or a function that picks it by the environment of the launch, and the error text when there is no method. |
 | `client` | How the host names itself in `initialize` (`AcpClientInfo`). |
 | `onSession(info)` | What each session offers. See [Models](#models). |
 | `onUsage(report)` | The tokens of every turn that reports them, with session, folder and model. |
@@ -54,6 +54,9 @@ Put it in the `ProviderRegistry` beside the others. A `kind` is any name the hos
 | `directToolsMeta(serverNames)` | The `_meta` of a session request that has the agent offer its model every tool of these servers directly, asked for the servers with `directTools`. agy 1.5.26 and newer reads `antigravity.eagerMcpServers`. |
 | `daemonFlag` | The key of a command's input that marks one the agent runs on past its turn. See [Turns the agent opens](#turns-the-agent-opens). |
 | `minVersion` | The oldest `x.y.z` the agent may name in `initialize.agentInfo.version`, with the `updateHint` an older one fails the start with. A version that is not `x.y.z` passes. |
+| `outputSchemas` | The agent's own way to take a JSON Schema, for one that announces none, with the oldest version that has it. See [Structured output](#structured-output). |
+| `print` | The agent's print mode (`-p`), for a turn in a JSON Schema on an agent that takes none over ACP (`AcpPrintMode`). See [The print mode](#the-print-mode). |
+| `onOutputSchemas(takes, version)` | Whether a prompt may carry a JSON Schema, each time the agent starts, with the version it names (`null` for none). |
 | `onContextReport()` | Called once per process, at the first `usage_update` that names the context window. |
 | `capabilities` | Overrides on top of the ACP defaults and what the agent showed (see [Capabilities](#capabilities)). |
 | `resumeCommand`, `home`, `detect`, `oneShotArgs`, `oneShotApart`, `oneShotEnv`, `oneShotStdinArgs`, `firstPromptArgs`, `enabled`, `ignoresProjectConfig` | As on any `ChatProvider`. Without `firstPromptArgs` the agent is chat only. Without `detect` the host runs `--version`. |
@@ -209,8 +212,66 @@ ACP cannot say who is signed in, so the provider's account check opens a session
 
 A reading carries no email or plan.
 
+## Structured output
+
+A turn with an [`outputSchema`](/agents/chats#structured-output) needs a field for the schema on the prompt and a place for the answer. No released version of the protocol has either. The backend knows two ways over ACP, and looks for them in this order once the agent answered `initialize`:
+
+| Way | When | On the prompt | The answer |
+| --- | --- | --- | --- |
+| The protocol's proposal | The agent lists `jsonSchema` under `responseFormat` in its prompt capabilities, over either version | `responseFormat: { type: 'jsonSchema', schema }` | `output` beside the `stopReason` |
+| Grok's own, `outputSchemas` in its spec | Grok 1.0.45 or newer over version 1 | `_meta.outputSchema` | `_meta.structuredOutput`, or why there is none in `_meta.structuredOutputError` |
+
+A `null` in the place of the answer counts as none.
+
+The first is [a proposal](https://github.com/agentclientprotocol/agent-client-protocol/pull/3114) that is not accepted, so its names may still change. No agent is known to follow it yet.
+
+Any other agent takes no schema over ACP, and a spec with a [`print`](#the-print-mode) mode runs the turn in that instead. Without one the turn is refused. An agent ignores a field it does not know without a word, so nothing is sent on a guess: an agent that announces nothing, an older Grok, a prerelease of the oldest version that has it, and one that names no version or one that is not `x.y.z` all count as taking none. The backend does not ask for JSON in the prompt instead.
+
+An agent says what it takes only when a process of it starts, for a chat or for the account check. While the last one did not say it takes a schema, `structuredOutputKnown()` is `false` and `capabilities.structuredOutput` is absent, and a message with a schema starts the agent to find out. A no is never final, since the agent may have been updated: every such message asks again, and its turn ends with `output-schema-unsupported` before the prompt goes out when the answer is still no. After a yes the capability is `turn`. Once a chat's own process runs, only the answer of that process counts for its turns, whatever another process said since; `ChatBackend.takesOutputSchema` has it. So a chat whose process started before an update keeps the old answer until it starts a new one. `onOutputSchemas(takes, version)` tells the host with each start. Nothing of this is kept in `catalogStore`, since an updated agent may answer otherwise.
+
+A prompt refused with `-32602` (invalid params) ends the turn with `output-schema-refused` when the message of that error is about the schema, and as any failed turn when it is not. So does a schema Grok says it cannot use. A message that steers the turn with `steer: 'prompt'` carries the schema too.
+
+### The print mode
+
+Some agents answer in a schema only in a single run from the command line. A workflow step can use those too: the backend sends the same `session/prompt` with its `responseFormat`, and a stand-in for the agent's process turns it into one run of the print mode and gives back a `stopReason` and an `output`. The rest of the backend does not know which way a turn went.
+
+| Agent | `print` | Checked |
+| --- | --- | --- |
+| Antigravity | Built in | agy 1.6.5, against a fake model |
+| Qwen Code | `QWEN_PRINT`, for a spec of your own | Read in the source of 0.34.0, never run |
+
+An `AcpPrintMode` says how a run is started and read:
+
+- `run(request)` makes one run. The `AcpPrintRequest` is in ACP's own words: the folders, the session to go on in, the `prompt` as `AcpPrintBlock`s (`promptText` gives their text), the `responseFormat`, the model, the effort and the runtime mode.
+- `acpArgs` are the arguments that start the agent as an ACP server, such as `--acp`. A run leaves them out and keeps every other argument of the launch in front of its own, so `node cli.js --sandbox --acp` runs as `node cli.js --sandbox --json-schema=...`.
+- `since` is the oldest version the mode was checked on. An agent that names an older one in `initialize`, or none, takes no schema, and a turn with one ends with `output-schema-unsupported`. Antigravity's is 1.6.5. `QWEN_PRINT` has none, since it was never run.
+
+An `AcpPrintRun` is what `run` answers:
+
+- `args`, `stdin` and `env` start the run. Put the prompt on stdin, since other users of the machine can read a command line.
+- `notes` are warnings for the thread, such as rights the run goes without.
+- `line(line)` reads one line of output into an `AcpPrintLine`: the `session` as soon as a line names it, so a run that is killed is still continued, and the `updates` for the thread, each an `AcpPrintUpdate`.
+- `waits(line)` reads one line of stderr, where a mode has it. `true` ends the run now, for one that waits for something nobody can give it.
+- `end(exit)` gets an `AcpPrintExit` and returns an `AcpPrintEnd`: a `stopReason` (`AcpPrintStop`) with the `output`, an `error` (`schemaRefused` when it is about the schema), `signedOut`, or `sessionLost` for a session the agent no longer has. `usage`, an `AcpPrintUsage`, goes with a run that failed as well.
+
+`textUpdate`, `toolStarted` and `toolEnded` make the updates. `endedWithoutResult` makes the end of a run that only wrote to stderr, without the links in it. `deniedNote` and `effortNote` word the two notes every mode needs.
+
+What to know of a run:
+
+- **Session.** It goes on in the chat's session, and the next turn without a schema goes on after it over ACP. A process started for a schema that gets a message without one, or a compact, hands it to the agent over ACP. Two processes never run in one session. The ACP process ends before a run starts, so a message with a schema waits for work in the background, as with every provider that says `session`. A message sent during a run waits for the next turn. With a print mode, the host hears the id of a new ACP session with its first message and not before, since the agent may drop one nothing was said in.
+- **Lost session.** A run that finds its session gone fails its turn. The next message starts a new session, which gets the host's instructions and reads the conversation as text. A run that answers in another session than it was asked to continue keeps its answer, and a note says that it did not know the conversation; the next message then starts a new session in the same way. Only the first session a run names counts, since a later one may be a subagent's. A run that ends before it opens a session, such as one that is not signed in, has already used up the conversation the chat owed a new session: the next message gets the host's instructions again, but not that conversation.
+- **Rights.** Nobody can be asked during a run, so a call that would ask is denied. Antigravity edits inside the folders of the chat in `auto-accept-edits` and `auto`. Qwen Code runs as `supervised` in both. A note says what a run went without, also when that is a folder or an effort it cannot take.
+- **MCP servers.** A run gets none of the launch's `mcpServers`, since these print modes take them only from a file or the command line, where others could read their tokens. A warning in the thread names the servers. `capabilities.structuredOutputMcp` is `false` for such an agent, so a workflow can refuse a step that needs a server before it sends the turn. It is certain only after the first start of the agent: until then `structuredOutputKnown()` is `false`, and an agent that turns out to take a schema over ACP gets the servers and drops the field.
+- **Capability.** `structuredOutput` is `session` and `structuredOutputKnown()` is `true` once the agent said that it takes no schema over ACP. Turns with a schema then go straight to the print mode, so an update of the agent that adds it over ACP is seen at its next start over ACP: a turn without a schema, or the account check.
+- **Sign-in.** Nobody can sign in during a run, so one that asks for it is ended. The turn fails with "Antigravity is not signed in" and the `loginHint` of the spec, and is marked as one to sign in for, as a refused login of Claude Code is. The link the agent prints is shown nowhere.
+- **Schema.** Both agents take it on their command line, so other users of the machine can read it there.
+- **Goals.** `/goal` with a schema runs as any prompt, and the agent works on toward the goal inside that one run, so the turn has one answer. Antigravity gives the last one, once it says the goal is met or stops trying. Qwen Code ends at the first answer that fits and pauses the goal. A command that only shows or clears a goal of Qwen Code gives no answer, which is `missing`.
+- **Usage.** `onUsage` hears of every run that says what it spent, also a stopped or failed one, under the session it ran in.
+- **Stop.** The run gets a SIGTERM, then a SIGKILL, and the turn ends as `aborted`.
+- **What it starts.** A server or watcher a run leaves behind ends with the run, with the same two signals, since no later turn knows of it. Windows has no process groups, so there only a stop reaches what a run started, and nothing is signaled once the run left by itself.
+
 ## What it leaves out
 
 Plan limits, file system and terminal client capabilities, MCP servers over stdio, `elicitation/create`, notices and compaction updates. `compaction` is `none` unless the agent lists a `compact` command.
 
-`@adecore/agents/testing` has `fakeAcpWith`, an agent for backend tests that can require a login (`authMethod`) or refuse one where no browser opens (`noBrowser`), support `session/close` (`closeSession`) or `session/delete` (`deleteSession`), report `usage` per prompt (`turnUsage`), name a version in `initialize` (`version`), name context windows (`contextWindows`), list slash commands (`commands`) or take MCP servers over HTTP or SSE (`mcp`). A prompt `mcp: <server> <tool>` asks permission for a tool of that server as Antigravity marks it, and `use_tool: <server>__<tool>` as Grok does. A prompt `continued` sends one message that goes on under its `messageId` after a thought.
+`@adecore/agents/testing` has `fakeAcpWith`, an agent for backend tests that can require a login (`authMethod`) or refuse one where no browser opens (`noBrowser`), support `session/close` (`closeSession`) or `session/delete` (`deleteSession`), report `usage` per prompt (`turnUsage`), name a version in `initialize` (`version`, or `metaVersion` where Grok has it), take a JSON Schema with a prompt (`outputSchemas`), name context windows (`contextWindows`), list slash commands (`commands`) or take MCP servers over HTTP or SSE (`mcp`). A prompt `mcp: <server> <tool>` asks permission for a tool of that server as Antigravity marks it, and `use_tool: <server>__<tool>` as Grok does. With `outputSchemas`, a prompt `answer: <json>` gives that answer. A prompt `continued` sends one message that goes on under its `messageId` after a thought.

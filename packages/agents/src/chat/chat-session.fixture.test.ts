@@ -140,7 +140,12 @@ function rig(options: Partial<ChatSessionOptions> = {}, blocked = false) {
 }
 
 /* A Codex chat on the real backend, whose app-server is whatever `spawn` starts; `version` is the CLI the backend takes it for. */
-function codexSession(spawn: BackendLaunch['spawn'], version: string | null = null, extra: Partial<ChatInfo> = {}): ChatSession {
+function codexSession(
+    spawn: BackendLaunch['spawn'],
+    version: string | null = null,
+    extra: Partial<ChatInfo> = {},
+    emit: () => void = () => undefined
+): ChatSession {
     return new ChatSession({
         info: info({ provider: 'codex', selection: codexProvider.catalog.normalize(undefined), ...extra }),
         provider: {
@@ -148,7 +153,7 @@ function codexSession(spawn: BackendLaunch['spawn'], version: string | null = nu
             createBackend: (launch, host) => new CodexBackend({ ...launch, spawn }, host, { client: DEFAULT_CODEX_CLIENT, version })
         },
         env: () => ({}),
-        emit: () => undefined,
+        emit,
         persist: () => undefined,
         persistSoon: () => undefined
     });

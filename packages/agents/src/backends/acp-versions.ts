@@ -1,5 +1,6 @@
 import { isRecord } from '@adecore/utils/record';
 import { parseInitialize, type AcpAgentCapabilities } from './acp-protocol.ts';
+import { announcedFormats, idleOutput } from './acp-structured-output.ts';
 import { JsonRpcError, type JsonRpcTransport } from './json-rpc-transport.ts';
 
 type AcpVersion = 1 | 2;
@@ -54,7 +55,7 @@ function initializeV1(result: unknown): unknown {
         agentInfo: response.info,
         agentCapabilities: {
             loadSession: false,
-            promptCapabilities: { image: given(prompt.image), embeddedContext: given(prompt.embeddedContext) },
+            promptCapabilities: { image: given(prompt.image), embeddedContext: given(prompt.embeddedContext), ...announcedFormats(prompt) },
             mcpCapabilities: { http: given(mcp.http), sse: false },
             sessionCapabilities: {
                 // Every agent of version 2 resumes and closes a session, so neither is a capability there.
@@ -251,7 +252,8 @@ class AcpV2Session {
             result: {
                 stopReason: typeof update.stopReason === 'string' ? update.stopReason : 'end_turn',
                 ...(given(update.usage) ? { usage: update.usage } : {}),
-                ...(given(update.error) ? { error: update.error } : {})
+                ...(given(update.error) ? { error: update.error } : {}),
+                ...idleOutput(update)
             }
         };
     }

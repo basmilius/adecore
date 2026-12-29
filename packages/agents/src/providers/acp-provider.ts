@@ -1,5 +1,7 @@
 import type { AgentKind, ProviderCapabilities, ProviderInstall } from '@adecore/agent-contracts';
 import { createAcpBackend, DEFAULT_ACP_CLIENT, type AcpAgentSpec, type AcpUsageReport } from '../backends/acp-backend.ts';
+import type { AcpPrintMode } from '../backends/acp-print-mode.ts';
+import { createAcpPrintBackend, printsOn } from '../backends/acp-print.ts';
 import type { AcpAuthMethod, AcpSessionInfo } from '../backends/acp-protocol.ts';
 import { forkAcpSession } from '../backends/acp-sessions.ts';
 import { terminalSignIn } from '../backends/acp-sign-in.ts';
@@ -61,6 +63,9 @@ export interface AcpProviderSpec extends AcpAgentSpec {
     oneShotEnv?: Readonly<Record<string, string>>;
     oneShotStdinArgs?: readonly string[];
     leanOneShotArgs?(args: readonly string[], model: string): string[];
+    // The agent's print mode (`-p`), for a turn with a JSON Schema on an agent that takes none over ACP. Such a turn runs
+    // in the print mode, in the same session; every other turn stays on the ACP process.
+    print?: AcpPrintMode;
     // Absent leaves the agent to chats only.
     firstPromptArgs?(prompt: string): string[];
     // Absent asks the executable for `--version`.
@@ -84,10 +89,14 @@ export interface AcpProviderSpec extends AcpAgentSpec {
 const OWN_USAGE_FILES: ReadonlySet<AgentKind> = new Set(['grok']);
 
 export function createAcpProvider(spec: AcpProviderSpec): ChatProvider {
+    const { print } = spec;
+    const makeBackend = print === undefined ? createAcpBackend : (agent: AcpAgentSpec) => createAcpPrintBackend(agent, print);
+
     const state = new AcpAgentState({
         catalog: spec.catalog,
         adoptModels: spec.adoptModels !== false,
         store: spec.catalogStore ?? null,
+        ...(print === undefined ? {} : { prints: (version) => printsOn(print, version) }),
         base: ACP_CAPABILITIES,
         overrides: { ...spec.capabilities, ...(spec.forks === true ? { fork: true } : {}) },
         signIn: (methods) =>
@@ -117,6 +126,11 @@ export function createAcpProvider(spec: AcpProviderSpec): ChatProvider {
         spec.onCommands?.(commands);
     };
 
+    const onOutputSchemas = (takes: boolean, version: string | null): void => {
+        state.outputSchemasTold(takes, version);
+        spec.onOutputSchemas?.(takes, version);
+    };
+
     const probe = (command: readonly string[], env: Record<string, string | undefined>, spawn?: SpawnChatProcess): Promise<AccountReading> =>
         askAcpAccount({
             name: spec.name,
@@ -124,8 +138,10 @@ export function createAcpProvider(spec: AcpProviderSpec): ChatProvider {
             env: { ...env, ...spec.env },
             ...(spec.client ? { client: spec.client } : {}),
             ...(spawn ? { spawn } : {}),
+            ...(spec.outputSchemas ? { outputSchemas: spec.outputSchemas } : {}),
             onSession,
             onAuth,
+            onOutputSchemas,
             onCommands
         });
 
@@ -144,6 +160,7 @@ export function createAcpProvider(spec: AcpProviderSpec): ChatProvider {
         name: spec.name,
         catalog: spec.catalog,
         capabilities: state.capabilities,
+        structuredOutputKnown: () => state.takesOutputSchemas,
         onChange: (listener) => state.onChange(listener),
         command: [spec.command, ...(spec.args ?? [])],
         resumeCommand: spec.resumeCommand ?? '',
@@ -193,7 +210,7 @@ export function createAcpProvider(spec: AcpProviderSpec): ChatProvider {
                       return true;
                   }
               }),
-        createBackend: createAcpBackend({
+        createBackend: makeBackend({
             ...spec,
             onSession,
             onAuth,
@@ -202,6 +219,7 @@ export function createAcpProvider(spec: AcpProviderSpec): ChatProvider {
                 state.modelEffort(model, level);
                 spec.onModelEffort?.(model, level);
             },
+            onOutputSchemas,
             onContextReport: () => {
                 state.contextReported();
                 spec.onContextReport?.();

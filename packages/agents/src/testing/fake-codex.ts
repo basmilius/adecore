@@ -4,6 +4,7 @@
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { isRecord } from '@adecore/utils/record';
 import type { FakeCli } from './fake-cli.ts';
 
 type Frame = Record<string, unknown>;
@@ -77,6 +78,30 @@ const REJECTED_HISTORY_BODY = JSON.stringify({
     headers: { 'x-codex-turn-state': 'opaque' },
     status: 400
 });
+
+// The same for a schema strict structured output does not take, with the code and the start of the message public reports show.
+const REFUSED_SCHEMA_BODY = JSON.stringify({
+    type: 'error',
+    error: {
+        type: 'invalid_request_error',
+        code: 'invalid_json_schema',
+        message: "Invalid schema for response_format 'codex_output_schema': 'required' has to list every key in properties.",
+        param: 'text.format.schema'
+    },
+    headers: { 'x-codex-turn-state': 'opaque' },
+    status: 400
+});
+
+/* Whether the root leaves a property out of `required`, one of the things the API refuses a schema for. */
+function leavesPropertyOut(schema: unknown): boolean {
+    if (!isRecord(schema) || !isRecord(schema.properties)) {
+        return false;
+    }
+
+    const required = Array.isArray(schema.required) ? schema.required : [];
+
+    return Object.keys(schema.properties).some((name) => !required.includes(name));
+}
 
 export function fakeCodexWith(options: FakeCodexOptions): FakeCli {
     return (io) => {
@@ -157,8 +182,8 @@ export function fakeCodexWith(options: FakeCodexOptions): FakeCli {
             });
         };
 
-        const agentMessage = (text: string): void => {
-            const entry = item('agentMessage', { text: '', phase: 'final_answer', memoryCitation: null, delivery: null, questions: null });
+        const agentMessage = (text: string, phase = 'final_answer'): void => {
+            const entry = item('agentMessage', { text: '', phase, memoryCitation: null, delivery: null, questions: null });
             started(entry);
             const half = Math.ceil(text.length / 2);
             notify('item/agentMessage/delta', { threadId, turnId, itemId: entry.id, delta: text.slice(0, half) });
@@ -277,6 +302,32 @@ export function fakeCodexWith(options: FakeCodexOptions): FakeCli {
             const user = item('userMessage', { clientId: null, content: [{ type: 'text', text, text_elements: [] }] });
             started(user);
             completed(user);
+
+            if (leavesPropertyOut(params.outputSchema)) {
+                notify('error', {
+                    threadId,
+                    turnId,
+                    willRetry: false,
+                    error: { message: REFUSED_SCHEMA_BODY, codexErrorInfo: 'other', additionalDetails: null }
+                });
+                turnCompleted('failed', REFUSED_SCHEMA_BODY, 'other');
+
+                return;
+            }
+
+            // With a schema the final message is the answer and nothing around it; `answer:` alone ends without one.
+            if (text.startsWith('answer:') && typeof params.outputSchema === 'object') {
+                const answer = text.slice('answer:'.length).trim();
+                agentMessage('looking into it', 'commentary');
+
+                if (answer !== '') {
+                    agentMessage(answer);
+                }
+
+                turnCompleted('completed');
+
+                return;
+            }
 
             if (goal !== null && (text === goal.objective || text === '')) {
                 io.later(goalStep);

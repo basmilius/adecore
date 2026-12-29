@@ -7,6 +7,11 @@ import { AgentTimeoutError, ResumeFailedError } from './backend.ts';
 
 export type JsonRpcFrame = Record<string, unknown>;
 
+// The codes the JSON-RPC specification gives a request that was not done.
+export const METHOD_NOT_FOUND = -32601;
+export const INVALID_PARAMS = -32602;
+export const INTERNAL_ERROR = -32603;
+
 interface JsonRpcTransportOptions {
     command: string[];
     cwd: string;
@@ -292,7 +297,7 @@ export class JsonRpcTransport {
         } catch (error) {
             if (typeof message.id === 'number' || typeof message.id === 'string') {
                 try {
-                    this.respondError(message.id, -32603, errorText(error));
+                    this.respondError(message.id, INTERNAL_ERROR, errorText(error));
                 } catch {
                     // The pipe is gone, which the throw below reports along with the cause.
                 }
@@ -333,7 +338,7 @@ export class JsonRpcTransport {
 /* Answers a request from the agent for a client that advertises nothing, so the agent gets a refusal and not a silence it would wait on. */
 export function refuseRequest(transport: JsonRpcTransport, frame: JsonRpcFrame): void {
     if (frame.id !== undefined && frame.id !== null && transport.alive) {
-        transport.respondError(frame.id as number | string, -32601, `Method not found: ${String(frame.method)}`);
+        transport.respondError(frame.id as number | string, METHOD_NOT_FOUND, `Method not found: ${String(frame.method)}`);
     }
 }
 

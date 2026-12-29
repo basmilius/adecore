@@ -28,6 +28,7 @@ export { type ChatErrorCode, ChatError } from '../chat-error.ts';
 export { type SessionFs, type ExternalSession, listClaudeSessions, listCodexSessions, nodeSessionFs } from './external-sessions.ts';
 export { limitedTurn, limitResumeAt } from './limit-resume.ts';
 export type { LostWork } from './lost-work.ts';
+export { type BackendAnswer, outputSchemaProblem } from '../output-schema.ts';
 export { type PartialJsonString, readPartialJsonStrings } from './partial-json.ts';
 export { readableAssistantText } from '../readable-text.ts';
 export { searchThreadItems } from './thread-search.ts';

@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { filledStr } from '../fields.ts';
 import { MODE_ORDER } from '../modes.ts';
 import { cleanTitle } from '../title-file.ts';
+import { announcesSchemas } from './acp-structured-output.ts';
 import type { ApprovalDecision, BackendEvent } from './backend.ts';
 
 /*
@@ -388,10 +389,14 @@ export interface AcpAgentCapabilities {
     embeddedContext: boolean;
     // The MCP transports a session request may name besides stdio, which every agent takes.
     mcp: { http: boolean; sse: boolean };
+    // Whether a prompt may carry a JSON Schema for its answer, by the proposal in `acp-structured-output.ts`.
+    outputSchemas: boolean;
     authMethods: string[];
     // The same methods with how each one signs in.
     auth: AcpAuthMethod[];
     agent: AcpAgentInfo | null;
+    // The version it names in `agentInfo`, or in the `_meta` of its answer as Grok does; null for one that names none.
+    version: string | null;
 }
 
 export function parseInitialize(result: unknown): AcpAgentCapabilities {
@@ -404,6 +409,7 @@ export function parseInitialize(result: unknown): AcpAgentCapabilities {
     const capabilities = parsed.data.agentCapabilities;
     const sessions = capabilities?.sessionCapabilities;
     const agent = parsed.data.agentInfo;
+    const metaVersion = isRecord(parsed.data._meta) ? parsed.data._meta.agentVersion : undefined;
     const auth = validItems(AuthMethodSchema, parsed.data.authMethods).map(authMethodOf);
 
     return {
@@ -417,9 +423,11 @@ export function parseInitialize(result: unknown): AcpAgentCapabilities {
         images: capabilities?.promptCapabilities?.image === true,
         embeddedContext: capabilities?.promptCapabilities?.embeddedContext === true,
         mcp: { http: capabilities?.mcpCapabilities?.http === true, sse: capabilities?.mcpCapabilities?.sse === true },
+        outputSchemas: announcesSchemas(capabilities?.promptCapabilities),
         authMethods: auth.map((method) => method.id),
         auth,
-        agent: agent ? { name: agent.name, title: agent.title ?? null, version: agent.version } : null
+        agent: agent ? { name: agent.name, title: agent.title ?? null, version: agent.version } : null,
+        version: filledStr(agent?.version) ?? filledStr(metaVersion)
     };
 }
 

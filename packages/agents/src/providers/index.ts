@@ -3,6 +3,26 @@ export { type AcpCatalogStore } from './acp-agent-state.ts';
 export { createApiChatProvider } from './api-chat-provider.ts';
 export { createAcpProvider } from './acp-provider.ts';
 export {
+    type AcpPrintBlock,
+    type AcpPrintEnd,
+    type AcpPrintExit,
+    type AcpPrintLine,
+    type AcpPrintMode,
+    type AcpPrintRequest,
+    type AcpPrintRun,
+    type AcpPrintStop,
+    type AcpPrintUpdate,
+    type AcpPrintUsage,
+    deniedNote,
+    effortNote,
+    endedWithoutResult,
+    promptText,
+    textUpdate,
+    toolEnded,
+    toolStarted
+} from '../backends/acp-print-mode.ts';
+export { QWEN_PRINT } from '../backends/qwen-print.ts';
+export {
     type AcpVendorOptions,
     agentDefaultCatalog,
     agentModel,
@@ -28,4 +48,5 @@ export { type CliDetection, detectCli } from './detect.ts';
 export { type ChatProvider, type ClaudeCodeRuntime, type LaunchDecorator, type ModelRefresh, cliExecutable } from './provider.ts';
 export { nanoGptVendorOf } from './nanogpt-vendor.ts';
 export { ProviderRegistry, type ProviderRegistryOptions } from './registry.ts';
+export { type OutputSchemaSupport, outputSchemaSupport } from './schema-support.ts';
 export { MODE_ORDER, narrowerMode, ceilingForOpening, modeField } from '../modes.ts';

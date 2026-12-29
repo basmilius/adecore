@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { claudeProvider } from '../testing/providers.ts';
+import { ModelCatalog } from './catalog.ts';
 import type { CliDetection } from './detect.ts';
 import type { ChatProvider } from './provider.ts';
 import { ProviderRegistry, unofferedProvider } from './registry.ts';
@@ -17,6 +18,29 @@ describe('ProviderRegistry.list', () => {
         const registry = new ProviderRegistry({ detect: async () => ({ installed: true, version: '1' }), providers: [bare], env: {} });
         const [claude] = await registry.list();
         expect(claude).not.toHaveProperty('install');
+    });
+
+    test('says of every model whether it takes a schema where the provider goes by model, once that is known', async () => {
+        const catalog = new ModelCatalog({
+            defaultModel: 'yes',
+            profiles: { plain: { options: [], contextWindowTokens: {} } },
+            models: [
+                { slug: 'yes', name: 'Yes', profile: 'plain', structuredOutput: true },
+                { slug: 'no', name: 'No', profile: 'plain', structuredOutput: false },
+                { slug: 'unsaid', name: 'Unsaid', profile: 'plain' }
+            ]
+        });
+
+        const listed = async (patch: Partial<ChatProvider>) => {
+            const providers = [{ ...claudeProvider, catalog, ...patch }];
+            const [info] = await new ProviderRegistry({ detect: async () => ({ installed: true, version: '1' }), providers, env: {} }).list();
+
+            return info?.models.map((model) => model.structuredOutput);
+        };
+
+        expect(await listed({ structuredOutputByModel: true })).toEqual([true, false, false]);
+        expect(await listed({ structuredOutputByModel: true, structuredOutputKnown: () => false })).toEqual([true, false, undefined]);
+        expect(await listed({})).toEqual([true, false, undefined]);
     });
 });
 

@@ -105,7 +105,7 @@ export function adoptInto(catalog: ModelCatalog, adopted: Adopted): boolean {
 }
 
 /* Makes `target` say what `next` says, in place, since a host may hold the object itself. */
-export function replaceCapabilities(target: Partial<ProviderCapabilities>, next: ProviderCapabilities): void {
+function replaceCapabilities(target: Partial<ProviderCapabilities>, next: ProviderCapabilities): void {
     for (const key of Object.keys(target) as Array<keyof ProviderCapabilities>) {
         delete target[key];
     }
@@ -124,6 +124,9 @@ interface AcpAgentStateOptions {
     catalog: ModelCatalog;
     adoptModels: boolean;
     store: AcpCatalogStore | null;
+    // Whether the agent answers in a schema in its print mode, one process per schema, where it takes none over ACP, for
+    // the version it named. Absent for an agent without such a mode.
+    prints?: (version: string | null) => boolean;
     // The capabilities the provider reports before what the agent said is laid over them.
     base: ProviderCapabilities;
     // What the host set itself, which wins over what the agent said.
@@ -148,6 +151,9 @@ export class AcpAgentState {
     private reportsContext = false;
     // The slash commands the last session listed; null until one did.
     private commands: string[] | null = null;
+    // How the last process that spoke answers in a JSON Schema; null for one that does not and until one spoke, also after
+    // a restart of the host.
+    private outputSchemas: 'turn' | 'session' | null = null;
     // When a session last reported the agent's models, on the host's clock; null until one did.
     private checkedAt: number | null = null;
     // The sign-in line of the last process that listed its sign-ins; null until one listed a sign-in a terminal runs.
@@ -157,6 +163,7 @@ export class AcpAgentState {
         this.options = options;
         this.capabilities = { ...options.base, ...options.overrides };
         this.restore();
+        this.refresh();
     }
 
     onChange(listener: () => void): () => void {
@@ -248,6 +255,23 @@ export class AcpAgentState {
         this.settle(this.refresh());
     }
 
+    /*
+     * Whether the last process answers in a schema, over ACP or in its print mode. A no is never final: the agent may have
+     * been updated since, and only a start tells.
+     */
+    get takesOutputSchemas(): boolean {
+        return this.outputSchemas !== null;
+    }
+
+    outputSchemasTold(takes: boolean, version: string | null): void {
+        this.outputSchemas = takes ? 'turn' : this.options.prints?.(version) === true ? 'session' : null;
+
+        // Nothing is saved: an agent updated while the host was down may answer otherwise.
+        if (this.refresh()) {
+            this.listeners.notify();
+        }
+    }
+
     private restore(): void {
         let stored: unknown;
 
@@ -271,7 +295,6 @@ export class AcpAgentState {
         this.commands = storedPart(z.array(z.string()), stored.commands);
         this.checkedAt = storedPart(z.number().nonnegative(), stored.checkedAt);
         this.signInLine = storedPart(z.string().min(1), stored.signIn);
-        this.refresh();
     }
 
     /* What the agent showed it can do, under what the host set itself. */
@@ -281,7 +304,10 @@ export class AcpAgentState {
         return {
             ...(this.reportsContext ? { reportsContextWindow: true } : {}),
             ...(commands.includes('compact') ? { compaction: 'prompt' as const } : {}),
-            ...(commands.includes('goal') ? { goals: 'command' as const } : {})
+            ...(commands.includes('goal') ? { goals: 'command' as const } : {}),
+            ...(this.outputSchemas === null ? {} : { structuredOutput: this.outputSchemas }),
+            // From the start, so a host that asks before the agent spoke does not count on servers a run may not have.
+            ...(this.outputSchemas !== 'turn' && this.options.prints !== undefined ? { structuredOutputMcp: false as const } : {})
         };
     }
 
