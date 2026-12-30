@@ -17,13 +17,13 @@ import { diskFiles, runCommand } from '@adecore/service/system';
 | `isInstalled()` | Whether a definition is on disk, not whether the service runs. |
 | `read()` | The definition on disk, or `null`. |
 | `install(definition)` | Writes the definition when it differs from the one on disk. Returns `true` only when it replaced a different one; a first install returns `false`. |
-| `start()` | Starts the service from the definition on disk. |
+| `start()` | Starts the service from the definition on disk, or leaves a running one alone. Returns a promise when an earlier stop still has to finish, so await it. |
 | `restart()` | Stops the service and starts it from disk, so a new definition or binary takes over. Returns a promise. |
 | `stop()` | Stops the service. The definition stays. |
 | `uninstall()` | Removes the definition. A running service keeps running until `stop()`. |
 | `linger` | systemd only; see [Lingering](#lingering). |
 
-Every member but `restart` is synchronous. A manager has no queue or lock, so run one change at a time and await `restart`. A failed step throws an `Error` that reads `<command> failed (<code>): <output>`, and earlier steps stay done. A systemd `install` whose `enable` fails leaves the new unit on disk.
+Every member but `start` and `restart` is synchronous. A manager has no queue or lock, so run one change at a time and await those two. Do the same before a `stop`, or a start that still waits brings the service back after it. A failed step throws an `Error` that reads `<command> failed (<code>): <output>`, and earlier steps stay done. A systemd `install` whose `enable` fails leaves the new unit on disk.
 
 ## launchd
 
@@ -36,9 +36,9 @@ Every member but `restart` is synchronous. A manager has no queue or lock, so ru
 | `home` | Their home folder. |
 | `run` | A `CommandRunner`. |
 | `files` | A `ServiceFiles`. |
-| `sleep(ms)` | Resolves after `ms` milliseconds; `restart` waits with it. |
+| `sleep(ms)` | Resolves after `ms` milliseconds; `start` and `restart` wait with it. |
 
-`install` writes the property list but loads nothing. `start` runs `kickstart` when the label is loaded, else `bootstrap`. `restart` runs `bootout` when the label is loaded, waits up to five seconds for the label to go and runs `bootstrap`, which throws when the old job has not exited by then. `stop` runs `bootout` when the label is loaded and ignores its result. `uninstall` only removes the file.
+`install` writes the property list but loads nothing. `start` runs `kickstart` when the label is loaded, else `bootstrap`. launchd keeps the label until the process of a stopped job has exited, and a `kickstart` then succeeds without starting anything. So when `launchctl print` shows the job is stopping, `start` returns a promise, waits up to ten seconds for the label to go and runs `bootstrap`, which throws when the old job has not exited by then. `restart` runs `bootout` when the label is loaded, waits up to ten seconds for the label to go and runs `bootstrap`, which throws when the old job has not exited by then. `stop` runs `bootout` when the label is loaded and ignores its result. `uninstall` only removes the file.
 
 ## systemd
 
@@ -82,7 +82,7 @@ const manager = taskSchedulerManager({
 
 `isInstalled` is true when the copy is on disk and `schtasks /Query` finds the task. `install` writes the copy and the [script](/service/definitions#escaping) the task runs, then runs `schtasks /Create /XML /F` when the copy changed or the task is gone. When `/Create` fails, the copy goes back to what it was, so the next `install` tries again. It starts nothing.
 
-`stop` kills the process tree with `taskkill /T /F`, ends and disables the task, so it stays stopped across logons, and kills the tree once more in case the task started again in between. `start` enables the task and runs it. `restart` kills the tree of a running task, waits up to five seconds for the task to stop and starts it. `uninstall` deletes the task, the script and the copy without checking the result. The manager cannot stop a deleted task, so stop it first.
+`stop` kills the process tree with `taskkill /T /F`, ends and disables the task, so it stays stopped across logons, and kills the tree once more in case the task started again in between. `start` enables the task and runs it. `restart` kills the tree of a running task, waits up to ten seconds for the task to stop and starts it. `uninstall` deletes the task, the script and the copy without checking the result. The manager cannot stop a deleted task, so stop it first.
 
 ## Picking the platform
 

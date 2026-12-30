@@ -25,6 +25,6 @@ const definition = systemdUnit(spec);
 
 `/definitions` imports nothing from Node or Bun. The root, `/manager`, `/platform` and `/system` are for a backend, and importing them installs or starts nothing.
 
-`install()` returns whether an existing definition changed, so a first install returns `false`. Await `restart()` after a change, and call `start()` otherwise. Uninstalling does not stop a running job. The managers bring no authorization, lock, cancellation or automatic lingering.
+`install()` returns whether an existing definition changed, so a first install returns `false`. Await `restart()` after a change, and `start()` otherwise. Uninstalling does not stop a running job. The managers bring no authorization, lock, cancellation or automatic lingering.
 
 The documentation has an [overview](https://adecore.dev/service/), [definitions](https://adecore.dev/service/definitions) and [managers](https://adecore.dev/service/managers), including a test that runs on fakes instead of the real service commands.
