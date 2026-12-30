@@ -392,6 +392,7 @@ export const sidebar: DefaultTheme.SidebarMulti = {
             ['Subagents', '/agents-react/chat/subagents'],
             ['Forks', '/agents-react/chat/forks'],
             ['Limits', '/agents-react/chat/limits'],
+            ['Chat list', '/agents-react/chat/chat-list'],
             ['Chat parts', '/agents-react/chat/parts'],
             ['Attachments and mentions', '/agents-react/chat/attachments'],
             ['Intelligent UI', '/agents-react/chat/intelligent-ui'],
