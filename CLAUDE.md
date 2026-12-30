@@ -4,18 +4,44 @@ The packages that agentic development environments share: Electron desktop apps 
 
 ## Who uses it
 
-- Ruimte, `../ruimte` (`/Users/bas/Development/Projects/ruimte`, public). The UI is in `apps/client/src` and `packages/agents-react/src`, the shell in `apps/desktop/src` and `packages/desktop-bridge/src`. Its root `CLAUDE.md` holds its design rules.
+- Ruimte, `../ruimte` (`/Users/bas/Development/Projects/ruimte`, public). The UI is in `apps/client/src`, the shell in `apps/desktop/src` and `packages/desktop-bridge/src`. Its root `CLAUDE.md` holds its design rules.
 - AfterMotion, `../aftermotion` (`/Users/bas/Development/Projects/aftermotion`, private). The UI is in `apps/client/src`, the shell in `apps/desktop/src` and `packages/desktop-bridge/src`.
 - Solvidi Command Center, `../../Axilium/Solvidi/command-center` (`/Users/bas/Development/Axilium/Solvidi/command-center`, private, `solvidi/command-center`). The UI is in `apps/client/src`, the shell in `apps/desktop/src` and `packages/desktop-bridge/src`. Its issues carry the `Command Center` label.
 - Zegel, `../zegel` (`/Users/bas/Development/Projects/zegel`, private). The UI is in `apps/client/src`, the shell in `apps/desktop/src`. Its issues carry the `Zegel` label, and its stand-ins for what it asked for live in `apps/client/src/pending`.
+- House Studio, `../homey-3d-dashboard` (`/Users/bas/Development/Projects/homey-3d-dashboard`, private, `basmilius/3d-home`). The app is `apps/designer`: the UI is in `src/client`, the shell in `src/main` and `src/shared`, the agents in `src/agents`. `apps/web/src` and `tools/house-lab/src` in the same repository use `ui` too. Its issues carry the `House Studio` label.
+- Meteocons Studio, `../meteocons` (`/Users/bas/Development/Projects/meteocons`, public). The UI and the agents are in `packages/studio/src`, the shell in `packages/studio-desktop/src`. Its issues carry the `Meteocons Studio` label.
+- Observatory, `../observatory` (`/Users/bas/Development/Projects/observatory`, private). The UI is in `apps/dashboard/src`, on `ui`, `charts` and `editor`. Its issues carry the `Observatory` label.
+- Apple Protocols Diagnostics, `../@basmilius/apple-protocols/packages/diagnostics` (`/Users/bas/Development/Projects/@basmilius/apple-protocols`, public). The UI is in `src/renderer`, on `ui` and `charts`, the shell in `src/main`.
+- Smaller apps, without a label: Msgpit (`../msgpit/web`, `ui`), Stamboom (`../stamboom`, `../stamboom-hazenberg` and `../stamboom-nijhuis`, `ui`), Wattson (`../wattson`, `ui` and `charts`) and Vakantieplanner (`../vakantieplanner`, `ui` and `charts`). The UI of each is in `src`. Vakantieplanner keeps the `link:` to this checkout in its `package.json`, so it follows every change here at once.
+- The report runtime of the `html-report` skill, `../skills/runtime/html-report` (`/Users/bas/Development/Projects/skills`), on `ui`, `charts` and `agents-react`. Its code is in `src`.
 
-Each depends on the npm release and swaps in this checkout with `bun link` (run in the package's folder) during a change. They read `src` through the `source` export condition, so none needs a build.
+Every app but Vakantieplanner depends on the npm release and swaps in this checkout with `bun link` (run in the package's folder) during a change. They read `src` through the `source` export condition, so none needs a build.
 
 An issue from an app has three sections: `## Problem` (what is missing or wrong, with call sites and workaround), `## Wish` (the need, not a fix) and `## Impact on <the other apps>`. Treat the impact section as a starting point and read the call sites in every app yourself before you choose an API. An issue that lacks a section gets a comment asking for it before work starts.
 
 ## Changing the public API
 
-- Before you change anything an entry point exports (a name, a prop, a default, a class a component puts on its element), read its call sites in every app: `grep -rn "<Name\b" ../ruimte/apps/client/src ../ruimte/packages/agents-react/src ../aftermotion/apps/client/src ../../Axilium/Solvidi/command-center/apps/client/src ../zegel/apps/client/src` for `ui`, and `grep -rn "\bname\b" ../ruimte/apps/desktop/src ../ruimte/packages/desktop-bridge/src ../aftermotion/apps/desktop/src ../aftermotion/packages/desktop-bridge/src ../../Axilium/Solvidi/command-center/apps/desktop/src ../../Axilium/Solvidi/command-center/packages/desktop-bridge/src ../zegel/apps/desktop/src` for `shell`.
+- Before you change anything an entry point exports (a name, a prop, a default, a class a component puts on its element), read its call sites in every app. For `ui`, `charts` and the other packages of the page:
+
+    ```sh
+    grep -rn "<Name\b" ../ruimte/apps/client/src ../aftermotion/apps/client/src \
+        ../../Axilium/Solvidi/command-center/apps/client/src ../zegel/apps/client/src \
+        ../homey-3d-dashboard/apps/designer/src ../homey-3d-dashboard/apps/web/src ../homey-3d-dashboard/tools/house-lab/src \
+        ../meteocons/packages/studio/src ../observatory/apps/dashboard/src ../@basmilius/apple-protocols/packages/diagnostics/src \
+        ../msgpit/web/src ../stamboom/src ../stamboom-hazenberg/src ../stamboom-nijhuis/src ../wattson/src ../vakantieplanner/src \
+        ../skills/runtime/html-report/src
+    ```
+
+    For `shell`:
+
+    ```sh
+    grep -rn "\bname\b" ../ruimte/apps/desktop/src ../ruimte/packages/desktop-bridge/src \
+        ../aftermotion/apps/desktop/src ../aftermotion/packages/desktop-bridge/src \
+        ../../Axilium/Solvidi/command-center/apps/desktop/src ../../Axilium/Solvidi/command-center/packages/desktop-bridge/src \
+        ../zegel/apps/desktop/src ../homey-3d-dashboard/apps/designer/src ../meteocons/packages/studio-desktop/src \
+        ../meteocons/packages/studio/src/app/desktop ../@basmilius/apple-protocols/packages/diagnostics/src
+    ```
+
 - A request from one app gets a shape that describes the need, not the app. The answer may be a different API than the one asked for, or a no. An option for one app only exists when a third app could want it too; otherwise it stays in that app.
 - A breaking change lists the call sites in every app, carries a migration note in the PR, and gets the `Breaking` label.
 - Library code, `README.md` and any docs never name the apps. Describe the need ("a panel along the right edge", "a dialog opened over another"). Only this file and the issue templates may name them.

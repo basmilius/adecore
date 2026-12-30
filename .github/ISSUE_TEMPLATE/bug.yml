@@ -12,6 +12,8 @@ body:
         - Command Center
         - Zegel
         - Observatory
+        - House Studio
+        - Meteocons Studio
         - Other
     validations:
       required: true
