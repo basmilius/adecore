@@ -127,7 +127,50 @@ describe('PaneBar that folds', () => {
 
     let trailingWidth: number;
 
+    /* What each control of a pane with tabs takes, for the tests that lay such a pane out. */
+    let controlWidth: number | null;
+
+    const TABS_MIN = 96;
+    const CLOSE = 30;
+    const OVERFLOW_BUTTON = 28;
+    const AROUND_PART = 17;
+
+    const controlsWidth = (): number => document.querySelectorAll('[data-control]').length * controlWidth!;
+    const isBeside = (): boolean => document.querySelector('[data-pane-bar] [data-pane-part]') !== null;
+
+    const tabbedWidthOf = (element: HTMLElement): number => {
+        if (element.hasAttribute('data-pane-title')) {
+            return Math.max(TABS_MIN, width - CLOSE - (isBeside() ? controlsWidth() + AROUND_PART : 0));
+        }
+
+        if (element.hasAttribute('data-pane-part')) {
+            return more() === null ? controlsWidth() : OVERFLOW_BUTTON;
+        }
+
+        if (element === more()) {
+            return OVERFLOW_BUTTON;
+        }
+
+        return element.querySelector('[data-control]') === null ? 0 : controlsWidth();
+    };
+
+    const scrollWidthOf = (element: HTMLElement): number => {
+        if (controlWidth === null) {
+            return Math.max(width, actionsWidth + trailingWidth);
+        }
+
+        if (element.hasAttribute('data-pane-actions')) {
+            return Math.max(width, more() === null ? controlsWidth() : OVERFLOW_BUTTON);
+        }
+
+        return Math.max(width, TABS_MIN + CLOSE + (isBeside() ? controlsWidth() + AROUND_PART : 0));
+    };
+
     const widthOf = (element: HTMLElement): number => {
+        if (controlWidth !== null) {
+            return tabbedWidthOf(element);
+        }
+
         if (element.hasAttribute('data-trailing')) {
             return trailingWidth;
         }
@@ -146,11 +189,17 @@ describe('PaneBar that folds', () => {
         actionsWidth = 300;
         copyWidth = null;
         trailingWidth = 0;
+        controlWidth = null;
         descriptors = Object.fromEntries(names.map((name) => [name, Object.getOwnPropertyDescriptor(HTMLElement.prototype, name)]));
 
         Object.defineProperties(HTMLElement.prototype, {
             clientWidth: { configurable: true, get: () => width },
-            scrollWidth: { configurable: true, get: () => Math.max(width, actionsWidth + trailingWidth) },
+            scrollWidth: {
+                configurable: true,
+                get(this: HTMLElement) {
+                    return scrollWidthOf(this);
+                }
+            },
             offsetWidth: {
                 configurable: true,
                 get(this: HTMLElement) {
@@ -358,11 +407,80 @@ describe('PaneBar that folds', () => {
         expect(document.querySelector('[data-pane-actions]')).toBe(under);
     });
 
-    test('goes beside the tabs once its popover closes with fewer controls than it opened with', async () => {
-        const tabbed = (count: number): ReactNode => <PaneBar title="Tabs" tabs actions={controls(count)} moreActionsLabel="More" />;
+    const tabbed = (count: number): ReactNode => (
+        <>
+            <style>{`[data-pane-title] { min-width: ${TABS_MIN}px; }`}</style>
+            <PaneBar
+                title="Tabs"
+                tabs
+                actions={Array.from({ length: count }, (_, index) => (
+                    <button key={index} type="button" data-control="" />
+                ))}
+                onClose={() => undefined}
+                closeLabel="Close cell"
+                moreActionsLabel="More"
+            />
+        </>
+    );
 
-        width = 200;
-        await show(tabbed(5));
+    test('keeps three wide controls under the tabs of a bar without room for them, also at rest', async () => {
+        controlWidth = 80;
+        width = 230;
+        await show(tabbed(3));
+        expect(isBeside()).toBe(false);
+
+        const under = document.querySelector('[data-pane-actions]');
+
+        for (let i = 0; i < 5; i++) {
+            await rest();
+        }
+
+        expect(document.querySelector('[data-pane-actions]')).toBe(under);
+    });
+
+    test('puts three narrow controls beside the tabs once a fourth is gone, folded or not', async () => {
+        controlWidth = 28;
+
+        for (const next of [230, 100]) {
+            width = next;
+            await show(tabbed(4));
+            expect(isBeside()).toBe(false);
+
+            await show(tabbed(3));
+            await resize(230);
+            await rest();
+            expect(isBeside()).toBe(true);
+        }
+    });
+
+    test('moves with the width of the bar, and waits at the point where the controls just fit', async () => {
+        const fits = TABS_MIN + CLOSE + AROUND_PART + 3 * 80;
+
+        controlWidth = 80;
+        width = 600;
+        await show(tabbed(3));
+        expect(isBeside()).toBe(true);
+
+        await resize(fits - 2);
+        expect(isBeside()).toBe(false);
+
+        for (const next of [fits + 2, fits - 1, fits + 1]) {
+            await resize(next);
+            expect(isBeside()).toBe(false);
+        }
+
+        await rest();
+        expect(isBeside()).toBe(true);
+
+        await resize(fits - 2);
+        await resize(600);
+        expect(isBeside()).toBe(true);
+    });
+
+    test('goes beside the tabs once its popover closes with fewer controls than it opened with', async () => {
+        controlWidth = 28;
+        width = 230;
+        await show(tabbed(12));
         await act(async () => more()!.click());
         await show(tabbed(2));
         await act(async () => more()!.click());
@@ -380,7 +498,6 @@ describe('PaneBar that folds', () => {
         await resizeActions(0);
         expect(more()).not.toBeNull();
 
-        await rest();
         await rest();
         expect(more()).toBeNull();
     });
