@@ -19,7 +19,7 @@ const NAME = '\u0000';
 // Enough to recognize a value by, while a whole text or file would push the table out of view.
 const SHOWN_CHARACTERS = 80;
 
-// The banner stays about one line long, however many columns two people changed. Compare shows them all.
+// The banner stays a few lines at most, however many columns two people changed. Compare shows them all.
 const SHOWN_COLUMNS = 3;
 
 // Two long values are shown from a little before where they part, a piece at a time.
