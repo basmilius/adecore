@@ -64,13 +64,15 @@ describe('WorkRow', () => {
     });
 
     test('the arguments of an MCP call wait for a hover, and show while a find is on a hit', () => {
-        const row = createElement(WorkRow, { tool: tool({ target: 'moon-1' }, null, 'mcp__orbit__probe') });
-        const words = (element: ReactNode) => render(element).querySelector('[data-find-field="summary"]')!;
-        const found = words(createElement(FindRevealContext, { value: { itemId: 'call', field: 'summary' } }, row));
+        for (const name of ['mcp__orbit__probe', 'orbit/probe']) {
+            const row = createElement(WorkRow, { tool: tool({ target: 'moon-1' }, null, name) });
+            const words = (element: ReactNode) => render(element).querySelector('[data-find-field="summary"]')!;
+            const found = words(createElement(FindRevealContext, { value: { itemId: 'call', field: 'summary' } }, row));
 
-        expect(words(row).textContent).toContain('moon-1');
-        expect(words(row).classList.contains('opacity-0')).toBe(true);
-        expect(found.classList.contains('opacity-0')).toBe(false);
+            expect(words(row).querySelector('.opacity-0')?.textContent).toBe('moon-1');
+            expect(found.textContent).toBe('moon-1');
+            expect(found.querySelector('.opacity-0')).toBeNull();
+        }
     });
 });
 

@@ -22,11 +22,11 @@ export interface CommandLookWord {
 export interface LookRun {
     readonly look: Look;
     readonly label: string;
-    /* What an MCP call does, drawn after the label in the same type; empty for a shell line, whose detail says it. */
-    readonly action: string;
     readonly group?: { key: string; sentence(count: number): string };
     /* What follows the label: the source from the detail word on, or the fields of an MCP call, with long values shortened. */
     readonly detail: string;
+    /* Where the lead of an MCP call ends in the detail, which stays in sight while its fields wait for a hover; 0 for a shell line. */
+    readonly leadEnd: number;
     /* Whether the detail is shell source, drawn in the colors of the code theme. */
     readonly shell: boolean;
     /* The values the match names a language for, as offsets into the detail. */
@@ -202,7 +202,7 @@ function read(command: string, looks: readonly CommandLook[]): CommandLookRun | 
         look: found.look,
         match: found.match,
         label: found.match.label,
-        action: '',
+        leadEnd: 0,
         group: found.match.group,
         shell: true,
         ...detailOf(command, found.command, found.match),

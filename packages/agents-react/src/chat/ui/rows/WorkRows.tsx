@@ -63,7 +63,7 @@ const CODE_LIVE = 'text-text-muted';
 
 // Transparent rather than gone, so a screen reader still reads them, and out of reach of a tap that cannot see them.
 const HIDDEN_ARGUMENTS =
-    'pointer-events-none opacity-0 transition-opacity group-hover/line:pointer-events-auto group-hover/line:opacity-100 group-focus-visible/line:pointer-events-auto group-focus-visible/line:opacity-100';
+    'pointer-events-none opacity-0 transition-opacity group-hover/line:pointer-events-auto group-hover/line:opacity-100 group-focus-visible/line:pointer-events-auto group-focus-visible/line:opacity-100 group-has-focus-visible/line:pointer-events-auto group-has-focus-visible/line:opacity-100';
 
 function clipNotice(text: string): string {
     return text.length > OUTPUT_LIMIT ? `\n${i18next.t('agent-chat:work.moreCharacters', { count: text.length - OUTPUT_LIMIT })}` : '';
@@ -77,7 +77,7 @@ function hasNames(look: Look): look is Look & Required<Pick<Look, 'useNames'>> {
     return look.useNames !== undefined;
 }
 
-/* The detail of a look's run, with the words its host names drawn as those names. */
+/* The detail of a look's run after its lead, with the words its host names drawn as those names. */
 function NamedLookDetail({ run, chatId, look }: { run: LookRun; chatId: string; look: Required<Pick<Look, 'useNames'>> }) {
     const scope = useContext(ChatScopeContext);
     const nameOf = useCommandNames(look, scope?.id ?? '', chatId);
@@ -86,12 +86,12 @@ function NamedLookDetail({ run, chatId, look }: { run: LookRun; chatId: string; 
     const names = run.words.flatMap((word): NamedWord[] => {
         const name = nameOf(word.text, word.option);
 
-        return name === null ? [] : [{ start: word.start, end: word.end, word: word.text, name }];
+        return name === null ? [] : [{ start: word.start - run.leadEnd, end: word.end - run.leadEnd, word: word.text, name }];
     });
 
     return (
         <ReferenceLookupContext value={lookup}>
-            <ShellCommand command={run.detail} names={names} plain />
+            <ShellCommand command={run.detail.slice(run.leadEnd)} names={names} plain />
         </ReferenceLookupContext>
     );
 }
@@ -100,7 +100,7 @@ function LookDetail({ run, chatId }: { run: LookRun; chatId: string }) {
     const { look } = run;
 
     if (!hasNames(look)) {
-        return run.detail;
+        return run.detail.slice(run.leadEnd);
     }
 
     // Keyed by the look, so a row whose command turns into another look's starts its hooks again.
@@ -126,34 +126,36 @@ function LookTags({ run }: { run: LookRun }) {
 function CallArguments({ live, children }: { live: boolean; children: ReactNode }) {
     const finding = useContext(FindRevealContext) !== null;
 
-    return (
-        <span data-find-field="summary" className={clsx(LINE_CODE, live ? CODE_LIVE : CODE_SETTLED, !finding && HIDDEN_ARGUMENTS)}>
-            {children}
-        </span>
-    );
+    return <span className={clsx(LINE_CODE, 'shrink-9999', live ? CODE_LIVE : CODE_SETTLED, !finding && HIDDEN_ARGUMENTS)}>{children}</span>;
 }
 
 /* The words of a call read as a look's tool: its brand and label, and what it was run on. */
 function LookWords({ run, chatId, live }: { run: LookRun; chatId: string; live: boolean }) {
     const { brand } = run.look;
-    const name = [run.label, run.action].filter((word) => word !== '').join(' ');
-    const detail = <LookDetail run={run} chatId={chatId} />;
 
     return (
         <>
             <span className={clsx('shrink-0', live && 'text-text')}>
                 {brand !== undefined && <span className={LINE_LEAD}>{brand}</span>}
-                {brand !== undefined && name !== '' && ' '}
-                {name}
+                {brand !== undefined && run.label !== '' && ' '}
+                {brand === undefined ? <span className={LINE_LEAD}>{run.label}</span> : run.label}
             </span>
-            {run.detail !== '' &&
-                (run.shell ? (
-                    <span data-find-field="summary" className={clsx(LINE_CODE, live ? CODE_LIVE : CODE_SETTLED)}>
-                        {detail}
-                    </span>
-                ) : (
-                    <CallArguments live={live}>{detail}</CallArguments>
-                ))}
+            {run.detail !== '' && run.shell && (
+                <span data-find-field="summary" className={clsx(LINE_CODE, live ? CODE_LIVE : CODE_SETTLED)}>
+                    <LookDetail run={run} chatId={chatId} />
+                </span>
+            )}
+            {run.detail !== '' && !run.shell && (
+                // One field over the lead and the arguments, so a find counts in the detail as a host reads it.
+                <span data-find-field="summary" className={clsx('flex min-w-0 items-baseline gap-2', run.leadEnd > 0 && '-ml-1')}>
+                    {run.leadEnd > 0 && <span className={clsx('min-w-0 truncate', live && 'text-text')}>{run.detail.slice(0, run.leadEnd)}</span>}
+                    {run.detail.length > run.leadEnd && (
+                        <CallArguments live={live}>
+                            <LookDetail run={run} chatId={chatId} />
+                        </CallArguments>
+                    )}
+                </span>
+            )}
             <LookTags run={run} />
         </>
     );
@@ -176,15 +178,19 @@ function CallWords({ tool, detail, label, live }: CallWordsProps) {
     const line = detail ?? (toolLine(tool.name, tool.input) || (tool.progress?.description ?? ''));
     const mcp = label === undefined ? mcpToolOf(tool.name) : null;
     const word = toolEntry(tool.name)?.word;
-    const name = mcp?.server ?? (word === undefined ? tool.name : t(`work.tools.${word}`));
+    const name = label ?? mcp?.server ?? (word === undefined ? tool.name : t(`work.tools.${word}`));
     const said = label !== undefined || (runsInBackground(tool) && line !== shellCommand(tool.name, tool.input));
     const isPath = detail === undefined && toolSummaryIsPath(tool.name, tool.input);
 
     return (
         <>
-            {label === undefined ? <span className={LINE_LEAD}>{name}</span> : <span className={clsx('shrink-0', live && 'text-text')}>{label}</span>}
+            <span className={LINE_LEAD}>{name}</span>
             {mcp !== null && <span className={clsx('shrink-0', live && 'text-text')}>{mcp.tool}</span>}
-            {line !== '' && mcp !== null && <CallArguments live={live}>{line}</CallArguments>}
+            {line !== '' && mcp !== null && (
+                <span data-find-field="summary" className="flex min-w-0">
+                    <CallArguments live={live}>{line}</CallArguments>
+                </span>
+            )}
             {line !== '' && mcp === null && (
                 <span
                     data-find-field="summary"

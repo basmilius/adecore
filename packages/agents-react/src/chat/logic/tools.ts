@@ -60,9 +60,9 @@ export function toolLine(name: string, input: unknown): string {
     return command ?? toolSummary(name, input);
 }
 
-/* The server and the tool of an MCP call, or null for any other. */
+/* The server and the tool of an MCP call, as `mcp__<server>__<tool>` or Codex's `<server>/<tool>`, or null for any other. */
 export function mcpToolOf(name: string): { server: string; tool: string } | null {
-    const match = /^mcp__(.+?)__(.+)$/.exec(name);
+    const match = /^mcp__(.+?)__(.+)$/.exec(name) ?? /^([^/\s]+)\/([^/\s]+)$/.exec(name);
 
     return match === null ? null : { server: match[1]!, tool: match[2]! };
 }
