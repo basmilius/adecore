@@ -145,6 +145,32 @@ test('an account is no longer offered on numbers from before a failed read, whic
     expect(refreshes).toHaveLength(1);
 });
 
+test('the button says how old the numbers of the account are once they are ten minutes old', async () => {
+    await draw({ ...WORK, checkedAt: NOW - 10 * MINUTE });
+    const button = container.querySelector('button[aria-label^="Continue on"]')!;
+    expect(button.textContent).toBe('Continue onWork10m ago');
+    expect(button.getAttribute('aria-label')).toBe('Continue on Work, 10m ago');
+
+    await act(async () => useUsageStore.getState().setLimits(scopeId, { providers: [WORK] }));
+    expect(button.textContent).toBe('Continue onWork');
+    expect(button.getAttribute('aria-label')).toBe('Continue on Work');
+});
+
+test('with several accounts the button gives the age of the one it names, with the menu closed', async () => {
+    useProviderAccountsStore.getState().set(scopeId, {
+        accounts: { claude: { kind: 'claude' }, claude_work: { kind: 'claude', label: 'Work' }, claude_home: { kind: 'claude', label: 'Home' } },
+        statuses: [status('claude'), status('claude_work'), status('claude_home')]
+    });
+    const home = { ...WORK, account: { id: 'claude_home', label: 'Home' }, windows: [{ ...WORK.windows[0]!, used: 0.5 }] };
+    await draw(null);
+
+    await act(async () => useUsageStore.getState().setLimits(scopeId, { providers: [{ ...WORK, checkedAt: NOW - 48 * 60 * MINUTE }, home] }));
+    expect(offer()).toBe('Continue onWork2d ago');
+
+    await act(async () => useUsageStore.getState().setLimits(scopeId, { providers: [WORK, { ...home, checkedAt: NOW - 48 * 60 * MINUTE }] }));
+    expect(offer()).toBe('Continue onWork');
+});
+
 test('a read asked for while the link is down waits until it opens', async () => {
     link = 'closed';
     await draw(UNREAD);

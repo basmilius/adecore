@@ -1,10 +1,9 @@
 import type { UsageLimitsProvider } from '@adecore/agent-contracts';
-import { formatAgo } from '@adecore/ui/format';
-import { checkedAge, isOld } from './limit-groups';
+import { oldAge } from './limit-groups';
 
-/* How old an account's numbers are, before a ring that would otherwise read as current. */
+/* How old an account's numbers are, where they would otherwise read as current. */
 export function OldAge({ entry, now }: { entry: UsageLimitsProvider; now: number }) {
-    const age = checkedAge(entry, now);
+    const age = oldAge(entry, now);
 
-    return age !== null && isOld(entry, now) ? <span className="text-xs whitespace-nowrap text-text-faint">{formatAgo(age)}</span> : null;
+    return age === null ? null : <span className="text-xs whitespace-nowrap text-text-faint">{age}</span>;
 }

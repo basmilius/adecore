@@ -1963,7 +1963,7 @@ describe('continuing on another account after a usage limit', () => {
         ]
     };
 
-    function plan(id: string, session: number, { weekly = 0.1, checkedAt = 5 } = {}): UsageLimitsProvider {
+    function plan(id: string, session: number, { weekly = 0.1, checkedAt = Date.now() } = {}): UsageLimitsProvider {
         return {
             kind: 'claude',
             account: { id, label: id },
@@ -2033,7 +2033,7 @@ describe('continuing on another account after a usage limit', () => {
         const long: ProviderAccounts = { ...accounts, accounts: { ...accounts.accounts, claude_home: { kind: 'claude', label: name } } };
         const composer = await mount({ info: limited, accounts: long, limits: roomy });
         const suggestion = composer.byLabel(`Continue on ${name}`)!;
-        const shown = [...suggestion.querySelectorAll('span')].find((span) => span.textContent === name);
+        const shown = [...suggestion.querySelectorAll('span')].find((span) => span.childElementCount === 0 && span.textContent === name);
         expect(shown?.classList.contains('truncate')).toBe(true);
         expect(composer.page.host.textContent).toContain('Stopped on a usage limit');
     });
