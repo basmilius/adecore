@@ -1,6 +1,6 @@
 # Tools
 
-A host can give its agents tools to call back into it, for example to open another chat, hand over a task or write in a document. The package declares tools, checks their input and writes the schema an MCP client lists. It has no server and no transport. Your app decides how a call reaches it, checks who is calling, and hands each tool only what it may touch.
+A host can give its agents tools to call back into it, for example to open another chat, hand over a task or write in a document. The package declares tools, checks their input, writes the schema an MCP client lists and [serves them over MCP](#serving-over-mcp). Your app says who holds a token, which tools that caller has, and hands each tool only what it may touch.
 
 ```ts
 import { defineTool, defineToolkit, ToolRefusal, toolInputSchema } from '@adecore/agents/context';
@@ -64,20 +64,79 @@ Input that is no object, a field the tool does not have (also when it is `null`)
 
 The bounds still hold, since `parseToolInput` checks the input against the full schema. A model learns them from a refusal instead of from every tool list.
 
-```ts
-const tools = noteTools.tools.map((tool) => ({
-    name: tool.name,
-    description: tool.description,
-    inputSchema: toolInputSchema(tool.input),
-    annotations: { readOnlyHint: tool.annotations.readOnly, destructiveHint: tool.annotations.destructive }
-}));
-```
-
 ## Refusals
 
 `ToolRefusal(code, message, lines?)` is a refusal with advice. It is a `CodedError`, so a host that catches those catches a refusal too.
 
-`refusalBody` writes `refused`, the code and the message as one tab-separated line, then one advice row per line. `refusalRows` leaves out `refused`. A `ParsedRefusal` holds the `code`, the `message` and the advice `lines` of one. `field(value)` makes a value safe for one field, so a tab in a title cannot break a row. None of them shape what a client receives; the host does.
+`refusalBody` writes `refused`, the code and the message as one tab-separated line, then one advice row per line. `refusalRows` leaves out `refused`. A `ParsedRefusal` holds the `code`, the `message` and the advice `lines` of one. `field(value)` makes a value safe for one field, so a tab in a title cannot break a row. None of them shape what an MCP client receives; [`refusalResult`](#refusals-over-mcp) does.
+
+## Serving over MCP
+
+`@adecore/agents/mcp` answers MCP requests with your tools. It needs `@modelcontextprotocol/server`, an optional peer that no other entry loads:
+
+```sh
+bun add @modelcontextprotocol/server
+```
+
+`toolHandler(options)` returns a `ToolHandler`, a function from a `Request` to a `Response`, for a host with an HTTP server of its own:
+
+```ts
+import { servedTool, toolHandler } from '@adecore/agents/mcp';
+
+const handle = toolHandler({
+    name: 'notes',
+    version: '1.0.0',
+    callerFor: (token) => sessions.get(token) ?? null,
+    toolsFor: (session) =>
+        noteTools.tools.map((tool) =>
+            servedTool(tool, { authorized: session.mayWrite, write: session.write }, (lines) => [{ type: 'text', text: lines.join('\n') }])
+        )
+});
+
+const response = await handle(request);
+```
+
+The `ToolServerOptions`:
+
+| Option | What it does |
+|---|---|
+| `name`, `version` | What a client reads of the server. |
+| `instructions` | What a client tells its model about the tools as a whole. Optional. |
+| `callerFor(token)` | Who holds the bearer token of a request, or `null`. |
+| `toolsFor(caller)` | The tools that caller has. Asked again for every list and every call. |
+| `refusalOf(error)` | The `ToolRefusal` an error of your own stands for, or `null`. Optional. |
+| `unknownTool(name, tools)` | The refusal for a tool the caller does not have. Optional; by default it names the tools the caller does have. |
+
+Every request stands on its own: there are no sessions, and the token is checked each time. A missing or unknown token gets status 401 and nothing else, not even the list of tools.
+
+### Served tools
+
+A `ServedTool` is one tool as one caller has it. `servedTool(tool, call, contentOf)` makes one from a tool of `defineTool`. It checks the input, runs the tool with `call`, and `contentOf` turns the output into `ToolContent`: the texts and pictures the client receives. `contentOf` may be async, for example to read a picture from disk.
+
+A host may also write a `ServedTool` by hand, for a schema with a field of its own or a `_meta` hint for one client. Its `run` gets the input as it came and checks it itself.
+
+### Refusals over MCP
+
+A `ToolRefusal` reaches the client as an error result with the text `refused <code>: <message>`, followed by one line per piece of advice. `refusalResult(code, message, lines?)` makes that result.
+
+Any other error is written to the log. The client reads only `refused failed: <tool> failed unexpectedly`, since a message can hold paths or secrets. To let a model read an error of your own, return a refusal for it from `refusalOf`.
+
+### A listener for Node
+
+`listenForTools(options)` takes the same options and serves them on a free port, for a host without an HTTP server:
+
+```ts
+import { listenForTools } from '@adecore/agents/mcp';
+
+const listener = await listenForTools(options);
+// listener.url is http://127.0.0.1:<port>/mcp
+
+await listener.close();
+```
+
+The `ToolListener` accepts connections on `127.0.0.1` only. A request whose `Host` is not this address or `localhost` with its port, or whose `Origin` is another site, gets status 403 before its token is read. So does one that sends either header twice, and a repeated `Authorization` gets 401. That keeps out a web page whose domain points at this computer. A body may hold 1 MB. `close()` ends open connections too.
+
+`toolHandler` makes none of these checks. Do them in your own server before you hand a request over.
 
 ## Chat transcripts
 
