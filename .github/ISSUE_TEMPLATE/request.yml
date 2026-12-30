@@ -12,8 +12,6 @@ body:
       label: Which app is this for?
       options:
         - Ruimte
-        - AfterMotion
-        - Command Center
         - Zegel
         - Observatory
         - House Studio
