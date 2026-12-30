@@ -17,6 +17,8 @@ export type ChatErrorCode =
     // The sub-agent was started by a CLI process that has ended, so no process here can stop it.
     | 'subagent-stale'
     | 'task-not-found'
+    // The row of a host task another chat gave, such as the copy a fork holds.
+    | 'task-of-other-chat'
     | 'goal-not-found'
     // What reading or forking a CLI's own conversation is refused with.
     | 'transcript-missing'

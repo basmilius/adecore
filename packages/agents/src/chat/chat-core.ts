@@ -4,6 +4,7 @@ import {
     generatedImageAttachment,
     holdsConversation,
     HOST_TASK_ORIGIN,
+    taskRowId,
     type AgentKind,
     type ChatAttachment,
     type ChatAttachResult,
@@ -26,6 +27,7 @@ import {
     type ChatUiDiffPayload,
     type ChatUiLinkPayload,
     type ChatSkill,
+    type ChatSubagentItem,
     type ChatSubagentPayload,
     type ChatSubagentResult,
     type ChatTurnItem,
@@ -317,6 +319,14 @@ export interface ChatCoreOptions {
     releaseProcessAfterMs?: number;
 }
 
+/* The clients that follow the conversation of the agent behind one task row. */
+interface ChildHold {
+    parentId: string;
+    toolUseId: string;
+    childId: string;
+    clients: Set<string>;
+}
+
 /*
  * The chats of one host: a `ChatSession` per chat, its record and its log, and the clients that read
  * them. Everything here holds for any host. What a host adds (notes for the agent, rows of its own,
@@ -345,7 +355,7 @@ export class ChatCore {
     // A send under a request id, by chat and that id, so its repeat answers the same and sends nothing twice.
     private readonly recentSends = new Map<string, Promise<{ queued: boolean; turnId: string }>>();
     // Clients following the conversation of a node a task opened, per row of the chat that gave it.
-    private readonly childHolds = new Map<string, { parentId: string; toolUseId: string; childId: string; clients: Set<string> }>();
+    private readonly childHolds = new Map<string, ChildHold>();
     /* Where Claude Code keeps the projects of its default account on this machine; empty when it has none. */
     readonly claudeProjectsDir: string;
     readonly composerPreferences = new ComposerPreferences();
@@ -1141,6 +1151,13 @@ export class ChatCore {
             }
         }
         const child = await this.childChat(childId);
+        const current = this.taskChildOf(payload.chatId, payload.toolUseId);
+
+        // The task went to another agent while this one loaded.
+        if (current !== null && current !== childId) {
+            return this.childConversation(clientId, payload, current);
+        }
+
         const page = this.history(childId, payload.cursor, payload.limit ?? 60);
         if (payload.watch === true) {
             const hold = this.childHolds.get(key) ?? { parentId: payload.chatId, toolUseId: payload.toolUseId, childId, clients: new Set<string>() };
@@ -1156,6 +1173,24 @@ export class ChatCore {
             context: { provider: child.info.provider, cwd: child.info.cwd, chatId: childId },
             live: child.info.activeTurnId !== null
         };
+    }
+
+    /* Moves the clients that follow a task's row to the agent the row names now, and has them read again. */
+    private followTaskChild(chatId: string, row: ChatSubagentItem): void {
+        const hold = this.childHolds.get(`${chatId}\n${row.toolUseId}`);
+
+        if (!hold || row.childId === undefined || row.childId === hold.childId) {
+            return;
+        }
+
+        hold.childId = row.childId;
+        this.announceChildChange(hold);
+    }
+
+    private announceChildChange(hold: ChildHold): void {
+        for (const clientId of hold.clients) {
+            this.sendTo(clientId, { event: 'chat.subagentChanged', payload: { chatId: hold.parentId, toolUseId: hold.toolUseId } });
+        }
     }
 
     /*
@@ -1185,7 +1220,8 @@ export class ChatCore {
     }
 
     /*
-     * Stops a running subagent, through `stopNode` for a host task. The CLI that started its own subagent
+     * Stops a running subagent, through `stopNode` for a host task, on the agent that has the task now. With the
+     * `taskRows` hook a task this chat did not give is refused, since a fork copies the rows of its original. The CLI that started its own subagent
      * ends it with `stop_task` and the parent keeps working. Without such a process the row is only
      * marked, and only while no turn runs, since stopping that turn is the composer's Stop.
      */
@@ -1203,11 +1239,24 @@ export class ChatCore {
         }
 
         if (row.origin === HOST_TASK_ORIGIN) {
-            if (row.childId === undefined || !stopNode) {
+            const tasks = this.hooks.taskRows?.(chatId);
+            const task = tasks?.find((entry) => taskRowId(entry.id) === row.id);
+
+            if (tasks && !task) {
+                throw new ChatError('task-of-other-chat', 'This chat did not give this task. Stop it in the chat that did');
+            }
+
+            if (task && task.status !== 'open') {
+                return;
+            }
+
+            const childId = task?.childId ?? row.childId;
+
+            if (childId === undefined || !stopNode) {
                 throw new ChatError('chat-unsupported', 'This task cannot be stopped from here; stop its node instead');
             }
 
-            await stopNode(row.childId, 'a person stopped it');
+            await stopNode(childId, 'a person stopped it');
 
             return;
         }
@@ -2360,11 +2409,13 @@ export class ChatCore {
         if (event.type !== 'delta') {
             for (const hold of this.childHolds.values()) {
                 if (hold.childId === chatId) {
-                    for (const clientId of hold.clients) {
-                        this.sendTo(clientId, { event: 'chat.subagentChanged', payload: { chatId: hold.parentId, toolUseId: hold.toolUseId } });
-                    }
+                    this.announceChildChange(hold);
                 }
             }
+        }
+
+        if (event.type === 'item' && event.item.kind === 'subagent' && event.item.origin === HOST_TASK_ORIGIN) {
+            this.followTaskChild(chatId, event.item);
         }
 
         for (const clientId of this.attached.get(chatId) ?? []) {

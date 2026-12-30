@@ -71,6 +71,21 @@ describe('mergeNewest', () => {
 });
 
 describe('SubagentConversation', () => {
+    test('drops what the agent before said after a handover, also what the copy shares with it', async () => {
+        const machine = new FakeMachine();
+        machine.conversation = [note('shared'), note('only-before')];
+        machine.context = { provider: 'claude', cwd: '/project', chatId: 'before' };
+        const { conversation } = await open(machine);
+
+        machine.conversation = [note('shared'), note('now')];
+        machine.context = { provider: 'codex', cwd: '/project', chatId: 'after' };
+        await conversation.refresh();
+
+        expect(conversation.current.items.map((item) => item.id)).toEqual(['shared', 'now']);
+        expect(conversation.current.context?.chatId).toBe('after');
+        conversation.dispose();
+    });
+
     test('keeps a pending request outside the newest page and retires it when the host says it was answered', async () => {
         const approval: ChatApprovalItem = {
             id: 'approval',

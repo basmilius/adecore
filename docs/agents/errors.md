@@ -12,6 +12,7 @@ A refusal carries a code. Branch on the code and show the message.
 | `history-expired`                                        | The cursor is gone; attach again.                                                 |
 | `chat-unsupported`                                       | This host or this CLI does not do that.                                           |
 | `project-config-unsupported`                             | `projectConfigFor` turned the folder's configuration off and this CLI cannot ignore it; the turn does not start. |
+| `task-of-other-chat`                                     | Another chat gave this task, such as the original of a fork; stop it there.       |
 | `invalid-attachments`                                    | An attachment the host could not take.                                            |
 | `account-unavailable`, `account-incompatible`, `invalid-account` | The account is not there, cannot take the chat over, or is not valid.     |
 | `secrets-unavailable`                                    | No keychain on this machine.                                                      |

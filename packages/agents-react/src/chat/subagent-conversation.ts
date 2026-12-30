@@ -200,7 +200,9 @@ export class SubagentConversation {
     private async readNewest(watch: boolean): Promise<void> {
         try {
             const page = await this.ask({ limit: SUBAGENT_PAGE, ...(watch ? { watch: true } : {}) });
-            const merged = mergeNewest(this.state.items, this.state.cursor, page.items, page.history.cursor);
+            // A task that went to another agent continues in that agent's chat, which may start as a copy of this one.
+            const handedOver = this.state.context?.chatId !== page.context?.chatId;
+            const merged = mergeNewest(handedOver ? [] : this.state.items, this.state.cursor, page.items, page.history.cursor);
 
             this.set({
                 status: 'ready',

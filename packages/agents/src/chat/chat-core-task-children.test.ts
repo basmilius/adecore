@@ -1,8 +1,8 @@
-import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { HOST_TASK_ORIGIN, type ChatSubagentItem } from '@adecore/agent-contracts';
+import { HOST_TASK_ORIGIN, type ChatSubagentItem, type Task } from '@adecore/agent-contracts';
 import { AttachmentStore } from './attachment-store.ts';
 import { ChatCore } from './chat-core.ts';
 import { idleProviders } from './chat-session.fixture.test.ts';
@@ -31,6 +31,23 @@ function taskRow(childId = 'child'): ChatSubagentItem {
         itemsTruncated: false,
         origin: HOST_TASK_ORIGIN,
         childId
+    };
+}
+
+function task(patch: Partial<Task> = {}): Task {
+    return {
+        id: 'one',
+        projectId: 'project',
+        parentId: 'parent',
+        childId: 'child',
+        title: 'Read the files',
+        prompt: 'Read the files',
+        status: 'open',
+        result: null,
+        createdAt: 1,
+        settledAt: null,
+        wake: 'none',
+        ...patch
     };
 }
 
@@ -110,6 +127,83 @@ test('the host stops a running child and settled work is left alone', async () =
     core.get('parent')!.upsertItems([{ ...taskRow(), status: 'done' }]);
     await core.stopSubagent('parent', 'task-one', stopNode);
     expect(stopped).toHaveLength(1);
+});
+
+describe('with the tasks of the host', () => {
+    let tasks: Task[];
+    let stopped: string[];
+
+    const stopNode = async (id: string) => {
+        stopped.push(id);
+    };
+
+    beforeEach(async () => {
+        tasks = [task()];
+        stopped = [];
+        await core.shutdown();
+        core = new ChatCore({
+            providers,
+            attachments: new AttachmentStore(home),
+            hooks: { taskRows: (chatId) => tasks.filter((entry) => entry.parentId === chatId) }
+        });
+        await core.create({ chatId: 'parent', provider: 'claude', cwd: home });
+        await core.create({ chatId: 'fork', provider: 'claude', cwd: home });
+        core.get('fork')!.upsertItems([taskRow()]);
+    });
+
+    test('a fork cannot stop the task its original gave', async () => {
+        await expect(core.stopSubagent('fork', 'task-one', stopNode)).rejects.toMatchObject({ code: 'task-of-other-chat' });
+        expect(stopped).toEqual([]);
+
+        await core.stopSubagent('parent', 'task-one', stopNode);
+        expect(stopped).toEqual(['child']);
+    });
+
+    test('a stop reaches the agent that has the task now, and nobody once it settled', async () => {
+        tasks = [task({ childId: 'next' })];
+        await core.stopSubagent('parent', 'task-one', stopNode);
+        expect(stopped).toEqual(['next']);
+
+        tasks = [task({ childId: 'next', status: 'done' })];
+        await core.stopSubagent('parent', 'task-one', stopNode);
+        expect(stopped).toEqual(['next']);
+    });
+});
+
+describe('a task that goes to another agent', () => {
+    let changed: string[];
+
+    beforeEach(async () => {
+        changed = [];
+        await core.create({ chatId: 'next', provider: 'claude', cwd: home });
+        core.subscribe('reader', (event) => {
+            if (event.event === 'chat.subagentChanged') {
+                changed.push(`${event.payload.chatId}/${event.payload.toolUseId}`);
+            }
+        });
+    });
+
+    test('takes the clients that follow it along', async () => {
+        await core.subagent('reader', { chatId: 'parent', toolUseId: 'task-one', watch: true });
+        core.syncTaskRow(task({ childId: 'next' }));
+        expect(changed).toEqual(['parent/task-one']);
+
+        core.get('child')!.addNote('info', 'The agent before');
+        expect(changed).toHaveLength(1);
+
+        core.get('next')!.addNote('info', 'The agent now');
+        expect(changed).toHaveLength(2);
+        expect((await core.subagent('reader', { chatId: 'parent', toolUseId: 'task-one' })).context?.chatId).toBe('next');
+    });
+
+    test('while its conversation loads opens on the new agent', async () => {
+        const opening = core.subagent('reader', { chatId: 'parent', toolUseId: 'task-one', watch: true });
+        core.syncTaskRow(task({ childId: 'next' }));
+
+        expect((await opening).context?.chatId).toBe('next');
+        core.get('next')!.addNote('info', 'The agent now');
+        expect(changed).toEqual(['parent/task-one']);
+    });
 });
 
 test('a task whose child has no chat remains a host operation', async () => {
