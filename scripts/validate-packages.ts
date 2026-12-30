@@ -20,6 +20,7 @@ writeFileSync(repository + '/two.ts', "import './one';"); checkModuleCycles({ ro
 const { runLinkCommand } = await import('@adecore/dev/link'); mkdirSync(repository + '/apps/one', { recursive: true });
 writeFileSync(repository + '/package.json', '{"workspaces":["apps/*"]}'); writeFileSync(repository + '/apps/one/package.json', '{"dependencies":{"@adecore/ui":"1.0.0"}}');
 await runLinkCommand({ root: repository }, ['check']); assert.equal(process.exitCode, 1); process.exitCode = 0;
+const { prepareMacDevelopmentApp } = await import('@adecore/dev/electron'); assert.equal(typeof prepareMacDevelopmentApp, 'function');
 const { REACT_PACKAGE_SOURCES } = await import('@adecore/dev/react-compiler'); assert.match('/app/node_modules/@adecore/ui/src/button/Button.tsx', REACT_PACKAGE_SOURCES);`,
     '@adecore/service': `const service = await import('@adecore/service');
 const spec = { label: 'com.example.worker', description: 'Example worker', program: process.execPath, args: [], environment: {}, workingDirectory: process.cwd(), logFile: '/tmp/example.log' };

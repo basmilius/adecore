@@ -44,7 +44,7 @@ export const PACKAGE_AREAS: readonly PackageArea[] = [
             { label: 'Service', folder: 'service', blurb: 'A launchd job or systemd service' },
             { label: 'Database', folder: 'database', blurb: 'Browse and query SQLite and MySQL' },
             { label: 'Utils', folder: 'utils', blurb: 'Deadlines, atomic writes and path checks' },
-            { label: 'Development scripts', folder: 'dev', blurb: 'Checks a repository runs on itself' }
+            { label: 'Development scripts', folder: 'dev', blurb: 'Linking a checkout, starting Electron and checks' }
         ]
     },
     {

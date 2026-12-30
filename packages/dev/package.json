@@ -24,6 +24,11 @@
         "!src/testing"
     ],
     "exports": {
+        "./electron": {
+            "source": "./src/electron.ts",
+            "types": "./dist/electron.d.ts",
+            "default": "./dist/electron.js"
+        },
         "./link": {
             "source": "./src/link.ts",
             "types": "./dist/link.d.ts",
