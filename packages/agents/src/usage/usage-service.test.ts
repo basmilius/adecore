@@ -130,3 +130,30 @@ test('the page filters by every account that was used or added, not by the defau
 
     service.stop();
 });
+
+test('a default account without usage stays in the list while the page is held to it', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'ruimte-usage-service-'));
+    made.push(home);
+
+    const service = new UsageService({
+        home,
+        allowPriceFetch: false,
+        roots: [],
+        knownProjects: async () => [],
+        accounts: () => [
+            { id: 'claude', kind: 'claude', label: 'Claude Code' },
+            { id: 'codex', kind: 'codex', label: 'Codex' },
+            { id: 'codex_work', kind: 'codex', label: 'Work' }
+        ]
+    });
+
+    const listed = async (accounts?: string[]): Promise<string[] | undefined> => {
+        const summary = await service.summary({ from: '2026-10-13', to: '2026-10-13', resolution: 'day', timeZone: 'UTC', accounts });
+
+        return summary.accounts?.map((account) => account.id);
+    };
+
+    expect(await listed()).toEqual(['codex_work']);
+    expect(await listed(['codex'])).toEqual(['codex', 'codex_work']);
+    service.stop();
+});

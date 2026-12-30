@@ -30,9 +30,10 @@ interface UsageServiceOptions {
 /*
  * The accounts the page can filter by: those of the machine, and after them any a record names that the
  * machine no longer has, under its id. Every CLI has a default account, installed or not, so one no
- * record names is left out; an account a person added stays, also before its first turn.
+ * record names is left out; an account a person added stays, also before its first turn. So does one in
+ * `asked`, the accounts the page is held to: without it the picker has no way back to all of them.
  */
-function filterAccounts(accounts: UsageAccount[], records: readonly UsageRecord[]): UsageAccount[] {
+function filterAccounts(accounts: UsageAccount[], records: readonly UsageRecord[], asked: readonly string[]): UsageAccount[] {
     const used = new Map<string, UsageAccount['kind']>();
 
     for (const record of records) {
@@ -43,7 +44,7 @@ function filterAccounts(accounts: UsageAccount[], records: readonly UsageRecord[
         }
     }
 
-    const listed = accounts.filter((account) => account.id !== account.kind || used.has(account.id));
+    const listed = accounts.filter((account) => account.id !== account.kind || used.has(account.id) || asked.includes(account.id));
     const known = new Set(listed.map((account) => account.id));
     const gone = [...used].filter(([id]) => !known.has(id)).map(([id, kind]) => ({ id, kind, label: id }));
 
@@ -135,7 +136,7 @@ export class UsageService {
             pricing: this.prices.pricing,
             rate: this.rates.current,
             roots: this.report.roots,
-            ...(this.accounts === null ? {} : { accounts: filterAccounts(this.accounts(), records) })
+            ...(this.accounts === null ? {} : { accounts: filterAccounts(this.accounts(), records, payload.accounts ?? []) })
         };
     }
 

@@ -87,7 +87,7 @@ const usage = new UsageService({
 | Helper | What it gives |
 | --- | --- |
 | `usageRootsOf(accounts)` | The transcript folders of every account the machine has. |
-| `usageAccountsOf(accounts, nameOf)` | Every account the usage page may filter by, on or off, since what it spent still counts. `UsageService` leaves out a default account no record names, such as that of a CLI that is not installed. |
+| `usageAccountsOf(accounts, nameOf)` | Every account the usage page may filter by, on or off, since what it spent still counts. `UsageService` leaves out a default account no record names, such as that of a CLI that is not installed, unless the request filters by it. |
 | `limitAccountsOf(accounts, nameOf, env)` | The `LimitAccounts` the monitor reads, of the accounts that are on: the default one of every CLI and every other one that is signed in. Each is a `LimitAccount`, and a probe runs in its `ProbeEnv`. |
 | `chatSessionAccounts(chats)` | The account each CLI session of a chat ran under, for transcript folders that accounts share. |
 
