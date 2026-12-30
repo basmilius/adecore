@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from 'bun:test';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ChatItem } from '@adecore/agent-contracts';
@@ -109,6 +109,64 @@ test('a host that throws on hearing the lost work still gets the chat loaded and
     } finally {
         logged.mockRestore();
         await manager.shutdown();
+        await rm(home, { recursive: true, force: true });
+    }
+});
+
+test('a shutdown during the scan at a start waits until an old record is written back', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'adecore-recover-'));
+    const attachments = new AttachmentStore(home);
+    const store = new ChatStore(home, { attachments });
+    const path = join(store.dir, 'old.json');
+    const image = { name: 'a.png', mediaType: 'image/png', data: 'aGk=' };
+    await mkdir(store.dir, { recursive: true });
+
+    // An image inline is what makes the read write the record back.
+    await writeFile(
+        path,
+        JSON.stringify({
+            info: info({ chatId: 'old', cwd: home, status: 'running', activeTurnId: 't1' }),
+            items: [{ id: 'u1', kind: 'user', createdAt: 1, turnId: 't1', text: 'hi', attachments: [image] }, runningTurn('t1')]
+        })
+    );
+
+    const saving = Promise.withResolvers<void>();
+    const held = Promise.withResolvers<void>();
+    const save = attachments.save.bind(attachments);
+
+    spyOn(attachments, 'save').mockImplementation(async (chatId, upload) => {
+        saving.resolve();
+        await held.promise;
+
+        return save(chatId, upload);
+    });
+
+    const logged = spyOn(console, 'error').mockImplementation(() => {});
+    const core = new ChatCore({ attachments, store, providers });
+    const scan = core.recoverInterrupted();
+
+    try {
+        await saving.promise;
+        let down = false;
+
+        const closing = core.shutdown().then(() => {
+            down = true;
+        });
+
+        // No chat is loaded, so a shutdown that does not wait for the read is done by now.
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        expect(down).toBe(false);
+
+        held.resolve();
+        await closing;
+        const left = await readFile(path, 'utf8');
+        expect(left).not.toContain(image.data);
+        await scan;
+        expect(await readFile(path, 'utf8')).toBe(left);
+    } finally {
+        held.resolve();
+        await scan;
+        logged.mockRestore();
         await rm(home, { recursive: true, force: true });
     }
 });

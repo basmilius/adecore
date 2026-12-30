@@ -365,7 +365,7 @@ export class ChatCore {
     private readonly coalescers = new Map<string, DeltaCoalescer>();
     // Set for good once the host goes down.
     private closing = false;
-    // What loading chats reads from the store now. A read may write an old record back in its new form.
+    // What is read from the store now. A read may write an old record back in its new form.
     private readonly reading = new Set<Promise<unknown>>();
     private readonly subagents: SubagentReader;
     // A send under a request id, by chat and that id, so its repeat answers the same and sends nothing twice.
@@ -626,7 +626,7 @@ export class ChatCore {
             return session.thread.snapshot();
         }
 
-        const stored = await this.store?.read(chatId);
+        const stored = await this.trackRead(async () => this.store?.read(chatId));
 
         return stored ? { info: stored.info, items: stored.items } : null;
     }
@@ -640,7 +640,7 @@ export class ChatCore {
             return session.info;
         }
 
-        return (await this.store?.readInfo(chatId)) ?? null;
+        return (await this.trackRead(async () => this.store?.readInfo(chatId))) ?? null;
     }
 
     /*
@@ -896,6 +896,12 @@ export class ChatCore {
     /* A read of the store that loading a chat needs, which a shutdown waits for and does not let begin. */
     private async readToLoad<Result>(read: () => Promise<Result>): Promise<Result> {
         this.refuseOnceClosing();
+
+        return this.trackRead(read);
+    }
+
+    /* A read of the store that a shutdown waits for, so a record it writes back is on disk before another host opens the folder. */
+    private async trackRead<Result>(read: () => Promise<Result>): Promise<Result> {
         const reading = read();
         this.reading.add(reading);
 
@@ -913,7 +919,7 @@ export class ChatCore {
     }
 
     async storedBackground(chatId: string): Promise<{ turnId: string | null; items: BackgroundWork[]; commands: string[]; goal: boolean }> {
-        const record = await this.store?.read(chatId);
+        const record = await this.trackRead(async () => this.store?.read(chatId));
         const items = record?.items ?? [];
 
         const background = items.filter((item): item is BackgroundWork => isBackgroundWork(item) && (runsInBackground(item) || toldLost(items, item.id)));
@@ -1443,7 +1449,7 @@ export class ChatCore {
             return session.thread.find('turn', () => true) ?? null;
         }
 
-        const stored = await this.store?.read(chatId);
+        const stored = await this.trackRead(async () => this.store?.read(chatId));
 
         return stored?.items.findLast((item): item is ChatTurnItem => item.kind === 'turn') ?? null;
     }
@@ -2255,7 +2261,12 @@ export class ChatCore {
                 continue;
             }
 
-            const record = await this.store.read(chatId).catch((e: unknown) => {
+            // The host may have gone down during that check, and a shutdown that is done waits for no read.
+            if (this.closing) {
+                return;
+            }
+
+            const record = await this.trackRead(async () => (await this.store?.read(chatId)) ?? null).catch((e: unknown) => {
                 console.error(`The record of chat ${chatId} could not be read:`, errorText(e));
 
                 return null;
@@ -2284,8 +2295,8 @@ export class ChatCore {
     /*
      * Writes every thread and ends every CLI, waiting for them as long as the grace of a SIGKILL. A
      * turn that was running is taken up after the restart, never finished by a CLI nobody hears.
-     * Of a chat that is loading only the read of its record is waited for, never a callback of the host,
-     * which may itself wait for this.
+     * A read of a record is waited for, whoever asked for it. Of a chat that is loading nothing else is,
+     * never a callback of the host, which may itself wait for this.
      */
     async shutdown(): Promise<void> {
         this.stopLoading();
