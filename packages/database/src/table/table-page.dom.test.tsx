@@ -883,7 +883,7 @@ describe('the page of a table', () => {
         });
 
         test('keeps DEFAULT off in the menu around its field until it is reverted', async () => {
-            await contextMenu(editor());
+            await contextMenu(byLabel('Hide full value'));
             const item = (): string | null => byText('[role=menuitem]', 'Set DEFAULT').getAttribute('aria-disabled');
             expect(item()).toBe('true');
 
