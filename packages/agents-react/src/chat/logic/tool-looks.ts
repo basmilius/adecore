@@ -204,12 +204,29 @@ export function matchToolLook(item: ChatToolItem, looks: readonly ToolLook[] | u
     return run;
 }
 
+// The cards whose `takes` threw, so one that throws on every call is logged once.
+const failedCards = new WeakSet<ToolRunCard>();
+
+/* `takes` is the host's code and runs while the rows are derived, where no boundary catches it. */
+function takesCall(card: ToolRunCard, tool: string): boolean {
+    try {
+        return card.takes(tool);
+    } catch (error) {
+        if (!failedCards.has(card)) {
+            failedCards.add(card);
+            console.error(`The card of a run failed to say whether it takes ${tool}:`, error);
+        }
+
+        return false;
+    }
+}
+
 /* The card that draws a call as part of a run, or null for a call that is a line of its own. */
 export function runCardOf(item: ChatToolItem, looks: readonly ToolLook[] | undefined): ToolRunCard | null {
     const run = matchToolLook(item, looks);
     const card = run?.look.runCard;
 
-    return run === null || card === undefined || !card.takes(run.call.tool) ? null : card;
+    return run === null || card === undefined || !takesCall(card, run.call.tool) ? null : card;
 }
 
 function stepOf(item: ChatToolItem | ChatThinkingItem, looks: readonly ToolLook[] | undefined): ToolRunStep | null {

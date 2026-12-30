@@ -3,6 +3,7 @@ import type { ChatThreadItem } from '../../chat-sink';
 import { type TimelineRow } from '../../host/timeline-row';
 import { DEFAULT_READING_WIDTH, readingMeasure } from '../reading-width';
 import { agentTurnLabel, startOf } from './timeline';
+import { todosOf } from './todos';
 
 // The strip of ticks at the left edge of a chat view, as numbers; the component only draws what comes out of here.
 
@@ -121,8 +122,25 @@ export function ticksOf(
     return before.length === 0 ? held : [...before, ...held];
 }
 
+/* Whether `row` draws `item` without going by its id: a call in a card or a folded group, or a later update of a turn's to-do list. */
+function drawsWithin(row: TimelineRow, item: ChatThreadItem): boolean {
+    switch (row.kind) {
+        case 'work-card':
+            return row.items.some(({ id }) => id === item.id);
+        case 'work-group':
+            return row.thought?.id === item.id || row.tools.some(({ id }) => id === item.id);
+        case 'work-live':
+            return row.thought?.id === item.id;
+        case 'todos':
+            return item.kind === 'tool' && !item.parentToolUseId && item.turnId === row.tool.turnId && todosOf(item) !== null;
+        default:
+            return false;
+    }
+}
+
 /*
- * The row a jump to the tick `id` lands on, or -1 while the thread holds none. A turn that opened under the
+ * The row a jump to the item or tick `id` lands on, or -1 while the thread holds none. An item another row
+ * draws lands on that row. A turn that opened under the
  * messages that woke it has no line of its own, so its tick lands on the first of those messages.
  */
 export function rowOfTick(
@@ -133,8 +151,14 @@ export function rowOfTick(
 ): number {
     const own = rows.findIndex((row) => row.id === id);
 
-    if (own !== -1 || !id.startsWith(TURN_START)) {
+    if (own !== -1) {
         return own;
+    }
+
+    if (!id.startsWith(TURN_START)) {
+        const item = items[id];
+
+        return item === undefined ? -1 : rows.findIndex((row) => drawsWithin(row, item));
     }
 
     const turnId = id.slice(TURN_START.length);

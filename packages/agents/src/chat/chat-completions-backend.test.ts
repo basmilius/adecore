@@ -51,6 +51,7 @@ interface RigOptions {
     key?: string;
     hostTools?: ApiHostTools;
     projectConfig?: boolean;
+    supportsTools?: boolean;
 }
 
 interface Body {
@@ -91,7 +92,7 @@ async function rig(responses: Array<() => Response>, options: RigOptions = {}) {
             resolveModel: (name) => (name === 'tool-model' ? name : null),
             contextWindowFor: () => 1000
         },
-        supportsTools: () => true,
+        supportsTools: () => options.supportsTools ?? true,
         toolRounds: () => state.rounds,
         httpError: options.httpError ?? ((status) => new Error(status === 401 ? 'Api rejected the API key.' : `Api request failed (HTTP ${status}).`)),
         onUsage: async (counted) => {
@@ -590,6 +591,16 @@ describe('the tools of the host', () => {
     });
 });
 
+test('a closed backend stays closed on a second start', async () => {
+    const chat = await rig([]);
+    await chat.backend.start();
+    await chat.backend.dispose();
+    await chat.backend.start();
+
+    expect(chat.backend.running).toBe(false);
+    expect(chat.events.filter((event) => event.type === 'session')).toHaveLength(1);
+});
+
 describe('the instructions of the project', () => {
     /* The system prompt of the first request, in a folder with these files. */
     async function promptIn(files: Record<string, string>, options: RigOptions = {}, links: Record<string, string> = {}): Promise<string> {
@@ -641,6 +652,24 @@ describe('the instructions of the project', () => {
         expect(prompt).not.toContain('\uFFFD');
         expect(prompt).not.toContain('THE END');
         expect(prompt).toContain('Read the rest of AGENTS.md with read_file.');
+    });
+
+    test('name no read_file to a model without tools, nor for a file it refuses', async () => {
+        const long = { 'AGENTS.md': 'x'.repeat(40_000) };
+        const noTools = await promptIn(long, { supportsTools: false });
+        const tooLarge = await promptIn({ 'AGENTS.md': 'x'.repeat(256 * 1024 + 1) });
+
+        for (const prompt of [noTools, tooLarge]) {
+            expect(prompt).toContain('This is the first 32 KiB.');
+            expect(prompt).not.toContain('read_file');
+        }
+    });
+
+    test('leave out a file with NUL bytes, which is no text', async () => {
+        const prompt = await promptIn({ 'AGENTS.md': 'U\0s\0e\0', 'CLAUDE.md': 'Use spaces.' });
+
+        expect(prompt).not.toContain('\0');
+        expect(prompt).toContain('Use spaces.');
     });
 
     test('stay out of a folder the host does not trust', async () => {

@@ -112,6 +112,43 @@ describe('ticksOf', () => {
         expect(rowOfTick([], 'u1')).toBe(-1);
     });
 
+    test('a jump to an item another row draws lands on that row', () => {
+        const call = (id: string, name: string, input: Record<string, unknown> = {}): ChatThreadItem => ({
+            id,
+            kind: 'tool',
+            createdAt: 1,
+            turnId: 't1',
+            toolUseId: id,
+            name,
+            input,
+            state: 'done',
+            output: '',
+            parentToolUseId: null
+        });
+
+        const todos = (id: string, status: string): ChatThreadItem => call(id, 'TodoWrite', { todos: [{ content: 'Build', status }] });
+
+        const looks = [{ server: 'orbit', Mark: () => null, describe: (name: string) => ({ label: name }), runCard: { takes: () => true, Card: () => null } }];
+
+        const held = [
+            todos('todo-1', 'pending'),
+            call('card-a', 'mcp__orbit__state'),
+            call('card-b', 'mcp__orbit__act'),
+            call('group-a', 'Bash'),
+            call('group-b', 'Bash'),
+            todos('todo-2', 'in_progress')
+        ];
+
+        const rows = deriveTimelineRows(held, { ...options, activeTurnId: 't1', toolLooks: looks });
+        const items = Object.fromEntries(held.map((item) => [item.id, item]));
+        const landing = (id: string) => rows[rowOfTick(rows, id, items)]?.id;
+
+        expect(landing('card-b')).toBe('card-card-a');
+        expect(landing('group-b')).toBe('group-group-a');
+        expect(landing('todo-2')).toBe('todo-1');
+        expect(landing('gone')).toBeUndefined();
+    });
+
     test('a bookmark marks the tick of its message, and a marked reply gets a tick of its own, or its fold does', () => {
         const bookmark = (itemId: string) => ({ itemId, excerpt: `start of ${itemId}`, createdAt: 1 });
 
