@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test';
 import i18next from 'i18next';
-import { act, useLayoutEffect, useState, type ReactNode } from 'react';
+import { act, useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
+import * as Menu from '../menu/index.parts.ts';
 import { UIProvider } from '../UIProvider.tsx';
 import { PaneBar } from './PaneBar.tsx';
 
@@ -116,6 +117,8 @@ describe('PaneBar with tabs', () => {
 describe('PaneBar that folds', () => {
     /* Long enough for a bar that stands still to unfold. */
     const REST_MS = 200;
+    /* Longer than a bar waits for controls to come back. */
+    const LONG_MS = 5000;
     const original = globalThis.ResizeObserver;
     const names = ['clientWidth', 'scrollWidth', 'offsetWidth'] as const;
     let observers: Map<ResizeObserver, { observed: Set<Element>; report: () => void }>;
@@ -285,7 +288,7 @@ describe('PaneBar that folds', () => {
 
     const more = (): HTMLElement | null => document.querySelector('[aria-label="More"]');
 
-    const bar = (props: { container?: HTMLElement; menu?: ReactNode; trailing?: ReactNode } = {}): ReactNode => (
+    const bar = (props: { actions?: ReactNode; container?: HTMLElement; menu?: ReactNode; trailing?: ReactNode } = {}): ReactNode => (
         <PaneBar title="Page" actions={<button type="button">Reload</button>} moreActionsLabel="More" {...props} />
     );
 
@@ -568,11 +571,132 @@ describe('PaneBar that folds', () => {
         await resize(290);
         await act(async () => more()!.click());
         await show(<SlottedPane count={0} tabs={false} />);
+        await act(async () => void jest.advanceTimersByTime(LONG_MS));
         actionsWidth = 0;
         await act(async () => more()!.click());
         await rest();
         await rest();
         expect(more()).toBeNull();
+    });
+
+    test.each([3, 4])('keeps the overflow button and its focus while %i controls take their time to come back from the popover', async (count) => {
+        const ARRIVE_MS = 300;
+
+        function LatePane(): ReactNode {
+            const [slot, setSlot] = useState<HTMLElement | null>(null);
+            const [filled, setFilled] = useState<HTMLElement | null>(null);
+
+            useEffect(() => {
+                const timer = setTimeout(() => setFilled(slot), ARRIVE_MS);
+
+                return () => clearTimeout(timer);
+            }, [slot]);
+
+            return (
+                <>
+                    <PaneBar
+                        title="Tabs"
+                        tabs
+                        actions={<div ref={(element) => void (element !== null && setSlot(element))} />}
+                        onClose={() => undefined}
+                        closeLabel="Close cell"
+                        moreActionsLabel="More"
+                    />
+                    {filled !== null &&
+                        filled === slot &&
+                        createPortal(
+                            Array.from({ length: count }, (_, index) => <button key={index} type="button" data-control="" />),
+                            filled
+                        )}
+                </>
+            );
+        }
+
+        const arrive = (): Promise<void> => act(async () => void jest.advanceTimersByTime(ARRIVE_MS));
+
+        controlWidth = 80;
+        width = 230;
+        await show(<LatePane />);
+        await arrive();
+        await resize(width);
+
+        const button = more()!;
+
+        await act(async () => button.click());
+        await arrive();
+        await act(async () => button.click());
+        button.focus();
+        await rest();
+        await resize(width);
+        expect(more()).toBe(button);
+
+        await arrive();
+        await rest();
+        expect(more()).toBe(button);
+        expect(document.activeElement).toBe(button);
+    });
+
+    test('keeps the focus and the selection of a field while it moves', async () => {
+        controlWidth = 148;
+        width = 440;
+        await show(
+            <PaneBar
+                title="Tabs"
+                tabs
+                actions={<input data-control="" defaultValue="localhost" />}
+                onClose={() => undefined}
+                closeLabel="Close cell"
+                moreActionsLabel="More"
+            />
+        );
+
+        const field = document.querySelector('input')!;
+
+        field.focus();
+        field.setSelectionRange(2, 5);
+
+        for (const next of [230, 440]) {
+            await resize(next);
+            expect(isBeside()).toBe(next === 440);
+            expect(document.activeElement).toBe(field);
+            expect([field.selectionStart, field.selectionEnd]).toEqual([2, 5]);
+        }
+    });
+
+    test('closes a menu whose trigger folds, and moves the focus to the overflow button', async () => {
+        await show(
+            bar({
+                actions: (
+                    <Menu.Root>
+                        <Menu.Trigger>Options</Menu.Trigger>
+                        <Menu.Popup>
+                            <Menu.Item>Rename</Menu.Item>
+                        </Menu.Popup>
+                    </Menu.Root>
+                )
+            })
+        );
+        await act(async () => document.querySelector<HTMLElement>('[aria-haspopup="menu"]')!.click());
+        expect(document.querySelector('[role="menu"]')).not.toBeNull();
+
+        await resize(200);
+        await rest();
+        expect(more()).not.toBeNull();
+        expect(document.querySelector('[role="menu"]')).toBeNull();
+        expect(document.activeElement).toBe(more());
+    });
+
+    test('hands the focus over between the overflow button and the first control as it unfolds and folds', async () => {
+        await show(bar());
+        await resize(200);
+        more()!.focus();
+
+        await resize(600);
+        expect(more()).toBeNull();
+        expect(document.activeElement?.textContent).toBe('Reload');
+
+        await resize(200);
+        expect(document.activeElement).toBe(more());
     });
 
     test('folds again with its popover closed', async () => {
