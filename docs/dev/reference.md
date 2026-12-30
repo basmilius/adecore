@@ -15,3 +15,10 @@ Every name each entry point exports. Anything not listed is internal and may cha
 | --- | --- | --- |
 | [`checkModuleCycles`](/dev/module-cycles) | function | `(options: ModuleCycleOptions) => void` |
 | `ModuleCycleOptions` | type | `root`: the root of the git repository, a `string` |
+
+## `@adecore/dev/react-compiler`
+
+| Name | Kind | |
+| --- | --- | --- |
+| [`REACT_PACKAGES`](/dev/react-compiler) | const | `readonly string[]` |
+| [`REACT_PACKAGE_SOURCES`](/dev/react-compiler) | const | `RegExp` |

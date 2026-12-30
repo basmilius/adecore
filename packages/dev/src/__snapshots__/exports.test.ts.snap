@@ -13,3 +13,10 @@ exports[`the public API ./module-cycles exports these names 1`] = `
   "type ModuleCycleOptions",
 ]
 `;
+
+exports[`the public API ./react-compiler exports these names 1`] = `
+[
+  "REACT_PACKAGES",
+  "REACT_PACKAGE_SOURCES",
+]
+`;

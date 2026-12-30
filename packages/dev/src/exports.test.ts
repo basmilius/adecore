@@ -4,6 +4,7 @@ await describePublicApi({
     url: import.meta.url,
     entries: {
         './link': 'link.ts',
-        './module-cycles': 'module-cycles.ts'
+        './module-cycles': 'module-cycles.ts',
+        './react-compiler': 'react-compiler.ts'
     }
 });

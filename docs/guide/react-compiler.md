@@ -24,7 +24,7 @@ react({
 });
 ```
 
-Here `sources: ['']` lets the plugin's filters select the files. Adjust the paths to match your app and package manager. A production build without the `source` condition uses the compiled `dist`.
+Here `sources: ['']` lets the plugin's filters select the files. Adjust the paths to match your app and package manager. [`@adecore/dev/react-compiler`](/dev/react-compiler) holds the list and the pattern. A production build without the `source` condition uses the compiled `dist`.
 
 ## What stays uncompiled
 

@@ -18,6 +18,7 @@ The package has no command of its own. Each entry point is a function, and your 
 | --- | --- |
 | [`@adecore/dev/link`](/dev/link) | Switches between npm and a checkout of ADE CORE, and moves to another release |
 | [`@adecore/dev/module-cycles`](/dev/module-cycles) | Refuses import cycles between the modules of a repository |
+| [`@adecore/dev/react-compiler`](/dev/react-compiler) | Names the packages an app compiles when it reads their sources |
 
 The names it exports are in the [reference](/dev/reference).
 

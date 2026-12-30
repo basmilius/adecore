@@ -33,6 +33,11 @@
             "source": "./src/module-cycles.ts",
             "types": "./dist/module-cycles.d.ts",
             "default": "./dist/module-cycles.js"
+        },
+        "./react-compiler": {
+            "source": "./src/react-compiler.ts",
+            "types": "./dist/react-compiler.d.ts",
+            "default": "./dist/react-compiler.js"
         }
     },
     "scripts": {
