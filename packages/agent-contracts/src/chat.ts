@@ -1487,7 +1487,12 @@ export const ChatMoveQueuedResultSchema = z.object({ moved: z.boolean() });
 export type ChatMoveQueuedResult = z.infer<typeof ChatMoveQueuedResultSchema>;
 
 // `stops` keeps the queue from going on after the task that runs; without it the queue goes on, also after a stop or an error.
-export const ChatStopQueuePayloadSchema = z.object({ chatId: ChatIdSchema, stops: z.boolean() });
+export const ChatStopQueuePayloadSchema = z.object({
+    chatId: ChatIdSchema,
+    stops: z.boolean(),
+    // The `seq` the client read the hold at. A host refuses to lift one that changed since; an older host does not look.
+    seq: z.number().int().nonnegative().optional()
+});
 export type ChatStopQueuePayload = z.infer<typeof ChatStopQueuePayloadSchema>;
 
 export const ChatApprovePayloadSchema = z.object({
