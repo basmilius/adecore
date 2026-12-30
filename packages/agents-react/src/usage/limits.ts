@@ -2,8 +2,8 @@ import type { UsageLimitsSnapshot } from '@adecore/agent-contracts';
 import { useEffect, useSyncExternalStore } from 'react';
 import { useChatScope, type ChatScope } from '../scope';
 import { useProviderAccounts } from '../state/provider-accounts';
-import { usageLifetime, useUsage, useUsageStore } from '../state/usage';
-import { isConnectionError, whenOpen, type ChatTransport } from '../transport';
+import { limitsTurn, usageLifetime, useUsage, useUsageStore } from '../state/usage';
+import { isConnectionError, whenOpen, type ChatRequestMap, type ChatTransport } from '../transport';
 import { keptLimits, limitGroups, type LimitGroup } from './limit-groups';
 
 interface Hold {
@@ -15,18 +15,38 @@ interface Hold {
 /* Asking the CLIs is expensive, so everything that shows the windows shares one read per host. */
 const holds = new Map<string, Hold>();
 
-/* The snapshot a host last gave, for `failedRead` to compare with. */
+/* The snapshot a host last gave. */
 export function knownLimits(scopeId: string): UsageLimitsSnapshot | null {
     return useUsageStore.getState().byScope[scopeId]?.limits ?? null;
 }
 
-/* Marks the numbers as old in every view after a request for new ones failed; `before` is what was known as it was sent. */
-export function failedRead(scopeId: string, before: UsageLimitsSnapshot | null, error: unknown): void {
-    // A link that dropped asks again once it is back, so the read still counts as under way.
-    // Numbers that came in since are newer than this read.
-    if (!isConnectionError(error) && knownLimits(scopeId) === before) {
-        useUsageStore.getState().failLimits(scopeId);
-    }
+interface LimitsRead {
+    keep(snapshot: ChatRequestMap['usage.limits']['result']): void;
+
+    /* Marks the numbers as old in every view. */
+    fail(error: unknown): void;
+}
+
+/* Begin one as a request for limits is sent, and hand it the outcome. After the host was forgotten it does nothing. */
+export function beginLimitsRead(scopeId: string): LimitsRead {
+    const lifetime = usageLifetime(scopeId);
+    const turn = limitsTurn();
+    const before = knownLimits(scopeId);
+
+    return {
+        keep: (snapshot) => {
+            if (!lifetime.aborted) {
+                useUsageStore.getState().setLimits(scopeId, snapshot, turn);
+            }
+        },
+        fail: (error) => {
+            // A link that dropped asks again once it is back, so the read still counts as under way.
+            // Numbers that came in since are newer than this read.
+            if (!lifetime.aborted && !isConnectionError(error) && knownLimits(scopeId) === before) {
+                useUsageStore.getState().failLimits(scopeId);
+            }
+        }
+    };
 }
 
 /* On the scope's transport as it stands: reading the windows never makes the host connect, so they fill once it is connected for another reason. */
@@ -35,20 +55,8 @@ function hold(scope: ChatScope): Hold {
     const scopeId = scope.id;
 
     const offStatus = whenOpen(link, () => {
-        const lifetime = usageLifetime(scopeId);
-        const before = knownLimits(scopeId);
-
-        link.request('usage.limits', {})
-            .then((snapshot) => {
-                if (!lifetime.aborted) {
-                    useUsageStore.getState().setLimits(scopeId, snapshot);
-                }
-            })
-            .catch((error) => {
-                if (!lifetime.aborted) {
-                    failedRead(scopeId, before, error);
-                }
-            });
+        const read = beginLimitsRead(scopeId);
+        link.request('usage.limits', {}).then(read.keep).catch(read.fail);
     });
 
     // A running turn reports its own numbers, which is what keeps a bar moving between reads.

@@ -1,6 +1,7 @@
 import type { ChatScope } from '../scope';
-import { usageLifetime, useUsageStore } from '../state/usage';
+import { usageLifetime } from '../state/usage';
 import { whenOpen, type ChatTransport } from '../transport';
+import { beginLimitsRead } from './limits';
 
 const MINUTE_MS = 60_000;
 
@@ -71,13 +72,10 @@ class UnreadReader {
     private async read(link: ChatTransport): Promise<void> {
         this.pending = true;
         this.reads += 1;
+        const started = beginLimitsRead(this.scopeId);
 
         try {
-            const snapshot = await link.request('usage.refreshLimits', {});
-
-            if (!this.lifetime.aborted) {
-                useUsageStore.getState().setLimits(this.scopeId, snapshot);
-            }
+            started.keep(await link.request('usage.refreshLimits', {}));
         } catch {
             // The next read is the answer to a failed one.
         }
