@@ -688,8 +688,7 @@ export const MessageMarkdown = memo(function MessageMarkdown({
     files?: readonly MessagePicture[];
 }) {
     const chips: ChipOptions = { mentions, skills, references };
-    // What the source spells is a chip by now. This finds the files and skills that only show once Markdown took the `**` around them.
-    const rehypePlugins: Options['rehypePlugins'] = [[rehypeChips, { mentions, skills }]];
+    const rehypePlugins: [typeof rehypeChips, ChipOptions][] = [[rehypeChips, chips]];
     const named = pictures !== undefined || files !== undefined;
     const picked = [mentions, skills, references].some((list) => list !== undefined && list.length > 0);
     const counts = { imageCount: pictures?.length ?? 0, fileCount: files?.length ?? 0 };

@@ -64,6 +64,7 @@ describe('the chips of a sent message', () => {
         ['the words of a link', '[see #Plan *draft*](https://example.com)', [plan, draft], ['draft']],
         ['a list and a quote', '- #Plan *draft*\n\n> #Plan', [plan, draft], ['draft', 'plan']],
         ['a tag', '<b> #Plan *draft* </b>', [plan, draft], ['draft']],
+        ['a block of HTML', '<div>\n#Plan *draft*\n</div>', [plan, draft], ['draft']],
         ['a pipe in a name in a table', '| a |\n| --- |\n| #In|out |', [{ id: 'pipe', name: 'In|out' }], ['pipe']]
     ];
 
@@ -90,23 +91,71 @@ describe('the chips of a sent message', () => {
         expect(link).toContain('href="https://example.com"');
     });
 
-    const spaced = [second, { id: 'open', name: 'Plan(' }];
+    const odd: Picks = {
+        mentions: ['app/[id]/page.tsx', 'docs/my plan.md', 'src/a)b.ts'],
+        references: ['Plan', 'Plan 2', 'Plan (v2)', 'Plan(', 'Plan [draft]', 'Plan) 2', 'Plan "draft"', 'Plan "', 'In|out', 'a-->b'].map((name) => ({
+            id: name,
+            name
+        }))
+    };
 
+    const addresses = (markup: string): string[] => [...markup.matchAll(/ (?:href|src|title)="[^"]*"/g)].map((match) => match[0]);
+    const wordsOf = (markup: string): string => markup.replace(/<[^>]*>/g, ' ').replace(/[^\p{L}\p{N}]+/gu, '');
+
+    // Without the icons of file chips, which are references into a sprite.
+    const linked = (markup: string): string => markup.replace(/<svg.*?<\/svg>/g, '');
+
+    // Without picks a message is plain Markdown, which says what its addresses and its words are.
     test.each([
-        ['a definition', '[todo]: #Plan 2', '[todo]: ', '#Plan 2'],
-        ['a link', '[a]( #Plan 2)', '[a]( ', '#Plan 2'],
-        ['a picture', '![]( #Plan 2)', '![]( ', '#Plan 2'],
-        ['a definition with a file', '[todo]: @docs/my plan.md', '[todo]: ', '@docs/my plan.md'],
-        ['a definition with an open parenthesis', '[todo]: #Plan(', '[todo]: ', '#Plan(']
-    ])('make no address of a name that is none: %s', (_name, text, before, chip) => {
-        const picks = { references: spaced, mentions: ['docs/my plan.md'] };
-        const markup = html(text, picks);
+        '[todo]: #Plan 2',
+        '[todo]: #Plan(',
+        '[todo]: @docs/my plan.md',
+        '[a]( #Plan 2)',
+        '![]( #Plan 2)',
+        '[review #Plan [draft] ]: TODO',
+        '[file @app/[id]/page.tsx ]: TODO',
+        '[Plan]( #Plan (v2) )',
+        '![Plan]( #Plan (v2) )',
+        '[Plan]: #Plan (v2)\n\nSee [Plan]',
+        '[a]( #Plan) 2)',
+        '[a]( @src/a)b.ts)',
+        '[Plan]( #Plan "draft" )',
+        '[a](https://example.com " #Plan &amp; more")',
+        '<!-- #a-->b -->',
+        '| #In|out |\n| - |\n| a | b |'
+    ])('change no link, picture or table, and lose no word: %s', (text) => {
+        const drawn = html(text, odd);
+        const plain = html(text, {});
 
-        expect(composerChips(text, picks)).toHaveLength(1);
-        expect(chipsIn(markup)).toEqual(composerChips(text, picks));
-        expect(markup).toContain(`<p>${before}<`);
-        expect(markup).toContain(chip.slice(1));
-        expect(markup).not.toMatch(/<a |<img /);
+        expect(composerChips(text, odd)).not.toEqual([]);
+        expect(addresses(linked(drawn))).toEqual(addresses(linked(plain)));
+        expect(wordsOf(drawn)).toBe(wordsOf(plain));
+        expect(drawn).not.toMatch(/[\uE000-\uF8FF]|%EE|%EF/i);
+    });
+
+    test('are found after Markdown in a message whose links would change', () => {
+        expect(chipsIn(html('[todo]: #Plan 2 for **@docs/my plan.md**', odd))).toEqual(['Plan 2', 'docs/my plan.md']);
+    });
+
+    test('stay those of the composer beside a link', () => {
+        const link = '[the *site*](https://example.com "Site")';
+
+        for (const [text, references, expected] of [
+            [`#Plan &#50; and #Plan 2, see ${link}`, [plan, second], ['plan', 'plan-2']],
+            [`${link} and #Plan *draft*`, [plan, draft], ['draft']]
+        ] as const) {
+            const markup = html(text, { references });
+
+            expect(chipsIn(markup)).toEqual([...expected]);
+            expect(markup).toContain('href="https://example.com"');
+        }
+    });
+
+    test.each(['\n', '\n\n', ' '])('take no more white space than a name that ends in a space holds: %j', (behind) => {
+        const markup = html(`See #Notes ${behind}next`, { references: [{ id: 'notes', name: 'Notes ' }] });
+
+        expect(chipsIn(markup)).toEqual(['notes']);
+        expect(markup).toMatch({ '\n': /<br\/>\s*next/, '\n\n': /<\/p>\s*<p>next/, ' ': /<\/span> next/ }[behind]!);
     });
 
     test('hold a file and a skill right against bold and italic text', () => {
@@ -159,6 +208,13 @@ describe('the chips of a sent message', () => {
 
         expect(chipsIn(markup)).toEqual(['plan']);
         expect(markup).toContain('file 1');
+    });
+
+    test('cost no label its pill behind a bare address', () => {
+        const markup = html('https://example.com for @src/__init__.py [File #1]', { mentions: ['src/__init__.py'] }, 1);
+
+        expect(markup).toContain('file 1');
+        expect(markup).not.toContain('[File #1]');
     });
 
     test('never take the label of a file into a name', () => {
