@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { access, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -395,6 +395,25 @@ describe('AgentHost over a port', () => {
         ).toBe(false);
         await expect(host.chats.publishVisual('nobody', { title: 'Lost', html: '<p>x</p>' })).rejects.toMatchObject({ code: 'chat-not-found' });
         expect(await client.request('chat.removeVisual', { chatId: 'nobody', visualId: 'x' })).toMatchObject({ ok: false, error: { code: 'chat-not-found' } });
+    });
+
+    test('loads no chat while closing still saves the plan limits', async () => {
+        const saved = Promise.withResolvers<void>();
+        const stopLimits = host.limits.stop.bind(host.limits);
+
+        spyOn(host.limits, 'stop').mockImplementation(async () => {
+            await saved.promise;
+            await stopLimits();
+        });
+
+        const closing = host.close();
+        const created = await host.chats.create({ chatId: 'chat-late', provider: 'claude', cwd: dataDir }).catch((e: unknown) => e);
+        saved.resolve();
+        await closing;
+
+        expect(created).toMatchObject({ code: 'host-closing' });
+        expect(host.chats.get('chat-late')).toBeUndefined();
+        await openHost();
     });
 
     test('the late release of an old connection leaves the chats of the newer one attached', async () => {

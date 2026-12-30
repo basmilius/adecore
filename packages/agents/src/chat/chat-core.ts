@@ -350,8 +350,10 @@ export class ChatCore {
     // How often a chat's bookmarks or visuals changed, so an attach can tell that its read went stale before it joined.
     private readonly listChanges = new Map<string, number>();
     private readonly coalescers = new Map<string, DeltaCoalescer>();
-    // Set for good once a shutdown began.
+    // Set for good once the host goes down.
     private closing = false;
+    // What loading chats reads from the store now. A read may write an old record back in its new form.
+    private readonly reading = new Set<Promise<unknown>>();
     private readonly subagents: SubagentReader;
     // A send under a request id, by chat and that id, so its repeat answers the same and sends nothing twice.
     private readonly recentSends = new Map<string, Promise<{ queued: boolean; turnId: string }>>();
@@ -701,10 +703,9 @@ export class ChatCore {
 
     /* Every chat comes into memory through here, so a refusal here holds for every caller. */
     private async createNow(payload: ChatCreatePayload): Promise<ChatInfo> {
-        this.refuseOnceClosing();
-        const stored = await this.store?.read(payload.chatId);
+        const stored = await this.readToLoad(async () => this.store?.read(payload.chatId));
 
-        if (!stored && (await this.store?.unreadable(payload.chatId))) {
+        if (!stored && (await this.readToLoad(async () => this.store?.unreadable(payload.chatId)))) {
             throw new ChatError('chat-unreadable', `The record of chat ${payload.chatId} cannot be read by this version, so it is left as it is`);
         }
 
@@ -761,15 +762,7 @@ export class ChatCore {
         const nameChat = this.nameChat;
         const titlePolicy = this.titlePolicy;
         const base = this.hooks.envFor ? this.hooks.envFor(payload.chatId, this.env) : this.env;
-        const log = await this.openLog(payload.chatId, stored ?? null);
-
-        // A shutdown during the reads above found no chat to end. Nothing below waits before the chat is in the map.
-        if (this.closing) {
-            log.close();
-        }
-
-        this.refuseOnceClosing();
-        this.logs.set(payload.chatId, log);
+        this.logs.set(payload.chatId, await this.readToLoad(() => this.openLog(payload.chatId, stored ?? null)));
         const promptNotes = this.hooks.promptNotesFor?.(payload.chatId);
         const references = this.hooks.referencesFor?.(payload.chatId);
 
@@ -835,6 +828,13 @@ export class ChatCore {
             ...(this.hooks.fallbackFolder ? { fallbackFolder: () => this.fallbackFolderOf(session) } : {})
         });
 
+        // A shutdown that began since the last read, from a callback of the host for one, found no chat to end.
+        if (this.closing) {
+            this.logs.get(session.id)?.close();
+            this.logs.delete(session.id);
+        }
+
+        this.refuseOnceClosing();
         this.chats.set(session.id, session);
         this.unloadedInfo.delete(session.id);
         session.refuseStarts(startRefusal);
@@ -867,6 +867,19 @@ export class ChatCore {
         this.scheduleUnload(session.id);
 
         return session.info;
+    }
+
+    /* A read of the store that loading a chat needs, which a shutdown waits for and does not let begin. */
+    private async readToLoad<Result>(read: () => Promise<Result>): Promise<Result> {
+        this.refuseOnceClosing();
+        const reading = read();
+        this.reading.add(reading);
+
+        try {
+            return await reading;
+        } finally {
+            this.reading.delete(reading);
+        }
     }
 
     private refuseOnceClosing(): void {
@@ -2225,40 +2238,41 @@ export class ChatCore {
     }
 
     /*
+     * Refuses every chat that is not loaded from here on, for good. `shutdown` begins with it; a host that has
+     * something to finish before that calls it first.
+     */
+    stopLoading(): void {
+        this.closing = true;
+        this.childHolds.releaseAll();
+    }
+
+    /*
      * Writes every thread and ends every CLI, waiting for them as long as the grace of a SIGKILL. A
      * turn that was running is taken up after the restart, never finished by a CLI nobody hears.
-     * From here on no chat loads, and one that is loading is waited for.
+     * Of a chat that is loading only the read of its record is waited for, never a callback of the host,
+     * which may itself wait for this.
      */
     async shutdown(): Promise<void> {
-        this.closing = true;
+        this.stopLoading();
 
         for (const session of this.chats.values()) {
             session.freeze();
         }
 
-        this.childHolds.releaseAll();
+        for (const chatId of this.chats.keys()) {
+            this.cancelWaiting(chatId);
+            this.cancelUnload(chatId);
+            this.cancelRelease(chatId);
+        }
 
-        // Each on its own, so a chat that takes long to load holds up no other.
-        const ended = await Promise.allSettled([...new Set([...this.chats.keys(), ...this.creating.keys()])].map((chatId) => this.endForShutdown(chatId)));
-        const failed = ended.find((result) => result.status === 'rejected');
+        // A thread that cannot be written still ends its CLI, whose process group would otherwise outlive the host.
+        const written = await Promise.allSettled([...this.chats.keys()].map((chatId) => this.persistNow(chatId, true)));
+        await Promise.allSettled([...this.chats.values()].map((session) => session.dispose()));
+        await Promise.allSettled(this.reading);
+        const failed = written.find((result) => result.status === 'rejected');
 
         if (failed) {
             throw failed.reason;
-        }
-    }
-
-    private async endForShutdown(chatId: string): Promise<void> {
-        await this.loaded(chatId);
-        this.cancelWaiting(chatId);
-        this.cancelUnload(chatId);
-        this.cancelRelease(chatId);
-
-        // A thread that cannot be written still ends its CLI, whose process group would otherwise outlive the host.
-        const [written] = await Promise.allSettled([this.persistNow(chatId, true)]);
-        await Promise.allSettled([this.chats.get(chatId)?.dispose()]);
-
-        if (written.status === 'rejected') {
-            throw written.reason;
         }
     }
 

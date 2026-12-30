@@ -299,6 +299,7 @@ describe('with the tasks of the host', () => {
         let onTold: (clientId: string) => void;
         let store: ChatStore;
         let onOpened: (chatId: string) => Promise<void>;
+        let onReferences: () => void;
 
         const follow = (clientId = 'reader', watch = true) => core.subagent(clientId, { chatId: 'fork', toolUseId: 'task-one', watch });
 
@@ -335,6 +336,7 @@ describe('with the tasks of the host', () => {
             await core.shutdown();
             store = new ChatStore(home);
             onOpened = async () => undefined;
+            onReferences = () => undefined;
             core = new ChatCore({
                 providers,
                 store,
@@ -342,6 +344,11 @@ describe('with the tasks of the host', () => {
                 unloadAfterMs: 1000,
                 hooks: {
                     opened: (session) => onOpened(session.id),
+                    referencesFor: () => {
+                        onReferences();
+
+                        return undefined;
+                    },
                     taskRows: (chatId) => tasks.filter((entry) => entry.parentId === chatId),
                     taskOf: (taskId) => tasks.find((entry) => entry.id === taskId)
                 }
@@ -497,31 +504,35 @@ describe('with the tasks of the host', () => {
                 expect(steps).toEqual(['read', 'down']);
             });
 
-            test('a chat the host is still opening is waited for, and is not unloaded later', async () => {
-                const opening = Promise.withResolvers<void>();
-                const held = Promise.withResolvers<void>();
-
-                onOpened = async (chatId) => {
-                    opening.resolve();
-                    await held.promise;
-                    steps.push(`opened ${chatId}`);
-                };
-
-                const created = core.create({ chatId: 'next' });
-                await opening.promise;
-                const down = shutDown();
-                await Promise.all(['fork', 'child'].map((chatId) => core.persisted(chatId)));
+            test('a host that shuts down while it opens a chat is not waited for, and the chat is not unloaded later', async () => {
                 jest.useFakeTimers();
 
                 try {
-                    held.resolve();
-                    await Promise.all([created, down]);
+                    onOpened = async (chatId) => {
+                        await shutDown();
+                        steps.push(`opened ${chatId}`);
+                    };
+
+                    await core.create({ chatId: 'next' });
                     expect(jest.getTimerCount()).toBe(0);
                 } finally {
                     jest.useRealTimers();
                 }
 
-                expect(steps).toEqual(['opened next', 'down']);
+                expect(steps).toEqual(['down', 'opened next']);
+            });
+
+            test('a shutdown from the last callback before a chat is there refuses that chat', async () => {
+                let down: Promise<unknown> = Promise.resolve();
+
+                onReferences = () => {
+                    down = shutDown();
+                };
+
+                await expect(core.create({ chatId: 'next' })).rejects.toMatchObject({ code: 'host-closing' });
+                await down;
+                expect(core.get('next')).toBeUndefined();
+                expect(steps).toEqual(['down']);
             });
         });
 

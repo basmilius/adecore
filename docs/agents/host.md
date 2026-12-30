@@ -9,7 +9,7 @@ const host = await AgentHost.open({ dataDir });
 const disconnect = host.connect(port);
 ```
 
-`AgentHost.open(options)` reads the accounts. Unless `background` is `false`, it also starts periodic checks of sign-ins and plan limits. `host.chats`, `providers`, `accounts`, `usage` and `limits` are the services. `host.close()` drops every client, writes every thread and ends every CLI. It settles once they exited, and a second call returns the same promise.
+`AgentHost.open(options)` reads the accounts. Unless `background` is `false`, it also starts periodic checks of sign-ins and plan limits. `host.chats`, `providers`, `accounts`, `usage` and `limits` are the services. `host.close()` drops every client, writes every thread and ends every CLI. From its start no chat loads anymore: that is refused with `host-closing`. A host that stops something of its own before `ChatCore.shutdown()` calls `stopLoading()` first. `close` settles once they exited, and a second call returns the same promise.
 
 ## Options
 

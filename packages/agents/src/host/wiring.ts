@@ -169,6 +169,9 @@ export function wireAgents<Core extends ChatCore = ChatCore>(options: AgentWirin
             accounts.start();
         },
         stop: async () => {
+            // The limits are saved first, and a request that is still running must not load a chat meanwhile.
+            chats.stopLoading();
+
             try {
                 usage.stop();
                 await limits.stop();
