@@ -155,6 +155,51 @@ describe('workspace interaction', () => {
         expect(current.root).toMatchObject({ views: ['b'] });
     });
 
+    test('gives the panes the new size of the view before the browser paints it', async () => {
+        const original = globalThis.ResizeObserver;
+        const reports: (() => void)[] = [];
+        let width = 800;
+
+        globalThis.ResizeObserver = class implements ResizeObserver {
+            readonly callback: ResizeObserverCallback;
+
+            constructor(callback: ResizeObserverCallback) {
+                this.callback = callback;
+            }
+
+            observe(element: Element): void {
+                if (element.matches('.ade-split-view')) {
+                    reports.push(() => this.callback([], this));
+                }
+            }
+
+            unobserve(): void {}
+
+            disconnect(): void {}
+        };
+
+        try {
+            await mount(<Harness />);
+
+            Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
+                configurable: true,
+                get() {
+                    return this.classList.contains('ade-split-view') ? width : 0;
+                }
+            });
+
+            const pane = container.querySelector<HTMLElement>('[data-split-pane]')!;
+            expect(pane.style.width).toBe('800px');
+            width = 640;
+
+            // Outside `act`, which would flush the update by itself.
+            reports.forEach((report) => report());
+            expect(pane.style.width).toBe('640px');
+        } finally {
+            globalThis.ResizeObserver = original;
+        }
+    });
+
     test.each(['horizontal', 'vertical'] as const)('balances neighbors or the entire %s split with Option', async (axis) => {
         const initial: SplitLayout = {
             root: {

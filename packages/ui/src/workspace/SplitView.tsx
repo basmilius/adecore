@@ -15,6 +15,7 @@ import {
     type KeyboardEvent,
     type ReactNode
 } from 'react';
+import { flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { IconButton } from '../IconButton.tsx';
 import { WorkspaceContext, type WorkspaceLayout } from './context.ts';
@@ -357,7 +358,8 @@ export function SplitView({
             return;
         }
 
-        const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+        // Left to React's schedule, the panes get their size a frame after the view, which shows its background beside them while it grows.
+        const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => flushSync(measure));
         observer?.observe(element);
         const view = element.ownerDocument.defaultView;
 
