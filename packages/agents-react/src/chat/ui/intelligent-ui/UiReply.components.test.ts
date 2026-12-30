@@ -304,3 +304,38 @@ describe('CodeBlock', () => {
         expect(markup).not.toContain('<button type="button" class="inline-flex');
     });
 });
+
+test('Countdown counts from the clock of the reader and draws a short period as blocks', () => {
+    setSystemTime(new Date(2026, 11, 30, 22, 30));
+    const short = drawn('<Countdown until="23:00" from="22:00">Then you sleep eight hours</Countdown>');
+    expect(short).toContain('30 minutes left');
+    expect(short.match(/bg-status-needs-you/g)).toHaveLength(3);
+    expect(short).toContain('Then you sleep eight hours');
+
+    const long = drawn('<Countdown until="2027-01-29" from="2026-12-01"/>');
+    expect(long).toContain('30 days left');
+    expect(long).toContain('role="meter"');
+    expect(drawn('<Countdown until="22:00"/>')).toContain('Passed');
+    expect(drawn('<Countdown until="2026-12-30"/>')).toContain('Today');
+});
+
+test('NowPlaying shows how far it is only with a position and a duration, and has no button', () => {
+    const markup = drawn('<NowPlaying title="Slow Horses" kind="video" position={740} duration={3480} ends="Ends 23:20"/>');
+    expect(markup).toContain('aria-valuetext="12:20 of 58:00"');
+    expect(markup).toContain('Ends 23:20');
+    expect(markup).not.toContain('<button');
+    expect(drawn('<NowPlaying title="Radio 538" kind="radio" position={740}/>')).not.toContain('role="meter"');
+});
+
+test('Weather names its condition where no sentence does', () => {
+    expect(drawn('<Weather condition="rain" temperature={3.6}/>')).toMatch(/4°.*Rain/s);
+    expect(drawn('<Weather condition="rain" temperature={4}>Dry at noon</Weather>')).toMatch(/sr-only">Rain<.*Dry at noon/s);
+});
+
+test('Schedule writes a time as the reader does, keeps words as they are and says a state other than planned', () => {
+    const markup = drawn('<Schedule><Run at="03:00" state="failed">Backups</Run><Run at="Every Monday">Updates</Run></Schedule>');
+    expect(markup).toContain('dateTime="03:00"');
+    expect(markup).toContain('Every Monday');
+    expect(markup).toContain('Failed');
+    expect(markup).toContain('sr-only">Planned');
+});

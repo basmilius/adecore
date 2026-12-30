@@ -185,3 +185,35 @@ Values before and after a change, each pair as two bars. `Shifts` holds only `Sh
 ```
 
 The two bars of a pair share a scale, and no pair shares one with another, so pairs of very different sizes stay readable.
+
+## Weather
+
+The weather at a place, with its children as the sentence beside the temperature.
+
+| Prop          | Type             | Required | Notes                                                                                      |
+| ------------- | ---------------- | -------- | ------------------------------------------------------------------------------------------ |
+| `condition`   | string           | Yes      | `clear`, `partly`, `cloudy`, `fog`, `drizzle`, `rain`, `snow`, `thunder` or `wind` |
+| `temperature` | number           | Yes      | In whole degrees, on the scale the person uses                                              |
+| `facts`       | array of strings | No       | Up to four short remarks under it                                                          |
+
+```ui
+<Weather condition="partly" temperature={4} facts={["Wind SW 4", "Sunset 16:41"]}>Dry until 14:00, then rain</Weather>
+```
+
+## NowPlaying
+
+Music, radio or video that plays. It only shows what plays and has no buttons.
+
+| Prop       | Type                         | Required | Notes                                                    |
+| ---------- | ---------------------------- | -------- | -------------------------------------------------------- |
+| `title`    | string                       | Yes      |                                                          |
+| `detail`   | string                       | No       | Such as the artist and the room                          |
+| `kind`     | `music`, `radio` or `video` | No       | Picks the icon; `music` without it                       |
+| `paused`   | boolean                      | No       |                                                          |
+| `position` | number                       | No       | Seconds played; a bar shows once `duration` is there too |
+| `duration` | number                       | No       | Seconds in all                                           |
+| `ends`     | string                       | No       | Words in place of the whole length, such as "Ends 23:20" |
+
+```ui
+<NowPlaying title="Random Access Memories" detail="Daft Punk, living room" position={740} duration={3480}/>
+```

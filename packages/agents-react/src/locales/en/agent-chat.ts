@@ -934,6 +934,38 @@ export default {
             where: 'Where',
             size: 'Size'
         },
+        countdown: {
+            days_one: '{{count}} day left',
+            days_other: '{{count}} days left',
+            hours_one: '{{count}} hour left',
+            hours_other: '{{count}} hours left',
+            minutes_one: '{{count}} minute left',
+            minutes_other: '{{count}} minutes left',
+            today: 'Today',
+            passed: 'Passed',
+            course: 'Progress of the period'
+        },
+        run: {
+            planned: 'Planned',
+            running: 'Running',
+            done: 'Done',
+            failed: 'Failed',
+            paused: 'Paused'
+        },
+        playing: {
+            paused: 'Paused'
+        },
+        weather: {
+            clear: 'Clear',
+            partly: 'Partly cloudy',
+            cloudy: 'Cloudy',
+            fog: 'Fog',
+            drizzle: 'Drizzle',
+            rain: 'Rain',
+            snow: 'Snow',
+            thunder: 'Thunder',
+            wind: 'Windy'
+        },
         shifts: {
             before: 'before',
             after: 'after',

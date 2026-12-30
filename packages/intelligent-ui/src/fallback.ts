@@ -177,6 +177,23 @@ export function uiNodeFallback(type: string, props: Readonly<Record<string, unkn
             return `${uiPlainText(label)}: ${uiPlainText(props.url ?? props.node)}\n`;
         case 'Column':
             return `${uiPlainText(props.title ?? props.key)}${given(props.unit) ? ` (${uiPlainText(props.unit)})` : ''}\n`;
+        case 'Countdown':
+            return `${children.trim()}: ${given(props.from) ? `from ${uiPlainText(props.from)} ` : ''}until ${uiPlainText(props.until)}\n`;
+        case 'Run':
+            return `${uiPlainText(props.at)} ${children.trim()}${given(props.state) ? ` (${uiPlainText(props.state)})` : ''}${given(props.detail) ? `: ${uiPlainText(props.detail)}` : ''}\n`;
+        case 'Line':
+            return `${children.trim()}${given(props.tone) ? ` (${uiPlainText(props.tone)})` : ''}\n`;
+        case 'Weather': {
+            const facts = Array.isArray(props.facts) && props.facts.length > 0 ? ` (${props.facts.map(uiPlainText).join(', ')})` : '';
+
+            return `${uiPlainText(props.temperature)}°, ${uiPlainText(props.condition)}${children.trim() ? `: ${children.trim()}` : ''}${facts}\n`;
+        }
+        case 'NowPlaying': {
+            const detail = given(props.detail) ? `, ${uiPlainText(props.detail)}` : '';
+            const course = given(props.position) && given(props.duration) ? `, ${uiPlainText(props.position)} of ${uiPlainText(props.duration)} s` : '';
+
+            return `${uiPlainText(props.title)}${detail}${course}${props.paused === true ? ' (paused)' : ''}${given(props.ends) ? `: ${uiPlainText(props.ends)}` : ''}\n`;
+        }
         case 'Hop': {
             const at = given(props.at) ? `${uiPlainText(props.at)}: ` : '';
             const detail = given(props.detail) ? `: ${uiPlainText(props.detail)}` : '';

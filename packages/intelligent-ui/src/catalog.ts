@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { parseUiEventTime } from './event-time.ts';
 import { UI_TONES, uiPropList } from './prop-list.ts';
 
 export const UI_CATALOG_VERSION = 1;
@@ -13,7 +14,11 @@ const rows = z.array(z.record(z.string(), z.unknown())).max(1000);
 const empty = z.strictObject({});
 const tone = UiToneSchema.optional();
 const tones = z.record(z.string(), UiToneSchema).optional();
+const moment = text.refine((value) => parseUiEventTime(value) !== null, 'Give a time as HH:MM, a date as YYYY-MM-DD, or both as YYYY-MM-DDTHH:MM.');
 const cell = z.enum(['text', 'number', 'bytes', 'duration', 'date', 'file', 'tag', 'percent']);
+
+const UI_WEATHER_CONDITIONS = ['clear', 'partly', 'cloudy', 'fog', 'drizzle', 'rain', 'snow', 'thunder', 'wind'] as const;
+const UI_LINE_ICONS = ['calendar', 'clock', 'commit', 'merge', 'message', 'moon', 'person', 'release', 'sun'] as const;
 
 export const UI_GROUPS = {
     status: { description: 'Summarize a result or show progress.', rules: 'Use one leading Summary. Children are inline prose, not headings or tables.' },
@@ -175,6 +180,52 @@ export const UI_CATALOG = {
         aliases: { label: 'title', name: 'title', solution: 'fix', file: 'path', effort: 'size' },
         link: { type: 'File', props: { path: 'path', line: 'line' } }
     },
+    Countdown: {
+        group: 'status',
+        description:
+            "The time left until a moment, counted by the reader's clock; children say what it leads to. until and from are HH:MM for today, YYYY-MM-DD, or YYYY-MM-DDTHH:MM with an optional Z or ±HH:MM. With from it draws how far the period is.",
+        schema: z.strictObject({ until: moment, from: moment.optional() }),
+        unannounced: true,
+        text: 'what it leads to',
+        aliases: { to: 'until', end: 'until', start: 'from', since: 'from' },
+        example: '<Countdown until="2027-01-29" from="2026-12-01">The site goes live</Countdown>'
+    },
+    Schedule: {
+        group: 'status',
+        description: 'What is planned or runs by itself, a line per run.',
+        schema: empty,
+        unannounced: true,
+        children: ['Run'],
+        count: { min: 1, max: 50 },
+        example: '<Schedule><Run at="03:00" state="running">Backups</Run><Run at="Every Monday" detail="read only">Dependency updates</Run></Schedule>'
+    },
+    Run: {
+        group: 'status',
+        description: 'One planned run; at is a time or date as an Event takes it, or words such as "Every Monday".',
+        schema: z.strictObject({ at: text, state: z.enum(['planned', 'running', 'done', 'failed', 'paused']).default('planned'), detail: text.optional() }),
+        unannounced: true,
+        parent: 'Schedule',
+        text: 'title',
+        aliases: { time: 'at', date: 'at', status: 'state', description: 'detail' }
+    },
+    Lines: {
+        group: 'status',
+        description: 'A few short remarks, a line each behind an icon.',
+        schema: empty,
+        unannounced: true,
+        children: ['Line'],
+        count: { min: 1, max: 20 },
+        example: '<Lines><Line tone="success">The release is live</Line><Line icon="merge">Six pull requests merged</Line></Lines>'
+    },
+    Line: {
+        group: 'status',
+        description: 'One remark; without an icon it wears the one of its tone.',
+        schema: z.strictObject({ icon: z.enum(UI_LINE_ICONS).optional(), tone }),
+        unannounced: true,
+        parent: 'Lines',
+        text: 'remark',
+        aliases: { type: 'tone', variant: 'tone' }
+    },
     Stats: {
         group: 'data',
         description: 'A small set of key numbers.',
@@ -312,6 +363,31 @@ export const UI_CATALOG = {
         parent: 'Shifts',
         text: 'label',
         aliases: { from: 'before', to: 'after', previous: 'before', value: 'after' }
+    },
+    Weather: {
+        group: 'data',
+        description: 'The weather at a place; children say it in one sentence, facts are up to four short remarks under it.',
+        schema: z.strictObject({ condition: z.enum(UI_WEATHER_CONDITIONS), temperature: number, facts: z.array(text).max(4).optional() }),
+        unannounced: true,
+        text: 'sentence',
+        aliases: { temp: 'temperature', icon: 'condition' },
+        example: '<Weather condition="partly" temperature={4} facts={["Wind SW 4", "Sunset 16:41"]}>Dry until 14:00, then rain</Weather>'
+    },
+    NowPlaying: {
+        group: 'data',
+        description: 'Music, radio or video that plays; position and duration are seconds. It only shows, a person controls nothing with it.',
+        schema: z.strictObject({
+            title: text,
+            detail: text.optional(),
+            kind: z.enum(['music', 'radio', 'video']).default('music'),
+            paused: z.boolean().optional(),
+            position: number.nonnegative().optional(),
+            duration: number.positive().optional(),
+            ends: text.optional()
+        }),
+        unannounced: true,
+        aliases: { name: 'title', artist: 'detail', type: 'kind' },
+        example: '<NowPlaying title="Random Access Memories" detail="Daft Punk, living room" position={740} duration={3480}/>'
     },
     Tabs: {
         group: 'structure',

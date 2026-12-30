@@ -125,6 +125,54 @@ How something works, as numbered hops in order. `Flow` has no props and holds on
 </Flow>
 ```
 
+## Countdown
+
+The time left until a moment, counted by the reader's clock, so it stays right in a block that was written hours ago. Its children say what it leads to.
+
+| Prop    | Type   | Required | Notes                                                                                |
+| ------- | ------ | -------- | ------------------------------------------------------------------------------------ |
+| `until` | string | Yes      | `HH:MM` for today, `YYYY-MM-DD`, or both with a `T` between and an optional offset  |
+| `from`  | string | No       | The start of the period, written the same way; with it the block shows how far it is |
+
+A period of up to two hours is drawn as blocks of about ten minutes, a longer one as a bar.
+
+```ui
+<Countdown until="2027-01-29" from="2026-12-01">The site goes live</Countdown>
+```
+
+## Schedule and Run
+
+What is planned or runs by itself, a line per run. `Schedule` has no props and holds only `Run`, 1 to 50 of them. The children of a `Run` are its title.
+
+| Run prop | Type                                                       | Required | Notes                                                          |
+| -------- | ---------------------------------------------------------- | -------- | -------------------------------------------------------------- |
+| `at`     | string                                                     | Yes      | A time or date as an [Event](#timeline-and-event) takes, or words |
+| `state`  | `planned`, `running`, `done`, `failed` or `paused` | No       | `planned` without it, which only a screen reader hears         |
+| `detail` | string                                                     | No       | At the end of the line                                         |
+
+```ui
+<Schedule>
+<Run at="03:00" state="running">Backups</Run>
+<Run at="Every Monday" detail="read only">Dependency updates</Run>
+</Schedule>
+```
+
+## Lines and Line
+
+A few short remarks, a line each behind an icon. `Lines` has no props and holds only `Line`, 1 to 20 of them. The children of a `Line` are the remark.
+
+| Line prop | Type     | Required | Notes                                                                                                     |
+| --------- | -------- | -------- | --------------------------------------------------------------------------------------------------------- |
+| `icon`    | string   | No       | `calendar`, `clock`, `commit`, `merge`, `message`, `moon`, `person`, `release` or `sun`; else that of the tone |
+| `tone`    | `UiTone` | No       | Colors the icon                                                                                           |
+
+```ui
+<Lines>
+<Line tone="success">The release is live</Line>
+<Line icon="merge">Six pull requests merged</Line>
+</Lines>
+```
+
 ## Checks and Check
 
 What was checked after a piece of work, and what was not. `Checks` has no props and holds only `Check`, 1 to 100 of them. The children of a `Check` say what it covers.

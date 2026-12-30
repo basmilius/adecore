@@ -5,6 +5,7 @@ import { ChartRenderer } from './renderers/chart';
 import { CheckRenderer, ChecksRenderer } from './renderers/checks';
 import { ChoiceRenderer, ChoicesRenderer } from './renderers/choices';
 import { CodeBlockRenderer, CompareRenderer, GalleryRenderer, ImageRenderer, ModelRenderer, SourceRenderer, SourcesRenderer } from './renderers/content';
+import { CountdownRenderer, LineRenderer, LinesRenderer, NowPlayingRenderer, RunRenderer, ScheduleRenderer, WeatherRenderer } from './renderers/daily';
 import { EntityListRenderer, EntryRenderer, StatRenderer, StatsRenderer, TableRenderer } from './renderers/data';
 import { DiffRenderer } from './renderers/diff';
 import { FindingRenderer, FindingsRenderer } from './renderers/findings';
@@ -60,6 +61,11 @@ export const UI_RENDERERS: UiRenderers = {
     Check: CheckRenderer,
     Findings: FindingsRenderer,
     Finding: FindingRenderer,
+    Countdown: CountdownRenderer,
+    Schedule: ScheduleRenderer,
+    Run: RunRenderer,
+    Lines: LinesRenderer,
+    Line: LineRenderer,
     Stats: StatsRenderer,
     Stat: StatRenderer,
     Meter: MeterRenderer,
@@ -72,6 +78,8 @@ export const UI_RENDERERS: UiRenderers = {
     Chart: ChartRenderer,
     Shifts: ShiftsRenderer,
     Shift: ShiftRenderer,
+    Weather: WeatherRenderer,
+    NowPlaying: NowPlayingRenderer,
     Tabs: TabsRenderer,
     Tab: TabRenderer,
     Sections: SectionsRenderer,

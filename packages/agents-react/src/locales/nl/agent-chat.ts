@@ -934,6 +934,38 @@ export default {
             where: 'Waar',
             size: 'Omvang'
         },
+        countdown: {
+            days_one: 'Nog {{count}} dag',
+            days_other: 'Nog {{count}} dagen',
+            hours_one: 'Nog {{count}} uur',
+            hours_other: 'Nog {{count}} uur',
+            minutes_one: 'Nog {{count}} minuut',
+            minutes_other: 'Nog {{count}} minuten',
+            today: 'Vandaag',
+            passed: 'Voorbij',
+            course: 'Voortgang van de periode'
+        },
+        run: {
+            planned: 'Gepland',
+            running: 'Bezig',
+            done: 'Klaar',
+            failed: 'Mislukt',
+            paused: 'Gepauzeerd'
+        },
+        playing: {
+            paused: 'Gepauzeerd'
+        },
+        weather: {
+            clear: 'Helder',
+            partly: 'Half bewolkt',
+            cloudy: 'Bewolkt',
+            fog: 'Mist',
+            drizzle: 'Motregen',
+            rain: 'Regen',
+            snow: 'Sneeuw',
+            thunder: 'Onweer',
+            wind: 'Winderig'
+        },
         shifts: {
             before: 'voor',
             after: 'na',
