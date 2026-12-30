@@ -380,7 +380,7 @@ describe('Project', () => {
     });
 
     test('stands as a chip in a sentence and at the end of a Run', () => {
-        expect(drawn('Version 2 of <Project id="weather"/> is live', {}, host)).toMatch(/<button[^>]*>W!<span[^>]*>Weather/);
+        expect(drawn('Version 2 of <Project id="weather"/> is live', {}, host)).toMatch(/<button[^>]*><span[^>]*>W!<\/span><span[^>]*>Weather/);
         expect(drawn('<Schedule><Run at="03:00" project="weather">Backups</Run></Schedule>', {}, host)).toContain('Weather');
         expect(drawn('<Schedule><Run at="03:00" project="gone">Backups</Run></Schedule>', {}, host)).not.toContain('gone');
     });

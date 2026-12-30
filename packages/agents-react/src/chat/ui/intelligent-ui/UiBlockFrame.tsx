@@ -257,7 +257,7 @@ export function UiBlockFrame({ nodes, phase, draw, context, bare = false, childr
     const whole = children !== undefined && children !== null;
     const { summary, main } = layout;
     const headed = !whole && (summary !== null || (layout.named && !bare));
-    const loose = !whole && layout.loose;
+    const loose = !whole && !bare && layout.loose;
     const summaryName = uiBlockHead(nodes)?.label ?? '';
     const name = summary !== null && summaryName !== '' ? summaryName : layout.named ? uiKindTitle(t, main!) : t('blocks.label');
     const unknown = whole ? [] : uiUnknownParts(nodes).map((node) => node.type);
@@ -296,7 +296,9 @@ export function UiBlockFrame({ nodes, phase, draw, context, bare = false, childr
                     aria-busy={streaming || undefined}
                     className={clsx(
                         'group/ui flex flex-col',
-                        loose ? clsx('gap-3 text-text', bare ? 'px-4 py-3 text-xs' : 'text-sm') : clsx(!bare && CARD_FRAME, 'text-xs'),
+                        loose ? 'gap-3 text-sm text-text' : 'text-xs',
+                        // The head of the host's card already leaves room under its title.
+                        bare ? '-mt-2 text-text' : !loose && CARD_FRAME,
                         className
                     )}
                     style={streaming && floor > 0 && !folded ? { minHeight: floor } : undefined}
@@ -323,7 +325,7 @@ export function UiBlockFrame({ nodes, phase, draw, context, bare = false, childr
                             ) : waiting ? (
                                 <PartsSkeleton />
                             ) : (
-                                <UiParts parts={layout.parts} parent={UI_BLOCK} />
+                                <UiParts parts={layout.parts} parent={UI_BLOCK} joined={bare} />
                             )}
                         </div>
                     )}

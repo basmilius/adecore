@@ -43,7 +43,8 @@ export function ProjectChip({ name, project }: { name: string; project: UiProjec
 
     const face = (
         <>
-            {project.mark}
+            {/* Without a baseline of its own, or a mark that is a letter would lower the chip in its line. */}
+            {project.mark !== undefined && <span className="flex shrink-0 contain-layout">{project.mark}</span>}
             <span className="truncate">{name}</span>
         </>
     );

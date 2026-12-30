@@ -8,7 +8,8 @@ import {
     formatDayWithYear,
     formatWeekdayDay,
     setFormatSource,
-    type FormatSource
+    type FormatSource,
+    formatWeekdayClock
 } from '@adecore/ui/format';
 import { fakeFormatSource } from '@adecore/ui/testing';
 import i18next from 'i18next';
@@ -28,7 +29,7 @@ import {
     niceCeiling,
     UI_CHART_SERIES
 } from './chart-data';
-import { uiBlockHead, uiEventTime, uiLiveChoiceReason, uiNodeLabel, uiNodeText, uiReasonText, uiUrlDomain, uiWithUnit } from './node-text';
+import { uiBlockHead, uiEventTime, uiLiveChoiceReason, uiNodeLabel, uiNodeText, uiReasonText, uiRunTime, uiUrlDomain, uiWithUnit } from './node-text';
 import { UI_RENDERERS } from './registry';
 import type { UiRenderContext, UiRenderer, UiRendererProps } from './render-context';
 import { UiSourceCitation } from './renderers/content';
@@ -556,6 +557,15 @@ describe('text and status', () => {
         } finally {
             process.env.TZ = zone;
         }
+    });
+
+    test('a run says its day only where the time alone would not tell which', () => {
+        const now = new Date(2026, 9, 14, 23).getTime();
+        expect(uiRunTime('2026-10-15T03:00', now)).toBe(formatClock(new Date(2026, 9, 15, 3)));
+        expect(uiRunTime(new Date(2026, 9, 15, 3).toISOString(), now)).toBe(formatClock(new Date(2026, 9, 15, 3)));
+        expect(uiRunTime('2026-10-18T08:00', now)).toBe(formatWeekdayClock(new Date(2026, 9, 18, 8)));
+        expect(uiRunTime('2026-11-18T08:00', now)).toBe(uiEventTime('2026-11-18T08:00'));
+        expect(uiRunTime('Every Monday', now)).toBe('Every Monday');
     });
 
     test('a stat says what it was, and in a row how it changed, which only a tone colors', () => {

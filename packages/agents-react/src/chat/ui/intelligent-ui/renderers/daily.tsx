@@ -28,7 +28,7 @@ import {
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { uiCountdown, type UiCountdown } from '../countdown';
-import { uiEventTime, uiNodeLabel } from '../node-text';
+import { uiEventTime, uiNodeLabel, uiRunTime } from '../node-text';
 import type { UiRendererProps } from '../render-context';
 import { UI_TONE_ICONS, UI_TONE_TEXT } from '../tones';
 import { ProjectChip } from './projects';
@@ -190,7 +190,7 @@ export function RunRenderer({ node, children, context }: UiRendererProps<UiProps
     const { t } = useTranslation('agent-chat');
     const { at, state, detail, project: projectId } = node.props;
     const project = projectId === undefined ? null : (context.project?.(projectId) ?? null);
-    const time = uiEventTime(at);
+    const time = uiRunTime(at, useNow(MINUTE_MS));
     const described = detail !== undefined && detail !== '';
     const live = context.live !== undefined && context.live !== null && context.live.state !== 'refused';
 
